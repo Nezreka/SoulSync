@@ -157,6 +157,7 @@
   accent-color: rgb(var(--accent-rgb));
 }
 .tabs {
+  composes: hscroll-fade from global;
   display: flex;
   gap: 4px;
   overflow-x: auto;

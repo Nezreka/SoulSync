@@ -944,7 +944,10 @@ function ShowPage() {
                   [
                     'In your library',
                     show.episode_total
-                      ? `${show.episode_owned ?? 0} of ${show.episode_total} episodes`
+                      ? `${show.episode_owned ?? 0} of ${show.episode_total} episodes` +
+                        (show.special_owned
+                          ? ` and ${show.special_owned} special${show.special_owned === 1 ? '' : 's'}`
+                          : '')
                       : null,
                   ],
                   ['Watched', show.watched_episodes ? `${show.watched_episodes} episodes` : null],

@@ -486,6 +486,9 @@ export interface ShowDetail extends VideoDetailBase {
   last_air_date?: string | null;
   episode_total?: number | null;
   episode_owned?: number | null;
+  /** season 0, apart from the two above (#3031) */
+  special_total?: number;
+  special_owned?: number;
   watched_episodes?: number | null;
   next_up?: {
     season_number: number;

@@ -180,46 +180,60 @@ def register_routes(bp):
         return jsonify({"success": True, "series_type": st, "source": "hint-user"})
 
     # ── packs numbered another way than TMDB (#2861) ──────────────────────────
-    def _show_tmdb_id(db, library_id):
+    def _show_ids(db, library_id):
+        """(tmdb id, tvdb id) of a show, None for what it has no match for"""
         conn = db._get_connection()
         try:
-            row = conn.execute("SELECT tmdb_id FROM shows WHERE id=?", (int(library_id),)).fetchone()
-            return row[0] if row else None
+            row = conn.execute("SELECT tmdb_id, tvdb_id FROM shows WHERE id=?",
+                               (int(library_id),)).fetchone()
+            return (row[0], row[1]) if row else (None, None)
         finally:
             conn.close()
 
     @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["GET"])
     def video_show_pack_numbering(library_id):
         """{current: {id, name} | null, groups: [{id, name, type_name, seasons,
-        episodes, description}], note?}: the orders TMDB keeps for the show, and
-        the one its packs follow. groups is [] with a note when TMDB can't answer."""
+        episodes, description}], note?}: the orders TMDB and TVDB keep for the
+        show, and the one its packs follow. note says which of the two didn't
+        answer."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import describe_groups
+        from core.video.pack_numbering import describe_groups, describe_tvdb
 
         from . import get_video_db
         db = get_video_db()
-        tmdb_id = _show_tmdb_id(db, library_id)
+        tmdb_id, tvdb_id = _show_ids(db, library_id)
         current = db.show_pack_numbering(library_id)
         cur = {"id": current.get("id"), "name": current.get("name")} if current else None
         if not tmdb_id:
             return jsonify({"success": True, "current": cur, "groups": [],
                             "note": "This show has no TMDB match yet."})
+        clients, groups, quiet = build_clients(db), [], []
         try:
-            groups = describe_groups(build_clients(db)["tmdb"].episode_groups(tmdb_id))
+            groups = describe_groups(clients["tmdb"].episode_groups(tmdb_id))
         except Exception as exc:  # noqa: BLE001 - said on the sheet
             logger.info("TMDB episode groups for %s failed: %s", tmdb_id, exc)
-            return jsonify({"success": True, "current": cur, "groups": [],
-                            "note": "TMDB didn't answer. Try again in a minute."})
-        return jsonify({"success": True, "current": cur, "groups": groups})
+            quiet.append("TMDB")
+        # TVDB has orders TMDB lacks: Hunter x Hunter's 7 season DVD cut (#3036)
+        tvdb = clients.get("tvdb")
+        if tvdb_id and tvdb is not None and tvdb.enabled:
+            try:
+                groups += describe_tvdb(tvdb.season_orders(tvdb_id))
+            except Exception as exc:  # noqa: BLE001 - said on the sheet
+                logger.info("TVDB season orders for %s failed: %s", tvdb_id, exc)
+                quiet.append("TVDB")
+        out = {"success": True, "current": cur, "groups": groups}
+        if quiet:
+            out["note"] = "%s didn't answer. Try again in a minute." % " and ".join(quiet)
+        return jsonify(out)
 
     @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["PUT"])
     def video_show_pack_numbering_set(library_id):
-        """Body {group_id}: the TMDB episode group this show's packs are
-        numbered by, or null for TMDB's own numbering (admin; the suffix is
-        admin-gated for writes). The translation is read from TMDB now and
-        kept, so imports never wait on TMDB."""
+        """Body {group_id}: the TMDB episode group (or "tvdb:<order>") this
+        show's packs are numbered by, or null for TMDB's own numbering (admin;
+        the suffix is admin-gated for writes). The translation is read now and
+        kept, so imports never wait on TMDB or TVDB."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import build
+        from core.video.pack_numbering import TVDB_PREFIX, build, build_tvdb
 
         from . import get_video_db
         db = get_video_db()
@@ -228,15 +242,26 @@ def register_routes(bp):
             if not db.set_show_pack_numbering(library_id, None):
                 return jsonify({"success": False, "error": "No such show."}), 404
             return jsonify({"success": True, "current": None})
+        group_id = str(group_id)
+        whose = "TVDB" if group_id.startswith(TVDB_PREFIX) else "TMDB"
         try:
-            numbering = build(build_clients(db)["tmdb"].episode_group(str(group_id)))
+            if whose == "TVDB":
+                tvdb, tvdb_id = build_clients(db)["tvdb"], _show_ids(db, library_id)[1]
+                kind = group_id[len(TVDB_PREFIX):]
+                order = next((o for o in tvdb.season_orders(tvdb_id) if o["type"] == kind), None)
+                numbering = build_tvdb(order, tvdb.order_episodes(tvdb_id, kind),
+                                       tvdb.order_episodes(tvdb_id, "official"),
+                                       db.episode_days(library_id)) if order else None
+            else:
+                numbering = build(build_clients(db)["tmdb"].episode_group(group_id))
         except Exception as exc:  # noqa: BLE001 - said on the sheet
-            logger.info("TMDB episode group %s failed: %s", group_id, exc)
+            logger.info("%s order %s failed: %s", whose, group_id, exc)
             return jsonify({"success": False,
-                            "error": "TMDB didn't answer. Try again in a minute."}), 502
+                            "error": "%s didn't answer. Try again in a minute." % whose}), 502
         if not numbering:
             return jsonify({"success": False,
-                            "error": "That order lists no episodes on TMDB."}), 400
+                            "error": "That order lists no episodes on %s that this show has." % whose
+                            if whose == "TVDB" else "That order lists no episodes on TMDB."}), 400
         if not db.set_show_pack_numbering(library_id, numbering):
             return jsonify({"success": False, "error": "No such show."}), 404
         return jsonify({"success": True,

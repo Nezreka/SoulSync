@@ -167,6 +167,24 @@ def test_a_refused_key_keeps_plays_queued_and_posts_nothing(db, monkeypatch):
     assert worker.get_stats()['stats']['lastfm_scrobble_status'] == 'ok'
 
 
+def test_a_key_without_pro_still_sends_the_plays(db, monkeypatch):
+    """#3054: error 33 is about reads. the plays must not wait for a pro key"""
+    class _LFM:
+        def __init__(self, *a, **k):
+            pass
+
+        def scrobble_tracks(self, tracks):
+            return True
+
+    monkeypatch.setattr(lfc, 'LastFMClient', _LFM)
+    row = _play(db, 'song')
+    lfc.note_key_rejected('k', 33, 'Pro Required')
+    worker = _scrobble_worker(db)
+    worker._scrobble_new_events()
+    assert _scrobbled(db, row) == 1
+    assert worker.get_stats()['stats']['lastfm_scrobble_status'] == 'ok'
+
+
 def test_a_refusal_mid_run_stops_the_batches(db, monkeypatch):
     posted = []
 

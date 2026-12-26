@@ -526,6 +526,42 @@ export function applyRenumber(
   });
 }
 
+/** files that sit under their pack's own numbers, and where the order the
+ * show's packs follow puts each (#3036) */
+export interface OrderPlan {
+  order: string;
+  /** how many go when it is applied to the same ticks */
+  files: number;
+  moves: {
+    file_id: number;
+    filename: string;
+    from: string;
+    to: string;
+    title: string;
+    /** known to be the pack's number; the rest only the person can tell */
+    sure: boolean;
+  }[];
+  blocked: { file_id: number; filename: string; from: string; to: string; why: string }[];
+}
+
+/** without ``fileIds``: every sure one */
+export function planByOrder(showId: number, fileIds?: number[]): Promise<OrderPlan> {
+  return send<OrderPlan>(`/api/video/manager/renumber/${showId}`, {
+    method: 'POST',
+    body: JSON.stringify({ by_order: true, ...(fileIds ? { file_ids: fileIds } : {}) }),
+  });
+}
+
+export function applyByOrder(
+  showId: number,
+  fileIds: number[],
+): Promise<{ moved: number; not_renamed: number; batch: string | null }> {
+  return send(`/api/video/manager/renumber/${showId}`, {
+    method: 'POST',
+    body: JSON.stringify({ by_order: true, file_ids: fileIds, apply: true }),
+  });
+}
+
 /* ── artwork ─────────────────────────────────────────────────────────────── */
 
 export interface PosterOption {

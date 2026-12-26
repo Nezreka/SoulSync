@@ -316,8 +316,13 @@ def title_page(data: Any) -> Any:
             if owned:
                 seasons.append({**plain(season), "episodes": owned,
                                 "episode_total": len(owned), "episode_owned": len(owned)})
-        have = sum(len(s["episodes"]) for s in seasons)
-        out.update(seasons=seasons, season_count=len(seasons), episode_total=have, episode_owned=have)
+        # specials apart, as on the household's own page (#3031)
+        special = sum(len(s["episodes"]) for s in seasons if s.get("season_number") == 0)
+        have = sum(len(s["episodes"]) for s in seasons) - special
+        if not have:
+            have, special = special, 0
+        out.update(seasons=seasons, season_count=len(seasons), episode_total=have, episode_owned=have,
+                   special_total=special, special_owned=special)
     return out
 
 

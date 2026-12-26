@@ -319,7 +319,7 @@ def _partial_credit_floor(expected_artist: str, actual_artist: str, aliases) -> 
 
 
 def _find_best_title_artist_match(recordings, expected_title, expected_artist,
-                                  aliases=None):
+                                  aliases=None, file_duration_s=None):
     """Return (best_recording, title_sim, artist_sim) — title weighted higher.
 
     Ties are broken in favour of a candidate whose VERSION matches the expected
@@ -333,7 +333,12 @@ def _find_best_title_artist_match(recordings, expected_title, expected_artist,
 
     Reversing the candidate order flipped the verdict between FAIL and PASS,
     which is what makes this a bug rather than a judgement call.
+
+    A draw that is left goes to the recording that runs the file's length: a
+    DJ edit and a radio edit of one song tie too, and only one of them is what
+    was fingerprinted (#3039).
     """
+    from core.matching.acoustid_candidates import durations_agree, recording_seconds
     expected_version = _detect_title_version(expected_title or '')
     best_rec = None
     best_title_sim = 0.0
@@ -346,7 +351,8 @@ def _find_best_title_artist_match(recordings, expected_title, expected_artist,
         artist_sim = _alias_aware_artist_sim(expected_artist, artist, aliases)
         combined = (title_sim * 0.6) + (artist_sim * 0.4)
         # Similarity dominates; version agreement only settles a draw.
-        key = (combined, 1 if _detect_title_version(title) == expected_version else 0)
+        key = (combined, 1 if _detect_title_version(title) == expected_version else 0,
+               1 if durations_agree(file_duration_s, recording_seconds(rec)) else 0)
         if best_key is None or key > best_key:
             best_key = key
             best_rec = rec
@@ -556,8 +562,21 @@ def _recording_identity(title: Optional[str]) -> str:
     return re.sub(r'\s+', ' ', s).strip()
 
 
+_RADIO_EDIT_RE = re.compile(r'\bradio\s*(?:edit|version)\b', re.IGNORECASE)
+
+
+def _only_a_radio_edit(title) -> bool:
+    """the title says "(Radio Edit)" and nothing else about the cut. an
+    instrumental or a remix cut for the radio is still another recording, and
+    so is a clean edit"""
+    rest, found = _RADIO_EDIT_RE.subn(' ', title or '')
+    rest = re.sub(r'(?<=[(\[])\s+|\s+(?=[)\]])', '', rest)      # "(Clean Radio Edit)" is "(Clean)"
+    return bool(found) and _detect_title_version(rest) == 'original'
+
+
 def _length_backs_expected_version(best_rec, matched_version,
-                                   file_duration_s, expected_duration_s) -> bool:
+                                   file_duration_s, expected_duration_s,
+                                   expected_version=None) -> bool:
     """Whether the file's length says it IS the version that was asked for,
     whatever the matched recording's title calls it (#1804).
 
@@ -566,6 +585,11 @@ def _length_backs_expected_version(best_rec, matched_version,
     mixes under the bare title, 77 tiesto 'suburban train' recordings from 49s
     to 627s) or the matched recording runs a different length than the file,
     so its version label belongs to some other cut.
+
+    a radio edit is the one label that also counts when the matched recording
+    runs the file's length: the plain title was asked for at that length, so
+    the source sells this very cut and only leaves the label out (#3039). an
+    instrumental runs the original's length as a rule, that says nothing.
 
     known and accepted: a remix asked for and the original delivered at the
     same length to within a few seconds now skips instead of failing. a skipped
@@ -578,7 +602,11 @@ def _length_backs_expected_version(best_rec, matched_version,
         return False
     if matched_version == 'original':
         return True
-    return duration_mismatches_strongly(file_duration_s, recording_seconds(best_rec or {}))
+    recording_s = recording_seconds(best_rec or {})
+    if (expected_version == 'original' and _only_a_radio_edit((best_rec or {}).get('title'))
+            and durations_agree(file_duration_s, recording_s)):
+        return True
+    return duration_mismatches_strongly(file_duration_s, recording_s)
 
 
 def evaluate(expected_title: str, expected_artist: str,
@@ -614,8 +642,8 @@ def evaluate(expected_title: str, expected_artist: str,
     ``expected_duration_s``: the length the metadata source gives for the
     expected track. with the file running that length, a version mismatch
     the title alone can't settle skips instead of failing (#1804). leave it
-    None when it isn't independent of the file (the library scan's db length
-    is the file's own).
+    None when it isn't independent of the file (the library's own length can
+    be; the scan passes the one kept from the import instead, #3039).
     """
     outcome = _evaluate(
         expected_title, expected_artist, recordings,
@@ -648,7 +676,7 @@ def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
     no_expected_artist = not normalize(expected_artist or '')
 
     best_rec, title_sim, artist_sim = _find_best_title_artist_match(
-        recordings, expected_title, expected_artist, aliases_provider,
+        recordings, expected_title, expected_artist, aliases_provider, file_duration_s,
     )
     if no_expected_artist:
         artist_sim = 1.0
@@ -757,7 +785,7 @@ def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
                     and artist_sim >= ARTIST_MATCH_THRESHOLD
                     and _length_backs_expected_version(
                         best_rec, matched_version,
-                        file_duration_s, expected_duration_s)):
+                        file_duration_s, expected_duration_s, expected_version)):
                 return out(Decision.SKIP,
                            f"File runs the length of the expected "
                            f"({expected_version}) version, AcoustID lists it "

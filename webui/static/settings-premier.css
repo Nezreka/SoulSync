@@ -153,7 +153,8 @@ body:not([data-side="video"]) #settings-page .save-button[data-state="rest"] { d
     #settings-page .save-button svg { display: none; }
     #settings-page .settings-group { padding: 16px !important; }
 }
-@media (prefers-reduced-motion: reduce) { #settings-page *, #settings-page *::before, #settings-page *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+/* not the rows that scroll sideways: their fade (scrollbars.css) is an animation by name only */
+@media (prefers-reduced-motion: reduce) { #settings-page *:not(.stg-tabbar, .hscroll-fade), #settings-page *::before, #settings-page *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 
 #settings-page .header-actions { flex: 0 0 auto; }
 

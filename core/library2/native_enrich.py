@@ -1478,10 +1478,29 @@ def split_confirmed(conn, artist_id: int, parts: Iterable[str]) -> bool:
     Names alone (a ";", the album's artist inside the name, parts the
     library knows) only propose a split. Nothing splits a combined artist on
     its own without this; Split Artists files a finding the user confirms.
+
+    One name says it itself: "A • B" is how Navidrome writes a song's artists
+    (#3038). With an A and a B of their own in the library, and no provider
+    that knows the whole as an act, that is a list.
     """
     from core.matching.artist_credit import credits_confirm
 
-    return credits_confirm(parts, _ghost_credit_evidence(conn, artist_id))
+    parts = list(parts)
+    return (credits_confirm(parts, _ghost_credit_evidence(conn, artist_id))
+            or _bulleted_list(conn, artist_id, parts))
+
+
+def _bulleted_list(conn, artist_id: int, parts: List[str]) -> bool:
+    from core.matching.artist_credit import tokens
+
+    row = conn.execute(f"SELECT a.name, {_IDENTIFIED_SQL} FROM lib2_artists a WHERE a.id=?",
+                       (int(artist_id),)).fetchone()
+    if row is None or row[1]:
+        return False
+    names, seps = tokens(row[0])
+    if len(names) < 2 or list(names) != parts or any(raw.strip() != "•" for _kind, raw in seps):
+        return False
+    return all(_component_artist_id(conn, name) not in (None, int(artist_id)) for name in names)
 
 
 def settle_new_album_artist(database: Any, album_id: int, **_ignored: Any) -> bool:

@@ -263,6 +263,40 @@ def test_two_plays_at_once_convert_once(songs, cache, monkeypatch):
 
 
 @real
+def test_a_song_is_read_ahead_in_big_pieces(songs, cache, tmp_path, monkeypatch):
+    """a busy drive makes every small read wait in line"""
+    read, real = [], SC._read_ahead
+
+    def noted(path, stop):
+        read.append((path, stop.is_set()))
+        real(path, stop)
+    monkeypatch.setattr(SC, "_read_ahead", noted)
+    src = _copy(songs, "alac", tmp_path)
+    SC.ready_path(SC.look(str(src)))
+    assert read == [(str(src), False)]
+
+    # it goes through the whole file, and stops when ffmpeg is done with it
+    big = tmp_path / "big.flac"
+    big.write_bytes(b"x" * 1000)
+    monkeypatch.setattr(SC, "PIECE", 100)
+
+    class Counted(threading.Event):
+        asked = 0
+
+        def is_set(self):
+            self.asked += 1
+            return super().is_set()
+    stop = Counted()
+    real(str(big), stop)
+    assert stop.asked == 11
+    stop, stop.asked = Counted(), 0
+    stop.set()
+    real(str(big), stop)
+    assert stop.asked == 1
+    # a file that's gone is ffmpeg's to report
+    real(str(tmp_path / "gone.flac"), threading.Event())
+
+
 def test_a_failed_conversion_says_so_and_isnt_hammered(songs, cache, tmp_path):
     bad = tmp_path / "broken.aiff"
     bad.write_bytes(b"FORM" + os.urandom(2000))
@@ -561,6 +595,9 @@ def test_playable_offers_the_smaller_copy(client, loud, songs):
     body = client.get("/api/player/playable/track/loud?kbps=128").get_json()
     assert body["url"] == "/api/player/stream/track/loud?kbps=128" and body["mime"] == "audio/mp4"
     assert body["smaller"]["kbps"] == 128
+    # and on the bytes, for a player that loads them ahead
+    assert client.get("/api/player/stream/track/loud?kbps=128").headers["X-Song-Kbps"] == "128"
+    assert "X-Song-Kbps" not in client.get("/api/player/stream/track/mp3?kbps=128").headers
     small = client.get("/api/player/playable/track/mp3?kbps=128").get_json()
     assert small["url"] == "/api/player/stream/track/mp3" and "smaller" not in small
 

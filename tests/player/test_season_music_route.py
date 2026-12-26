@@ -79,3 +79,15 @@ def test_a_slow_or_failed_read_leaves_the_others(world):
     P._music_disk_path().unlink()
     monkeypatch.setattr(season_music, "read", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("locked")))
     assert ids() == ["music-genre-jazz"]
+
+def test_music_off_for_the_server_has_no_channels(world):
+    from core import sides
+    ids, state, monkeypatch = world
+    assert ids()
+    saved = sides._check
+    sides.set_check(lambda side: side == "music")
+    try:
+        assert ids() == []
+    finally:
+        sides.set_check(saved)
+    assert ids()

@@ -524,6 +524,7 @@
 
 /* ---------- the new-releases shelf ---------- */
 .shelf {
+  composes: hscroll-fade from global;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(156px, 176px);

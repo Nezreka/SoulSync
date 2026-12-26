@@ -323,6 +323,7 @@
 }
 
 .rail {
+  composes: hscroll-fade from global;
   position: sticky;
   top: 16px;
   display: flex;

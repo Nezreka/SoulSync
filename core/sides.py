@@ -11,9 +11,10 @@ on preview pictures and skip markers.
 a side is OFF for the server when every profile has it hidden AND an admin
 paused its background jobs (Settings > Appearance > Customize SoulSync, the
 same card). that's ``ui_features.side_off``; web_server hands it in with
-``set_check`` (this module can't read the profiles). music is always on, and
-music videos are part of music. "Music only" turns all of them off at once
-(#2973), and so does SOULSYNC_MUSIC_ONLY=1 for whoever runs the server.
+``set_check`` (this module can't read the profiles). music videos are part of
+music. "Music only" turns the four beside it off at once (#2973), and so does
+SOULSYNC_MUSIC_ONLY=1 for whoever runs the server. music itself goes off by
+its own switch (#3051), and is always on when nothing else is.
 
 every worker of a side registers here with a start and a stop. at boot a
 side that's off starts nothing; ``apply`` (after a switch flips, and on a slow
@@ -36,7 +37,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-SIDES = ("video", "audiobooks", "podcasts", "games")
+# the four beside music, and music itself, which can be off too (#3051,
+# core.music_side): the switch for it is ui_features.set_side like the rest
+EXTRA_SIDES = ("video", "audiobooks", "podcasts", "games")
+SIDES = ("music",) + EXTRA_SIDES
 LABELS = {"video": "Movies & TV", "audiobooks": "Audiobooks", "podcasts": "Podcasts",
           "games": "Games", "music": "Music"}
 
@@ -73,7 +77,7 @@ def forget() -> None:
 
 
 def is_off(side: str, clock: Callable[[], float] = time.monotonic) -> bool:
-    """True when this side is off for the whole server. music never is."""
+    """True when this side is off for the whole server."""
     if side not in SIDES:
         return False
     with _lock:
@@ -387,6 +391,6 @@ def _reset_for_tests() -> None:
     _reconciler = None
 
 
-__all__ = ["SIDES", "LABELS", "MUSIC_ONLY_ENV", "music_only_env", "set_check", "forget", "is_off", "is_on", "off_sides", "register",
+__all__ = ["SIDES", "EXTRA_SIDES", "LABELS", "MUSIC_ONLY_ENV", "music_only_env", "set_check", "forget", "is_off", "is_on", "off_sides", "register",
            "workers", "apply", "changed", "start_reconciler", "stop_reconciler", "stop_all", "state",
            "side_for_path", "refuse", "closed", "lazy_module"]

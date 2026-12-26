@@ -22,7 +22,14 @@ logger = get_logger("sample.analyze")
 # Bump when the analysis algorithm changes; the worker skips tracks already
 # analyzed at the current version.
 # v3: adds the musical key.
-ANALYZER_VERSION = 3
+# v4: the tempo between two steps of the beat tracker's grid (#3034).
+ANALYZER_VERSION = 4
+
+# measured on 131 songs with a bpm in their tags: where both estimators land
+# on the same tempo it is the tag's on four of five, where they don't on one
+# of four. a clear beat (the song analysis' own bar) counts by itself
+_SAME_TEMPO = 0.04
+SURE_TEMPO = 0.5
 
 # Analysis runs at 22050 Hz (librosa's canonical rate): ~4x fewer samples
 # through the STFT than 44.1k source audio, with no measurable BPM loss
@@ -122,10 +129,27 @@ def decode_mono(file_path: str) -> Tuple[Any, int]:
     return mono, sr
 
 
+def _tempo_of(y: Any, sr: int, beats: float) -> Tuple[float, bool]:
+    """(bpm, whether it is sure). ``beats`` is the beat tracker's answer, a
+    whole number of onset frames: 140 comes out as 143.6, the next step of its
+    grid. the song analysis reads between the frames (#3034)"""
+    try:
+        from core.analysis.features import tempo
+        exact, confidence = tempo(y, sr)
+    except Exception:  # noqa: BLE001 - the beat tracker's answer is still one
+        logger.debug("precise tempo skipped", exc_info=True)
+        return round(beats, 1), False
+    if not exact:
+        return round(beats, 1), False
+    if beats > 0 and abs(exact / beats - 1) <= _SAME_TEMPO:
+        return exact, True
+    return (exact, True) if confidence >= SURE_TEMPO else (round(beats, 1), False)
+
+
 def analyze_track(file_path: str) -> Dict[str, Any]:
     """Full analysis for one track: BPM, onset times, duration.
 
-    Returns {"bpm": float, "onsets": [seconds...], "duration_s": float,
+    Returns {"bpm": float, "bpm_sure": bool, "onsets": [seconds...], "duration_s": float,
              "key": {"name", "confidence"} | None, "analyzer_version": int}.
 
     Performance: the audio is downsampled to 22050 Hz once, and the onset
@@ -154,12 +178,13 @@ def analyze_track(file_path: str) -> Dict[str, Any]:
     tempo_raw, _ = librosa.beat.beat_track(
         onset_envelope=onset_envelope, sr=_ANALYSIS_SR
     )
-    bpm = round(float(np.atleast_1d(tempo_raw)[0]), 1)
+    bpm, bpm_sure = _tempo_of(y, _ANALYSIS_SR, float(np.atleast_1d(tempo_raw)[0]))
 
     from .key import detect_key
 
     return {
         "bpm": bpm,
+        "bpm_sure": bpm_sure,
         "onsets": onsets,
         "duration_s": round(duration_s, 3),
         "key": detect_key(y, _ANALYSIS_SR),

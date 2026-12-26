@@ -579,6 +579,12 @@ NATIVE_SUBJECT_FINDING_TYPES = frozenset({
 })
 
 
+# an album of the review gained or lost an id since the scan: it can never be
+# applied as reviewed, so it closes and the next run files it as it is now
+_RELEASES_CHANGED = ('These albums changed since the scan, so this review is closed. '
+                     'Album Tag Consistency files it again on its next run if it still holds')
+
+
 def _stale_legacy_subject(entity_id) -> Optional[Dict[str, Any]]:
     """Refuse a finding that names a legacy row, or None to carry on.
 
@@ -827,8 +833,17 @@ SPLIT_NEEDS_CONFIRMATION = (
 )
 
 RETAG_NO_COVER_FOUND = (
-    "No cover art was found for this album on any source. Open the album in the Library, "
-    "pick one with Change Cover, then apply again."
+    "No cover art was found for this album on any source. Open the album in the Library "
+    "and pick one with Change Cover."
+)
+
+RETAG_KEEPS_FILE_COVER = (
+    "No source has a cover for this album. The library keeps showing the one in the file."
+)
+
+RETAG_COVER_NOT_ASKED = (
+    "A cover source did not answer, so nobody knows yet if there is a cover for this album. "
+    "Try again later."
 )
 
 
@@ -3089,7 +3104,7 @@ class RepairWorker:
             # its snapshot is refreshed in place.
             if file_path is not None:
                 cursor.execute("""
-                    SELECT id, status, resolved_at, details_json, entity_id
+                    SELECT id, status, resolved_at, details_json, entity_id, user_action
                     FROM repair_findings
                     WHERE job_id=? AND finding_type=?
                       AND status IN ('pending','resolved','dismissed')
@@ -3121,7 +3136,7 @@ class RepairWorker:
                 # "pending" are hundreds of thousands of rows on a big library,
                 # and it read every one of them for each finding
                 cursor.execute(f"""
-                    SELECT id, status, resolved_at, details_json, entity_id
+                    SELECT id, status, resolved_at, details_json, entity_id, user_action
                     FROM repair_findings
                     WHERE job_id=? AND finding_type=?
                       AND +status IN ('pending','resolved','dismissed')
@@ -3177,7 +3192,10 @@ class RepairWorker:
                         json.dumps(enriched_details) if enriched_details else '{}',
                         existing_id,
                     ))
-                    if finding_type == 'native_duplicate_releases':
+                    if finding_type in ('native_duplicate_releases', 'native_duplicate_tracks'):
+                        # the file may stand under another song now: filed under
+                        # the old one, the scan closed the review it had just
+                        # refreshed (#3038)
                         cursor.execute("UPDATE repair_findings SET entity_id=? WHERE id=?", (entity_id, existing_id))
                     conn.commit()
                     from core.library2.validation import notify_changes
@@ -3197,6 +3215,10 @@ class RepairWorker:
                     # snapshot is suppressed; a new file/target may surface.
                     if _dismissal_holds(previous):
                         return False
+                    continue
+                # closed because it was out of date, never fixed: the problem is
+                # still there, so it is filed again (#3038)
+                if len(previous) > 5 and previous[5] == 'obsolete':
                     continue
                 # A replaced file or changed target is new information and may
                 # surface immediately. An unchanged (or pre-fingerprint)
@@ -6187,6 +6209,8 @@ class RepairWorker:
         release = details.get('_fix_action') == 'overwrite_manual'
         cover_enabled = (options is None or options['cover_art'] != 'skip') and (selected is None or 'cover_art' in selected)
         no_cover_found = False
+        cover_not_asked = False
+        only_cover = selected is not None and set(selected) <= {'cover_art'}
 
         try:
             # A finding's path and hand-tag status may have changed since scan.
@@ -6197,11 +6221,25 @@ class RepairWorker:
                 if not allowed:
                     return {'success': True, 'action': 'preserved_hand_tags', 'message': 'Hand-tagged file preserved'}
             if cover_enabled and validation.get('checks', {}).get('artwork_database') == 'missing':
+                from contextlib import closing
+                from core.library2 import no_cover
                 from core.library2.provider_adapters import fetch_artwork_url
+                from core.lookup_failures import watch_lookup_failures
                 reference = validation.get('reference') or {}
-                art = fetch_artwork_url('album', artist_name=reference.get('artist_name') or '',
-                                        album_title=reference.get('album_title') or '',
-                                        source_ids=self._album_art_ids(validation.get('album_id')))
+                with closing(self.db._get_connection()) as conn:
+                    known_empty = (not details.get('_explicit_single_fix')
+                                   and no_cover.nobody_has_one(conn, validation.get('album_id')))
+                art = None
+                if not known_empty:
+                    # one album is one question, however many of its files
+                    # have a finding. a person asking for this one asks again
+                    with watch_lookup_failures() as health:
+                        art = fetch_artwork_url('album', artist_name=reference.get('artist_name') or '',
+                                                album_title=reference.get('album_title') or '',
+                                                source_ids=self._album_art_ids(validation.get('album_id')))
+                    cover_not_asked = not art and health.count > 0
+                    if not art and not cover_not_asked:
+                        no_cover.remember(self.db, validation['album_id'])
                 if art:
                     conn = self.db._get_connection()
                     try:
@@ -6214,13 +6252,14 @@ class RepairWorker:
                     # the album has no cover and no source has one. the fix
                     # used to write nothing, fail its own check and answer
                     # "Repair is incomplete or could not be verified", with
-                    # nothing in the log to say why
+                    # nothing in the log to say why. it goes on: another file
+                    # of the album may have a cover this one can take, and its
+                    # own can go to the folder. stopping here left a finding
+                    # about nothing but the cover open for good (#2890)
                     no_cover_found = True
                     logger.warning("Library re-tag: no cover art found on any source for %s - %s (%s)",
                                    reference.get('artist_name') or '?', reference.get('album_title') or '?',
                                    entity_id)
-                    if selected is not None and set(selected) <= {'cover_art'}:
-                        return {'success': False, 'error': RETAG_NO_COVER_FOUND}
             stats = retag.write_tags(
                 self.db, [native_track_id],
                 embed_cover=cover_enabled and bool(validation or options), overwrite_manual=release,
@@ -6280,6 +6319,11 @@ class RepairWorker:
         if no_cover_found:
             # the tags were written; the cover is what keeps the finding open
             result['incomplete_reason'] = RETAG_NO_COVER_FOUND
+            if only_cover and not numbers_held and not stats.get('written'):
+                own = validation['checks'].get('cover')
+                if cover_not_asked and own == 'missing':
+                    return {'success': False, 'error': RETAG_COVER_NOT_ASKED, 'retryable': True}
+                result['message'] = RETAG_KEEPS_FILE_COVER if own == 'correct' else RETAG_NO_COVER_FOUND
         return result
 
     def _album_art_ids(self, album_id) -> dict:
@@ -7024,7 +7068,9 @@ class RepairWorker:
             if artist_result is not None:
                 return artist_result
             if found_gone and not wanted:
-                return {'success': False, 'error': (
+                # what this was filed for is gone, so no retry can apply it:
+                # it retires, and the next scan looks again (#2890)
+                return {'success': False, 'stale': True, 'error': (
                     'The cover a source had when this was found no longer loads, and there is '
                     'no other cover to copy. Use Change cover to pick one')}
             if wanted:
@@ -8111,8 +8157,7 @@ class RepairWorker:
                 # an album of the split is gone: nothing left to repair (#2624)
                 return {'success': False, 'stale': True, 'error': str(exc)}
             if state != details.get('split_catalogue_state'):
-                return {'success': False, 'retryable': True,
-                        'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
+                return {'success': False, 'stale': True, 'error': _RELEASES_CHANGED}
             track_ids = file_under(conn, album_ids, owner)
             if values.get('musicbrainz_albumid'):
                 # the release id the finding showed, where the library has none
@@ -8216,7 +8261,7 @@ class RepairWorker:
                     # an album of the split is gone: nothing left to repair (#2624)
                     return {'success': False, 'stale': True, 'error': str(exc)}
                 if state != details.get('split_catalogue_state'):
-                    return {'success': False, 'retryable': True, 'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
+                    return {'success': False, 'stale': True, 'error': _RELEASES_CHANGED}
             finally:
                 conn.close()
 

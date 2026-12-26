@@ -9,6 +9,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { sidesOffKey } from './sides-off';
+
 export const FEATURES_CHANGED_EVENT = 'ss:features-changed';
 
 export type FeatureId =
@@ -60,14 +62,6 @@ export function useHiddenPages(): string[] {
   return key ? key.split(' ') : [];
 }
 
-/** the sides (video, audiobooks, podcasts, games) off for the whole server
- *  (#2783), space separated; none without a shell */
-function sidesOffKey(): string {
-  // the live answer once loaded, else what the page was served with
-  const live = window.SoulSyncFeatures?.get().payload?.sides_off;
-  return (live ?? window.SOULSYNC_SIDES_OFF ?? []).join(' ');
-}
-
 export function useSidesOff(): string[] {
   const key = useSyncExternalStore(subscribe, sidesOffKey, () => '');
   return key ? key.split(' ') : [];
@@ -87,14 +81,36 @@ export function openFeaturePicker(): void {
   window.openFeaturePicker?.();
 }
 
-export type SideId = 'video' | 'audiobooks' | 'podcasts' | 'games';
+export type SideId = 'music' | 'video' | 'audiobooks' | 'podcasts' | 'games';
 
 export const SIDE_LABELS: Record<SideId, string> = {
+  music: 'Music',
   video: 'Movies & TV',
   audiobooks: 'Audiobooks',
   podcasts: 'Podcasts',
   games: 'Games',
 };
+
+/** music's own pages, gone while it's off for the server (#3051). the same
+ *  list as MUSIC_PAGES in core/ui_features.py */
+export const MUSIC_PAGES: ReadonlySet<string> = new Set([
+  'dashboard',
+  'search',
+  'discover',
+  'charts',
+  'news',
+  'shows',
+  'releases',
+  'sync',
+  'playlist-explorer',
+  'library',
+  'artist-detail',
+  'label-detail',
+  'import',
+  'stats',
+  'sample-studio',
+  'hydrabase',
+]);
 
 /** true while this side is off for the whole server (#2783) */
 export function useSideOff(side: SideId | null | undefined): boolean {

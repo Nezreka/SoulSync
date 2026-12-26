@@ -329,13 +329,16 @@ class VideoEnrichmentEngine:
             self.db.refresh_volatile("show", show_id, result.get("metadata"))
         nums = []
         try:
-            nums = [s["season_number"] for s in (result.get("metadata") or {}).get("seasons") or []]
+            all_seasons = (result.get("metadata") or {}).get("seasons") or []
+            nums = [s["season_number"] for s in all_seasons]
             if recent_seasons_only:
                 nums = _latest_seasons(nums)    # current season(s) + specials gain new episodes
             # mark_synced only when we pulled the FULL season list — a scoped refresh must
             # not claim the show is fully synced (the background pass finishes the rest).
             w._cascade_episodes(show_id, result["id"], nums,
-                                mark_synced=not recent_seasons_only)
+                                mark_synced=not recent_seasons_only,
+                                tmdb_seasons=[s["season_number"] for s in all_seasons
+                                              if s.get("episode_count") != 0])
         except Exception:
             logger.exception("refresh_show_art: episode cascade failed for show %s", show_id)
         # TVDB episode GAP-FILL — TMDB is often slow on just-aired / reality-TV episode
@@ -359,6 +362,12 @@ class VideoEnrichmentEngine:
                 continue
             if eps:
                 try:
+                    # TVDB may cut the show at other places: its S2E1 is then
+                    # not the S2E1 here (#3036)
+                    from core.video.numbering import gap_fill
+                    eps = gap_fill(sn, eps, self.db.episode_days(show_id))
+                    if not eps:
+                        continue
                     self.db.backfill_episodes(show_id, sn, eps)
                 except Exception:   # noqa: BLE001
                     logger.debug("tvdb episode backfill failed (show %s S%s)", show_id, sn, exc_info=True)

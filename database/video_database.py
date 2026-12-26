@@ -1765,6 +1765,33 @@ class VideoDatabase:
             if requeued:
                 logger.info("tvdb: %d show(s) queued once to read their linked ids", requeued)
 
+        # a season's tail was filed under TVDB's next season even where TMDB has
+        # that season itself (Hunter x Hunter, Dragon Ball Z Kai): episodes twice
+        # in the list, or lost under another one's number (#3036). the full sync
+        # puts it right but is one-time, so those shows go through it once more:
+        # a missing row that repeats another season's episode, or a season that
+        # starts weeks away from where TVDB, already asked, starts it
+        if conn.execute("SELECT 1 FROM video_settings WHERE key = ?",
+                        (VideoDatabase._SEASON_CUT_MARKER,)).fetchone() is None:
+            requeued = conn.execute(
+                "UPDATE shows SET episodes_synced = 0 WHERE episodes_synced = 1 "
+                "AND tmdb_id IS NOT NULL AND id IN ("
+                "SELECT show_id FROM episodes WHERE season_number > 0 AND air_date <> '' "
+                "AND title <> '' AND title NOT GLOB 'Episode [0-9]*' "
+                "GROUP BY show_id, air_date, title HAVING COUNT(DISTINCT season_number) > 1 "
+                "AND SUM(server_id IS NULL AND COALESCE(has_file, 0) = 0) > 0 "
+                "UNION SELECT s.id FROM shows s JOIN tvdb_episode_cache t ON t.tvdb_id = s.tvdb_id "
+                "JOIN episodes e ON e.show_id = s.id AND e.season_number = t.season_number "
+                "AND e.episode_number = 1 WHERE t.season_number > 1 AND e.air_date <> '' "
+                "AND json_extract(t.episodes, '$[0][0]') = 1 "
+                "AND ABS(julianday(json_extract(t.episodes, '$[0][1]')) "
+                "        - julianday(substr(e.air_date, 1, 10))) > 7)").rowcount
+            conn.execute("INSERT INTO video_settings (key, value) VALUES (?, '1') "
+                         "ON CONFLICT(key) DO UPDATE SET value = '1'",
+                         (VideoDatabase._SEASON_CUT_MARKER,))
+            if requeued:
+                logger.info("episodes: %d show(s) queued once to sort out their seasons", requeued)
+
         # the chart presets are named by kind now ("Trending Movies This Week",
         # not two "Trending This Week"). one made from the old preset and never
         # renamed or changed takes the new name, once. and the saved members
@@ -1793,6 +1820,7 @@ class VideoDatabase:
                 "'$.markers_write', json('false'))")
 
     _SEASON_MONITOR_MARKER = "season_monitor_backfill_done"
+    _SEASON_CUT_MARKER = "season_cut_resync_done"
     _STREAMING_COUNT_MARKER = "streaming_count_backfill_done"
     _TRAKT_LISTS_MARKER = "trakt_lists_backfill_done"
     _TVDB_REMOTE_IDS_MARKER = "tvdb_remote_ids_backfill_done"
@@ -3671,6 +3699,141 @@ class VideoDatabase:
                 f"SELECT 1 FROM episodes WHERE show_id=? AND season_number=? "
                 f"AND episode_number IN ({marks}) AND server_id IS NOT NULL LIMIT 1",
                 [show_id, season_number] + nums).fetchone() is not None
+        finally:
+            conn.close()
+
+    def server_episode_titles(self, show_id: int) -> list:
+        """[(season, episode, title)] of the regular episodes the media server
+        itself has. soulsync's own placements ('ss:') say nothing about how
+        the server numbers a show, so they are left out."""
+        conn = self._get_connection()
+        try:
+            return [tuple(r) for r in conn.execute(
+                "SELECT season_number, episode_number, title FROM episodes WHERE show_id=? "
+                "AND season_number>0 AND server_id IS NOT NULL AND server_id NOT LIKE 'ss:%'",
+                (int(show_id),))]
+        finally:
+            conn.close()
+
+    def episode_days(self, show_id: int) -> dict:
+        """{(season, episode): (air date, title)} of a show"""
+        conn = self._get_connection()
+        try:
+            return {(r[0], r[1]): (r[2], r[3]) for r in conn.execute(
+                "SELECT season_number, episode_number, air_date, title FROM episodes WHERE show_id=?",
+                (int(show_id),))}
+        finally:
+            conn.close()
+
+    def settle_episodes(self, show_id: int, listed: dict) -> int:
+        """tidy a show after its whole episode list was pulled. ``listed`` is
+        {(season, episode): episode} as it was just written (#3036).
+
+        an episode listed under one number and also there as a missing row
+        under another (a season split another way before) is one episode: the
+        row that isn't listed goes and its wish moves over. and a row that
+        still carries another listed episode's name and picture gets its own.
+        rows with a file or a server id keep both. Returns rows dropped."""
+        from core.video.numbering import _day, _plain_title
+        regular = {k: e for k, e in (listed or {}).items() if k[0] > 0}
+        if not regular:
+            return 0
+        seasons = {k[0] for k in regular}
+        by_day, by_title = {}, {}
+        for k, e in regular.items():
+            if _day(e.get("air_date")):
+                by_day.setdefault(_day(e["air_date"]), []).append(k)
+            if _plain_title(e.get("title")):
+                by_title.setdefault(_plain_title(e["title"]), set()).add(k)
+        conn = self._get_connection()
+        try:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, season_number, episode_number, title, air_date, server_id, has_file "
+                "FROM episodes WHERE show_id=? AND season_number>0", (int(show_id),))]
+            doubles, missing = {}, {}
+            for r in rows:
+                key = (r["season_number"], r["episode_number"])
+                name = _plain_title(r["title"])
+                if key in regular:
+                    own = _plain_title(regular[key].get("title"))
+                    if own and name and name != own and (by_title.get(name) or set()) - {key} and (
+                            r["server_id"] is None or str(r["server_id"]).startswith("ss:")):
+                        e = regular[key]
+                        conn.execute(
+                            "UPDATE episodes SET title=?, overview=?, still_url=?, rating=?, "
+                            "runtime_minutes=? WHERE id=?",
+                            (e.get("title"), e.get("overview"), e.get("still_url"), e.get("rating"),
+                             e.get("runtime_minutes"), r["id"]))
+                elif r["server_id"] is None and not r["has_file"] and _day(r["air_date"]):
+                    missing.setdefault(_day(r["air_date"]), []).append((key, name))
+            for day, left in missing.items():
+                there = by_day.get(day) or []
+                for key, name in left:
+                    same = [k for k in there if name and _plain_title(regular[k].get("title")) == name]
+                    if not same and key[0] not in seasons and len(there) == len(left) == 1:
+                        same = there        # one that day on both sides, named in another language
+                    if len(same) == 1:
+                        doubles.setdefault(key[0], {})[key[1]] = same[0]
+            conn.commit()
+        finally:
+            conn.close()
+        gone = sum(self.retire_renumbered_episodes(show_id, s, m) for s, m in doubles.items())
+        if doubles:
+            conn = self._get_connection()
+            try:
+                conn.execute(
+                    "DELETE FROM seasons WHERE show_id=? AND server_id IS NULL AND season_number IN (%s) "
+                    "AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.season_id=seasons.id)"
+                    % ",".join("?" * len(doubles)), (int(show_id), *doubles))
+                conn.commit()
+            finally:
+                conn.close()
+        return gone
+
+    def drop_vacated_episodes(self, show_id: int, episode_ids, batch: str) -> int:
+        """drop the episodes a refile emptied that no provider knows: no file,
+        no air date, no TVDB id. they were only made because a pack was filed
+        by its own numbers (#3036). what each was is kept with the batch's
+        history, so an undo can put it back. Returns rows dropped."""
+        conn = self._get_connection()
+        try:
+            gone = 0
+            for eid in {int(i) for i in episode_ids or []}:
+                row = conn.execute(
+                    "SELECT id, season_number, episode_number, title FROM episodes WHERE id=? "
+                    "AND show_id=? AND season_number>0 AND COALESCE(air_date, '')='' AND tvdb_id IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.episode_id=episodes.id)",
+                    (eid, int(show_id))).fetchone()
+                if not row:
+                    continue
+                conn.execute("UPDATE video_file_changes SET snapshot=? WHERE batch=? AND from_episode_id=?",
+                             (json.dumps(dict(row)), batch, eid))
+                conn.execute("DELETE FROM episodes WHERE id=?", (eid,))
+                conn.execute("DELETE FROM seasons WHERE show_id=? AND season_number=? AND NOT EXISTS "
+                             "(SELECT 1 FROM episodes e WHERE e.season_id=seasons.id)",
+                             (int(show_id), row["season_number"]))
+                gone += 1
+            conn.commit()
+            return gone
+        finally:
+            conn.close()
+
+    def restore_vacated_episode(self, show_id: int, was: dict) -> bool:
+        """put back an episode drop_vacated_episodes took, under its old id"""
+        conn = self._get_connection()
+        try:
+            s, e = int(was["season_number"]), int(was["episode_number"])
+            conn.execute("INSERT OR IGNORE INTO seasons (show_id, season_number) VALUES (?, ?)",
+                         (int(show_id), s))
+            conn.execute(
+                "INSERT OR IGNORE INTO episodes (id, show_id, season_id, season_number, episode_number, title) "
+                "SELECT ?, show_id, id, season_number, ?, ? FROM seasons WHERE show_id=? AND season_number=?",
+                (int(was["id"]), e, was.get("title"), int(show_id), s))
+            conn.commit()
+            return conn.execute("SELECT 1 FROM episodes WHERE id=? AND show_id=?",
+                                (int(was["id"]), int(show_id))).fetchone() is not None
+        except (sqlite3.Error, KeyError, TypeError, ValueError):
+            return False
         finally:
             conn.close()
 
@@ -10162,10 +10325,20 @@ class VideoDatabase:
                 "episodes": ep_list,
             })
 
-        total = len(eps)
-        owned_total = sum(1 for e in eps if e["has_file"])
-        watched_eps = (show["watched_episodes"] or 0) if watcher is None else \
-            sum(1 for e in eps if (e["play_count"] or 0) > 0)
+        # the show's own numbers leave the specials out: a complete show read as
+        # one with episodes missing (#3031). one that is nothing but specials
+        # counts those, there is nothing else to say about it
+        specials = [e for e in eps if e["season_number"] == 0]
+        counted = [e for e in eps if e["season_number"] != 0] or specials
+        extra = specials if counted is not specials else []
+        total = len(counted)
+        owned_total = sum(1 for e in counted if e["has_file"])
+        if watcher is None:
+            # the server's own count has the watched specials in it
+            watched_eps = max(0, (show["watched_episodes"] or 0)
+                              - sum(1 for e in extra if (e["play_count"] or 0) > 0))
+        else:
+            watched_eps = sum(1 for e in counted if (e["play_count"] or 0) > 0)
         return {
             "kind": "show", "id": show["id"], "title": show["title"], "year": show["year"],
             "sort_title": show["sort_title"],
@@ -10200,6 +10373,7 @@ class VideoDatabase:
             "monitored": bool(show["monitored"]),
             "season_count": len(out_seasons),
             "episode_total": total, "episode_owned": owned_total,
+            "special_total": len(extra), "special_owned": sum(1 for e in extra if e["has_file"]),
             "seasons": out_seasons,
             # Continue Watching: the episode to play next (None until something
             # has actually been watched — a fresh show has no 'continue' story)
@@ -13623,11 +13797,14 @@ class VideoDatabase:
     # Unaired episodes and unmonitored ones (an unmonitored Specials season,
     # say) are not gaps, so they no longer drag the bar down. Same aired rule
     # as missing_episode_rows. Shared by the Library grid and Watchlist cards.
+    # Specials are extras, not episodes: 24 of them beside a complete show of
+    # 24 read as 24/48 (#3031).
     _SHOW_EPS_WANTED = ("e.has_file=1 OR (e.monitored=1 AND e.air_date IS NOT NULL "
                         "AND substr(e.air_date, 1, 10) <= date('now'))")
-    _EPS_COLS = ("(SELECT COUNT(*) FROM episodes e WHERE e.show_id=s.id AND ("
+    _EPS_COLS = ("(SELECT COUNT(*) FROM episodes e WHERE e.show_id=s.id AND e.season_number<>0 AND ("
                  + _SHOW_EPS_WANTED + ")) AS episode_count, "
-                 "(SELECT COUNT(*) FROM episodes e WHERE e.show_id=s.id AND e.has_file=1) AS owned_count")
+                 "(SELECT COUNT(*) FROM episodes e WHERE e.show_id=s.id AND e.season_number<>0 "
+                 "AND e.has_file=1) AS owned_count")
 
     def _effective_shows(self, conn, server_source, profile_id: int = 1,
                          loose_status: bool = False) -> list[dict]:
@@ -18347,7 +18524,7 @@ class VideoDatabase:
                 # reads 8/8 in this filter
                 where.append("EXISTS (SELECT 1 FROM episodes e WHERE e.show_id=s.id AND e.has_file=1) "
                              "AND EXISTS (SELECT 1 FROM episodes e WHERE e.show_id=s.id AND e.has_file=0 "
-                             "AND e.monitored=1 AND e.air_date IS NOT NULL "
+                             "AND e.season_number<>0 AND e.monitored=1 AND e.air_date IS NOT NULL "
                              "AND substr(e.air_date, 1, 10) <= date('now'))")
             elif status == "watched":
                 where.append(f"COALESCE({s_watched}, 0) > 0")

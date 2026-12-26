@@ -128,7 +128,7 @@ def test_listenbrainz_playing_now_payload(monkeypatch):
 
 
 def test_lastfm_update_now_playing_is_signed(monkeypatch):
-    monkeypatch.setattr("core.lastfm_client.key_rejection", lambda key: None)
+    monkeypatch.setattr("core.lastfm_client.key_rejection", lambda key, writes=False: None)
     client = LastFMClient(api_key="k", api_secret="s", session_key="sess")
     client.session.post = Mock(return_value=_response({"nowplaying": {}}))
     assert client.update_now_playing("Artist", "Song", "Album", 200) is True
@@ -138,7 +138,7 @@ def test_lastfm_update_now_playing_is_signed(monkeypatch):
 
 
 def test_lastfm_refused_key_sends_nothing(monkeypatch):
-    monkeypatch.setattr("core.lastfm_client.key_rejection", lambda key: object())
+    monkeypatch.setattr("core.lastfm_client.key_rejection", lambda key, writes=False: object())
     client = LastFMClient(api_key="k", api_secret="s", session_key="sess")
     client.session.post = Mock()
     assert client.update_now_playing("Artist", "Song") is False

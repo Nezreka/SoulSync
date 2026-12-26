@@ -656,16 +656,19 @@ def get_audio_quality_string(file_path, *, claimed_format=None, claimed_bitrate=
         return ""
 
 
-def probe_audio_quality(file_path: str):
+def probe_audio_quality(file_path: str, *, ext: str = ""):
     """Read the actual file and return an AudioQuality with real measured values.
 
     Uses mutagen to extract sample_rate, bit_depth, and bitrate from the
     downloaded file — these are ground-truth values, not estimates.
     Returns None when the file cannot be read.
+
+    ``ext``: the real extension of a file that sits under another one (a
+    quarantined file).
     """
     from core.quality.model import AudioQuality
     try:
-        ext = os.path.splitext(file_path)[1].lower().lstrip('.')
+        ext = (ext or os.path.splitext(file_path)[1]).lower().lstrip('.')
 
         if ext == 'flac':
             from mutagen.flac import FLAC

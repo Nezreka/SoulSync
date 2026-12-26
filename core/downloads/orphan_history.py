@@ -26,6 +26,7 @@ def find_orphan_history_ids(
     *,
     min_for_safety: int = 5,
     deletable: Callable[[dict], bool] | None = None,
+    reachable: Callable[[dict], Any] | None = None,
 ) -> dict:
     """Return ``{'orphan_ids', 'checked', 'suspicious'}``.
 
@@ -39,6 +40,10 @@ def find_orphan_history_ids(
     all-missing signal (so e.g. a few unverified orphans can't be swept during a
     mount outage just because protected rows were filtered out first), but it
     never appears in ``orphan_ids``. Default: every missing row is deletable.
+
+    ``reachable`` (optional) answers for the safety gate alone, where ``resolve``
+    is stricter: an entry whose file was replaced is an orphan, and the file that
+    replaced it still says the library is up (#3030).
     """
     orphan_ids = []
     checked = 0
@@ -48,7 +53,8 @@ def find_orphan_history_ids(
             continue
         checked += 1
         if resolve(row) is None:
-            missing += 1
+            if reachable is None or reachable(row) is None:
+                missing += 1
             if deletable is None or deletable(row):
                 orphan_ids.append(row.get('id'))
     suspicious = checked >= min_for_safety and missing == checked

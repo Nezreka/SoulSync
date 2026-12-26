@@ -142,6 +142,18 @@ def _retire_replaced_library_file(path: str, reason: str, context) -> None:
     every other removal. Raises like ``os.remove`` when it cannot be moved."""
     from core.library.deleted_quarantine import quarantine_mover
     quarantine_mover(transfer_root_for_context(context), reason)(path)
+    _clear_review_of_replaced(context, path)
+
+
+def _clear_review_of_replaced(context, *paths: str) -> None:
+    """a Review entry for a file this import replaced has no file any more: a
+    click on its "Delete file" went for the new one (#3030)"""
+    try:
+        from core.downloads.review_rows import file_was_replaced
+        keep = context.get('_history_id') if isinstance(context, dict) else None
+        file_was_replaced(get_database(), paths, keep_id=keep)
+    except Exception as exc:  # noqa: BLE001 - a stale entry never fails an import
+        logger.debug("review entries of a replaced file not cleared: %s", exc)
 
 
 def _audio_length_seconds(path: str) -> float:
@@ -617,7 +629,13 @@ def _keep_the_verified_file(snapshot: _UpgradeSnapshot, decision, context: dict)
     AcoustID knew the old file, so it knows this recording: a better copy of it
     should be known too. "Not found" is then a sign of another cut, not of a
     song nobody submitted. An outage or AcoustID switched off says nothing and
-    is no reason, and approving the file in Quarantine still imports it."""
+    is no reason, and approving the file in Quarantine still imports it.
+
+    Approved over the library's copy (#3040) it goes in whatever the two are:
+    somebody saw both and decided."""
+    if decision.applicable and context.get('_approved_replaces_library_copy') is True:
+        from dataclasses import replace
+        return replace(decision, allowed=True, reason="approved in Quarantine over the copy in the library")
     if not (decision.applicable and decision.allowed and snapshot.verified
             and context.get('_acoustid_unconfirmed')):
         return decision
@@ -1306,6 +1324,49 @@ def _recover_moved_file_bookkeeping(context, artist_context=None, album_info=Non
     except Exception as exc:  # noqa: BLE001
         logger.warning("Post-move correlated-grab reconciliation failed: %s", exc)
     return True
+
+
+def _another_song_at(context, path) -> bool:
+    """the library knows the file at ``path`` as clearly another song than the
+    one being imported. unknown files, other spellings, other scripts and the
+    song's own file are not. never raises"""
+    if context.get('_library_reorganize') is True:
+        return False
+    title = get_import_clean_title(context, default='')
+    if not title:
+        return False
+    try:
+        from contextlib import closing
+
+        from core.imports.reassign_album import titles_conflict
+        from core.library2.autolink import context_track_id
+        from core.library2.track_files import path_spellings
+        from core.matching.script_compat import is_cross_script_mismatch
+        forms = path_spellings(path)
+        with closing(get_database()._get_connection()) as conn:
+            held = conn.execute(
+                "SELECT t.id, t.title FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id "
+                f"WHERE f.path IN ({','.join('?' * len(forms))}) "
+                "AND COALESCE(f.file_state,'active')='active'", forms).fetchall()
+        own = str(context_track_id(context) or '')
+        return bool(held) and all(
+            str(row[0]) != own and titles_conflict(row[1], title)
+            and not is_cross_script_mismatch(row[1], title) for row in held)
+    except Exception as exc:  # noqa: BLE001 - no answer is the old behaviour
+        logger.debug("whose file is at %s: not checked: %s", path, exc)
+        return False
+
+
+def _path_beside(path, *, source_gone=False) -> str:
+    """the first free "name (2).ext" next to ``path``. with the download
+    already moved, the last one taken: that is where it went"""
+    stem, ext = os.path.splitext(str(path))
+    number = 2
+    while os.path.exists(f"{stem} ({number}){ext}"):
+        number += 1
+    if source_gone and number > 2:
+        number -= 1
+    return f"{stem} ({number}){ext}"
 
 
 def _confirm_existing_file_bookkeeping(context, artist_context=None, album_info=None):
@@ -2829,6 +2890,24 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         os.path.basename(_existing_path))
             # an exit that keeps the library's file confirms THAT file
             context['_final_processed_path'] = _existing_path
+        # approved in Quarantine with "keep both" (#3040)
+        _keeps_both = context.get('_approved_beside_library_copy') is True
+        if os.path.exists(_existing_path) and (_keeps_both or _another_song_at(context, _existing_path)):
+            # a file of another song under this song's name (a wrong download
+            # the library knows better by now): kept as our song, the wrong
+            # one counted as owned and the right one was thrown away (#3038).
+            # it stands beside it, Reorganize gives both their own names
+            _free = final_path if _keeps_both and not os.path.exists(final_path) else _path_beside(
+                final_path, source_gone=not os.path.exists(file_path))
+            logger.warning("[Protection] %s holds %s, importing beside it: %s",
+                           os.path.basename(_existing_path),
+                           'the copy to keep' if _keeps_both else 'another song', os.path.basename(_free))
+            final_path = _existing_path = _free
+            context['_final_processed_path'] = final_path
+            _in_flight.hold(final_path)
+            if _held_final:
+                _in_flight.release(_held_final)
+            _held_final = final_path
         if os.path.exists(_existing_path):
             if not os.path.exists(file_path):
                 logger.info(f"[Protection] Destination exists and source already gone - file already transferred: {os.path.basename(final_path)}")
@@ -3031,6 +3110,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     "previous file kept and incoming artifact left recoverable"
                 )
             if (_upgrade_old_local and os.path.exists(_upgrade_old_local)
+                    and context.get('_approved_replaces_library_copy') is not True
                     and not _replacement_length_is_safe(
                         _upgrade_old_local, file_path)):
                 raise RuntimeError(
@@ -3038,14 +3118,19 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     "shorter than the current primary"
                 )
 
-        if _replace_reason in ('force', 'enhance') and os.path.exists(final_path):
+        if ((_replace_reason in ('force', 'enhance')
+             or context.get('_approved_replaces_library_copy') is True) and os.path.exists(final_path)):
             # A forced or approved replacement at the same path overwrote the
             # old file outright; like every other removal it stays restorable.
             try:
                 _retire_replaced_library_file(final_path, _replace_reason, context)
             except OSError as retire_error:
                 logger.warning("[Replace] Old file overwritten, not retired: %s", retire_error)
+        _overwrites = (os.path.exists(final_path) and os.path.normcase(os.path.abspath(file_path))
+                       != os.path.normcase(os.path.abspath(final_path)))
         safe_move_file(file_path, final_path)
+        if _overwrites:
+            _clear_review_of_replaced(context, final_path)
         if (_replace_reason and _existing_path != final_path
                 and os.path.exists(_existing_path)):
             # the import replaced the song under another extension (lossy

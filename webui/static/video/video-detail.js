@@ -1146,7 +1146,7 @@
         if (ownLibItem && libRow && (d.kind === 'movie' || d.kind === 'show') && window.VideoLibraryTab && currentSource === 'library') {
             libMore += moreItem('library-tab', '▤', 'Files and match', 'Your copies, where they live, and the match');
             // managing the files as a whole: the React island owns these dialogs
-            if (_canManualMatch() && window.VideoLibraryTab.open && (d.owned || d.episode_owned)) {
+            if (_canManualMatch() && window.VideoLibraryTab.open && (d.owned || d.episode_owned || d.special_owned)) {
                 libMore += moreItem('rename-files', 'Aa', 'Rename files…', 'See what every file would be renamed to by your template, then rename them');
                 libMore += moreItem('move-library', '⇄', 'Move to another drive or library…', 'Move this title and its files to another library or drive');
                 libMore += moreItem('file-history', '↶', 'File history', 'Every rename, move and delete made by hand, each with Undo');
@@ -1183,7 +1183,7 @@
         // nothing to mark, so it gets no toggle (#1941).
         if (ownLibItem && (d.kind === 'movie' || d.kind === 'show') && libRow &&
                 d.can_mark_watched !== false &&
-                (d.owned || d.episode_owned || d.watched)) {
+                (d.owned || d.episode_owned || d.special_owned || d.watched)) {
             libMore += moreItem('watched-toggle', d.watched ? '↺' : '✓', d.watched ? 'Mark unwatched' : 'Mark watched',
                 d.watched ? 'Mark unwatched (clears played state on your server too)'
                           : 'Mark watched (marks played on your server too)');

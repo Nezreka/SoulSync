@@ -14,8 +14,10 @@ import {
   type LibraryRef,
   type MovePreview,
   type MoveTarget,
+  type OrderPlan,
   type PosterOption,
   type RenumberPlan,
+  applyByOrder,
   applyRenumber,
   fetchChanges,
   fetchEpisodes,
@@ -23,6 +25,7 @@ import {
   fetchMovePreview,
   fetchPosterOptions,
   fetchViews,
+  planByOrder,
   planRenumber,
   saveViews,
   setPoster,
@@ -604,6 +607,135 @@ export function MoveDialog({
 const seasonName = (n: number) => (n === 0 ? 'Specials' : `Season ${n}`);
 const code = (season: number, episode: number) =>
   `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
+
+/* ── files that went in by their pack's numbers (#3036) ───────────────────── */
+
+/** what the order just picked would put somewhere else. nothing to show when
+ * every file already sits where it has it. */
+export function OrderRefile({
+  showId,
+  onChanged,
+}: {
+  showId: number;
+  onChanged: (undoable?: Undoable) => void;
+}) {
+  const [plan, setPlan] = useState<OrderPlan | null>(null);
+  /** null until something is ticked by hand: then the sure ones are */
+  const [ticked, setTicked] = useState<Set<number> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    const timer = window.setTimeout(
+      () =>
+        planByOrder(showId, ticked ? [...ticked] : undefined)
+          .then((p) => {
+            if (!live) return;
+            setPlan(p);
+            setError(null);
+          })
+          .catch((e: Error) => live && setError(e.message)),
+      ticked ? 200 : 0,
+    );
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [showId, ticked, round]);
+
+  if (error && !plan) return <p className={s.dialogWarn}>{error}</p>;
+  if (!plan || plan.moves.length === 0) return null;
+
+  const on = (move: OrderPlan['moves'][number]) => (ticked ? ticked.has(move.file_id) : move.sure);
+  const why = new Map(plan.blocked.map((b) => [b.file_id, b.why]));
+  const sure = plan.moves.filter((m) => m.sure).length;
+  const unsure = plan.moves.length - sure;
+  const all = plan.moves.every(on);
+
+  const toggle = (id: number) => {
+    const next = new Set(plan.moves.filter(on).map((m) => m.file_id));
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setTicked(next);
+  };
+
+  const apply = async () => {
+    setBusy(true);
+    try {
+      const res = await applyByOrder(
+        showId,
+        plan.moves.filter(on).map((m) => m.file_id),
+      );
+      const text =
+        `${plural(res.moved, 'file', 'files')} filed by ${plan.order}` +
+        (res.not_renamed ? `, ${res.not_renamed} kept the old file name` : '');
+      toast(text, res.not_renamed ? 'warning' : 'success');
+      setTicked(null);
+      setPlan(null);
+      setRound((n) => n + 1);
+      onChanged(res.batch ? { batch: res.batch, text } : undefined);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'That did not work', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={s.renumber}>
+      <p className={s.renumberHead}>
+        <b>{plural(sure || unsure, 'file', 'files')}</b>{' '}
+        {sure
+          ? `${sure === 1 ? 'was filed by its' : 'were filed by their'} pack's own numbers.`
+          : `might be filed by ${unsure === 1 ? 'its' : 'their'} pack's own numbers. Tick the ones that are.`}
+        {sure && unsure ? ` ${unsure} more might be. Tick the ones that are.` : null}
+      </p>
+      <ul className={s.changes}>
+        {plan.moves.map((move) => (
+          <li key={move.file_id} className={s.renameRow}>
+            <input
+              type="checkbox"
+              aria-label={`Move ${move.filename}`}
+              checked={on(move)}
+              onChange={() => toggle(move.file_id)}
+            />
+            <span className={s.renamePaths}>
+              <span className={s.changeTo}>
+                {move.from} to {move.to}
+                {move.title ? ` · ${move.title}` : ''}
+              </span>
+              <span className={s.changeFrom} data-plain="">
+                {move.filename}
+              </span>
+              {why.has(move.file_id) ? (
+                <span className={s.renameWhat}>Stays: {why.get(move.file_id)}</span>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className={s.renumberActions}>
+        <button
+          type="button"
+          className="pgf-btn"
+          onClick={() => setTicked(new Set(all ? [] : plan.moves.map((m) => m.file_id)))}
+        >
+          {all ? 'Untick all' : 'Tick all'}
+        </button>
+        <button
+          type="button"
+          className="pgf-btn pgf-btn--main"
+          disabled={busy || plan.files === 0}
+          onClick={() => void apply()}
+        >
+          {busy ? 'Moving…' : plan.files ? `Move ${plural(plan.files, 'file', 'files')}` : 'Move'}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function EpisodesTab({
   showId,

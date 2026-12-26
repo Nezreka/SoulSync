@@ -6408,6 +6408,7 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
     padding: 16px 24px 20px 24px;
     border-top: 1px solid rgba(var(--accent-rgb), 0.1);
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px;
     border-bottom-left-radius: 20px;
@@ -49240,8 +49241,6 @@ tr.tag-diff-same {
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
-        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
-        mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
     }
     #settings-page .stg-tabbar::-webkit-scrollbar { display: none; }
     .stg-tab { padding: 8px 14px; font-size: var(--stg-t-sub, 0.75rem); }

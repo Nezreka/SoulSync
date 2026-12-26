@@ -588,6 +588,24 @@ def start(song: Song) -> Optional[_Job]:
     return job
 
 
+# how much of a song is read at once, ahead of ffmpeg
+PIECE = 8 * 1024 * 1024
+
+
+def _read_ahead(path: str, stop: threading.Event) -> None:
+    """read the song in big pieces while ffmpeg works on it, so ffmpeg finds
+    it in memory. ffmpeg asks for a little at a time, and on a drive that's
+    busy (a share scan, downloads) every ask waits in line: a song took 30
+    seconds and more to start, read like this it takes 8"""
+    try:
+        piece = bytearray(PIECE)
+        with open(path, "rb", buffering=0) as f:
+            while not stop.is_set() and f.readinto(piece):
+                pass
+    except OSError:
+        pass  # ffmpeg says what's wrong with it
+
+
 _ORIG_RUN = subprocess.run
 
 
@@ -619,10 +637,13 @@ def _run(ffmpeg: str, song: Song, job: _Job) -> None:
         # a long wait is fine: songs are quick, and the listener is told it's being got ready
         if not gate.acquire(timeout=WAIT_SECONDS):
             raise Failed("The server is busy converting other songs. Try again in a moment.")
+        over = threading.Event()
         try:
             song.out.parent.mkdir(parents=True, exist_ok=True)
+            threading.Thread(target=_read_ahead, args=(song.path, over), name="song-read-ahead", daemon=True).start()
             res = _run_nice(command(ffmpeg, song.path, str(tmp), song.plan), MAX_SECONDS)
         finally:
+            over.set()
             gate.release()
         if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
             tail = (res.stderr or "").strip().splitlines()[-1:] or ["no output"]

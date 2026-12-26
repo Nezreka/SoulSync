@@ -216,6 +216,7 @@
 /* ---- the list ---- */
 
 .pills {
+  composes: hscroll-fade from global;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -723,6 +724,7 @@
 /* ---- Discover's shelf ---- */
 
 .shelf {
+  composes: hscroll-fade from global;
   display: grid;
   grid-auto-columns: minmax(220px, 260px);
   grid-auto-flow: column;

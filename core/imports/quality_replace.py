@@ -18,11 +18,19 @@ def is_profile_upgrade(existing_path: str, incoming_path: str, profile: dict) ->
     measured quality within the same format/target.
     """
     try:
+        existing, incoming = probe_audio_quality(existing_path), probe_audio_quality(incoming_path)
+    except Exception:
+        logger.warning("Could not probe %s for a quality improvement", existing_path, exc_info=True)
+        return False
+    return is_quality_gain(existing, incoming, profile)
+
+
+def is_quality_gain(existing, incoming, profile: dict) -> bool:
+    """The rule of :func:`is_profile_upgrade`, on two probed qualities."""
+    try:
         targets, _ = targets_from_profile(profile)
         if not targets:
             return False
-        existing = probe_audio_quality(existing_path)
-        incoming = probe_audio_quality(incoming_path)
         if existing is None or incoming is None:
             return False
         for quality in (existing, incoming):
@@ -44,6 +52,5 @@ def is_profile_upgrade(existing_path: str, incoming_path: str, profile: dict) ->
     except Exception:
         # A probe/profile error must never fall through the pipeline's
         # legacy metadata-error handler into an unconditional overwrite.
-        logger.warning("Could not establish a quality improvement for %s",
-                       existing_path, exc_info=True)
+        logger.warning("Could not establish a quality improvement", exc_info=True)
         return False

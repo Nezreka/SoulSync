@@ -14,6 +14,8 @@
 
 import { type ComponentType, useEffect, useSyncExternalStore } from 'react';
 
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import type { SettingsTabProps } from '../../host';
 import type { SettingsStore } from '../../settings-store';
 
@@ -138,7 +140,7 @@ function useSide(): SettingsSide {
 export function kindFor(view: string, asked: string | null, side: SettingsSide): Media {
   const kinds = Object.keys(PAGES[view] ?? {}) as Media[];
   if (asked && kinds.includes(asked as Media)) return asked as Media;
-  return kinds.includes(side) ? side : (kinds[0] ?? 'music');
+  return startKind(kinds, kinds.includes(side) ? side : (kinds[0] ?? 'music'), sidesOffNow());
 }
 
 function KindPage({

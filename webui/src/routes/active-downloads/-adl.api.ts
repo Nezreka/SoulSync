@@ -1,5 +1,7 @@
 import type { ResponsePromise } from 'ky';
 
+import type { ApproveAnswer } from '@/shell/quarantine-approve';
+
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
@@ -321,13 +323,21 @@ export function verificationApprove(historyId: string): Promise<AdlResult> {
   );
 }
 
-export function verificationDelete(historyId: string): Promise<AdlResult> {
-  return readJson<AdlResult>(
+export interface VerificationDeleteResult extends AdlResult {
+  /** false when the entry's own file was gone already: nothing was deleted */
+  file_deleted?: boolean;
+  /** the file the song has now, which was left alone (#3030) */
+  other_file?: string | null;
+}
+export function verificationDelete(historyId: string): Promise<VerificationDeleteResult> {
+  return readJson<VerificationDeleteResult>(
     apiClient.post(`verification/${encodeURIComponent(historyId)}/delete`),
   );
 }
 
 export interface WrongSongResult extends AdlResult {
+  /** false when the recorded file was already gone, so nothing left the disk. */
+  file_deleted?: boolean;
   /** the song that was asked for, back on the wishlist to search for again. */
   wishlist_track?: { id: string; name: string; artist?: string; album?: string };
 }
@@ -364,8 +374,10 @@ export function quarantineEntry(id: string): Promise<EntryResult> {
   return readJson<EntryResult>(apiClient.get(`quarantine/${encodeURIComponent(id)}/entry`));
 }
 
-export interface QuarantineApproveResult extends AdlResult {
+export interface QuarantineApproveResult extends AdlResult, ApproveAnswer {
   removed_siblings?: unknown[];
+  /** nobody was asked and the library's copy is as good: this one stays held (#3040) */
+  kept_library_copy?: boolean;
 }
 
 export interface QuarantineDeleteResult extends AdlResult {
@@ -380,10 +392,13 @@ export interface QuarantineDeleteResult extends AdlResult {
  * usually has several rejected candidates alongside it, and approving one
  * without clearing the rest leaves duplicates behind in the queue.
  */
-export function quarantineApprove(id: string): Promise<QuarantineApproveResult> {
+export function quarantineApprove(
+  id: string,
+  extra: Record<string, unknown> = {},
+): Promise<QuarantineApproveResult> {
   return readJson<QuarantineApproveResult>(
     apiClient.post(`quarantine/${encodeURIComponent(id)}/approve`, {
-      json: { remove_siblings: true },
+      json: { remove_siblings: true, ...extra },
     }),
   );
 }

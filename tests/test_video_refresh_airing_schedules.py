@@ -177,8 +177,9 @@ def test_refresh_show_art_recent_only_scopes_seasons_and_leaves_synced_flag():
         enabled = True
         client = _Client()
 
-        def _cascade_episodes(self, show_id, tv_id, season_numbers=None, mark_synced=True):
-            cap["nums"], cap["mark_synced"] = season_numbers, mark_synced
+        def _cascade_episodes(self, show_id, tv_id, season_numbers=None, mark_synced=True,
+                              tmdb_seasons=None):
+            cap["nums"], cap["mark_synced"], cap["all"] = season_numbers, mark_synced, tmdb_seasons
 
     class _DB:
         def show_match_info(self, i):
@@ -194,6 +195,7 @@ def test_refresh_show_art_recent_only_scopes_seasons_and_leaves_synced_flag():
     # nightly airing mode: latest 2 regular seasons + specials, synced flag untouched
     assert eng.refresh_show_art(7, with_ratings=False, recent_seasons_only=True) == {"ok": True}
     assert cap["nums"] == [0, 3, 2] and cap["mark_synced"] is False
+    assert cap["all"] == [0, 1, 2, 3]       # and it's told which seasons TMDB has besides
 
     # default mode: every season, marks synced (unchanged behavior)
     assert eng.refresh_show_art(7) == {"ok": True}

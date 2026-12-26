@@ -114,7 +114,7 @@ def _nothing_of_a_side(got):
     status, _, body = got["OFF_SEARCH"].partition(" ")
     assert status == "200" and json.loads(body) == {"results": [], "query": "alien", "side_off": "video"}
     status, _, body = got["OFF_HOME"].partition(" ")
-    assert status == "200" and json.loads(body) == ["shared"]   # music and live tv only
+    assert status == "200" and json.loads(body) == ["music", "shared"]
     # answering those loaded nothing either
     assert json.loads(got["STILL_UNLOADED"]) == []
 
@@ -136,7 +136,7 @@ def test_an_off_side_loads_nothing_and_comes_on_live(tmp_path):
     assert status == "200" and "side_off" not in json.loads(body) and "pending" in json.loads(body)
     assert got["ON_LOADED"] == "True True"
     status, _, body = got["ON_HOME"].partition(" ")
-    assert status == "200" and json.loads(body) == ["shared", "video"]
+    assert status == "200" and json.loads(body) == ["music", "shared", "video"]
     running = json.loads(got["ON_WORKERS"])
     for name in ("video download monitor", "video repair worker", "skip markers",
                  "preview thumbnails", "video turn-on chores"):

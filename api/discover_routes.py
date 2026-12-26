@@ -863,7 +863,8 @@ def _autostart_popularity_backfill():
     while True:
         try:
             from core.library2.migration_gate import migration_required
-            if migration_required(get_database()):
+            from core import music_side
+            if migration_required(get_database()) or music_side.is_off():
                 _t.sleep(30)
                 continue
             _popularity_backfill_tick()
@@ -2798,7 +2799,8 @@ def discover_shows_calendar():
 @_hide_blocked({'rows': WORKS})
 def discover_charts():
     """the latest snapshot of a chart (kind songs|albums) for the profile's
-    country (or ?region=), each row with its movement, peak, days at #1 and
+    country (or ?region=, "world" for all of them), one style of it with
+    ?style=, each row with its movement, peak, days at #1 and
     whether you own it. a chart older than 5 h is fetched again in the
     background; the answer says so (refreshing). ?refresh=1 fetches now (the
     page's try again).
@@ -2816,20 +2818,25 @@ def discover_charts():
         region = str(request.args.get('region') or C.profile_region(db, get_current_profile_id())).lower()
         if region not in C.COUNTRIES:
             return jsonify({"success": False, "error": "unknown region"}), 400
+        style = str(request.args.get('style') or '').lower() or None
+        if style and style not in C.STYLES:
+            return jsonify({"success": False, "error": "unknown style"}), 400
+        chart = C.chart_key(region, style)
         force = request.args.get('refresh') in ('1', 'true')
         with db._get_connection() as conn:
-            out = C.read(conn, region, kind)
-        cold = not out["rows"] and not C.fetched(region, kind)
-        started = C.refresh_if_stale(db, region, kind, force=force, interactive=cold or force)
-        if cold and (started or C.is_running(region, kind)):
-            C.wait_for_rows(region, kind)
+            out = C.read(conn, chart, kind)
+        cold = not out["rows"] and not C.fetched(chart, kind)
+        started = C.refresh_if_stale(db, chart, kind, force=force, interactive=cold or force)
+        if cold and (started or C.is_running(chart, kind)):
+            C.wait_for_rows(chart, kind)
             started = False  # it may have finished (or failed) while we waited
             with db._get_connection() as conn:
-                out = C.read(conn, region, kind)
+                out = C.read(conn, chart, kind)
         if not out["rows"]:
-            out = C.fetched(region, kind) or out
+            out = C.fetched(chart, kind) or out
+        out["region"], out["style"] = region, style
         out["country"] = C.COUNTRIES[region]
-        out["refreshing"] = started or C.is_running(region, kind)
+        out["refreshing"] = started or C.is_running(chart, kind)
         out["can_save"] = kind == 'songs' and out.get("source") == 'deezer' and bool(out.get("playlist_id"))
         return jsonify({"success": True, **out})
     except Exception as e:
@@ -2844,6 +2851,7 @@ def discover_chart_regions():
         from core.discovery import charts as C
         db = get_database()
         return jsonify({"success": True, "regions": C.regions(),
+                        "styles": [{"id": key, "name": style[0]} for key, style in C.STYLES.items()],
                         "region": C.profile_region(db, get_current_profile_id())})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500

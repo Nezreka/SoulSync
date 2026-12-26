@@ -303,6 +303,49 @@ describe('single quarantine actions', () => {
     expect(toasts[0].message).toContain('2 duplicate candidates removed');
   });
 
+  // #3040: the song has a file by now, so the approve asks what becomes of it
+  it.each([
+    ['confirm' as const, 'replace'],
+    ['alt' as const, 'keep_both'],
+  ])('asks about the copy in the library: %s sends %s', async (picked, sent) => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('/api/quarantine/:id/approve', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        return HttpResponse.json(
+          body.ask
+            ? {
+                success: false,
+                needs_choice: true,
+                library_copy: { quality: 'AAC 128kbps', duration_ms: 256000, size: 4206589 },
+                this_copy: { quality: 'FLAC 16-bit/44kHz', duration_ms: 252467 },
+              }
+            : { success: true },
+        );
+      }),
+    );
+    window.showChoiceDialog = vi.fn().mockResolvedValue(picked);
+    const onDone = vi.fn();
+    await quarantineApproveEntry(entry(), onDone);
+    const message = vi.mocked(window.showChoiceDialog).mock.calls[0]![0].message;
+    expect(message).toContain('In your library: AAC 128kbps, 4:16, 4.0 MB');
+    expect(message).toContain('This copy: FLAC 16-bit/44kHz, 4:12');
+    expect(bodies).toEqual([
+      { remove_siblings: true, ask: true },
+      { remove_siblings: true, library_copy: sent },
+    ]);
+    expect(onDone).toHaveBeenCalled();
+
+    window.showChoiceDialog = vi.fn().mockResolvedValue(null);
+    toasts = [];
+    onDone.mockClear();
+    await quarantineApproveEntry(entry(), onDone);
+    expect(bodies).toHaveLength(3);
+    expect(toasts).toHaveLength(0);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('singularises that count', async () => {
     ok('/api/quarantine/:id/approve', { success: true, removed_siblings: ['a'] });
     await quarantineApproveEntry(entry(), vi.fn());
@@ -381,6 +424,23 @@ describe('bulk actions', () => {
     expect(confirmCalls).toHaveLength(0);
   });
 
+  it('asks nobody in bulk, and says which ones stay behind (#3040)', async () => {
+    let n = 0;
+    server.use(
+      http.post('/api/quarantine/:id/approve', async ({ request }) => {
+        expect(await request.json()).toEqual({ remove_siblings: true });
+        n += 1;
+        return HttpResponse.json(
+          n === 1 ? { success: false, kept_library_copy: true } : { success: true },
+        );
+      }),
+    );
+    await approveAllQuarantine([entry(), entry({ id: 'q2' })], vi.fn(), async () => {});
+    expect(toasts[0].message).toContain('Approved 1/2');
+    expect(toasts[0].message).toContain("1 stays here, your library's copy is as good");
+    expect(toasts[0].type).toBe('success');
+  });
+
   it('staggers bulk quarantine approvals', async () => {
     // Each approve spawns a server-side re-import thread; firing fifty at once
     // is a stampede.
@@ -394,6 +454,24 @@ describe('bulk actions', () => {
       },
     );
     expect(sleeps).toEqual([500, 500, 500]);
+  });
+
+  // #3030: the entry's own file was replaced, and the new one is never deleted
+  it('says so when the file was gone already, and which file is named first', async () => {
+    ok('/api/verification/:id/delete', {
+      success: true,
+      file_deleted: false,
+      other_file: '/m/Song.flac',
+    });
+    await unverifiedDelete('42', vi.fn(), '/data/music/A/01 - Song.m4a');
+    expect(JSON.stringify(confirmCalls.at(-1))).toContain('01 - Song.m4a');
+    expect(JSON.stringify(toasts.at(-1))).toContain('The song has another file now, and it stays.');
+  });
+
+  it('counts only the files it really deleted', async () => {
+    ok('/api/verification/:id/delete', { success: true, file_deleted: false });
+    await deleteAllUnverified(['1', '2'], vi.fn());
+    expect(JSON.stringify(toasts.at(-1))).toContain('Deleted 0/2 files (2 were gone already)');
   });
 
   it('pluralises the clean-orphans result correctly', async () => {
@@ -533,6 +611,21 @@ describe('wrong song', () => {
     await unverifiedWrongSong('42', 'it', vi.fn());
     expect(calls).toHaveLength(0);
     expect(openWrongSongSearch).not.toHaveBeenCalled();
+  });
+
+  it('does not claim a file was deleted when the recorded one was already gone', async () => {
+    const track = { id: 'sp-1', name: 'Dead or Alive' };
+    ok('/api/verification/:id/wrong-song', {
+      success: true,
+      file_deleted: false,
+      wishlist_track: track,
+    });
+
+    await unverifiedWrongSong('42', 'it', vi.fn());
+
+    expect(toasts.at(-1)?.message).toBe(
+      'The recorded file was already gone, so no file was deleted. Pick the right one, or close and the wishlist keeps looking.',
+    );
   });
 
   it('says why when the server refuses, and opens no search', async () => {

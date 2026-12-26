@@ -9,6 +9,15 @@ import core.imports.paths as import_paths
 import core.runtime_state as runtime_state
 
 
+@pytest.fixture(autouse=True)
+def _no_download_left_behind():
+    """a download these tests start must not wait for the next file's tests"""
+    before = dict(runtime_state.matched_downloads_context)
+    yield
+    runtime_state.matched_downloads_context.clear()
+    runtime_state.matched_downloads_context.update(before)
+
+
 class _Config:
     def __init__(self, transfer_path):
         self.transfer_path = transfer_path

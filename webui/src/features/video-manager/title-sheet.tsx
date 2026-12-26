@@ -25,7 +25,7 @@ import {
   startBulk,
 } from './api';
 import { channelsLabel, codecName, formatDate, formatSize, languageCodes, plural } from './format';
-import { ChangeList, EpisodesTab, PadlockIcon, PosterPicker } from './manager-extras';
+import { ChangeList, EpisodesTab, OrderRefile, PadlockIcon, PosterPicker } from './manager-extras';
 import { openTitle } from './manager-page';
 import { posterUrl, ResBadge } from './manager-views';
 import { EMPTY_FILTERS } from './types';
@@ -152,6 +152,8 @@ export function TitleSheet({
   const [seriesType, setSeriesType] = useState('standard');
   /** the order this show's packs are numbered by (#2861); null until read */
   const [packs, setPacks] = useState<PackNumbering | null>(null);
+  /** the order as the server has it: only then can it say what sits elsewhere */
+  const [savedOrder, setSavedOrder] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
   const [changesMade, setChangesMade] = useState<FileChange[] | null>(null);
   const [picking, setPicking] = useState(false);
@@ -182,7 +184,11 @@ export function TitleSheet({
     if (kind !== 'show') return;
     let live = true;
     fetchPackNumbering(id)
-      .then((p) => live && setPacks(p))
+      .then((p) => {
+        if (!live) return;
+        setPacks(p);
+        setSavedOrder(p.current?.id ?? null);
+      })
       .catch(() => live && setPacks({ current: null, groups: [], note: "Couldn't read it." }));
     return () => {
       live = false;
@@ -288,11 +294,14 @@ export function TitleSheet({
     const before = packs;
     const picked = packs?.groups.find((g) => g.id === value);
     setPacks((p) => p && { ...p, current: picked ? { id: picked.id, name: picked.name } : null });
+    setSavedOrder(null);
     try {
       await savePackNumbering(id, value || null);
+      setSavedOrder(value || null);
       toast(picked ? `Packs read in ${picked.name}` : "Packs read in TMDB's numbering");
     } catch (e) {
       setPacks(before);
+      setSavedOrder(before?.current?.id ?? null);
       toast(e instanceof Error ? e.message : "Couldn't save it", 'error');
     }
   };
@@ -523,10 +532,21 @@ export function TitleSheet({
                 <span className={s.fieldHint}>
                   {packs?.note ??
                     (packs && !packs.groups.length
-                      ? 'TMDB has no other order for this show.'
+                      ? 'TMDB and TVDB have no other order for this show.'
                       : "For a season pack cut another way, like a DVD or another country's seasons. Its episodes go in where TMDB has them.")}
                 </span>
               </label>
+            ) : null}
+            {kind === 'show' && savedOrder ? (
+              <OrderRefile
+                key={savedOrder}
+                showId={id}
+                onChanged={(done) => {
+                  setFiles(null);
+                  setChangesMade(null);
+                  onChanged(done);
+                }}
+              />
             ) : null}
             <p className={s.sheetNote}>
               What you change here is kept: scans and metadata refreshes leave those fields alone,

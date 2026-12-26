@@ -9,7 +9,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.queries';
-import { useFeatureOn } from '@/platform/features';
+import { useFeatureOn, useSideOff } from '@/platform/features';
 import { usePermMode } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 import { removeWithUndo, useRemoved } from '@/platform/undo';
@@ -125,13 +125,15 @@ function MusicWishlistPage() {
   // the retry profile is install-wide, so only an admin changes it
   const { profileId, isAdmin } = useProfile();
   const search = Route.useSearch();
-  const media = search.media;
+  // music off for the whole server (#3051): the audiobooks are what's left
+  const musicOff = useSideOff('music');
+  const media = musicOff ? 'audiobooks' : search.media;
   const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
 
   // audiobooks switched off (#1909): one list, so no tab row at all
   const audiobooksOn = useFeatureOn('audiobooks');
-  const showMediaTabs = audiobooksOn || media === 'audiobooks';
+  const showMediaTabs = !musicOff && (audiobooksOn || media === 'audiobooks');
   const [abReloadKey, setAbReloadKey] = useState(0);
   const [exporting, setExporting] = useState(false);
   // The audiobook search box lives in WishlistAudiobooks; the audio plays listed

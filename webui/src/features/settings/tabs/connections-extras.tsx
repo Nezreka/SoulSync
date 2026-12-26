@@ -151,7 +151,7 @@ function ConcertsCard({ store }: { store: SettingsStore }) {
  *  server remembers a refused key (/api/lastfm/configured says so); the card
  *  then says it plainly instead of a bare "invalid key". */
 export const LASTFM_PRO_NOTE =
-  'Last.fm API keys need a Pro subscription from 1 December 2026. Without one, SoulSync fills in from free sources (ListenBrainz, Deezer).';
+  'Last.fm API keys need a Pro subscription from 1 December 2026. Without one, SoulSync fills in from free sources (ListenBrainz, Deezer). Scrobbling works without it.';
 
 export interface LastfmKeyStatus {
   key_rejected: boolean;

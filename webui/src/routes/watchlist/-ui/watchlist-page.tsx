@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 
 import { AudiobookRouteBadge } from '@/features/audiobook-routes/audiobook-route-badge';
 import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.queries';
-import { useFeatureOn } from '@/platform/features';
+import { useFeatureOn, useSideOff } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 import { removeWithUndo, useRemoved } from '@/platform/undo';
@@ -218,15 +218,24 @@ export function WatchlistPage() {
     [artists],
   );
 
-  const isLabelsTab = search.tab === 'labels';
   // podcasts / audiobooks switched off (#1909) drop their tab. one this
   // profile can't use at all (#2166) is gone even by link: the artists show
   const podcastsAllowed = useHasAccess('podcasts');
   const audiobooksAllowed = useHasAccess('books');
   const podcastsOn = useFeatureOn('podcasts') && podcastsAllowed;
   const audiobooksOn = useFeatureOn('audiobooks') && audiobooksAllowed;
-  const isPodcastsTab = search.tab === 'podcasts' && podcastsAllowed;
-  const isAudiobooksTab = search.tab === 'audiobooks' && audiobooksAllowed;
+  // music off for the whole server (#3051): the artists and labels go, and
+  // the first list that's left opens
+  const musicOff = useSideOff('music');
+  const tab =
+    musicOff && (search.tab === 'artists' || search.tab === 'labels')
+      ? podcastsOn
+        ? 'podcasts'
+        : 'audiobooks'
+      : search.tab;
+  const isLabelsTab = tab === 'labels';
+  const isPodcastsTab = tab === 'podcasts' && podcastsAllowed;
+  const isAudiobooksTab = tab === 'audiobooks' && audiobooksAllowed;
 
   // The header chip counts labels or podcasts while their tab is open.
   // `enabled` keeps inactive tabs from paying for unnecessary round trips.
@@ -244,7 +253,9 @@ export function WatchlistPage() {
     ? `${labelCount} label${labelCount !== 1 ? 's' : ''}`
     : isPodcastsTab
       ? `${podcastCount} podcast${podcastCount !== 1 ? 's' : ''}`
-      : formatArtistCount(count);
+      : musicOff
+        ? 'New books by the authors and series you follow'
+        : formatArtistCount(count);
 
   const selection = useMemo(
     () => batchSelectionState(visibleArtists, selectedIds),
@@ -445,8 +456,16 @@ export function WatchlistPage() {
     label: string;
     count?: number;
   }[] = [
-    { id: 'artists', label: 'Artists', count },
-    { id: 'labels', label: 'Labels', count: labelsQuery.data ? labelCount : undefined },
+    ...(musicOff
+      ? []
+      : [
+          { id: 'artists' as const, label: 'Artists', count },
+          {
+            id: 'labels' as const,
+            label: 'Labels',
+            count: labelsQuery.data ? labelCount : undefined,
+          },
+        ]),
     ...(podcastsOn || isPodcastsTab
       ? [
           {
@@ -474,124 +493,89 @@ export function WatchlistPage() {
 
           {/* #1822: one loud action. scan is why you come here; adding an artist
             is the other everyday job. everything monthly sits in Tools. */}
-          <div className={home.topActions}>
-            {/* Origins, History and Blocklist open modals owned by other vanilla
+          {musicOff ? null : (
+            <div className={home.topActions}>
+              {/* Origins, History and Blocklist open modals owned by other vanilla
               files (origin-history.js, watchlist-history.js, blocklist.js) and
               shared with other pages, so they are invoked as globals. */}
-            <ActionMenu
-              className="wl-more-menu"
-              align="right"
-              items={[
-                {
-                  key: 'similar',
-                  label: toolLabel(
-                    similarRunning ? 'Updating similar artists…' : 'Update similar artists',
-                    'Refresh who sounds like the artists you watch.',
-                  ),
-                  disabled: similarRunning || startSimilar.isPending || isScanning,
-                  onSelect: () => startSimilar.mutate(),
-                },
-                {
-                  key: 'settings',
-                  label: toolLabel(
-                    'Watchlist defaults',
-                    'The rules every artist follows by default.',
-                  ),
-                  onSelect: () =>
-                    void navigate({ search: (prev) => ({ ...prev, settings: true }) }),
-                },
-                {
-                  key: 'origins',
-                  label: toolLabel('Download origins', 'Every track your watchlist downloaded.'),
-                  title: 'See every track your watchlist downloaded',
-                  onSelect: () => window.openDownloadOriginsModal?.('watchlist'),
-                },
-                {
-                  key: 'history',
-                  label: toolLabel(
-                    'Scan history',
-                    'Past scans and what each added to the wishlist.',
-                  ),
-                  title: 'Every past scan and the tracks it added to the wishlist',
-                  onSelect: () => window.openWatchlistHistoryModal?.(),
-                },
-                {
-                  key: 'blocklist',
-                  label: toolLabel('Blocklist', 'Artists, albums or tracks never to download.'),
-                  title: 'Block artists, albums or tracks from ever being downloaded',
-                  onSelect: () => window.openBlocklistModal?.('artist'),
-                },
-              ]}
-              trigger={(props) => (
-                <button
-                  type="button"
-                  className={home.tools}
-                  title="Similar artists, defaults, origins, history, blocklist"
-                  {...props}
-                  ref={props.ref as (el: HTMLButtonElement | null) => void}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    aria-hidden="true"
+              <ActionMenu
+                className="wl-more-menu"
+                align="right"
+                items={[
+                  {
+                    key: 'similar',
+                    label: toolLabel(
+                      similarRunning ? 'Updating similar artists…' : 'Update similar artists',
+                      'Refresh who sounds like the artists you watch.',
+                    ),
+                    disabled: similarRunning || startSimilar.isPending || isScanning,
+                    onSelect: () => startSimilar.mutate(),
+                  },
+                  {
+                    key: 'settings',
+                    label: toolLabel(
+                      'Watchlist defaults',
+                      'The rules every artist follows by default.',
+                    ),
+                    onSelect: () =>
+                      void navigate({ search: (prev) => ({ ...prev, settings: true }) }),
+                  },
+                  {
+                    key: 'origins',
+                    label: toolLabel('Download origins', 'Every track your watchlist downloaded.'),
+                    title: 'See every track your watchlist downloaded',
+                    onSelect: () => window.openDownloadOriginsModal?.('watchlist'),
+                  },
+                  {
+                    key: 'history',
+                    label: toolLabel(
+                      'Scan history',
+                      'Past scans and what each added to the wishlist.',
+                    ),
+                    title: 'Every past scan and the tracks it added to the wishlist',
+                    onSelect: () => window.openWatchlistHistoryModal?.(),
+                  },
+                  {
+                    key: 'blocklist',
+                    label: toolLabel('Blocklist', 'Artists, albums or tracks never to download.'),
+                    title: 'Block artists, albums or tracks from ever being downloaded',
+                    onSelect: () => window.openBlocklistModal?.('artist'),
+                  },
+                ]}
+                trigger={(props) => (
+                  <button
+                    type="button"
+                    className={home.tools}
+                    title="Similar artists, defaults, origins, history, blocklist"
+                    {...props}
+                    ref={props.ref as (el: HTMLButtonElement | null) => void}
                   >
-                    <path d="M4 7h10" />
-                    <path d="M18 7h2" />
-                    <circle cx="16" cy="7" r="2" />
-                    <path d="M4 17h4" />
-                    <path d="M12 17h8" />
-                    <circle cx="10" cy="17" r="2" />
-                  </svg>
-                  Tools
-                </button>
-              )}
-            />
-            <button
-              type="button"
-              className={home.ghost}
-              aria-expanded={isAddArtistOpen}
-              onClick={() => setIsAddArtistOpen(true)}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.6"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M12 5v14" />
-                <path d="M5 12h14" />
-              </svg>
-              Add artist
-            </button>
-            {isScanning ? (
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="18"
+                      height="18"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 7h10" />
+                      <path d="M18 7h2" />
+                      <circle cx="16" cy="7" r="2" />
+                      <path d="M4 17h4" />
+                      <path d="M12 17h8" />
+                      <circle cx="10" cy="17" r="2" />
+                    </svg>
+                    Tools
+                  </button>
+                )}
+              />
               <button
                 type="button"
                 className={home.ghost}
-                disabled={cancelScan.isPending}
-                onClick={() => cancelScan.mutate()}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />
-                </svg>
-                {cancelScan.isPending ? 'Stopping…' : 'Stop scan'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={home.cta}
-                // Also blocked while similar-artists runs: both drive the same worker.
-                disabled={startScan.isPending || similarRunning}
-                title="Check every watched artist for new releases"
-                onClick={() => startScan.mutate()}
+                aria-expanded={isAddArtistOpen}
+                onClick={() => setIsAddArtistOpen(true)}
               >
                 <svg
                   width="16"
@@ -599,24 +583,61 @@ export function WatchlistPage() {
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2.5"
+                  strokeWidth="2.6"
                   strokeLinecap="round"
-                  strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
-                  <path d="M4 4v4h4" />
-                  <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
-                  <path d="M20 20v-4h-4" />
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
                 </svg>
-                {startScan.isPending
-                  ? 'Starting…'
-                  : similarRunning
-                    ? 'Updating similar artists…'
-                    : 'Scan now'}
+                Add artist
               </button>
-            )}
-          </div>
+              {isScanning ? (
+                <button
+                  type="button"
+                  className={home.ghost}
+                  disabled={cancelScan.isPending}
+                  onClick={() => cancelScan.mutate()}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />
+                  </svg>
+                  {cancelScan.isPending ? 'Stopping…' : 'Stop scan'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={home.cta}
+                  // Also blocked while similar-artists runs: both drive the same worker.
+                  disabled={startScan.isPending || similarRunning}
+                  title="Check every watched artist for new releases"
+                  onClick={() => startScan.mutate()}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
+                    <path d="M4 4v4h4" />
+                    <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
+                    <path d="M20 20v-4h-4" />
+                  </svg>
+                  {startScan.isPending
+                    ? 'Starting…'
+                    : similarRunning
+                      ? 'Updating similar artists…'
+                      : 'Scan now'}
+                </button>
+              )}
+            </div>
+          )}
         </header>
 
         {isAddArtistOpen ? (
@@ -658,24 +679,26 @@ export function WatchlistPage() {
         </div>
 
         <div className={home.pills} role="tablist" aria-label="Watchlist sections">
-          {sectionTabs.map((tab) => (
+          {sectionTabs.map((item) => (
             <button
-              key={tab.id}
+              key={item.id}
               type="button"
               role="tab"
-              aria-selected={search.tab === tab.id}
-              className={`${home.pill}${search.tab === tab.id ? ` ${home.pillOn}` : ''}`}
-              onClick={() => setTab(tab.id)}
+              aria-selected={tab === item.id}
+              className={`${home.pill}${tab === item.id ? ` ${home.pillOn}` : ''}`}
+              onClick={() => setTab(item.id)}
             >
-              {tab.label}
-              {tab.count !== undefined ? <span className={home.pillCount}>{tab.count}</span> : null}
+              {item.label}
+              {item.count !== undefined ? (
+                <span className={home.pillCount}>{item.count}</span>
+              ) : null}
             </button>
           ))}
         </div>
 
         {/* live while a scan runs, on every section: a scan covers artists and
           labels alike. where things stand belongs with the artists. */}
-        {isScanning || (search.tab === 'artists' && count > 0) ? (
+        {!musicOff && (isScanning || (tab === 'artists' && count > 0)) ? (
           <WatchlistScanDeck
             frame={scanStatus ?? null}
             lastRun={lastRunQuery.data ?? null}

@@ -73,8 +73,8 @@ def test_it_is_shared_by_both_sides(view, nav):
     on the pill would hide it from one of them."""
     assert "data-music-only" not in view and "data-video-only" not in view
     assert "{ key: 'sources', label: 'Sources' }," in nav  # no `side` on it
-    # only Filtering is one side's
-    assert "{ key: 'filtering', label: 'Filtering', side: 'music' }," in nav
+    # only Filtering is one side's, and it goes with it (#3051)
+    assert "{ key: 'filtering', label: 'Filtering', side: 'music', of: 'music' }," in nav
 
 
 def test_the_widget_has_somewhere_to_render_and_keeps_its_hook(view):

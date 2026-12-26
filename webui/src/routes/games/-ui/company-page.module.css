@@ -504,6 +504,7 @@
 /* ── owned games quick-play shelf ───────────────────────────────────────── */
 
 .ownedStrip {
+  composes: hscroll-fade from global;
   display: flex;
   gap: 12px;
   overflow-x: auto;

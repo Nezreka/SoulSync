@@ -20,11 +20,21 @@ import type { FeatureDef, FeaturesPayload, FeaturesSave } from '@/shell/features
 
 import { DialogFrame } from '@/components/dialog';
 import { Switch } from '@/components/form/form';
-import { isFeaturesLocked } from '@/platform/features';
+import { SIDE_LABELS, type SideId, isFeaturesLocked } from '@/platform/features';
 
 import styles from './feature-picker.module.css';
 import { FreeUpSpace } from './free-up-space';
 import { FeatureIcon } from './icons';
+
+/** the parts an admin turns on or off for the whole server (#3051), and what
+ *  each one is. only the ones the server says it can switch are drawn. */
+const SERVER_SIDES: { id: SideId; desc: string }[] = [
+  { id: 'music', desc: 'Your music library, playlists and discovery.' },
+  { id: 'video', desc: 'Movies, shows and YouTube channels.' },
+  { id: 'games', desc: 'The retro library and server-hosted play.' },
+  { id: 'audiobooks', desc: 'Books, authors you follow and your shelf.' },
+  { id: 'podcasts', desc: 'Shows you subscribe to and their episodes.' },
+];
 
 /** the pages no choice can hide, shown so nobody worries they'll lose them */
 const ALWAYS = ['Search', 'Library', 'Watchlist', 'Wishlist', 'Downloads', 'Settings'];
@@ -110,9 +120,9 @@ export function FeaturePicker() {
     save({ off: next }, next);
   };
 
-  /** the server's switches: one side, or all of them but music (#2973) */
+  /** the server's switches: one side (#3051), or music and nothing else (#2973) */
   const setServer = async (
-    what: { feature: string; paused: boolean } | { music_only: boolean },
+    what: { side: SideId; on: boolean } | { music_only: boolean },
   ): Promise<void> => {
     setError('');
     setBusy(true);
@@ -147,6 +157,22 @@ export function FeaturePicker() {
     }
   };
 
+  /** off is off for everyone, so it asks when someone else would lose it */
+  const setSide = async (side: SideId, on: boolean) => {
+    const others = data?.background?.[side]?.others ?? 0;
+    const label = SIDE_LABELS[side];
+    if (!on && others > 0 && window.showConfirmDialog) {
+      const ok = await window.showConfirmDialog({
+        title: `Turn off ${label} for everyone?`,
+        message: `${others} other ${others === 1 ? 'profile still uses' : 'profiles still use'} it. They won't see it any more and nothing of it runs. Nothing is deleted, and turning it back on brings everything back.`,
+        confirmText: 'Turn off',
+        cancelText: 'Cancel',
+      });
+      if (!ok) return;
+    }
+    await setServer({ side, on });
+  };
+
   const setMusicOnly = async (on: boolean) => {
     const others = data?.music_only?.others ?? 0;
     if (on && others > 0 && window.showConfirmDialog) {
@@ -174,10 +200,14 @@ export function FeaturePicker() {
   // the video side's own switches mean nothing while the whole side is off,
   // same for charts and news while discover is
   const offered = data?.offered;
+  // off for the whole server, a side has no switch of your own to flip
+  const goneForAll = (id: string) => data?.background?.[id]?.off === true;
   const features = (data?.features ?? []).filter(
     (f) =>
       (offered ? offered.includes(f.id) : reachable(f)) &&
-      !(f.group === 'video' && off.includes('video')) &&
+      !goneForAll(f.id) &&
+      !(f.group === 'video' && (off.includes('video') || goneForAll('video'))) &&
+      !(f.group === 'music' && goneForAll('music')) &&
       !(f.parent && off.includes(f.parent)),
   );
   const presetNow =
@@ -186,6 +216,14 @@ export function FeaturePicker() {
   const shown = features.filter((f) => !off.includes(f.id)).length;
   const name = (window as ShellGlobals)._currentProfileName;
   const musicOnly = data?.music_only;
+  const serverSides = SERVER_SIDES.filter((s) => data?.background?.[s.id]);
+  // a server that runs nothing has no way back in, so the last one stays on
+  const onForAll = serverSides.filter((s) => !goneForAll(s.id));
+  const lastOn = serverSides.length > 1 && onForAll.length === 1 ? onForAll[0]?.id : null;
+  // search and library are pages of music, movies and games
+  const always = (['music', 'video', 'games'] as const).every(goneForAll)
+    ? ALWAYS.slice(2)
+    : ALWAYS;
 
   return (
     <DialogFrame
@@ -218,28 +256,69 @@ export function FeaturePicker() {
       </div>
 
       <div className={styles.body}>
-        <div className={styles.presets} role="radiogroup" aria-label="Start from">
-          {(data?.presets ?? []).map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={presetNow === p.id}
-              aria-disabled={locked || undefined}
-              disabled={locked}
-              className={styles.preset}
-              onClick={() => pickPreset(p.id)}
-            >
-              <span className={styles.presetTitle}>{p.label}</span>
-              <span className={styles.presetDesc}>{p.desc}</span>
-            </button>
-          ))}
-        </div>
+        {/* "Simple" is music and little else: no choice on a server without it */}
+        {goneForAll('music') ? null : (
+          <div className={styles.presets} role="radiogroup" aria-label="Start from">
+            {(data?.presets ?? []).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={presetNow === p.id}
+                aria-disabled={locked || undefined}
+                disabled={locked}
+                className={styles.preset}
+                onClick={() => pickPreset(p.id)}
+              >
+                <span className={styles.presetTitle}>{p.label}</span>
+                <span className={styles.presetDesc}>{p.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {musicOnly ? (
           <section className={styles.group} aria-label="For the whole server">
             <h3 className={styles.groupLabel}>For the whole server</h3>
+            <p className={styles.groupNote}>
+              What you turn off here is off for everyone, and nothing of it runs. Nothing is
+              deleted, and turning it back on needs no restart.
+            </p>
             <div className={styles.rows}>
+              {serverSides.map(({ id, desc }) => {
+                const on = !goneForAll(id);
+                return (
+                  <Fragment key={id}>
+                    <label className={styles.row} data-on={on || undefined}>
+                      <span className={styles.icon} aria-hidden="true">
+                        <FeatureIcon id={id} />
+                      </span>
+                      <span className={styles.text}>
+                        <span className={styles.rowTitle} id={`fp-server-${id}`}>
+                          {SIDE_LABELS[id]}
+                        </span>
+                        <span className={styles.rowDesc}>
+                          {!on
+                            ? 'Off for everyone. Nothing of it runs.'
+                            : lastOn === id && !musicOnly.fixed
+                              ? 'The only one on. Turn another one on first.'
+                              : desc}
+                        </span>
+                      </span>
+                      <Switch
+                        aria-labelledby={`fp-server-${id}`}
+                        checked={on}
+                        disabled={musicOnly.fixed || busy || lastOn === id}
+                        onCheckedChange={(next) => void setSide(id, next)}
+                      />
+                    </label>
+                    {/* the others keep using music's database, so it frees nothing */}
+                    {on || id === 'music' ? null : (
+                      <FreeUpSpace side={id} label={SIDE_LABELS[id]} />
+                    )}
+                  </Fragment>
+                );
+              })}
               <label className={styles.row} data-on={musicOnly.on || undefined}>
                 <span className={styles.icon} aria-hidden="true">
                   <FeatureIcon id="music_only" />
@@ -251,7 +330,7 @@ export function FeaturePicker() {
                   <span className={styles.rowDesc}>
                     {musicOnly.fixed
                       ? 'Set by SOULSYNC_MUSIC_ONLY on the server. Take it out and restart to change it here.'
-                      : 'Turn movies & TV, audiobooks, podcasts and games off for everyone. Nothing of them runs, and nothing is deleted.'}
+                      : 'All of the others off with one switch. Off again, they come back as they were.'}
                   </span>
                 </span>
                 <Switch
@@ -268,7 +347,7 @@ export function FeaturePicker() {
         <div className={styles.always}>
           <span className={styles.groupLabel}>Always here</span>
           <div className={styles.chips}>
-            {ALWAYS.map((label) => (
+            {always.map((label) => (
               <span key={label} className={styles.chip}>
                 {label}
               </span>
@@ -286,7 +365,6 @@ export function FeaturePicker() {
                 {rows.map((f) => {
                   const on = !off.includes(f.id);
                   const labelId = `fp-${f.id}`;
-                  const bg = data?.background?.[f.id];
                   return (
                     <Fragment key={f.id}>
                       <label className={styles.row} data-on={on || undefined}>
@@ -306,40 +384,6 @@ export function FeaturePicker() {
                           onCheckedChange={(next) => toggle(f.id, next)}
                         />
                       </label>
-                      {/* a side is install-wide (#1909, #2783): once nobody uses
-                        it an admin can turn it off for the server, and then
-                        nothing of it runs or loads. once off, only this switch
-                        turns it back on, so it stays here while it's off */}
-                      {bg && (!on || bg.off) ? (
-                        bg.everyone_hid || bg.off ? (
-                          <>
-                            <label className={styles.subRow}>
-                              <span className={styles.subText} id={`${labelId}-bg`}>
-                                Turn it off for the whole server
-                                <span className={styles.rowDesc}>
-                                  Nothing of it runs: no downloads, scans, watchers or background
-                                  jobs. Hidden for everyone who signs in (the guest follows the
-                                  admins). Only this switch turns it back on, no restart.
-                                </span>
-                              </span>
-                              <Switch
-                                aria-labelledby={`${labelId}-bg`}
-                                checked={bg.paused || !!bg.off}
-                                disabled={musicOnly?.fixed}
-                                onCheckedChange={(next) =>
-                                  void setServer({ feature: f.id, paused: next })
-                                }
-                              />
-                            </label>
-                            {bg.off ? <FreeUpSpace side={f.id} label={f.label} /> : null}
-                          </>
-                        ) : (
-                          <p className={styles.subNote}>
-                            Other profiles still use {f.label.toLowerCase()}, so it keeps running on
-                            the server.
-                          </p>
-                        )
-                      ) : null}
                     </Fragment>
                   );
                 })}

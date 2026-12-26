@@ -63,7 +63,7 @@ def _get_library_history_row(history_id):
     return dict(row) if row else None
 
 
-def _resolve_history_audio_path(row):
+def _resolve_history_audio_path(row, own_file_only=False):
     """Resolve a library_history row to a playable on-disk file.
 
     The recorded path can go stale: Docker↔host prefix differences, or the
@@ -73,6 +73,9 @@ def _resolve_history_audio_path(row):
     2. `_resolve_library_file_path` (transfer/download/library prefix swap),
     3. the tracks table — the media-server mirror knows the CURRENT path for
        this title+artist even after a rename — resolved the same way.
+
+    ``own_file_only``: 1 and 2 only. anything that deletes asks like that, the
+    file 3 finds may be the one that replaced this entry's (#3030).
     """
     def _lookup_titled_paths(title):
         # tracks-table mirror: paths for this title (knows the CURRENT path
@@ -97,6 +100,7 @@ def _resolve_history_audio_path(row):
         exists=os.path.exists,
         resolve_library_path=_resolve_library_file_path,
         lookup_titled_paths=_lookup_titled_paths,
+        own_file_only=own_file_only,
     )
 
 
@@ -366,8 +370,12 @@ def delete_verification_item(history_id):
         if not row:
             return jsonify({"success": False, "error": "History entry not found"}), 404
         file_deleted, blacklisted = _reject_review_item(db, row, history_id)
-        return jsonify({"success": True, "file_deleted": file_deleted,
-                        "blacklisted": blacklisted})
+        out = {"success": True, "file_deleted": file_deleted, "blacklisted": blacklisted}
+        if not file_deleted:
+            # its own file is gone. say so, and name the one the song has now:
+            # that one is left alone (#3030)
+            out["other_file"] = _resolve_history_audio_path(row)
+        return jsonify(out)
     except Exception as e:
         logger.error(f"[Verification] Delete failed for {history_id}: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -377,7 +385,7 @@ def _reject_review_item(db, row, history_id, reason_code="human_rejected"):
     """the file is wrong: its source is blacklisted, the file and its library
     row are deleted, and the review entry goes. returns (file_deleted,
     blacklisted)."""
-    on_disk = _resolve_history_audio_path(row)
+    on_disk = _resolve_history_audio_path(row, own_file_only=True)
     blacklisted = _blacklist_rejected_source(db, row, on_disk)
     file_deleted = False
     if on_disk and os.path.exists(on_disk):
@@ -480,8 +488,9 @@ def clean_orphan_verification_items():
         # decision (accepted a version mismatch) and stays for human approval.
         rows = db.get_library_history_unverified() or []
         result = find_orphan_history_ids(
-            rows, _resolve_history_audio_path,
-            deletable=lambda r: r.get('verification_status') == 'unverified')
+            rows, lambda r: _resolve_history_audio_path(r, own_file_only=True),
+            deletable=lambda r: r.get('verification_status') == 'unverified',
+            reachable=_resolve_history_audio_path)
         if result['suspicious']:
             return jsonify({
                 "success": False,

@@ -792,11 +792,14 @@ class AutomationEngine:
 
     def feature_paused(self, auto) -> str | None:
         """#1909: an admin paused a part every profile hid (podcasts,
-        audiobooks). the reason string, or None when it may run. live read,
-        so a profile turning the part back on resumes it on the next slot."""
+        audiobooks), or turned a side off for the server (#3051). the reason
+        string, or None when it may run. live read, so turning the part back
+        on resumes it on the next slot."""
         try:
             from core import ui_features
             feature = ui_features.feature_for_automation(auto)
+            if feature == "music" and ui_features.music_off(self.db):
+                return 'music is off on this server'
             if feature and ui_features.background_paused(self.db, feature):
                 return f'{feature} is hidden for everyone and paused'
         except Exception as e:  # noqa: BLE001 - a failed check never stops a job

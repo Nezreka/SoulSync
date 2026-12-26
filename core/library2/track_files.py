@@ -431,9 +431,11 @@ def notify_file_moved(
     track_id: Optional[int] = None,
 ) -> int:
     """Shared hook for every path mover (Reorganize, album upgrade, path repoint,
-    lossy replacement, repair moves) so per-field locks and tag undo history follow
-    the moved file."""
+    lossy replacement, repair moves) so per-field locks, tag undo history and a
+    Review entry follow the moved file."""
+    from core.downloads.review_rows import follow_moved_file
     from core.metadata.field_locks import move_file_locks
+    follow_moved_file(conn, old_path, new_path)
     return move_file_locks(conn, old_path, new_path, track_id=track_id)
 
 

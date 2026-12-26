@@ -622,7 +622,8 @@ def test_the_two_sides_name_their_sections_the_same_way():
     page = _read("webui/src/features/settings/tabs/library/library-page.tsx")
     for component in ("MusicFolders", "VideoFoldersBody", "MusicNaming", "<VideoNaming />"):
         assert component in page, component
-    assert "return kinds.includes(side) ? side : (kinds[0] ?? 'music');" in page
+    # and not on one that's off for the whole server (#3051)
+    assert "return startKind(kinds, kinds.includes(side) ? side : (kinds[0] ?? 'music'), sidesOffNow());" in page
 
 
 def test_a_settings_row_reads_left_to_right_the_same_way_everywhere(index):
@@ -708,8 +709,8 @@ def test_no_two_cards_share_a_name():
     # (settings-bic phase 3) each is its own Quality pill, named for its kind
     nav = (Path(__file__).resolve().parent.parent / "webui/src/features/settings/nav.ts").read_text(
         encoding="utf-8")
-    assert "{ key: 'music', label: 'Music' }" in nav
-    # (and goes with its side, #2973)
+    # (and goes with its side, #2973, #3051)
+    assert "{ key: 'music', label: 'Music', of: 'music' }" in nav
     assert "{ key: 'video', label: 'Movies and TV', of: 'video' }" in nav
 
 

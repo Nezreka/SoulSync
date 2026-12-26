@@ -695,7 +695,10 @@ function getProfileHomePage() {
     if (!currentProfile) return 'dashboard';
     const home = currentProfile.home_page ? normalizeProfilePageId(currentProfile.home_page) : '';
     if (home.startsWith('video-') && profileVideoLandingPage() === home) return home;
-    return profileMusicHomePage() || profileVideoLandingPage() || 'help';
+    const nav = window.SoulSyncProfileNav;
+    return profileMusicHomePage() || profileVideoLandingPage()
+        // music and video off for the server (#3051): games is what's left
+        || (nav && nav.audioMenuGone() && isPageAllowed('games') ? 'games' : 'help');
 }
 
 // the music side's landing: their music home when they can open it, else
@@ -706,6 +709,7 @@ function profileMusicHomePage() {
     if (profileAllowedSides() === 'video') return '';
     const home = currentProfile.home_page ? normalizeProfilePageId(currentProfile.home_page) : '';
     const nav = window.SoulSyncProfileNav;
+    if (nav.audioMenuGone()) return '';
     return nav.landingPage({
         home: home && !home.startsWith('video-') ? home : '',
         isAdmin: !!currentProfile.is_admin,
@@ -2852,6 +2856,8 @@ function pfAuditSentence(entry) {
         case 'profile_enabled': return `${actor} turned ${theirs} profile back on`;
         case 'features_changed': return `${actor} changed what ${target} sees`;
         case 'feature_defaults_changed': return `${actor} changed what new profiles see`;
+        case 'side_turned_off': return `${actor} turned ${entry.target_name} off for everyone`;
+        case 'side_turned_on': return `${actor} turned ${entry.target_name} back on`;
         case 'device_signed_out': {
             // the device's label rides in detail when the server keeps it
             const where = entry.detail ? ` on ${entry.detail}` : ' on one device';

@@ -248,3 +248,51 @@ def test_a_stopped_run_resumes_after_the_last_track_it_finished(monkeypatch):
     BpmBackfillJob().scan(context)
     # the rest first, then the ones before the stop
     assert asked == [5, 6, 7, 8, 9, 10, 1, 2, 3, 4]
+
+
+def _local_run(monkeypatch, tmp_path, measured, stored=None):
+    """one track no provider knows: what the local steps make of it"""
+    import sqlite3
+    from types import SimpleNamespace
+    from core.repair_jobs.base import JobContext
+
+    audio = tmp_path / 'a.flac'
+    audio.write_bytes(b'x')
+    monkeypatch.setattr('core.repair_jobs.bpm_backfill.active_file_subjects',
+                        lambda _db, _config: [_subject(1, path=str(audio), file_id=9)])
+    asked = []
+    monkeypatch.setattr('core.sample.isolated.analyze_track_isolated',
+                        lambda path: asked.append(path) or measured)
+    path = str(tmp_path / 'x.db')
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT, updated_at TIMESTAMP)")
+        if stored:
+            conn.execute("CREATE TABLE lib2_music_analysis(track_id, file_id, bpm, bpm_source, bpm_confidence)")
+            conn.execute("INSERT INTO lib2_music_analysis VALUES (1, ?, ?, ?, ?)", stored)
+    findings = []
+    cfg = {'repair.jobs.bpm_backfill.settings': {'use_file_tags': False, 'use_beatport': False,
+                                                 'use_deezer': False, 'use_local_analysis': True}}
+    BpmBackfillJob().scan(JobContext(
+        db=SimpleNamespace(_get_connection=lambda: sqlite3.connect(path)), transfer_folder='',
+        config_manager=SimpleNamespace(get=lambda key, default=None: cfg.get(key, default)),
+        create_finding=lambda **kw: findings.append(kw) or True))
+    return [f['details']['bpm'] for f in findings], len(asked)
+
+
+def test_a_tempo_the_analysis_is_not_sure_of_is_left_out(monkeypatch, tmp_path):
+    """#3034: the guess went into the file and read like a measured number"""
+    pytest.importorskip('librosa')
+    assert _local_run(monkeypatch, tmp_path, {'bpm': 143.6, 'bpm_sure': False}) == ([], 1)
+    assert _local_run(monkeypatch, tmp_path, {'bpm': 139.9, 'bpm_sure': True}) == ([139.9], 1)
+
+
+@pytest.mark.parametrize('stored, found', [
+    ((9, 139.9, 'analysis', 0.7), [139.9]),
+    ((9, 139.9, 'analysis', 0.3), [100.0]),    # not sure: measured again
+    ((8, 139.9, 'analysis', 0.7), [100.0]),    # of the file this one replaced
+    ((9, 139.9, 'metadata', 0.95), [100.0]),
+])
+def test_what_the_song_analysis_measured_is_used_first(monkeypatch, tmp_path, stored, found):
+    pytest.importorskip('librosa')
+    bpms, asked = _local_run(monkeypatch, tmp_path, {'bpm': 100.0, 'bpm_sure': True}, stored)
+    assert bpms == found and asked == (0 if found == [139.9] else 1)

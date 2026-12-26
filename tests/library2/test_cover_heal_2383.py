@@ -223,9 +223,13 @@ def test_a_field_the_library_has_no_value_for_doesnt_hold_it_open_2890(lib):
     """#2890: 49893's only remaining check was total_tracks: unknown"""
     checks = {'title': 'correct', 'total_tracks': 'unknown'}
     assert _held_by(lib, checks, ['title', 'total_tracks']) is not False
-    # a value the fix had to write still has to be there
+    # a value the fix had to write still has to be there, as long as the
+    # library has it. 49903 had one the day it was filed and none since
     diff = [{'file_key': 'total_tracks', 'changed': True, 'db_value': 12, 'file_value': None}]
+    assert _held_by(lib, checks, ['title', 'total_tracks'], diff=diff) is not False
+    lib.conn.execute("UPDATE lib2_albums SET expected_track_count=12")
     assert _held_by(lib, checks, ['title', 'total_tracks'], diff=diff) is False
+    lib.conn.execute("UPDATE lib2_albums SET expected_track_count=NULL")
     # nor while the edition is one it can't tell apart
     assert _held_by(lib, {**checks, 'edition': 'unknown'}, ['title', 'total_tracks']) is False
     # and any other unknown field still holds it

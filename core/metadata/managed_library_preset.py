@@ -6,8 +6,9 @@ defaults while keeping every single setting individually switchable afterward.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,9 @@ MANAGED_LIBRARY_PRESET_SETTINGS: Tuple[PresetSetting, ...] = (
 )
 
 
+_JOB_SWITCH = re.compile(r"repair\.jobs\.([^.]+)\.enabled$")
+
+
 def describe_managed_library_preset(config_manager: Any = None) -> Dict[str, Any]:
     """Return the full preset checklist annotated with current config values."""
     items: List[Dict[str, Any]] = []
@@ -153,11 +157,16 @@ def apply_managed_library_preset(
     *,
     exclude_keys: Iterable[str] = (),
     overrides: Optional[Dict[str, Any]] = None,
+    set_job_enabled: Optional[Callable[[str, bool], Any]] = None,
 ) -> Dict[str, Any]:
     """Apply the Managed library preset to ``config_manager``.
 
     Each setting is written to its own normal config key so the user can toggle
     any individual option off or on independently afterward.
+
+    ``set_job_enabled(job_id, on)`` switches a repair job the way its Tools
+    switch does. the setting alone left the job's automation off, so it never
+    ran, and the next start took the setting back (#3035).
     """
     excluded = {str(k).strip() for k in (exclude_keys or ()) if k}
     override_map = dict(overrides or {})
@@ -170,6 +179,9 @@ def apply_managed_library_preset(
             continue
         val = override_map.get(spec.key, spec.value)
         config_manager.set(spec.key, val)
+        job = _JOB_SWITCH.match(spec.key)
+        if job and set_job_enabled is not None:
+            set_job_enabled(job.group(1), bool(val))
         applied.append(spec.key)
 
     return {

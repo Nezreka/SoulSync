@@ -14,6 +14,8 @@ import { useSyncExternalStore } from 'react';
 
 import type { SideId } from '@/platform/features';
 
+import { sidesOffNow } from '@/platform/sides-off';
+
 import type { IconName } from './ui/icons';
 
 export type TabKey =
@@ -90,7 +92,7 @@ export const TABS: TabDef[] = [
       { key: 'indexers', label: 'Indexers' },
       { key: 'libraries', label: 'Library Downloads' },
       { key: 'policies', label: 'Policies' },
-      { key: 'filtering', label: 'Filtering', side: 'music' },
+      { key: 'filtering', label: 'Filtering', side: 'music', of: 'music' },
     ],
   },
   {
@@ -100,7 +102,7 @@ export const TABS: TabDef[] = [
     title: 'Quality',
     sub: 'What SoulSync is allowed to download, what it prefers, and what it keeps',
     views: [
-      { key: 'music', label: 'Music' },
+      { key: 'music', label: 'Music', of: 'music' },
       { key: 'audiobooks', label: 'Audiobooks', of: 'audiobooks' },
       { key: 'video', label: 'Movies and TV', of: 'video' },
       { key: 'youtube', label: 'YouTube', of: 'video' },
@@ -133,8 +135,8 @@ export const TABS: TabDef[] = [
     title: 'Discovery',
     sub: 'Playlists, listening stats, recommendations and import lists',
     views: [
-      { key: 'recommendations', label: 'Recommendations' },
-      { key: 'playlists', label: 'Playlists' },
+      { key: 'recommendations', label: 'Recommendations', of: 'music' },
+      { key: 'playlists', label: 'Playlists', of: 'music' },
       { key: 'import-lists', label: 'Import lists', side: 'video', of: 'video' },
     ],
   },
@@ -206,6 +208,14 @@ export function viewsFor(def: TabDef, side: SettingsSide): ViewDef[] {
   return [...first, ...def.views.filter((v) => !order.includes(v.key))];
 }
 
+/** those of them this side shows, without the ones of a side that's off for
+ *  the whole server */
+export function shownViews(def: TabDef, side: SettingsSide, off: string[]): ViewDef[] {
+  return viewsFor(def, side).filter(
+    (view) => (!view.side || view.side === side) && !(view.of && off.includes(view.of)),
+  );
+}
+
 export interface NavState {
   tab: TabKey;
   view: string;
@@ -246,10 +256,11 @@ export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: s
   const named = rawView && def.views.some((v) => v.key === rawView) ? rawView : null;
   const want = named ?? alias?.view ?? '';
   const side = currentSide();
+  const shown = shownViews(def, side, sidesOffNow());
   const defaultView =
     side === 'games' && def.gamesDefault && def.views.some((v) => v.key === def.gamesDefault)
       ? def.gamesDefault
-      : viewsFor(def, side)[0].key;
+      : (shown[0] ?? viewsFor(def, side)[0]).key;
   return {
     tab: def.key,
     view: def.views.some((v) => v.key === want) ? want : defaultView,

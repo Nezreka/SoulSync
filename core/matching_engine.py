@@ -20,6 +20,7 @@ from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
 from core.matching.artist_aliases import symbol_name_in, symbol_names_match
 from core.matching.script_compat import has_strong_nonlatin
+from core.imports.reassign_album import is_placeholder_title
 from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
 from core.text.track_prefix import strip_track_prefix
 
@@ -242,6 +243,8 @@ class MusicMatchingEngine:
             r'\s*\(feat\.?[^)]*\)',
             r'\s*\(ft\.?[^)]*\)',
             r'\s*\(featuring[^)]*\)',
+            # and in square ones: "[feat. X]" was searched as "featured X" (#3033)
+            r'\s*\[\s*(?:feat|ft|featuring)\b[^\]]*\]',
             # Space-based featuring (catches "Title feat. Artist" without parens)
             r'\sfeat\.?.*',
             r'\sft\.?.*',
@@ -1378,16 +1381,47 @@ class MusicMatchingEngine:
         return (not has_strong_nonlatin(folders)
                 or self.clean_album_name(album_name) != self.clean_title(track.name))
 
-    @staticmethod
-    def _candidate_song_text(candidate_text: str) -> str:
+    # "Bon Iver - Blood Bank - 04 - Woods": the track number, with the title after it
+    _NUMBER_THEN_TITLE = re.compile(r'\s+-\s+((?:\d{1,2}[-.])?\d{1,3})(?:\s+-\s+|\.\s+)(?=\S)')
+
+    def _file_names_another_song(self, title: str, song: str, song_raw: str, elsewhere: bool) -> bool:
+        """the file's own name is clearly another title (``title`` and ``song``
+        normalized, ``song_raw`` as written).
+
+        with the right artist and album and an equal length any title passed.
+        the lines come from 1,296 songs that were downloaded and kept: none
+        of them is under 0.53. ``elsewhere``: the title does stand in the
+        path, as the album or the artist, so nothing else speaks for the file.
+        a name with no letters, a "Track 01", other scripts and a shorter
+        spelling of the title prove nothing"""
+        if not title or not re.search(r'[a-z]', song or '') or is_placeholder_title(song):
+            return False
+        if has_strong_nonlatin(title) or has_strong_nonlatin(song):
+            return False
+        if re.search(r'\b' + re.escape(song) + r'\b', title):
+            return False
+        # "Some Artist - Titel": each piece speaks for itself
+        pieces = {song, *(self.normalize_string(p) for p in re.split(r'\s+-\s+', song_raw or ''))}
+        likeness = max(SequenceMatcher(None, *pair).ratio()
+                       for piece in pieces if piece for pair in ((title, piece), (piece, title)))
+        return likeness < 0.6 if elsewhere else likeness <= 0.5
+
+    @classmethod
+    def _candidate_song_text(cls, candidate_text: str, wanted: str = '') -> str:
         """the song part of a result: no folders, extension, track number or
         streaming id. those carry numbers of their own that say nothing about
-        which song it is."""
+        which song it is. what stands before a track number is the artist and
+        the album, not the song (#3038). ``wanted``: a title that is itself
+        that number ("22") is no track number."""
         text = candidate_text or ''
         if '||' in text:
             return text.split('||', 1)[1]
         text = re.split(r'[\\/]', text)[-1]
         text = re.sub(r'\.[A-Za-z0-9]{2,5}$', '', text)
+        numbers = [m for m in cls._NUMBER_THEN_TITLE.finditer(text)
+                   if m.group(1) != (wanted or '').strip()]
+        if numbers:
+            return text[numbers[-1].end():]
         return strip_track_prefix(text)
 
     def calculate_slskd_match_confidence(self, spotify_track: SpotifyTrack, slskd_track: TrackResult) -> float:
@@ -1412,7 +1446,8 @@ class MusicMatchingEngine:
         # numbers say which one it is: 'Messages Pt. 1 [ABGT696]' is not
         # 'Messages Pt. 4 [ABGT696]', and neither is ABGT699's. char similarity
         # scored them 0.97, so two slots of one episode got the same file (#2134)
-        if numbers_conflict(spotify_track.name or '', self._candidate_song_text(candidate_text)):
+        if numbers_conflict(spotify_track.name or '',
+                            self._candidate_song_text(candidate_text, spotify_track.name)):
             logger.debug(f"Number reject: '{spotify_track.name}' vs '{slskd_track.filename[:80]}'")
             return 0.0
 
@@ -1431,7 +1466,7 @@ class MusicMatchingEngine:
         # on a self-titled album every track got it: asked for "Paranoid",
         # ".../Paranoid/02 - Planet Caravan.flac" scored 0.67 and "Iron Man"
         # 0.69, both over the bar, and the wrong song was downloaded.
-        _candidate_song_raw = self._candidate_song_text(candidate_text)
+        _candidate_song_raw = self._candidate_song_text(candidate_text, spotify_track.name)
         _collapsed_cand = _collapse_spaced_characters(_candidate_song_raw)
         _song_norm = self.normalize_string(_collapsed_cand or _candidate_song_raw)
         if _collapsed_cand:
@@ -1444,9 +1479,22 @@ class MusicMatchingEngine:
         _file_in_path_norm = (slskd_filename_norm[len(_folders_norm):]
                               if _folders_norm and slskd_filename_norm.startswith(_folders_norm)
                               else '')
+        # (what stands before the track number is no more the song there)
+        if _song_norm and _song_norm in _file_in_path_norm:
+            _file_in_path_norm = _file_in_path_norm[_file_in_path_norm.rfind(_song_norm):]
         _title_word = r'\b' + re.escape(spotify_cleaned_title) + r'\b'
         has_word_boundary = bool(spotify_cleaned_title) and bool(
             re.search(_title_word, _song_norm) or re.search(_title_word, _file_in_path_norm))
+        # the title stands in the path, but only as the album or the artist:
+        # the likeness of the whole path is that name's, not the song's.
+        # "Blood Bank/04 - Woods.flac" got 0.89 for "Blood Bank" (#3038)
+        if not is_youtube and not has_word_boundary and '||' not in candidate_text:
+            _elsewhere = bool(spotify_cleaned_title) and bool(
+                re.search(_title_word, slskd_filename_norm))
+            if self._file_names_another_song(
+                    spotify_cleaned_title, _song_norm, _candidate_song_raw, _elsewhere):
+                logger.debug(f"Other song reject: '{spotify_track.name}' vs '{slskd_track.filename[:80]}'")
+                return 0.0
 
         if has_word_boundary:
             # Title exists as complete word - significant bonus

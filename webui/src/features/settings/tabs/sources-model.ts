@@ -14,6 +14,8 @@
 
 import { createStore } from 'zustand/vanilla';
 
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import { type SettingsPayload, type SettingsStore, settingsStore } from '../settings-store';
 
 export interface SourceMeta {
@@ -452,7 +454,11 @@ export function createSourcesModel({
     if (model.getState().kindChosen) return;
     const sideAttr = document.body.getAttribute('data-side');
     set({
-      kind: sideAttr === 'video' ? 'video' : sideAttr === 'games' ? 'games' : 'music',
+      kind: startKind<ChainKind>(
+        ['music', 'audiobooks', 'video', 'games'],
+        sideAttr === 'video' ? 'video' : sideAttr === 'games' ? 'games' : 'music',
+        sidesOffNow(),
+      ),
     });
   }
 

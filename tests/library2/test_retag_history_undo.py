@@ -196,7 +196,9 @@ def test_a_cover_no_source_has_is_said_plainly(library, monkeypatch):
     db, path, config, details, asked = _coverless(
         library, monkeypatch, {'artwork_database': 'missing', 'cover': 'missing'})
     result = _worker(db, config)._fix_library_retag('track', 'lib2:7', str(path), details)
-    assert result == {'success': False, 'error': RETAG_NO_COVER_FOUND}
+    # there is nothing to write, so it's done, and it says what is left to do
+    # (#2890: as a failure this one stayed open for good)
+    assert result['success'] is True and result['message'] == RETAG_NO_COVER_FOUND
     assert 'Change Cover' in RETAG_NO_COVER_FOUND
     # looked up by the album's own ids first, not by name alone
     assert asked[0]['source_ids'] == {'deezer': '123', 'spotify': 'sp-album'}

@@ -2799,22 +2799,6 @@ button.chip:hover:not(:disabled) {
     padding: 0 12px;
   }
 
-  /* more tabs this way */
-  .tabsWrap::after {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 1px;
-    width: 36px;
-    background: linear-gradient(90deg, transparent, var(--bg-primary));
-    content: '';
-    pointer-events: none;
-  }
-
-  .tabsWrap[data-end]::after {
-    display: none;
-  }
-
   .tab {
     min-height: 46px;
     padding: 14px 10px;

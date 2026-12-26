@@ -206,6 +206,47 @@ def test_a_refused_scrobble_is_remembered_and_the_next_one_posts_nothing():
 
 # ── cache ──
 
+# ── a key without pro (error 33, #3054) ──
+
+PRO_ONLY = _Resp({'error': 33, 'message': 'Pro Required - The owner of this API key must have an active '
+                                          'Pro subscription to call this method'}, status=403)
+PLAY = [{'artist': 'a', 'track': 't', 'timestamp': 1}]
+
+
+def test_error_33_stops_the_reads_and_not_the_scrobbles():
+    client = _client({'artist.getsimilar': PRO_ONLY, 'track.getsimilar': PRO_ONLY,
+                      '__post__': _Resp({'scrobbles': {'@attr': {'accepted': 1}}})})
+    assert client.get_similar_artists('Massive Attack') == []
+    assert client.key_rejected and not lfc.lastfm_usable('KEY')
+    asked = len(client.session.calls)
+    assert client.get_similar_artists('Portishead') == []
+    assert len(client.session.calls) == asked
+
+    assert client.scrobble_tracks(PLAY) is True
+    client.session.answers['__post__'] = _Resp({'nowplaying': {}})
+    assert client.update_now_playing('a', 't') is True
+    # a scrobble that went out doesn't send the reads back to a closed door
+    asked = len(client.session.calls)
+    assert client.get_similar_artists('Portishead') == []
+    assert len(client.session.calls) == asked and client.key_rejected
+
+
+def test_a_key_that_is_no_good_at_all_still_stops_both():
+    client = _client({'artist.getsimilar': PRO_ONLY, '__post__': _Resp({'error': 26, 'message': 'suspended'})})
+    client.get_similar_artists('Massive Attack')
+    assert client.scrobble_tracks(PLAY) is False
+    asked = len(client.session.calls)
+    assert client.scrobble_tracks(PLAY) is False
+    assert len(client.session.calls) == asked
+
+
+def test_the_settings_test_says_a_key_without_pro_can_still_scrobble():
+    ok, message = _client({'chart.gettopartists': PRO_ONLY}).check_api_key()
+    assert ok is False and message == lfc.LASTFM_READS_PRO_MESSAGE
+    status = lfc.lastfm_key_status('KEY')
+    assert status['key_rejected'] and status['code'] == 33 and status['message'] == message
+
+
 def test_a_cached_answer_is_served_without_asking_again():
     client = _client({'artist.getsimilar': SIMILAR})
     assert client.get_similar_artists('Low')[0]['name'] == 'Portishead'

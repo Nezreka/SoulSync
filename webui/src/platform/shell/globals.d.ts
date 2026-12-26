@@ -106,6 +106,14 @@ declare global {
       cancelText?: string;
       destructive?: boolean;
     }) => Promise<boolean>;
+    /** core.js: the confirm dialog with a second way to go on. null is cancelled */
+    showChoiceDialog?: (options: {
+      title: string;
+      message: string;
+      confirmText: string;
+      altText: string;
+      cancelText?: string;
+    }) => Promise<'confirm' | 'alt' | null>;
     /**
      * Refreshes the watchlist nav badge and hero-button count.
      *
@@ -733,6 +741,8 @@ declare global {
     ) => Promise<void>;
     clearArtistDetailPageState?: () => void;
     openTrackDetail?: (taskId: string) => Promise<void>;
+    /** shell/quarantine-approve.ts: an approve that asks when the song has a file already */
+    approveQuarantined?: typeof import('../../shell/quarantine-approve').approveQuarantined;
     closeTrackDetail?: () => void;
     _mlmClose?: () => void;
     _mlmSourceDebounce?: (q: string) => void;

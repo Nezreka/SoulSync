@@ -412,21 +412,31 @@ def register_routes(bp):
 
     @bp.route("/manager/renumber/<int:show_id>", methods=["POST"])
     def video_manager_renumber(show_id):
-        """body {file_ids, season, start_episode, apply}. without apply it
-        answers with the plan and changes nothing."""
-        from core.video import library_actions, library_manager
+        """body {file_ids, season, start_episode, apply}, or {by_order: true,
+        file_ids?, apply} to file them where the order the show's packs are
+        numbered by has them (#3036). without apply it answers with the plan
+        and changes nothing."""
+        from core.video import library_actions, library_manager, pack_numbering
 
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         db = get_video_db()
-        args = (db, show_id, body.get("file_ids") or [], body.get("season"),
-                body.get("start_episode"))
+        if body.get("by_order"):
+            picked = body.get("file_ids")
+            if picked is not None and not (isinstance(picked, list) and all(
+                    isinstance(f, int) and not isinstance(f, bool) for f in picked)):
+                return jsonify({"success": False, "error": "Pick the files to move."}), 400
+            plan_it, do_it, args = pack_numbering.refile_plan, pack_numbering.refile, (db, show_id, picked)
+        else:
+            plan_it, do_it = library_actions.renumber_plan, library_actions.renumber
+            args = (db, show_id, body.get("file_ids") or [], body.get("season"),
+                    body.get("start_episode"))
         if not body.get("apply"):
-            plan = library_actions.renumber_plan(*args)
+            plan = plan_it(*args)
             return jsonify({"success": not plan.get("error"), **plan}), \
                 (409 if plan.get("error") else 200)
         try:
-            res = library_actions.renumber(*args)
+            res = do_it(*args)
         except Exception:
             logger.exception("renumber failed for show %s", show_id)
             return jsonify({"success": False, "error": "Renumber failed. See app.log."}), 500

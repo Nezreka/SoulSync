@@ -28,13 +28,16 @@ The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from contextlib import closing
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
+from core.musicbrainz_service import strip_featuring_credit
 from core.repair_jobs import register_job
 from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.text.title_match import base_title_before_dash
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.mbid_mismatch")
@@ -42,6 +45,8 @@ logger = get_logger("repair_job.mbid_mismatch")
 RECORDING_TAG = 'MUSICBRAINZ_RECORDING_ID'
 RELEASE_TAG = 'MUSICBRAINZ_RELEASE_ID'
 TITLE_SIMILARITY_THRESHOLD = 0.55
+#: how far apart the file and the recording may play and still be one
+SAME_LENGTH_MS = 2000
 #: snapshots one run may read again for files read before ids were kept
 MAX_FILE_READS = 2000
 #: waits before asking again about a recording MusicBrainz had no answer for
@@ -62,18 +67,55 @@ def _normalize(s):
     s = re.sub(r'\s*\(.*?\)\s*', ' ', s)
     # Strip brackets like [Deluxe Edition]
     s = re.sub(r'\s*\[.*?\]\s*', ' ', s)
-    return s.strip()
+    return ' '.join(s.split())
+
+
+def _spellings(title, tail_goes=True):
+    """the title, and the shorter ways MusicBrainz writes it: without
+    "feat. X", without Spotify's " - From the series ..." (#3032)"""
+    title = unicodedata.normalize('NFKC', title or '')     # full-width spaces and letters
+    alone = strip_featuring_credit(title)
+    forms = [title, alone] + ([base_title_before_dash(alone)] if tail_goes else [])
+    return [form for form in dict.fromkeys(map(_normalize, forms)) if form]
 
 
 def _title_matches(file_title, mb_title, threshold=TITLE_SIMILARITY_THRESHOLD):
     """Check if two titles are similar enough to be the same track."""
-    a = _normalize(file_title)
-    b = _normalize(mb_title)
-    if not a or not b:
+    if not _normalize(file_title) or not _normalize(mb_title):
         return True  # Can't compare, assume OK
-    if a == b:
+    # two tails can name two songs: "Suite - Prelude", "Suite - Gigue"
+    one_tail = not all(' - ' in strip_featuring_credit(t) for t in (file_title, mb_title))
+    return any(a == b or SequenceMatcher(None, a, b).ratio() >= threshold
+               for a in _spellings(file_title, one_tail) for b in _spellings(mb_title, one_tail))
+
+
+def _foreign_to(a, b):
+    """one title in Latin letters, the other in another script: a ratio of
+    their letters says nothing ("Yoru ni Kakeru", 夜に駆ける)"""
+    def latin(text):
+        letters = [c for c in str(text or '') if c.isalpha()]
+        return None if not letters else \
+            sum(unicodedata.name(c, '').startswith('LATIN') for c in letters) * 2 > len(letters)
+    return None not in (latin(a), latin(b)) and latin(a) != latin(b)
+
+
+def _names_the_track(subject, answer, threshold=TITLE_SIMILARITY_THRESHOLD):
+    """whether the recording is this track. a title nothing like it is still
+    the same recording when it plays exactly as long and is by the same artist,
+    or is only written in another script: the fix takes the id away without
+    anybody looking, so a title alone is not enough to call it wrong"""
+    title, mb_title = subject.get('title'), answer.get('title')
+    if _title_matches(title, mb_title, threshold):
         return True
-    return SequenceMatcher(None, a, b).ratio() >= threshold
+    try:
+        off = abs(int(subject.get('duration') or 0) - int(answer.get('length') or 0))
+        known = bool(subject.get('duration')) and bool(answer.get('length'))
+    except (TypeError, ValueError):
+        return False
+    if not known or off > SAME_LENGTH_MS:
+        return False
+    return _foreign_to(title, mb_title) or _title_matches(
+        subject.get('artist_name') or '?', answer.get('artist') or '!', 0.85)
 
 
 def _native_subjects(context: JobContext):
@@ -213,7 +255,7 @@ class MbidMismatchDetectorJob(RepairJob):
     def _scan_recordings(self, context, result, subjects, threshold, run=None):
         """the library's recording id of each track, against what MusicBrainz
         says. True when it stopped early: the rest of the run asks no more"""
-        from core.library2.mb_recordings import NoAnswer, recording_answer
+        from core.library2.mb_recordings import NoAnswer, fetch_recording, recording_answer
         if run is None:
             run = {'seen': set(), 'done': 0, 'total': len(subjects)}
         seen = run['seen']
@@ -258,6 +300,10 @@ class MbidMismatchDetectorJob(RepairJob):
                     try:
                         with closing(context.db._get_connection()) as conn:
                             answer = recording_answer(conn, int(track_id), mbid, client)
+                            if answer.get('found') and 'length' not in answer \
+                                    and not _names_the_track(subject, answer, threshold):
+                                # stored before the length was kept, and about to be called wrong
+                                answer = fetch_recording(conn, int(track_id), mbid, client)
                             conn.commit()
                         break
                     except NoAnswer as exc:
@@ -294,7 +340,7 @@ class MbidMismatchDetectorJob(RepairJob):
             if not answer.get('found'):
                 self._recording_finding(context, result, subject, mbid, '[MBID not found]', '[Unknown]',
                                         'MBID does not exist in MusicBrainz')
-            elif not _title_matches(title, answer.get('title'), threshold):
+            elif not _names_the_track(subject, answer, threshold):
                 self._recording_finding(
                     context, result, subject, mbid, answer.get('title'), answer.get('artist'),
                     f'MBID points to "{answer.get("title")}" by {answer.get("artist")}, expected "{title}"')
@@ -307,14 +353,14 @@ class MbidMismatchDetectorJob(RepairJob):
         from core.library2.mb_recordings import BATCH, NoAnswer, fetch_matching, stored_recording
         if run.get('no_batches'):
             return False
-        waiting, titles = {}, {}
+        waiting, tracks = {}, {}
         with closing(context.db._get_connection()) as conn:
             for subject in subjects:
                 track_id = subject.get('track_id')
                 mbid = str(subject.get('musicbrainz_recording_id') or '').strip()
                 if mbid and track_id not in run['seen'] and track_id not in waiting \
                         and stored_recording(conn, int(track_id), mbid) is None:
-                    waiting[track_id], titles[track_id] = mbid, subject.get('title')
+                    waiting[track_id], tracks[track_id] = mbid, subject
         if waiting and client is None:
             try:
                 from core.musicbrainz_client import MusicBrainzClient
@@ -338,8 +384,8 @@ class MbidMismatchDetectorJob(RepairJob):
                     with closing(context.db._get_connection()) as conn:
                         known = fetch_matching(
                             conn, asked, client,
-                            lambda track_id, answer: _title_matches(
-                                titles[track_id], answer.get('title'), threshold))
+                            lambda track_id, answer: _names_the_track(
+                                tracks[track_id], answer, threshold))
                         conn.commit()
                     if not known and len(asked) >= 20:
                         # a mirror without the search index

@@ -177,19 +177,15 @@
   padding: 12px 16px;
   cursor: pointer;
 }
-.row + .row,
-.subRow + .row,
-.subNote + .row {
-  border-top: 1px solid var(--line-a06);
+.groupNote {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-3);
 }
-
-/* the background pause under a hidden part (admins only) */
-.subRow {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 16px 12px 66px;
-  cursor: pointer;
+.row + .row,
+.rows > * + .row {
+  border-top: 1px solid var(--line-a06);
 }
 
 .subText {

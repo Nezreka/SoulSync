@@ -182,9 +182,10 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0 3px;
-  border: 1px solid var(--white-a16);
+  /* the line tokens, not white: off was white on white in the light themes */
+  border: 1px solid var(--line-a16);
   border-radius: var(--radius-pill);
-  background: linear-gradient(180deg, var(--white-a08), var(--white-a04)), var(--white-a06);
+  background: linear-gradient(180deg, var(--line-a08), var(--line-a04)), var(--line-a06);
   cursor: pointer;
   transition:
     border-color var(--dur-quick) ease,

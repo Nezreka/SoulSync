@@ -196,6 +196,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         state.source?.converted,
         state.level,
         state.source?.mime,
+        state.source?.smaller?.kbps,
       )
     : null;
   const reducedMotion =

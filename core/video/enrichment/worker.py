@@ -299,14 +299,69 @@ class VideoEnrichmentWorker:
             self.stats["errors"] += 1
         return True
 
-    def _cascade_episodes(self, show_id, tv_id, season_numbers=None, mark_synced=True) -> None:
+    def _season_plans(self, show_id, tvdb_id, fetched, tmdb_seasons) -> dict:
+        """{season: (groups, moved, kept)} for the seasons that are not simply
+        filed as TMDB has them. groups are its episodes by season, moved the
+        numbers they left, kept the split numbers of a season the server has
+        in one piece."""
+        from core.video.numbering import (align, anilist_regroup, cut_differently, regroup_season,
+                                          renumbered, server_follows_tvdb, tvdb_regular, tvdb_season)
+        plans, clash = {}, False
+        for snum, data in fetched.items():
+            eps = (data or {}).get("episodes")
+            if not eps:
+                continue
+            groups, moved = {snum: eps}, {}
+            if tvdb_id:
+                # TMDB lumps some anime into one season (Jujutsu Kaisen
+                # S01E01-59); TVDB and everything that names files split
+                # it. file those under TVDB's numbers, unless the server
+                # already numbers them TMDB's way.
+                groups, moved = regroup_season(self.db, tvdb_id, snum, eps)
+                if moved and cut_differently(snum, eps, moved, tmdb_seasons,
+                                             tvdb_season(self.db, None, tvdb_id, snum)):
+                    clash = True
+                    break
+            if not moved:
+                # no TVDB key, or TVDB didn't split it: the anime id map
+                # and AniList's episode counts know the same split
+                groups, moved = anilist_regroup(snum, eps, self.db.anime_entries("show", show_id))
+                if moved and cut_differently(snum, eps, moved, tmdb_seasons):
+                    groups, moved = {snum: eps}, {}
+            kept = {}
+            if moved and self.db.server_has_episodes(show_id, snum, list(moved)):
+                # the season stays as the server has it, and the split
+                # numbers are written down: nothing is released or
+                # subtitled as S01E48, so search and subtitles ask for
+                # S03E01 (Thibs)
+                kept, groups, moved = moved, {snum: eps}, {}
+            plans[snum] = (groups, moved, kept)
+        if not clash:
+            return plans
+        # both cut it into seasons, at other places (#3036). it stays as TMDB
+        # has it, unless the server's own episodes are numbered TVDB's way:
+        # then all of it goes by TVDB, never half and half
+        server = self.db.server_episode_titles(show_id)
+        if not server:
+            return {}
+        theirs = tvdb_regular(self.db, tvdb_id)
+        regular = {n: (d or {}).get("episodes") or [] for n, d in fetched.items() if n > 0}
+        onto = align([((n, e["episode_number"]), e.get("air_date")) for n, eps in regular.items()
+                      for e in eps if e.get("episode_number") is not None], theirs)
+        if not server_follows_tvdb(server, regular, tmdb_seasons, theirs, onto):
+            return {}
+        return {n: (renumbered(eps, n, onto), {}, {}) for n, eps in regular.items()}
+
+    def _cascade_episodes(self, show_id, tv_id, season_numbers=None, mark_synced=True,
+                          tmdb_seasons=None) -> None:
         """Backfill a show's episode list from the provider (one call per season) —
         owned + missing. Best-effort: a season failure never aborts the show's
         enrichment. Falls back to the known seasons if none are passed.
 
         ``mark_synced=False`` skips flagging the show episodes-synced — for a scoped
         refresh (e.g. the nightly airing job pulling only the current season), which
-        must not claim the FULL history was pulled.
+        must not claim the FULL history was pulled. ``tmdb_seasons`` is then
+        every season TMDB has, so a split still knows what is taken.
 
         Air dates are OVERWRITTEN (not gap-filled) when this worker is the TMDB
         one: TMDB is the schedule source of truth, and a rescheduled premiere
@@ -324,31 +379,25 @@ class VideoEnrichmentWorker:
                 tvdb_id = (self.db.show_match_info(show_id) or {}).get("tvdb_id")
             except Exception:
                 logger.debug("episode backfill: no tvdb id for show %s", show_id, exc_info=True)
+        fetched, whole = {}, bool(season_numbers)
         for snum in seasons:
             try:
-                data = self.client.season_episodes(tv_id, snum)
+                fetched[snum] = self.client.season_episodes(tv_id, snum)
+            except Exception:
+                whole = False
+                logger.exception("episode backfill failed: show %s season %s", show_id, snum)
+        plans = {}
+        if self.service == "tmdb":
+            if tmdb_seasons is None:
+                # a season TMDB only announced has nothing in it to clash with
+                tmdb_seasons = [n for n in seasons if (fetched.get(n) or {}).get("episodes")
+                                or (season_numbers and n not in fetched)]
+            plans = self._season_plans(show_id, tvdb_id, fetched, tmdb_seasons)
+        listed = {}
+        for snum, data in fetched.items():
+            try:
                 if data and data.get("episodes"):
-                    groups, moved = {snum: data["episodes"]}, {}
-                    if tvdb_id:
-                        # TMDB lumps some anime into one season (Jujutsu Kaisen
-                        # S01E01-59); TVDB and everything that names files split
-                        # it. file those under TVDB's numbers, unless the server
-                        # already numbers them TMDB's way.
-                        from core.video.numbering import regroup_season
-                        groups, moved = regroup_season(self.db, tvdb_id, snum, data["episodes"])
-                    if not moved and self.service == "tmdb":
-                        # no TVDB key, or TVDB didn't split it: the anime id map
-                        # and AniList's episode counts know the same split
-                        from core.video.numbering import anilist_regroup
-                        groups, moved = anilist_regroup(
-                            snum, data["episodes"], self.db.anime_entries("show", show_id))
-                    kept = {}
-                    if moved and self.db.server_has_episodes(show_id, snum, list(moved)):
-                        # the season stays as the server has it, and the split
-                        # numbers are written down: nothing is released or
-                        # subtitled as S01E48, so search and subtitles ask for
-                        # S03E01 (Thibs)
-                        kept, groups, moved = moved, {snum: data["episodes"]}, {}
+                    groups, moved, kept = plans.get(snum) or ({snum: data["episodes"]}, {}, {})
                     if self.service == "tmdb":
                         self.db.set_scene_numbers(show_id, snum, kept)
                     for gnum, eps in groups.items():
@@ -363,10 +412,20 @@ class VideoEnrichmentWorker:
                             # premiere must move. Other providers (TVDB) stay
                             # gap-fill so they never clobber TMDB's data.
                             overwrite_air_date=(self.service == "tmdb"))
+                        listed.update({(int(gnum), int(e["episode_number"])): e for e in eps
+                                       if e.get("episode_number") is not None})
                     if moved:
                         self.db.retire_renumbered_episodes(show_id, snum, moved)
             except Exception:
+                whole = False
                 logger.exception("episode backfill failed: show %s season %s", show_id, snum)
+        if whole and mark_synced and self.service == "tmdb":
+            try:
+                gone = self.db.settle_episodes(show_id, listed)
+                if gone:
+                    logger.info("episode sync: show %s had %d episodes listed twice", show_id, gone)
+            except Exception:
+                logger.exception("episode backfill: could not settle show %s", show_id)
         if mark_synced:
             try:
                 self.db.mark_episodes_synced(show_id)

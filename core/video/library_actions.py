@@ -226,15 +226,21 @@ def renumber_plan(db, show_id: int, file_ids: List[Any], season: Any, start_epis
 
 
 def renumber(db, show_id: int, file_ids: List[Any], season: Any, start_episode: Any) -> Dict[str, Any]:
-    """do what renumber_plan lists: re-file every file first, then rename them,
-    so a run shifted by one never trips over the name its neighbour still has."""
-    from core.video import file_history
+    """do what renumber_plan lists"""
     plan = renumber_plan(db, show_id, file_ids, season, start_episode)
     if plan.get("error"):
         return {"success": False, "error": plan["error"]}
+    return file_under(db, plan["moves"])
+
+
+def file_under(db, moves: List[dict]) -> Dict[str, Any]:
+    """file each {file_id, from_episode_id, to_episode_id} under its new
+    episode, all of them first and the names after, so a run shifted by one
+    never trips over the name its neighbour still has. one batch to undo."""
+    from core.video import file_history
     moved = []
     with file_history.batch() as batch_id:
-        for mv in plan["moves"]:
+        for mv in moves:
             if db.library_move_file(mv["file_id"], mv["to_episode_id"]):
                 moved.append(mv)
         # a run shifted by one: each file wants the name its neighbour still

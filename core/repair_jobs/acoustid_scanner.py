@@ -64,6 +64,22 @@ def _import_recording_mbids(subject: Dict[str, Any]) -> frozenset:
     return frozenset(str(v) for v in values if v)
 
 
+def _length_the_source_gave(subject: Dict[str, Any]) -> Optional[float]:
+    """seconds the metadata source gave for this song when it was imported
+    (#3039). only while the song still has the title it was asked for by:
+    matched to another version since, that length is the old one's"""
+    import json
+
+    from core.text.normalize import normalize_key
+    try:
+        asked = (json.loads(subject.get("pipeline_result_json") or "{}") or {}).get("asked_for") or {}
+        if normalize_key(asked.get("title") or "") != normalize_key(subject.get("title") or ""):
+            return None
+        return (int(asked.get("duration_ms") or 0) / 1000.0) or None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def _import_acoustid_result(subject: Dict[str, Any]) -> str:
     """What the import-time check concluded ('pass', 'skip', ...), or '' for a
     file imported before it was stored (#2886)."""
@@ -184,6 +200,7 @@ def _track_info(subject: Dict[str, Any]) -> Dict[str, Any]:
         "lib2_subject": subject,
         "import_recording_mbids": _import_recording_mbids(subject),
         "import_acoustid_result": _import_acoustid_result(subject),
+        "source_duration_s": _length_the_source_gave(subject),
         "db_verification_status": subject.get("verification_status"),
     }
 
@@ -718,6 +735,8 @@ class AcoustIDScannerJob(RepairJob):
             verdict, message = verifier.verify_audio_file(
                 fpath, expected['title'], expected_artist, probe,
                 min_score=fp_threshold,
+                # the one kept from the import, never the library's (#3039)
+                expected_duration_s=expected.get('source_duration_s'),
                 # a run started by hand scans with verification off (#2042)
                 require_enabled=not bool(getattr(context, 'manual', False)),
             )

@@ -113,8 +113,12 @@ def _side_tools_off():
     answer "turned off", so the ai isn't offered them"""
     from core import sides
     off = tuple(sides.off_sides())
+    music = sides.is_off("music")
 
     def gone(tool):
+        # everything but video's tools, the downloads and the server's own is music
+        if music and not tool.path.startswith(("/video/", "/downloads", "/system/")):
+            return True
         return any(tool.path == "/" + s or tool.path.startswith("/" + s + "/") for s in off)
     return gone
 

@@ -807,3 +807,12 @@ def test_fix_all_checks_provider_evidence_still_supports_a_pending_split(db, no_
     assert out['skipped_by_design'] is True
     assert _artist_id(db, 'Camellia, Toby Fox') is not None
     assert worker.asked == []
+
+
+def test_an_artist_navidrome_joined_with_a_bullet_is_found(db, no_fetch):
+    """#3038: "2Pac • Outlawz" stood in the library as one artist, and no
+    run ever looked at it"""
+    _album_by(db, '2Pac • Outlawz', 'Hail Mary')
+    _identified(db, '2Pac', 'Outlawz')
+    _result, findings = _scan(db)
+    assert [f['details']['split_artists'] for f in findings] == [['2Pac', 'Outlawz']]

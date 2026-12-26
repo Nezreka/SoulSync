@@ -578,7 +578,7 @@ function observeLazyBackgrounds(container) {
 // ===============================
 let _confirmResolver = null;
 
-function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Confirm', cancelText = 'Cancel', destructive = false } = {}) {
+function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Confirm', cancelText = 'Cancel', destructive = false, altText = '' } = {}) {
     // Resolve any pending dialog as cancelled before opening a new one
     if (_confirmResolver) {
         _confirmResolver(false);
@@ -590,7 +590,12 @@ function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Con
     const messageEl = document.getElementById('confirm-modal-message');
     const confirmBtn = document.getElementById('confirm-modal-confirm');
     const cancelBtn = document.getElementById('confirm-modal-cancel');
+    const altBtn = document.getElementById('confirm-modal-alt');
 
+    if (altBtn) {
+        altBtn.textContent = altText;
+        altBtn.hidden = !altText;
+    }
     titleEl.textContent = title;
     messageEl.textContent = message;
     confirmBtn.textContent = confirmText;
@@ -606,6 +611,11 @@ function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Con
     return new Promise(resolve => {
         _confirmResolver = resolve;
     });
+}
+
+/** a confirm with a second way to go on: 'confirm', 'alt', or null when cancelled */
+function showChoiceDialog(options) {
+    return showConfirmDialog(options).then(answer => (answer === 'alt' ? 'alt' : answer ? 'confirm' : null));
 }
 
 function resolveConfirmDialog(result) {

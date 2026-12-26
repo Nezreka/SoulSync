@@ -335,7 +335,9 @@ def test_show_detail_builds_season_episode_tree_with_rollups(db):
     d = db.show_detail(sid)
     assert d["title"] == "Show" and d["network"] == "HBO" and d["status"] == "ended"
     assert d["has_poster"] and d["has_backdrop"]
-    assert (d["episode_total"], d["episode_owned"], d["season_count"]) == (3, 1, 2)
+    # the special is counted apart (#3031)
+    assert (d["episode_total"], d["episode_owned"], d["season_count"]) == (2, 1, 2)
+    assert (d["special_total"], d["special_owned"]) == (1, 0)
     # Season 0 renders as "Specials"; season 1 keeps its title; ordered by number.
     assert [s["season_number"] for s in d["seasons"]] == [0, 1]
     assert d["seasons"][0]["title"] == "Specials"

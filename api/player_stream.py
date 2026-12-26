@@ -39,6 +39,7 @@ through the podcast side's checked audio proxy.
 
 from __future__ import annotations
 
+import json
 import threading
 from urllib.parse import quote
 
@@ -650,6 +651,7 @@ def playable(item_type, item_id):
     # how loud it is, so the player can level it (null: not known yet)
     if item_type == "track":
         out["loudness"] = _track_loudness(source, bump=True)
+        out["audio"] = _song_facts(source)
         # a played song not analysed yet is next for the analysis job
         try:
             from core.analysis.worker import bump as _analysis_bump
@@ -1061,6 +1063,26 @@ def _track_loudness(source, bump=False):
         return None
 
 
+def _song_facts(source):
+    """what a song's file is, for the quality shown while it plays. None: the
+    library doesn't say (or it's not in it)"""
+    file_id = source.private.get("file_id")
+    if file_id is None:
+        return None
+    try:
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            row = conn.execute("SELECT format, bitrate, sample_rate, bit_depth, size, quality_tier"
+                               " FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
+    except Exception:  # noqa: BLE001 - a nicety: the song plays regardless
+        logger.debug("song facts lookup failed for file %s", file_id, exc_info=True)
+        return None
+    if row is None or not row[0]:
+        return None
+    return {"format": str(row[0]).upper(), "bitrate_kbps": row[1], "sample_rate": row[2], "bit_depth": row[3],
+            "size_bytes": row[4], "quality_tier": row[5], "lossless": str(row[5] or "").startswith("lossless")}
+
+
 def _video_loudness(source):
     """a video file's measured loudness (core/video/loudness), or None"""
     try:
@@ -1239,9 +1261,15 @@ def _send_source(item_type, source):
             resp = send_file(path, mimetype=mime, conditional=True, as_attachment=False)
             if item_type == "track" and not request.headers.get("Range"):
                 # a whole song fetched ahead (the web player's pre-cache) carries
-                # its loudness, so it's levelled without asking again
+                # its loudness, so it's levelled without asking again, and what
+                # it is, so the player can still say so
                 from core.loudness import headers as loudness_headers
                 resp.headers.update(loudness_headers(_track_loudness(source)))
+                facts = _song_facts(source)
+                if facts:
+                    resp.headers["X-Song-Facts"] = json.dumps(facts, separators=(",", ":"))
+                if small is not None:
+                    resp.headers["X-Song-Kbps"] = str(small.plan.kbps)
             return resp
         except OSError:
             logger.exception("stream couldn't open %s", source.path)

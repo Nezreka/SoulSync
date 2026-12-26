@@ -51,9 +51,9 @@ export const navFor = (access: SectionAccess): NavEntry[] =>
   NAV.filter((e) => e.visible(access) && (!access.visiting || AT_A_FRIENDS.has(e.to)));
 
 export function useSections(): SectionAccess {
-  const music = useHasAccess('music');
   // a side off for the whole server (#2783) leaves the nav, admins' too
   const off = useSidesOff();
+  const music = useHasAccess('music') && !off.includes('music');
   const videoOn = !off.includes('video');
   const movies = useHasAccess('movies') && videoOn;
   const tv = useHasAccess('tv') && videoOn;

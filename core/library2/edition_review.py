@@ -184,6 +184,15 @@ class _NothingToReview(ValueError):
     """the review's album has nothing left to review"""
 
 
+class _OutOfDate(_NothingToReview):
+    """the album changed since the scan: the review can never be applied as it
+    stands and failed every Fix All until the job ran again (#3038)"""
+
+    def __init__(self, what: str):
+        super().__init__(f'{what} since the scan, so this review is closed. '
+                         'Album Edition Review files it again on its next run if it still holds')
+
+
 def apply_edition_proposal(database, entity_id, proposal):
     """An approved native review uses the same manual pin as an album choice."""
     if not str(entity_id).startswith('lib2:') or not proposal.get('library_v2_native'):
@@ -201,11 +210,11 @@ def apply_edition_proposal(database, entity_id, proposal):
             conn.execute('BEGIN IMMEDIATE')
             album = conn.execute('SELECT * FROM lib2_albums WHERE id=?', (album_id,)).fetchone()
             if album is None or album['canonical_locked']:
-                raise ValueError('Album no longer exists or has a manual edition pin')
+                raise _NothingToReview('The album is gone, or its edition was already picked by hand')
             if album_release_ids(album) != proposal.get('observed_release_ids'):
-                raise ValueError('Release identity changed; review again')
+                raise _OutOfDate("The album's release ids changed")
             if [album['canonical_source'], album['canonical_album_id']] != proposal.get('observed_pin'):
-                raise ValueError('Canonical selection changed; review again')
+                raise _OutOfDate("The album's edition changed")
             rows = conn.execute('SELECT f.path FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id=t.id '
                                 "WHERE t.album_id=? AND COALESCE(f.file_state,'active')='active'", (album_id,))
             if any(is_hand_tagged_path(row[0], keys) for row in rows):
@@ -223,7 +232,7 @@ def apply_edition_proposal(database, entity_id, proposal):
                 # review never retired and failed every Fix All (#2890)
                 raise _NothingToReview('The album has no files left, so there is no edition to pick')
             if current_track_ids != proposal.get('owned_track_ids'):
-                raise ValueError('Owned tracks changed; review this edition again')
+                raise _OutOfDate("The album's songs changed")
             pin_album_release(conn.cursor(), album_id, source, release_id)
             conn.commit()
         return {'success': True, 'action': 'pinned_canonical',

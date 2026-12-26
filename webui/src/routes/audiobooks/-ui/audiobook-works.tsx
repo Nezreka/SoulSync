@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { useTranslation } from '@/i18n';
+import { scrollToSection } from '@/platform/scroll-to-section';
 
 import type { AudiobookPersonProfile } from '../-audiobooks.types';
 
@@ -41,7 +42,7 @@ export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile })
   const jumpTo = useCallback((title: string) => {
     setJumped(title);
     const target = document.getElementById(shelfId(title));
-    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (target) scrollToSection(target);
   }, []);
 
   const hasSeries = profile.series.length > 0;
@@ -89,9 +90,8 @@ export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile })
               }`}
               onClick={() => {
                 setJumped('__standalone');
-                document
-                  .getElementById('series-standalone')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                const target = document.getElementById('series-standalone');
+                if (target) scrollToSection(target);
               }}
             >
               {t('audiobooks.works.standalone', { defaultValue: 'Standalone' })}

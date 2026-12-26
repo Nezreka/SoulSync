@@ -251,6 +251,173 @@ def tvdb_regroup(season: int, episodes: Sequence[Dict[str, Any]],
     return groups, moved
 
 
+def align(ours: Sequence[Tuple[Numbering, Any]], theirs: Sequence[Tuple[Numbering, Any]],
+          slack: int = 2) -> Dict[Numbering, Numbering]:
+    """pair two numberings of one show, each [((season, episode), air date)].
+
+    the same day pairs, a double bill in order when both sides have as many
+    that day. what is left between two pairs goes in order when both sides
+    have as many left there and no two dates are more than ``slack`` days
+    apart: a missing date, or one catalogue dating a night show a day later.
+    anything else stays unpaired, never guessed."""
+    ours = sorted((tuple(k), _day(d)) for k, d in ours or [])
+    theirs = sorted((tuple(k), _day(d)) for k, d in theirs or [])
+    days: Dict[str, Tuple[list, list]] = {}
+    for side, rows in enumerate((ours, theirs)):
+        for i, (_k, day) in enumerate(rows):
+            if day:
+                days.setdefault(day, ([], []))[side].append(i)
+    pair = {a: b for left, right in days.values() if len(left) == len(right)
+            for a, b in zip(left, right, strict=True)}
+    taken = set(pair.values())
+
+    def near(a: str, b: str) -> bool:
+        return not a or not b or abs((_dt.date.fromisoformat(a) - _dt.date.fromisoformat(b)).days) <= slack
+
+    i = 0
+    while i < len(ours):
+        if i in pair:
+            i += 1
+            continue
+        end = i
+        while end < len(ours) and end not in pair:
+            end += 1
+        low = pair[i - 1] + 1 if i else 0
+        high = pair[end] if end < len(ours) else len(theirs)
+        gap = list(range(low, high))
+        if len(gap) == end - i and not taken.intersection(gap) and all(
+                near(ours[a][1], theirs[b][1]) for a, b in zip(range(i, end), gap, strict=True)):
+            pair.update(zip(range(i, end), gap, strict=True))
+            taken.update(gap)
+        i = end
+    return {ours[a][0]: theirs[b][0] for a, b in pair.items()}
+
+
+def cut_differently(season: int, episodes: Sequence[Dict[str, Any]], moved: Dict[int, Numbering],
+                    tmdb_seasons: Iterable[int],
+                    tvdb_eps: Optional[Sequence[Tuple[int, Any]]] = None) -> bool:
+    """True when TMDB cuts the show into seasons itself, only elsewhere than
+    TVDB: then no tail may move. Hunter x Hunter is 62/74/12 on TMDB and
+    58/78/12 on TVDB, so S1E59-62 went onto S2E1-4, which are TMDB's own
+    episodes, and four of them were gone (#3036)."""
+    own = {int(s) for s in tmdb_seasons or ()}
+    if any(int(s) in own for s, _e in (moved or {}).values()):
+        return True
+    # TMDB's season 2 of Dragon Ball Z Kai is TVDB's 5 and 6: nothing it holds
+    # belongs next to TVDB's season 2
+    if int(season) > 1 and tvdb_eps:
+        first = min((int(e["episode_number"]), _day(e.get("air_date"))) for e in episodes
+                    if e.get("episode_number") is not None)[1]
+        theirs = min((int(e), _day(d)) for e, d in tvdb_eps)[1]
+        if first and theirs:
+            return abs((_dt.date.fromisoformat(first) - _dt.date.fromisoformat(theirs)).days) > 31
+    return False
+
+
+def tvdb_regular(db: Any, tvdb_id: Any, client: Any = None) -> List[Tuple[Numbering, str]]:
+    """every regular episode TVDB lists, [((season, episode), air date)]"""
+    if client is None:
+        client = _default_client(db)
+    out: List[Tuple[Numbering, str]] = []
+    for n in range(1, REGROUP_MAX_SEASONS + 1):
+        eps = tvdb_season(db, client, int(tvdb_id), n)
+        if not eps:
+            break
+        out += [((n, int(e)), d) for e, d in eps]
+    return out
+
+
+def server_follows_tvdb(server: Sequence[Tuple[int, int, Any]],
+                        tmdb: Dict[int, Sequence[Dict[str, Any]]], tmdb_seasons: Iterable[int],
+                        tvdb: Sequence[Tuple[Numbering, Any]],
+                        onto: Dict[Numbering, Numbering]) -> bool:
+    """does the media server number this show TVDB's way? asked only of a show
+    the two cut differently. ``server`` is its [(season, episode, title)].
+
+    a number only one of them has says it. when none does, the titles say it:
+    is the server's S2E1 TMDB's S2E1, or the episode TVDB has there?"""
+    titles = {(int(s), int(e["episode_number"])): _plain_title(e.get("title"))
+              for s, eps in (tmdb or {}).items() for e in eps or []
+              if e.get("episode_number") is not None}
+    cut, fetched = {int(s) for s in tmdb_seasons or ()}, {int(s) for s in tmdb or {}}
+    theirs = {tuple(k) for k, _d in tvdb or []}
+    back = {b: a for a, b in (onto or {}).items()}
+    like_tmdb = like_tvdb = title_tmdb = title_tvdb = 0
+    for s, e, title in server or []:
+        key = (int(s), int(e))
+        known = key in titles or (key[0] in cut and key[0] not in fetched)
+        if known and key not in theirs:
+            like_tmdb += 1
+        elif key in theirs and not known:
+            like_tvdb += 1
+        ours, here, there = _plain_title(title), titles.get(key), titles.get(back.get(key))
+        if ours and here and there and here != there:
+            title_tmdb += ours == here
+            title_tvdb += ours == there
+    if bool(like_tmdb) != bool(like_tvdb):
+        return bool(like_tvdb)
+    return title_tvdb > title_tmdb
+
+
+def _plain_title(title: Any) -> str:
+    """a title to compare, '' for none or a stand-in like 'Episode 5'"""
+    text = " ".join("".join(c if c.isalnum() else " " for c in str(title or "").lower()).split())
+    first, _, rest = text.partition(" ")
+    return "" if text in ("tba", "tbd") or (first in ("episode", "ep") and rest.isdigit()) else text
+
+
+def renumbered(episodes: Sequence[Dict[str, Any]], season: int,
+               onto: Dict[Numbering, Numbering]) -> Dict[int, List[Dict[str, Any]]]:
+    """a TMDB season's episodes under TVDB's numbers, by season. one TVDB
+    doesn't have yet counts on from the one before it when nothing else is
+    there; otherwise it is left out, never filed under a number that is
+    another episode's."""
+    used, last, groups = set(onto.values()), None, {}
+    for e in sorted((e for e in episodes or [] if e.get("episode_number") is not None),
+                    key=lambda e: int(e["episode_number"])):
+        there = onto.get((int(season), int(e["episode_number"])))
+        if there is None and last and (last[0], last[1] + 1) not in used:
+            there = (last[0], last[1] + 1)
+            used.add(there)
+        if there is None:
+            continue
+        last = there
+        groups.setdefault(there[0], []).append(dict(e, episode_number=there[1]))
+    return groups
+
+
+def gap_fill(season: int, episodes: Sequence[Dict[str, Any]],
+             have: Dict[Numbering, Tuple[Any, Any]]) -> List[Dict[str, Any]]:
+    """the TVDB episodes of a season that may fill in what TMDB left blank.
+    ``have`` is the show's {(season, episode): (air date, title)}.
+
+    a number that is another episode there (its date is weeks off) fills
+    nothing. where the season is cut differently a TVDB-only number is most
+    often an episode the show already has under another number, so it is only
+    added when nothing the show has aired that day (#3036)."""
+    season = int(season)
+    days = {_day(air) for (s, _e), (air, _t) in have.items() if s > 0 and _day(air)}
+    named = {(_day(air), _plain_title(t)) for (s, _e), (air, t) in have.items() if s > 0}
+    ok, new, differs = [], [], False
+    for e in episodes or []:
+        if e.get("episode_number") is None:
+            continue
+        ours, day = have.get((season, int(e["episode_number"]))), _day(e.get("air_date"))
+        if ours is None:
+            new.append(e)
+        elif day and _day(ours[0]) and abs(
+                (_dt.date.fromisoformat(day) - _dt.date.fromisoformat(_day(ours[0]))).days) > 7:
+            differs = True
+        else:
+            ok.append(e)
+    for e in new:
+        day, title = _day(e.get("air_date")), _plain_title(e.get("title"))
+        if season > 0 and day and ((title and (day, title) in named) or (differs and day in days)):
+            continue
+        ok.append(e)
+    return ok
+
+
 def regroup_season(db: Any, tvdb_id: Any, season: int, episodes: Sequence[Dict[str, Any]],
                    client: Any = None, now: Optional[_dt.datetime] = None):
     """tvdb_regroup with TVDB's seasons fetched (week-old cache). TVDB is only

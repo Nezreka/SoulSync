@@ -94,7 +94,7 @@ def _of_sides_on(rows):
     from core import sides, ui_features
     if not isinstance(rows, list) or not sides.off_sides():
         return rows
-    return [r for r in rows if not sides.is_off(ui_features.feature_for_automation(r) or 'music')]
+    return [r for r in rows if not sides.is_off(ui_features.feature_for_automation(r) or '')]
 
 
 def _refused(automation_ids, check):

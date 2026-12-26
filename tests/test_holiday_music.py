@@ -351,6 +351,14 @@ def test_the_walk_over_the_library_goes_in_batches(db, monkeypatch):
         assert {r["id"] for r in H.library_tracks(db, use_cache=False)} == {*ids, tagged}
 
 
+def test_the_words_are_found_in_the_right_names():
+    """all the names are searched as one text: a hit is its own name's, not a
+    neighbour's, and two names never make a word between them"""
+    names = ["Carol", "", "Jingle", "Bells", "Silent", "Night", "\u0130\u0130 NAVIDAD", "Jazz", "SANTA, santa", "sleigh"]
+    assert H._might_be_holiday(names) == {0, 2, 6, 8, 9}
+    assert H._might_be_holiday([]) == set() and H._might_be_holiday([""]) == set()
+
+
 def test_a_slow_walk_is_kept_longer(db, monkeypatch):
     """the discover warmer asks every 25 minutes"""
     clock = [1000.0]

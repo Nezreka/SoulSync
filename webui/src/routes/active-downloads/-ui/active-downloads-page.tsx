@@ -360,7 +360,7 @@ export function ActiveDownloadsPage() {
         onCompare: (setBusy) => void unverifiedCompare(historyId, setBusy),
         onAudit: () => void unverifiedAudit(historyId),
         onApprove: () => void unverifiedApprove(historyId, refresh),
-        onDelete: () => void unverifiedDelete(historyId, refresh),
+        onDelete: () => void unverifiedDelete(historyId, refresh, dl.file_path),
         // only when we know what was asked for: that's what it searches for
         ...(dl.expected_title
           ? {

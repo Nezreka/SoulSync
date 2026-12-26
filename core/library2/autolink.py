@@ -917,6 +917,27 @@ def _acoustid_status_for(raw: Any) -> Optional[str]:
     return raw if raw in ("pass", "skip") else None
 
 
+def _length_asked_for(context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """the title and length the metadata source gave for this song. the
+    library's own length can be the file's, so the acoustid scan had none to
+    hold a file against and called a right radio edit a wrong download (#3039).
+    none for a file without a source, there the length came off the file, and
+    none for an upgrade, which can carry the old file's"""
+    from core.imports.context import (
+        get_import_clean_title, get_import_source, get_import_track_info, get_provider_source_ids)
+    from core.imports.upgrade_intent import get_upgrade_intent
+    try:
+        length_ms = int(get_import_track_info(context).get("duration_ms") or 0)
+        title = get_import_clean_title(context, default="")
+        if (length_ms <= 0 or not title or get_upgrade_intent(context) is not None
+                or not get_import_source(context) or not get_provider_source_ids(context).get("track_id")):
+            return None
+        return {"title": title, "duration_ms": length_ms}
+    except Exception as exc:  # noqa: BLE001 - a missing length only keeps the scan strict
+        logger.debug("no source length to keep: %s", exc)
+        return None
+
+
 def _pipeline_result_json(context: Dict[str, Any]) -> str:
     """Deep-dive A7/C4: compact per-file detail that has no dedicated column
     — the AcoustID reason and whether a quality-profile fallback (downsample /
@@ -938,6 +959,9 @@ def _pipeline_result_json(context: Dict[str, Any]) -> str:
         verdict = str(context.get("_acoustid_result") or "").strip().lower()
         if verdict:
             result["acoustid_result"] = verdict
+    asked = _length_asked_for(context)
+    if asked:
+        result["asked_for"] = asked
     version = context.get("_version_mismatch_fallback")
     if version:
         result["version_mismatch_fallback"] = str(version)

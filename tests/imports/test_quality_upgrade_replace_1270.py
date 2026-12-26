@@ -314,3 +314,73 @@ def test_a_corrupt_download_never_replaces_the_library_file(import_case, monkeyp
     c.run()
     assert c.existing.read_bytes() == b"old audio"
     assert c.context["_integrity_failure_msg"] == "broken"
+
+
+# ── #3038: the file at the destination is another song ──────────────────────
+
+@pytest.fixture
+def held_by(import_case, monkeypatch, tmp_path):
+    """the library, and which song it says the file at the destination is"""
+    from contextlib import closing
+
+    from core.library2.schema import ensure_library_v2_schema
+    from tests.lib2_seed import RowDb, track
+    db = RowDb(str(tmp_path / "library.db"))
+    with closing(db._get_connection()) as conn:
+        ensure_library_v2_schema(conn)
+        conn.commit()
+    monkeypatch.setattr(pipeline, "get_database", lambda: db)
+    import_case.context["track_info"].pop("source_info")
+    linked = []
+    monkeypatch.setattr(pipeline, "_confirm_existing_file_bookkeeping",
+                        lambda ctx, *a: linked.append(ctx["_final_processed_path"]) or True)
+
+    def hold(*titles):
+        with closing(db._get_connection()) as conn:
+            for title in titles:
+                tid = track(conn, "Artist", "Album", title, owned=False)
+                conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(?,?)",
+                             (tid, str(import_case.existing)))
+            conn.commit()
+        return linked
+    return hold
+
+
+def test_a_song_is_not_linked_to_another_songs_file(import_case, held_by):
+    """"Woods" stood at "03 - Blood Bank.flac": the wish for Blood Bank was
+    met with it, and the download was thrown away"""
+    c = import_case
+    linked = held_by("Entirely Different Words")
+    c.run()
+    beside = c.existing.with_name("01 - Song (2).mp3")
+    assert c.existing.read_bytes() == b"old audio"
+    assert beside.read_bytes() == b"better audio" and not c.incoming.exists()
+    assert linked == [] and c.context["_final_processed_path"] == str(beside)
+
+
+def test_forced_or_not_another_songs_file_is_never_overwritten(import_case, held_by, monkeypatch):
+    c = import_case
+    held_by("Entirely Different Words")
+    monkeypatch.setattr(pipeline, "_batch_force_replace", lambda _ctx: True)
+    c.run()
+    assert c.existing.read_bytes() == b"old audio"
+    assert c.existing.with_name("01 - Song (2).mp3").read_bytes() == b"better audio"
+
+
+@pytest.mark.parametrize("titles", [
+    (), ("Song",), ("Song (Remastered 2011)",), ("歌",), ("Entirely Different Words", "Song")])
+def test_the_songs_own_file_is_still_kept(import_case, held_by, titles):
+    c = import_case
+    linked = held_by(*titles)
+    c.run()
+    assert c.existing.read_bytes() == b"old audio" and not c.incoming.exists()
+    assert linked == [str(c.existing)]
+    assert not c.existing.with_name("01 - Song (2).mp3").exists()
+
+
+def test_a_second_pass_finds_where_the_first_one_put_it(tmp_path):
+    song = tmp_path / "01 - Song.mp3"
+    assert pipeline._path_beside(song) == str(tmp_path / "01 - Song (2).mp3")
+    (tmp_path / "01 - Song (2).mp3").write_bytes(b"x")
+    assert pipeline._path_beside(song) == str(tmp_path / "01 - Song (3).mp3")
+    assert pipeline._path_beside(song, source_gone=True) == str(tmp_path / "01 - Song (2).mp3")

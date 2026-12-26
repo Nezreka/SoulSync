@@ -70,7 +70,12 @@ beforeEach(() => {
       HttpResponse.json({
         success: true,
         region: 'fr',
+        styles: [
+          { id: 'rap', name: 'Rap & Hip-Hop' },
+          { id: 'rock', name: 'Rock' },
+        ],
         regions: [
+          { code: 'world', name: 'Worldwide', deezer: true },
           { code: 'fr', name: 'France', deezer: true },
           { code: 'de', name: 'Germany', deezer: true },
         ],
@@ -135,6 +140,43 @@ describe('charts', () => {
     expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument();
   });
 
+  // #3044
+  it('one style, and the whole world', async () => {
+    server.use(
+      http.get('/api/discover/charts', ({ request }) => {
+        const url = new URL(request.url);
+        asked.push(url);
+        const region = url.searchParams.get('region') ?? 'fr';
+        return HttpResponse.json(
+          chartBody('songs', region, {
+            country: region === 'world' ? 'Worldwide' : 'France',
+            source: region === 'world' ? 'deezer' : 'itunes',
+          }),
+        );
+      }),
+    );
+    wrap(<ChartsPage />);
+    await screen.findByRole('heading', { name: 'Top in France' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Style' }), {
+      target: { value: 'rock' },
+    });
+    expect(await screen.findByRole('heading', { name: 'Top Rock in France' })).toBeInTheDocument();
+    expect(await screen.findByText(/sells most on iTunes/)).toBeInTheDocument();
+    expect(asked.at(-1)!.searchParams.get('style')).toBe('rock');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Country' }), {
+      target: { value: 'world' },
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Top Rock in the world' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Worldwide' })).toBeInTheDocument();
+    expect(await screen.findByText(/Deezer’s worldwide chart/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Style' }), { target: { value: '' } });
+    expect(await screen.findByRole('heading', { name: 'Top in the world' })).toBeInTheDocument();
+    expect(asked.at(-1)!.searchParams.has('style')).toBe(false);
+  });
+
   it('albums ask for the album chart and show it, not the song list', async () => {
     wrap(<ChartsPage />);
     await screen.findByRole('heading', { name: 'Top in France' });
@@ -160,7 +202,7 @@ describe('charts', () => {
   it('changing the country asks for that country and saves it for the profile', async () => {
     wrap(<ChartsPage />);
     const pick = await screen.findByRole('combobox', { name: 'Country' });
-    await waitFor(() => expect(within(pick).getAllByRole('option')).toHaveLength(2));
+    await waitFor(() => expect(within(pick).getAllByRole('option')).toHaveLength(3));
     await act(async () => {
       fireEvent.change(pick, { target: { value: 'de' } });
     });

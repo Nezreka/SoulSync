@@ -840,11 +840,14 @@ a.fromName:hover {
   object-fit: cover;
 }
 
+/* one line always: on a phone a long one ends in dots, a tap opens the rest */
 .qualityChip {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--u) * 0.35);
+  display: block;
+  overflow: hidden;
   width: fit-content;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-top: calc(var(--u) * 0.45);
   padding: calc(var(--u) * 0.18) calc(var(--u) * 0.6);
   border: 1px solid var(--pl-line);

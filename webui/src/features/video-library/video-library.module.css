@@ -711,6 +711,23 @@
   border-top: 1px solid var(--vlt-line);
 }
 
+/* a special's name is as long as it likes: the list gives way, never the
+   button beside it (#3037) */
+.specialPicker {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.specialPicker select {
+  flex: 0 1 320px;
+  min-width: 0;
+  max-width: 320px;
+  text-overflow: ellipsis;
+}
+
 .folderIcon {
   flex: none;
   position: relative;
@@ -1194,6 +1211,22 @@
 }
 
 @media (max-width: 720px) {
+  /* its own row on a phone, under the name and Play */
+  .specialPicker {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .specialPicker select {
+    flex: 1 1 auto;
+    max-width: none;
+    min-height: 36px;
+  }
+
+  .specialPicker ~ video {
+    order: 2;
+  }
+
   .tab {
     gap: 22px;
   }

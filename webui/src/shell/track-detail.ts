@@ -13,9 +13,11 @@
  */
 
 import type { CandidateDecision } from '../features/downloads/decisions';
+import type { ApproveAnswer } from './quarantine-approve';
 
 import { decisionLabel, decisionPill, rejectionSummary } from '../features/downloads/decisions';
 import { escapeHtml } from './html';
+import { approveQuarantined } from './quarantine-approve';
 
 declare global {
   /* eslint-disable no-var */
@@ -477,12 +479,19 @@ async function _tdAccept(
   button.textContent = 'Importing…';
   await _tdReleaseAudio(); // free the file handle before the move (Windows lock)
   try {
-    const resp = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/approve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task_id: taskId || '' }),
+    const data = await approveQuarantined(async (extra) => {
+      const resp = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: taskId || '', ...extra }),
+      });
+      return (await resp.json()) as ApproveAnswer;
     });
-    const data = (await resp.json()) as { success?: boolean; error?: string };
+    if (!data) {
+      button.disabled = false;
+      button.textContent = original;
+      return;
+    }
     if (data.success) {
       window.showToast?.('Accepted. Re-running post-processing.', 'success');
       closeTrackDetail();

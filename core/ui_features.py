@@ -34,6 +34,7 @@ import json
 import logging
 from typing import Any, Dict, Iterable, List, Optional
 
+from core import music_side
 from core.sides import music_only_env
 
 logger = logging.getLogger(__name__)
@@ -609,7 +610,8 @@ _PAUSED_KEY = "ui_features_paused"
 
 
 def feature_for_automation(auto: Optional[Dict[str, Any]]) -> Optional[str]:
-    """which hideable part an automation works for, if any."""
+    """the side an automation works for, None for one that looks after the
+    whole server (a backup, a script)."""
     auto = auto or {}
     action = str(auto.get("action_type") or "")
     trigger = str(auto.get("trigger_type") or "")
@@ -623,11 +625,15 @@ def feature_for_automation(auto: Optional[Dict[str, Any]]) -> Optional[str]:
         return "video"
     if action.startswith("games_") or trigger.startswith("games_"):
         return "games"
+    if action in music_side.ACTIONS:
+        return "music"
     return None
 
 
 def _profile_hides(db, profile: Dict[str, Any], feature: str) -> bool:
     """this profile doesn't use the feature: hid it, or can't open it."""
+    if feature == "music":   # nobody hides it, but some can't open it
+        return _sides(profile) == "video"
     pages = next((f["pages"] for f in FEATURES if f["id"] == feature), [])
     allowed = profile.get("allowed_pages")
     if not profile.get("is_admin") and isinstance(allowed, list) and pages:
@@ -698,6 +704,82 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
     return clean
 
 
+# music for the whole server (#3051). no profile hides it, so there's nothing
+# to latch: it's one switch, an admin's
+_MUSIC_OFF_KEY = "music_off_for_server"
+
+
+def music_off(db) -> bool:
+    """an admin turned music off, and something else is on: a server that
+    runs nothing at all has no way back in, so then music is on."""
+    try:
+        if db.get_metadata(_MUSIC_OFF_KEY) != "1":
+            return False
+    except Exception:  # noqa: BLE001 - can't tell: music runs
+        return False
+    return not all(background_paused(db, f) for f in BACKGROUND_FEATURES)
+
+
+def _set_music_off(db, off: bool) -> None:
+    want = "1" if off else "0"
+    if (db.get_metadata(_MUSIC_OFF_KEY) or "0") == want:
+        return
+    db.set_metadata(_MUSIC_OFF_KEY, want)
+    if db.get_metadata(_MUSIC_OFF_KEY) != want:
+        raise RuntimeError("couldn't save which sides are on")
+
+
+class LastSideError(ValueError):
+    """turning this one off would leave a server that runs nothing"""
+
+
+def _only_one_on(db, side: str) -> bool:
+    return all(side_off(db, s) for s in ("music",) + BACKGROUND_FEATURES if s != side)
+
+
+def set_side(db, side: str, on: bool, asking: Optional[int] = None) -> None:
+    """an admin turns one side on or off for the whole server, whoever still
+    uses it (#3051). it took hiding it in every profile and then a second
+    switch, which nobody found. nothing is deleted and nobody's own choice is
+    touched, so on again it's all as it was. ``asking`` is the admin who
+    flipped it: on, it shows again for them, or they'd turn it on and not see
+    it."""
+    if side != "music" and side not in BACKGROUND_FEATURES:
+        raise ValueError(f"{side} can't be turned off")
+    if not on and _only_one_on(db, side):
+        raise LastSideError("One part has to stay on. Turn another one on first.")
+    if side == "music":
+        _set_music_off(db, not on)
+        _nudge_sides()
+        return
+    now = set(load_paused(db))
+    if on:
+        now.discard(side)
+    else:
+        now.add(side)
+    _save_paused(db, now)
+    _set_latched(db, side, not on)
+    if (side in _latched(db)) == on:
+        raise RuntimeError("couldn't save which sides are on")
+    if on and asking is not None:
+        hidden = load_off(db, asking)
+        if side in hidden and not is_locked(db, asking):
+            save_off(db, asking, [f for f in hidden if f != side])
+    _nudge_sides()
+
+
+def users_of(db, side: str, asking: Optional[int] = None) -> int:
+    """how many other people still use this side, for the question before it
+    goes. the guest and a disabled profile don't count."""
+    try:
+        return sum(1 for p in (db.get_all_profiles() or [])
+                   if p.get("id") != asking and not p.get("is_guest") and not p.get("disabled")
+                   and not _profile_hides(db, p, side))
+    except Exception:  # noqa: BLE001 - only what the question says
+        logger.debug("who uses %s is unknown", side, exc_info=True)
+        return 0
+
+
 # "Music only" (#2973): one switch for what took hiding four parts in every
 # profile and then four more switches. it's the admin's call for the whole
 # server, whoever still uses a side. what was off before it is kept, so
@@ -724,6 +806,7 @@ def set_music_only(db, on: bool) -> None:
     if on == music_only(db):
         return
     if on:
+        _set_music_off(db, False)
         before = {"paused": load_paused(db),
                   "off": [f for f in BACKGROUND_FEATURES if background_paused(db, f)]}
         db.set_metadata(_BEFORE_MUSIC_ONLY_KEY, json.dumps(before))
@@ -806,9 +889,9 @@ def background_paused(db, feature: Optional[str]) -> bool:
 
 def side_off(db, side: str) -> bool:
     """is this side off for the whole server (#2783)? every profile hid it
-    and an admin paused its jobs: then nothing of it starts, not just its
-    automations (core.sides). music never is."""
-    return background_paused(db, side)
+    and an admin paused its jobs, or an admin turned it off (#3051): then
+    nothing of it starts, not just its automations (core.sides)."""
+    return music_off(db) if side == "music" else background_paused(db, side)
 
 
 _SETUP_PAUSE_KEY = "ui_features_paused_from_setup"
@@ -883,15 +966,35 @@ def turn_on_from_setup(db, profile_id: Optional[int], purposes: Any) -> List[str
     return back
 
 
-def background_state(db) -> Dict[str, Dict[str, bool]]:
-    """per side: paused by an admin, hidden by everyone, and so off for the
-    server (#2783: nothing of it runs)."""
+def background_state(db, asking: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
+    """per side: paused by an admin, hidden by everyone, off for the server
+    (#2783: nothing of it runs), and how many others would lose it (#3051)."""
     paused = set(load_paused(db))
     out = {}
     for f in BACKGROUND_FEATURES:
         hid = everyone_hid(db, f)
-        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": side_off(db, f)}
+        off = side_off(db, f)
+        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": off,
+                  "others": 0 if off else users_of(db, f, asking)}
+    off = music_off(db)
+    out["music"] = {"paused": off, "everyone_hid": False, "off": off,
+                    "others": 0 if off else users_of(db, "music", asking)}
     return out
+
+
+# the pages that are music's alone. the rest of its menu stays with podcasts
+# or audiobooks: watchlist, wishlist, downloads, requests and the like
+MUSIC_PAGES = ("dashboard", "search", "discover", "charts", "news", "shows", "releases", "sync",
+               "playlist-explorer", "library", "artist-detail", "label-detail", "import", "stats",
+               "sample-studio", "hydrabase")
+
+
+def audio_menu(off: Iterable[str], offered: Iterable[str]) -> bool:
+    """is there anything left in the audio menu for a profile, given what's
+    off for it and what it may open? without music it's there for podcasts
+    and audiobooks."""
+    off, offered = set(off), set(offered)
+    return "music" not in off or any(f in offered and f not in off for f in ("podcasts", "audiobooks"))
 
 
 def payload(off: Iterable[str], chosen: bool = True, *, locked: bool = False,
@@ -920,6 +1023,6 @@ __all__ = ["FEATURES", "FEATURE_IDS", "GROUPS", "PRESETS", "normalize_off", "pre
            "is_locked", "set_locked", "reset", "profile_payload", "default_payload",
            "admin_set_off", "own_off", "carry_over_2157", "save_admin_off", "admin_lock", "reset_own", "admin_payload",
            "BACKGROUND_FEATURES", "feature_for_automation", "everyone_hid", "load_paused",
-           "set_paused", "music_only", "set_music_only", "music_only_state", "background_paused", "side_off", "background_state", "pause_from_setup",
+           "set_paused", "set_side", "LastSideError", "music_off", "MUSIC_PAGES", "audio_menu", "users_of", "music_only", "set_music_only", "music_only_state", "background_paused", "side_off", "background_state", "pause_from_setup",
            "turn_on_from_setup",
            "payload"]

@@ -303,16 +303,22 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
             references = [r for r in references
                           if r["id"] in wanted or not r["size"] or r["size"] in sizes
                           or os.path.basename(str(r["path"] or "").replace("\\", "/")) in names]
+        # what a person typed in. a value Use File Tags saved came off the file
+        # itself, and it stood on most albums of a library: every copy counted
+        # as edited by hand and Keep Best removed nothing (#3038)
+        from core.library2.tags_to_library import FILE_TAGS_REASON
+        by_hand = "COALESCE(reason,'')<>?"
         if narrow:
             overrides = {(r[0], int(r[1])) for r in conn.execute(
-                "SELECT entity_type,entity_id FROM lib2_metadata_overrides "
-                f"WHERE (entity_type='track' AND entity_id IN ({each}))"
+                f"SELECT entity_type,entity_id FROM lib2_metadata_overrides WHERE {by_hand} AND ("
+                f"(entity_type='track' AND entity_id IN ({each}))"
                 f" OR (entity_type='release_group' AND entity_id IN ({each}))"
-                f" OR (entity_type='artist' AND entity_id IN ({each}))",
-                (json.dumps(ids), json.dumps(album_ids), json.dumps(artist_ids)))}
+                f" OR (entity_type='artist' AND entity_id IN ({each})))",
+                (FILE_TAGS_REASON, json.dumps(ids), json.dumps(album_ids), json.dumps(artist_ids)))}
         else:
             overrides = {(r[0], int(r[1])) for r in conn.execute(
-                "SELECT entity_type,entity_id FROM lib2_metadata_overrides")}
+                f"SELECT entity_type,entity_id FROM lib2_metadata_overrides WHERE {by_hand}",
+                (FILE_TAGS_REASON,))}
         where, args = only("id", album_ids)
         pins = {int(r[0]) for r in conn.execute(
             f"SELECT id FROM lib2_albums WHERE canonical_locked=1{where}", args)}
@@ -1130,7 +1136,10 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
     for i, a in enumerate(files):
         for b in files[i + 1:]:
             if not _candidate_pair(a, b, options, companions, guest_versions):
-                raise ValueError("The reviewed copies no longer form a compatible duplicate group")
+                # an id one copy lacked was filled in since and it isn't the
+                # other's: no retry can apply this, so it retires (#2890)
+                raise StaleReview("These copies are no longer the same recording; "
+                                  "the next duplicate scan reviews them again")
             if (not _strong_evidence(a, b) or a["norm_title"] != b["norm_title"]) and confirm_recording is not True:
                 raise NeedsRecordingConfirmation(
                     "Similar tags are review evidence only; confirm the same recording before Keep Best")

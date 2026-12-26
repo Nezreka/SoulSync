@@ -711,6 +711,8 @@ export const playerSettingsQuery = () =>
       apiClient.get('player/settings').json<{
         settings: PlayerSettings;
         about: Record<keyof PlayerSettings, string>;
+        /** the smaller copies of a song this server makes (kbps). none: it can't */
+        song_kbps?: number[];
         /** what the admin set for everyone (player setup) */
         server?: { name: string; sidebar_order: string[]; sidebar_hidden: string[] };
       }>(),

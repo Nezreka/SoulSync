@@ -325,6 +325,7 @@ class TMDBClient:
                     if sn is None:
                         continue
                     seasons.append({"season_number": sn,
+                                    "episode_count": s.get("episode_count"),
                                     "poster_url": (self.IMG + s["poster_path"]) if s.get("poster_path") else None})
                 if seasons:
                     meta["seasons"] = seasons
@@ -1708,6 +1709,42 @@ class TVDBClient:
             out.append({"episode_number": num, "title": e.get("name") or None,
                         "overview": e.get("overview") or None, "air_date": e.get("aired") or None,
                         "runtime_minutes": e.get("runtime") or None, "still_url": e.get("image") or None})
+        return out
+
+
+    def season_orders(self, series_id):
+        """the orders TVDB keeps for a show (aired, DVD, absolute...), each
+        with its number of regular seasons: [{type, name, seasons}]. [] without
+        a key; raises on a TVDB error (#3036)."""
+        if not self.api_key or series_id is None:
+            return []
+        d = (self._authed_get("/series/%s/extended" % series_id, {"short": "true"}) or {}).get("data") or {}
+        out = {}
+        for s in d.get("seasons") or []:
+            kind = s.get("type") or {}
+            if not kind.get("type") or _int(s.get("number")) is None:
+                continue
+            row = out.setdefault(kind["type"], {"type": kind["type"], "seasons": 0,
+                                                "name": kind.get("name") or kind["type"]})
+            row["seasons"] += _int(s["number"]) > 0
+        return [o for o in out.values() if o["seasons"]]
+
+    def order_episodes(self, series_id, order):
+        """a show's whole episode list as one TVDB order numbers it: [{id,
+        season_number, episode_number, air_date, title}]. raises on a TVDB
+        error, so half a list is never taken for the whole one."""
+        if not self.api_key or series_id is None or not order:
+            return []
+        out = []
+        for page in range(20):          # 500 a page
+            got = self._authed_get("/series/%s/episodes/%s" % (series_id, order), {"page": page}) or {}
+            eps = (got.get("data") or {}).get("episodes") or []
+            out += [{"id": e.get("id"), "season_number": _int(e.get("seasonNumber")),
+                     "episode_number": _int(e.get("number")), "air_date": e.get("aired") or None,
+                     "title": e.get("name") or None} for e in eps
+                    if _int(e.get("seasonNumber")) is not None and _int(e.get("number")) is not None]
+            if not eps or not (got.get("links") or {}).get("next"):
+                break
         return out
 
 

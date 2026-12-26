@@ -5,6 +5,11 @@ two public sources, no keys:
   100 songs, the same lists the Deezer app shows), Apple's most-played songs
   when Deezer has no list for the country
 - albums: Apple's most-played albums (rss.marketingtools.apple.com)
+- "world" is a country like any other here. apple has no world list, so its
+  albums are deezer's too
+- one style (#3044): deezer's chart of that genre for the world. for a country
+  nobody lists plays per style, so it's what sells there on iTunes. a style is
+  part of the stored region ("fr:rock"), so it moves and ages like any chart
 
 each fetch is kept as that day's snapshot for 30 days, so every row says how
 it moved since the day before (up, down, new, back), how many of the last 14
@@ -48,6 +53,17 @@ INTERACTIVE_SLOT_S = 3.0  # a person waits this long for deezer, then apple answ
 GIVE_UP_S = 120           # a fetch running longer than this is treated as dead
 UA = {"User-Agent": "SoulSync (charts)"}
 KINDS = ("songs", "albums")
+WORLD = "world"
+
+# style -> (name, deezer genre, itunes genre)
+STYLES: Dict[str, Tuple[str, int, int]] = {
+    "pop": ("Pop", 132, 14), "rap": ("Rap & Hip-Hop", 116, 18), "rock": ("Rock", 152, 21),
+    "electro": ("Electronic", 106, 7), "dance": ("Dance", 113, 17), "rnb": ("R&B & Soul", 165, 15),
+    "alternative": ("Alternative", 85, 20), "metal": ("Metal", 464, 1153), "latin": ("Latin", 197, 12),
+    "country": ("Country", 84, 6), "jazz": ("Jazz", 129, 11), "blues": ("Blues", 153, 2),
+    "reggae": ("Reggae", 144, 24), "classical": ("Classical", 98, 5), "soundtrack": ("Soundtracks", 173, 16),
+    "kids": ("Kids", 95, 4),
+}
 
 # iso code -> the english name Deezer's chart playlists use ("Top France")
 COUNTRIES: Dict[str, str] = {
@@ -64,9 +80,14 @@ COUNTRIES: Dict[str, str] = {
     "sk": "Slovakia", "si": "Slovenia", "za": "South Africa", "kr": "South Korea", "es": "Spain",
     "se": "Sweden", "ch": "Switzerland", "th": "Thailand", "tn": "Tunisia", "tr": "Turkey",
     "ua": "Ukraine", "ae": "United Arab Emirates", "gb": "United Kingdom", "us": "USA",
-    "uy": "Uruguay", "ve": "Venezuela", "vn": "Vietnam",
+    "uy": "Uruguay", "ve": "Venezuela", "vn": "Vietnam", WORLD: "Worldwide",
 }
 _ALIASES = {"United States": "us", "UK": "gb", "Brasil": "br"}
+
+
+def chart_key(region: str, style: Optional[str] = None) -> str:
+    """what a chart is stored under: the country, with the style when there is one"""
+    return f"{region}:{style}" if style else region
 
 
 def _norm(text: Any) -> str:
@@ -126,8 +147,7 @@ def deezer_chart_playlists(http=requests, interactive: bool = False) -> Dict[str
         return _deezer_lists["by_code"]
     by_name: Dict[str, str] = {}
     url = f"https://api.deezer.com/user/{DEEZER_CHARTS_USER}/playlists?limit=300"
-    _deezer_slot(interactive)
-    data = http.get(url, timeout=TIMEOUT, headers=UA).json()
+    data = _deezer_json(url, http, interactive)
     for p in data.get("data") or []:
         m = re.fullmatch(r"Top ([A-Za-z .'-]+)", str(p.get("title") or "").strip())
         if m:  # "Top France", not "Top France 2025" or "Top Femmes France"
@@ -139,8 +159,6 @@ def deezer_chart_playlists(http=requests, interactive: bool = False) -> Dict[str
     for name, code in _ALIASES.items():
         if name in by_name and code not in by_code:
             by_code[code] = by_name[name]
-    if "Worldwide" in by_name:
-        by_code["world"] = by_name["Worldwide"]
     _deezer_lists.update(at=time.time(), by_code=by_code)
     return by_code
 
@@ -153,13 +171,22 @@ def _deezer_slot(interactive: bool = False) -> None:
         raise RuntimeError("deezer is busy, try again shortly")
 
 
+def _deezer_json(url: str, http, interactive: bool = False) -> Dict[str, Any]:
+    """one deezer call, once it has its turn"""
+    _deezer_slot(interactive)
+    return http.get(url, timeout=TIMEOUT, headers=UA).json()
+
+
 def _deezer_songs(region: str, http=requests, interactive: bool = False) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     # deezer_chart_playlists takes its own slot from the shared budget
     pid = deezer_chart_playlists(http, interactive).get(region)
     if not pid:
         return [], None
-    _deezer_slot(interactive)
-    data = http.get(f"https://api.deezer.com/playlist/{pid}/tracks?limit=100", timeout=TIMEOUT, headers=UA).json()
+    return _deezer_rows(f"https://api.deezer.com/playlist/{pid}/tracks?limit=100", http, interactive), pid
+
+
+def _deezer_rows(url: str, http=requests, interactive: bool = False) -> List[Dict[str, Any]]:
+    data = _deezer_json(url, http, interactive)
     rows = []
     for i, t in enumerate(data.get("data") or [], start=1):
         album = t.get("album") or {}
@@ -168,7 +195,18 @@ def _deezer_songs(region: str, http=requests, interactive: bool = False) -> Tupl
                      "deezer_id": str(t.get("id") or "") or None,
                      "album_id": str(album.get("id") or "") or None,
                      "explicit": _explicit_flag(t.get("explicit_lyrics"))})
-    return rows, pid
+    return rows
+
+
+def _deezer_world(kind: str, genre: int = 0, http=requests, interactive: bool = False) -> List[Dict[str, Any]]:
+    """deezer's own chart of a genre (0: all of them), not tied to a country"""
+    if kind == "songs":
+        return _deezer_rows(f"https://api.deezer.com/chart/{genre}/tracks?limit=100", http, interactive)
+    data = _deezer_json(f"https://api.deezer.com/chart/{genre}/albums?limit=100", http, interactive)
+    return [{"rank": i, "title": a.get("title"), "artist": (a.get("artist") or {}).get("name"),
+             "album": a.get("title"), "image": a.get("cover_medium"),
+             "album_id": str(a.get("id") or "") or None, "explicit": _explicit_flag(a.get("explicit_lyrics"))}
+            for i, a in enumerate(data.get("data") or [], start=1)]
 
 
 def _explicit_flag(value) -> Optional[int]:
@@ -176,9 +214,7 @@ def _explicit_flag(value) -> Optional[int]:
     return None if value is None else (1 if value else 0)
 
 
-def _apple(region: str, kind: str, http=requests) -> List[Dict[str, Any]]:
-    cc = "us" if region == "world" else region
-    url = f"https://rss.marketingtools.apple.com/api/v2/{cc}/music/most-played/100/{kind}.json"
+def _apple_feed(url: str, http=requests) -> Dict[str, Any]:
     # apple's feed answers in 1-2 s but now and then just hangs (1 in 6 live
     # calls sat the full 20 s). a hung call gets one fresh try, not a 15 min wait
     res = None
@@ -192,9 +228,38 @@ def _apple(region: str, kind: str, http=requests) -> List[Dict[str, Any]]:
         if res.status_code < 500:
             break
     if res is None or res.status_code != 200:
-        return []
+        return {}
+    return res.json().get("feed") or {}
+
+
+def _itunes(region: str, kind: str, genre: int, http=requests) -> List[Dict[str, Any]]:
+    """the songs or albums of one genre that sell in a country"""
+    feed = _apple_feed(f"https://itunes.apple.com/{region}/rss/top{kind}/limit=100/genre={genre}/json", http)
+    entries = feed.get("entry") or []
+    if isinstance(entries, dict):  # a list of one comes without the list
+        entries = [entries]
+
+    def label(entry, *path) -> Optional[str]:
+        for part in path:
+            entry = (entry or {}).get(part)
+        return (entry or {}).get("label")
     rows = []
-    for i, r in enumerate(((res.json().get("feed") or {}).get("results")) or [], start=1):
+    for i, e in enumerate(entries, start=1):
+        art = str(((e.get("im:image") or [{}])[-1]).get("label") or "")
+        title = label(e, "im:name")
+        rows.append({"rank": i, "title": title, "artist": label(e, "im:artist"),
+                     "album": title if kind == "albums" else label(e, "im:collection", "im:name"),
+                     "image": re.sub(r"/\d+x\d+bb", "/300x300bb", art) or None,
+                     "apple_id": ((e.get("id") or {}).get("attributes") or {}).get("im:id")})
+    return rows
+
+
+def _apple(region: str, kind: str, http=requests) -> List[Dict[str, Any]]:
+    if region == WORLD:
+        return []  # apple only counts by country
+    feed = _apple_feed(f"https://rss.marketingtools.apple.com/api/v2/{region}/music/most-played/100/{kind}.json", http)
+    rows = []
+    for i, r in enumerate(feed.get("results") or [], start=1):
         art = str(r.get("artworkUrl100") or "").replace("100x100", "300x300")
         rows.append({"rank": i, "title": r.get("name"), "artist": r.get("artistName"),
                      "album": r.get("name") if kind == "albums" else None, "image": art or None,
@@ -209,6 +274,12 @@ _deezer_missed: Dict[str, float] = {}
 
 def fetch(region: str, kind: str, http=requests, interactive: bool = False) -> Tuple[str, List[Dict[str, Any]], Optional[str]]:
     """(source, rows, deezer playlist id)"""
+    region, _, style = region.partition(":")
+    genres = STYLES.get(style)
+    if region == WORLD and (genres or kind == "albums"):
+        return "deezer", _deezer_world(kind, genres[1] if genres else 0, http, interactive), None
+    if genres:
+        return "itunes", _itunes(region, kind, genres[2], http), None
     if kind == "songs":
         try:
             rows, pid = _deezer_songs(region, http, interactive)
@@ -459,7 +530,7 @@ def regions(http=requests) -> List[Dict[str, Any]]:
     if time.time() - _deezer_lists["at"] >= 86400 or not deezer:
         _warm_deezer_lists(http)
     out = [{"code": code, "name": name, "deezer": code in deezer} for code, name in COUNTRIES.items()]
-    out.sort(key=lambda r: r["name"])
+    out.sort(key=lambda r: (r["code"] != WORLD, r["name"]))  # the world leads
     return out
 
 
@@ -516,5 +587,5 @@ def set_profile_region(database, profile_id: int, region: str) -> bool:
     return True
 
 
-__all__ = ["COUNTRIES", "FRESH_FOR_S", "fetch", "fetched", "read", "refresh", "refresh_if_stale", "regions",
+__all__ = ["COUNTRIES", "FRESH_FOR_S", "STYLES", "WORLD", "chart_key", "fetch", "fetched", "read", "refresh", "refresh_if_stale", "regions",
            "row_key", "store", "store_owned", "profile_region", "set_profile_region", "wait_for_rows"]

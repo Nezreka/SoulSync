@@ -142,6 +142,7 @@ def is_library_row(rid: str) -> bool:
 # on anyone's home, and gets them back where they were when it comes back on.
 # music, live tv and discovery rows belong to no side and always stay.
 _SIDE_ROWS = {
+    "music": frozenset(("recent-music", "discovery-playlists")),
     "video": frozenset(("continue", "recent-movies", "new-episodes", "youtube", "premieres", "favorite-channels",
                         "top-movies", "top-shows", "collections", "because", "seasonal",
                         "recent-shows", "genre-picks", "top-rated", "rediscover")),
@@ -152,7 +153,7 @@ _SIDE_ROWS = {
 
 
 def row_side(rid: str) -> Optional[str]:
-    """the side a row belongs to, None for music and the shared rows"""
+    """the side a row belongs to, None for the shared rows"""
     rid = str(rid or "")
     if is_library_row(rid) or is_collection_row(rid) or GENRE_ROW.match(rid):
         return "video"

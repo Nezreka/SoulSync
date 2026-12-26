@@ -7,7 +7,11 @@ the library never get one. This job backfills BPM for existing tracks:
 2. Beatport, by the track's isrc — the label's own BPM, the reference for
    electronic music (#1939)
 3. Deezer API (via deezer_id) — fast, no local CPU cost
-4. Local librosa analysis fallback — no API calls, works offline
+4. The song analysis, when it has been over this file already
+5. Local librosa analysis fallback — no API calls, works offline
+
+4 and 5 only count when they are sure of the tempo (#3034): a guess written
+into a file reads like a measured number.
 
 A BPM the file already carries is taken straight into SoulSync: nothing about
 the file changes, it only stops being invisible. Every other source is
@@ -16,6 +20,7 @@ The existing _fix_metadata_gap handler applies the bpm field.
 """
 
 import os
+from contextlib import closing
 
 from core.metadata_service import get_client_for_source
 from core.repair_jobs import register_job
@@ -30,6 +35,23 @@ from utils.logging_config import get_logger
 logger = get_logger("repair_job.bpm_backfill")
 
 
+def _analysed_bpm(context, row):
+    """the tempo the song analysis measured on this file, when it was sure"""
+    if not row.get('file_id'):
+        return None
+    from core.sample.analyze import SURE_TEMPO
+    try:
+        with closing(context.db._get_connection()) as conn:
+            found = conn.execute(
+                "SELECT bpm FROM lib2_music_analysis WHERE track_id=? AND file_id=?"
+                " AND bpm_source='analysis' AND bpm > 0 AND bpm_confidence >= ?",
+                (int(row['track_id']), int(row['file_id']), SURE_TEMPO)).fetchone()
+    except Exception as exc:  # noqa: BLE001 - no analysis tables yet: measure it
+        logger.debug("no stored tempo for track %s: %s", row.get('track_id'), exc)
+        return None
+    return round(float(found[0]), 1) if found else None
+
+
 @register_job
 class BpmBackfillJob(RepairJob):
     job_id = 'bpm_backfill'
@@ -42,7 +64,8 @@ class BpmBackfillJob(RepairJob):
         '1. The file\'s own BPM tag — free, taken into SoulSync straight away\n'
         '2. Beatport (by the track\'s ISRC) — the label\'s own BPM, best for electronic music\n'
         '3. Deezer API (via the track\'s Deezer ID) — fast, accurate\n'
-        '4. Local audio analysis (librosa) — no API calls, works on any file\n\n'
+        '4. Local audio analysis — no API calls, works on any file. A song without a '
+        'clear beat is left without a BPM instead of given a guess\n\n'
         'A BPM found in the file is saved in SoulSync right away, since the file already has it. '
         'Anything else is reported as a finding for your review. Nothing changes until you '
         'apply a finding: then the BPM is saved in SoulSync and written into the file\'s '
@@ -219,7 +242,13 @@ class BpmBackfillJob(RepairJob):
             elif bpm_value is None and not deezer_id:
                 logger.debug("Track %s has no deezer_id, skipping Deezer BPM lookup", track_id)
 
-            # 4. Fall back to local analysis
+            # 4. what the song analysis measured on this very file
+            if bpm_value is None and use_local:
+                bpm_value = _analysed_bpm(context, row)
+                if bpm_value is not None:
+                    bpm_source = 'local'
+
+            # 5. Fall back to local analysis
             if bpm_value is None and local_available and file_path:
                 if not local_path:
                     # upstream 1db9c12bf: counted and reported below, never silent
@@ -229,7 +258,7 @@ class BpmBackfillJob(RepairJob):
                         from core.sample.isolated import analyze_track_isolated
                         analysis = analyze_track_isolated(local_path)
                         bpm_val = analysis.get('bpm')
-                        if bpm_val and float(bpm_val) > 0:
+                        if bpm_val and float(bpm_val) > 0 and analysis.get('bpm_sure', True):
                             bpm_value = round(float(bpm_val), 1)
                             bpm_source = 'local'
                         else:

@@ -108,7 +108,7 @@ def test_the_catalog_hands_python_a_handful_of_rows_whatever_the_size(vdb):
     finally:
         conn.close()
     assert len(raw["movies"]) == 40 and len(raw["shows"]) == 12
-    assert sum(s[10] for s in raw["shows"]) == 12 * 16     # owned episodes counted
+    assert sum(s[10] for s in raw["shows"]) == 12 * 10     # owned episodes counted, no specials (#3031)
     # one json row a read (and a few small ones), not one row a title or an episode
     assert counting.rows < 40, counting.rows
 
