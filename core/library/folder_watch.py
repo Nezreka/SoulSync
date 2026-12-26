@@ -70,6 +70,8 @@ MAX_POLL_FOLDERS = 500_000
 #: a poll that finds this share of known folders gone is an outage, not a delete
 POLL_VANISH_SHARE = 0.5
 POLL_VANISH_MIN = 20
+#: seconds a due poll of a library waits for a busy server, then it runs anyway
+POLL_PATIENCE = 3600.0
 #: share of max_user_watches the watcher allows itself (other programs need some)
 INOTIFY_SHARE = 0.8
 #: polling rounds it takes to check every file's size and date once
@@ -683,11 +685,13 @@ class FolderWatchService:
                 return
             # Prime promptly so a file added during a pause is still noticed.
             # Leave an overdue walk due, without blocking live events, imports
-            # or the flush of changes already waiting to settle.
+            # or the flush of changes already waiting to settle. a server
+            # that's always busy still gets its new songs, an hour late at most
             if state.kind == LIBRARY and state.poller.primed:
                 from core.background_work.governor import MEDIUM, current_governor
                 governor = current_governor()
-                if governor is not None and (governor.stopped or governor.gate_reason(MEDIUM)):
+                if governor is not None and (
+                        governor.stopped or (now - state.next_poll < POLL_PATIENCE and governor.pressed(MEDIUM))):
                     continue
             state.next_poll = now + self._poll_seconds()
             state.last_check = time.time()

@@ -302,6 +302,14 @@ class Governor:
         with self._lock:
             return self._reason_for(cost)
 
+    def pressed(self, cost: str) -> Optional[str]:
+        """why the machine has no room for this right now, or None. the night and
+        idle settings are for work that can wait: they don't count here"""
+        with self._lock:
+            if self.pressure.holders:
+                return "a scan or a sync is running"
+            return None if self.mode() == "always" else self._paused.get(cost)
+
     def _reason_for(self, cost: str) -> Optional[str]:
         p = self.pressure
         mode = self.mode()

@@ -540,19 +540,65 @@ def test_pressure_defers_a_library_walk_without_losing_new_folders(tmp_path, mon
     state = service.roots[music]
     gov = governor.never_pauses()
     monkeypatch.setattr(governor, "current_governor", lambda: gov)
-    monkeypatch.setattr(gov, "gate_reason", lambda cost: "busy")
+    monkeypatch.setattr(gov, "pressed", lambda cost: "busy")
     now = time.monotonic()
     service._poll_due(now)
     assert state.poller.primed
     before = state.poller.rounds
     album = _album(Path(music), "Artist", "Album")
-    state.next_poll = 0
+    state.next_poll = now
     service._poll_due(now + 1)
-    assert state.next_poll == 0 and state.poller.rounds == before
-    monkeypatch.setattr(gov, "gate_reason", lambda cost: None)
+    assert state.next_poll == now and state.poller.rounds == before
+    monkeypatch.setattr(gov, "pressed", lambda cost: None)
     service._poll_due(now + 2)
     assert state.poller.rounds == before + 1
     assert str(album) in state.poller.state
+
+
+def test_a_server_that_is_always_busy_still_gets_its_new_songs(tmp_path, monkeypatch):
+    from core.background_work import governor
+
+    service, music, _staging, _calls = _network_service(tmp_path)
+    service.refresh(0.0)
+    state = service.roots[music]
+    gov = governor.never_pauses()
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    monkeypatch.setattr(gov, "pressed", lambda cost: "the server is busy")
+    now = time.monotonic()
+    service._poll_due(now)
+    before, due = state.poller.rounds, state.next_poll
+    service._poll_due(due + 3599)
+    assert state.poller.rounds == before
+    service._poll_due(due + 3600)
+    assert state.poller.rounds == before + 1
+    # and the next one waits its turn again
+    service._poll_due(due + 3601)
+    assert state.poller.rounds == before + 1
+
+
+@pytest.mark.parametrize("mode", ["night", "idle", "smart", "always"])
+def test_the_library_is_looked_at_by_day_and_while_someone_plays(tmp_path, monkeypatch, mode):
+    from datetime import datetime
+
+    from core.background_work import governor
+
+    service, music, _staging, _calls = _network_service(tmp_path)
+    service.refresh(0.0)
+    state = service.roots[music]
+    gov = governor.Governor(sample=lambda registered, stalled: governor.Pressure(at=time.time(), playing=2),
+                            setting=lambda key, default: mode)
+    monkeypatch.setattr(gov, "_now", lambda: datetime(2026, 12, 26, 15, 0))
+    gov.refresh()
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    now = time.monotonic()
+    service._poll_due(now)
+    before = state.poller.rounds
+    service._poll_due(state.next_poll + 1)
+    assert state.poller.rounds == before + 1
+    # songs of a scan that's writing are its own business
+    gov.pressure.holders.append("scan")
+    service._poll_due(state.next_poll + 1)
+    assert state.poller.rounds == before + 1
 
 
 def test_polling_end_to_end_finds_a_new_album(tmp_path):
