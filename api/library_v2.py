@@ -3537,6 +3537,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         exclude = body.get("exclude_keys") or ()
         overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
         res = apply_managed_library_preset(cfg, exclude_keys=exclude, overrides=overrides)
+        # a job only runs when its automation is on too, so switch it like Tools does
+        worker = repair_worker_getter() if repair_worker_getter else None
+        if worker:
+            for key in res["applied"]:
+                if key.startswith("repair.jobs.") and key.endswith(".enabled"):
+                    worker.set_job_enabled(key.split(".")[2], bool(cfg.get(key)))
         return jsonify(res)
 
     @_route("/api/library/v2/unmatched")

@@ -190,3 +190,42 @@ def test_phase13_managed_library_preset_routes(tmp_path, monkeypatch):
     assert "repair.jobs.replaygain_filler.enabled" in res["skipped"]
     assert cfg.get("metadata_enhancement.single_to_album") is True
     assert cfg.get("repair.jobs.replaygain_filler.enabled") is None
+
+
+def test_managed_library_preset_switches_repair_jobs_through_the_worker(monkeypatch):
+    class _MemCfg(dict):
+        def set(self, key, value):
+            self[key] = value
+
+    class _Worker:
+        def __init__(self):
+            self.calls = []
+
+        def set_job_enabled(self, job_id, enabled):
+            self.calls.append((job_id, enabled))
+
+    cfg = _MemCfg()
+    worker = _Worker()
+    monkeypatch.setattr("core.metadata.common.get_config_manager", lambda: cfg)
+
+    app = Flask(__name__)
+    register_library_v2_routes(
+        app, get_database=lambda: None, config_get=lambda k, d=None: cfg.get(k, d),
+        repair_worker_getter=lambda: worker,
+    )
+
+    res = app.test_client().post(
+        "/api/library/v2/presets/managed-library",
+        json={"exclude_keys": ["repair.jobs.replaygain_filler.enabled"]},
+    )
+
+    assert res.status_code == 200
+    # only the repair jobs, and not the one left out
+    assert worker.calls == [
+        ("album_tag_consistency", True),
+        ("album_release_year_repair", True),
+        ("metadata_gap_filler", True),
+        ("artist_nfo_backfill", True),
+        ("missing_lyrics", True),
+        ("missing_cover_art", True),
+    ]
