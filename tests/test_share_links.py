@@ -261,6 +261,36 @@ def test_it_sees_what_the_sharer_sees_and_loses_what_they_lose(shelf, member):
     assert _anyone(waiting["path"].replace("/share/", "/api/shared/")).status_code == 404
 
 
+@pytest.fixture
+def anime_side(shelf):
+    """an anime library, and the shared show is in it"""
+    from core import permission_store
+    from core.video import library_manager
+    vdb, db = _vdb(), _db()
+    was, copied = vdb.get_setting("anime_path") or "", db.get_metadata(permission_store.ANIME_COPIED_KEY) or ""
+    with vdb._get_connection() as conn:
+        conn.execute("UPDATE shows SET series_type = 'anime' WHERE id = ?", (shelf["show"],))
+    vdb.set_setting("anime_path", "/media/anime")
+    library_manager.forget()
+    yield
+    vdb.set_setting("anime_path", was)
+    db.set_metadata(permission_store.ANIME_COPIED_KEY, copied)
+    permission_store._copied.clear()
+    library_manager.forget()
+
+
+@pytest.mark.parametrize("limit", [{"anime.access": False}, {"anime.max_rating": "G"}])
+def test_an_anime_show_goes_by_the_sharers_anime_limits(shelf, member, anime_side, limit):
+    """anime has its own switch and age beside tv's. a link that only took the
+    tv ones along went on playing anime its sharer can't see any more"""
+    _allow(member, True, **{"tv.access": True, "tv.max_rating": "any", "anime.access": True, "anime.max_rating": "any"})
+    opened = _open(_share("episode", shelf["s1e1"], pid=member))
+    path = f"/api/player/playable/episode/{shelf['s1e1']}"
+    assert _anyone(path, key=opened["key"]).status_code == 200
+    _allow(member, True, **limit)
+    assert _anyone(path, key=opened["key"]).status_code == 404
+
+
 def test_a_library_hidden_from_the_sharer_is_not_in_it(shelf, member, monkeypatch):
     from core.player import libraries as L
     real = L.hidden_for

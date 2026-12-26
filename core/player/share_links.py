@@ -60,8 +60,8 @@ PICTURE_ROUTES: Dict[str, Any] = {
     "/api/player/chapter-thumb/<item_type>/<path:item_id>/<int:index>": lambda a: (a["item_type"], a["item_id"]),
 }
 # what a visitor takes from the person who made the link: playing, and their limits
-_PLAYING = ("movies.access", "tv.access", "video.library", "music.access", "music.library", "music.hide_explicit",
-            "movies.max_rating", "tv.max_rating")
+_PLAYING = ("movies.access", "tv.access", "anime.access", "video.library", "music.access", "music.library",
+            "music.hide_explicit", "movies.max_rating", "tv.max_rating", "anime.max_rating")
 
 
 class Shut(Exception):
