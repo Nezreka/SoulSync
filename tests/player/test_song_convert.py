@@ -263,6 +263,40 @@ def test_two_plays_at_once_convert_once(songs, cache, monkeypatch):
 
 
 @real
+def test_a_song_is_read_ahead_in_big_pieces(songs, cache, tmp_path, monkeypatch):
+    """a busy drive makes every small read wait in line"""
+    read, real = [], SC._read_ahead
+
+    def noted(path, stop):
+        read.append((path, stop.is_set()))
+        real(path, stop)
+    monkeypatch.setattr(SC, "_read_ahead", noted)
+    src = _copy(songs, "alac", tmp_path)
+    SC.ready_path(SC.look(str(src)))
+    assert read == [(str(src), False)]
+
+    # it goes through the whole file, and stops when ffmpeg is done with it
+    big = tmp_path / "big.flac"
+    big.write_bytes(b"x" * 1000)
+    monkeypatch.setattr(SC, "PIECE", 100)
+
+    class Counted(threading.Event):
+        asked = 0
+
+        def is_set(self):
+            self.asked += 1
+            return super().is_set()
+    stop = Counted()
+    real(str(big), stop)
+    assert stop.asked == 11
+    stop, stop.asked = Counted(), 0
+    stop.set()
+    real(str(big), stop)
+    assert stop.asked == 1
+    # a file that's gone is ffmpeg's to report
+    real(str(tmp_path / "gone.flac"), threading.Event())
+
+
 def test_a_failed_conversion_says_so_and_isnt_hammered(songs, cache, tmp_path):
     bad = tmp_path / "broken.aiff"
     bad.write_bytes(b"FORM" + os.urandom(2000))
