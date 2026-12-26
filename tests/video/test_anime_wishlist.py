@@ -354,16 +354,22 @@ def test_a_remove_can_name_the_show_anime(env):
     assert out["counts"]["anime"] == 1
 
 
-def test_members_get_the_anime_tab_gated_like_tv(env):
+def test_members_get_the_anime_tab_by_anime_access(env):
     client, _db, as_member = env
     as_member()
     assert _tab(client, "anime")[0] == ANIME_TAB
+    # tv off no longer takes anime with it
     as_member(**{"tv.access": False})
-    assert _tab(client, "anime")[0] == set()
+    assert _tab(client, "anime")[0] == ANIME_TAB
     assert _tab(client, "show")[0] == set()
-    # the tv rating limit holds back anime over it (a card it can't rate goes)
-    as_member(**{"tv.max_rating": "PG-13"})
+    as_member(**{"anime.access": False})
+    assert _tab(client, "anime")[0] == set()
+    # the anime rating limit holds back anime over it (a card it can't rate goes)
+    as_member(**{"anime.max_rating": "PG-13"})
     assert _tab(client, "anime")[0] == {"Frieren"}
+    # and tv's own limit no longer does
+    as_member(**{"tv.max_rating": "PG-13"})
+    assert _tab(client, "anime")[0] == ANIME_TAB
     as_member(**{"movies.access": False})
     assert _tab(client, "anime")[0] == ANIME_TAB
 

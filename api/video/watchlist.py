@@ -34,12 +34,24 @@ def _as_show(db, body_kind, tmdb_ids, *, ask_tmdb=False):
 
 
 def _cap_shows(db, rows, cap, anime):
-    """the kids cap over show rows: anime is asked about by name (gated like
-    tv until it has access settings of its own); the rows stay shows"""
+    """the kids cap over show rows: anime is asked about by name, held to the
+    anime rows; the rows stay shows"""
     from .kids import filter_tmdb_items
     kept = filter_tmdb_items(db, [dict(r, cap_kind="anime" if r.get("tmdb_id") in anime else "show")
                                   for r in rows], cap, kind_key="cap_kind")
     return [{k: v for k, v in r.items() if k != "cap_kind"} for r in kept]
+
+
+def _counts(db, server):
+    """this profile's watchlist counts. one that can't see anime gets no
+    anime count (no Anime tab, no anime badge) and a total without it; one
+    that can't see shows counts no shows, and one that can't see movies no
+    people or studios (their follows wish for films)."""
+    from .kids import counts_on_sides, counts_seen, video_cap
+    cap = video_cap()
+    counts = counts_seen(db.watchlist_counts(server_source=server, profile_id=_profile()), cap, "anime")
+    return counts_on_sides(counts, cap, {"show": "show", "person": "movie", "studio": "movie"},
+                           in_total=("show", "person", "studio"))
 
 
 def _server():
@@ -75,7 +87,7 @@ def register_routes(bp):
             db = get_video_db()
             server = _server()
             kind = request.args.get("kind")
-            counts = db.watchlist_counts(server_source=server, profile_id=_profile())
+            counts = _counts(db, server)
             if kind in _LIST_KINDS:
                 # Paged + searchable, like the library page.
                 res = db.query_watchlist(
@@ -115,8 +127,7 @@ def register_routes(bp):
     def video_watchlist_counts():
         from . import get_video_db
         try:
-            return jsonify({"success": True, **get_video_db().watchlist_counts(
-                server_source=_server(), profile_id=_profile())})
+            return jsonify({"success": True, **_counts(get_video_db(), _server())})
         except Exception:
             logger.exception("Failed to count video watchlist")
             return jsonify({"success": False, "error": "Failed"}), 500

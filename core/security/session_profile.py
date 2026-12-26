@@ -199,7 +199,7 @@ _BOOT_PROFILE_FIELDS = ('id', 'is_admin', 'allowed_pages', 'allowed_sides', 'can
 
 # the permissions webui/static/early-data.js checks before it asks for a
 # page's first data from <head>: the @requires of the routes it may start
-EARLY_DATA_PERMISSIONS = ('music.access', 'music.discover', 'music.library', 'movies.access', 'tv.access')
+EARLY_DATA_PERMISSIONS = ('music.access', 'music.discover', 'music.library', 'movies.access', 'tv.access', 'anime.access')
 
 
 def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:

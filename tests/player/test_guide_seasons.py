@@ -260,7 +260,7 @@ def guide(library, tmp_path, monkeypatch):
     monkeypatch.setattr(player_api, "_video_view", lambda: state["view"])
     monkeypatch.setattr(player_api, "_is_player_admin", lambda: state["admin"])
     monkeypatch.setattr(player_api, "_read_catalog", lambda *a, **k: None)
-    monkeypatch.setattr(player_api, "shape_video_catalog", lambda _raw, movies, shows, _yt, cap: {
+    monkeypatch.setattr(player_api, "shape_video_catalog", lambda _raw, movies, shows, _yt, cap, _anime=frozenset(): {
         **state["catalog"], "movies": [m for m in state["catalog"]["movies"] if movies and (cap is None or m[3] == cap)],
         "shows": state["catalog"]["shows"] if shows and cap is None else []})
     monkeypatch.setattr(guide_day, "today", lambda *_a: state["day"])

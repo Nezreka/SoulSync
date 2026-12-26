@@ -54,6 +54,7 @@ const MEMBER: Profile = {
     'music.library': true,
     'movies.access': false,
     'tv.access': false,
+    'anime.access': false,
   },
 };
 
@@ -166,11 +167,14 @@ describe('what a load starts', () => {
       '/api/profiles/current',
       '/status',
     ]);
-    // the catalog takes movies or tv
+    // the catalog takes movies, tv or anime
     const both = { ...MEMBER, allowed_sides: 'both' };
     expect(planFor('/player', both).each).not.toContain('/api/player/video-catalog');
     expect(
       planFor('/player', { ...both, can: { ...MEMBER.can, 'tv.access': true } }).each,
+    ).toContain('/api/player/video-catalog');
+    expect(
+      planFor('/player', { ...both, can: { ...MEMBER.can, 'anime.access': true } }).each,
     ).toContain('/api/player/video-catalog');
     // an admin has them all
     expect(planFor('/discover', { ...ADMIN, can: {} }).each).toContain('/api/discover/hero');

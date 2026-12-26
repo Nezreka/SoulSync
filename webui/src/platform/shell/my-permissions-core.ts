@@ -14,6 +14,9 @@
 
 export type PermMode = 'none' | 'ask' | 'download';
 export type PermMedia = 'music' | 'movies' | 'tv' | 'books' | 'podcasts' | 'games';
+/** a side a mode or an access switch can be read for: the media above, and
+ *  anime once there is an anime side (MyPermissions.anime) */
+export type SideMedia = PermMedia | 'anime';
 
 export interface PermSummaryLine {
   category: string;
@@ -32,12 +35,17 @@ export interface RequestLimit {
   days: number;
 }
 
-/** music, movies and TV each have their own request limit */
-export type LimitKind = 'music' | 'movies' | 'tv';
-export const LIMIT_KINDS: readonly LimitKind[] = ['music', 'movies', 'tv'];
+/** music, movies, TV and anime each have their own request limit */
+export type LimitKind = 'music' | 'movies' | 'tv' | 'anime';
+export const LIMIT_KINDS: readonly LimitKind[] = ['music', 'movies', 'tv', 'anime'];
 
-/** "music asks", "movie asks", "TV asks" */
-const LIMIT_NOUN: Record<LimitKind, string> = { music: 'music', movies: 'movie', tv: 'TV' };
+/** "music asks", "movie asks", "TV asks", "anime asks" */
+const LIMIT_NOUN: Record<LimitKind, string> = {
+  music: 'music',
+  movies: 'movie',
+  tv: 'TV',
+  anime: 'anime',
+};
 
 export function askNoun(n: number, kind?: LimitKind | null): string {
   const base = n === 1 ? 'ask' : 'asks';
@@ -66,6 +74,10 @@ export interface MyPermissions {
   summary: PermSummary | null;
   /** true once the server's map is in. false = read from the profile columns */
   live: boolean;
+  /** the anime rows count: there is an anime side and they have started out
+   *  as tv's (the server's anime_rows_live). until then the map's anime rows
+   *  only repeat tv's, and nothing here names anime */
+  anime?: boolean;
 }
 
 export interface MePermissionsResponse {
@@ -73,15 +85,17 @@ export interface MePermissionsResponse {
   profile_id?: number;
   is_admin?: boolean;
   source?: string;
+  anime?: boolean;
   effective?: Record<string, unknown>;
   summary?: Partial<PermSummary> | null;
   error?: string;
 }
 
-const ACCESS_ROW: Record<PermMedia, string> = {
+const ACCESS_ROW: Record<SideMedia, string> = {
   music: 'music.access',
   movies: 'movies.access',
   tv: 'tv.access',
+  anime: 'anime.access',
   books: 'books.access',
   podcasts: 'podcasts.access',
   games: 'games.access',
@@ -150,12 +164,13 @@ export function fromResponse(body: MePermissionsResponse | null): MyPermissions 
     effective: body.effective,
     summary,
     live: true,
+    anime: body.anime === true,
   };
 }
 
 /** download, ask or none for one kind of media. a side that's off is none,
  *  whatever its mode says. admins always download. */
-export function modeFor(perms: MyPermissions | null | undefined, media: PermMedia): PermMode {
+export function modeFor(perms: MyPermissions | null | undefined, media: SideMedia): PermMode {
   if (!perms) return 'download';
   if (perms.isAdmin) return 'download';
   const eff = perms.effective;
@@ -190,7 +205,7 @@ export function musicVideosAllowed(perms: MyPermissions | null | undefined): boo
   );
 }
 
-export function hasAccess(perms: MyPermissions | null | undefined, media: PermMedia): boolean {
+export function hasAccess(perms: MyPermissions | null | undefined, media: SideMedia): boolean {
   if (!perms || perms.isAdmin) return true;
   return perms.effective[ACCESS_ROW[media]] !== false;
 }
@@ -299,7 +314,13 @@ export function offTitle(perms: MyPermissions | null | undefined, media: PermMed
 /** a stable fingerprint, so a poll that brings the same map changes nothing */
 export function fingerprint(perms: MyPermissions | null): string {
   if (!perms) return '';
-  return JSON.stringify([perms.profileId, perms.isAdmin, perms.live, perms.effective]);
+  return JSON.stringify([
+    perms.profileId,
+    perms.isAdmin,
+    perms.live,
+    perms.anime === true,
+    perms.effective,
+  ]);
 }
 
 const SIDE_NAMES: [PermMedia, string][] = [
@@ -330,7 +351,7 @@ export function stillYours(perms: MyPermissions | null | undefined, except: Perm
 
 // ── "What you can do" (Profile & account) ─────────────────────────────────
 
-export type CanDoId = 'music' | 'movies' | 'tv' | 'books' | 'requests';
+export type CanDoId = 'music' | 'movies' | 'tv' | 'anime' | 'books' | 'requests';
 
 export interface CanDoRow {
   id: CanDoId;
@@ -388,13 +409,15 @@ function joinWords(words: string[]): string {
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
-function ratingWords(perms: MyPermissions, media: 'movies' | 'tv'): string {
+function ratingWords(perms: MyPermissions, media: 'movies' | 'tv' | 'anime'): string {
   const eff = perms.effective;
   const movies = typeof eff['movies.max_rating'] === 'string' ? eff['movies.max_rating'] : 'any';
   if (media === 'movies') return movies && movies !== 'any' ? `up to ${movies}` : '';
-  let tv = typeof eff['tv.max_rating'] === 'string' ? eff['tv.max_rating'] : 'follow';
-  if (tv === 'follow') tv = movies;
-  return tv && tv !== 'any' ? `up to ${TV_LABELS[tv as string] ?? tv}` : '';
+  // tv and anime each follow the movie rating unless set, in tv words
+  const key = `${media}.max_rating`;
+  let own = typeof eff[key] === 'string' ? eff[key] : 'follow';
+  if (own === 'follow') own = movies;
+  return own && own !== 'any' ? `up to ${TV_LABELS[own as string] ?? own}` : '';
 }
 
 /**
@@ -478,11 +501,14 @@ export function describePermissions(
     else if (mode === 'ask') asks.push('music');
   } else if (!me) rows.push(offRow('music', 'Music'));
 
-  // movies, tv
-  for (const [media, label, noun] of [
+  // movies, tv, and anime once the anime rows count (before that they only
+  // repeat tv's)
+  const video: ['movies' | 'tv' | 'anime', string, string][] = [
     ['movies', 'Movies', 'movies'],
     ['tv', 'TV shows', 'shows'],
-  ] as const) {
+  ];
+  if (perms.anime === true) video.push(['anime', 'Anime', 'anime']);
+  for (const [media, label, noun] of video) {
     if (!hasAccess(perms, media)) {
       if (!me) rows.push(offRow(media, label));
       continue;
@@ -623,7 +649,11 @@ export function describePermissions(
   if (hasAccess(perms, 'music')) {
     for (const [id, label] of PART_LABELS) if (eff[id] === false) never.push(label);
   }
-  if (hasAccess(perms, 'movies') || hasAccess(perms, 'tv')) {
+  if (
+    hasAccess(perms, 'movies') ||
+    hasAccess(perms, 'tv') ||
+    (perms.anime === true && hasAccess(perms, 'anime'))
+  ) {
     for (const [id, label] of VIDEO_PART_LABELS) if (eff[id] === false) never.push(label);
   }
   for (const [id, label] of OTHER_LABELS) if (eff[id] === false) never.push(label);

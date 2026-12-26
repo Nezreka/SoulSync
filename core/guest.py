@@ -26,7 +26,7 @@ _MARKER = "guest_profile_v1"
 
 # what a guest can't do, on top of the adult template (all libraries)
 GUEST_OFF = {
-    "movies.get": "none", "tv.get": "none", "music.get": "none", "books.get": "none",
+    "movies.get": "none", "tv.get": "none", "anime.get": "none", "music.get": "none", "books.get": "none",
     "podcasts.get": "none",
     "chat.use": False, "automations.personal": False, "account.connect": False,
     "account.own_library": False, "share.links": False, "music.playlist_sync": False, "music.import": False,

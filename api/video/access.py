@@ -5,12 +5,19 @@ the video blueprint reads the same effective permissions as everything else
 
   movies.access / tv.access   two switches: a tv-only profile never reaches
                               a movie, anywhere (lists drop them through the
-                              kids layer, a direct hit gets the calm refusal)
-  movies.get / tv.get         download right away / ask first / can't request
-  movies.max_rating, tv.max_rating (tv follows the movie one by default)
-  movies.request_limit, tv.request_limit (youtube asks count toward tv),
-  requests.see_all, requests.moderate
-  movies.quality*, tv.quality* through resolve_request_quality
+                              kids layer, a direct hit gets the calm refusal);
+                              anime.access opens the side on its own too
+  movies.get / tv.get / anime.get
+                              download right away / ask first / can't request
+  movies.max_rating, tv.max_rating, anime.max_rating (tv and anime follow
+                              the movie one by default)
+  movies.request_limit, tv.request_limit, anime.request_limit (youtube asks
+                              count toward tv), requests.see_all, requests.moderate
+  movies.quality*, tv.quality*, anime.quality* through resolve_request_quality
+
+a show is anime's (its access, get, rating, limit and quality) when it is on
+the anime side and the anime rows are live (place_show); a show nobody can
+place is held to tv's rows.
 
 a request with no ``g.perms`` at all (a caller that skipped web_server's
 before_request: tests, edge callers) is read from the old g stamps
@@ -35,12 +42,12 @@ logger = get_logger("video_api.access")
 
 _ROW = {"movie": "movies", "movies": "movies", "m": "movies",
         "show": "tv", "shows": "tv", "tv": "tv", "episode": "tv", "season": "tv", "series": "tv",
-        "t": "tv"}
-VIDEO_SIDE = ("movies.access", "tv.access")
+        "t": "tv", "anime": "anime"}
+VIDEO_SIDE = ("movies.access", "tv.access", "anime.access")
 
 
 def row_for(kind) -> Optional[str]:
-    """'movies' | 'tv' for anything naming a kind, else None."""
+    """'movies' | 'tv' | 'anime' for anything naming a kind, else None."""
     return _ROW.get(str(kind or "").strip().lower())
 
 
@@ -151,6 +158,62 @@ def may_get(kind, want: str = "download") -> bool:
     return m != "none" and P.MODES.index(m) >= P.MODES.index(want)
 
 
+# ── which rows a show is held to ─────────────────────────────────────────
+
+def anime_live() -> bool:
+    """do the anime rows count (an anime library, and tv copied into them
+    once)? before that a member's anime rows say what tv's do anyway."""
+    try:
+        from core.permission_store import anime_rows_live
+        return bool(anime_rows_live())
+    except Exception:  # noqa: BLE001 - can't say: tv's rows
+        return False
+
+
+def place_show(db, tmdb_id) -> str:
+    """'anime' for a show (by tmdb id) on the anime side while the anime rows
+    are live, else 'show'. a show in no library and with no stored type gets
+    TMDB's suggestion first (show_is_anime); one nothing can place is tv's."""
+    try:
+        tid = int(tmdb_id)
+    except (TypeError, ValueError):
+        return "show"
+    if tid <= 0 or not anime_live():
+        return "show"
+    return "anime" if show_is_anime(db, ("tmdb", tid)) else "show"
+
+
+def anime_tmdb_ids(db, tmdb_ids) -> set:
+    """the tmdb ids among these that are anime, in one lookup and with no
+    TMDB call (a list of past asks, the requests page). empty while the
+    anime rows aren't live."""
+    ids = [t for t in tmdb_ids if str(t or "").isdigit()]
+    if not ids or not anime_live():
+        return set()
+    try:
+        return set(db.anime_side_refs(tmdb_ids=ids)["tmdb_ids"])
+    except Exception:  # noqa: BLE001 - can't say: tv's rows
+        logger.warning("couldn't place %d shows, holding them to tv's rows", len(ids), exc_info=True)
+        return set()
+
+
+def ask_kind(db, kind, tmdb_id) -> str:
+    """the kind whose rows hold an ask: 'anime' for a show, season or
+    episode ask of an anime show (place_show), else the kind as given."""
+    if row_for(kind) == "tv" and str(kind or "").lower() != "tv":
+        return "anime" if place_show(db, tmdb_id) == "anime" else kind
+    return kind
+
+
+def splits_gets() -> bool:
+    """may this profile get a tv show and an anime show differently (access
+    or get mode)? only then does a get action's show decide which it needs."""
+    c = ctx()
+    if c.get("is_admin"):
+        return False
+    return splits_shows() or mode("show") != mode("anime")
+
+
 def may_see_all_requests() -> bool:
     c = ctx()
     return bool(c.get("is_admin")) or P.can(c, "requests.see_all") or P.can(c, "requests.moderate")
@@ -166,8 +229,9 @@ def may_moderate(owner_profile_id) -> bool:
 
 
 def limit_kind(kind) -> str:
-    """the request limit an ask of ``kind`` counts toward: 'movies' or 'tv'
-    (a youtube video rides with TV, or movies for a profile with no TV)."""
+    """the request limit an ask of ``kind`` counts toward: 'movies', 'tv' or
+    'anime' (ask_kind; a youtube video rides with TV, or movies for a
+    profile with no TV)."""
     perms = ctx().get("perms")
     return P.ask_limit_kind(kind, perms if isinstance(perms, dict) else None) or "movies"
 
@@ -241,10 +305,18 @@ def quality_options(db) -> list:
     return out
 
 
+def _media(kind) -> str:
+    """the media resolve_request_quality reads for a kind: anime's own rows,
+    else movie or tv."""
+    r = row_for(kind)
+    return "anime" if r == "anime" else "movie" if r == "movies" else "tv"
+
+
 def _kind_default(db, kind) -> Optional[int]:
     from core.video.quality_profile import kind_default_id
     try:
-        return kind_default_id(db, title_kind(kind)) or 0
+        # anime shows use the show profiles and the show default
+        return kind_default_id(db, "movie" if row_for(kind) == "movies" else "show") or 0
     except Exception:  # noqa: BLE001
         return 0
 
@@ -253,17 +325,18 @@ def resolve(db, kind, wanted, *, context: Optional[Dict[str, Any]] = None):
     """resolve_request_quality for this request (or ``context``, another
     profile's), with the profiles that exist and the kind's default."""
     c = context if context is not None else ctx()
-    return P.resolve_request_quality(c, "movie" if title_kind(kind) == "movie" else "tv", wanted,
+    return P.resolve_request_quality(c, _media(kind), wanted,
                                      options=quality_options(db), kind_default=_kind_default(db, kind))
 
 
 def allowed_qualities(db, kind) -> list:
     """what this profile may pick for a kind: [{id, name, tags, default,
     asks}]. empty when it can't request this kind at all. admins get every
-    profile for the kind."""
+    profile for the kind. 'anime' is held to the anime rows, over the show
+    profiles."""
     from core.video.quality_profile import options_for_kind
-    k = "movie" if title_kind(kind) == "movie" else "show"
-    opts = options_for_kind(quality_options(db), k)
+    k = "movie" if title_kind(kind) == "movie" else "anime" if row_for(kind) == "anime" else "show"
+    opts = options_for_kind(quality_options(db), "movie" if k == "movie" else "show")
     c = ctx()
     base = resolve(db, k, None, context=c)
     if base.refused and not c.get("is_admin"):
@@ -425,7 +498,7 @@ def route_access(path: str, method: str) -> Tuple[str, Any]:
     if is_get_action(path, method):
         if _p(path, YOUTUBE_PREFIXES):
             return ("perm", ("video.youtube",))
-        return ("perm", ("movies.get", "tv.get"))
+        return ("perm", ("movies.get", "tv.get", "anime.get"))
     if path.startswith("/api/video/requests") and writing and (
             "/approve" in path or path.endswith("/deny") or path.endswith("/auto")):
         return ("perm", ("requests.moderate",))
@@ -441,9 +514,84 @@ def kind_in_path(path: str) -> Optional[str]:
     return title_kind(m.group(1)) if m else None
 
 
+# the show a show path names, and by what: a tmdb id, a library show, or an
+# episode or season row (asked by its show). first match wins, so the tmdb
+# shapes come before the bare /show/<id> of a library show.
+_SHOW_REFS = (
+    (re.compile(r"/tmdb/show/(\d+)"), "tmdb"),                  # /tmdb/show/9, /detail/tmdb/show/9/...
+    (re.compile(r"^/api/video/episode/(\d+)/"), "tmdb"),        # /episode/<show tmdb>/<s>/<e>
+    (re.compile(r"/(?:title-status|downloads/meta|poster/options)/show/(\d+)"), "tmdb"),
+    (re.compile(r"/(?:detail|poster|backdrop|subtitles/search)/episode/(\d+)"), "episode"),
+    (re.compile(r"/(?:detail|poster|backdrop)/season/(\d+)"), "season"),
+    (re.compile(r"/show/(\d+)"), "show"),                       # a library show: /detail/show/12/...
+)
+
+
+def show_ref(path: str, args=None) -> Optional[Tuple[str, int]]:
+    """(how, id) for the show a show path names, else None. a path with no
+    id of its own may name the show's tmdb id in ``?tmdb_id=``
+    (/library/episode)."""
+    for rx, how in _SHOW_REFS:
+        m = rx.search(path or "")
+        if m:
+            return how, int(m.group(1))
+    tmdb = (args or {}).get("tmdb_id")
+    if str(tmdb or "").isdigit():
+        return "tmdb", int(tmdb)
+    return None
+
+
+def show_is_anime(db, ref) -> bool:
+    """is the show ``ref`` names on the anime side (db.anime_side_refs)? an
+    episode or season is asked by its show; a show in no library and with no
+    stored type gets TMDB's suggestion first. False when nothing can say:
+    the show is held to tv's rows."""
+    if not ref:
+        return False
+    how, rid = ref
+    try:
+        if how in ("episode", "season"):
+            conn = db._get_connection()
+            try:
+                row = conn.execute("SELECT show_id FROM %s WHERE id = ?"
+                                   % ("episodes" if how == "episode" else "seasons"), (rid,)).fetchone()
+            finally:
+                conn.close()
+            if not row or row[0] is None:
+                return False
+            how, rid = "show", int(row[0])
+        if how == "tmdb":
+            # a show in no library with no stored type yet: TMDB's
+            # suggestion, asked once and stored (what a follow does anyway)
+            from core.video.anime_hint import ensure_show_type_hint
+            ensure_show_type_hint(db, rid)
+            return rid in db.anime_side_refs(tmdb_ids=[rid])["tmdb_ids"]
+        return rid in db.anime_side_refs(show_ids=[rid])["ids"]
+    except Exception:  # noqa: BLE001 - can't say: tv's rows
+        logger.exception("video gate: couldn't place show %s %s", how, rid)
+        return False
+
+
+def splits_shows() -> bool:
+    """do this profile's tv and anime switches differ? only then does a show
+    path's title decide which of the two it needs."""
+    c = ctx()
+    return not c.get("is_admin") and P.can(c, "tv.access") != P.can(c, "anime.access")
+
+
+def path_show_kind(db_provider, path: str, args=None) -> str:
+    """'anime' for a show path naming a show on the anime side, while this
+    profile's tv and anime switches differ; 'show' otherwise, the path that
+    names no show it can place included (tv's rows, the closed answer).
+    ``db_provider`` is only called when the title has to be placed."""
+    if splits_shows() and show_is_anime(db_provider(), show_ref(path, args)):
+        return "anime"
+    return "show"
+
+
 def body_kind(body, default: Optional[str] = None) -> Optional[str]:
-    """the kind a request body names (kind, scope, media_type; a {"movie": ..}
-    or {"show": ..} wishlist body), else ``default``."""
+    """the kind a request body names (kind, scope, media_type; a {"movie": ..},
+    {"show": ..} or {"anime": ..} wishlist body), else ``default``."""
     if not isinstance(body, dict):
         return default
     for key in ("kind", "scope", "media_type", "type"):
@@ -456,6 +604,8 @@ def body_kind(body, default: Optional[str] = None) -> Optional[str]:
         return "movie"
     if isinstance(body.get("show"), dict):
         return "show"
+    if isinstance(body.get("anime"), dict):
+        return "anime"
     kd = str(body.get("kd") or "").lower()          # movie night's bus shape
     if kd in ("m", "t"):
         return "movie" if kd == "m" else "show"
@@ -474,6 +624,28 @@ def path_kind(path: str, body) -> Optional[str]:
     if fixed:
         return fixed
     return body_kind(body)
+
+
+def body_tmdb(body) -> Optional[int]:
+    """the show's tmdb id a get body names: tmdb_id at the top, else in its
+    {"show": ..} or {"anime": ..} part. None when it names none."""
+    if not isinstance(body, dict):
+        return None
+    for src in (body, body.get("show"), body.get("anime")):
+        if isinstance(src, dict) and str(src.get("tmdb_id") or "").isdigit():
+            return int(src["tmdb_id"])
+    return None
+
+
+def body_show_kind(db_provider, path: str, body) -> str:
+    """'anime' for a show get action whose body names an anime show, while
+    this profile may get tv and anime differently (splits_gets); 'show'
+    otherwise, a body that names no show included (tv's rows, the closed
+    answer). ``db_provider`` is only called when the show has to be placed."""
+    if path in PATH_KINDS or not splits_gets():
+        return "show"
+    tid = body_tmdb(body)
+    return place_show(db_provider(), tid) if tid else "show"
 
 
 def member_quality(db, kind):
@@ -498,4 +670,6 @@ __all__ = ["row_for", "title_kind", "ctx", "can", "is_admin", "any_side", "has_k
            "mode", "may_get", "may_see_all_requests", "is_moderator", "may_moderate", "quota_row", "limit_kind",
            "refusal", "kind_refusal", "get_refusal", "quality_refusal", "quality_options", "resolve",
            "allowed_qualities", "route_access", "kind_in_path", "body_kind", "is_get_action",
-           "stamped", "VIDEO_SIDE", "path_kind", "member_quality"]
+           "stamped", "VIDEO_SIDE", "path_kind", "member_quality", "show_ref", "show_is_anime",
+           "splits_shows", "path_show_kind", "anime_live", "place_show", "anime_tmdb_ids", "ask_kind",
+           "splits_gets", "body_tmdb", "body_show_kind"]

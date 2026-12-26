@@ -4133,7 +4133,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4141,7 +4142,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -4160,7 +4162,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4168,7 +4171,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -4293,7 +4297,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4301,7 +4306,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -4363,7 +4369,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4371,7 +4378,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -4391,7 +4399,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4399,7 +4408,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -4418,7 +4428,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4426,14 +4437,16 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/calendar/feed-url": [
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -4474,7 +4487,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4482,7 +4496,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -4502,7 +4517,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -4510,7 +4526,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -5474,7 +5491,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5482,7 +5500,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5501,7 +5520,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5509,7 +5529,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5528,7 +5549,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5536,7 +5558,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5555,7 +5578,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5563,7 +5587,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5582,7 +5607,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5590,7 +5616,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5609,7 +5636,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5617,7 +5645,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -5637,7 +5666,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5645,7 +5675,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5664,7 +5695,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5672,14 +5704,16 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/detail/<kind>/<int:item_id>/freshen": [
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5699,7 +5733,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5707,7 +5742,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5768,7 +5804,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5776,7 +5813,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5795,7 +5833,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5803,7 +5842,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5885,7 +5925,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5893,7 +5934,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -5954,7 +5996,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -5962,7 +6005,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -6045,7 +6089,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6053,7 +6098,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6135,7 +6181,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6143,7 +6190,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -6226,7 +6274,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6234,7 +6283,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6274,7 +6324,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6282,7 +6333,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6301,7 +6353,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6309,7 +6362,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6328,7 +6382,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6336,7 +6391,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6355,7 +6411,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6363,7 +6420,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6382,7 +6440,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6390,14 +6449,16 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/discover/ignore": [
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6417,7 +6478,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6425,7 +6487,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/discover/languages": [
@@ -6449,7 +6512,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6457,7 +6521,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6476,7 +6541,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6484,7 +6550,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -6504,7 +6571,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6512,7 +6580,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/discover/providers-pref": [
@@ -6536,7 +6605,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6544,7 +6614,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6563,7 +6634,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6571,7 +6643,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6590,7 +6663,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6598,7 +6672,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6617,7 +6692,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6625,7 +6701,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -6644,7 +6721,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6652,7 +6730,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6755,7 +6834,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6763,7 +6843,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6803,7 +6884,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6811,7 +6893,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6851,7 +6934,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6859,7 +6943,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6920,7 +7005,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6928,7 +7014,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6947,7 +7034,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6955,7 +7043,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -6974,7 +7063,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -6982,7 +7072,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7001,7 +7092,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7009,7 +7101,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7028,7 +7121,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7036,7 +7130,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -7055,7 +7150,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7063,7 +7159,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -7082,7 +7179,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7090,7 +7188,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7109,7 +7208,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7117,7 +7217,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7136,7 +7237,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7144,7 +7246,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7163,7 +7266,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7171,7 +7275,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7190,7 +7295,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7198,7 +7304,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7238,7 +7345,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7246,7 +7354,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7286,7 +7395,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7294,7 +7404,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7313,7 +7424,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7321,7 +7433,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7424,7 +7537,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7432,7 +7546,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7472,7 +7587,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7480,7 +7596,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7499,7 +7616,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7507,7 +7625,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7589,7 +7708,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7597,7 +7717,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7679,7 +7800,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7687,7 +7809,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7769,7 +7892,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7777,7 +7901,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -7796,7 +7921,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7804,7 +7930,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7823,7 +7950,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7831,7 +7959,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7850,7 +7979,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7858,7 +7988,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7877,7 +8008,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7885,7 +8017,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7946,7 +8079,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7954,7 +8088,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -7973,7 +8108,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -7981,7 +8117,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -8021,7 +8158,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8029,7 +8167,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -8431,7 +8570,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8439,7 +8579,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -8543,7 +8684,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8551,7 +8693,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -8591,7 +8734,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8599,7 +8743,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/files/consolidate/<int:show_id>": [
@@ -8623,7 +8768,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8631,7 +8777,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -8671,7 +8818,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8679,7 +8827,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -8698,7 +8847,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8706,7 +8856,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ],
      "POST /api/video/files/extra-copies/<kind>/<int:item_id>": [
@@ -8730,7 +8881,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8738,7 +8890,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -8778,7 +8931,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -8786,7 +8940,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -9058,7 +9213,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9066,7 +9222,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -9086,7 +9243,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9094,7 +9252,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -9114,7 +9273,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9122,7 +9282,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9141,7 +9302,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9149,7 +9311,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9168,7 +9331,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9176,7 +9340,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9195,7 +9360,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9203,7 +9369,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9222,7 +9389,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9230,7 +9398,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9249,7 +9418,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9257,7 +9427,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9276,7 +9447,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9284,7 +9456,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9576,7 +9749,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9584,7 +9758,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9603,7 +9778,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9611,7 +9787,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9630,7 +9807,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9638,7 +9816,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9657,7 +9836,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9665,7 +9845,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -9684,7 +9865,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -9692,7 +9874,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -10052,7 +10235,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -10060,7 +10244,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -10079,7 +10264,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -10087,7 +10273,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -11077,7 +11264,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -11085,7 +11273,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -11105,7 +11294,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -11113,14 +11303,16 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ],
      "POST /api/video/person/<int:tmdb_id>/follow": [
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     },
@@ -11141,7 +11333,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -11149,7 +11342,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -11169,7 +11363,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -11177,7 +11372,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -11197,7 +11393,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -11205,7 +11402,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -11245,7 +11443,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -11253,7 +11452,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12196,7 +12396,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12204,7 +12405,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -12224,7 +12426,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12232,7 +12435,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12251,7 +12455,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12259,7 +12464,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12353,7 +12559,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12361,7 +12568,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12405,7 +12613,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12413,7 +12622,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12432,7 +12642,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12440,7 +12651,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12459,7 +12671,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12467,7 +12680,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -12487,7 +12701,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12495,7 +12710,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12514,7 +12730,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12522,7 +12739,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12583,7 +12801,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12591,7 +12810,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12652,7 +12872,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12660,7 +12881,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12679,7 +12901,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12687,7 +12910,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12727,7 +12951,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12735,7 +12960,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -12755,7 +12981,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12763,7 +12990,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12782,7 +13010,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12790,7 +13019,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12809,7 +13039,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12817,7 +13048,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12857,7 +13089,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12865,7 +13098,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12947,7 +13181,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -12955,7 +13190,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -12995,7 +13231,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13003,7 +13240,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13085,7 +13323,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13093,7 +13332,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13112,7 +13352,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13120,7 +13361,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13139,7 +13381,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13147,7 +13390,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13187,7 +13431,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13195,7 +13440,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13214,7 +13460,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13222,7 +13469,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     },
@@ -13242,7 +13490,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13250,7 +13499,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -13270,7 +13520,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13278,7 +13529,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     },
@@ -13298,7 +13550,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13306,7 +13559,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     },
@@ -13347,7 +13601,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13355,7 +13610,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13395,7 +13651,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13403,7 +13660,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -13507,7 +13765,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13515,7 +13774,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13555,7 +13815,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13563,7 +13824,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13624,7 +13886,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13632,7 +13895,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13651,7 +13915,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13659,7 +13924,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13678,7 +13944,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13686,7 +13953,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -13706,7 +13974,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13714,7 +13983,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     },
@@ -13734,7 +14004,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13742,7 +14013,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13761,7 +14033,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13769,7 +14042,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -13788,7 +14062,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13796,7 +14071,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13815,7 +14091,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13823,7 +14100,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13842,7 +14120,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13850,7 +14129,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13869,7 +14149,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13877,7 +14158,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13896,7 +14178,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13904,7 +14187,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13923,7 +14207,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13931,7 +14216,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -13950,7 +14236,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13958,7 +14245,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -13977,7 +14265,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -13985,7 +14274,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14004,7 +14294,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14012,7 +14303,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14031,7 +14323,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14039,7 +14332,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14058,7 +14352,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14066,7 +14361,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14085,7 +14381,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14093,7 +14390,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14112,7 +14410,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14120,7 +14419,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14139,7 +14439,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14147,7 +14448,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14166,7 +14468,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14174,7 +14477,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14193,7 +14497,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14201,7 +14506,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14220,7 +14526,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14228,7 +14535,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14247,7 +14555,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14255,7 +14564,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14274,7 +14584,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14282,7 +14593,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14301,7 +14613,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14309,7 +14622,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14328,7 +14642,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14336,7 +14651,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14355,7 +14671,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14363,7 +14680,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14382,7 +14700,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14390,7 +14709,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14409,7 +14729,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14417,7 +14738,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14436,7 +14758,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14444,7 +14767,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14463,7 +14787,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14471,7 +14796,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14490,7 +14816,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14498,7 +14825,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14517,7 +14845,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14525,7 +14854,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14544,7 +14874,8 @@
      "perm",
      [
       "movies.get",
-      "tv.get"
+      "tv.get",
+      "anime.get"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14552,7 +14883,8 @@
       "perm",
       [
        "movies.get",
-       "tv.get"
+       "tv.get",
+       "anime.get"
       ]
      ]
     }
@@ -14596,7 +14928,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14604,7 +14937,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14623,7 +14957,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14631,7 +14966,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14675,7 +15011,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14683,7 +15020,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14702,7 +15040,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14710,7 +15049,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14863,7 +15203,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14871,7 +15212,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14915,7 +15257,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14923,7 +15266,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14942,7 +15286,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14950,7 +15295,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14969,7 +15315,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -14977,7 +15324,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -14996,7 +15344,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15004,7 +15353,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -15048,7 +15398,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15056,7 +15407,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -15075,7 +15427,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15083,7 +15436,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -15102,7 +15456,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15110,7 +15465,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -15129,7 +15485,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15137,7 +15494,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -15156,7 +15514,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15164,7 +15523,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }
@@ -15183,7 +15543,8 @@
      "perm",
      [
       "movies.access",
-      "tv.access"
+      "tv.access",
+      "anime.access"
      ]
     ],
     "_soulsync_access_by_method": {
@@ -15191,7 +15552,8 @@
       "perm",
       [
        "movies.access",
-       "tv.access"
+       "tv.access",
+       "anime.access"
       ]
      ]
     }

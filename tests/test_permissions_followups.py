@@ -572,11 +572,11 @@ def test_a_member_reads_their_own_asks_per_kind(made, monkeypatch):
 
 
 def test_the_old_shared_limit_still_reads_as_every_kind():
-    # an older caller that sets requests.limit sets all three, and can()
+    # an older caller that sets requests.limit sets every kind, and can()
     # on it is held to the strictest
     layer = P.clean_layer({'requests.limit': {'n': 4, 'days': 7}, 'tv.request_limit': {'n': 1, 'days': 7}})
     assert layer == {'music.request_limit': {'n': 4, 'days': 7}, 'movies.request_limit': {'n': 4, 'days': 7},
-                     'tv.request_limit': {'n': 1, 'days': 7}}
+                     'tv.request_limit': {'n': 1, 'days': 7}, 'anime.request_limit': {'n': 4, 'days': 7}}
     ctx = P.make_context(9, perms=dict(P.TEMPLATE_DEFAULTS, **layer))
     assert P.can(ctx, 'requests.limit', 0) and not P.can(ctx, 'requests.limit', 1)
     assert P.can(ctx, 'music.request_limit', 3) and not P.can(ctx, 'music.request_limit', 4)

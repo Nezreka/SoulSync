@@ -351,6 +351,13 @@
   cursor: pointer;
 }
 
+/* with an anime library: an Anime column after TV */
+.prowAnime {
+  grid-template-columns:
+    minmax(0, 2.1fr) minmax(0, 1.2fr) repeat(5, minmax(0, 1fr))
+    minmax(0, 1fr) 24px;
+}
+
 .prow:first-child {
   border-top: 0;
 }
@@ -460,6 +467,10 @@
 
 .span5 {
   grid-column: span 5;
+}
+
+.span6 {
+  grid-column: span 6;
 }
 
 .st {
@@ -1294,7 +1305,8 @@
     display: none;
   }
 
-  .span5 {
+  .span5,
+  .span6 {
     grid-column: span 3;
   }
 

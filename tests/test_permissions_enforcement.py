@@ -129,7 +129,8 @@ def test_a_row_that_needs_a_side_does_nothing_without_it():
     kid_video_only = member_ctx('kids', **{'music.access': False})
     assert P.can(kid_video_only, 'music.hide_explicit')
     assert P.can(member_ctx(**{'movies.access': False, 'tv.access': True}), 'video.search')
-    assert not P.can(member_ctx(**{'movies.access': False, 'tv.access': False}), 'video.search')
+    assert not P.can(member_ctx(**{'movies.access': False, 'tv.access': False, 'anime.access': False}), 'video.search')
+    assert P.can(member_ctx(**{'movies.access': False, 'tv.access': False}), 'video.search')    # anime alone
     assert P.can(member_ctx(), 'music.get', 'download')
 
 

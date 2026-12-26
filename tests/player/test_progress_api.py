@@ -311,7 +311,7 @@ def test_every_player_route_declares_its_access():
     # library reads ride the video side's own access rows
     for rule in library:
         assert declared_access(app.view_functions[rule.endpoint]) == (
-            "perm_any", ("movies.access", "tv.access")), rule.rule
+            "perm_any", ("movies.access", "tv.access", "anime.access")), rule.rule
 
 
 # ── favorites ────────────────────────────────────────────────────────────

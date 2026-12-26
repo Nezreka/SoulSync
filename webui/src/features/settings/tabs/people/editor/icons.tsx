@@ -21,6 +21,12 @@ const PATHS: Record<string, ReactNode> = {
       <path d="m8 2 4 4 4-4" />
     </>
   ),
+  anime: (
+    <>
+      <rect x="3" y="6" width="18" height="13" rx="2" />
+      <path d="m12 9.5 1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z" />
+    </>
+  ),
   music: (
     <>
       <path d="M9 18V5l12-2v13" />

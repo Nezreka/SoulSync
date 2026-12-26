@@ -103,25 +103,29 @@ def test_the_library_names_say_whether_there_is_an_anime_tab(env):
     assert _titles(client, "kind=shows") == {s[0] for s in SHOWS}
 
 
-def test_tv_access_off_hides_anime_too(env):
-    """anime is gated like tv until it has access settings of its own"""
+def test_anime_access_decides_anime_not_tv(env):
+    """anime has its own access switch: tv off leaves anime, anime off hides it"""
     client, _db, as_member, _as_admin = env
     as_member(**{"tv.access": False})
-    assert _titles(client, "kind=anime") == set()
+    assert _titles(client, "kind=anime") == {"Frieren", "Chainsaw Man"}
     assert _titles(client, "kind=shows") == set()
+    as_member(**{"anime.access": False})
+    assert _titles(client, "kind=anime") == set()
     as_member(**{"movies.access": False})
     assert _titles(client, "kind=anime") == {"Frieren", "Chainsaw Man"}
 
 
-def test_the_tv_rating_cap_holds_back_anime_over_it(env):
+def test_the_anime_rating_cap_holds_back_anime_over_it(env):
     client, _db, as_member, _as_admin = env
-    as_member(**{"tv.max_rating": "PG-13"})
+    as_member(**{"anime.max_rating": "PG-13", "tv.max_rating": "PG-13"})
     assert _titles(client, "kind=anime") == {"Frieren"}
     assert _titles(client, "kind=shows") == {"Bluey"}
     out = client.get("/api/video/library?kind=anime&limit=1").get_json()
     assert out["pagination"]["total_count"] == 1
-    # the movie cap is not the one anime follows
-    as_member(**{"movies.max_rating": "G", "tv.max_rating": "any"})
+    # the tv cap is not the one anime is held to
+    as_member(**{"tv.max_rating": "PG-13"})
+    assert _titles(client, "kind=anime") == {"Frieren", "Chainsaw Man"}
+    as_member(**{"movies.max_rating": "G", "anime.max_rating": "any"})
     assert _titles(client, "kind=anime") == {"Frieren", "Chainsaw Man"}
 
 

@@ -4,7 +4,7 @@
  * whatever is selected.
  */
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BulkStatus, Facets, FileRow, TitleRow } from './types';
@@ -167,6 +167,8 @@ interface Server {
   views: unknown[];
   /** an anime library is usable: facets say so, and there is an Anime tab */
   animeSide: boolean;
+  /** the tabs the profile can use, as the library names say; null = not said */
+  sides: Record<'movies' | 'shows' | 'anime' | 'channels', boolean> | null;
 }
 
 let server: Server;
@@ -375,7 +377,11 @@ function answer(url: string, method: string): unknown {
       hands_off: false,
     };
   if (path === '/api/video/library/video-libraries')
-    return { libraries: [], anime_side: server.animeSide };
+    return {
+      libraries: [],
+      anime_side: server.animeSide,
+      ...(server.sides ? { sides: server.sides } : {}),
+    };
   if (path === '/api/video/library' && u.searchParams.get('kind') === 'channels')
     return page([
       {
@@ -399,6 +405,7 @@ beforeEach(() => {
     shelf: false,
     views: [],
     animeSide: false,
+    sides: null,
     bulk: {
       running: false,
       done: 2,
@@ -1044,6 +1051,64 @@ describe('the anime tab', () => {
     expect(noun('anime', 1)).toBe('anime');
     expect(noun('anime', 41)).toBe('anime');
     expect(NEED_COPY.missing.anime).toBe('Anime with aired episodes you do not have');
+  });
+});
+
+describe('only the tabs a profile can use', () => {
+  const tabs = () => screen.getAllByRole('tab').map((t) => t.textContent?.replace(/[\d,]+$/, ''));
+  const ALL = { movies: true, shows: true, anime: true, channels: true };
+
+  it('a tab whose side is off is unseen, and the page opens on one that can be used', async () => {
+    // a member with movies off and no YouTube folder: the remembered Movies
+    // tab can't be used, so Shows opens
+    server.forbidden = true;
+    server.sides = { ...ALL, movies: false, anime: false, channels: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Shows']));
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=shows'));
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"');
+  });
+
+  it('Channels is drawn only when it can be used', async () => {
+    server.animeSide = true;
+    server.sides = { ...ALL };
+    await mount();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime', 'Channels']));
+    cleanup();
+    server.sides = { ...ALL, channels: false };
+    await mount();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime']));
+  });
+
+  it('the remembered tab opens when it can be used, else the first one that can', async () => {
+    window.localStorage.setItem('vmgr:tab', '"shows"');
+    server.sides = { ...ALL, anime: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=shows'));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+    expect(screen.getByRole('tab', { name: /Shows/ })).toHaveAttribute('aria-selected', 'true');
+    cleanup();
+    window.localStorage.setItem('vmgr:tab', '"channels"');
+    server.sides = { ...ALL, anime: false, channels: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows']));
+    await waitFor(() => expect(window.localStorage.getItem('vmgr:tab')).toBe('"movies"'));
+  });
+
+  it('an Anime tab that can no longer be used opens Shows, or the first that can', async () => {
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    server.forbidden = true;
+    server.sides = { ...ALL, anime: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']));
+    await waitFor(() => expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"'));
+    // shows off too: anime are shows underneath, so neither opens
+    cleanup();
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    server.sides = { ...ALL, shows: false, anime: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Channels']));
+    await waitFor(() => expect(window.localStorage.getItem('vmgr:tab')).toBe('"movies"'));
   });
 });
 

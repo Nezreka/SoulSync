@@ -6,6 +6,7 @@ import {
   asksLeftLine,
   describePermissions,
   fallbackPermissions,
+  fingerprint,
   fromResponse,
   isModerator,
   limitKindFor,
@@ -241,5 +242,69 @@ describe('what you can do', () => {
     const can = describePermissions(permsOf({}, { isAdmin: true }));
     expect(can.rows).toEqual([]);
     expect(can.sentence).toContain('admin');
+  });
+});
+
+// anime has its own rows (PR 3); the member's own account names them only
+// once the server says they count (an anime side, and the once-copy done)
+describe('what you can do: anime', () => {
+  const ANIME_TEEN: Record<string, unknown> = {
+    ...TEEN,
+    'anime.access': true,
+    'anime.get': 'ask',
+    'anime.max_rating': 'follow',
+    'anime.request_limit': { n: 1, days: 7 },
+  };
+  const withAnime = (eff: Record<string, unknown>) => ({ ...permsOf(eff), anime: true });
+
+  it('an anime row with its own rating, in TV words, and its own limit', () => {
+    // none until the server says the anime rows count
+    const before = describePermissions(permsOf(ANIME_TEEN), { forMember: true });
+    expect(before.rows.map((r) => r.id)).not.toContain('anime');
+    expect(before.sentence).not.toContain('anime');
+    const can = describePermissions(withAnime(ANIME_TEEN), { used: { anime: 1 } });
+    const anime = can.rows.find((r) => r.id === 'anime');
+    expect(anime?.label).toBe('Anime');
+    expect(anime?.lead).toBe('Asks first');
+    expect(anime?.detail).toEqual(['up to TV-14', '1 ask a week, 1 used']);
+    expect(can.sentence).toBe(
+      'You ask first for music, movies, shows and anime, 5 music asks a week, 5 movie asks a week, 5 TV asks a week and 1 anime ask a week.',
+    );
+    // its own rating when set
+    const capped = describePermissions(withAnime({ ...ANIME_TEEN, 'anime.max_rating': 'PG' }));
+    expect(capped.rows.find((r) => r.id === 'anime')?.detail[0]).toBe('up to TV-PG');
+  });
+
+  it('anime off: left out for the member, said for the admin view', () => {
+    const off = withAnime({ ...ANIME_TEEN, 'anime.access': false });
+    expect(
+      describePermissions(off, { forMember: true }).rows.find((r) => r.id === 'anime'),
+    ).toBeUndefined();
+    expect(describePermissions(off).rows.find((r) => r.id === 'anime')?.off).toBe(true);
+  });
+
+  it('anime alone still lists the video parts that are off', () => {
+    const can = describePermissions(
+      withAnime({
+        ...ANIME_TEEN,
+        'movies.access': false,
+        'tv.access': false,
+        'video.calendar': false,
+      }),
+      { forMember: true },
+    );
+    expect(can.never).toContain('the calendar');
+  });
+
+  it('reads the server flag, and a change in it is a change', () => {
+    const body = { success: true, profile_id: 7, effective: ANIME_TEEN, source: 'template' };
+    expect(fromResponse({ ...body, anime: true })?.anime).toBe(true);
+    expect(fromResponse(body)?.anime).toBe(false);
+    expect(fingerprint(withAnime(ANIME_TEEN))).not.toBe(fingerprint(permsOf(ANIME_TEEN)));
+    expect(modeFor(withAnime(ANIME_TEEN), 'anime')).toBe('ask');
+    expect(requestLimit(withAnime(ANIME_TEEN), 'anime')).toEqual({ n: 1, days: 7 });
+    expect(asksLeftLine({ limit: 1, remaining: 1, days: 7, kind: 'anime' })).toBe(
+      '1 of 1 anime ask left this week',
+    );
   });
 });

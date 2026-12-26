@@ -337,7 +337,7 @@ def test_follow_route_is_a_get_action_in_the_gate():
     assert access.is_get_action("/api/video/person/287/follow", "POST")
     assert access.is_get_action("/api/video/person/287/follow", "DELETE")
     assert not access.is_get_action("/api/video/person/287/library", "GET")
-    assert access.route_access("/api/video/person/287/follow", "POST") == ("perm", ("movies.get", "tv.get"))
+    assert access.route_access("/api/video/person/287/follow", "POST") == ("perm", ("movies.get", "tv.get", "anime.get"))
 
 
 def test_a_second_library_copy_is_one_title(client):

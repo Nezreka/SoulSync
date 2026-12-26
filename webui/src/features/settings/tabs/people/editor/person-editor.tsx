@@ -725,12 +725,21 @@ function CategoryPane({ ctx, cat }: { ctx: EditorCtx; cat: CategoryId }) {
   const plain = rows.filter((r) => !r.group && !r.media);
   const media = rows.find((r) => r.kind === 'set' && r.media)?.media ?? null;
   const groups = [...new Set(rows.filter((r) => r.group).map((r) => r.group))];
-  const otherName = (r: (typeof rows)[number]) =>
-    r.also_in?.length
-      ? cat === r.category
-        ? `Shared with ${ctx.model.catalogue.categories.find((c) => c.id === r.also_in[0])?.label ?? ''}.`
-        : `Shared with ${ctx.model.catalogue.categories.find((c) => c.id === r.category)?.label ?? ''}.`
-      : undefined;
+  // every other category the row shows in, as the rail names them; one the
+  // catalogue left out (Anime, with no anime library) isn't named
+  const otherName = (r: (typeof rows)[number]) => {
+    if (!r.also_in?.length) return undefined;
+    const labels = [r.category, ...r.also_in]
+      .filter((id) => id !== cat)
+      .map((id) => ctx.model.catalogue.categories.find((c) => c.id === id)?.label)
+      .filter((l): l is string => !!l);
+    if (!labels.length) return undefined;
+    const words =
+      labels.length > 1
+        ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+        : labels[0];
+    return `Shared with ${words}.`;
+  };
   return (
     <>
       {cat === 'admin' ? (

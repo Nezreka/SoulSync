@@ -16,6 +16,7 @@ import {
   type Cell,
   type Filter,
   type PersonRow,
+  animeLive,
   changeCount,
   countPeople,
   filterPeople,
@@ -88,11 +89,14 @@ function PersonLine({
   row,
   meId,
   quality,
+  anime,
   hooks,
 }: {
   row: PersonRow;
   meId: number | null;
   quality: QualityOptions | null;
+  /** the table has an Anime column (there is an anime library) */
+  anime: boolean;
   hooks?: EditorHooks;
 }) {
   const p = row.person;
@@ -105,31 +109,34 @@ function PersonLine({
     }
   };
   let body;
+  // a whole-row message spans every state column
+  const span = anime ? css.span6 : css.span5;
   if (isAdmin(row)) {
     body = (
-      <div className={`${css.cell} ${css.span5} ${css.hideSm}`} role="cell">
+      <div className={`${css.cell} ${span} ${css.hideSm}`} role="cell">
         <span className={css.t2}>Everything, including settings and people</span>
       </div>
     );
   } else if (p.disabled) {
     body = (
-      <div className={`${css.cell} ${css.span5} ${css.hideSm}`} role="cell">
+      <div className={`${css.cell} ${span} ${css.hideSm}`} role="cell">
         <span className={css.t2}>Turned off. Everything of theirs is kept.</span>
       </div>
     );
   } else if (!row.perms) {
     body = (
-      <div className={`${css.cell} ${css.span5} ${css.hideSm}`} role="cell">
+      <div className={`${css.cell} ${span} ${css.hideSm}`} role="cell">
         <span className={css.t2}>Couldn&apos;t read what they can do. Open them to check.</span>
       </div>
     );
   } else {
-    const cells = personCells(row.perms.effective, quality, row.asks ?? null);
+    const cells = personCells(row.perms.effective, quality, row.asks ?? null, anime);
     body = (
       <>
         <StateCell cell={cells.music} hide={css.hideSm} />
         <StateCell cell={cells.movies} hide={css.hideSm} />
         <StateCell cell={cells.tv} hide={css.hideSm} />
+        {cells.anime ? <StateCell cell={cells.anime} hide={`${css.hideSm} ${css.hideMd}`} /> : null}
         <StateCell cell={cells.books} hide={`${css.hideSm} ${css.hideMd}`} />
         <StateCell cell={cells.requests} hide={`${css.hideSm} ${css.hideMd}`} />
       </>
@@ -137,7 +144,7 @@ function PersonLine({
   }
   return (
     <div
-      className={`${css.prow} ${p.disabled ? css.prowOff : ''}`}
+      className={`${css.prow} ${anime ? css.prowAnime : ''} ${p.disabled ? css.prowOff : ''}`}
       role="row"
       tabIndex={0}
       aria-label={`${p.name}: open their access`}
@@ -181,6 +188,7 @@ export function PeopleHome({
   const [plexOpen, setPlexOpen] = useState(false);
   const [query, setQuery] = useState('');
   const counts = useMemo(() => countPeople(data.people), [data.people]);
+  const anime = animeLive(data.catalogue);
   const hero = heroParts(counts, data.waiting);
   const flagged = data.people.filter(needsLook);
   const rows = filterPeople(data.people, filter, query);
@@ -310,7 +318,7 @@ export function PeopleHome({
       </div>
 
       <div className={css.list} role="table" aria-label="People">
-        <div className={`${css.prow} ${css.prowHead}`} role="row">
+        <div className={`${css.prow} ${anime ? css.prowAnime : ''} ${css.prowHead}`} role="row">
           <span role="columnheader">Person</span>
           <span role="columnheader">Follows</span>
           <span role="columnheader" className={css.hideSm}>
@@ -322,6 +330,11 @@ export function PeopleHome({
           <span role="columnheader" className={css.hideSm}>
             TV
           </span>
+          {anime ? (
+            <span role="columnheader" className={`${css.hideSm} ${css.hideMd}`}>
+              Anime
+            </span>
+          ) : null}
           <span role="columnheader" className={`${css.hideSm} ${css.hideMd}`}>
             Books
           </span>
@@ -337,6 +350,7 @@ export function PeopleHome({
               row={row}
               meId={meId}
               quality={data.quality}
+              anime={anime}
               hooks={hooks}
             />
           ))

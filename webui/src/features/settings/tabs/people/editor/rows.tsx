@@ -14,6 +14,7 @@ import { Icon } from './icons';
 import {
   ALL,
   FOLLOW,
+  FOLLOW_ROWS,
   MODES,
   RATINGS,
   type Draft,
@@ -52,7 +53,7 @@ export interface EditorCtx {
 export function isCapped(ctx: EditorCtx, row: CatalogueRow): boolean {
   if (row.kind === 'choice') return false;
   let want = ctx.resolved.raw[row.id];
-  if ((row.id === 'tv.max_rating' || row.id === 'games.max_rating') && want === FOLLOW)
+  if (FOLLOW_ROWS.includes(row.id) && want === FOLLOW)
     want = ctx.resolved.effective['movies.max_rating'];
   return !same(ctx.resolved.effective[row.id], want);
 }
@@ -180,7 +181,7 @@ function RatingControl({
       disabled={disabled}
       onChange={(e) => ctx.set(row.id, e.target.value)}
     >
-      {row.id === 'tv.max_rating' || row.id === 'games.max_rating' ? (
+      {FOLLOW_ROWS.includes(row.id) ? (
         <option value={FOLLOW}>{ratingWord(row, FOLLOW, movies)}</option>
       ) : null}
       {options.map((r) => (
@@ -348,7 +349,19 @@ export function PermRow({
 
 /* ── quality ──────────────────────────────────────────────────────────── */
 
-const PREFIX: Record<string, string> = { movie: 'movies', tv: 'tv', music: 'music' };
+const PREFIX: Record<string, string> = {
+  movie: 'movies',
+  tv: 'tv',
+  anime: 'anime',
+  music: 'music',
+};
+/** what one of them is called, and many of them */
+const NOUN: Record<string, [string, string]> = {
+  movie: ['movie', 'movies'],
+  tv: ['show', 'shows'],
+  anime: ['anime', 'anime'],
+  music: ['music', 'music'],
+};
 
 function tagFor(o: QualityOption) {
   if (o.tags?.includes('4k')) return <span className={styles.tag4k}>4K</span>;
@@ -357,7 +370,13 @@ function tagFor(o: QualityOption) {
 }
 
 /** the allowed list, the default ("Starts here") and Needs my OK, as one block */
-export function QualityBlock({ ctx, media }: { ctx: EditorCtx; media: 'movie' | 'tv' | 'music' }) {
+export function QualityBlock({
+  ctx,
+  media,
+}: {
+  ctx: EditorCtx;
+  media: 'movie' | 'tv' | 'anime' | 'music';
+}) {
   const p = PREFIX[media];
   const setRow = ctx.model.rowsById.get(`${p}.quality`);
   const askRow = ctx.model.rowsById.get(`${p}.quality_ask`);
@@ -397,15 +416,15 @@ export function QualityBlock({ ctx, media }: { ctx: EditorCtx; media: 'movie' | 
 
   const allowedOpts = opts.filter(allowed);
   const has4k = opts.some((o) => o.tags?.includes('4k'));
-  const kind = media === 'movie' ? 'movie' : media === 'tv' ? 'show' : 'music';
+  const [kind, kinds] = NOUN[media];
   let foot: ReactNode;
   if (dep) foot = dep;
   else if (!allowedOpts.length)
-    foot = `Nothing allowed, so ${ctx.name} can't ask for ${kind === 'music' ? 'music' : `${kind}s`} at all.`;
+    foot = `Nothing allowed, so ${ctx.name} can't ask for ${kinds} at all.`;
   else if (allowedOpts.length === 1)
     foot = (
       <>
-        {ctx.name}&apos;s {kind} {kind === 'music' ? 'adds' : 'requests'} always use{' '}
+        {ctx.name}&apos;s {kind} {media === 'music' ? 'adds' : 'requests'} always use{' '}
         <b>{allowedOpts[0].name}</b>. Seerr apps and automatic adds can&apos;t pick anything else.
       </>
     );

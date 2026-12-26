@@ -8,7 +8,9 @@ single episodes are wished directly, and YouTube videos join the YouTube
 wishlist — the drain/RSS take it from there.
 
 Permissions (#2166, #2168) come from the effective map through access.py:
-filing needs that kind's access and a mode above "can't request"; the
+filing needs that kind's access and a mode above "can't request" (a show or
+episode of an anime show is held to the anime rows, access.ask_kind, and is
+still filed as a show or an episode); the
 quality goes through resolve_request_quality (only what the person may pick
 for that kind, the default when they don't, a refusal for anything else);
 "download right away" members may ask for a straight get (``get: true``),
@@ -63,13 +65,26 @@ def _profiles_by_id() -> dict:
         return {}
 
 
-def _kind_ok(kind) -> bool:
+def _kind_ok(kind, anime: bool = False) -> bool:
     """may this profile see requests of this kind (a tv-only profile never
-    sees a movie ask, even with see-everyone's on)?"""
+    sees a movie ask, even with see-everyone's on)? ``anime``: the show or
+    episode ask is of an anime show, held to anime's access."""
     from . import access
     if kind == "youtube":
         return access.any_side()
+    if anime and kind in ("show", "episode"):
+        return access.has_kind("anime")
     return access.has_kind(kind)
+
+
+def _req_kind(db, req) -> str:
+    """the kind whose rows hold a filed request (access.ask_kind)."""
+    from . import access
+    return access.ask_kind(db, req.get("kind"), req.get("tmdb_id"))
+
+
+def _req_ok(db, req) -> bool:
+    return _kind_ok(req.get("kind"), _req_kind(db, req) == "anime")
 
 
 def _server():
@@ -104,13 +119,15 @@ def _used(db, quota, kind) -> int:
 
 
 def _quota_states(db) -> dict:
-    """{"movies": state, "tv": state} for the kinds this profile can ask for
-    that are limited (state: {kind, limit, days, used, remaining})."""
+    """{"movies": state, "tv": state, "anime": state} for the kinds this
+    profile can ask for that are limited (state: {kind, limit, days, used,
+    remaining}); anime only while its rows are live."""
     from core.requests.quota import quota_state
 
     from . import access
     out = {}
-    for kind, probe in (("movies", "movie"), ("tv", "show")):
+    kinds = (("movies", "movie"), ("tv", "show")) + ((("anime", "anime"),) if access.anime_live() else ())
+    for kind, probe in kinds:
         if not access.has_kind(probe):
             continue
         quota = _quota(probe)
@@ -214,8 +231,9 @@ def _approve_quality(db, req, claim_pids, picked):
     if _is_admin():
         return _quality_profile(picked), None
     chosen = None
+    kind = _req_kind(db, req)
     for pid in claim_pids:
-        d = access.resolve(db, req["kind"], picked, context=_requester_context(pid))
+        d = access.resolve(db, kind, picked, context=_requester_context(pid))
         if d.refused:
             return None, access.quality_refusal(d)
         chosen = d.profile_id
@@ -238,8 +256,8 @@ def _moderation_refusal(db, req):
         return None
     if not access.is_moderator():
         return jsonify({"success": False, "error": "Admin only."}), 403
-    if not _kind_ok(req.get("kind")):
-        return access.kind_refusal(req.get("kind"))
+    if not _req_ok(db, req):
+        return access.kind_refusal(_req_kind(db, req))
     if _own_claim(db, req):
         return jsonify({"success": False, "error": "own_request",
                         "message": "You asked for this one, so someone else decides it."}), 403
@@ -443,16 +461,19 @@ def file_request(body):
     if kind not in _KINDS:
         return jsonify({"success": False, "error": "kind, tmdb_id and title are required"}), 400
     db = get_video_db()
+    # the rows that hold this ask: an anime show's (or its episode's) are
+    # anime's, its access, get mode, rating, limit and quality alike
+    rk = access.ask_kind(db, kind, body.get("tmdb_id")) if kind in ("show", "episode") else kind
     # what this profile may ask for at all (#2166): the kind's own access
     # and a mode above "can't request"; youtube rides on its own row
     if kind == "youtube":
         if not access.can("video.youtube"):
             return access.refusal("video.youtube")
-    elif not access.has_kind(kind):
-        return access.kind_refusal(kind)
-    mode = access.mode(None if kind == "youtube" else kind)
+    elif not access.has_kind(rk):
+        return access.kind_refusal(rk)
+    mode = access.mode(None if kind == "youtube" else rk)
     if mode == "none":
-        return access.get_refusal(None if kind == "youtube" else kind)
+        return access.get_refusal(None if kind == "youtube" else rk)
 
     season = episode = None
     youtube_id = None
@@ -518,7 +539,7 @@ def file_request(body):
     quality = None
     needs_ok = mode != "download"
     if kind != "youtube":
-        decision = access.resolve(db, kind, body.get("quality_profile_id"))
+        decision = access.resolve(db, rk, body.get("quality_profile_id"))
         if decision.refused:
             return access.quality_refusal(decision)
         quality, needs_ok = decision.profile_id, decision.needs_approval
@@ -558,19 +579,19 @@ def file_request(body):
         return jsonify({"success": True, "got": True, "wished": wished, "quality_profile_id": quality})
     # a limited profile's quota (asks per window, any outcome counts)
     # each kind has its own: a movie spends the movie limit, a show, an
-    # episode or a youtube video the TV one
+    # episode or a youtube video the TV one, an anime show or episode anime's
     from core.requests.quota import over_quota, quota_message, quota_state
     try:
-        quota = _quota(kind)
+        quota = _quota(rk)
     except Exception:  # noqa: BLE001 - can't read the limit, so no ask goes through uncounted
         logger.warning("request limit lookup failed for profile %s", _me(), exc_info=True)
         return jsonify({"success": False,
                         "error": "Couldn't check your request limit. Try again in a moment."}), 503
     if quota:
-        used = _used(db, quota, kind)
+        used = _used(db, quota, rk)
         if over_quota(quota, used) and not joining and not _already_pending(
                 db, kind, tmdb_id, season, episode, youtube_id):
-            limit_kind = access.limit_kind(kind)
+            limit_kind = access.limit_kind(rk)
             return jsonify({"success": False, "error": quota_message(quota, limit_kind),
                             "quota": dict(quota_state(quota, used), kind=limit_kind)}), 429
     qp = quality
@@ -721,10 +742,10 @@ def _annotate_held(db, rows) -> None:
 
 def _may_pick(req) -> bool:
     """admins any; a moderator anyone's but their own, in a kind they see."""
-    from . import access
+    from . import access, get_video_db
     if _is_admin():
         return True
-    if not access.is_moderator() or not _kind_ok(req.get("kind")):
+    if not access.is_moderator() or not _req_ok(get_video_db(), req):
         return False
     return int(req.get("profile_id") or 0) != _me()
 
@@ -791,18 +812,26 @@ def register_routes(bp):
         for each kind (the buttons). With ?kind=movie|show: that kind's
         qualities (only the ones this profile may pick, its default first
         picked, "asks" on the ones that need an OK), the quota line, and
-        who gets asked. No quality blobs, ever."""
+        who gets asked. No quality blobs, ever. While the anime rows are
+        live, ``modes`` has ``anime`` too, and ?kind=anime (or ?kind=show
+        with the show's ?tmdb_id= when it is anime) answers from the anime
+        rows, with ``kind`` still 'show'."""
         from . import access, get_video_db
         db = get_video_db()
-        modes = {k: (access.mode(k) if access.has_kind(k) else "none") for k in ("movie", "show")}
+        kinds = ("movie", "show") + (("anime",) if access.anime_live() else ())
+        modes = {k: (access.mode(k) if access.has_kind(k) else "none") for k in kinds}
         youtube = "none"
         if access.can("video.youtube"):
             youtube = access.mode(None)
         out = {"success": True, "modes": dict(modes, youtube=youtube),
                "admin": _is_admin(), "moderator": access.is_moderator()}
-        kind = access.title_kind(request.args.get("kind"))
+        raw = request.args.get("kind")
+        kind = "anime" if raw == "anime" and "anime" in modes else access.title_kind(raw)
+        if kind == "show" and request.args.get("tmdb_id"):
+            kind = access.ask_kind(db, "show", request.args.get("tmdb_id"))
+            kind = kind if kind in modes else "show"
         if kind:
-            out["kind"] = kind
+            out["kind"] = "show" if kind == "anime" else kind
             out["mode"] = modes[kind]
             out["qualities"] = access.allowed_qualities(db, kind) if modes[kind] != "none" else []
             from core.requests.quota import quota_state
@@ -830,11 +859,17 @@ def register_routes(bp):
         scope = None if access.may_see_all_requests() else _me()
         rows = db.list_video_requests(profile_id=scope, status=status)
         counts = db.video_requests_status_counts(scope)
-        if not _is_admin() and not all(access.has_kind(k) for k in ("movie", "show")):
-            # a kind this profile can't see stays out, counts included
-            rows = [r for r in rows if _kind_ok(r.get("kind"))]
-            seen = [r for r in db.list_video_requests(profile_id=scope, limit=1000)
-                    if _kind_ok(r.get("kind"))]
+        if not _is_admin() and not all(access.has_kind(k) for k in ("movie", "show", "anime")):
+            # a kind this profile can't see stays out, counts included. an
+            # anime show's asks are anime's (one lookup for the page)
+            seen = db.list_video_requests(profile_id=scope, limit=1000)
+            anime = access.anime_tmdb_ids(db, {r.get("tmdb_id") for r in list(rows) + list(seen)
+                                               if r.get("kind") in ("show", "episode")})
+
+            def _ok(r):
+                return _kind_ok(r.get("kind"), int(r.get("tmdb_id") or 0) in anime)
+            rows = [r for r in rows if _ok(r)]
+            seen = [r for r in seen if _ok(r)]
             counts = {k: sum(1 for r in seen if r.get("status") == k)
                       for k in ("pending", "approved", "denied")}
         db.annotate_requests_in_library(rows)

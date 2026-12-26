@@ -21,6 +21,7 @@ const PANE_SUB: Record<string, string> = {
   general: 'What members may do with their own account, at most.',
   movies: 'What any member may do with movies, at most.',
   tv: 'What any member may do with shows, at most.',
+  anime: 'What any member may do with anime, at most.',
   music: 'What any member may do with music, at most.',
   books: 'What any member may do with audiobooks and podcasts, at most.',
   requests: 'How far any member can go with requests.',

@@ -11,7 +11,7 @@ import { Switch } from '@/components/form/form';
 
 import type { FeaturesAdminPayload, PermMap } from './types';
 
-import { type Model } from './model';
+import { type Model, animeLive } from './model';
 import styles from './person-editor.module.css';
 
 export interface LookState {
@@ -60,7 +60,8 @@ type ShellHome = {
 /** the pages this draft can open, and its sides, for the home menu */
 export function pagesFor(model: Model, eff: PermMap): { sides: string; pages: string[] | null } {
   const music = !!eff['music.access'];
-  const video = !!eff['movies.access'] || !!eff['tv.access'];
+  const video =
+    !!eff['movies.access'] || !!eff['tv.access'] || (animeLive(model) && !!eff['anime.access']);
   const sides = music && video ? 'both' : video ? 'video' : 'music';
   const pageRows = model.catalogue.rows.filter((r) => r.pages?.length && r.stored);
   const on = pageRows.filter(

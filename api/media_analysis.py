@@ -24,7 +24,7 @@ logger = get_logger("api.media_analysis")
 
 bp = Blueprint("media_analysis_api", __name__)
 
-VIEWER_SECTIONS = ("movies.access", "tv.access", "music.access")
+VIEWER_SECTIONS = ("movies.access", "tv.access", "anime.access", "music.access")
 
 
 def _music_db():

@@ -3,7 +3,7 @@ one of its files (``part``, a media file id) when it has several; the
 biggest otherwise, as the detail page's version picker does.
 
 the title must be inside the profile's rating cap (an episode goes by its
-show's). the file is read from disk when this box can reach it (the
+show's), and an episode of an anime show is held to the anime rows. the file is read from disk when this box can reach it (the
 video path resolver re-roots the server's path), else relayed from the
 media server, which knows where every file lives. the codec verdict says
 whether a browser can play it as it is.
@@ -26,10 +26,10 @@ def _title(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
         ).fetchone()
         return {"rating": r[0], "tmdb_id": r[1], "runtime_minutes": r[2]} if r else None
     r = conn.execute(
-        "SELECT s.content_rating, s.tmdb_id, e.season_number, e.episode_number, e.runtime_minutes "
+        "SELECT s.content_rating, s.tmdb_id, e.season_number, e.episode_number, e.runtime_minutes, s.id "
         "FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.id = ?", (item_id,)).fetchone()
     return {"rating": r[0], "tmdb_id": r[1], "season": r[2], "episode": r[3],
-            "runtime_minutes": r[4]} if r else None
+            "runtime_minutes": r[4], "show_id": r[5]} if r else None
 
 
 def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
@@ -99,7 +99,7 @@ def admit(kind: str, item_id: str) -> None:
 
 def locate(kind: str, item_id: str, part: Any = None) -> Source:
     from api.video import get_video_db
-    from api.video.kids import kind_allows, video_cap
+    from api.video.kids import kind_allows, kind_visible, title_cap_kind, video_cap
     from core.video.direct_play import direct_play_verdict, mime_for
     from core.video.path_resolver import resolve_video_file_path, video_base_dirs
 
@@ -113,8 +113,13 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
         title = _title(conn, kind, ident)
         if not title:
             raise Refused(404, "not_found", "That isn't in your library.")
-        # over the cap is refused before anything about its files is read
-        if not kind_allows(video_cap(), "movie" if kind == "movie" else "show", title["rating"]):
+        # over the cap is refused before anything about its files is read.
+        # an episode goes by its show, an anime show's by the anime rows
+        cap = video_cap()
+        held = "movie" if kind == "movie" else title_cap_kind(db, cap, "show", library_id=title["show_id"])
+        if not kind_visible(cap, held):
+            raise Refused(403, "not_allowed", "That isn't part of your profile.")
+        if not kind_allows(cap, held, title["rating"]):
             raise Refused(403, "restricted", "That isn't available on this profile.")
         # #2565: 'stream' asks for the stream folder's copy on purpose (a busy
         # server, a file that's elsewhere); without a file it's the fallback

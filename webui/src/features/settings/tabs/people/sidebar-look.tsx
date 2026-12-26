@@ -10,11 +10,17 @@ import type { Catalogue, Feature, FeatureCatalogue, PermMap, Sidebar, Template }
 
 import { Seg, Switch, LockLine } from './controls';
 import { Icon } from './icons';
+import { animeLive } from './model';
 import css from './people.module.css';
 
 /** whether a template lets its people use a part at all */
 export function featureUsable(feature: Feature, perms: PermMap, catalogue: Catalogue): boolean {
-  if (feature.id === 'video') return perms['movies.access'] === true || perms['tv.access'] === true;
+  if (feature.id === 'video')
+    return (
+      perms['movies.access'] === true ||
+      perms['tv.access'] === true ||
+      (animeLive(catalogue) && perms['anime.access'] === true)
+    );
   if (feature.id === 'games') return perms['games.access'] === true;
   if (feature.id === 'music_videos')
     return perms['music.access'] === true && perms['music.videos'] === true;
