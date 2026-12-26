@@ -361,3 +361,42 @@ def test_neither_worker_holds_any_legacy_sql():
     for path in ("core/spotify_worker.py", "core/itunes_worker.py"):
         usage = count_legacy_usage(pathlib.Path(path).read_text())
         assert (usage.reads, usage.writes) == (0, 0), path
+
+
+class TestARefusedRelease:
+    """the batch goes by the title, the songs say it is somebody else's, and the
+    album goes back into the queue: the same release came round every 4 seconds"""
+
+    @pytest.mark.parametrize("which", ["itunes", "spotify"])
+    def test_it_is_not_taken_twice(self, request, which, monkeypatch):
+        import core.itunes_worker
+        import core.spotify_worker
+        from core.library2.hand_back import hand_back
+        worker = request.getfixturevalue(which)
+        module = core.itunes_worker if which == "itunes" else core.spotify_worker
+        monkeypatch.setattr(module, "interruptible_sleep", lambda *a: None)
+        worker._stop_event, worker.batch_inter_item_sleep = None, 0
+        # 22 letters and digits is a spotify id, digits alone an itunes one
+        theirs, ours = ("1567813325", "99") if which == "itunes" else ("4" * 21 + "a", "5" * 21 + "b")
+        made = lambda i, name: SimpleNamespace(  # noqa: E731
+            id=i, name=name, image_url=None, release_date='2012', album_type='album', total_tracks=1)
+        catalogue = [made(theirs, 'Tohu Bohu')]
+        worker.client = SimpleNamespace(get_artist_albums=lambda *a, **k: catalogue)
+        batch = {'artist_id': 1, f'{which}_artist_id': 'a', 'artist_name': 'Rone'}
+
+        worker._process_album_batch(batch)
+        assert _ids(worker, 'lib2_albums')[which] == theirs
+        hand_back(worker.db, 'album', 1, which)
+        assert which not in _ids(worker, 'lib2_albums')
+
+        worker._process_album_batch(batch)
+        assert which not in _ids(worker, 'lib2_albums')
+        assert _status(worker, which, 'album') == 'not_found'     # asked again in a month
+
+        # another release of that name still gets its turn
+        with closing(worker.db._get_connection()) as conn:
+            conn.execute("DELETE FROM lib2_provider_attempts WHERE entity_type='album'")
+            conn.commit()
+        catalogue.append(made(ours, 'Tohu Bohu'))
+        worker._process_album_batch(batch)
+        assert _ids(worker, 'lib2_albums')[which] == ours

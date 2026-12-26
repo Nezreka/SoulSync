@@ -1360,6 +1360,21 @@ class VideoDatabase:
         # every wishlist page load.
         "CREATE INDEX IF NOT EXISTS idx_episodes_show_season_ep "
         "ON episodes(show_id, season_number, episode_number)",
+        # what the enrichment workers ask all day ("the next one without an
+        # answer", "how many have one") read every row of these wide tables.
+        # everything those questions look at, in one narrow index per table
+        "CREATE INDEX IF NOT EXISTS idx_movies_enrichment ON movies("
+        "tmdb_match_status, fanart_status, subs_status, trakt_status, anilist_status, wikidata_status, "
+        "streaming_status, mediastinger_status, awards_status, tmdb_id, imdb_id, ratings_synced, "
+        "imdb_rating, details_synced)",
+        "CREATE INDEX IF NOT EXISTS idx_shows_enrichment ON shows("
+        "tmdb_match_status, tvdb_match_status, fanart_status, subs_status, trakt_status, tvmaze_status, "
+        "anilist_status, wikidata_status, streaming_status, mediastinger_status, awards_status, tmdb_id, "
+        "tvdb_id, imdb_id, ratings_synced, imdb_rating, details_synced)",
+        "CREATE INDEX IF NOT EXISTS idx_youtube_video_stats_enrichment ON youtube_video_stats("
+        "youtube_id, ryd_status, sb_status, dearrow_status)",
+        "CREATE INDEX IF NOT EXISTS idx_episodes_with_still ON episodes(show_id) "
+        "WHERE still_url IS NOT NULL AND still_url<>''",
     )
 
     @classmethod
@@ -1743,6 +1758,12 @@ class VideoDatabase:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=retry_days)).strftime("%Y-%m-%d %H:%M:%S")
         conn = self._get_connection()
 
+        def _first(tbl, idc, sc):
+            # +id: walk the narrow index, not the table in the order of its ids
+            return conn.execute(
+                f"SELECT id, title, year, {idc} FROM {tbl} "
+                f"WHERE id=(SELECT MIN(+id) FROM {tbl} WHERE {sc} IS NULL)").fetchone()
+
         def _row(row, kind, idc):
             # the ids and file names a name search is checked against: an imdb
             # id the row has wins over the name, and a year-less row takes the
@@ -1753,8 +1774,7 @@ class VideoDatabase:
 
         try:
             for kind, (tbl, idc, sc, _ac) in items:
-                row = conn.execute(
-                    f"SELECT id, title, year, {idc} FROM {tbl} WHERE {sc} IS NULL ORDER BY id LIMIT 1").fetchone()
+                row = _first(tbl, idc, sc)
                 if row:
                     return _row(row, kind, idc)
             for kind, (tbl, idc, sc, ac) in items:
@@ -1891,6 +1911,14 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    @staticmethod
+    def _status_counts(conn, tbl: str, status_col: str, matched: str, where: str = "1=1") -> dict:
+        """how many rows have which answer, in one walk (it was one walk each)"""
+        n = dict(conn.execute(
+            f"SELECT {status_col}, COUNT(*) FROM {tbl} WHERE {where} GROUP BY {status_col}").fetchall())
+        return {"matched": n.get(matched, 0), "not_found": n.get("not_found", 0),
+                "errors": n.get("error", 0), "pending": n.get(None, 0)}
+
     def enrichment_breakdown(self, service: str) -> dict:
         if service == "omdb":
             return self._ratings_breakdown()
@@ -1905,12 +1933,7 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             for kind, (tbl, _idc, sc, _ac) in kinds.items():
-                out[kind] = {
-                    "matched": conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {sc}='matched'").fetchone()[0],
-                    "not_found": conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {sc}='not_found'").fetchone()[0],
-                    "errors": conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {sc}='error'").fetchone()[0],
-                    "pending": conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {sc} IS NULL").fetchone()[0],
-                }
+                out[kind] = self._status_counts(conn, tbl, sc, "matched")
             # TMDB also cascades episode art (still) backfill from the show worker,
             # so the manager sees episode coverage. Not a queue (matched = has a
             # still; the rest are "pending" art) — kept out of the idle/pending
@@ -1938,8 +1961,8 @@ class VideoDatabase:
             for kind, (tbl, sc, _ac, has_id) in kinds.items():
                 cols = "id, title, tmdb_id, imdb_id, year" + (", tvdb_id" if tbl == "shows" else "")
                 row = conn.execute(
-                    f"SELECT {cols} FROM {tbl} WHERE {sc} IS NULL AND {has_id} "
-                    f"ORDER BY id LIMIT 1").fetchone()
+                    f"SELECT {cols} FROM {tbl} WHERE id="
+                    f"(SELECT MIN(+id) FROM {tbl} WHERE {sc} IS NULL AND {has_id})").fetchone()
                 if row:
                     d = dict(row)
                     d["kind"] = kind
@@ -2230,13 +2253,7 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             for kind, (tbl, sc, _ac, has_id) in kinds.items():
-                base = f"FROM {tbl} WHERE {has_id}"
-                out[kind] = {
-                    "matched": conn.execute(f"SELECT COUNT(*) {base} AND {sc}='ok'").fetchone()[0],
-                    "not_found": conn.execute(f"SELECT COUNT(*) {base} AND {sc}='not_found'").fetchone()[0],
-                    "errors": conn.execute(f"SELECT COUNT(*) {base} AND {sc}='error'").fetchone()[0],
-                    "pending": conn.execute(f"SELECT COUNT(*) {base} AND {sc} IS NULL").fetchone()[0],
-                }
+                out[kind] = self._status_counts(conn, tbl, sc, "ok", has_id)
             return out
         finally:
             conn.close()
@@ -2250,14 +2267,18 @@ class VideoDatabase:
             return None
         conn = self._get_connection()
         try:
-            row = conn.execute(
-                "SELECT cv.youtube_id AS youtube_id, MIN(cv.title) AS title "
-                "FROM youtube_channel_videos cv "
-                "LEFT JOIN youtube_video_stats s ON s.youtube_id = cv.youtube_id "
-                f"WHERE s.youtube_id IS NULL OR s.{status_col} IS NULL "
-                "GROUP BY cv.youtube_id LIMIT 1").fetchone()
-            if not row:
+            # one nobody asked about yet, else one asked for other things only.
+            # both from an index: every video's title was read to find none
+            found = conn.execute(
+                "SELECT cv.youtube_id FROM youtube_channel_videos cv WHERE NOT EXISTS ("
+                "SELECT 1 FROM youtube_video_stats s WHERE s.youtube_id = cv.youtube_id) LIMIT 1").fetchone()
+            found = found or conn.execute(
+                f"SELECT youtube_id FROM youtube_video_stats WHERE {status_col} IS NULL "
+                "AND youtube_id IN (SELECT youtube_id FROM youtube_channel_videos) LIMIT 1").fetchone()
+            if not found:
                 return None
+            row = conn.execute("SELECT youtube_id, title FROM youtube_channel_videos WHERE youtube_id=? LIMIT 1",
+                               (found[0],)).fetchone()
             # "title" is what the worker base class logs/displays (movie/show
             # feeds use it) — the old name-only shape made every YouTube
             # enrichment log as "Enriched video 'None'".
@@ -2346,13 +2367,8 @@ class VideoDatabase:
             total = conn.execute(
                 "SELECT COUNT(DISTINCT youtube_id) FROM youtube_channel_videos").fetchone()[0]
 
-            def c(st):
-                return conn.execute(
-                    f"SELECT COUNT(*) FROM youtube_video_stats WHERE {status_col}=?", (st,)).fetchone()[0]
-
-            matched, nf, err = c("ok"), c("not_found"), c("error")
-            return {"video": {"matched": matched, "not_found": nf, "errors": err,
-                              "pending": max(0, total - matched - nf - err)}}
+            n = self._status_counts(conn, "youtube_video_stats", status_col, "ok")
+            return {"video": {**n, "pending": max(0, total - n["matched"] - n["not_found"] - n["errors"])}}
         finally:
             conn.close()
 
@@ -3001,9 +3017,8 @@ class VideoDatabase:
         try:
             for kind, tbl in (("movie", "movies"), ("show", "shows")):
                 row = conn.execute(
-                    f"SELECT id, title, imdb_id FROM {tbl} "
-                    "WHERE imdb_id IS NOT NULL AND imdb_id<>'' AND ratings_synced=0 "
-                    "ORDER BY id LIMIT 1").fetchone()
+                    f"SELECT id, title, imdb_id FROM {tbl} WHERE id=(SELECT MIN(+id) FROM {tbl} "
+                    "WHERE imdb_id IS NOT NULL AND imdb_id<>'' AND ratings_synced=0)").fetchone()
                 if row:
                     return {"kind": kind, "id": row["id"], "title": row["title"], "imdb_id": row["imdb_id"]}
             return None
@@ -3116,8 +3131,8 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             row = conn.execute(
-                f"SELECT id, title, year, tmdb_id FROM {tbl} "
-                f"WHERE tmdb_id IS NOT NULL AND details_synced=0 ORDER BY id LIMIT 1").fetchone()
+                f"SELECT id, title, year, tmdb_id FROM {tbl} WHERE id=(SELECT MIN(+id) FROM {tbl} "
+                f"WHERE tmdb_id IS NOT NULL AND details_synced=0)").fetchone()
             if not row:
                 return None
             d = dict(row)
@@ -3493,14 +3508,11 @@ class VideoDatabase:
         out = {}
         try:
             for kind, tbl in (("movie", "movies"), ("show", "shows")):
-                def c(where, _tbl=tbl):   # bind tbl per-iteration (ruff B023)
-                    return conn.execute(f"SELECT COUNT(*) FROM {_tbl} WHERE {where}").fetchone()[0]
-                out[kind] = {
-                    "matched": c("imdb_rating IS NOT NULL"),
-                    "not_found": c("ratings_synced=1 AND imdb_rating IS NULL AND imdb_id IS NOT NULL"),
-                    "errors": 0,
-                    "pending": c("imdb_id IS NOT NULL AND imdb_id<>'' AND ratings_synced=0"),
-                }
+                n = conn.execute(
+                    "SELECT SUM(imdb_rating IS NOT NULL),"
+                    " SUM(ratings_synced=1 AND imdb_rating IS NULL AND imdb_id IS NOT NULL),"
+                    f" SUM(imdb_id IS NOT NULL AND imdb_id<>'' AND ratings_synced=0) FROM {tbl}").fetchone()
+                out[kind] = {"matched": n[0] or 0, "not_found": n[1] or 0, "errors": 0, "pending": n[2] or 0}
             return out
         finally:
             conn.close()

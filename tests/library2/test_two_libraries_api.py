@@ -438,10 +438,12 @@ def test_a_deleted_profiles_session_may_not_start_a_download(world):
     assert body["can_download"] is False
 
 
-@pytest.mark.parametrize("who,auto", [("admin", True), ("kim", True), ("sam", False)])
-def test_a_members_refresh_never_files_the_admins_new_releases_as_their_wishes(world, monkeypatch, who, auto):
+@pytest.mark.parametrize("who", ["admin", "kim", "sam"])
+def test_a_members_refresh_never_files_the_admins_new_releases_as_their_wishes(world, monkeypatch, who):
     """review 4 R4-D-2: refresh decides auto-monitor from the shared artist
-    row (the admin's watch) and filed what it added under the caller"""
+    row (the admin's watch) and filed what it added under the caller. sam reads
+    the shared library: it's the admin's wish, and not nobody's, or the release
+    is known from then on and the watch never gets it"""
     import threading
     seen, done = {}, threading.Event()
 
@@ -457,7 +459,7 @@ def test_a_members_refresh_never_files_the_admins_new_releases_as_their_wishes(w
     artist = world.ids["k" if who == "kim" else "h"]
     assert world.client.post(f"/api/library/v2/artists/{artist}/discography/refresh").status_code == 200
     assert done.wait(5)
-    assert seen["auto"] is auto
+    assert seen == {"profile": world.kim if who == "kim" else 1, "auto": True}
 
 
 def _seed_unknown_files(world, tmp_root):
