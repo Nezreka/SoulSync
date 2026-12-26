@@ -302,6 +302,31 @@ def _default_cutoff_rank() -> int:
     return resolution_rank((load_profile(get_video_db()) or {}).get("cutoff_resolution"))
 
 
+def per_item_cutoff(items: List[Dict[str, Any]], media_type: str) -> Optional[Callable[[Dict[str, Any]], int]]:
+    """How the owned rows of one pass are judged: each by its own profile's
+    cutoff (the profile it is searched under) when any row has a profile of
+    its own, any library of the kind has a default profile or the kind has a
+    default (new movies use / new shows use), else None, the one global read.
+    the drain, search now and rss sync all ask this.
+
+    it used to open only when some row in the pass had a profile, so an
+    owned title whose library has a default profile was judged by Default's
+    cutoff, or by its own, depending on what else was wanted that hour."""
+    if any(it.get("quality_profile_id") for it in items or []):
+        return _cutoff_rank_for_item
+    try:
+        from api.video import get_video_db
+        from core.video.libraries import list_libraries
+        from core.video.quality_profile import kind_default_id
+        db = get_video_db()
+        kind = "movie" if media_type == "movie" else "show"
+        if kind_default_id(db, kind) or any(lib["quality_profile_id"] for lib in list_libraries(db, kind)):
+            return _cutoff_rank_for_item
+    except Exception:   # noqa: BLE001 - libraries unreadable: the global read, as before
+        logger.debug("library profiles unreadable for the cutoff", exc_info=True)
+    return None
+
+
 # Scene names end in the release group: "Show.S01E01.1080p.WEB-DL-NTb". Take the
 # tail after the last '-', minus any container extension. Deliberately blunt —
 # a name we cannot read the group from must never be treated as "group ''",
@@ -1871,10 +1896,9 @@ def auto_video_process_wishlist(
             except Exception:   # noqa: BLE001 - no profile → treat as no cutoff
                 cutoff_rank = 0
             # per-title profiles: judge each owned item against ITS profile's
-            # cutoff when any assignment exists (the common no-assignment case
-            # stays on the single global read)
-            per_item = _cutoff_rank_for_item if any(
-                it.get("quality_profile_id") for it in items) else None
+            # cutoff when any row has one or a library has a default profile
+            # (the common nothing-set case stays on the single global read)
+            per_item = per_item_cutoff(items, media_type)
             from api.video import get_video_db as _held_db
             finished: List[Dict[str, Any]] = []
             items = annotate_upgrades(items, cutoff_rank, cutoff_for=per_item,

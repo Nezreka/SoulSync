@@ -2365,15 +2365,25 @@ def _remove_satisfied_movie_wishes(db, tmdb_id: int, label: str, user_initiated:
     scope = scope or {}
     try:
         from core.video.quality_eval import meets_cutoff, resolution_rank
-        from core.video.quality_profile import profile_by_id
+        from core.video.quality_profile import load_for_item, profile_by_id
         if not resolution_rank(label):
             # unparseable quality → classic remove-on-obtain; never wedge a row
             # open on a label we can't judge (matches the old behavior)
             db.remove_from_wishlist("movie", tmdb_id=tmdb_id, profile_id=None, **scope)
             return
         rows = db.get_movie_wishlist_profiles(tmdb_id, **scope)
+        unpicked = None
         for profile_id, quality_profile_id in rows:
-            profile = profile_by_id(db, quality_profile_id, kind="movie")
+            if quality_profile_id:
+                profile = profile_by_id(db, quality_profile_id, kind="movie")
+            else:
+                # no profile of its own: judged by the one it's searched under,
+                # its library's default (a copy's own library), then new movies
+                # use, then Default
+                if unpicked is None:
+                    unpicked = load_for_item(db, {"tmdb_id": tmdb_id,
+                                                  "video_library_id": scope.get("video_library_id")})
+                profile = unpicked
             if user_initiated or meets_cutoff(label, profile):
                 db.remove_from_wishlist("movie", tmdb_id=tmdb_id, profile_id=profile_id, **scope)
             else:
@@ -2389,7 +2399,7 @@ def _remove_satisfied_episode_wishes(db, tmdb_id: int, sn: int, en: int,
     """Remove episode wishlist rows only for profiles whose cutoff the landed file meets."""
     try:
         from core.video.quality_eval import meets_cutoff, resolution_rank
-        from core.video.quality_profile import profile_by_id
+        from core.video.quality_profile import load_for_item, profile_by_id
         if not resolution_rank(label):
             # unparseable quality → classic remove-on-obtain; never wedge a row
             # open on a label we can't judge (matches the old behavior)
@@ -2397,8 +2407,16 @@ def _remove_satisfied_episode_wishes(db, tmdb_id: int, sn: int, en: int,
                                     season_number=sn, episode_number=en, profile_id=None)
             return
         rows = db.get_episode_wishlist_profiles(tmdb_id, sn, en)
+        unpicked = None
         for profile_id, quality_profile_id in rows:
-            profile = profile_by_id(db, quality_profile_id, kind="show")
+            if quality_profile_id:
+                profile = profile_by_id(db, quality_profile_id, kind="show")
+            else:
+                # no profile of its own: its library's default, then new shows
+                # use, then Default, the one it's searched under
+                if unpicked is None:
+                    unpicked = load_for_item(db, {"show_tmdb_id": tmdb_id})
+                profile = unpicked
             if user_initiated or meets_cutoff(label, profile):
                 db.remove_from_wishlist("episode", tmdb_id=tmdb_id,
                                         season_number=sn, episode_number=en,
