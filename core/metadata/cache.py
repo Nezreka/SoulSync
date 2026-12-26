@@ -207,12 +207,16 @@ _CHUNK_TARGET_SECONDS = 0.5
 _CHUNK_MIN_ROWS = 5
 _REST_MIN_SECONDS = 0.15
 _REST_MAX_SECONDS = 5.0
+# the first chunk of every delete is small and grows while chunks stay
+# quick: starting at the full 500 held the lock 17 s on a loaded disk
+# before the shrinking had a chance (six writers gave up, 26/12)
+_CHUNK_START_ROWS = 25
 
 
 def _delete_ids_in_chunks(conn, table: str, ids, *, clock=time.monotonic, sleep=time.sleep) -> int:
     cursor = conn.cursor()
     removed = start = 0
-    size = _MAINTENANCE_CHUNK
+    size = min(_CHUNK_START_ROWS, _MAINTENANCE_CHUNK)
     while start < len(ids):
         chunk = list(ids[start:start + size])
         began = clock()
