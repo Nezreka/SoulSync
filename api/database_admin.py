@@ -478,7 +478,7 @@ def _scan_other_music_folders(db, main_folder, *, known=None, new_only=False):
                     out["unreachable"].append(folder)
                     continue
                 known = known if known is not None else _known_library_files(db)
-                fresh = sorted(p for p in folder_rescan._audio_under(folder, True, excluded)
+                fresh = sorted(p for p, _ in folder_rescan._audio_under(folder, True, excluded)
                                if _file_key(p) not in known)
                 out["added"] += len(folder_rescan._adopt(db, fresh)) if fresh else 0
             else:
