@@ -628,6 +628,8 @@ def persist_validation(conn, file_id, validation, config=None):
     file = dict(conn.execute('SELECT * FROM lib2_track_files WHERE id=?', (file_id,)).fetchone())
     findings = linked_findings(conn, file)
     issues = {k: v for k, v in validation['checks'].items() if v in ('missing', 'mismatch')}
+    from core.library2.no_cover import without_cover_rows
+    issues = without_cover_rows(conn, file, validation, issues)
     if issues and file.get('track_id') and album_is_hand_tagged(conn, file['track_id']):
         # nothing to re-tag on a release the user typed: no finding, and one
         # filed before goes away rather than wait to be applied
@@ -888,11 +890,13 @@ def finding_verified(conn, finding, files):
                     continue
                 if (state == 'unknown' and k in ('total_tracks', 'total_discs')
                         and checks.get('edition') != 'unknown'
-                        and not (_diff_rows(details).get(k) or {}).get('db_value')):
+                        and (not (_diff_rows(details).get(k) or {}).get('db_value')
+                             or _agrees_with_library_now(conn, file, tags, k))):
                     # the library has no count for the album: a re-tag has
                     # nothing to write, and the field held the finding open
-                    # forever (#2890). an edition it can't tell apart is
-                    # "can't say yet", not "nothing to write"
+                    # forever (#2890). it may have had one the day this was
+                    # filed. an edition it can't tell apart is "can't say
+                    # yet", not "nothing to write"
                     continue
                 if state not in ('correct', 'not_required', 'differs'):
                     return False

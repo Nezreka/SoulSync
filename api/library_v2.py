@@ -21,6 +21,7 @@ from core.connect.device_access import device_playback
 import functools
 import json
 import os
+import uuid
 import sqlite3
 import threading
 import time
@@ -3368,6 +3369,86 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             res = undo_title_heal(conn, heal_id)
             conn.commit()
         return jsonify(res), (200 if res.get("success") else 400)
+
+    @_route("/api/library/v2/metadata-history")
+    def lib2_metadata_history():
+        """Who changed which catalogue field, when, from what to what.
+
+        ``entity_type`` (artist/album/track) with ``entity_id``, or ``run_id``;
+        with neither, the runs themselves, newest first."""
+        from core.library2 import field_history
+        # every profile's library reads this one catalogue: admin only
+        if not _is_admin():
+            return _fail("The metadata history needs an admin profile", 403)
+        kind, run_id = str(request.args.get("entity_type") or "").strip().lower(), request.args.get("run_id")
+        if kind and kind not in field_history.TABLES:
+            return _fail(f"entity_type must be one of {', '.join(field_history.TABLES)}")
+        try:
+            entity_id = int(request.args["entity_id"]) if kind else None
+            limit = min(max(int(request.args.get("limit", 200)), 1), 2000)
+        except (KeyError, TypeError, ValueError):
+            return _fail("entity_id and limit must be integers")
+        with closing(_conn()) as conn:
+            if not kind and not run_id:
+                return jsonify({"success": True, "runs": field_history.runs(conn, limit=min(limit, 200))})
+            found = field_history.changes(conn, entity_type=kind or None, entity_ids=[entity_id] if kind else (),
+                                          run_id=run_id, limit=limit)
+        return jsonify({"success": True, "changes": found})
+
+    @_route("/api/library/v2/metadata-history/revert", methods=["POST"])
+    def lib2_metadata_history_revert():
+        """Take changes back: of one run (``run_id``), some (``change_ids``) or
+        everything about one row (``entity_type``, ``entity_id``), all of it or
+        only ``fields``. ``dry_run`` (the default) says what would happen."""
+        from core.library2 import field_history
+        if not _is_admin():
+            return _fail("Taking metadata back needs an admin profile", 403)
+        body = request.get_json(silent=True) or {}
+        dry_run = body.get("dry_run") is not False
+        kind = str(body.get("entity_type") or "").strip().lower()
+        try:
+            change_ids = [int(i) for i in body.get("change_ids") or []]
+            entity = (kind, int(body["entity_id"])) if kind in field_history.TABLES else None
+            fields = [str(f) for f in body.get("fields") or []]
+        except (KeyError, TypeError, ValueError):
+            return _fail("entity_id and change_ids must be integers")
+        if not (body.get("run_id") or change_ids or entity):
+            return _fail("Say which run, changes or entity to take back")
+        with closing(_conn()) as conn:
+            with field_history.written_by("rollback", f"rollback:{uuid.uuid4().hex[:12]}"):
+                done = field_history.revert(conn, run_id=body.get("run_id"), change_ids=change_ids, entity=entity,
+                                            fields=fields, dry_run=dry_run)
+                conn.commit()
+        tracks, projection = done.pop("tracks"), None
+        if not dry_run and tracks:
+            # the files are Re-tag's and Reorganize's, by their own settings
+            worker = repair_worker_getter() if repair_worker_getter else None
+            projection = worker.request_projection(tracks, reason="Metadata taken back") if worker else None
+        if not dry_run and not done["reverted"]:
+            why = ("it has changed again since" if done["changed_since"] else "the album is locked" if done["locked"]
+                   else "there is nothing left to take back")
+            return jsonify({"success": False, "error": f"Nothing was changed: {why}", **done}), 400
+        return jsonify({"success": True, "dry_run": dry_run, "songs": len(tracks), "projection": projection,
+                        "counts": {key: len(rows) for key, rows in done.items()},
+                        **{key: rows[:500] for key, rows in done.items()}})
+
+    @_route("/api/library/v2/metadata-history/adopt-backup", methods=["POST"])
+    def lib2_metadata_history_adopt_backup():
+        """Read what changed since one of the database's own backups into the
+        history, for the time before it was kept. Changes no metadata."""
+        from core.db_integrity import list_backups
+        from core.library2.field_history import adopt_backup
+        if not _is_admin():
+            return _fail("Reading a backup needs an admin profile", 403)
+        name = str((request.get_json(silent=True) or {}).get("filename") or "")
+        with closing(_conn()) as conn:
+            path = next((p for p in list_backups(conn.execute("PRAGMA database_list").fetchone()[2])
+                         if os.path.basename(p) == name), None)
+            if path is None:
+                return _fail("There is no such backup", 404)
+            found = adopt_backup(conn, path, label=name.rsplit(".backup_", 1)[-1])
+            conn.commit()
+        return jsonify({"success": True, **found})
 
     @_route("/api/library/v2/tag-health")
     def lib2_tag_health():
@@ -8143,6 +8224,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         # truthful instead of being reattributed to a different entity.
         "lib2_entity_history",
         "lib2_external_id_history",
+        "lib2_field_history",
     }
 
     @_route("/api/library/v2/reset", methods=["POST"])

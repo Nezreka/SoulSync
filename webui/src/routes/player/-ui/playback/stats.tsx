@@ -124,6 +124,7 @@ export function StatsOverlay({
           : null,
     ],
     ['Audio bitrate', audioInfo?.bitrate_kbps ? `${audioInfo.bitrate_kbps} kbps` : null],
+    ['Sent as', state.source?.smaller ? `AAC, ${state.source.smaller.kbps} kbps` : null],
     [
       'Equalizer',
       eqProf.enabled

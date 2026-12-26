@@ -716,6 +716,24 @@ def test_an_id_enrichment_filled_in_is_not_a_change_2890(library):
     assert pa.exists() and not pb.exists()
 
 
+def test_an_id_that_says_another_recording_retires_the_review_2890(library):
+    """one copy had no MusicBrainz ID at the review. it has one now, and it
+    isn't the other's: no Fix All can ever apply that review"""
+    a, af, pa = copy(library)
+    b, _bf, pb = copy(library, album="Other")
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mbid-1' WHERE id=?", (a,))
+        conn.commit()
+    candidate = review(library)[0]
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mbid-2' WHERE id=?", (b,))
+        conn.commit()
+    result = apply(library, candidate, approved=True, keep_file_id=af)
+    assert result["success"] is False and result["stale"] is True, result
+    assert "no longer the same recording" in result["error"]
+    assert pa.exists() and pb.exists()
+
+
 def test_a_copy_no_longer_in_the_library_retires_the_review_2890(library):
     _a, af, pa = copy(library)
     _b, bf, _pb = copy(library, album="Other")

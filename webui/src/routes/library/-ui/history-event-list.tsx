@@ -7,6 +7,7 @@ import {
   LIBRARY_V2_QUERY_KEY,
   type LibraryV2HistoryEntry,
   libraryV2EnabledQueryOptions,
+  undoLibraryV2MetadataChanges,
   undoLibraryV2TitleHeal,
 } from '../-library-v2.api';
 import {
@@ -21,14 +22,17 @@ import {
 } from './history-groups';
 import styles from './library-v2-page.module.css';
 
-/** Undo for a title the scan took back from its file (#2549). */
-export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
+/** Undo for a title the scan took back from its file (#2549) and for replaced
+ *  metadata. */
+export function HistoryUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const access = useQuery(libraryV2EnabledQueryOptions());
   const [state, setState] = useState<'idle' | 'busy' | 'done'>(entry.undone ? 'done' : 'idle');
   const [error, setError] = useState<string | null>(null);
-  if (entry.event_type !== 'title_healed' || entry.heal_id == null) return null;
+  const { heal_id: healId, change_ids: changeIds } = entry;
+  const heals = entry.event_type === 'title_healed' && healId != null;
+  if (!heals && !changeIds?.length) return null;
   if (state === 'done')
     return (
       <small className={styles.historyDetail}>
@@ -37,7 +41,6 @@ export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
     );
   // a profile that can't write gets a 403 behind the button: no button
   if (access.data?.canWrite !== true) return null;
-  const healId = entry.heal_id;
   return (
     <>
       <button
@@ -47,10 +50,13 @@ export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
         onClick={() => {
           setState('busy');
           setError(null);
-          undoLibraryV2TitleHeal(healId).then(
+          (heals
+            ? undoLibraryV2TitleHeal(healId)
+            : undoLibraryV2MetadataChanges(changeIds ?? [])
+          ).then(
             () => {
               setState('done');
-              // the track's title changed: its album, track and history views refetch
+              // what the views show changed: album, track and history refetch
               void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
             },
             (err: unknown) => {
@@ -290,7 +296,7 @@ export function HistoryEventList({
                             })}
                           </span>
                         )}
-                        <TitleHealUndo entry={entry} />
+                        <HistoryUndo entry={entry} />
                       </td>
                     </tr>
                   ))}

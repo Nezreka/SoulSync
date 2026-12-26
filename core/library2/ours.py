@@ -138,7 +138,7 @@ class Ours:
         def ask(conn: Any) -> str:
             if isinstance(self.held, HeldAlbum):
                 return whose_album(self.held, self.service, hit.artists, songs, conn)
-            return whose_song(self.held, self.service, hit.artists, hit.code, hit.length, conn)
+            return whose_song(self.held, self.service, hit.artists, hit.code, hit.length, conn, hit.title)
 
         if self._db is None:
             return ask(None)

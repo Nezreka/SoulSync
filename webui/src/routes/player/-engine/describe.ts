@@ -74,6 +74,11 @@ export function describe(state: PlayerState, now: number): Description | null {
       if (state.transcode) return { title: 'Starting the converter', detail: converting(state) };
       if (state.source?.converted && !state.source.converted.ready)
         return { title: 'Getting the song ready', detail: convertingSong(state) };
+      if (state.source?.smaller && !state.source.smaller.ready)
+        return {
+          title: 'Getting the song ready',
+          detail: `Your server is making the ${state.source.smaller.kbps} kbps copy. Only the first time: after this it starts at once.`,
+        };
       return {
         title: fromServer ? `Connecting to ${viaName(via)}` : 'Opening the file',
         detail: woke(state),

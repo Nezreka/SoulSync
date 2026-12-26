@@ -110,6 +110,11 @@ except ValueError:
 OPEN_GATE_WAIT = 0.5
 _open_gate = threading.BoundedSemaphore(MAX_OPENING)
 
+# database file -> what runs on a connection just before it commits, with how
+# long the transaction has been open (field_history.stamp says who wrote what).
+# it must not raise and must not commit
+before_commit: "dict[str, Callable[[sqlite3.Connection, float], None]]" = {}
+
 # connections their proxies' finalizers dropped, waiting to be put back outside
 # the lock. deque.append/popleft are atomic, so a finalizer can push here from
 # anywhere, even from inside a ``with _lock:`` block on its own thread
@@ -228,6 +233,18 @@ def _statement_starts(cur: sqlite3.Cursor, sql: Any, started: float) -> Any:
     return proxy
 
 
+_COMMITS = ("COMMIT", "END")
+
+
+def _about_to_commit(proxy: Any) -> None:
+    """a transaction is about to be committed: run the file's hook"""
+    hook = before_commit.get(proxy._path)
+    raw = proxy._slot.raw
+    if hook is not None and raw.in_transaction:
+        since = proxy._tx_since
+        hook(raw, time.monotonic() - since if since is not None else 0.0)
+
+
 def _statement_ends(cur: sqlite3.Cursor, proxy: Any, sql: Any, started: float) -> None:
     """the statement is done. when it opened a transaction, that is when the
     transaction started: the watchdog's age is the transaction's, not the
@@ -259,6 +276,8 @@ class _TimedCursor(sqlite3.Cursor):
         started = time.monotonic()
         sql = args[0] if args else kwargs.get("sql")
         proxy = _statement_starts(self, sql, started)
+        if proxy is not None and str(sql or "").lstrip()[:6].upper().startswith(_COMMITS):
+            _about_to_commit(proxy)
         try:
             return super().execute(*args, **kwargs)
         finally:
@@ -276,6 +295,13 @@ class _TimedCursor(sqlite3.Cursor):
         finally:
             _statement_ends(self, proxy, sql, started)
             _note_slow(sql, time.monotonic() - started)
+
+    def executescript(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        # python commits what is open before it runs a script
+        proxy = getattr(self, "_pool_proxy", None)
+        if proxy is not None:
+            _about_to_commit(proxy)
+        return super().executescript(*args, **kwargs)
 
     def fetchall(self) -> list:
         started = time.monotonic()
@@ -362,7 +388,7 @@ class PooledConnection:
         return self._track(self._raw().cursor(_TimedCursor)).executemany(*args, **kwargs)
 
     def executescript(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
-        return self._track(self._raw().cursor(_TimedCursor).executescript(*args, **kwargs))
+        return self._track(self._raw().cursor(_TimedCursor)).executescript(*args, **kwargs)
 
     # `with conn:` commits or rolls back and never closed the connection; keep that,
     # and hand back the proxy, not the raw connection sqlite3 would return.
@@ -372,12 +398,17 @@ class PooledConnection:
 
     def __exit__(self, *exc: Any) -> Optional[bool]:
         try:
+            if not exc or exc[0] is None:
+                self._raw()
+                _about_to_commit(self)
             return self._raw().__exit__(*exc)
         finally:
             self._tx_ended()
 
     def commit(self) -> None:
         try:
+            self._raw()
+            _about_to_commit(self)
             self._raw().commit()
         finally:
             self._tx_ended()

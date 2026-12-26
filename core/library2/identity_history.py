@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS lib2_external_id_history (
     change_source TEXT NOT NULL DEFAULT 'database_write',
     context_json TEXT NOT NULL DEFAULT '{}',
     occurred_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    writer TEXT,                          -- who did it, see field_history.stamp
+    run_id TEXT,
+    change_id TEXT,
+    trail TEXT,
+    by_profile INTEGER,
+    stamped INTEGER NOT NULL DEFAULT 1,
     CHECK(entity_type IN (
         'artist','release_group','track','release_edition','recording'
     )),
@@ -41,11 +47,20 @@ CREATE TABLE IF NOT EXISTS lib2_external_id_history (
 """
 
 
+#: added to a table from before they existed. its rows count as stamped, by
+#: nobody knows whom
+_WHO = (("writer", "TEXT"), ("run_id", "TEXT"), ("change_id", "TEXT"), ("trail", "TEXT"),
+        ("by_profile", "INTEGER"), ("stamped", "INTEGER NOT NULL DEFAULT 1"))
+
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_external_id_history_entity "
     "ON lib2_external_id_history(entity_type, entity_id, id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_external_id_history_lookup "
     "ON lib2_external_id_history(namespace, new_value, id)",
+    "CREATE INDEX IF NOT EXISTS idx_lib2_external_id_history_run "
+    "ON lib2_external_id_history(run_id) WHERE run_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_lib2_external_id_history_open "
+    "ON lib2_external_id_history(stamped) WHERE stamped=0",
 )
 
 
@@ -149,9 +164,9 @@ def _install_field_triggers(
         BEGIN
             INSERT INTO lib2_external_id_history(
                 entity_type, entity_id, namespace, event_type,
-                old_value, new_value, change_source)
+                old_value, new_value, change_source, stamped)
             VALUES('{entity_type}', NEW.id, '{namespace}', 'assigned',
-                   NULL, {new_value}, 'database_write');
+                   NULL, {new_value}, 'database_write', 0);
         END
     """)
     cursor.execute(f"""
@@ -162,7 +177,7 @@ def _install_field_triggers(
         BEGIN
             INSERT INTO lib2_external_id_history(
                 entity_type, entity_id, namespace, event_type,
-                old_value, new_value, change_source)
+                old_value, new_value, change_source, stamped)
             VALUES(
                 '{entity_type}', NEW.id, '{namespace}',
                 CASE
@@ -170,7 +185,7 @@ def _install_field_triggers(
                     WHEN NOT {new_valid} THEN 'removed'
                     ELSE 'replaced'
                 END,
-                {old_value}, {new_value}, 'database_write'
+                {old_value}, {new_value}, 'database_write', 0
             );
         END
     """)
@@ -181,9 +196,9 @@ def _install_field_triggers(
         BEGIN
             INSERT INTO lib2_external_id_history(
                 entity_type, entity_id, namespace, event_type,
-                old_value, new_value, change_source)
+                old_value, new_value, change_source, stamped)
             VALUES('{entity_type}', OLD.id, '{namespace}', 'removed',
-                   {old_value}, NULL, 'entity_delete');
+                   {old_value}, NULL, 'entity_delete', 0);
         END
     """)
 
@@ -220,13 +235,28 @@ def _backfill_field(
 def ensure_external_id_history_schema(cursor: Any) -> int:
     """Create guards/triggers and baseline current IDs. Returns rows backfilled."""
     cursor.execute(LIB2_EXTERNAL_ID_HISTORY_DDL)
+    there = _existing_columns(cursor, "lib2_external_id_history")
+    for column, declared in _WHO:
+        if column not in there:
+            cursor.execute(f"ALTER TABLE lib2_external_id_history ADD COLUMN {column} {declared}")
     for index_sql in _INDEXES:
         cursor.execute(index_sql)
     cursor.execute("DROP TRIGGER IF EXISTS trg_lib2_external_id_history_no_update")
     cursor.execute("DROP TRIGGER IF EXISTS trg_lib2_external_id_history_no_delete")
-    cursor.execute("""
+    who = {column for column, _declared in _WHO}
+    said = ", ".join(sorted(_existing_columns(cursor, "lib2_external_id_history") - who))
+    # what happened never changes, who it was is filled in once
+    cursor.execute(f"""
         CREATE TRIGGER trg_lib2_external_id_history_no_update
-        BEFORE UPDATE ON lib2_external_id_history
+        BEFORE UPDATE OF {said} ON lib2_external_id_history
+        BEGIN
+            SELECT RAISE(ABORT, 'external id history is append-only');
+        END
+    """)
+    cursor.execute("DROP TRIGGER IF EXISTS trg_lib2_external_id_history_stamped_once")
+    cursor.execute("""
+        CREATE TRIGGER trg_lib2_external_id_history_stamped_once
+        BEFORE UPDATE ON lib2_external_id_history WHEN OLD.stamped=1
         BEGIN
             SELECT RAISE(ABORT, 'external id history is append-only');
         END

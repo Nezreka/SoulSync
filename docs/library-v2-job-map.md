@@ -451,11 +451,34 @@ ReplayGain click on an album or track still writes what it measured itself,
 into a hand-tagged file too, with its own album gain (data-flow doc). The loudness
 worker and the ReplayGain Filler measure and keep; Re-tag writes the
 ReplayGain (`write_through_retag`).
+| Library Re-tag, depth "full" | asked every provider by the stored ids, the last one to answer won: the artist's own remix or a later upload gave songs and albums its title, length and year | the refresh's rules (data-flow doc, "Which field a provider may replace"); its run is in the metadata history and can be taken back | metadata integrity |
+| Metadata Check | did not exist | reads the catalogue, the stored file tags and the history; reports matches that are another recording, titles and dates another release left, and runs that rewrote a large part of the library. A fix heals the catalogue and asks Re-tag / Reorganize | metadata integrity |
 
 Left, credits: the list steps' own separator grammar, the Artist Merge
 Review's `_same_act`, #2420's placeholder split and the Øneheart / Above &
 Beyond pull (data-flow doc, "Existing migration boundary"). Each changes
 answers, so each waits for a decision with the credit scan's numbers.
+
+### Metadata Check
+
+Run **Metadata Check** from the Tools job list under **Tags & metadata**. It
+asks no provider and opens no file. Three kinds of findings:
+
+- **Another Recording**: a song matched to a remix, live take or instrumental
+  of itself. The fix takes the match off and puts title and length back.
+- **Another Release's Facts**: an album whose title became another edition's
+  or whose year moved later. The fix puts back what the history has.
+- **Mass Change**: one run that replaced a hundred or more titles, lengths and
+  dates. The fix takes all of them back. It never runs by itself.
+
+For the time before the history was kept, read a database backup in first:
+`POST /api/library/v2/metadata-history/adopt-backup {"filename": "..."}` with
+a name from the backup list. It changes no metadata.
+
+`GET /api/library/v2/metadata-history` lists the runs, with `run_id` or
+`entity_type` and `entity_id` the changes. `POST .../metadata-history/revert`
+takes a run, changes or a row back (`dry_run` is the default). A song's and an
+album's history shows the changes with an Undo.
 
 ### Misfiled Song Repair
 

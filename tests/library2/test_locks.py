@@ -350,7 +350,8 @@ def test_an_import_landing_on_a_locked_album_keeps_its_details(lib):
                      title="Renamed", year=2024, allow_create=True)
     rows = {r["id"]: (r["title"], r["year"]) for r in lib.execute(
         "SELECT id, title, year FROM lib2_albums")}
-    assert rows == {1: ("One", 1999), 2: ("Renamed", 2024)}
+    # the year only fills an empty one, locked or not
+    assert rows == {1: ("One", 1999), 2: ("Renamed", 1999)}
 
     locks.set_lock(lib, "artist", 1, ["metadata"])
     upsert_artist(cursor, server_source="plex", server_id="a1", name="Someone Else",

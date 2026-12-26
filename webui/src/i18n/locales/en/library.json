@@ -199,6 +199,7 @@
       "tryAgainFailed": "Could not try again",
       "undoRetagFailed": "Could not undo the retag",
       "undoTagBatchFailed": "Failed to undo tag batch",
+      "undoMetadataChangeFailed": "Could not undo the change",
       "undoTitleChangeFailed": "Could not undo the title change",
       "unlinkFailed": "Unlink failed",
       "updateListFailed": "Could not update your list",

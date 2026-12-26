@@ -23,6 +23,13 @@ import {
 } from '../../-engine/crossfade';
 import { QUALITIES, type Quality } from '../../-engine/engine';
 import { levelPrefsFrom, type LevelMode } from '../../-engine/loudness';
+import {
+  ORIGINAL,
+  perHour,
+  setSongKbps,
+  tellsMobileData,
+  useSongKbps,
+} from '../../-engine/song-size';
 import { forgetAllMissing } from '../../-lib/missing-songs';
 import { playerSettingsQuery, type PlayerAccentColor, type SkipMode } from '../../-player.api';
 import { ChevronIcon, HomeIcon } from '../icons';
@@ -479,6 +486,46 @@ export function LevellingSection() {
   );
 }
 
+/** the size songs are sent in, on this browser. a server that can't make smaller ones: no row */
+export function SongSizeRows() {
+  const sizes = useQuery(playerSettingsQuery()).data?.song_kbps ?? [];
+  const usual = useSongKbps();
+  const mobile = useSongKbps(true);
+  const local = useLocal();
+  if (!sizes.length) return null;
+  const options = [ORIGINAL, ...sizes].map((kbps) => ({
+    value: kbps,
+    label: kbps === ORIGINAL ? 'Original' : `${kbps} kbps`,
+  }));
+  const both = tellsMobileData();
+  return (
+    <>
+      <Row
+        stacked
+        label={both ? 'Music quality on Wi-Fi' : 'Music quality'}
+        help={`In this browser. ${usual === ORIGINAL ? 'The file as it is in your library' : 'A smaller copy your server makes, from the next song on'}. An hour is ${perHour(usual)}.`}
+      >
+        <Choices
+          label={both ? 'Music quality on Wi-Fi' : 'Music quality'}
+          options={options}
+          value={usual}
+          onPick={(v) => local(() => setSongKbps(v))}
+        />
+      </Row>
+      {both ? (
+        <Row stacked label="Music quality on mobile data" help={`An hour is ${perHour(mobile)}.`}>
+          <Choices
+            label="Music quality on mobile data"
+            options={options}
+            value={mobile}
+            onPick={(v) => local(() => setSongKbps(v, true))}
+          />
+        </Row>
+      ) : null}
+    </>
+  );
+}
+
 export function MusicSection() {
   const visual = useVisual();
   const crossfadeSec = useCrossfadeSeconds();
@@ -490,6 +537,7 @@ export function MusicSection() {
       <LevellingSection />
       <h3 className={p.subhead}>Playback</h3>
       <Card>
+        <SongSizeRows />
         <Row
           stacked
           label="Crossfade"

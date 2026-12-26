@@ -597,33 +597,49 @@ def default_artwork_fetcher(name: str, source_ids: Dict[str, str]) -> Optional[s
     return result.url if result is not None else None
 
 
-# the row's own name and length: a background enrich only fills them in when
-# the row has none, a Full Retag (the user asking for the provider's values)
-# replaces them
-_IDENTITY_COLUMNS = {"title": "COALESCE(title,'')=''", "duration": "COALESCE(duration,0)=0"}
+#: several providers have a say in these, and a rule of their own says whose
+#: counts (genre_source once an order is set, artist_pictures, album_facts).
+#: the others are the first provider's that knows them
+_HAS_A_RULE = frozenset({"genres", "image_url", "year", "release_date"})
 
 
-def _drops_row_version(conn: Any, track_id: int, title: Any) -> bool:
-    """the provider's title is the row's minus its version qualifier: "Song"
-    for "Song (Instrumental)". the row keeps its own, a Full Retag wrote the
-    plain one and a playlist wanting the instrumental lost it (#2549)."""
-    from core.library2.version_words import drops_version_qualifier
-    row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
-    return bool(row) and drops_version_qualifier(row[0], title)
+def names_another_version(has: Any, title: Any) -> bool:
+    """``title`` is another recording's or edition's than ``has``: "Song" for
+    "Song (Instrumental)" (a playlist wanting the instrumental lost it, #2549),
+    "Song (X Remix)" for "Song". a provider may spell a title another way, it
+    never makes another thing of the row"""
+    from core.library2.version_words import versions_differ
+    from core.text.title_match import another_version
+    has, title = str(has or ""), str(title or "")
+    return bool(has and title) and (versions_differ(has, title) or another_version(has, title))
+
+
+def _title_of(conn: Any, entity_type: str, entity_id: int) -> Any:
+    row = conn.execute(f"SELECT title FROM lib2_{entity_type}s WHERE id=?", (int(entity_id),)).fetchone()
+    return row[0] if row else None
 
 
 def _apply_descriptive_metadata(
     conn: Any, entity_type: str, entity_id: int, metadata: Any,
     *, fill_identity_only: bool = False, provider: Optional[str] = None,
+    fill_only: bool = False, taken: Optional[set] = None,
 ) -> Optional[str]:
     """Persist only normalized, non-null provider fields onto one native row.
 
-    ``fill_identity_only``: title and duration only fill an empty row. 3.6.1's
+    ``fill_identity_only``: the title only fills an empty row. 3.6.1's
     enrichment workers never renamed a track or an album, and with the title
     written on every enrich the provider's spelling replaced the file's ("Come
     Together" became "Come Together - Remastered 2009") and could flip between
-    providers run to run."""
+    providers run to run. A length only ever fills an empty one (#2465): the
+    song on disk is as long as it is, whatever a provider says.
+
+    ``fill_only``: nothing says whether this is the row's recording, so what
+    the row has stays. ``taken``: the columns a better provider has written in
+    this refresh; what is written now is added. A value somebody took back
+    (``field_history``) is not written again."""
     from core.library2 import locks
+    from core.library2.field_history import note_source, refused
+    from core.library2.genre_source import source_order as genres_ranked
     if locks.blocks_entity(entity_type, entity_id, "metadata", "Metadata refresh", conn=conn):
         return None
 
@@ -651,9 +667,9 @@ def _apply_descriptive_metadata(
     wrote_genres = False
     for attribute, column in columns.items():
         value = getattr(metadata, attribute, None)
-        if value is None:
+        if value is None or taken is not None and column in taken:
             continue
-        if entity_type == "track" and column == "title" and _drops_row_version(conn, entity_id, value):
+        if column == "title" and names_another_version(_title_of(conn, entity_type, entity_id), value):
             continue
         if attribute == "genres":
             if entity_type in ("artist", "album"):
@@ -668,6 +684,10 @@ def _apply_descriptive_metadata(
         if (column == "image_url" and entity_type == "artist"
                 and not _takes_artist_picture(conn, entity_id, provider)):
             continue
+        if refused(conn, entity_type, entity_id, column, value):
+            continue
+        if taken is not None and (column not in _HAS_A_RULE or attribute == "genres" and not genres_ranked()):
+            taken.add(column)
         if column == "image_url" and entity_type in {"artist", "album"}:
             assignments.append(
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
@@ -678,9 +698,10 @@ def _apply_descriptive_metadata(
             assignments.append(
                 "genres=CASE WHEN COALESCE(genres_locked,0)=1 THEN genres ELSE ? END"
             )
-        elif fill_identity_only and column in _IDENTITY_COLUMNS:
-            assignments.append(
-                f"{column}=CASE WHEN {_IDENTITY_COLUMNS[column]} THEN ? ELSE {column} END")
+        elif column == "duration":
+            assignments.append("duration=CASE WHEN COALESCE(duration,0)=0 THEN ? ELSE duration END")
+        elif fill_only or fill_identity_only and column == "title":
+            assignments.append(f"{column}=CASE WHEN COALESCE({column},'')='' THEN ? ELSE {column} END")
         else:
             assignments.append(f"{column}=?")
         values.append(value)
@@ -697,6 +718,7 @@ def _apply_descriptive_metadata(
         if entity_type == "album" and (getattr(metadata, "release_date", None) or getattr(metadata, "year", None)):
             from core.library2.album_facts import record_date_source
             record_date_source(conn, entity_id, provider)
+        note_source(conn, provider)
     return getattr(metadata, "image_url", None)
 
 
@@ -2520,13 +2542,38 @@ __all__ = [
 ]
 
 
+def _not_on_disk(conn, track_id, metadata) -> Optional[bool]:
+    """is the song a track is matched to another recording than its file
+    (``whose.its_recording``)? then the match is taken off again and nothing
+    of it is written. None when that can't be told"""
+    from core.library2.hand_back import chosen_by_hand, hand_back_song
+    from core.library2.whose import held_song, its_recording
+    held = held_song(conn, track_id)
+    if held is None or not held.title:
+        return False  # nothing on disk to contradict it
+    ours = its_recording(held, metadata.title, metadata.isrc, metadata.duration_ms)
+    if ours is not False:
+        return False if ours else None
+    if chosen_by_hand(conn, "track", track_id, metadata.provider):
+        return None  # the person says it is this one, the file keeps its name
+    logger.info("Took the %s match %s off track %s: %r (%s ms) is not the recording on disk, %r (%s ms)",
+                metadata.provider, metadata.provider_entity_id, track_id, metadata.title, metadata.duration_ms,
+                held.title, held.length)
+    hand_back_song(conn, int(track_id), metadata.provider, metadata)
+    return True
+
+
 def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
-                                   *, fill_identity_only: bool = False):
+                                   *, fill_identity_only: bool = False, taken: Optional[set] = None,
+                                   asked_for: bool = False):
     """The common exact-ID provider refresh used by Enrich and Full Retag.
 
     Identity resolution stays with the existing match engine. Refreshing facts
-    never searches for or substitutes a different edition. Enrich passes
-    ``fill_identity_only`` (see _apply_descriptive_metadata).
+    never searches for or substitutes a different edition, and a stored match
+    is held to what a new one is picked by: the song has to be the recording on
+    disk. Enrich passes ``fill_identity_only``, a refresh from several
+    providers ``taken`` (see _apply_descriptive_metadata). ``asked_for``: this
+    provider and no other, its cover then goes before the cover order.
     """
     from dataclasses import asdict, replace
     from core.library2 import locks
@@ -2541,18 +2588,24 @@ def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
                                           source_order=tuple(source_ids))
     if metadata is None or str(metadata.provider_entity_id) != str(source_ids.get(metadata.provider)):
         return None
+    unsure = None
+    if entity_type == 'track':
+        another = _not_on_disk(conn, entity_id, metadata)
+        if another:
+            return None
+        unsure = another is None
     if entity_type == 'album' and metadata.release_date:
         old = conn.execute('SELECT release_date FROM lib2_albums WHERE id=?', (entity_id,)).fetchone()[0]
         from core.metadata.source import _more_precise_date
         metadata = replace(metadata, release_date=_more_precise_date(old, metadata.release_date))
     kept = metadata
-    if entity_type == 'album' and fill_identity_only:
+    if entity_type == 'album':
         # every provider is asked in turn: the last one must not win (#2951)
         from core.library2.album_facts import keep_better
-        kept = keep_better(conn, entity_id, metadata, metadata.provider)
+        kept = keep_better(conn, entity_id, metadata, metadata.provider, any_cover=asked_for)
     _apply_descriptive_metadata(conn, entity_type, entity_id, kept,
                                 fill_identity_only=fill_identity_only,
-                                provider=metadata.provider)
+                                provider=metadata.provider, fill_only=bool(unsure), taken=taken)
     if entity_type == 'track' and metadata.isrc:
         conn.execute("UPDATE lib2_tracks SET isrc=COALESCE(NULLIF(isrc,''), ?) WHERE id=?", (metadata.isrc, entity_id))
     if entity_type == 'album':
@@ -2592,9 +2645,10 @@ def refresh_native_metadata(database, track_ids, *, config_manager=None, check_s
     from core.library2.match_status import configured_services
     available = configured_services()
     for (kind, entity_id), ids in targets.items():
-        # Apply fallbacks first; the preferred provider's nonempty fields win.
-        sources = list(dict.fromkeys([*order, *ids]))
-        for source in reversed(sources):
+        # the preferred provider first. each of the others only adds what
+        # nobody before it knew, so a field is written once and by one of them
+        taken = set()
+        for source in dict.fromkeys([*order, *ids]):
             if source not in ids or (available is not None and source not in available):
                 continue
             if check_stop and check_stop():
@@ -2604,7 +2658,7 @@ def refresh_native_metadata(database, track_ids, *, config_manager=None, check_s
                 with closing(database._get_connection()) as conn:
                     with refresh_cached_entity(source, kind, ids[source]):
                         metadata = refresh_native_entity_metadata(conn, kind, entity_id,
-                                                                  {source: ids[source]})
+                                                                  {source: ids[source]}, taken=taken)
                     conn.commit()
                 if metadata is None:
                     result['unavailable'] += 1

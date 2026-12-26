@@ -127,7 +127,9 @@ def test_full_retag_refreshes_the_same_provider_client_despite_cached_metadata(c
         aid = conn.execute("INSERT INTO lib2_artists(name) VALUES('Artist')").lastrowid
         album_id = conn.execute("INSERT INTO lib2_albums(primary_artist_id,title) VALUES(?,'Album')", (aid,)).lastrowid
         tid = conn.execute("INSERT INTO lib2_tracks(album_id,title,external_ids) VALUES(?,'Old provider title',?)", (album_id, '{"deezer":"999"}')).lastrowid
-        conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(?,'/missing/test.flac')", (tid,))
+        # the file's own isrc: this is the song, so its title may be spelled anew
+        conn.execute("INSERT INTO lib2_track_files(track_id,path,tags_json) VALUES(?,'/missing/test.flac',?)",
+                     (tid, '{"title":"Old provider title","isrc":"USABC2400001"}'))
         conn.commit()
     result = refresh_native_metadata(db, [tid])
     assert result['refreshed'] == 1 and not result['errors']

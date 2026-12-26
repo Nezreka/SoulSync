@@ -613,6 +613,21 @@ describe('wrong song', () => {
     expect(openWrongSongSearch).not.toHaveBeenCalled();
   });
 
+  it('does not claim a file was deleted when the recorded one was already gone', async () => {
+    const track = { id: 'sp-1', name: 'Dead or Alive' };
+    ok('/api/verification/:id/wrong-song', {
+      success: true,
+      file_deleted: false,
+      wishlist_track: track,
+    });
+
+    await unverifiedWrongSong('42', 'it', vi.fn());
+
+    expect(toasts.at(-1)?.message).toBe(
+      'The recorded file was already gone, so no file was deleted. Pick the right one, or close and the wishlist keeps looking.',
+    );
+  });
+
   it('says why when the server refuses, and opens no search', async () => {
     vi.mocked(openWrongSongSearch).mockClear();
     server.use(

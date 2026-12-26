@@ -129,6 +129,20 @@
     },
     {
       "side": "music",
+      "type": "changed_release_facts",
+      "nature": "data",
+      "fixable": true,
+      "destructive": false,
+      "acquires": false,
+      "moves_files": false,
+      "writes_tags": false,
+      "needs_decision": false,
+      "safe": true,
+      "auto_fix_default": true,
+      "auto_fix_switch": true
+    },
+    {
+      "side": "music",
       "type": "comma_artist_split",
       "nature": "data",
       "fixable": true,
@@ -319,6 +333,20 @@
       "moves_files": false,
       "writes_tags": false,
       "needs_decision": false,
+      "safe": false,
+      "auto_fix_default": false,
+      "auto_fix_switch": false
+    },
+    {
+      "side": "music",
+      "type": "mass_metadata_change",
+      "nature": "decision",
+      "fixable": true,
+      "destructive": false,
+      "acquires": false,
+      "moves_files": false,
+      "writes_tags": false,
+      "needs_decision": true,
       "safe": false,
       "auto_fix_default": false,
       "auto_fix_switch": false
@@ -728,6 +756,20 @@
       "safe": false,
       "auto_fix_default": false,
       "auto_fix_switch": false
+    },
+    {
+      "side": "music",
+      "type": "wrong_recording",
+      "nature": "data",
+      "fixable": true,
+      "destructive": false,
+      "acquires": false,
+      "moves_files": false,
+      "writes_tags": false,
+      "needs_decision": false,
+      "safe": true,
+      "auto_fix_default": true,
+      "auto_fix_switch": true
     },
     {
       "side": "music",

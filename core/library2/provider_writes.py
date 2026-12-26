@@ -180,6 +180,7 @@ def write_provider_enrichment(
             from core.library2.provider_credits import materialize_artist_credits
             materialize_artist_credits(conn, entity_id)
 
+    from core.library2.field_history import note_source, refused
     if columns:
         available = _columns(conn, table)
         unknown = set(columns) - available
@@ -187,7 +188,7 @@ def write_provider_enrichment(
             raise ValueError(
                 f"{table} has no column(s) {sorted(unknown)} to write")
         for column, value in columns.items():
-            if value not in (None, ""):
+            if value not in (None, "") and not refused(conn, entity, entity_id, column, value):
                 conn.execute(
                     f"UPDATE {table} SET {column}=? WHERE id=?{_lock_guard(column, available)}",
                     (value, entity_id))
@@ -211,7 +212,8 @@ def write_provider_enrichment(
                 if column == "image_url" and entity == "artist" and value not in (None, ""):
                     from core.library2.artist_pictures import takes_picture
                     better = takes_picture(row[column], key, fills=True)
-                if value not in (None, "") and (_is_empty(row[column]) or unknown_year or better):
+                if value not in (None, "") and (_is_empty(row[column]) or unknown_year or better) \
+                        and not refused(conn, entity, entity_id, column, value):
                     if column == "genres" and entity in ("artist", "album"):
                         # #2487: one spelling per genre, and who filled them
                         from core.library2.genre_source import genres_for_write, record_source
@@ -227,6 +229,7 @@ def write_provider_enrichment(
                         f"UPDATE {table} SET {column}=? WHERE id=?{_lock_guard(column, available)}",
                         (value, entity_id))
 
+    note_source(conn, key)
     conn.execute(
         f"UPDATE {table} SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (entity_id,))
 

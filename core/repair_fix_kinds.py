@@ -74,6 +74,8 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'genre_cleanup': DATA,                # a stored genre list
     'genre_enrichment': DATA,             # adds genres, deletes none
     'stale_index_path': DATA,             # repoints an index row at a file already there
+    'wrong_recording': DATA,              # takes another recording's match, title and length off the row
+    'changed_release_facts': DATA,        # an album's title or date back from the history
     'comma_artist_split': DATA,           # confirmed splits only; Re-tag and Reorganize act by their own settings
     # tags: written into the files, nothing moves
     'missing_cover_art': TAGS,            # embeds + cover.jpg
@@ -106,6 +108,7 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'artist_merge_made': DECISION,        # undoes a merge
     'artist_merged_by_mistake': DECISION,
     'provider_id_mismatch': DECISION,     # moves or drops an artist's provider id (#2786)
+    'mass_metadata_change': DECISION,     # takes a whole run's replaced values back
     'canonical_version': DECISION,        # pins an edition
     'file_tags_differ': DECISION,         # the library takes what the files say
     'compilation_track_origin': DECISION, # refiles compilation songs

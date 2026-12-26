@@ -117,7 +117,7 @@ const YOU: SectionInfo[] = [
     group: 'you',
     icon: <MusicIcon />,
     title: 'Music',
-    inside: 'Crossfade, gapless, visuals',
+    inside: 'Quality, crossfade, gapless, visuals',
     description: 'How songs run into each other, what loads ahead, and the Now Playing backdrop.',
     scope: 'This screen',
   },

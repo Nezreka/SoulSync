@@ -1793,7 +1793,21 @@ export interface LibraryV2HistoryEntry {
   /** `title_healed`: the scan took the file's title back (#2549); undone with
    *  `undoLibraryV2TitleHeal`. */
   heal_id?: number;
+  /** `metadata_changed`: the changes its undo takes back, with
+   *  `undoLibraryV2MetadataChanges`. */
+  change_ids?: number[];
   undone?: boolean;
+}
+
+/** Put back what these catalogue changes replaced. The next refresh doesn't
+ *  write the same values again. */
+export async function undoLibraryV2MetadataChanges(changeIds: number[]): Promise<void> {
+  await lib2Json<Ok>(
+    apiClient.post('library/v2/metadata-history/revert', {
+      json: { change_ids: changeIds, dry_run: false },
+    }),
+    i18nT('library.api.undoMetadataChangeFailed', { defaultValue: 'Could not undo the change' }),
+  );
 }
 
 /** Put a title the scan took back from its file the way it was. The scan never

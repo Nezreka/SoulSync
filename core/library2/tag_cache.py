@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from typing import Any, Callable, Dict, Optional
 
+from core.library2 import field_history
 from utils.logging_config import get_logger
 
 from .status import EXPECTED_TAGS
@@ -444,6 +445,7 @@ def precache_tag_cache(database, config_manager, *, progress=None,
             with ThreadPoolExecutor(
                 max_workers=_precache_max_workers(config_manager), thread_name_prefix="Lib2TagCache"
             ) as executor:
+                read_one = field_history.carry(_read_one)
                 while first <= last:
                     with closing(database._get_connection()) as conn:
                         rows = conn.execute(
@@ -454,13 +456,14 @@ def precache_tag_cache(database, config_manager, *, progress=None,
                     if not rows:
                         break
                     first = rows[-1]["id"] + 1
-                    futures = [executor.submit(_read_one, row["id"], row["path"]) for row in rows]
+                    futures = [executor.submit(read_one, row["id"], row["path"]) for row in rows]
                     for future in as_completed(futures):
                         counts["scanned"] += 1
                         if future.result():
                             counts["updated"] += 1
                         if progress and counts["scanned"] % 50 == 0:
                             progress("tags", min(counts["scanned"], total), total)
+
     except Exception as e:  # noqa: BLE001
         logger.debug("tag cache precache error: %s", e)
     if progress:
