@@ -1186,10 +1186,13 @@ def music_channels():
     """the guide's genre and vibe channels from the caller's owned tracks, and
     first the music of the holidays that are on (kind ``season``). cached
     hours per profile and scope: each is one pass over the tracks."""
+    from core import sides
     from core.player import music_channels as mc
     pid = _profile()
     if pid is None:
         return _signed_out()
+    if sides.is_off("music"):       # none in the guide while music is off for the server (#3051)
+        return jsonify({"success": True, "channels": []})
     from core.player.sources.music import hides_explicit
     clean = hides_explicit()
     key = (pid, str(_session_scope()), clean)

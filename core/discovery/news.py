@@ -1601,7 +1601,8 @@ def start_worker(get_database: Callable[[], Any]) -> None:
         while True:
             try:
                 from core.library2.migration_gate import local_migration_active
-                if enabled() and not local_migration_active():
+                from core import music_side
+                if enabled() and not local_migration_active() and not music_side.is_off():
                     force, _force["on"] = _force["on"], False
                     run_once(get_database(), force=force)
             except Exception as exc:  # noqa: BLE001 - the loop outlives a bad pass

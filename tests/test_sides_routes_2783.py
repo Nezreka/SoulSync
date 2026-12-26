@@ -209,7 +209,7 @@ def test_the_apps_can_ask_which_sides_run(db, video_off):
     body = _client(1).get('/api/sides').get_json()
     assert body['success']
     s = body['sides']
-    assert s['music'] == {'label': 'Music', 'on': True}
+    assert s['music']['label'] == 'Music' and s['music']['on'] is True
     assert s['video']['on'] is False and s['games']['on'] is True
     # an admin sees the workers too, so they can see nothing of it runs
     assert all(not w['running'] for w in s['video']['workers'])
@@ -464,7 +464,8 @@ def test_health_is_quiet_about_an_off_side(db, video_off):
 
 def test_games_automations_pause_with_the_games_side():
     assert uf.feature_for_automation({'action_type': 'games_process_wishlist'}) == 'games'
-    assert uf.feature_for_automation({'action_type': 'process_wishlist'}) is None
+    assert uf.feature_for_automation({'action_type': 'process_wishlist'}) == 'music'
+    assert uf.feature_for_automation({'action_type': 'backup_database'}) is None
 
 
 def test_every_side_worker_web_server_starts_is_registered():

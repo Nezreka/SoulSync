@@ -863,7 +863,8 @@ def _autostart_popularity_backfill():
     while True:
         try:
             from core.library2.migration_gate import migration_required
-            if migration_required(get_database()):
+            from core import music_side
+            if migration_required(get_database()) or music_side.is_off():
                 _t.sleep(30)
                 continue
             _popularity_backfill_tick()

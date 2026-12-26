@@ -1765,13 +1765,18 @@ def _my_features(db, profile_id):
     # (a profile that has only that side keeps its menu: the page says why)
     body['hidden_pages'] = ui_features.hidden_pages(
         body['off'] + [side for side in off if side in body['offered']])
+    if 'music' in off:   # (#3051)
+        body['hidden_pages'] += [p for p in ui_features.MUSIC_PAGES if p not in body['hidden_pages']]
+    # the audio menu goes with music, unless podcasts or audiobooks are in it
+    body['audio_menu'] = ui_features.audio_menu([*body['off'], *off], body['offered'])
     # install-wide, so only an admin sees or changes it
     if is_admin_request():
         body['background'] = ui_features.background_state(db, profile_id)
         body['music_only'] = ui_features.music_only_state(db, profile_id)
     else:
         # their own switch for it would do nothing
-        body['offered'] = [f for f in body['offered'] if f not in off]
+        gone = {*off, *(f['id'] for f in ui_features.FEATURES if f['group'] in off)}
+        body['offered'] = [f for f in body['offered'] if f not in gone]
     return body
 
 
@@ -1937,7 +1942,7 @@ def set_feature_background():
     music_only = data.get('music_only')
     side, side_on = data.get('side'), data.get('on')
     if side is not None:
-        if side not in ui_features.BACKGROUND_FEATURES or not isinstance(side_on, bool):
+        if side not in sides.SIDES or not isinstance(side_on, bool):
             return jsonify({'success': False, 'error': "Send a side that can be turned off, and on: true or false"}), 400
         turns_on = side_on
     elif not isinstance(music_only, bool) and feature not in ui_features.BACKGROUND_FEATURES:
@@ -1966,6 +1971,8 @@ def set_feature_background():
         sides.forget()
         return jsonify({'success': True, 'background': ui_features.background_state(db, get_current_profile_id()),
                         'music_only': ui_features.music_only_state(db, get_current_profile_id())})
+    except ui_features.LastSideError as e:
+        return jsonify({'success': False, 'last': True, 'error': str(e)}), 409
     except Exception as e:
         logger.error("background pause save failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500

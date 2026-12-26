@@ -1884,6 +1884,15 @@ def _side_off_refuses_work():
     shut = _sides.closed(request.method, request.path)
     if shut is not None:
         return jsonify(shut[0]), shut[1]
+    # music has no address of its own: its routes are told apart by the
+    # permission they ask for (#3051)
+    if request.method not in ('GET', 'HEAD'):
+        from core import music_side
+        from core.permissions import declared_access
+        refused = music_side.refuse(request.method, request.path,
+                                    declared_access(app.view_functions.get(request.endpoint)))
+        if refused is not None:
+            return jsonify(refused), 409
     if request.method in ('GET', 'HEAD'):
         side = _sides.side_for_path(request.path)
         if (side is None or request.url_rule is None
@@ -23399,6 +23408,37 @@ def _enrichment_workers():
     ]
 
 
+def _music_workers():
+    """name -> how to find it, for every worker that is music's"""
+    from core.analysis import worker as _analysis
+    from core.library import folder_watch as _folder_watch
+    from core.library2 import loudness_worker as _loudness
+    return {
+        'musicbrainz': lambda: mb_worker, 'audiodb': lambda: audiodb_worker,
+        'discogs': lambda: discogs_worker, 'deezer': lambda: deezer_worker,
+        'jiosaavn': lambda: jiosaavn_worker, 'amazon': lambda: amazon_worker,
+        'similar artists': lambda: similar_artists_worker,
+        'spotify': lambda: spotify_enrichment_worker, 'itunes': lambda: itunes_enrichment_worker,
+        'lastfm': lambda: lastfm_worker, 'genius': lambda: genius_worker,
+        'bandcamp': lambda: bandcamp_worker, 'tidal': lambda: tidal_enrichment_worker,
+        'qobuz': lambda: qobuz_enrichment_worker, 'soulid': lambda: soulid_worker,
+        'listening stats': lambda: listening_stats_worker, 'hydrabase': lambda: hydrabase_worker,
+        'library maintenance': lambda: repair_worker,
+        'auto import': lambda: getattr(_import_routes, 'auto_import_worker', None),
+        'loudness': _loudness.get_worker, 'song analysis': _analysis.get_worker,
+        'music folder watch': _folder_watch.get_service,
+    }
+
+
+def _keep_music_workers():
+    """music off for the server stops them, on again starts them (#3051)"""
+    from core import music_side
+    from core.library2.migration_gate import defer_or_start
+    wanted = {'auto import': lambda: bool(config_manager.get('auto_import.enabled', False))}
+    for name, get in _music_workers().items():
+        music_side.keep(name, get, lambda worker: defer_or_start(worker, get_database()), wanted.get(name))
+
+
 def _autostart_library_v2_bootstrap_import():
     """Migrate an upgrading installation into `lib2_*` on its own.
 
@@ -25027,8 +25067,9 @@ def _start_discover_warmer():
             _t.sleep(285)
         while True:
             # #2614: the library upgrade has the database. warming every
-            # shelf on top of it slowed every page while it ran
-            while upgrade_running():
+            # shelf on top of it slowed every page while it ran. and with
+            # music off nobody opens one (#3051)
+            while upgrade_running() or _sides.is_off("music"):
                 _t.sleep(60)
             started = _t.time()
             # library first: it's the page people open first. a cache hit when
@@ -25620,6 +25661,8 @@ def _hydrabase_reconnect_loop():
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(30)
         try:
+            if _sides.is_off("music"):   # (#3051)
+                continue
             # Only attempt reconnect if auto_connect is enabled
             hydra_cfg = config_manager.get_hydrabase_config()
             if not hydra_cfg.get('auto_connect') or not hydra_cfg.get('url') or not hydra_cfg.get('api_key'):
@@ -28954,7 +28997,7 @@ def start_runtime_services():
             from core.library2.migration_gate import defer_or_call as _defer_perfect
             from core.metadata.make_perfect import resume_interrupted_perfect_runs as _resume_perfect
             _defer_perfect(
-                lambda: _resume_perfect(lambda: get_database()._get_connection()),
+                lambda: _sides.is_on("music") and _resume_perfect(lambda: get_database()._get_connection()),
                 get_database(),
                 "make it perfect resume",
             )
@@ -29250,7 +29293,8 @@ def start_runtime_services():
 
         # Pre-build import suggestions cache in background
         logger.info("Pre-building import suggestions cache...")
-        defer_or_call(start_import_suggestions_cache, get_database(), "import suggestions cache")
+        defer_or_call(lambda: _sides.register("music", "import suggestions", start_import_suggestions_cache),
+                      get_database(), "import suggestions cache")
 
         # Initialize app start time for uptime tracking
         app.start_time = time.time()
@@ -29442,6 +29486,8 @@ def start_runtime_services():
             _start_wishlist_slimming(get_database)
         except Exception as _slim_err:
             logger.error("Wishlist slimming not started: %s", _slim_err)
+
+        _keep_music_workers()
 
         # #2783: a side switched on or off somewhere no switch announces (a
         # profile deleted, a template edited) is picked up within a minute

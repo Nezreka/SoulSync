@@ -716,6 +716,9 @@ def check_games() -> List[dict]:
 
 # ---------------------------------------------------------------- workers
 def check_workers() -> List[dict]:
+    off = _side_off("music")   # they're its workers (#3051)
+    if off:
+        return off
     services_fn = _p("enrichment_services")
     if services_fn is None:
         from core.enrichment.services import all_services
@@ -849,6 +852,9 @@ def check_updates() -> List[dict]:
 
 
 # ---------------------------------------------------------------- runner
+_MUSIC_CHECKS = ("metadata", "path_mapping", "library_coverage", "secondary_library", "review")
+
+
 # (id, label for "couldn't check", fn, timeout seconds)
 def _plan() -> List[tuple]:
     plan = [
@@ -871,7 +877,10 @@ def _plan() -> List[tuple]:
         ("setup", "setup", check_setup, 5.0),
         ("updates", "for updates", check_updates, 5.0),
     ]
-    if _p("download_probe") is not None:
+    from core import sides
+    if sides.is_off("music"):   # what only music needs; "workers" says it's off (#3051)
+        plan = [c for c in plan if c[0] not in _MUSIC_CHECKS]
+    elif _p("download_probe") is not None:
         try:
             sources = [s for s in download_sources() if s]
         except Exception:  # noqa: BLE001

@@ -15,6 +15,7 @@ import time
 from contextlib import closing
 from typing import Callable, List, Optional
 
+from core import music_side
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.library_watch")
@@ -73,6 +74,8 @@ def start_library_watch(connect: Callable[[], object], *, poll_s: float = _POLL_
     def loop():
         while True:
             time.sleep(poll_s)
+            if music_side.is_off():   # nothing lands, and nobody's waiting to hear (#3051)
+                continue
             try:
                 with closing(connect()) as conn:
                     newest = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]

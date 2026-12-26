@@ -48,10 +48,12 @@ def test_no_check_means_every_side_runs():
     assert sides.is_on("video")
 
 
-def test_music_is_never_off():
+def test_music_is_a_side_like_the_rest():
+    """#3051: what keeps one side on is ui_features, not this module"""
     sides.set_check(lambda side: True)
-    assert not sides.is_off("music")
+    assert sides.is_off("music")
     assert sides.off_sides() == list(sides.SIDES)
+    assert "music" not in sides.EXTRA_SIDES
 
 
 def test_a_failing_check_never_turns_a_side_off():
@@ -162,9 +164,9 @@ def test_the_reconciler_notices_a_change_nobody_announced():
         sides.stop_reconciler()
 
 
-def test_register_refuses_music():
+def test_register_refuses_what_is_no_side():
     with pytest.raises(ValueError):
-        sides.register("music", "x", lambda: None)
+        sides.register("radio", "x", lambda: None)
 
 
 # ── routes ───────────────────────────────────────────────────────────────────

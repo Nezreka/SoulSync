@@ -27,8 +27,10 @@ def _audit(action, target_name=None):
 
 
 def _side_or_404(side: str):
-    if side not in sides.SIDES:
-        return jsonify({"success": False, "error": "No such side. Music is always on."}), 404
+    # music has no space to free: the profiles and the settings live in its
+    # database, and the other sides use both (#3051)
+    if side not in sides.EXTRA_SIDES:
+        return jsonify({"success": False, "error": "No such side."}), 404
     return None
 
 
@@ -42,7 +44,7 @@ def create_blueprint() -> Blueprint:
         """{music: {on: true}, video: {on, label}, ...}. admins also get each
         side's workers, so they can see nothing runs."""
         admin = is_admin_request()
-        body = {"music": {"label": sides.LABELS["music"], "on": True}}
+        body = {}
         for side, st in sides.state().items():
             body[side] = {"label": st["label"], "on": st["on"]}
             if admin:

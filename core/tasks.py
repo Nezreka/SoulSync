@@ -596,11 +596,18 @@ _VIDEO_MODULES = {
 }
 
 
+# music's own rows (#3051)
+_MUSIC_SOURCES = (_music_enrichment, _simple_workers, _music_repair, _flags, _database_update,
+                  _metadata_update, _analysis_child)
+
+
 def _rows_of(source: Callable[[float], List[Dict[str, Any]]], now: float) -> List[Dict[str, Any]]:
     """one source's rows. a side that's off for the whole server has none (it
     sat here as idle, #2973), but for something still finishing its last run;
     and a module it never loaded isn't loaded for the asking (#2783)"""
     module = _VIDEO_MODULES.get(source)
+    if source in _MUSIC_SOURCES and sides.is_off('music'):
+        return [row for row in source(now) if row['state'] == 'running']
     if module is None or not sides.is_off('video'):
         return source(now)
     if module not in sys.modules:
