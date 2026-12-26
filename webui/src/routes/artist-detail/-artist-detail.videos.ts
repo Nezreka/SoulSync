@@ -1,3 +1,5 @@
+import { dateLocale } from '@/i18n';
+
 import type { SearchVideo } from '../search/-search.types';
 
 /** how many videos each "show more" reveals, and how many the shelf opens with. */
@@ -36,15 +38,16 @@ export function videoWatchUrl(video: SearchVideo): string {
   return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : '';
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /** yt-dlp's upload_date is YYYYMMDD; "Jan 2024" reads, "20240101" doesn't. */
 export function formatUploadDate(value: string | number | null | undefined): string {
   const raw = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
   const match = /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
   if (!match) return raw;
-  const month = MONTHS[Number(match[2]) - 1];
-  return month ? `${month} ${match[1]}` : raw;
+  if (Number(match[2]) < 1 || Number(match[2]) > 12) return raw;
+  return new Date(Number(match[1]), Number(match[2]) - 1, 1).toLocaleString(dateLocale(), {
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 /** the one identity a video has across the pool, the queue and the download map. */

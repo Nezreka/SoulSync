@@ -64,3 +64,9 @@ def test_the_rest_and_the_chunk_have_limits():
 
 def test_nothing_to_delete_does_not_wait():
     assert _run(_table(3), [], 0.0) == (0, [], [])
+
+
+def test_very_slow_chunks_go_down_to_a_handful_of_rows():
+    """on a loaded disk one chunk of 25 rows held the lock 30 s+: the
+    smallest chunk (reached by the shrinking above) is a few rows"""
+    assert cache_module._CHUNK_MIN_ROWS <= 5

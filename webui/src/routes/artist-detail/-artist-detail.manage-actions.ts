@@ -5,6 +5,8 @@
  * 4020, showTrackSourceInfo 3192, openAlbumArtPicker 1669, openArtistArtPicker 1836).
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type DeleteTrackChoice = 'db_only' | 'delete_file';
 export type DeleteAlbumChoice = 'db_only' | 'delete_files';
 
@@ -26,15 +28,22 @@ export async function deleteLibraryTrackRequest(
   const result = await response.json();
   if (!result.success) throw new Error(result.error);
 
-  let message = 'Track removed from library';
+  let message = i18nT('artist.manage.trackRemoved', { defaultValue: 'Track removed from library' });
   let tone: ActionToast['tone'] = 'success';
   if (result.file_deleted) {
-    message = 'Track deleted from library and disk';
+    message = i18nT('artist.manage.trackDeleted', {
+      defaultValue: 'Track deleted from library and disk',
+    });
   } else if (result.file_error) {
-    message = 'Track removed from library but file could not be deleted';
+    message = i18nT('artist.manage.trackRemovedFileFailed', {
+      defaultValue: 'Track removed from library but file could not be deleted',
+    });
     tone = 'warning';
   }
-  if (result.blacklisted) message += ' (source blacklisted)';
+  if (result.blacklisted)
+    message += i18nT('artist.manage.sourceBlacklisted', {
+      defaultValue: ' (source blacklisted)',
+    });
   return { message, tone, extra: result.file_error || undefined };
 }
 
@@ -48,14 +57,26 @@ export async function deleteLibraryAlbumRequest(
   const result = await response.json();
   if (!result.success) throw new Error(result.error);
 
-  let message = `Album removed from library (${result.tracks_deleted || 0} tracks)`;
+  let message = i18nT('artist.manage.albumRemoved', {
+    count: result.tracks_deleted || 0,
+    defaultValue_one: 'Album removed from library ({{count}} track)',
+    defaultValue_other: 'Album removed from library ({{count}} tracks)',
+  });
   let tone: ActionToast['tone'] = 'success';
   if (choice === 'delete_files') {
     if (result.files_deleted > 0) {
-      message = `Album deleted — ${result.files_deleted} files removed from disk`;
+      message = i18nT('artist.manage.albumDeleted', {
+        count: result.files_deleted,
+        defaultValue_one: 'Album deleted — {{count}} file removed from disk',
+        defaultValue_other: 'Album deleted — {{count}} files removed from disk',
+      });
     }
     if (result.files_failed > 0) {
-      message += ` (${result.files_failed} files could not be deleted)`;
+      message += i18nT('artist.manage.filesFailed', {
+        count: result.files_failed,
+        defaultValue_one: ' ({{count}} file could not be deleted)',
+        defaultValue_other: ' ({{count}} files could not be deleted)',
+      });
       tone = 'warning';
     }
   }
@@ -80,6 +101,26 @@ export const SOURCE_SERVICES: Record<string, { icon: string; label: string }> = 
   torrent: { icon: '🧲', label: 'Torrent' },
   usenet: { icon: '📰', label: 'Usenet' },
 };
+
+/** Source slugs whose label is a word and not a brand; the rest stay as they are. */
+function sourceServiceWord(slug: string): string {
+  switch (slug) {
+    case 'auto_import':
+      return i18nT('artist.sourceServices.autoImport', { defaultValue: 'Auto-Import' });
+    case 'staging':
+      return i18nT('artist.sourceServices.staging', { defaultValue: 'Staging' });
+    case 'torrent':
+      return i18nT('artist.sourceServices.torrent', { defaultValue: 'Torrent' });
+    default:
+      return SOURCE_SERVICES[slug]?.label ?? slug;
+  }
+}
+
+/** One source slug as its icon and its label in the interface language. */
+export function sourceService(slug: string): { icon: string; label: string } {
+  const svc = SOURCE_SERVICES[slug] ?? { icon: '📦', label: slug };
+  return { icon: svc.icon, label: sourceServiceWord(slug) };
+}
 
 export interface SourceDownload {
   source_service?: string;
@@ -107,31 +148,55 @@ export async function fetchTrackSourceInfo(trackId: unknown): Promise<SourceDown
 export function sourceInfoRows(
   dl: SourceDownload,
 ): { label: string; value: string; mono?: boolean; tone?: 'error' }[] {
-  const svc = SOURCE_SERVICES[dl.source_service || ''] || {
-    icon: '📦',
-    label: dl.source_service || '',
-  };
+  const svc = sourceService(dl.source_service || '');
   const rows: { label: string; value: string; mono?: boolean; tone?: 'error' }[] = [
-    { label: 'Service', value: `${svc.icon} ${svc.label}` },
+    {
+      label: i18nT('artist.sourceInfo.service', { defaultValue: 'Service' }),
+      value: `${svc.icon} ${svc.label}`,
+    },
   ];
   if (dl.source_service === 'soulseek' && dl.source_username) {
-    rows.push({ label: 'User', value: dl.source_username, mono: true });
+    rows.push({
+      label: i18nT('artist.sourceInfo.user', { defaultValue: 'User' }),
+      value: dl.source_username,
+      mono: true,
+    });
   }
   const displayFile = dl.source_filename
-    ? dl.source_filename.replace(/\\/g, '/').split('/').pop() || 'Unknown'
-    : 'Unknown';
-  rows.push({ label: 'Original File', value: displayFile, mono: true });
+    ? dl.source_filename.replace(/\\/g, '/').split('/').pop() ||
+      i18nT('artist.sourceInfo.unknown', { defaultValue: 'Unknown' })
+    : i18nT('artist.sourceInfo.unknown', { defaultValue: 'Unknown' });
+  rows.push({
+    label: i18nT('artist.sourceInfo.originalFile', { defaultValue: 'Original File' }),
+    value: displayFile,
+    mono: true,
+  });
   if (dl.source_size)
-    rows.push({ label: 'Size', value: `${(dl.source_size / 1048576).toFixed(1)} MB` });
-  if (dl.audio_quality) rows.push({ label: 'Quality', value: dl.audio_quality });
+    rows.push({
+      label: i18nT('artist.sourceInfo.size', { defaultValue: 'Size' }),
+      value: `${(dl.source_size / 1048576).toFixed(1)} MB`,
+    });
+  if (dl.audio_quality)
+    rows.push({
+      label: i18nT('artist.sourceInfo.quality', { defaultValue: 'Quality' }),
+      value: dl.audio_quality,
+    });
   const audio = [
     dl.bit_depth ? `${dl.bit_depth}-bit` : '',
     dl.sample_rate ? `${(dl.sample_rate / 1000).toFixed(1)}kHz` : '',
     dl.bitrate ? `${Math.round(dl.bitrate / 1000)}kbps` : '',
   ].filter(Boolean);
-  if (audio.length) rows.push({ label: 'Audio', value: audio.join(' · ') });
+  if (audio.length)
+    rows.push({
+      label: i18nT('artist.sourceInfo.audio', { defaultValue: 'Audio' }),
+      value: audio.join(' · '),
+    });
   if (dl.status && dl.status !== 'completed') {
-    rows.push({ label: 'Status', value: dl.status, tone: 'error' });
+    rows.push({
+      label: i18nT('artist.sourceInfo.status', { defaultValue: 'Status' }),
+      value: dl.status,
+      tone: 'error',
+    });
   }
   return rows;
 }
@@ -229,19 +294,35 @@ export async function releaseArtRequest(target: ArtPickerTarget): Promise<ArtApp
 /** The artist apply-toast suffix listing what else got the new photo (1972-1976). */
 export function artistArtAppliedMessage(result: ArtApplyResult): string {
   const parts = [];
-  if (result.server_updated) parts.push('server');
+  if (result.server_updated)
+    parts.push(i18nT('artist.manage.alsoServer', { defaultValue: 'server' }));
   if (result.disk_written) parts.push('artist.jpg');
   const message =
-    'Artist photo updated' + (parts.length ? ' (also updated: ' + parts.join(', ') + ')' : '');
+    i18nT('artist.manage.artistPhotoUpdated', { defaultValue: 'Artist photo updated' }) +
+    (parts.length
+      ? i18nT('artist.manage.alsoUpdated', {
+          defaultValue: ' (also updated: {{parts}})',
+          parts: parts.join(', '),
+        })
+      : '');
   return result.disk_skipped ? `${message}. ${result.disk_skipped}` : message;
 }
 
 /** the album twin: the server poster and cover.jpg now get the pick too. */
 export function albumArtAppliedMessage(result: ArtApplyResult): string {
   const parts = [];
-  if (result.server_updated) parts.push('server');
+  if (result.server_updated)
+    parts.push(i18nT('artist.manage.alsoServer', { defaultValue: 'server' }));
   if (result.cover_written) parts.push('cover.jpg');
-  return 'Cover art updated' + (parts.length ? ' (also updated: ' + parts.join(', ') + ')' : '');
+  return (
+    i18nT('artist.manage.coverArtUpdated', { defaultValue: 'Cover art updated' }) +
+    (parts.length
+      ? i18nT('artist.manage.alsoUpdated', {
+          defaultValue: ' (also updated: {{parts}})',
+          parts: parts.join(', '),
+        })
+      : '')
+  );
 }
 
 /**

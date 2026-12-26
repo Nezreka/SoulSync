@@ -5,6 +5,8 @@
  * -ui/reidentify-modal.tsx.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface ReidentifySource {
   source: string;
   label?: string;
@@ -66,7 +68,13 @@ export function reidentifyResultBits(result: ReidentifyResult): string {
   const bits: string[] = [];
   if (result.year) bits.push(String(result.year));
   if (result.total_tracks) {
-    bits.push(`${result.total_tracks} track${result.total_tracks === 1 ? '' : 's'}`);
+    bits.push(
+      i18nT('artist.reidentify.trackCount', {
+        count: result.total_tracks,
+        defaultValue_one: '{{count}} track',
+        defaultValue_other: '{{count}} tracks',
+      }),
+    );
   }
   return bits.join(' · ');
 }
@@ -88,8 +96,16 @@ export async function applyReidentifyRequest(
     }),
   });
   const data = await response.json();
-  if (!response.ok || !data.success) throw new Error(data.error || 'Re-identify failed');
-  return `Re-filing under “${data.album_name || 'the chosen release'}” — it'll update after the next import pass.`;
+  if (!response.ok || !data.success)
+    throw new Error(
+      data.error || i18nT('artist.reidentify.failed', { defaultValue: 'Re-identify failed' }),
+    );
+  return i18nT('artist.reidentify.refiling', {
+    defaultValue: "Re-filing under “{{album}}” — it'll update after the next import pass.",
+    album:
+      data.album_name ||
+      i18nT('artist.reidentify.chosenRelease', { defaultValue: 'the chosen release' }),
+  });
 }
 
 const REPLACE_KEY = 'reidentify_replace_original';

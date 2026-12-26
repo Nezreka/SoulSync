@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { dateLocale, useTranslation } from '@/i18n';
+
 import { checkTracksBody, mergeOwnership, ownedCount } from '../-artist-detail.owned-tracks';
 
 /**
@@ -67,13 +69,13 @@ export function formatSetlistDate(raw: string | undefined): string {
   if (!m) return String(raw || '');
   const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
   if (Number.isNaN(d.getTime())) return String(raw || '');
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(dateLocale(), { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 export function formatEventDate(raw: string | undefined): string {
   const d = new Date(String(raw || ''));
   if (Number.isNaN(d.getTime())) return String(raw || '');
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(dateLocale(), { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 export interface ConcertsSectionProps {
@@ -82,6 +84,7 @@ export interface ConcertsSectionProps {
 }
 
 export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
+  const { t } = useTranslation();
   const [data, setData] = useState<ConcertsPayload | null>(null);
   const [openSetlist, setOpenSetlist] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -130,7 +133,11 @@ export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
       const merged = mergeOwnership(rows, owned?.owned_tracks).filter((t) => t.file_path);
       if (!merged.length) {
         window.showToast?.(
-          `You don't own any of the ${setlist.song_count} songs from that show`,
+          t('artist.concerts.noneOwned', {
+            count: setlist.song_count,
+            defaultValue_one: "You don't own any of the {{count}} song from that show",
+            defaultValue_other: "You don't own any of the {{count}} songs from that show",
+          }),
           'info',
         );
         return;
@@ -147,12 +154,19 @@ export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
       // Say what is missing rather than quietly playing a short set.
       if (merged.length < setlist.songs.length) {
         window.showToast?.(
-          `Playing ${merged.length} of ${setlist.songs.length} songs you own from that set`,
+          t('artist.concerts.playingPartial', {
+            defaultValue: 'Playing {{owned}} of {{total}} songs you own from that set',
+            owned: merged.length,
+            total: setlist.songs.length,
+          }),
           'info',
         );
       }
     } catch {
-      window.showToast?.('Could not play that setlist', 'error');
+      window.showToast?.(
+        t('artist.concerts.playFailed', { defaultValue: 'Could not play that setlist' }),
+        'error',
+      );
     } finally {
       setPlaying(null);
     }
@@ -160,11 +174,15 @@ export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
 
   return (
     <div className="artist-concerts-section">
-      <h3 className="artist-concerts-title">Live</h3>
+      <h3 className="artist-concerts-title">
+        {t('artist.concerts.title', { defaultValue: 'Live' })}
+      </h3>
 
       {upcoming.length ? (
         <div className="artist-concerts-block">
-          <div className="artist-concerts-block-title">Upcoming</div>
+          <div className="artist-concerts-block-title">
+            {t('artist.concerts.upcoming', { defaultValue: 'Upcoming' })}
+          </div>
           <ul className="artist-concerts-list">
             {upcoming.map((ev, i) => (
               <li className="artist-concert-row" key={ev.id || i}>
@@ -179,7 +197,9 @@ export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
                     target="_blank"
                     rel="noreferrer noopener"
                   >
-                    {ev.tickets_url ? 'Tickets' : 'Details'}
+                    {ev.tickets_url
+                      ? t('artist.concerts.tickets', { defaultValue: 'Tickets' })
+                      : t('artist.concerts.details', { defaultValue: 'Details' })}
                   </a>
                 ) : null}
               </li>
@@ -190,7 +210,9 @@ export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
 
       {setlists.length ? (
         <div className="artist-concerts-block">
-          <div className="artist-concerts-block-title">Recent setlists</div>
+          <div className="artist-concerts-block-title">
+            {t('artist.concerts.recentSetlists', { defaultValue: 'Recent setlists' })}
+          </div>
           <ul className="artist-concerts-list">
             {setlists.map((sl, i) => {
               const key = String(sl.id || sl.date || i);
@@ -208,12 +230,20 @@ export function ConcertsSection({ artistName, mbid }: ConcertsSectionProps) {
                       <span className="artist-concert-where">
                         {placeLabel([sl.venue, sl.city, sl.country])}
                       </span>
-                      <span className="artist-setlist-count">{sl.song_count} songs</span>
+                      <span className="artist-setlist-count">
+                        {t('artist.concerts.songCount', {
+                          count: sl.song_count,
+                          defaultValue_one: '{{count}} song',
+                          defaultValue_other: '{{count}} songs',
+                        })}
+                      </span>
                     </button>
                     <button
                       type="button"
                       className="artist-setlist-play"
-                      title="Play the songs from this show that you own"
+                      title={t('artist.concerts.playSetlistTitle', {
+                        defaultValue: 'Play the songs from this show that you own',
+                      })}
                       disabled={playing !== null}
                       onClick={() => void playSetlist(sl)}
                     >

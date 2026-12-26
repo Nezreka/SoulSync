@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ReassignAlbum, ReassignArtist, ReassignPreview } from '../-artist-detail.reassign';
 
 import {
@@ -40,11 +42,6 @@ import { BodyPortal } from './portal';
 type Step = 'artist' | 'album' | 'preview';
 
 const STEP_ORDER: Step[] = ['artist', 'album', 'preview'];
-const STEP_LABELS: Record<Step, string> = {
-  artist: 'Artist',
-  album: 'Release',
-  preview: 'Review',
-};
 
 export function ReassignModal({
   albumId,
@@ -61,6 +58,12 @@ export function ReassignModal({
   onClose: () => void;
   onApplied?: () => void;
 }) {
+  const { t } = useTranslation();
+  const stepLabels: Record<Step, string> = {
+    artist: t('artist.reassignModal.stepArtist', { defaultValue: 'Artist' }),
+    album: t('artist.reassignModal.stepRelease', { defaultValue: 'Release' }),
+    preview: t('artist.reassignModal.stepReview', { defaultValue: 'Review' }),
+  };
   const [sources, setSources] = useState<{ id: string; label: string; active: boolean }[] | null>(
     null,
   );
@@ -156,15 +159,30 @@ export function ReassignModal({
         allow_partial: (preview?.unmapped_count ?? 0) > 0,
       });
       if (!result.success) {
-        window.showToast?.(result.error || 'Reassign failed', 'error');
+        window.showToast?.(
+          result.error ||
+            t('artist.reassignModal.reassignFailed', { defaultValue: 'Reassign failed' }),
+          'error',
+        );
         return;
       }
       const moved = result.staged?.length ?? 0;
       const left = (result.failed?.length ?? 0) + (result.skipped?.length ?? 0);
       window.showToast?.(
         left
-          ? `Staged ${moved} tracks — ${left} left where they were. Import them to finish.`
-          : `Staged ${moved} tracks. Import them to finish the reassign.`,
+          ? t('artist.reassignModal.stagedPartial', {
+              count: moved,
+              left,
+              defaultValue_one:
+                'Staged {{count}} track — {{left}} left where they were. Import them to finish.',
+              defaultValue_other:
+                'Staged {{count}} tracks — {{left}} left where they were. Import them to finish.',
+            })
+          : t('artist.reassignModal.stagedDone', {
+              count: moved,
+              defaultValue_one: 'Staged {{count}} track. Import them to finish the reassign.',
+              defaultValue_other: 'Staged {{count}} tracks. Import them to finish the reassign.',
+            }),
         left ? 'info' : 'success',
       );
       onApplied?.();
@@ -199,9 +217,18 @@ export function ReassignModal({
                 style={imageUrl ? { backgroundImage: cssUrl(imageUrl) } : undefined}
               />
               <div className="reid-hero-meta">
-                <div className="reid-hero-eyebrow">Reassign album</div>
-                <div className="reid-hero-title">{albumTitle || 'Album'}</div>
-                <div className="reid-hero-sub">currently filed under {currentArtist}</div>
+                <div className="reid-hero-eyebrow">
+                  {t('artist.reassignModal.eyebrow', { defaultValue: 'Reassign album' })}
+                </div>
+                <div className="reid-hero-title">
+                  {albumTitle || t('artist.reassignModal.albumFallback', { defaultValue: 'Album' })}
+                </div>
+                <div className="reid-hero-sub">
+                  {t('artist.reassignModal.currentlyFiled', {
+                    defaultValue: 'currently filed under {{artist}}',
+                    artist: currentArtist,
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -217,7 +244,7 @@ export function ReassignModal({
                 }`}
               >
                 <span className="reassign-step-num">{index < stepIndex ? '✓' : index + 1}</span>
-                {STEP_LABELS[s]}
+                {stepLabels[s]}
               </div>
             ))}
           </div>
@@ -226,7 +253,11 @@ export function ReassignModal({
             <>
               <div className="reid-tabs">
                 {sources && sources.length === 0 ? (
-                  <span className="reid-tab active">No metadata sources available</span>
+                  <span className="reid-tab active">
+                    {t('artist.reassignModal.noSources', {
+                      defaultValue: 'No metadata sources available',
+                    })}
+                  </span>
                 ) : (
                   (sources ?? []).map((s) => (
                     <div
@@ -250,7 +281,9 @@ export function ReassignModal({
                 <input
                   type="text"
                   className="reid-search-input"
-                  placeholder="Search for the correct artist…"
+                  placeholder={t('artist.reassignModal.searchPlaceholder', {
+                    defaultValue: 'Search for the correct artist…',
+                  })}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -258,7 +291,7 @@ export function ReassignModal({
                   }}
                 />
                 <button type="button" className="reid-search-btn" onClick={() => void runSearch()}>
-                  Search
+                  {t('artist.reassignModal.search', { defaultValue: 'Search' })}
                 </button>
               </div>
             </>
@@ -275,8 +308,10 @@ export function ReassignModal({
               <div className="reid-state">
                 <div className="reid-state-icon">🎤</div>
                 <p>
-                  Search for the artist this album should belong to — a featured artist is often
-                  picked up as the album artist by mistake.
+                  {t('artist.reassignModal.hint', {
+                    defaultValue:
+                      'Search for the artist this album should belong to — a featured artist is often picked up as the album artist by mistake.',
+                  })}
                 </p>
               </div>
             ) : null}
@@ -284,7 +319,11 @@ export function ReassignModal({
             {step === 'artist' && !busy && artists?.length === 0 ? (
               <div className="reid-state">
                 <div className="reid-state-icon">🔍</div>
-                <p>No artists matched that search on this source.</p>
+                <p>
+                  {t('artist.reassignModal.noArtists', {
+                    defaultValue: 'No artists matched that search on this source.',
+                  })}
+                </p>
               </div>
             ) : null}
 
@@ -297,7 +336,11 @@ export function ReassignModal({
                     />
                     <div className="reid-result-info">
                       <div className="reid-result-title">{row.name}</div>
-                      <div className="reid-result-release">Pick to see their releases</div>
+                      <div className="reid-result-release">
+                        {t('artist.reassignModal.pickReleases', {
+                          defaultValue: 'Pick to see their releases',
+                        })}
+                      </div>
                     </div>
                     <div className="reid-result-meta">
                       <span className="reid-result-check" />
@@ -315,7 +358,12 @@ export function ReassignModal({
             {step === 'album' && !busy && albums?.length === 0 ? (
               <div className="reid-state">
                 <div className="reid-state-icon">💿</div>
-                <p>No releases found for {artist?.name} on this source.</p>
+                <p>
+                  {t('artist.reassignModal.noReleases', {
+                    defaultValue: 'No releases found for {{artist}} on this source.',
+                    artist: artist?.name ?? '',
+                  })}
+                </p>
               </div>
             ) : null}
 
@@ -328,7 +376,10 @@ export function ReassignModal({
                     />
                     <div className="reid-result-info">
                       <div className="reid-result-title">{row.name}</div>
-                      <div className="reid-result-release">{albumBits(row) || 'release'}</div>
+                      <div className="reid-result-release">
+                        {albumBits(row) ||
+                          t('artist.reassignModal.releaseFallback', { defaultValue: 'release' })}
+                      </div>
                     </div>
                     <div className="reid-result-meta">
                       <span className="reid-result-check" />
@@ -366,7 +417,11 @@ export function ReassignModal({
                     </span>
                     <span className="reassign-row-arrow">{p.mapped ? '→' : '✕'}</span>
                     <span className="reassign-row-target">
-                      {p.mapped ? p.target_title : 'stays with the current artist'}
+                      {p.mapped
+                        ? p.target_title
+                        : t('artist.reassignModal.staysWithArtist', {
+                            defaultValue: 'stays with the current artist',
+                          })}
                     </span>
                     <span className="reassign-row-why">{describeMatch(p)}</span>
                   </div>
@@ -377,8 +432,10 @@ export function ReassignModal({
 
           <div className="reid-footer">
             <span className="reid-replace-text">
-              The files move to the new release, nothing is copied. For one song that belongs on an
-              album you already have, pick Use a file I have on that album&apos;s missing row.
+              {t('artist.reassignModal.replaceInfo', {
+                defaultValue:
+                  "The files move to the new release, nothing is copied. For one song that belongs on an album you already have, pick Use a file I have on that album's missing row.",
+              })}
             </span>
             <div className="reid-footer-actions">
               {step !== 'artist' ? (
@@ -387,11 +444,11 @@ export function ReassignModal({
                   className="btn btn--secondary"
                   onClick={() => setStep(step === 'preview' ? 'album' : 'artist')}
                 >
-                  Back
+                  {t('artist.reassignModal.back', { defaultValue: 'Back' })}
                 </button>
               ) : null}
               <button type="button" className="btn btn--secondary" onClick={onClose}>
-                Cancel
+                {t('artist.reassignModal.cancel', { defaultValue: 'Cancel' })}
               </button>
               <button
                 type="button"
@@ -399,7 +456,9 @@ export function ReassignModal({
                 disabled={!canApply}
                 onClick={() => void apply()}
               >
-                {busy ? 'Working…' : 'Reassign'}
+                {busy
+                  ? t('artist.reassignModal.working', { defaultValue: 'Working…' })
+                  : t('artist.reassignModal.reassign', { defaultValue: 'Reassign' })}
               </button>
             </div>
           </div>

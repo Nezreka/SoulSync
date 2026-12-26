@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   type BulkEditValues,
   bulkEditTitle,
@@ -26,6 +28,7 @@ interface Props {
  * hid it outright for everyone else rather than showing disabled actions.
  */
 export function EnhancedBulkBar({ selected, isAdmin, onClear, onEdited }: Props) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
   const [tagging, setTagging] = useState(false);
   const trackIds = [...selected];
@@ -40,13 +43,31 @@ export function EnhancedBulkBar({ selected, isAdmin, onClear, onEdited }: Props)
       });
       const data = await response.json();
       if (!data.success) {
-        window.showToast?.(`ReplayGain: ${data.error}`, 'error');
+        window.showToast?.(
+          t('artist.enhancedBulkBar.rgError', {
+            defaultValue: 'ReplayGain: {{error}}',
+            error: data.error,
+          }),
+          'error',
+        );
         return;
       }
-      window.showToast?.(`ReplayGain analysis started for ${trackIds.length} tracks…`, 'info');
+      window.showToast?.(
+        t('artist.enhancedBulkBar.rgStarted', {
+          count: trackIds.length,
+          defaultValue_one: 'ReplayGain analysis started for {{count}} track…',
+          defaultValue_other: 'ReplayGain analysis started for {{count}} tracks…',
+        }),
+        'info',
+      );
       pollBatchRgStatus();
     } catch {
-      window.showToast?.('Failed to start batch ReplayGain analysis', 'error');
+      window.showToast?.(
+        t('artist.enhancedBulkBar.rgStartFailed', {
+          defaultValue: 'Failed to start batch ReplayGain analysis',
+        }),
+        'error',
+      );
     }
   };
 
@@ -59,7 +80,9 @@ export function EnhancedBulkBar({ selected, isAdmin, onClear, onEdited }: Props)
           <span className="enhanced-bulk-bar-count" id="enhanced-bulk-count">
             {trackIds.length}
           </span>
-          <span className="enhanced-bulk-bar-label">tracks selected</span>
+          <span className="enhanced-bulk-bar-label">
+            {t('artist.enhancedBulkBar.tracksSelected', { defaultValue: 'tracks selected' })}
+          </span>
         </div>
         <div className="enhanced-bulk-bar-actions">
           <button
@@ -67,7 +90,7 @@ export function EnhancedBulkBar({ selected, isAdmin, onClear, onEdited }: Props)
             className="btn btn--sm btn--secondary enhanced-bulk-btn"
             onClick={() => setEditing(true)}
           >
-            Edit selected
+            {t('artist.enhancedBulkBar.editSelected', { defaultValue: 'Edit selected' })}
           </button>
           <button
             type="button"
@@ -76,7 +99,7 @@ export function EnhancedBulkBar({ selected, isAdmin, onClear, onEdited }: Props)
             // the boundary without reading the old selection state.
             onClick={() => setTagging(true)}
           >
-            Write tags
+            {t('artist.enhancedBulkBar.writeTags', { defaultValue: 'Write tags' })}
           </button>
           <button
             type="button"
@@ -90,7 +113,7 @@ export function EnhancedBulkBar({ selected, isAdmin, onClear, onEdited }: Props)
             className="btn btn--sm btn--danger enhanced-bulk-btn"
             onClick={onClear}
           >
-            Clear
+            {t('artist.enhancedBulkBar.clear', { defaultValue: 'Clear' })}
           </button>
         </div>
       </div>
@@ -126,6 +149,7 @@ function BulkEditModal({
   onClose: () => void;
   onApplied: (updates: Record<string, unknown>) => void;
 }) {
+  const { t } = useTranslation();
   const [values, setValues] = useState<BulkEditValues>(EMPTY_BULK_EDIT);
 
   const set = (field: keyof BulkEditValues) => (e: { target: { value: string } }) =>
@@ -134,7 +158,10 @@ function BulkEditModal({
   const apply = async () => {
     const updates = bulkEditUpdates(values);
     if (Object.keys(updates).length === 0) {
-      window.showToast?.('No changes to apply', 'error');
+      window.showToast?.(
+        t('artist.enhancedBulkBar.noChanges', { defaultValue: 'No changes to apply' }),
+        'error',
+      );
       return;
     }
     try {
@@ -146,10 +173,23 @@ function BulkEditModal({
       const result = await response.json();
       if (!result.success) throw new Error(result.error);
 
-      window.showToast?.(`Updated ${result.updated_count} tracks`, 'success');
+      window.showToast?.(
+        t('artist.enhancedBulkBar.updated', {
+          count: result.updated_count,
+          defaultValue_one: 'Updated {{count}} track',
+          defaultValue_other: 'Updated {{count}} tracks',
+        }),
+        'success',
+      );
       onApplied(updates);
     } catch (error) {
-      window.showToast?.(`Bulk edit failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.enhancedBulkBar.bulkEditFailed', {
+          defaultValue: 'Bulk edit failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -163,62 +203,92 @@ function BulkEditModal({
           {/* Every field is "leave blank to skip": one value goes to many
               tracks, so an empty box must never mean "clear it on all". */}
           <div className="enhanced-bulk-modal-field">
-            <label>Track Number (leave blank to skip)</label>
+            <label>
+              {t('artist.enhancedBulkBar.fieldTrackNumber', {
+                defaultValue: 'Track Number (leave blank to skip)',
+              })}
+            </label>
             <input
               type="number"
               id="bulk-edit-track-number"
-              placeholder="Track number..."
+              placeholder={t('artist.enhancedBulkBar.placeholderTrackNumber', {
+                defaultValue: 'Track number...',
+              })}
               min="1"
               value={values.track_number}
               onChange={set('track_number')}
             />
           </div>
           <div className="enhanced-bulk-modal-field">
-            <label>BPM (leave blank to skip)</label>
+            <label>
+              {t('artist.enhancedBulkBar.fieldBpm', {
+                defaultValue: 'BPM (leave blank to skip)',
+              })}
+            </label>
             <input
               type="number"
               id="bulk-edit-bpm"
-              placeholder="BPM..."
+              placeholder={t('artist.enhancedBulkBar.placeholderBpm', {
+                defaultValue: 'BPM...',
+              })}
               step="0.1"
               value={values.bpm}
               onChange={set('bpm')}
             />
           </div>
           <div className="enhanced-bulk-modal-field">
-            <label>Style (leave blank to skip)</label>
+            <label>
+              {t('artist.enhancedBulkBar.fieldStyle', {
+                defaultValue: 'Style (leave blank to skip)',
+              })}
+            </label>
             <input
               type="text"
               id="bulk-edit-style"
-              placeholder="Style..."
+              placeholder={t('artist.enhancedBulkBar.placeholderStyle', {
+                defaultValue: 'Style...',
+              })}
               value={values.style}
               onChange={set('style')}
             />
           </div>
           <div className="enhanced-bulk-modal-field">
-            <label>Mood (leave blank to skip)</label>
+            <label>
+              {t('artist.enhancedBulkBar.fieldMood', {
+                defaultValue: 'Mood (leave blank to skip)',
+              })}
+            </label>
             <input
               type="text"
               id="bulk-edit-mood"
-              placeholder="Mood..."
+              placeholder={t('artist.enhancedBulkBar.placeholderMood', {
+                defaultValue: 'Mood...',
+              })}
               value={values.mood}
               onChange={set('mood')}
             />
           </div>
           <div className="enhanced-bulk-modal-field">
-            <label>Explicit</label>
+            <label>{t('artist.enhancedBulkBar.fieldExplicit', { defaultValue: 'Explicit' })}</label>
             <select id="bulk-edit-explicit" value={values.explicit} onChange={set('explicit')}>
-              <option value="">-- No change --</option>
-              <option value="0">No</option>
-              <option value="1">Yes</option>
+              <option value="">
+                {t('artist.enhancedBulkBar.optionNoChange', { defaultValue: '-- No change --' })}
+              </option>
+              <option value="0">
+                {t('artist.enhancedBulkBar.optionNo', { defaultValue: 'No' })}
+              </option>
+              <option value="1">
+                {t('artist.enhancedBulkBar.optionYes', { defaultValue: 'Yes' })}
+              </option>
             </select>
           </div>
         </div>
         <div className="enhanced-bulk-modal-footer">
           <button type="button" className="btn btn--sm btn--secondary" onClick={onClose}>
-            Cancel
+            {t('artist.enhancedBulkBar.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button type="button" className="btn btn--sm btn--primary" onClick={() => void apply()}>
-            Apply
+            {t('artist.enhancedBulkBar.apply', { defaultValue: 'Apply' })}
           </button>
         </div>
       </div>

@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { DiscographyBucket, DiscographyRelease } from '../-artist-detail.types';
 
 import {
@@ -11,12 +13,6 @@ import {
   sectionStatsLabels,
 } from '../-artist-detail.filters';
 import { ReleaseCard } from './release-card';
-
-const HEADINGS: Record<DiscographyBucket, string> = {
-  albums: 'Albums',
-  eps: 'EPs',
-  singles: 'Singles',
-};
 
 interface Props {
   bucket: DiscographyBucket;
@@ -46,6 +42,12 @@ export function DiscographySection({
   onOpen,
   onPlay,
 }: Props) {
+  const { t } = useTranslation();
+  const headings: Record<DiscographyBucket, string> = {
+    albums: t('artist.discographySection.headingAlbums', { defaultValue: 'Albums' }),
+    eps: t('artist.discographySection.headingEps', { defaultValue: 'EPs' }),
+    singles: t('artist.discographySection.headingSingles', { defaultValue: 'Singles' }),
+  };
   const counts = sectionCounts(releases, isMusicBrainz, filters);
   if (isSectionHidden(bucket, counts, filters)) return null;
 
@@ -67,7 +69,7 @@ export function DiscographySection({
   return (
     <div className="discography-section" id={`${bucket}-section`}>
       <div className="section-header">
-        <h3>{HEADINGS[bucket]}</h3>
+        <h3>{headings[bucket]}</h3>
         <div className="section-stats">
           <span id={`${bucket}-owned-count`}>{labels.owned}</span>
           <span id={`${bucket}-missing-count`}>{labels.missing}</span>

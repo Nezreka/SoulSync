@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { dateLocale, useTranslation } from '@/i18n';
 import { useHiddenPages } from '@/platform/features';
 import { appURL } from '@/platform/url-base';
 
@@ -22,10 +23,11 @@ function when(iso: string | null): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ''
-    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    : d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });
 }
 
 export function NewsSection({ artistName }: { artistName: string }) {
+  const { t } = useTranslation();
   const [stories, setStories] = useState<ArtistStory[]>([]);
   const newsHidden = useHiddenPages().includes('news');
 
@@ -47,7 +49,9 @@ export function NewsSection({ artistName }: { artistName: string }) {
   if (!stories.length) return null;
   return (
     <div className="artist-concerts-section" data-artist-news="">
-      <h3 className="artist-concerts-title">In the news</h3>
+      <h3 className="artist-concerts-title">
+        {t('artist.news.title', { defaultValue: 'In the news' })}
+      </h3>
       <div className="artist-concerts-block">
         <ul className="artist-concerts-list">
           {stories.map((s) => (
@@ -70,7 +74,7 @@ export function NewsSection({ artistName }: { artistName: string }) {
         {/* the rest lives on the News page, unless this profile hid it */}
         {!newsHidden && (
           <a className="artist-concert-link" href={appURL('/news')} data-all-news="">
-            All music news
+            {t('artist.news.allNews', { defaultValue: 'All music news' })}
           </a>
         )}
       </div>

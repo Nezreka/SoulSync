@@ -341,7 +341,7 @@ describe('ArtistMetaPanel', () => {
     );
     fireEvent.click(screen.getByText('Sync'));
     await waitFor(() =>
-      expect(window.showToast).toHaveBeenCalledWith('Aphex Twin: +1 albums, +5 tracks', 'success'),
+      expect(window.showToast).toHaveBeenCalledWith('Aphex Twin: +1 album, +5 tracks', 'success'),
     );
     expect(onReload).toHaveBeenCalled();
   });

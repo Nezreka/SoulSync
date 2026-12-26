@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { DiscographyBucket } from '../-artist-detail.types';
 
 import { type DiscographyFilterState, liveToggleLabel } from '../-artist-detail.filters';
@@ -15,17 +17,9 @@ interface Props {
   onToggleEnhanced: (enabled: boolean) => void;
 }
 
-const CATEGORIES: { value: DiscographyBucket; label: string }[] = [
-  { value: 'albums', label: 'Albums' },
-  { value: 'eps', label: 'EPs' },
-  { value: 'singles', label: 'Singles' },
-];
+const CATEGORIES: DiscographyBucket[] = ['albums', 'eps', 'singles'];
 
-const OWNERSHIP: { value: DiscographyFilterState['ownership']; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'owned', label: 'Owned' },
-  { value: 'missing', label: 'Missing' },
-];
+const OWNERSHIP: DiscographyFilterState['ownership'][] = ['all', 'owned', 'missing'];
 
 /**
  * The discography filter bar, from #discography-filters in index.html and the
@@ -45,6 +39,18 @@ export function DiscographyFilters({
   enhanced,
   onToggleEnhanced,
 }: Props) {
+  const { t } = useTranslation();
+  const categoryLabel: Record<DiscographyBucket, string> = {
+    albums: t('artist.discographyFilters.categoryAlbums', { defaultValue: 'Albums' }),
+    eps: t('artist.discographyFilters.categoryEps', { defaultValue: 'EPs' }),
+    singles: t('artist.discographyFilters.categorySingles', { defaultValue: 'Singles' }),
+  };
+  const ownershipLabel: Record<DiscographyFilterState['ownership'], string> = {
+    all: t('artist.discographyFilters.ownershipAll', { defaultValue: 'All' }),
+    owned: t('artist.discographyFilters.ownershipOwned', { defaultValue: 'Owned' }),
+    missing: t('artist.discographyFilters.ownershipMissing', { defaultValue: 'Missing' }),
+  };
+
   const toggleCategory = (value: DiscographyBucket) =>
     onChange({
       ...filters,
@@ -64,8 +70,10 @@ export function DiscographyFilters({
       {/* Enhanced replaces the discography entirely, so the filters that only
           describe the discography are hidden rather than left inert. */}
       <div className="filter-group" style={enhanced ? { display: 'none' } : undefined}>
-        <span className="filter-label">Show</span>
-        {CATEGORIES.map(({ value, label }) => (
+        <span className="filter-label">
+          {t('artist.discographyFilters.show', { defaultValue: 'Show' })}
+        </span>
+        {CATEGORIES.map((value) => (
           <button
             key={value}
             type="button"
@@ -74,7 +82,7 @@ export function DiscographyFilters({
             data-value={value}
             onClick={() => toggleCategory(value)}
           >
-            {label}
+            {categoryLabel[value]}
           </button>
         ))}
       </div>
@@ -82,7 +90,9 @@ export function DiscographyFilters({
       <div className="filter-divider" style={enhanced ? { display: 'none' } : undefined} />
 
       <div className="filter-group" style={enhanced ? { display: 'none' } : undefined}>
-        <span className="filter-label">Include</span>
+        <span className="filter-label">
+          {t('artist.discographyFilters.include', { defaultValue: 'Include' })}
+        </span>
         <button
           type="button"
           className={cls(filters.content.live)}
@@ -101,7 +111,7 @@ export function DiscographyFilters({
           data-value="compilations"
           onClick={() => toggleContent('compilations')}
         >
-          Compilations
+          {t('artist.discographyFilters.compilations', { defaultValue: 'Compilations' })}
         </button>
         <button
           type="button"
@@ -110,7 +120,7 @@ export function DiscographyFilters({
           data-value="featured"
           onClick={() => toggleContent('featured')}
         >
-          Featured
+          {t('artist.discographyFilters.featured', { defaultValue: 'Featured' })}
         </button>
       </div>
 
@@ -121,8 +131,10 @@ export function DiscographyFilters({
         <>
           <div className="filter-divider" style={enhanced ? { display: 'none' } : undefined} />
           <div className="filter-group" style={enhanced ? { display: 'none' } : undefined}>
-            <span className="filter-label">Status</span>
-            {OWNERSHIP.map(({ value, label }) => (
+            <span className="filter-label">
+              {t('artist.discographyFilters.status', { defaultValue: 'Status' })}
+            </span>
+            {OWNERSHIP.map((value) => (
               <button
                 key={value}
                 type="button"
@@ -131,7 +143,7 @@ export function DiscographyFilters({
                 data-value={value}
                 onClick={() => selectOwnership(value)}
               >
-                {label}
+                {ownershipLabel[value]}
               </button>
             ))}
           </div>
@@ -143,15 +155,20 @@ export function DiscographyFilters({
           hides it, and other sources are exactly what a source artist has. */}
       <div className="filter-divider" style={enhanced ? { display: 'none' } : undefined} />
       <div className="filter-group" style={enhanced ? { display: 'none' } : undefined}>
-        <span className="filter-label">Sources</span>
+        <span className="filter-label">
+          {t('artist.discographyFilters.sources', { defaultValue: 'Sources' })}
+        </span>
         <button
           type="button"
           className={cls(gapFillEnabled)}
           id="gapfill-toggle-btn"
-          title="Also list releases your other metadata sources know about — shown in the sections below with a source badge (#1067)"
+          title={t('artist.discographyFilters.otherSourcesTitle', {
+            defaultValue:
+              'Also list releases your other metadata sources know about — shown in the sections below with a source badge (#1067)',
+          })}
           onClick={onToggleGapFill}
         >
-          + Other sources
+          {t('artist.discographyFilters.otherSources', { defaultValue: '+ Other sources' })}
         </button>
       </div>
 
@@ -159,7 +176,9 @@ export function DiscographyFilters({
         <>
           <div className="filter-divider" />
           <div className="filter-group">
-            <span className="filter-label">View</span>
+            <span className="filter-label">
+              {t('artist.discographyFilters.view', { defaultValue: 'View' })}
+            </span>
             {/* "Standard" and "Enhanced" described how much UI you got, not what
                 you were looking at. They are two different SOURCES: the releases
                 a metadata provider says this artist put out, versus the ones
@@ -171,19 +190,23 @@ export function DiscographyFilters({
               type="button"
               className={`enhanced-view-toggle-btn${enhanced ? '' : ' active'}`}
               data-view="standard"
-              title="Everything this artist released, from your metadata sources"
+              title={t('artist.discographyFilters.discographyViewTitle', {
+                defaultValue: 'Everything this artist released, from your metadata sources',
+              })}
               onClick={() => onToggleEnhanced(false)}
             >
-              Discography
+              {t('artist.discographyFilters.viewDiscography', { defaultValue: 'Discography' })}
             </button>
             <button
               type="button"
               className={`enhanced-view-toggle-btn${enhanced ? ' active' : ''}`}
               data-view="enhanced"
-              title="What you actually own, with tags, quality and bulk editing"
+              title={t('artist.discographyFilters.libraryViewTitle', {
+                defaultValue: 'What you actually own, with tags, quality and bulk editing',
+              })}
               onClick={() => onToggleEnhanced(true)}
             >
-              Your library
+              {t('artist.discographyFilters.viewLibrary', { defaultValue: 'Your library' })}
             </button>
           </div>
         </>

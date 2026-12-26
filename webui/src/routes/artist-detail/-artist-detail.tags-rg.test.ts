@@ -99,7 +99,7 @@ describe('single-track tag preview + write', () => {
       server_sync: { synced: 0, failed: 1 },
     });
     expect(await writeTagsRequest(9, false, true, 'jellyfin')).toBe(
-      'Tags written successfully (1 fields) — server sync failed',
+      'Tags written successfully (1 field) — server sync failed',
     );
 
     stubFetchSequence({ success: false, error: 'locked' });

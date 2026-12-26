@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ReorganizeQueueItem, ReorganizeSnapshot } from '../-artist-detail.reorganize';
 
 import {
@@ -29,6 +31,7 @@ export function ReorganizeStatusPanel({
   /** The enhanced view re-fetches after a batch for THIS artist finishes. */
   onReload: () => void;
 }) {
+  const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<ReorganizeSnapshot | null>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -65,7 +68,8 @@ export function ReorganizeStatusPanel({
             <>
               <span className="reorg-panel-spinner" />
               <span className="reorg-panel-active-text">
-                Reorganizing <strong>{reorgDisplayLabel(active)}</strong>
+                {t('artist.reorganizePanel.reorganizing', { defaultValue: 'Reorganizing' })}{' '}
+                <strong>{reorgDisplayLabel(active)}</strong>
                 {(active.progress_total || 0) > 0
                   ? ` (${active.progress_processed || 0}/${active.progress_total} · ${Math.round(((active.progress_processed || 0) / (active.progress_total || 1)) * 100)}%)`
                   : ''}
@@ -75,7 +79,11 @@ export function ReorganizeStatusPanel({
           ) : queued.length > 0 ? (
             <>
               <span className="reorg-panel-spinner" />
-              <span className="reorg-panel-active-text">Reorganize queue starting…</span>
+              <span className="reorg-panel-active-text">
+                {t('artist.reorganizePanel.queueStarting', {
+                  defaultValue: 'Reorganize queue starting…',
+                })}
+              </span>
             </>
           ) : (
             <>
@@ -84,19 +92,43 @@ export function ReorganizeStatusPanel({
               />
               <span className="reorg-panel-active-text">
                 {[
-                  doneCount > 0 ? `${doneCount} reorganized` : '',
-                  failedCount > 0 ? `${failedCount} failed` : '',
+                  doneCount > 0
+                    ? t('artist.reorganizePanel.doneCount', {
+                        count: doneCount,
+                        defaultValue_one: '{{count}} reorganized',
+                        defaultValue_other: '{{count}} reorganized',
+                      })
+                    : '',
+                  failedCount > 0
+                    ? t('artist.reorganizePanel.failedCount', {
+                        count: failedCount,
+                        defaultValue_one: '{{count}} failed',
+                        defaultValue_other: '{{count}} failed',
+                      })
+                    : '',
                 ]
                   .filter(Boolean)
-                  .join(', ') || 'Recent activity'}
+                  .join(', ') ||
+                  t('artist.reorganizePanel.recentActivity', { defaultValue: 'Recent activity' })}
               </span>
             </>
           )}
         </div>
         <div className="reorg-panel-compact-right">
           {queued.length > 0 ? (
-            <span className="reorg-panel-queue-badge" title={`${queued.length} waiting in queue`}>
-              +{queued.length} queued
+            <span
+              className="reorg-panel-queue-badge"
+              title={t('artist.reorganizePanel.waitingTitle', {
+                count: queued.length,
+                defaultValue_one: '{{count}} waiting in queue',
+                defaultValue_other: '{{count}} waiting in queue',
+              })}
+            >
+              {t('artist.reorganizePanel.queuedBadge', {
+                count: queued.length,
+                defaultValue_one: '+{{count}} queued',
+                defaultValue_other: '+{{count}} queued',
+              })}
             </span>
           ) : null}
           <span className="reorg-panel-chevron">{expanded ? '▾' : '▸'}</span>
@@ -110,7 +142,12 @@ export function ReorganizeStatusPanel({
           {queued.length > 0 ? (
             <>
               <div className="reorg-panel-section-header">
-                <span>Queued ({queued.length})</span>
+                <span>
+                  {t('artist.reorganizePanel.queuedHeader', {
+                    defaultValue: 'Queued ({{n}})',
+                    n: queued.length,
+                  })}
+                </span>
                 <button
                   className="reorg-panel-clear-btn"
                   type="button"
@@ -119,7 +156,7 @@ export function ReorganizeStatusPanel({
                     void clearReorganizeQueueRequest();
                   }}
                 >
-                  Cancel All
+                  {t('artist.reorganizePanel.cancelAll', { defaultValue: 'Cancel All' })}
                 </button>
               </div>
               <div className="reorg-panel-list">
@@ -133,7 +170,7 @@ export function ReorganizeStatusPanel({
           {recentVisible.length > 0 ? (
             <>
               <div className="reorg-panel-section-header">
-                <span>Recent</span>
+                <span>{t('artist.reorganizePanel.recent', { defaultValue: 'Recent' })}</span>
               </div>
               <div className="reorg-panel-list">
                 {recentVisible.slice(0, 6).map((item, index) => (
@@ -149,15 +186,21 @@ export function ReorganizeStatusPanel({
 }
 
 function ActiveCard({ active }: { active: ReorganizeQueueItem }) {
+  const { t } = useTranslation();
   const total = active.progress_total || 0;
   const done = active.progress_processed || 0;
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
   return (
     <div className="reorg-panel-active-card">
       <div className="reorg-panel-active-title">
-        {active.album_title || 'Unknown album'}
+        {active.album_title ||
+          t('artist.reorganizePanel.unknownAlbum', { defaultValue: 'Unknown album' })}
         {isCrossArtist(active) ? (
-          <span className="reorg-panel-cross-artist"> {active.artist_name || 'other artist'}</span>
+          <span className="reorg-panel-cross-artist">
+            {' '}
+            {active.artist_name ||
+              t('artist.reorganizePanel.otherArtist', { defaultValue: 'other artist' })}
+          </span>
         ) : null}
       </div>
       <div className="reorg-panel-progress-track">
@@ -173,11 +216,31 @@ function ActiveCard({ active }: { active: ReorganizeQueueItem }) {
           <span className="reorg-panel-current-track">{active.current_track}</span>
         ) : null}
         <span className="reorg-panel-counters">
-          <span className="ok">{active.moved || 0} moved</span>
+          <span className="ok">
+            {t('artist.reorganizePanel.movedCount', {
+              count: active.moved || 0,
+              defaultValue_one: '{{count}} moved',
+              defaultValue_other: '{{count}} moved',
+            })}
+          </span>
           {(active.skipped || 0) > 0 ? (
-            <span className="warn">{active.skipped} skipped</span>
+            <span className="warn">
+              {t('artist.reorganizePanel.skippedCount', {
+                count: active.skipped,
+                defaultValue_one: '{{count}} skipped',
+                defaultValue_other: '{{count}} skipped',
+              })}
+            </span>
           ) : null}
-          {(active.failed || 0) > 0 ? <span className="fail">{active.failed} failed</span> : null}
+          {(active.failed || 0) > 0 ? (
+            <span className="fail">
+              {t('artist.reorganizePanel.failedCount', {
+                count: active.failed,
+                defaultValue_one: '{{count}} failed',
+                defaultValue_other: '{{count}} failed',
+              })}
+            </span>
+          ) : null}
         </span>
       </div>
     </div>
@@ -185,18 +248,25 @@ function ActiveCard({ active }: { active: ReorganizeQueueItem }) {
 }
 
 function QueuedRow({ item, position }: { item: ReorganizeQueueItem; position: number }) {
+  const { t } = useTranslation();
   return (
     <div className="reorg-panel-row queued-row">
       <span className="reorg-panel-row-pos">#{position}</span>
       <div className="reorg-panel-row-body">
-        <div className="reorg-panel-row-title">{item.album_title || 'Unknown album'}</div>
+        <div className="reorg-panel-row-title">
+          {item.album_title ||
+            t('artist.reorganizePanel.unknownAlbum', { defaultValue: 'Unknown album' })}
+        </div>
         {isCrossArtist(item) ? (
-          <div className="reorg-panel-row-sub">{item.artist_name || 'other artist'}</div>
+          <div className="reorg-panel-row-sub">
+            {item.artist_name ||
+              t('artist.reorganizePanel.otherArtist', { defaultValue: 'other artist' })}
+          </div>
         ) : null}
       </div>
       <button
         className="reorg-panel-cancel-btn"
-        title="Cancel"
+        title={t('artist.reorganizePanel.cancel', { defaultValue: 'Cancel' })}
         type="button"
         onClick={(e) => {
           e.stopPropagation();
@@ -210,6 +280,7 @@ function QueuedRow({ item, position }: { item: ReorganizeQueueItem; position: nu
 }
 
 function RecentRow({ item }: { item: ReorganizeQueueItem }) {
+  const { t } = useTranslation();
   const tone = classifyReorganizeOutcome({
     result_status: item.result_status,
     failed: item.failed,
@@ -217,7 +288,7 @@ function RecentRow({ item }: { item: ReorganizeQueueItem }) {
   const cls = item.status === 'cancelled' ? 'cancelled' : tone;
   let sub =
     item.status === 'cancelled'
-      ? 'Cancelled'
+      ? t('artist.reorganizePanel.cancelled', { defaultValue: 'Cancelled' })
       : formatReorganizeResultMessage({
           result_status: item.result_status,
           moved: item.moved,
@@ -225,12 +296,16 @@ function RecentRow({ item }: { item: ReorganizeQueueItem }) {
           failed: item.failed,
           errors: item.error ? [{ error: item.error }] : [],
         });
-  if (isCrossArtist(item)) sub = `${item.artist_name || 'other artist'} — ${sub}`;
+  if (isCrossArtist(item))
+    sub = `${item.artist_name || t('artist.reorganizePanel.otherArtist', { defaultValue: 'other artist' })} — ${sub}`;
   return (
     <div className={`reorg-panel-row recent-row ${cls}`}>
       <span className={`reorg-panel-row-icon ${cls}`} />
       <div className="reorg-panel-row-body">
-        <div className="reorg-panel-row-title">{item.album_title || 'Unknown album'}</div>
+        <div className="reorg-panel-row-title">
+          {item.album_title ||
+            t('artist.reorganizePanel.unknownAlbum', { defaultValue: 'Unknown album' })}
+        </div>
         <div className="reorg-panel-row-sub">{sub}</div>
       </div>
     </div>

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedAlbum, EnhancedData } from '../-artist-detail.enhanced';
 import type { ArtistInfo } from '../-artist-detail.types';
 
@@ -8,6 +10,7 @@ import { getServiceUrl } from '../-artist-detail.enhanced-album';
 import { foldUpdatedData, runEnrichmentRequest } from '../-artist-detail.enrich-match';
 import {
   artistDisplayName,
+  artistEditFieldLabel,
   artistEditValue,
   artistEnrichServices,
   artistMatchChips,
@@ -44,6 +47,7 @@ interface Props {
  * monograms with the open/rematch actions behind a click.
  */
 export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPatched }: Props) {
+  const { t } = useTranslation();
   const [imageBroken, setImageBroken] = useState(false);
   const [formVisible, setFormVisible] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -91,10 +95,22 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
         window.showToast?.(message, tone);
         if (changed) onReload();
       } else {
-        window.showToast?.(`Sync failed: ${data.error}`, 'error');
+        window.showToast?.(
+          t('artist.metaPanel.syncFailed', {
+            defaultValue: 'Sync failed: {{error}}',
+            error: String(data.error),
+          }),
+          'error',
+        );
       }
     } catch (error) {
-      window.showToast?.(`Sync failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.metaPanel.syncFailed', {
+          defaultValue: 'Sync failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
     setSyncing(false);
   };
@@ -102,7 +118,10 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
   const save = async () => {
     const updates = collectArtistMetaUpdates(artist, formValues);
     if (Object.keys(updates).length === 0) {
-      window.showToast?.('No changes to save', 'error');
+      window.showToast?.(
+        t('artist.metaPanel.noChanges', { defaultValue: 'No changes to save' }),
+        'error',
+      );
       return;
     }
     try {
@@ -120,11 +139,20 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
       }
       onArtistPatched();
       window.showToast?.(
-        `Artist metadata saved (${(result.updated_fields || []).join(', ')})`,
+        t('artist.metaPanel.saved', {
+          defaultValue: 'Artist metadata saved ({{fields}})',
+          fields: (result.updated_fields || []).join(', '),
+        }),
         'success',
       );
     } catch (error) {
-      window.showToast?.(`Failed to save: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.metaPanel.saveFailed', {
+          defaultValue: 'Failed to save: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -167,7 +195,9 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
             </div>
           )}
           <div className="enhanced-artist-meta-info">
-            <div className="lib-eyebrow">In your library</div>
+            <div className="lib-eyebrow">
+              {t('artist.metaPanel.inLibrary', { defaultValue: 'In your library' })}
+            </div>
             <div className="enhanced-artist-meta-name">{name}</div>
             <div className="lib-artist-stats" data-testid="library-stats">
               {sentence.map((part, i) => (
@@ -187,7 +217,9 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
           <button
             className="enhanced-sync-btn lib-btn"
             type="button"
-            title="Validate files — removes stale entries for tracks no longer on disk"
+            title={t('artist.metaPanel.syncTitle', {
+              defaultValue: 'Validate files — removes stale entries for tracks no longer on disk',
+            })}
             disabled={syncing}
             onClick={(e) => {
               e.stopPropagation();
@@ -195,16 +227,23 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
             }}
           >
             <RefreshIcon className={syncing ? 'lib-spin' : undefined} />
-            <span>{syncing ? 'Syncing…' : 'Sync'}</span>
+            <span>
+              {syncing
+                ? t('artist.metaPanel.syncing', { defaultValue: 'Syncing…' })
+                : t('artist.metaPanel.sync', { defaultValue: 'Sync' })}
+            </span>
           </button>
           <button
             className="enhanced-sync-btn lib-btn"
             type="button"
-            title="Reorganize all albums for this artist using your configured download template"
+            title={t('artist.metaPanel.reorganizeTitle', {
+              defaultValue:
+                'Reorganize all albums for this artist using your configured download template',
+            })}
             onClick={() => setReorganizingAll(true)}
           >
             <FolderIcon />
-            <span>Reorganize all</span>
+            <span>{t('artist.metaPanel.reorganizeAll', { defaultValue: 'Reorganize all' })}</span>
           </button>
 
           {isAdmin ? (
@@ -226,16 +265,20 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
                         artistId: artist.id,
                       }).then(applyOutcome),
                   }))}
-                  heading="Pull metadata from"
-                  trigger={(t) => (
+                  heading={t('artist.metaPanel.pullMetadataHeading', {
+                    defaultValue: 'Pull metadata from',
+                  })}
+                  trigger={(menuProps) => (
                     <button
                       className="enhanced-enrich-btn lib-btn"
                       type="button"
-                      title="Pull fresh metadata for this artist from one source"
-                      {...t}
+                      title={t('artist.metaPanel.enrichTitle', {
+                        defaultValue: 'Pull fresh metadata for this artist from one source',
+                      })}
+                      {...menuProps}
                     >
                       <SparkleIcon />
-                      <span>Enrich</span>
+                      <span>{t('artist.metaPanel.enrich', { defaultValue: 'Enrich' })}</span>
                       <span className="lib-btn-caret" aria-hidden="true">
                         ▾
                       </span>
@@ -254,7 +297,11 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
                 }}
               >
                 <PencilIcon />
-                <span>{formVisible ? 'Done' : 'Edit metadata'}</span>
+                <span>
+                  {formVisible
+                    ? t('artist.metaPanel.done', { defaultValue: 'Done' })
+                    : t('artist.metaPanel.editMetadata', { defaultValue: 'Edit metadata' })}
+                </span>
               </button>
             </>
           ) : null}
@@ -264,7 +311,11 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
       <div className="lib-artist-foot">
         <div
           className="lib-quality"
-          title={`${quality.lossless} lossless · ${quality.lossy} lossy`}
+          title={t('artist.metaPanel.qualityTitle', {
+            defaultValue: '{{lossless}} lossless · {{lossy}} lossy',
+            lossless: quality.lossless,
+            lossy: quality.lossy,
+          })}
         >
           <div className="lib-quality-bar" aria-hidden="true">
             <span
@@ -296,12 +347,12 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
         <div className="enhanced-artist-meta-grid">
           {ARTIST_EDIT_FIELDS.map((field) => (
             <div className={`enhanced-meta-field${field.wide ? ' wide' : ''}`} key={field.key}>
-              <label className="enhanced-meta-field-label">{field.label}</label>
+              <label className="enhanced-meta-field-label">{artistEditFieldLabel(field)}</label>
               {field.textarea ? (
                 <textarea
                   className="enhanced-meta-field-input"
                   data-field={field.key}
-                  placeholder={`${field.label}...`}
+                  placeholder={`${artistEditFieldLabel(field)}...`}
                   value={formValues[field.key] ?? ''}
                   onChange={(e) =>
                     setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
@@ -312,7 +363,7 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
                   type="text"
                   className="enhanced-meta-field-input"
                   data-field={field.key}
-                  placeholder={`${field.label}...`}
+                  placeholder={`${artistEditFieldLabel(field)}...`}
                   value={formValues[field.key] ?? ''}
                   onChange={(e) =>
                     setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
@@ -328,17 +379,20 @@ export function ArtistMetaPanel({ artist, albums, isAdmin, onReload, onArtistPat
             type="button"
             onClick={() => {
               setFormValues(readForm(artist));
-              window.showToast?.('Reverted to saved values', 'success');
+              window.showToast?.(
+                t('artist.metaPanel.reverted', { defaultValue: 'Reverted to saved values' }),
+                'success',
+              );
             }}
           >
-            Revert
+            {t('artist.metaPanel.revert', { defaultValue: 'Revert' })}
           </button>
           <button
             className="enhanced-meta-save-btn lib-btn primary"
             type="button"
             onClick={() => void save()}
           >
-            Save Changes
+            {t('artist.metaPanel.saveChanges', { defaultValue: 'Save Changes' })}
           </button>
         </div>
       </div>

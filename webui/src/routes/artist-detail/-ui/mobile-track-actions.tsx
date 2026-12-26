@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedTrack } from '../-artist-detail.enhanced';
 
 import { BodyPortal } from './portal';
@@ -35,6 +37,7 @@ export function MobileTrackActions({
   onMissingManage?: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const run = (action: () => void) => () => {
     onClose();
     action();
@@ -49,52 +52,65 @@ export function MobileTrackActions({
     <BodyPortal>
       <div className="mobile-popover-overlay" onClick={onClose} />
       <div className="enhanced-mobile-actions-popover">
-        <div className="popover-title">{String(track.title || 'Track')}</div>
+        <div className="popover-title">
+          {String(
+            track.title || t('artist.mobileTrackActions.trackFallback', { defaultValue: 'Track' }),
+          )}
+        </div>
         {missing && onMissingManage ? (
           <button type="button" onClick={run(onMissingManage)}>
-            <span className="popover-icon">＋</span>Manage missing track
+            <span className="popover-icon">＋</span>
+            {t('artist.mobileTrackActions.manageMissing', { defaultValue: 'Manage missing track' })}
           </button>
         ) : null}
         {missing && actionable ? (
           <button type="button" onClick={run(onQueue)}>
-            <span className="popover-icon">+</span>Queue and download
+            <span className="popover-icon">+</span>
+            {t('artist.mobileTrackActions.queueDownload', { defaultValue: 'Queue and download' })}
           </button>
         ) : null}
         {hasFile ? (
           <>
             <button type="button" onClick={run(onPlay)}>
-              <span className="popover-icon">▶</span>Play
+              <span className="popover-icon">▶</span>
+              {t('artist.mobileTrackActions.play', { defaultValue: 'Play' })}
             </button>
             <button type="button" onClick={run(onQueue)}>
-              <span className="popover-icon">+</span>Add to Queue
+              <span className="popover-icon">+</span>
+              {t('artist.mobileTrackActions.addToQueue', { defaultValue: 'Add to Queue' })}
             </button>
           </>
         ) : null}
         {onAddToPlaylist ? (
           <button type="button" onClick={run(onAddToPlaylist)}>
-            <span className="popover-icon">≡</span>Add to playlist
+            <span className="popover-icon">≡</span>
+            {t('artist.mobileTrackActions.addToPlaylist', { defaultValue: 'Add to playlist' })}
           </button>
         ) : null}
         {isAdmin && hasFile ? (
           <button type="button" onClick={run(onTagPreview)}>
-            <span className="popover-icon">✎</span>Write Tags
+            <span className="popover-icon">✎</span>
+            {t('artist.mobileTrackActions.writeTags', { defaultValue: 'Write Tags' })}
           </button>
         ) : null}
         {isAdmin && !missing ? (
           <>
             <button type="button" onClick={run(onSourceInfo)}>
-              <span className="popover-icon">ℹ</span>Source Info
+              <span className="popover-icon">ℹ</span>
+              {t('artist.mobileTrackActions.sourceInfo', { defaultValue: 'Source Info' })}
             </button>
             <button type="button" onClick={run(onRedownload)}>
-              <span className="popover-icon">↻</span>Redownload Track
+              <span className="popover-icon">↻</span>
+              {t('artist.mobileTrackActions.redownloadTrack', { defaultValue: 'Redownload Track' })}
             </button>
             <button type="button" className="popover-delete" onClick={run(onDelete)}>
-              <span className="popover-icon">✕</span>Delete Track
+              <span className="popover-icon">✕</span>
+              {t('artist.mobileTrackActions.deleteTrack', { defaultValue: 'Delete Track' })}
             </button>
           </>
         ) : null}
         <button type="button" className="popover-cancel" onClick={onClose}>
-          Cancel
+          {t('artist.mobileTrackActions.cancel', { defaultValue: 'Cancel' })}
         </button>
       </div>
     </BodyPortal>
