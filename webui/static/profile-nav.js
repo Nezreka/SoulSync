@@ -71,7 +71,11 @@
         var p = livePerms(profile);
         if (!p) return !canDownload(profile);
         if (p.on('requests.moderate') || p.on('requests.see_all')) return true;
-        if (side === 'video') return p.mode('movies') === 'ask' || p.mode('tv') === 'ask';
+        if (side === 'video') {
+            // anime asks land on the video page too, once the anime rows count
+            var anime = p.get() && p.get().anime && p.mode('anime') === 'ask';
+            return p.mode('movies') === 'ask' || p.mode('tv') === 'ask' || !!anime;
+        }
         // a profile whose game Gets need approval asks on the games side's page
         if (side === 'games') return p.mode('games') === 'ask';
         // audiobook and episode asks land on the music side's page too (#2188)

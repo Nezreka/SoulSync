@@ -48,6 +48,9 @@ export function pickKey(item: PickItem): string {
 function kindWord(item: PickItem): string {
   if (item.source === 'music') return item.group.kind === 'album' ? 'Album' : 'Track';
   if (item.source === 'media') return 'Audiobook';
+  if (item.video.anime && item.video.kind !== 'movie') {
+    return item.video.kind === 'show' ? 'Anime' : 'Anime episode';
+  }
   return { movie: 'Movie', show: 'Show', episode: 'Episode' }[item.video.kind];
 }
 

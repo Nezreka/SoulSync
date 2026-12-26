@@ -54,12 +54,14 @@ export function normalizeQuota(raw: Partial<RequestQuota> | null | undefined): R
 
 const ACQUISITION_KINDS = ['music', 'movie', 'tv', 'audiobook'] as const;
 
-/** every kind automatic unless the payload says manual (#2199). */
+/** every kind automatic unless the payload says manual (#2199). anime with
+ *  nothing said reads tv's, as the server does. */
 export function normalizeModes(
   raw: Partial<AcquisitionModes> | null | undefined,
 ): AcquisitionModes {
   const out = {} as AcquisitionModes;
   for (const kind of ACQUISITION_KINDS) out[kind] = raw?.[kind] === 'manual' ? 'manual' : 'auto';
+  out.anime = raw?.anime === 'manual' || raw?.anime === 'auto' ? raw.anime : out.tv;
   return out;
 }
 
@@ -82,6 +84,7 @@ export async function fetchMusicRequests(profileId: number): Promise<MusicReques
     asksFirst: payload.asks_first === true,
     quota: normalizeQuota(payload.quota),
     acquisition: normalizeModes(payload.acquisition),
+    animeSide: payload.anime_side === true,
     awaiting: Number(payload.awaiting) || 0,
   };
 }
@@ -299,11 +302,15 @@ export const AWAITING_QUERY_KEY = [...REQUESTS_QUERY_KEY, 'awaiting'] as const;
 /** the modes, and whether this viewer may change them (an admin): Settings
  *  shows its approval cards only then */
 export async function fetchAcquisitionModes(profileId: number): Promise<AcquisitionSettings> {
-  const payload = await readJson<Ok & { modes?: Partial<AcquisitionModes>; may_change?: boolean }>(
-    apiClient.get('requests/acquisition', { headers: headersFor(profileId) }),
-  );
+  const payload = await readJson<
+    Ok & { modes?: Partial<AcquisitionModes>; may_change?: boolean; anime_side?: boolean }
+  >(apiClient.get('requests/acquisition', { headers: headersFor(profileId) }));
   assertOk(payload, 'Could not load the approval settings');
-  return { modes: normalizeModes(payload.modes), mayChange: payload.may_change === true };
+  return {
+    modes: normalizeModes(payload.modes),
+    mayChange: payload.may_change === true,
+    animeSide: payload.anime_side === true,
+  };
 }
 
 /** admin: save how approved requests download, for the kinds that changed. */

@@ -95,8 +95,9 @@ describe('the detail page and youtube', () => {
 
   it('every get decision on the detail page asks per kind', () => {
     // the title's actions, the show's episode rows, the youtube rows and bar
-    expect(extractFunction('renderActions', DETAIL)).toContain('vdCanGet(d.kind)');
-    expect(DETAIL).toContain("canDownload: vdCanGet('show'),");
+    // an anime show goes by anime's mode when the page carries the mark (PR 4)
+    expect(extractFunction('renderActions', DETAIL)).toContain('vdCanGet(d.kind, d.is_anime)');
+    expect(DETAIL).toContain("canDownload: vdCanGet('show', data.is_anime),");
     expect(extractFunction('ytEpisodeRow', DETAIL)).toContain(
       "window.VideoRequests.canGet('youtube')",
     );

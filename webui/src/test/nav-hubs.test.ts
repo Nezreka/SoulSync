@@ -209,6 +209,17 @@ describe('a page that counts anime apart', () => {
     expect(counts()[0]).toEqual(['13', '5']);
   });
 
+  it('an anime ask waiting on you comes before what is only there', async () => {
+    set('wishlist', '13');
+    set('requests-anime', '1', true);
+    await settle();
+    expect(wanted()!.textContent).toBe('1');
+    expect(wanted()!.classList.contains('dl-nav-badge--attention')).toBe(true);
+    expect(tabs()[2].querySelector('.nav-hub-count--anime')!.className).toContain(
+      'nav-hub-count--attention',
+    );
+  });
+
   it('adds up counts the sidebar has shortened or grouped', async () => {
     set('wishlist', '120k');
     document.querySelector<HTMLElement>('.video-nav [data-video-wishlist-badge]')!.title =

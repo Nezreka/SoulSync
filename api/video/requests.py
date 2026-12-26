@@ -233,7 +233,7 @@ def _approve_quality(db, req, claim_pids, picked):
     chosen = None
     kind = _req_kind(db, req)
     for pid in claim_pids:
-        d = access.resolve(db, kind, picked, context=_requester_context(pid))
+        d = access.resolve(db, kind, picked, context=_requester_context(pid), tmdb_id=req.get("tmdb_id"))
         if d.refused:
             return None, access.quality_refusal(d)
         chosen = d.profile_id
@@ -458,9 +458,18 @@ def file_request(body):
     from . import access, get_video_db
     body = body if isinstance(body, dict) else {}
     kind = body.get("kind")
+    db = get_video_db()
+    if kind == "anime":
+        # a way of asking (W-D9 R7): an anime show is filed as the show, or
+        # as its episode when one is named; naming a tv show anime is refused
+        from .anime_kind import refuse_unless_anime
+        refused = refuse_unless_anime(db, [body.get("tmdb_id")], ask_tmdb=True)
+        if refused:
+            return refused
+        kind = "episode" if body.get("season") is not None or body.get("episode") is not None else "show"
+        body = dict(body, kind=kind)
     if kind not in _KINDS:
         return jsonify({"success": False, "error": "kind, tmdb_id and title are required"}), 400
-    db = get_video_db()
     # the rows that hold this ask: an anime show's (or its episode's) are
     # anime's, its access, get mode, rating, limit and quality alike
     rk = access.ask_kind(db, kind, body.get("tmdb_id")) if kind in ("show", "episode") else kind
@@ -539,7 +548,7 @@ def file_request(body):
     quality = None
     needs_ok = mode != "download"
     if kind != "youtube":
-        decision = access.resolve(db, rk, body.get("quality_profile_id"))
+        decision = access.resolve(db, rk, body.get("quality_profile_id"), tmdb_id=tmdb_id)
         if decision.refused:
             return access.quality_refusal(decision)
         quality, needs_ok = decision.profile_id, decision.needs_approval
@@ -777,10 +786,15 @@ def awaiting_queue(db) -> list:
                 t["held"].append({"season_number": h.get("season_number"),
                                   "episode_number": h.get("episode_number"),
                                   "episode_title": h.get("episode_title")})
+    # an anime show's titles say so (one lookup for the queue)
+    from . import access
+    anime_ids = access.anime_tmdb_ids(db, {t["tmdb_id"] for t in titles.values()
+                                           if t["kind"] in ("show", "episode")})
     out = []
     for t in titles.values():
         if not t["held"]:
             continue      # every held row landed or was taken off: nothing left to pick
+        t["anime"] = t["kind"] in ("show", "episode") and int(t["tmdb_id"] or 0) in anime_ids
         seasons: dict = {}
         for h in t["held"]:
             if h.get("season_number") is not None:
@@ -800,6 +814,8 @@ def register_routes(bp):
         - movie/show: {kind, tmdb_id, title, year?, poster_url?, note?, monitor?}
         - episode: {kind: 'episode', tmdb_id (the show), season, episode, note?}
         - youtube: {kind: 'youtube', youtube_id, title, channel?, note?}
+        - anime: {kind: 'anime', tmdb_id, season?, episode?, ...}, filed as
+          the show (or the episode); a show that isn't anime is refused
         Idempotent per identity while pending (episode scopes to the episode,
         youtube to the video id)."""
         return file_request(request.get_json(silent=True) or {})
@@ -832,8 +848,11 @@ def register_routes(bp):
             kind = kind if kind in modes else "show"
         if kind:
             out["kind"] = "show" if kind == "anime" else kind
+            # the server placed the show: the dialog words itself from this
+            out["anime"] = kind == "anime"
             out["mode"] = modes[kind]
-            out["qualities"] = access.allowed_qualities(db, kind) if modes[kind] != "none" else []
+            out["qualities"] = (access.allowed_qualities(db, kind, tmdb_id=request.args.get("tmdb_id"))
+                                if modes[kind] != "none" else [])
             from core.requests.quota import quota_state
             try:
                 quota = _quota(kind) if not _is_admin() else None
@@ -872,6 +891,12 @@ def register_routes(bp):
             seen = [r for r in seen if _ok(r)]
             counts = {k: sum(1 for r in seen if r.get("status") == k)
                       for k in ("pending", "approved", "denied")}
+        # an anime show's asks say so (stored as show / episode, placed by
+        # the anime rule; one lookup for the page)
+        anime_ids = access.anime_tmdb_ids(db, {r.get("tmdb_id") for r in rows
+                                               if r.get("kind") in ("show", "episode")})
+        for r in rows:
+            r["anime"] = r.get("kind") in ("show", "episode") and int(r.get("tmdb_id") or 0) in anime_ids
         db.annotate_requests_in_library(rows)
         db.annotate_request_progress(rows)
         _annotate_held(db, rows)
@@ -903,16 +928,24 @@ def register_routes(bp):
     def video_request_counts():
         """The nav badge: pending requests (all for admins, own for members).
         active is the ones on the way: the button stays while there are any
-        (#2593), the badge counts only what waits for an answer."""
+        (#2593), the badge counts only what waits for an answer. while there
+        is an anime side, ``anime``: how many of the pending are anime asks
+        (the anime badge; the requests badge shows the rest)."""
         from . import access, get_video_db
         sweep_arrivals()
         scope = None if access.may_see_all_requests() else _me()
         db = get_video_db()
         # moderator: these are asks waiting on this profile, the badge goes
         # amber (#2821). see_all alone only watches
-        return jsonify({"success": True, "pending": db.video_requests_pending_count(scope),
-                        "active": db.video_requests_active_count(scope),
-                        "moderator": access.is_moderator()})
+        out = {"success": True, "pending": db.video_requests_pending_count(scope),
+               "active": db.video_requests_active_count(scope),
+               "moderator": access.is_moderator()}
+        if access.anime_live():
+            rows = [r for r in db.list_video_requests(profile_id=scope, status="pending", limit=1000)
+                    if r.get("kind") in ("show", "episode")]
+            anime_ids = access.anime_tmdb_ids(db, {r.get("tmdb_id") for r in rows})
+            out["anime"] = sum(1 for r in rows if int(r.get("tmdb_id") or 0) in anime_ids)
+        return jsonify(out)
 
     @bp.route("/requests/awaiting", methods=["GET"])
     def video_request_awaiting():
@@ -1012,9 +1045,11 @@ def register_routes(bp):
         # dedupes to a single download.
         claim_pids = sorted({int(r.get("profile_id") or 1) for r in claimed})
         # automatic, or held for a release pick (#2199): the approver's
-        # choice, else the kind's setting. youtube has nothing to pick
+        # choice, else the kind's setting (anime's for a show the anime rule
+        # places, read after its type is stored above). youtube has nothing
+        # to pick
         from core.requests import acquisition
-        vkind = acquisition.video_kind(req["kind"])
+        vkind = acquisition.video_kind(req["kind"], anime=_req_kind(db, req) == "anime")
         held = vkind is not None and acquisition.resolve(
             vkind, acquisition.override_from(body)) == acquisition.MANUAL
         try:

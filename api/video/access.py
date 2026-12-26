@@ -312,33 +312,43 @@ def _media(kind) -> str:
     return "anime" if r == "anime" else "movie" if r == "movies" else "tv"
 
 
-def _kind_default(db, kind) -> Optional[int]:
+def _kind_default(db, kind, tmdb_id=None) -> Optional[int]:
+    """the household's default quality for a kind. anime shows use the show
+    profiles, and an anime ask takes the default of the library it files
+    into (Anime, or Anime 4K; the show's own pick of a library first), else
+    the show default when that library has none."""
     from core.video.quality_profile import kind_default_id
     try:
-        # anime shows use the show profiles and the show default
+        if row_for(kind) == "anime":
+            from core.video.libraries import default_profile_for
+            lib_default = default_profile_for(db, "show", tmdb_id=tmdb_id, series_type="anime")
+            if lib_default:
+                return lib_default
         return kind_default_id(db, "movie" if row_for(kind) == "movies" else "show") or 0
     except Exception:  # noqa: BLE001
         return 0
 
 
-def resolve(db, kind, wanted, *, context: Optional[Dict[str, Any]] = None):
+def resolve(db, kind, wanted, *, context: Optional[Dict[str, Any]] = None, tmdb_id=None):
     """resolve_request_quality for this request (or ``context``, another
-    profile's), with the profiles that exist and the kind's default."""
+    profile's), with the profiles that exist and the kind's default (for
+    anime, the default of the library the title ``tmdb_id`` files into)."""
     c = context if context is not None else ctx()
-    return P.resolve_request_quality(c, _media(kind), wanted,
-                                     options=quality_options(db), kind_default=_kind_default(db, kind))
+    return P.resolve_request_quality(c, _media(kind), wanted, options=quality_options(db),
+                                     kind_default=_kind_default(db, kind, tmdb_id))
 
 
-def allowed_qualities(db, kind) -> list:
+def allowed_qualities(db, kind, tmdb_id=None) -> list:
     """what this profile may pick for a kind: [{id, name, tags, default,
     asks}]. empty when it can't request this kind at all. admins get every
     profile for the kind. 'anime' is held to the anime rows, over the show
-    profiles."""
+    profiles, its default the anime library's (the one ``tmdb_id`` files
+    into, when given)."""
     from core.video.quality_profile import options_for_kind
     k = "movie" if title_kind(kind) == "movie" else "anime" if row_for(kind) == "anime" else "show"
     opts = options_for_kind(quality_options(db), "movie" if k == "movie" else "show")
     c = ctx()
-    base = resolve(db, k, None, context=c)
+    base = resolve(db, k, None, context=c, tmdb_id=tmdb_id)
     if base.refused and not c.get("is_admin"):
         return []
     perms = c.get("perms") if isinstance(c.get("perms"), dict) else {}
@@ -346,12 +356,12 @@ def allowed_qualities(db, kind) -> list:
     raw = perms.get("%s.quality" % r, P.ALL) if not c.get("is_admin") else P.ALL
     default = base.profile_id
     if default is None:
-        default = _kind_default(db, k)
+        default = _kind_default(db, k, tmdb_id)
     out = []
     for o in opts:
         if raw != P.ALL and not P._same_quality(o["id"], raw):   # noqa: SLF001 - the one id compare
             continue
-        d = resolve(db, k, o["id"], context=c)
+        d = resolve(db, k, o["id"], context=c, tmdb_id=tmdb_id)
         if d.refused:
             continue
         out.append({"id": o["id"], "name": o["name"], "tags": list(o.get("tags") or []),

@@ -492,7 +492,7 @@ Admins **approve** (or approve all), optionally with a reply, or **decline** wit
 
 ## Picking the release yourself
 
-By default an approval downloads the best match on its own. **Approval settings**, at the top of the Requests page (admins), sets it for **Music**, **Movies**, **TV** and **Audiobooks** separately: **Download automatically** or **I pick the release**. Nothing changes until you switch one.
+By default an approval downloads the best match on its own. **Approval settings**, at the top of the Requests page (admins), sets it for **Music**, **Movies**, **TV**, **Anime** (once the anime folder is set) and **Audiobooks** separately: **Download automatically** or **I pick the release**. Nothing changes until you switch one. Anime starts on TV's choice and keeps its own once you save it.
 
 With **I pick the release**, an approved request waits on the **Pick a release** tab. Nothing automatic touches it: not the wishlist runs, not retries, not scheduled searches. The tab lists who asked, what kind it is and when you approved it, and **Pick release** opens the same picker you'd use anywhere else: Interactive Search for a track (one per track of an album), the release list for a book, manual search for a movie, an episode or a season of a show. Pick one and it downloads, imports and lands for whoever asked like any other request. If a pick fails, the request stays on the tab to pick again. **Download automatically instead**, in its menu, hands it back.
 

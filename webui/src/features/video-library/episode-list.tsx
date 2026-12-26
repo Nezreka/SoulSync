@@ -491,6 +491,7 @@ function EpisodeRow({
             title: show.title,
             year: show.year,
             poster: show.posterUrl,
+            anime: Boolean(show.anime),
           })
         : '';
     get = html ? (

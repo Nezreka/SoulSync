@@ -21,10 +21,12 @@ AUTO = "auto"
 MANUAL = "manual"
 MODES = (AUTO, MANUAL)
 
-# the four kinds a release can be picked for. music videos, youtube and
-# podcast episodes have one file each, nothing to pick between
-KINDS = ("music", "movie", "tv", "audiobook")
-KIND_WORDS = {"music": "Music", "movie": "Movies", "tv": "TV", "audiobook": "Audiobooks"}
+# the kinds a release can be picked for. music videos, youtube and podcast
+# episodes have one file each, nothing to pick between. anime is a show the
+# anime rule placed on the anime side: it follows tv's setting until its own
+# is saved
+KINDS = ("music", "movie", "tv", "anime", "audiobook")
+KIND_WORDS = {"music": "Music", "movie": "Movies", "tv": "TV", "anime": "Anime", "audiobook": "Audiobooks"}
 
 CONFIG_KEY = "requests.acquisition"
 
@@ -46,14 +48,17 @@ def clean_mode(value: Any) -> Optional[str]:
 
 
 def modes(config=None) -> Dict[str, str]:
-    """{kind: mode} for every kind, automatic where nothing is saved."""
+    """{kind: mode} for every kind, automatic where nothing is saved. anime
+    with nothing saved reads tv's."""
     try:
         saved = _config(config).get(CONFIG_KEY, {}) or {}
     except Exception:  # noqa: BLE001 - an unreadable setting is the default
         saved = {}
     if not isinstance(saved, Mapping):
         saved = {}
-    return {k: clean_mode(saved.get(k)) or AUTO for k in KINDS}
+    out = {k: clean_mode(saved.get(k)) or AUTO for k in KINDS}
+    out["anime"] = clean_mode(saved.get("anime")) or out["tv"]
+    return out
 
 
 def mode_for(kind: str, config=None) -> str:
@@ -87,13 +92,14 @@ def resolve(kind: Optional[str], override: Any = None, config=None) -> str:
     return clean_mode(override) or mode_for(kind, config)
 
 
-def video_kind(request_kind: Any) -> Optional[str]:
-    """movie -> movie, show / episode -> tv, youtube (one file) -> None."""
+def video_kind(request_kind: Any, anime: bool = False) -> Optional[str]:
+    """movie -> movie, show / episode -> tv (anime when the anime rule
+    placed the show there), youtube (one file) -> None."""
     k = str(request_kind or "").lower()
     if k == "movie":
         return "movie"
     if k in ("show", "episode"):
-        return "tv"
+        return "anime" if anime else "tv"
     return None
 
 

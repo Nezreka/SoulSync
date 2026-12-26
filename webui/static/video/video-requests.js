@@ -160,6 +160,8 @@
         down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>'
     };
     var KIND_WORDS = { movie: 'Movie', show: 'Series', episode: 'Episode' };
+    // an anime show's words (the server placed it, or the card / page marked it)
+    var ANIME_WORDS = { show: 'Anime', episode: 'Anime episode' };
 
     function askLineHtml(asks, who) {
         return asks
@@ -170,7 +172,8 @@
     // movies and TV each have their own request limit; the server says
     // which one a quota is (kind: movies | tv)
     function kindWord(q) {
-        return q && q.kind === 'movies' ? 'movie ' : q && q.kind === 'tv' ? 'TV ' : '';
+        return q && q.kind === 'movies' ? 'movie ' : q && q.kind === 'tv' ? 'TV '
+            : q && q.kind === 'anime' ? 'anime ' : '';
     }
     function quotaHtml(quota, asks) {
         if (!asks) return '<span>No limit on what you get right away</span>';
@@ -223,7 +226,7 @@
                 '<span class="vreq-choice-label">' + esc(c.label) + '</span>' +
                 '<span class="vreq-choice-hint">' + esc(c.hint) + '</span></button>';
         }).join('') : '';
-        var meta = [o.year, KIND_WORDS[o.kind] || ''].filter(Boolean).join(' · ');
+        var meta = [o.year, (o.anime && ANIME_WORDS[o.kind]) || KIND_WORDS[o.kind] || ''].filter(Boolean).join(' · ');
         var art = o.poster ? ' style="--vreq-art:url(&quot;' + esc(o.poster) + '&quot;)"' : '';
         var asks = asksFor(chosen);
         var inner =
@@ -604,10 +607,25 @@
         return s.charAt(0).toUpperCase() + s.slice(1);
     }
 
-    function kindDisplay(kind) {
+    // ``anime``: the row is an anime show's (the server marks it, R-D2)
+    function kindDisplay(kind, anime) {
+        if (anime && kind === 'show') return 'Anime';
+        if (anime && kind === 'episode') return 'Anime episode';
         return kind === 'movie' ? 'Movie' : kind === 'show' ? 'TV Show'
             : kind === 'episode' ? 'Episode' : kind === 'youtube' ? 'YouTube' : 'TV Show';
     }
+    // what the Media type filter sorts a row under: anime shows and their
+    // episodes apart from tv's
+    function filterKind(g) {
+        if (g.anime && g.kind === 'show') return 'anime';
+        if (g.anime && g.kind === 'episode') return 'anime_episode';
+        return g.kind;
+    }
+    var FILTER_KINDS = [
+        { value: 'movie', label: 'Movies' }, { value: 'show', label: 'TV Shows' },
+        { value: 'anime', label: 'Anime' }, { value: 'episode', label: 'Episodes' },
+        { value: 'anime_episode', label: 'Anime episodes' }, { value: 'youtube', label: 'YouTube' }
+    ];
 
     // one group per title per bucket, preserving every individual requester + timeline (#2416)
     function groupRows(rows) {
@@ -618,7 +636,7 @@
             var g = byKey[key];
             if (!g) {
                 g = byKey[key] = {
-                    key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id,
+                    key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id, anime: !!r.anime,
                     title: r.title, year: r.year, poster_url: r.poster_url, monitor: r.monitor,
                     quality_profile_id: r.quality_profile_id || null,
                     quality_profile_name: r.quality_profile_name || '',
@@ -794,10 +812,13 @@
 
     // ── a release picked by hand (#2199) ───────────────────────────────────
     // the kind's setting: 'auto' | 'manual' (Requests → Approval settings)
-    function holdsByDefault(kind) {
+    // an anime show's asks follow anime's setting (tv's until it's saved)
+    function holdsByDefault(kind, anime) {
         var a = state.acquisition || {};
         if (kind === 'movie') return a.movie === 'manual';
-        if (kind === 'show' || kind === 'episode') return a.tv === 'manual';
+        if (kind === 'show' || kind === 'episode') {
+            return (anime ? (a.anime || a.tv) : a.tv) === 'manual';
+        }
         return false;
     }
     // may this viewer pick the release for a held title? admins any, a
@@ -881,7 +902,7 @@
     function effectiveLibrary(g) {
         if (g.target_library_name) return g.target_library_name;
         if (g.kind === 'youtube') return 'YouTube';
-        return g.kind === 'movie' ? 'Movies' : 'TV Shows';
+        return g.kind === 'movie' ? 'Movies' : g.anime ? 'Anime' : 'TV Shows';
     }
 
     function hasActiveFilters() {
@@ -902,7 +923,7 @@
             });
         }
         if (f.kind) {
-            list = list.filter(function (g) { return g.kind === f.kind; });
+            list = list.filter(function (g) { return filterKind(g) === f.kind; });
         }
         if (f.library) {
             list = list.filter(function (g) { return effectiveLibrary(g) === f.library; });
@@ -1082,7 +1103,7 @@
         var titleText = href
             ? '<a class="vreq-title-t vreq-title-link" href="' + href + '" data-vreq-open>' + esc(g.title) + '</a>'
             : '<span class="vreq-title-t">' + esc(g.title) + '</span>';
-        var headerMeta = [g.year, kindDisplay(g.kind)].filter(Boolean).join(' · ');
+        var headerMeta = [g.year, kindDisplay(g.kind, g.anime)].filter(Boolean).join(' · ');
         var st = requestStatus(g.lead);
         var pct = progressPct(g.lead);
         var bar = pct == null ? ''
@@ -1095,7 +1116,7 @@
         var first = g.rows[0];
         var approve = decides(g)
             ? '<button class="vreq-btn vreq-btn--primary" type="button" data-vreq-approve="' + first.id + '"' +
-              (holdsByDefault(g.kind) ? ' title="Approve, then pick its release"' : '') + '>Approve</button>'
+              (holdsByDefault(g.kind, g.anime) ? ' title="Approve, then pick its release"' : '') + '>Approve</button>'
             : '';
         if (!approve && isAdmin() && canSearchAgain(g.lead)) {
             approve = '<button class="vreq-btn" type="button" data-vreq-search="' + esc(g.key) + '">' +
@@ -1230,7 +1251,7 @@
         }, []));
         var libraries = uniqueSorted(groups.map(effectiveLibrary));
         var qualities = uniqueSorted(groups.map(effectiveQuality));
-        var kindsPresent = uniqueSorted(groups.map(function (g) { return g.kind; }));
+        var kindsPresent = uniqueSorted(groups.map(filterKind));
 
         var controls = [];
         if ((isAdmin() || state.seeAll) && requesters.length > 0) {
@@ -1239,10 +1260,8 @@
         }
         if (kindsPresent.length > 1 || f.kind) {
             var kindOpts = [{ value: '', label: 'All types' }];
-            ['movie', 'show', 'episode', 'youtube'].forEach(function (k) {
-                if (kindsPresent.indexOf(k) !== -1 || f.kind === k) {
-                    kindOpts.push({ value: k, label: kindDisplay(k) + (k === 'movie' ? 's' : k === 'show' ? 's' : k === 'episode' ? 's' : '') });
-                }
+            FILTER_KINDS.forEach(function (k) {
+                if (kindsPresent.indexOf(k.value) !== -1 || f.kind === k.value) kindOpts.push(k);
             });
             controls.push(selectHtml('data-vreq-filter="kind"', 'Media type', f.kind, kindOpts));
         }
@@ -1290,16 +1309,19 @@
         return left + ' of ' + limit + ' ' + noun + ' left ' + span;
     }
     // every limited kind's line, for the page header ("2 of 5 movie
-    // requests left this week · 1 of 3 TV requests left this week")
+    // requests left this week · 1 of 3 TV requests left this week"), anime's
+    // too when the server sends one
     function quotasLine(qs, fallback) {
-        var lines = ['movies', 'tv'].map(function (k) { return qs && qs[k] ? quotaLine(qs[k]) : ''; })
+        var lines = ['movies', 'tv', 'anime'].map(function (k) { return qs && qs[k] ? quotaLine(qs[k]) : ''; })
             .filter(Boolean);
         return lines.length ? lines.join(' · ') : quotaLine(fallback);
     }
     // the quota an ask of this kind spends (a youtube video rides with TV,
-    // or movies for a profile without TV, like the server's ask_limit_kind)
-    function quotaFor(qs, kind, fallback) {
+    // or movies for a profile without TV, like the server's ask_limit_kind;
+    // an anime show or episode spends anime's when the server sent one)
+    function quotaFor(qs, kind, fallback, anime) {
         if (!qs) return fallback || null;
+        if (anime && (kind === 'show' || kind === 'episode') && qs.anime) return qs.anime;
         var perms = window.SoulSyncPerms;
         var tv = !perms || perms.access('tv') || !perms.access('movies');
         var k = kind === 'movie' ? 'movies' : kind === 'youtube' ? (tv ? 'tv' : 'movies') : 'tv';
@@ -1373,12 +1395,23 @@
     /** the badge counts what waits for an answer. the button hides only
      *  when nothing waits and nothing is on the way (#2593: an admin with
      *  13 on the way lost the button). active undefined: the page's own
-     *  list, which can only bring the button back */
-    function setBadge(n, active) {
+     *  list, which can only bring the button back. anime: how many of the
+     *  waiting are anime asks (the server says only while there is an anime
+     *  side): the main badge is the rest, the anime badge beside it is
+     *  anime; the two add up to n */
+    function setBadge(n, active, anime) {
         var b = $('[data-video-requests-badge]');
         if (!b) return;
-        b.textContent = n;
-        b.classList.toggle('hidden', !n);
+        var a = Math.max(0, Math.min(Number(anime) || 0, n));
+        b.textContent = n - a;
+        b.classList.toggle('hidden', !(n - a));
+        var ab = $('[data-video-requests-anime-badge]');
+        if (ab) {
+            ab.textContent = a;
+            ab.classList.toggle('hidden', !a);
+            // waiting on this profile: anime's outline goes amber too (#2821)
+            ab.classList.toggle('dl-nav-badge--attention', !!(state.moderator && a));
+        }
         // waiting on this profile to answer: amber, and the dashboard row (#2821)
         if (window.reportRequestsPending) window.reportRequestsPending('video', state.moderator ? n : 0);
         var nav = b.closest('.nav-button');
@@ -1404,7 +1437,9 @@
                 state.moderator = !!d.moderator;
                 state.seeAll = !!d.see_all;
                 state.acquisition = d.acquisition || null;
-                setBadge(d.pending || 0);
+                setBadge(d.pending || 0, undefined, state.rows.filter(function (r) {
+                    return r.status === 'pending' && r.anime;
+                }).length);
                 remember(d);
                 render();
                 // back from a title opened here: the same card, in view (#2715)
@@ -1555,7 +1590,7 @@
         if (decides(g)) {
             // the other way than the setting, for this one (#2199)
             if (g.kind !== 'youtube') {
-                items.push(holdsByDefault(g.kind)
+                items.push(holdsByDefault(g.kind, g.anime)
                     ? { id: 'approve-auto', label: 'Approve & auto-download' }
                     : { id: 'approve-pick', label: 'Approve & pick release' });
             }
@@ -1814,23 +1849,32 @@
     function kindKey(kind) {
         return kind === 'movie' ? 'movie' : kind === 'youtube' ? 'youtube' : 'show';
     }
-    function modeFor(kind) {
+    // ``anime``: the title is an anime show (the server's mark on a card or a
+    // page). it goes by anime's mode while there are anime rows; unmarked it
+    // goes by the show's, and an ask lets the server place it
+    function modeFor(kind, anime) {
         var d = accessCache.data;
         if (!d || accessCache.pid !== profileId()) return null;
-        return d.modes[kindKey(kind)] || 'none';
+        var k = kindKey(kind);
+        if (anime && k === 'show' && d.modes.anime) k = 'anime';
+        return d.modes[k] || 'none';
     }
     // may this profile get this kind right away (the Get controls)?
-    function canGet(kind) {
-        var m = modeFor(kind);
+    function canGet(kind, anime) {
+        var m = modeFor(kind, anime);
         return m === null ? canDl() : m === 'download';
     }
     // may it ask for this kind at all (the Request button)?
-    function mayAsk(kind) {
-        var m = modeFor(kind);
+    function mayAsk(kind, anime) {
+        var m = modeFor(kind, anime);
         return m === null ? true : m !== 'none';
     }
-    function loadOptions(kind) {
-        return fetch('/api/video/requests/options?kind=' + encodeURIComponent(kind),
+    // a show asks by its title, so the server answers from the rows that hold
+    // it (anime's for an anime show); a marked anime show asks as anime
+    function loadOptions(kind, tmdbId, anime) {
+        var q = 'kind=' + (anime && kind === 'show' ? 'anime' : encodeURIComponent(kind)) +
+            (kind === 'show' && tmdbId ? '&tmdb_id=' + encodeURIComponent(tmdbId) : '');
+        return fetch('/api/video/requests/options?' + q,
             { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; });
@@ -1849,8 +1893,8 @@
         return isFinite(n) && n >= 0;
     }
 
-    // item: {kind, tmdb_id, title, year?, poster_url?} for movie/show;
-    // {kind:'episode', tmdb_id (show), season, episode, title} for episodes;
+    // item: {kind, tmdb_id, title, year?, poster_url?, anime?} for movie/show;
+    // {kind:'episode', tmdb_id (show), season, episode, title, anime?} for episodes;
     // {kind:'youtube', youtube_id, title, channel?} for YouTube videos.
     // checks the quota first, then the seasons/quality sheet, then posts.
     // resolves {ok, already, in_library} or null when nothing was sent.
@@ -1863,18 +1907,23 @@
             (!item.tmdb_id || (item.kind !== 'movie' && item.kind !== 'show'))) return Promise.resolve(null);
         var youtube = item.kind === 'youtube';
         var optKind = item.kind === 'movie' ? 'movie' : 'show';
-        return Promise.all([mine(true), youtube ? Promise.resolve(null) : loadOptions(optKind)]).then(function (res) {
+        var marked = !!item.anime && optKind === 'show';
+        return Promise.all([mine(true), youtube ? Promise.resolve(null)
+            : loadOptions(optKind, item.tmdb_id, marked)]).then(function (res) {
             var m = res[0], opts = res[1];
+            // the server says where it placed the show; the mark stands in
+            // when it couldn't be asked
+            var anime = opts && opts.anime !== undefined ? !!opts.anime : marked;
             if (m && m.states[key] === 'requested') {
                 toast('Already requested. You’ll hear when it’s decided', 'info');
                 return null;
             }
             if (opts && opts.mode === 'none') {
-                toast((optKind === 'movie' ? 'Movies aren’t' : 'Shows aren’t') +
-                    ' part of your profile. Ask an admin if you’d like them', 'info');
+                toast((optKind === 'movie' ? 'Movies aren’t' : anime ? 'Anime isn’t' : 'Shows aren’t') +
+                    ' part of your profile. Ask an admin if you’d like ' + (anime ? 'it' : 'them'), 'info');
                 return null;
             }
-            var spend = m ? quotaFor(m.quotas, item.kind, m.quota) : null;
+            var spend = m ? quotaFor(m.quotas, item.kind, m.quota, anime) : null;
             if (quotaSpent(spend) && !(opts && opts.mode === 'download')) {
                 toast(quotaLine(spend) || 'You’ve used your requests for now', 'warning');
                 return null;
@@ -1883,7 +1932,7 @@
             var pick = youtube
                 ? Promise.resolve({ monitor: null, quality_profile_id: null, get: false })
                 : askSheet({ kind: item.kind, title: item.title || '', year: item.year, poster: item.poster_url,
-                    opts: opts || { mode: 'ask', qualities: [], quota: spend } });
+                    anime: anime, opts: opts || { mode: 'ask', qualities: [], quota: spend } });
             return pick.then(function (choice) {
                 if (!choice) return null;
                 var body = { kind: item.kind, title: item.title, year: item.year,
@@ -1950,7 +1999,7 @@
 
     // the card's quick action for a profile that can't download
     function cardButton(o) {
-        if (!o || !mayAsk(o.kind)) return '';
+        if (!o || !mayAsk(o.kind, o.anime)) return '';
         var attrs = '';
         if (o.kind === 'youtube') {
             if (!o.youtubeId) return '';
@@ -1965,6 +2014,7 @@
             if (!o.tmdbId || (o.kind !== 'movie' && o.kind !== 'show')) return '';
             attrs = ' data-kind="' + esc(o.kind) + '" data-tmdb="' + esc(o.tmdbId) + '"';
         }
+        if (o.anime && (o.kind === 'show' || o.kind === 'episode')) attrs += ' data-anime="1"';
         return '<button type="button" class="vreq-card-btn" data-vreq-card' + attrs +
             ' data-title="' + esc(o.title || '') + '" data-year="' + esc(o.year || '') + '"' +
             ' data-poster="' + esc(o.poster || '') + '"' +
@@ -2026,6 +2076,7 @@
             try { item.channel = JSON.parse(b.getAttribute('data-channel') || 'null'); } catch (err) { item.channel = null; }
         } else {
             item.tmdb_id = Number(b.getAttribute('data-tmdb'));
+            item.anime = b.getAttribute('data-anime') === '1';
             if (item.kind === 'episode') {
                 // a missing attribute stays missing (null) instead of
                 // collapsing to 0 — season 0 is the valid specials season.
@@ -2062,7 +2113,7 @@
             .then(function (d) {
                 if (!d || !d.success) return;
                 state.moderator = !!d.moderator;
-                setBadge(d.pending || 0, d.active || 0);
+                setBadge(d.pending || 0, d.active || 0, d.anime || 0);
             })
             .catch(function () { /* non-critical */ });
     }

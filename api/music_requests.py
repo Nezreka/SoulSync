@@ -416,8 +416,16 @@ def list_music_requests():
                     "asks_first": mode != "download", "can_request": mode != "none",
                     "moderator": _may_answer(None) and not is_admin_request(),
                     "acquisition": acquisition.modes(),
+                    "anime_side": _anime_side(),
                     "awaiting": _awaiting_count(db) if _may_answer(None) else 0,
                     "quota": _quota(db, me)})
+
+
+def _anime_side() -> bool:
+    """is there an anime side (an anime library)? the approval settings show
+    anime's row only then."""
+    from core.permission_store import anime_side_on
+    return anime_side_on()
 
 
 def _quota(db, profile):
@@ -1017,9 +1025,11 @@ def delete_media_request_history(request_id):
 @bp.route("/api/requests/acquisition", methods=["GET"])
 @signed_in
 def get_request_acquisition():
-    """{modes: {music, movie, tv, audiobook}: auto | manual}. anyone may read
-    it (the approve buttons word themselves from it); only admins change it."""
-    return jsonify({"success": True, "modes": acquisition.modes(), "may_change": bool(is_admin_request())})
+    """{modes: {music, movie, tv, anime, audiobook}: auto | manual, anime_side}.
+    anyone may read it (the approve buttons word themselves from it); only
+    admins change it."""
+    return jsonify({"success": True, "modes": acquisition.modes(), "anime_side": _anime_side(),
+                    "may_change": bool(is_admin_request())})
 
 
 @bp.route("/api/requests/acquisition", methods=["PUT"])

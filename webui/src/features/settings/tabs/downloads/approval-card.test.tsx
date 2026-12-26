@@ -20,7 +20,7 @@ type Shell = Window & {
 };
 const shell = window as Shell;
 
-const AUTO = { music: 'auto', movie: 'auto', tv: 'auto', audiobook: 'auto' };
+const AUTO = { music: 'auto', movie: 'auto', tv: 'auto', anime: 'auto', audiobook: 'auto' };
 
 let store: SettingsStore;
 let answer: { status: number; body: unknown };
@@ -162,6 +162,49 @@ describe('Music and Audiobooks save with the page', () => {
     expect(store.hasPending()).toBe(true);
     expect(pressed('Music: I pick the release')).toBe('true');
     expect(approvalModes.get().modes?.music).toBe('auto');
+  });
+});
+
+describe('anime on the Video card', () => {
+  it('shows anime with TV only while there is an anime side', async () => {
+    answer = {
+      status: 200,
+      body: { success: true, modes: AUTO, may_change: true, anime_side: true },
+    };
+    render(<ApprovalCard store={store} scope="video" />);
+    await waitFor(() => expect(card('video')).toBeTruthy());
+    expect(
+      within(card('video')!)
+        .getAllByRole('button', { name: /: download automatically$/ })
+        .map((b) => b.getAttribute('aria-label')?.split(':')[0]),
+    ).toEqual(['Movies', 'TV', 'Anime']);
+    expect(card('video')!.textContent).toContain(
+      'What happens next for movie, TV and anime requests. Saves at once.',
+    );
+  });
+
+  it('no anime side, no anime row', async () => {
+    render(<ApprovalCard store={store} scope="video" />);
+    await waitFor(() => expect(card('video')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Anime: I pick the release' })).toBeNull();
+    expect(card('video')!.textContent).toContain(
+      'What happens next for movie and TV requests. Saves at once.',
+    );
+  });
+
+  it('a TV click saves anime as it shows, an anime click only anime', async () => {
+    answer = {
+      status: 200,
+      body: { success: true, modes: AUTO, may_change: true, anime_side: true },
+    };
+    render(<ApprovalCard store={store} scope="video" />);
+    await waitFor(() => expect(card('video')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'TV: I pick the release' }));
+    await waitFor(() => expect(puts).toEqual([{ modes: { tv: 'manual', anime: 'auto' } }]));
+    await waitFor(() => expect(pressed('TV: I pick the release')).toBe('true'));
+    expect(pressed('Anime: download automatically')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Anime: I pick the release' }));
+    await waitFor(() => expect(puts[1]).toEqual({ modes: { anime: 'manual' } }));
   });
 });
 

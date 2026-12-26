@@ -57,9 +57,10 @@
     // may this profile get this kind right away (#2166)? movies, shows and
     // youtube each have their own mode (VideoRequests, from the server's
     // rules); until that's loaded, the old one switch answers
-    function vdCanGet(kind) {
+    // ``anime``: the page's is_anime (sent only when it changes the answer)
+    function vdCanGet(kind, anime) {
         var vr = window.VideoRequests;
-        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind);
+        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind, anime);
         return (typeof canDownload !== 'function') || canDownload();
     }
 
@@ -975,8 +976,8 @@
         // per kind (#2166): movies and shows each have their own "download
         // right away / ask first / can't request"; VideoRequests knows which
         var _vr = window.VideoRequests;
-        var _canDl = vdCanGet(d.kind);
-        var _mayAsk = !(_vr && _vr.mayAsk) || _vr.mayAsk(d.kind);
+        var _canDl = vdCanGet(d.kind, d.is_anime);
+        var _mayAsk = !(_vr && _vr.mayAsk) || _vr.mayAsk(d.kind, d.is_anime);
         // an owned movie has nothing left to ask for; a show can still be
         // missing seasons. "Requested" once this profile has one waiting.
         var _ownedMovie = d.kind === 'movie' && ((d.source !== 'tmdb') || !!d.owned);
@@ -2419,9 +2420,9 @@
             show: { id: lib ? data.id : (data.library_id != null ? data.library_id : data.id),
                     title: data.title, year: data.year, posterUrl: _showPoster(),
                     tmdbId: data.tmdb_id || (data.source === 'tmdb' ? data.id : null),
-                    source: lib ? 'library' : 'tmdb' },
+                    source: lib ? 'library' : 'tmdb', anime: !!data.is_anime },
             season: season, missingOnly: missingOnly, nextUp: data.next_up || null,
-            canDownload: vdCanGet('show'),
+            canDownload: vdCanGet('show', data.is_anime),
             canGrab: !!window.VideoGrab,
             downloads: Object.assign({}, _dlActive), finished: Object.assign({}, _dlDone)
         };
@@ -4932,7 +4933,7 @@
         }
         btn.disabled = true;
         window.VideoRequests.request({ kind: d.kind, tmdb_id: d.tmdb_id, title: d.title, year: d.year,
-            poster_url: d.poster_url || d.poster || null })
+            poster_url: d.poster_url || d.poster || null, anime: !!d.is_anime })
             .then(function (res) {
                 if (res && res.in_library) d.owned = true;
                 else if (res && res.ok) d._req_pending = true;
@@ -5603,7 +5604,8 @@
         var _lastKindGet = null;
         document.addEventListener('soulsync:video-access-ready', function () {
             if (data && root()) renderActions(data);
-            var kindGet = vdCanGet(currentKind === 'movie' ? 'movie' : data && data.source === 'youtube' ? 'youtube' : 'show');
+            var kindGet = vdCanGet(currentKind === 'movie' ? 'movie' : data && data.source === 'youtube' ? 'youtube' : 'show',
+                data && data.is_anime);
             // before the first answer the page was drawn from the old switch
             var before = _lastKindGet === null ? ((typeof canDownload !== 'function') || canDownload()) : _lastKindGet;
             if (before !== kindGet && data && root()) renderEpisodes();
