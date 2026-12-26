@@ -4037,6 +4037,8 @@
     }
   },
   "/api/video/downloads/config": {
+    "anime_4k_enabled": false,
+    "anime_4k_path": "",
     "anime_path": "",
     "download_mode": "hybrid",
     "download_path": "/downloads",

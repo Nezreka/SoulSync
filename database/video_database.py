@@ -1221,6 +1221,13 @@ class VideoDatabase:
         finally:
             conn.close()
         self._drop_legacy_id_uniques()
+        # an anime folder already set: its library starts with the settings
+        # anime was using (once; core.video.libraries.copy_anime_settings)
+        try:
+            from core.video.libraries import copy_anime_settings
+            copy_anime_settings(self)
+        except Exception:   # noqa: BLE001 - never blocks startup
+            logger.exception("anime library settings copy failed at start")
 
     # Inline UNIQUEs older databases carry on an external id. A server can list
     # one series as several items (Boulder's had "90 Day Fiancé: The Other Way"
@@ -6719,9 +6726,11 @@ class VideoDatabase:
             conn.execute(f"INSERT OR IGNORE INTO {link_table} ({owner_col}, {ref_fk}) VALUES (?, ?)",
                          (owner_id, rid))
 
-    # the main and 4K folders as library rows (#2029): kind, builtin, name
+    # the main and 4K folders as library rows (#2029): kind, builtin, name;
+    # the anime folder and its 4K sibling are TV libraries too
     _BUILTIN_LIBRARIES = (("movie", "main", "Movies", 0), ("movie", "4k", "Movies 4K", 1),
-                          ("show", "main", "TV", 0), ("show", "4k", "TV 4K", 1))
+                          ("show", "main", "TV", 0), ("show", "4k", "TV 4K", 1),
+                          ("show", "anime", "Anime", 2), ("show", "anime4k", "Anime 4K", 3))
 
     @classmethod
     def _seed_builtin_libraries(cls, conn) -> None:
