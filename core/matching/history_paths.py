@@ -51,8 +51,9 @@ def resolve_history_audio_path(
     artist = (row.get("artist_name") or "").strip()
     candidates = [p for p in (lookup_titled_paths(title) or []) if p]
 
-    # Same-title collisions across artists exist, so be strict: when the row names an artist, only accept candidates whose
-    # path mentions it; with no artist, only an unambiguous single candidate.
+    # Same-title collisions across artists exist, so be strict: when the row
+    # names an artist, only accept candidates whose path mentions it; with no
+    # artist, only an unambiguous single candidate.
     artist_l = artist.lower()
     if artist_l:
         candidates = [p for p in candidates if artist_l in p.lower()]
