@@ -507,7 +507,13 @@ def _normalize_album_for_match(name: str) -> str:
     # Trailing dash-clause, but ONLY when it's entirely edition/format qualifiers — a real
     # subtitle is preserved (see _TRAILING_DASH_QUALIFIER_RE).
     cleaned = _TRAILING_DASH_QUALIFIER_RE.sub(' ', cleaned)
-    cleaned = re.sub(r'[^a-z0-9 ]+', ' ', cleaned.lower())
+    # letters of any script stay (an ASCII-only class emptied Cyrillic, Greek
+    # or Japanese names, so a name never matched itself and the track was
+    # wishlisted again on every scan); accents fold away on both sides
+    import unicodedata
+    folded = ''.join(ch for ch in unicodedata.normalize('NFKD', cleaned.lower())
+                     if not unicodedata.combining(ch))
+    cleaned = re.sub(r'[\W_]+', ' ', folded)
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
     return cleaned
 
