@@ -827,11 +827,13 @@ except Exception as _proxy_exc:  # noqa: BLE001 - a log line never blocks startu
 # --- WebSocket (Socket.IO) Setup ---
 from core.socketio_cors import (
     resolve_cors_origins as _resolve_socketio_cors_origins,
+    origin_check as _socketio_origin_check,
     RejectionLogger as _SocketIORejectionLogger,
     log_startup_status as _log_socketio_startup_status,
 )
 _socketio_cors_origins = _resolve_socketio_cors_origins(config_manager)
-socketio = SocketIO(app, async_mode='threading', cors_allowed_origins=_socketio_cors_origins)
+socketio = SocketIO(app, async_mode='threading', cors_allowed_origins=_socketio_origin_check(
+    _socketio_cors_origins, _SocketIORejectionLogger(logger)))
 from core.library2 import validation as _library_validation
 _library_validation._change_emitter = lambda payload: socketio.emit('library:changed', payload)
 
@@ -839,7 +841,6 @@ _library_validation._change_emitter = lambda payload: socketio.emit('library:cha
 from core.url_base import configure_url_base
 configure_url_base(app, os.environ.get("SOULSYNC_URL_BASE", ""))
 _log_socketio_startup_status(_socketio_cors_origins, logger)
-_socketio_rejection_logger = _SocketIORejectionLogger(logger)
 def _emit_activity_toast(event, item):
     """an activity toast goes to the admins, and to the member whose request
     made it. never to every socket: the feed names what everyone downloads."""
@@ -974,28 +975,6 @@ _sides.register("video", "preview thumbnails", lambda: _thumbs_job().start(), la
 # Plex PIN auth requests stored in memory for polling
 _plex_pin_requests = {}
 _plex_pin_requests_lock = threading.Lock()
-
-@app.before_request
-def _log_rejected_socketio_origin():
-    """Hook the WS upgrade path so users see a clear log line when their
-    Origin is about to be rejected (engineio otherwise just silently 403s
-    the upgrade). Dedup + threading lives in `core/socketio_cors`.
-
-    Note: Flask's ``before_request`` runs on every HTTP request to every
-    endpoint — there's no path-scoped equivalent for arbitrary URL
-    prefixes. We early-return on non-/socket.io/ paths to keep the
-    overhead to one string compare per request.
-    """
-    if not request.path.startswith('/socket.io/'):
-        return
-    _socketio_rejection_logger.maybe_log(
-        _socketio_cors_origins,
-        request.headers.get('Origin'),
-        request.headers.get('Host', ''),
-        request.scheme,
-        request.headers.get('X-Forwarded-Host', ''),
-        request.headers.get('X-Forwarded-Proto', ''),
-    )
 
 @app.context_processor
 def inject_webui_assets():

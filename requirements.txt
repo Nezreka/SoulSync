@@ -90,6 +90,10 @@ tidalapi==0.8.11
 
 # WebSocket server for real-time UI updates
 flask-socketio==5.6.1
+# the two it stands on. left to pip, an update of theirs reached people with
+# no change of ours (#3025)
+python-socketio==5.20.0
+python-engineio==4.16.0
 gunicorn==26.0.0
 simple-websocket==1.1.0
 

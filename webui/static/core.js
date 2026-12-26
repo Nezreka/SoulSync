@@ -875,6 +875,29 @@ async function checkMusicRequestQuota() {
 }
 window.checkMusicRequestQuota = checkMusicRequestQuota;
 
+/**
+ * a server that refuses this page (its address isn't allowed, #3025) answers
+ * the first request and drops the connection right after. socket.io counts
+ * that answer as success and starts again at one second, so every open tab
+ * asked once a second for good. a connection that ends before the server ever
+ * said hello doubles the wait instead, up to a minute.
+ */
+function _slowDownWhenRefused(live) {
+    let unanswered = 0;
+    live.on('connect', () => {
+        unanswered = 0;
+        live.io.reconnectionDelay(1000);
+        live.io.reconnectionDelayMax(10000);
+    });
+    // on the manager this comes before it plans the next try
+    live.io.on('close', () => {
+        const wait = Math.min(60000, 1000 * 2 ** unanswered);
+        unanswered += 1;
+        live.io.reconnectionDelayMax(Math.max(10000, wait));
+        live.io.reconnectionDelay(wait);
+    });
+}
+
 function initializeWebSocket() {
     if (typeof io === 'undefined') {
         console.warn('Socket.IO client not loaded — falling back to HTTP polling');
@@ -920,6 +943,8 @@ function initializeWebSocket() {
             socket.emit('activity:subscribe');
         }
     });
+
+    _slowDownWhenRefused(socket);
 
     socket.on('disconnect', (reason) => {
         console.warn('WebSocket disconnected:', reason);
