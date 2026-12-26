@@ -125,17 +125,42 @@ def name_key(name: Any) -> str:
     return artist_name_key(clean_credit(name))
 
 
+_BRACKETS = {")": "(", "]": "[", "）": "（", "］": "［", "】": "【"}
+
+
+def _bracketed(text: str) -> List[Tuple[int, int]]:
+    """where the text's bracket pairs open and close. A bracket without its
+    partner is no pair, so what follows it can still be cut."""
+    opened: List[Tuple[str, int]] = []
+    pairs = []
+    for i, char in enumerate(text):
+        if char in _BRACKETS.values():
+            opened.append((char, i))
+        elif char in _BRACKETS and any(o == _BRACKETS[char] for o, _i in opened):
+            while opened:
+                bracket, start = opened.pop()
+                if bracket == _BRACKETS[char]:
+                    pairs.append((start, i))
+                    break
+    return pairs
+
+
 def tokens(text: Any) -> Tuple[List[str], List[Tuple[str, str]]]:
     """(names, separators) of a credit, ``separators[i]`` sitting between
     ``names[i]`` and ``names[i + 1]`` as (kind, raw text). An empty piece
-    ("A,, B", a trailing "&") is dropped with the separator before it."""
+    ("A,, B", a trailing "&") is dropped with the separator before it. A
+    separator inside brackets is part of the name: a cut there would leave
+    half a bracket on both sides ("Storyteller (GAiA x cosMo@Bousou P)")."""
     text = clean_credit(text)
     names: List[str] = []
     seps: List[Tuple[str, str]] = []
     pos = 0
     pending: Optional[Tuple[str, str]] = None
     lead = ""      # a "separator" before any name is part of it: "+44", "& Friends"
+    pairs = _bracketed(text)
     for match in _SEP_RE.finditer(text):
+        if any(start < match.start() < end for start, end in pairs):
+            continue
         piece = text[pos:match.start()].strip()
         if not names and not piece:
             lead += match.group(0)
