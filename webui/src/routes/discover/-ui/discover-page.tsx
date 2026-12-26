@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { fetchSinCharts, type SinChart } from '@/features/metasync/charts';
 import { useTranslation } from '@/i18n';
+import { scrollToSection } from '@/platform/scroll-to-section';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
@@ -1121,14 +1122,14 @@ export function DiscoverPage() {
     if (targets.length === 0) return;
     const find = () =>
       targets
-        .map((id) => document.querySelector(`.discovery-zone-section--${id}, #${id}`))
+        .map((id) => document.querySelector<HTMLElement>(`.discovery-zone-section--${id}, #${id}`))
         .find(Boolean);
     let tries = 0;
     const timer = window.setInterval(() => {
       const target = find();
       if (!target && ++tries < 40) return;
       window.clearInterval(timer);
-      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (target) scrollToSection(target);
     }, 150);
     return () => window.clearInterval(timer);
   }, [openDive, searchStr]);

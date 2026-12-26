@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@/i18n';
+import { scrollToSection } from '@/platform/scroll-to-section';
 
 /**
  * the page's table of contents: one chip per zone that actually rendered,
@@ -41,6 +42,7 @@ export function activeZone(
 export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
   const { t } = useTranslation();
   const [active, setActive] = useState<string | null>(items[0]?.id ?? null);
+  const chips = useRef<HTMLDivElement>(null);
   const key = items.map((i) => i.id).join('|');
 
   useEffect(() => {
@@ -61,12 +63,31 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
     };
     measure();
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    // empty zones sit on top of each other: look again as they fill
+    const grows = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onScroll);
+    for (const item of items) {
+      const zone = document.getElementById(item.id);
+      if (zone) grows?.observe(zone);
+    }
     return () => {
+      grows?.disconnect();
       window.removeEventListener('scroll', onScroll, { capture: true });
       if (frame) cancelAnimationFrame(frame);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+
+  // the lit chip stays on screen in its own row. never scrollIntoView: that
+  // moves the page too
+  useEffect(() => {
+    const row = chips.current;
+    const chip = row?.querySelector<HTMLElement>('[aria-current]');
+    if (!row || !chip) return;
+    row.scrollTo?.({
+      left: chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2,
+      behavior: 'smooth',
+    });
+  }, [active]);
 
   if (items.length === 0) return null;
 
@@ -75,7 +96,7 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
       className="dsc-nav"
       aria-label={t('discover.nav.sectionsLabel', { defaultValue: 'Discover sections' })}
     >
-      <div className="dsc-nav-chips">
+      <div className="dsc-nav-chips" ref={chips}>
         {items.map((item) => (
           <button
             type="button"
@@ -84,9 +105,8 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
             aria-current={active === item.id ? 'true' : undefined}
             onClick={() => {
               setActive(item.id);
-              document
-                .getElementById(item.id)
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              const zone = document.getElementById(item.id);
+              if (zone) scrollToSection(zone);
             }}
           >
             {item.label}
