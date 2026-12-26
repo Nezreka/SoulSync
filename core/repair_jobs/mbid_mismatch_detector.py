@@ -48,6 +48,9 @@ MAX_FILE_READS = 2000
 #: (it sheds load with a 503 many times an hour). after the last one the run
 #: stops, as it did at the first failure: 11 tracks into a 500k one
 SERVER_ISSUE_WAITS = (5, 30, 120, 300)
+# recordings in a row musicbrainz never answers before a turn gives up: one
+# alone is passed over, several mean musicbrainz itself is not answering
+UNANSWERED_IN_A_ROW = 3
 
 
 def _normalize(s):
@@ -176,7 +179,12 @@ class MbidMismatchDetectorJob(RepairJob):
             if context.check_stop():
                 break
             if changes is not None and not run['off']:
-                changes.checked({s['album_id'] for s in subjects if s.get('album_id') is not None})
+                # an album with a recording musicbrainz never answered is
+                # looked at again in the next pass
+                unanswered = run.get('unanswered_albums', set())
+                changes.checked({s['album_id'] for s in subjects
+                                 if s.get('album_id') is not None
+                                 and s['album_id'] not in unanswered})
             if run['off'] and context.slice_ends is not None:
                 return result   # a later turn goes on with these albums
             if context.slice_over():
@@ -263,8 +271,19 @@ class MbidMismatchDetectorJob(RepairJob):
                 if context.report_progress:
                     context.report_progress(log_line=result.stopped_early, log_type='warning')
                 if 'server issue' in str(exc):
-                    return True
+                    # one recording musicbrainz never answers stopped every
+                    # turn at the same track, and the next turn walked the
+                    # same chunk to it again: it is passed over (its album
+                    # stays unchecked) unless several in a row go unanswered
+                    run['unanswered'] = run.get('unanswered', 0) + 1
+                    if run['unanswered'] >= UNANSWERED_IN_A_ROW:
+                        return True
+                    if subject.get('album_id') is not None:
+                        run.setdefault('unanswered_albums', set()).add(subject['album_id'])
+                    logger.info("MusicBrainz never answered for track %s: passed over, "
+                                "its album is checked again next pass", track_id)
                 continue
+            run['unanswered'] = 0
             title = subject.get('title')
             if not answer.get('found'):
                 self._recording_finding(context, result, subject, mbid, '[MBID not found]', '[Unknown]',

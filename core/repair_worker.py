@@ -1119,9 +1119,9 @@ class RepairWorker:
         # queued by an automation timer, not by a person: a long pass kept
         # waiting goes before these (_overdue_pass_first)
         self._scheduled_runs: set = set()
-        # the last turn went to a long pass while runs were waiting: the next
-        # one is theirs (_overdue_pass_first)
-        self._pass_went_first = False
+        # the runs that were queued when an overdue pass ended its turn: all of
+        # them go before the next overdue pass (_overdue_pass_first)
+        self._queue_owed: set = set()
 
         # Automation-engine emit hook (set by web_server to engine.emit).
         # Fire-and-forget: repair events power the 'Maintenance Finding
@@ -1814,7 +1814,7 @@ class RepairWorker:
                 self._force_run_queue.remove(job_id)
                 self._background_runs.discard(job_id)
                 getattr(self, '_scheduled_runs', set()).discard(job_id)
-                self._pass_went_first = False
+                getattr(self, '_queue_owed', set()).discard(job_id)
                 return job_id, background, self._force_run_scopes.pop(job_id, None)
         return None
 
@@ -2393,10 +2393,12 @@ class RepairWorker:
 
     def _overdue_pass_first(self) -> bool:
         """give an overdue pass its turn ahead of the queued scheduled runs.
-        A Run Now someone asked for still goes first, and the runs get every
-        second turn: a pass works 45 minutes, so with three of them one had
-        always waited its hour again and no scheduled run ever started.
-        Never raises."""
+        A Run Now someone asked for still goes first, and every run queued
+        when a pass ends its turn goes before the next one: a pass works 45
+        minutes, so with three of them one had always waited its hour again
+        and no scheduled run ever started. One run per pass was not enough
+        either: short runs took that turn and the hourly ones still waited
+        over 3 hours. Never raises."""
         try:
             if not self.enabled or self._held or self.db is None:
                 return False
@@ -2412,13 +2414,21 @@ class RepairWorker:
                 asked = [j for j in waiting
                          if j not in self._background_runs
                          and j not in getattr(self, '_scheduled_runs', ())]
-            if asked or (waiting and getattr(self, '_pass_went_first', False)):
+                # a run taken since is owed no more
+                owed = {j for j in getattr(self, '_queue_owed', ()) if j in waiting}
+            self._queue_owed = owed
+            if asked or owed:
                 return False
             job_id = self._overdue_pass()
-            self._pass_went_first = bool(waiting)
             logger.info("Long pass %s waited over %d min: its turn before the "
                         "scheduled runs", job_id, self.OVERDUE_PASS_SECONDS // 60)
-            return self._maybe_continue_pass(only=job_id)
+            ran = self._maybe_continue_pass(only=job_id)
+            if ran:
+                # what waits now goes before the next pass; what is queued
+                # later goes in the round after
+                with self._force_run_lock:
+                    self._queue_owed = {j for j in self._force_run_queue if self._mine(j)}
+            return ran
         except Exception as exc:  # noqa: BLE001 - the queue goes on as before
             logger.debug("overdue pass check skipped: %s", exc)
             return False

@@ -49,9 +49,18 @@ def test_a_passing_failure_is_asked_again_and_the_run_completes(db, monkeypatch)
 
 
 def test_a_lasting_outage_still_stops_the_run(db, monkeypatch):
+    monkeypatch.setattr(detector, "UNANSWERED_IN_A_ROW", 2)
     result, asked = _scan(db, monkeypatch, {"0": 99, "1": 99, "2": 99})
-    assert len(asked) == 3 and len(set(asked)) == 1
-    assert result.errors == 1 and "retry" in result.stopped_early
+    assert len(asked) == 6 and sorted(set(asked)) == ["0", "1"]   # "2" never asked
+    assert result.errors == 2 and "retry" in result.stopped_early
+
+
+def test_one_recording_never_answered_is_passed_over(db, monkeypatch):
+    """every turn stopped at the same unanswered track and the next walked
+    the same chunk to it again: no progress for hours"""
+    result, asked = _scan(db, monkeypatch, {"0": 99})
+    assert asked.count("0") == 3 and "1" in asked and "2" in asked
+    assert result.errors == 1 and result.scanned == 3
 
 
 def test_a_stop_is_heard_during_the_wait(db, monkeypatch):
