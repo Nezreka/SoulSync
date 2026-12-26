@@ -84,7 +84,7 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           label="Play songs you don't own from your music services"
           htmlFor="play-from-own-login"
           changed={ds('play_from_own_login')}
-          help="In the player, a playlist or mix song you don't own plays whole from the Qobuz, Tidal or Deezer account this server is signed in to. Off: it plays from YouTube."
+          help="In the player, a song you don't own (in a playlist or mix, on an album's or artist's page) plays whole from the Qobuz, Tidal or Deezer account this server is signed in to. Off: it plays from YouTube."
           more="They're asked in that order. It plays from YouTube too when none of them has the song, and while a login is downloading or playing for someone else. A second login only for playing (Sources, in each one's sheet) never waits for a download. Other people use your login only when you share your connected accounts (System, Security). Kids' profiles never do."
         >
           <Switch
