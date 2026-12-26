@@ -9,13 +9,17 @@ import { queryOptions } from '@tanstack/react-query';
 import { apiClient, readJson } from '@/app/api-client';
 import { getLanguage, t as i18nT } from '@/i18n';
 
+export const WORLD = 'world';
+
 /** The country's name in the interface language: 'US' → «США».
  *
  * The server sends the region code beside its English name, and Intl knows
  * every region — the English name is only the fallback for a code it cannot
- * place (or a pack folder that is not a locale tag). */
+ * place (or a pack folder that is not a locale tag). "world" is no country,
+ * and reads after "Top in". */
 export function countryName(code: string | undefined, fallback: string): string {
   if (!code) return fallback;
+  if (code === WORLD) return i18nT('charts.page.theWorld', { defaultValue: 'the world' });
   const language = getLanguage();
   const locale = language && language !== 'en' ? language : 'en-US';
   try {
@@ -57,11 +61,17 @@ export interface ChartPayload {
   kind: ChartKind;
   rows: ChartRow[];
   day: string | null;
-  source: 'deezer' | 'apple' | null;
+  /** itunes: what sells there, the only list by country and style */
+  source: 'deezer' | 'apple' | 'itunes' | null;
   fetched_at: number | null;
   error?: string | null;
   refreshing: boolean;
   can_save: boolean;
+}
+
+export interface ChartStyle {
+  id: string;
+  name: string;
 }
 
 export interface ChartRegion {
@@ -73,22 +83,27 @@ export interface ChartRegion {
 export const CHARTS_KEY = ['charts'] as const;
 
 /** one chart. refresh asks the server to fetch it now (the try again button) */
-export function fetchChart(kind: ChartKind, region?: string, refresh = false) {
+export function fetchChart(kind: ChartKind, region?: string, style?: string, refresh = false) {
   return readJson<ChartPayload>(
     apiClient.get('discover/charts', {
-      searchParams: { kind, ...(region ? { region } : {}), ...(refresh ? { refresh: '1' } : {}) },
+      searchParams: {
+        kind,
+        ...(region ? { region } : {}),
+        ...(style ? { style } : {}),
+        ...(refresh ? { refresh: '1' } : {}),
+      },
       // a cold chart is held up to 4 s server side while it's fetched
       timeout: 20_000,
     }),
   );
 }
 
-/** each country and kind is its own entry, so switching back is instant and
+/** each country, kind and style is its own entry, so switching back is instant and
  *  a new one never shows the last one's list under its name */
-export const chartQuery = (kind: ChartKind, region?: string) =>
+export const chartQuery = (kind: ChartKind, region?: string, style?: string) =>
   queryOptions({
-    queryKey: [...CHARTS_KEY, kind, region ?? 'mine'],
-    queryFn: () => fetchChart(kind, region),
+    queryKey: [...CHARTS_KEY, kind, region ?? 'mine', style ?? ''],
+    queryFn: () => fetchChart(kind, region, style),
     // still fetching: ask again soon, sooner while there's nothing to show
     refetchInterval: (q) =>
       q.state.data?.refreshing ? (q.state.data.rows?.length ? 8_000 : 2_000) : false,
@@ -99,9 +114,12 @@ export const regionsQuery = () =>
   queryOptions({
     queryKey: [...CHARTS_KEY, 'regions'],
     queryFn: () =>
-      readJson<{ success: boolean; regions: ChartRegion[]; region: string }>(
-        apiClient.get('discover/charts/regions'),
-      ),
+      readJson<{
+        success: boolean;
+        regions: ChartRegion[];
+        styles?: ChartStyle[];
+        region: string;
+      }>(apiClient.get('discover/charts/regions')),
     staleTime: 60 * 60_000,
   });
 

@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
-import { chartQuery, countryName } from '../-charts.api';
+import { chartQuery, countryName, WORLD } from '../-charts.api';
 import { DiscoverSection } from '../../discover/-ui/discover-section';
 import { playChart } from './chart-play';
 import { ChartRowView } from './chart-row';
@@ -29,9 +29,13 @@ export function TopChartsShelf() {
       })
     : t('charts.shelf.topCharts', { defaultValue: 'Top charts' });
   const subtitle = data?.rows?.length
-    ? `${t('charts.shelf.subtitleWithChart', {
-        defaultValue: "The country's most played songs today",
-      })}${
+    ? `${
+        data.region === WORLD
+          ? t('charts.shelf.subtitleWorld', { defaultValue: 'The most played songs today' })
+          : t('charts.shelf.subtitleWithChart', {
+              defaultValue: "The country's most played songs today",
+            })
+      }${
         missing
           ? t('charts.shelf.subtitleMissing', {
               count: missing,

@@ -1,6 +1,6 @@
 /**
  * /charts: a country's most played songs (Deezer's own country charts) and
- * albums (Apple), with how each moved since yesterday, days at #1 and peak,
+ * albums (Apple), or the world's, all styles or one (#3044), with how each moved since yesterday, days at #1 and peak,
  * and whether you own it. The country is the profile's own.
  *
  * the top ten up front (the #1 large, 2 to 10 as cards), then the rest as a
@@ -31,6 +31,7 @@ import {
   keepChart,
   regionsQuery,
   setChartRegion,
+  WORLD,
 } from '../-charts.api';
 import { playChart } from './chart-play';
 import { ChartRowView } from './chart-row';
@@ -41,6 +42,8 @@ import s from './charts.module.css';
 export const REST_PREVIEW = 20;
 /** a cold chart still empty after this long gets the retry state */
 export const GIVE_UP_MS = 45_000;
+
+const SOURCES = { deezer: 'Deezer', apple: 'Apple Music', itunes: 'iTunes' };
 
 function ago(ts: number | null | undefined): string {
   if (!ts) return '';
@@ -93,18 +96,25 @@ export function ChartsPage() {
   const [kind, setKind] = useState<ChartKind>('songs');
   // the country picked on this page; until then, the profile's own
   const [picked, setPicked] = useState<string | undefined>();
+  const [style, setStyle] = useState<string | undefined>();
   const [showAll, setShowAll] = useState(false);
   const regions = useQuery(regionsQuery());
-  const chart = useQuery(chartQuery(kind, picked));
+  const chart = useQuery(chartQuery(kind, picked, style));
   const data = chart.data;
   const rows = data?.rows ?? [];
   const missing = rows.filter((r) => r.owned === false).length;
   const rawCountry = data?.country ?? regions.data?.regions.find((r) => r.code === picked)?.name;
   const regionCode = data?.region ?? picked ?? regions.data?.region;
   const country = rawCountry ? countryName(regionCode, rawCountry) : undefined;
+  const styles = regions.data?.styles ?? [];
+  const styleName = (id: string | undefined) =>
+    id
+      ? t(`charts.style.${id}`, { defaultValue: styles.find((x) => x.id === id)?.name ?? id })
+      : undefined;
 
   // a chart that stays empty while "refreshing" doesn't get to spin forever
-  const waitingKey = data && !rows.length && data.refreshing ? `${kind}:${picked ?? ''}` : null;
+  const waitingKey =
+    data && !rows.length && data.refreshing ? `${kind}:${picked ?? ''}:${style ?? ''}` : null;
   const [gaveUp, setGaveUp] = useState<string | null>(null);
   useEffect(() => {
     if (!waitingKey) return undefined;
@@ -124,9 +134,9 @@ export function ChartsPage() {
       ),
   });
   const retry = useMutation({
-    mutationFn: () => fetchChart(kind, picked, true),
+    mutationFn: () => fetchChart(kind, picked, style, true),
     onMutate: () => setGaveUp(null),
-    onSuccess: (res) => qc.setQueryData(chartQuery(kind, picked).queryKey, res),
+    onSuccess: (res) => qc.setQueryData(chartQuery(kind, picked, style).queryKey, res),
     onError: () =>
       window.showToast?.(
         t('charts.page.retryError', { defaultValue: "Couldn't reach the chart" }),
@@ -144,7 +154,8 @@ export function ChartsPage() {
       else
         window.showToast?.(
           t('charts.page.addedToast', {
-            country,
+            // the playlist's own name, which the server gives it
+            country: regionCode === WORLD ? data?.country : country,
             defaultValue: 'Added as a playlist: Top {{country}}',
           }),
           'success',
@@ -157,10 +168,15 @@ export function ChartsPage() {
       ),
   });
 
-  const label = t('charts.page.topIn', {
-    country: country ?? t('charts.page.yourCountry', { defaultValue: 'your country' }),
-    defaultValue: 'Top in {{country}}',
-  });
+  const topIn = (where: string) =>
+    style
+      ? t('charts.page.topStyleIn', {
+          style: styleName(style),
+          country: where,
+          defaultValue: 'Top {{style}} in {{country}}',
+        })
+      : t('charts.page.topIn', { country: where, defaultValue: 'Top in {{country}}' });
+  const label = topIn(country ?? t('charts.page.yourCountry', { defaultValue: 'your country' }));
   const play =
     kind === 'songs'
       ? (row: ChartRow) => void playChart(rows, rows.indexOf(row), label)
@@ -176,21 +192,16 @@ export function ChartsPage() {
         <div className={s.headText}>
           <div className={s.eyebrow}>{t('charts.page.title', { defaultValue: 'Charts' })}</div>
           <h1 className={s.h1}>
-            {country
-              ? t('charts.page.topIn', { country, defaultValue: 'Top in {{country}}' })
-              : t('charts.page.title', { defaultValue: 'Charts' })}
+            {country ? topIn(country) : t('charts.page.title', { defaultValue: 'Charts' })}
           </h1>
           <div className={s.meta}>
             {data?.refreshing && rows.length
               ? t('charts.page.updating', { defaultValue: 'Updating…' })
               : data?.fetched_at && rows.length
-                ? `${data.source === 'deezer' ? 'Deezer' : 'Apple Music'} · ${t(
-                    'charts.page.updated',
-                    {
-                      ago: ago(data.fetched_at),
-                      defaultValue: 'updated {{ago}}',
-                    },
-                  )}`
+                ? `${SOURCES[data.source ?? 'apple']} · ${t('charts.page.updated', {
+                    ago: ago(data.fetched_at),
+                    defaultValue: 'updated {{ago}}',
+                  })}`
                 : ''}
             {data?.error && rows.length && !data.refreshing
               ? t('charts.page.lastUpdateFailed', {
@@ -233,10 +244,30 @@ export function ChartsPage() {
           >
             {(regions.data?.regions ?? []).map((r) => (
               <option key={r.code} value={r.code}>
-                {countryName(r.code, r.name)}
+                {r.code === WORLD
+                  ? t('charts.page.worldwide', { defaultValue: 'Worldwide' })
+                  : countryName(r.code, r.name)}
               </option>
             ))}
           </select>
+          {styles.length ? (
+            <select
+              className={s.select}
+              aria-label={t('charts.page.styleLabel', { defaultValue: 'Style' })}
+              value={style ?? ''}
+              onChange={(e) => {
+                setStyle(e.target.value || undefined);
+                setShowAll(false);
+              }}
+            >
+              <option value="">{t('charts.page.allStyles', { defaultValue: 'All styles' })}</option>
+              {styles.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {styleName(x.id)}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
       </header>
 
@@ -400,13 +431,21 @@ export function ChartsPage() {
             </section>
           ) : null}
           <p className={s.note}>
-            {kind === 'songs' && data?.source === 'deezer'
-              ? t('charts.page.sourceDeezer', {
-                  defaultValue: 'Songs from Deezer’s chart for the country. ',
+            {data?.source === 'itunes'
+              ? t('charts.page.sourceItunes', {
+                  defaultValue: 'What sells most on iTunes there, in this style. ',
                 })
-              : t('charts.page.sourceApple', {
-                  defaultValue: 'From Apple Music’s most played for the country. ',
-                })}
+              : data?.source !== 'deezer'
+                ? t('charts.page.sourceApple', {
+                    defaultValue: 'From Apple Music’s most played for the country. ',
+                  })
+                : regionCode === WORLD
+                  ? t('charts.page.sourceDeezerWorld', {
+                      defaultValue: 'From Deezer’s worldwide chart. ',
+                    })
+                  : t('charts.page.sourceDeezer', {
+                      defaultValue: 'Songs from Deezer’s chart for the country. ',
+                    })}
             {t('charts.page.movementLegend', {
               defaultValue:
                 'Movement is since the day before; days at #1 count the last two weeks.',
