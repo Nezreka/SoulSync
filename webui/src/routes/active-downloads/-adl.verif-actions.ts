@@ -214,7 +214,11 @@ export async function unverifiedWrongSong(
       toast(data.error || 'Could not reject the file', 'error');
       return;
     }
-    toast('File deleted. Pick the right one, or close and the wishlist keeps looking.', 'success');
+    const removed =
+      data.file_deleted === false
+        ? 'The recorded file was already gone, so no file was deleted.'
+        : 'File deleted.';
+    toast(`${removed} Pick the right one, or close and the wishlist keeps looking.`, 'success');
     onDone();
     openWrongSongSearch(data.wishlist_track);
   } catch (error) {

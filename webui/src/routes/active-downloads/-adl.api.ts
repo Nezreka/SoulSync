@@ -336,6 +336,8 @@ export function verificationDelete(historyId: string): Promise<VerificationDelet
 }
 
 export interface WrongSongResult extends AdlResult {
+  /** false when the recorded file was already gone, so nothing left the disk. */
+  file_deleted?: boolean;
   /** the song that was asked for, back on the wishlist to search for again. */
   wishlist_track?: { id: string; name: string; artist?: string; album?: string };
 }
