@@ -253,7 +253,7 @@ def test_a_library_switched_off_is_skipped(vdb):
     movies = next(lib for lib in L.list_libraries(vdb, "movie") if lib["is_default"])
     assert movies["options"]["chapter_thumbs"] is True
     L.update_library(vdb, movies["id"], {"chapter_thumbs": False})
-    assert C.candidates(vdb) == []
+    assert list(C.candidates(vdb)) == []
 
 
 def test_the_worker_skips_done_files_and_resumes(vdb):
@@ -302,6 +302,24 @@ def test_a_busy_server_is_not_listed_again_every_minute(vdb, monkeypatch):
     looked.clear()
     _movie(vdb, 9, 109, "/m/9.mkv", size=1009)
     assert w.run_pass() is True and len(done) == 5 and len(listed) == 2
+
+
+def test_the_walk_remembers_ids_and_reads_each_file_at_its_turn(vdb):
+    """it kept every file's row for the whole walk, 117,000 of them (#2936).
+    a file renamed or deleted since is done, or left out, as it is now"""
+    for i in range(1, 5):
+        _movie(vdb, i, 100 + i, f"/m/{i}.mkv", size=1000 + i)
+    done = []
+    w = _worker(vdb, done=done)
+    assert w.run_pass(limit=1) is False
+    assert list(w._left) == [3, 2, 1] and w.status["files"] == 4
+    conn = vdb._get_connection()
+    conn.execute("DELETE FROM media_files WHERE id = 3")
+    conn.execute("UPDATE media_files SET relative_path = '/m/2-new.mkv' WHERE id = 2")
+    conn.commit()
+    conn.close()
+    assert w.run_pass() is True
+    assert done == ["/m/4.mkv", "/m/2-new.mkv", "/m/1.mkv"]
 
 
 def test_a_new_file_goes_first_after_a_while(vdb, monkeypatch):
