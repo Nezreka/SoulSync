@@ -17,7 +17,7 @@ BPM = 100.0
 BEAT_S = 60.0 / BPM
 
 
-def _click_track(path, seconds=8.0):
+def _click_track(path, seconds=8.0, beat_s=BEAT_S):
     """Click on every beat + a soft off-beat tick, over a low hum."""
     n = int(seconds * SR)
     y = np.zeros(n, dtype=np.float32)
@@ -32,10 +32,10 @@ def _click_track(path, seconds=8.0):
         i = int(b * SR)
         y[i : i + len(click)] += 0.9 * click
         # off-beat tick, quieter
-        j = int((b + BEAT_S / 2) * SR)
+        j = int((b + beat_s / 2) * SR)
         if j + len(click) < n:
             y[j : j + len(click)] += 0.3 * click
-        b += BEAT_S
+        b += beat_s
     peak = np.max(np.abs(y))
     y = (y / peak * 0.9).astype(np.float32)
     sf.write(str(path), y, SR, subtype="PCM_16")
@@ -60,6 +60,23 @@ def test_analyze_track_finds_tempo_and_onsets(tmp_path):
     # onset recall sane (tolerance 100ms against beat times)
     assert _recall(result["onsets"], beats) >= 0.8, f"recall too low: {len(result['onsets'])} onsets vs {len(beats)} beats"
     assert abs(result["duration_s"] - 8.0) < 0.05
+
+
+def test_tempo_is_not_tied_to_the_onset_grid(tmp_path):
+    """140 BPM lies between two onset frames, 136.0 and 143.6 (#3034)."""
+    wav = tmp_path / "click140.wav"
+    _click_track(wav, seconds=20.0, beat_s=60.0 / 140)
+    result = sample_analyze.analyze_track(str(wav))
+    assert abs(result["bpm"] - 140) < 0.5, f"bpm={result['bpm']}"
+    assert result["bpm_sure"] is True
+
+
+def test_a_clip_too_short_for_a_tempo_keeps_its_bpm(tmp_path):
+    wav = tmp_path / "short.wav"
+    _click_track(wav, seconds=4.0)
+    result = sample_analyze.analyze_track(str(wav))
+    assert result["bpm_sure"] is False
+    assert result["bpm"] > 0
 
 
 def test_analyze_track_missing_file():
