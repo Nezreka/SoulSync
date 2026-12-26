@@ -256,7 +256,7 @@ class BpmBackfillJob(RepairJob):
                 else:
                     try:
                         from core.sample.isolated import analyze_track_isolated
-                        analysis = analyze_track_isolated(local_path)
+                        analysis = analyze_track_isolated(local_path, bpm_only=True)
                         bpm_val = analysis.get('bpm')
                         if bpm_val and float(bpm_val) > 0 and analysis.get('bpm_sure', True):
                             bpm_value = round(float(bpm_val), 1)

@@ -157,7 +157,7 @@ def status() -> Dict[str, Any]:
     return out
 
 
-def analyze_track_isolated(file_path: str) -> Dict[str, Any]:
+def analyze_track_isolated(file_path: str, *, bpm_only: bool = False) -> Dict[str, Any]:
     """``analyze_track`` in the child; raises RuntimeError on its failure, or
     when it crashed on the file twice."""
     global _LAST_USED, _BUSY, _DONE_AT, _LAST_TOOK
@@ -168,7 +168,7 @@ def analyze_track_isolated(file_path: str) -> Dict[str, Any]:
             started = time.time()
             _BUSY = (os.path.basename(str(file_path)), started)
             try:
-                child.stdin.write(json.dumps(file_path) + "\n")
+                child.stdin.write(json.dumps({"file_path": file_path, "bpm_only": bpm_only}) + "\n")
                 child.stdin.flush()
                 line = child.stdout.readline()
             except OSError:
@@ -195,7 +195,7 @@ def _serve() -> None:
     from core.sample.analyze import analyze_track
     for line in sys.stdin:
         try:
-            reply = {"result": analyze_track(json.loads(line))}
+            reply = {"result": analyze_track(**json.loads(line))}
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             reply = {"error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply) + "\n")

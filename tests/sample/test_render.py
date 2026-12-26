@@ -124,7 +124,18 @@ def test_rubberband_plain_slice_preserves_audio_without_cli_error(tmp_path, monk
     def unexpected_command(*args, **kwargs):
         pytest.fail("an unchanged slice must not invoke rubberband")
 
-    monkeypatch.setattr(sample_render.subprocess, "run", unexpected_command)
-    rendered, sr = sample_render._apply_rubberband_cli(audio, SR, 0, 1, str(tmp_path))
+    with monkeypatch.context() as patch:
+        patch.setattr(sample_render.subprocess, "run", unexpected_command)
+        rendered, sr = sample_render._apply_rubberband_cli(audio, SR, 0, 1, str(tmp_path))
     assert sr == SR
     np.testing.assert_array_equal(rendered, audio)
+
+
+def test_plain_preview_skips_librosa(tmp_path, monkeypatch):
+    wav = _sine_track(tmp_path / "plain.wav")
+    out = tmp_path / "out.wav"
+    monkeypatch.setattr(sample_render, "_load_librosa", lambda: pytest.fail("unneeded DSP import"))
+    from core.sample.fx import RenderFx
+
+    sample_render.render_chop(str(wav), 0, 1, engine="preview", out_path=str(out), fx=RenderFx(fade_ms=0))
+    np.testing.assert_array_equal(sf.read(out)[0], sf.read(wav, frames=SR)[0])

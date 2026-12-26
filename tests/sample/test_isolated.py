@@ -129,3 +129,19 @@ def test_the_child_gets_a_numba_cache_it_can_write(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError):
         isolated.analyze_track_isolated("/nonexistent/track.wav")
     assert seen["env"]["NUMBA_CACHE_DIR"] == str(tmp_path / "1")    # in the one that was set
+
+
+def test_backfill_and_studio_share_a_child_but_only_studio_gets_markers(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    path = str(tmp_path / "beats.wav")
+    clicks = np.zeros(22050 * 12, dtype=np.float32)
+    clicks[::11025] = 0.8
+    sf.write(path, clicks, 22050)
+    tempo = isolated.analyze_track_isolated(path, bpm_only=True)
+    child = isolated._CHILD
+    full = isolated.analyze_track_isolated(path)
+    assert isolated._CHILD is child
+    assert full["onsets"] and "key" in full
+    assert tempo == {"bpm": full["bpm"], "bpm_sure": full["bpm_sure"]}
