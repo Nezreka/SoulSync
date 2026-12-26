@@ -147,8 +147,7 @@ def deezer_chart_playlists(http=requests, interactive: bool = False) -> Dict[str
         return _deezer_lists["by_code"]
     by_name: Dict[str, str] = {}
     url = f"https://api.deezer.com/user/{DEEZER_CHARTS_USER}/playlists?limit=300"
-    _deezer_slot(interactive)
-    data = http.get(url, timeout=TIMEOUT, headers=UA).json()
+    data = _deezer_json(url, http, interactive)
     for p in data.get("data") or []:
         m = re.fullmatch(r"Top ([A-Za-z .'-]+)", str(p.get("title") or "").strip())
         if m:  # "Top France", not "Top France 2025" or "Top Femmes France"
@@ -172,6 +171,12 @@ def _deezer_slot(interactive: bool = False) -> None:
         raise RuntimeError("deezer is busy, try again shortly")
 
 
+def _deezer_json(url: str, http, interactive: bool = False) -> Dict[str, Any]:
+    """one deezer call, once it has its turn"""
+    _deezer_slot(interactive)
+    return http.get(url, timeout=TIMEOUT, headers=UA).json()
+
+
 def _deezer_songs(region: str, http=requests, interactive: bool = False) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     # deezer_chart_playlists takes its own slot from the shared budget
     pid = deezer_chart_playlists(http, interactive).get(region)
@@ -181,8 +186,7 @@ def _deezer_songs(region: str, http=requests, interactive: bool = False) -> Tupl
 
 
 def _deezer_rows(url: str, http=requests, interactive: bool = False) -> List[Dict[str, Any]]:
-    _deezer_slot(interactive)
-    data = http.get(url, timeout=TIMEOUT, headers=UA).json()
+    data = _deezer_json(url, http, interactive)
     rows = []
     for i, t in enumerate(data.get("data") or [], start=1):
         album = t.get("album") or {}
@@ -198,8 +202,7 @@ def _deezer_world(kind: str, genre: int = 0, http=requests, interactive: bool = 
     """deezer's own chart of a genre (0: all of them), not tied to a country"""
     if kind == "songs":
         return _deezer_rows(f"https://api.deezer.com/chart/{genre}/tracks?limit=100", http, interactive)
-    _deezer_slot(interactive)
-    data = http.get(f"https://api.deezer.com/chart/{genre}/albums?limit=100", timeout=TIMEOUT, headers=UA).json()
+    data = _deezer_json(f"https://api.deezer.com/chart/{genre}/albums?limit=100", http, interactive)
     return [{"rank": i, "title": a.get("title"), "artist": (a.get("artist") or {}).get("name"),
              "album": a.get("title"), "image": a.get("cover_medium"),
              "album_id": str(a.get("id") or "") or None, "explicit": _explicit_flag(a.get("explicit_lyrics"))}
