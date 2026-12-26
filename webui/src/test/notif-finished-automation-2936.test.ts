@@ -19,7 +19,12 @@ function bell() {
     '_patchOverlayActive',
     `${extractFunction('updateMusicAutomationTask', JS)}\nreturn updateMusicAutomationTask;`,
   );
-  const update = make(tasks, {}, () => {}, () => {}) as (data: unknown) => void;
+  const update = make(
+    tasks,
+    {},
+    () => {},
+    () => {},
+  ) as (data: unknown) => void;
   return { tasks, update };
 }
 

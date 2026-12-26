@@ -192,6 +192,7 @@
   },
   "metadata_enhancement": {
     "album_art_order": ["itunes", "caa"],
+    "artist_art_order": ["deezer", "audiodb"],
     "embed_album_art": false,
     "enabled": true,
     "single_to_album": true,

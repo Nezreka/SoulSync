@@ -371,7 +371,8 @@
       {
         "id": "caa"
       }
-    ]
+    ],
+    "artists": ["spotify", "deezer", "audiodb"]
   },
   "/api/giveback": {
     "acoustid": {

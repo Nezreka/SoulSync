@@ -209,29 +209,28 @@ const ladder = {
 
 // repointed for the order list (settings-bic phase 4): rows are li[data-id]
 // with their switch; a move is the row menu's
-const art = {
-  root: () => one('#art-source-list'),
-  rows: () => all('#art-source-list ul[aria-label] > li[data-id]'),
+const artSources = (list: string) => ({
+  root: () => one(list),
+  rows: () => all(`${list} ul[aria-label] > li[data-id]`),
   /** every source in the order shown; the switched-on ones are what is saved */
   readOrder: () =>
-    art
-      .rows()
-      .map(
-        (row) =>
-          `${row.dataset.id}${one<HTMLInputElement>('input[type="checkbox"]', row)?.checked ? '' : ' (off)'}`,
-      ),
-  row: (id: string) => one(`#art-source-list li[data-id="${id}"]`),
+    all(`${list} ul[aria-label] > li[data-id]`).map(
+      (row) =>
+        `${row.dataset.id}${one<HTMLInputElement>('input[type="checkbox"]', row)?.checked ? '' : ' (off)'}`,
+    ),
   move: (id: string, delta: -1 | 1) => {
-    press(one(`#art-source-list [data-more="${id}"]`), `the menu of ${id}`);
+    press(one(`${list} [data-more="${id}"]`), `the menu of ${id}`);
     press(
-      button(one('#art-source-list [role="menu"]'), (words) =>
+      button(one(`${list} [role="menu"]`), (words) =>
         words.startsWith(delta < 0 ? 'Move up' : 'Move down'),
       ),
       `move ${id}`,
     );
   },
-  toggle: (id: string) => press(one('input[type="checkbox"]', art.row(id) ?? undefined), id),
-};
+  toggle: (id: string) => press(one(`${list} li[data-id="${id}"] input[type="checkbox"]`), id),
+});
+const art = artSources('#art-source-list');
+const artistArt = artSources('#artist-art-source-list');
 
 // ── the HiFi instances (Sources > HiFi) ──
 
@@ -437,6 +436,25 @@ export const ADAPTERS: Record<string, Adapter> = {
         const row = art.rows().find((r) => !one<HTMLInputElement>('input', r)?.checked);
         const id = row?.dataset.id ?? '';
         art.toggle(id);
+        return `switch ${id} on`;
+      },
+    ],
+  },
+  artistArtOrder: {
+    side: 'music',
+    what: 'the artist picture sources: metadata_enhancement.artist_art_order',
+    root: artistArt.root,
+    readOrder: artistArt.readOrder,
+    script: [
+      () => {
+        const id = artistArt.rows()[1]?.dataset.id ?? '';
+        artistArt.move(id, -1);
+        return `move ${id} up`;
+      },
+      () => {
+        const row = artistArt.rows().find((r) => !one<HTMLInputElement>('input', r)?.checked);
+        const id = row?.dataset.id ?? '';
+        artistArt.toggle(id);
         return `switch ${id} on`;
       },
     ],

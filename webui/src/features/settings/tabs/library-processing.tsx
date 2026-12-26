@@ -64,13 +64,25 @@ export const ART_SOURCES = [
   { id: 'spotify', name: 'Spotify', icon: '/static/img/brands/spotify.png' },
   { id: 'audiodb', name: 'TheAudioDB', icon: '/static/img/brands/audiodb.png' },
 ];
-const artName = (id: string) => ART_SOURCES.find((src) => src.id === id)?.name ?? id;
+/** the sources with pictures of artists (#3027). apple has none: what it
+ *  sends for an artist is the cover of an album */
+export const ARTIST_ART_SOURCES = [
+  { id: 'spotify', name: 'Spotify', icon: '/static/img/brands/spotify.png' },
+  { id: 'deezer', name: 'Deezer', icon: '/static/img/brands/deezer.png' },
+  { id: 'audiodb', name: 'TheAudioDB', icon: '/static/img/brands/audiodb.png' },
+  { id: 'discogs', name: 'Discogs', icon: '/static/img/brands/discogs-icon.png' },
+  { id: 'tidal', name: 'Tidal', icon: '/static/img/brands/tidal.png' },
+  { id: 'qobuz', name: 'Qobuz', icon: '/static/img/brands/qobuz.svg' },
+  { id: 'genius', name: 'Genius', icon: '/static/img/brands/genius.png' },
+];
+
+type ArtSource = (typeof ART_SOURCES)[number];
 
 /** the saved order first (known sources only, available or not, so a save
  *  before the availability answer can never wipe it), then each connected
  *  source not in it, switched off (loadArtSourceOrder) */
-export function artList(saved: unknown, available: string[]) {
-  const valid = new Set(ART_SOURCES.map((src) => src.id));
+export function artList(saved: unknown, available: string[], sources: ArtSource[] = ART_SOURCES) {
+  const valid = new Set(sources.map((src) => src.id));
   const order: string[] = [];
   const enabled: Record<string, boolean> = {};
   for (const id of Array.isArray(saved) ? saved : []) {
@@ -90,29 +102,62 @@ export function artList(saved: unknown, available: string[]) {
 
 type ArtList = { order: string[]; enabled: Record<string, boolean> };
 
-function ArtSources({ store }: { store: SettingsStore }) {
+/** which list this is: the albums' covers or the artists' pictures */
+const ART_LISTS = {
+  album: {
+    key: 'album_art_order',
+    answer: 'available',
+    sources: ART_SOURCES,
+    listId: 'art-source-list',
+    label: 'Album art sources, first tried first',
+    what: 'cover art',
+    first: 'is asked first',
+    off: 'Off: not asked',
+    place: (place: number) =>
+      place === 0 ? 'Asked first' : `Asked ${place + 1}${['nd', 'rd'][place - 1] ?? 'th'}`,
+  },
+  artist: {
+    key: 'artist_art_order',
+    answer: 'artists',
+    sources: ARTIST_ART_SOURCES,
+    listId: 'artist-art-source-list',
+    label: 'Artist picture sources, best first',
+    what: 'artist pictures',
+    first: 'goes first',
+    off: 'Off: only fills in when an artist has no picture',
+    place: (place: number) =>
+      place === 0 ? 'Best' : `${place + 1}${['nd', 'rd'][place - 1] ?? 'th'} best`,
+  },
+} as const;
+
+function ArtSources({ store, kind }: { store: SettingsStore; kind: keyof typeof ART_LISTS }) {
+  const which = ART_LISTS[kind];
+  const artName = (id: string) => which.sources.find((src) => src.id === id)?.name ?? id;
   const settings = useSettings(store);
   const loads = useLoads(store);
   const [list, setList] = useState<ArtList | null>(null);
   useEffect(() => {
     if (!loads) return;
-    const saved = (settings.metadata_enhancement || {}).album_art_order;
-    setList(artList(saved, []));
+    const saved = (settings.metadata_enhancement || {})[which.key];
+    setList(artList(saved, [], which.sources));
     let live = true;
     void (async () => {
       let available: string[] = [];
       try {
         const data = (await (await fetch('/api/metadata/art-sources')).json()) as {
           available?: Array<string | { id: string }>;
+          artists?: string[];
         };
-        available = (data.available || []).map((src) => (typeof src === 'string' ? src : src?.id));
+        available = (data[which.answer] || []).map((src) =>
+          typeof src === 'string' ? src : src?.id,
+        );
       } catch {
         available = [];
       }
       if (live)
         setList((now) => {
-          const base = now || artList(saved, []);
-          const extra = artList([], available);
+          const base = now || artList(saved, [], which.sources);
+          const extra = artList([], available, which.sources);
           const order = [...base.order, ...extra.order.filter((id) => !base.order.includes(id))];
           return { order, enabled: { ...extra.enabled, ...base.enabled } };
         });
@@ -127,24 +172,24 @@ function ArtSources({ store }: { store: SettingsStore }) {
     setList(next);
     store.set(
       'metadata_enhancement',
-      'album_art_order',
+      which.key,
       next.order.filter((id) => next.enabled[id] === true),
     );
   };
 
-  if (!list) return <div id="art-source-list" />;
+  if (!list) return <div id={which.listId} />;
   if (!list.order.length)
     return (
-      <div id="art-source-list">
+      <div id={which.listId}>
         <p className={s.listEmpty}>No connected art sources available.</p>
       </div>
     );
   return (
-    <div id="art-source-list">
+    <div id={which.listId}>
       <OrderList
-        label="Album art sources, first tried first"
+        label={which.label}
         items={list.order.map((id) => {
-          const src = ART_SOURCES.find((x) => x.id === id);
+          const src = which.sources.find((x) => x.id === id);
           return {
             id,
             name: artName(id),
@@ -152,7 +197,7 @@ function ArtSources({ store }: { store: SettingsStore }) {
             keepAction: true,
             action: (
               <Switch
-                aria-label={`Use ${artName(id)} for cover art`}
+                aria-label={`Use ${artName(id)} for ${which.what}`}
                 data-art-toggle={id}
                 checked={list.enabled[id] === true}
                 onChange={(event) =>
@@ -163,16 +208,14 @@ function ArtSources({ store }: { store: SettingsStore }) {
           };
         })}
         role={(id, _index, order) => {
-          if (list.enabled[id] !== true) return 'Off: not asked';
+          if (list.enabled[id] !== true) return which.off;
           const place = order.filter((x) => list.enabled[x] === true).indexOf(id);
-          return place === 0
-            ? 'Asked first'
-            : `Asked ${place + 1}${['nd', 'rd'][place - 1] ?? 'th'}`;
+          return which.place(place);
         }}
         dropText={(_id, index) => `Drop here: place ${index + 1}`}
         afterText={(order) => {
           const first = order.find((id) => list.enabled[id] === true);
-          return first ? `${artName(first)} is asked first.` : 'None is switched on.';
+          return first ? `${artName(first)} ${which.first}.` : 'None is switched on.';
         }}
         onChange={(order) => commit({ ...list, order })}
         minItems={list.order.length}
@@ -756,7 +799,15 @@ export function MusicTags({ store }: { store: SettingsStore }) {
             help="The first source that has a cover wins; a miss falls through to the next. None switched on keeps how it works today."
             more="Only sources you're connected to are listed. When none matches, the download's own art is kept."
           >
-            <ArtSources store={store} />
+            <ArtSources store={store} kind="album" />
+          </Row>
+          <Row
+            stack
+            label="Preferred artist picture sources"
+            help="A source higher in the list replaces a picture from a lower one. None switched on keeps the first picture found."
+            more="New artists follow it right away, the ones you already have the next time they're refreshed. A picture you picked yourself always stays."
+          >
+            <ArtSources store={store} kind="artist" />
           </Row>
           <Row
             label="Match singles to their parent album"

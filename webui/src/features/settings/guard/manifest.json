@@ -6475,8 +6475,9 @@
       "asked": false,
       "shows": ["metadata_enhancement.album_art_order"]
     },
-    "input[data-art-toggle=\"deezer\"]": {
-      "sel": "input[data-art-toggle=\"deezer\"]",
+    "input[data-art-toggle=\"deezer\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Deezer for cover art\"]": {
+      "sel": "input[data-art-toggle=\"deezer\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Deezer for cover art\"]",
+      "weak": "context",
       "kind": "checkbox",
       "sides": ["music", "video"],
       "scenario": "music",
@@ -6492,8 +6493,9 @@
       "asked": true,
       "shows": ["metadata_enhancement.album_art_order"]
     },
-    "input[data-art-toggle=\"spotify\"]": {
-      "sel": "input[data-art-toggle=\"spotify\"]",
+    "input[data-art-toggle=\"spotify\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Spotify for cover art\"]": {
+      "sel": "input[data-art-toggle=\"spotify\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Spotify for cover art\"]",
+      "weak": "context",
       "kind": "checkbox",
       "sides": ["music", "video"],
       "scenario": "music",
@@ -6508,6 +6510,59 @@
       },
       "asked": true,
       "shows": ["metadata_enhancement.album_art_order"]
+    },
+    "input[data-art-toggle=\"deezer\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Deezer for artist pictures\"]": {
+      "sel": "input[data-art-toggle=\"deezer\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Deezer for artist pictures\"]",
+      "weak": "context",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "artist_art_order": ["audiodb"]
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["metadata_enhancement.artist_art_order"]
+    },
+    "input[data-art-toggle=\"audiodb\"]": {
+      "sel": "input[data-art-toggle=\"audiodb\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "artist_art_order": ["deezer"]
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["metadata_enhancement.artist_art_order"]
+    },
+    "input[data-art-toggle=\"spotify\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Spotify for artist pictures\"]": {
+      "sel": "input[data-art-toggle=\"spotify\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Spotify for artist pictures\"]",
+      "weak": "context",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "artist_art_order": ["deezer", "audiodb", "spotify"]
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["metadata_enhancement.artist_art_order"]
     },
     "#single-to-album-enabled": {
       "sel": "#single-to-album-enabled",
@@ -8578,9 +8633,9 @@
       "asked": true,
       "shows": ["genre_whitelist.unify_names"]
     },
-    "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"] |108": {
+    "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"] |111": {
       "sel": "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"]",
-      "nth": 108,
+      "nth": 111,
       "weak": "position",
       "kind": "checkbox",
       "sides": ["music", "video"],
@@ -14087,6 +14142,37 @@
       "loads": true,
       "keys": ["metadata_enhancement.album_art_order"]
     },
+    "artistArtOrder": {
+      "side": "music",
+      "what": "the artist picture sources: metadata_enhancement.artist_art_order",
+      "start": ["deezer", "audiodb", "spotify (off)"],
+      "steps": [
+        {
+          "step": "move audiodb up",
+          "order": ["audiodb", "deezer", "spotify (off)"],
+          "sent": {
+            "settings": {
+              "metadata_enhancement": {
+                "artist_art_order": ["audiodb", "deezer"]
+              }
+            }
+          }
+        },
+        {
+          "step": "switch spotify on",
+          "order": ["audiodb", "deezer", "spotify"],
+          "sent": {
+            "settings": {
+              "metadata_enhancement": {
+                "artist_art_order": ["audiodb", "deezer", "spotify"]
+              }
+            }
+          }
+        }
+      ],
+      "loads": true,
+      "keys": ["metadata_enhancement.artist_art_order"]
+    },
     "hifiInstances": {
       "side": "music",
       "what": "the HiFi instances",
@@ -15912,7 +15998,7 @@
     "#tidal-download-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "tidal-download-settings-container",
-      "count": 2,
+      "count": 3,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -17331,7 +17417,7 @@
     "#post-processing-options \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "post-processing-options",
-      "count": 14,
+      "count": 15,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -17387,6 +17473,48 @@
     "#art-source-list \"More for Spotify\"": {
       "label": "More for Spotify",
       "anchor": "art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#artist-art-source-list \"Reorder Deezer, 1 of 3\"": {
+      "label": "Reorder Deezer, 1 of 3",
+      "anchor": "artist-art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#artist-art-source-list \"More for Deezer\"": {
+      "label": "More for Deezer",
+      "anchor": "artist-art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#artist-art-source-list \"Reorder TheAudioDB, 2 of 3\"": {
+      "label": "Reorder TheAudioDB, 2 of 3",
+      "anchor": "artist-art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#artist-art-source-list \"More for TheAudioDB\"": {
+      "label": "More for TheAudioDB",
+      "anchor": "artist-art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#artist-art-source-list \"Reorder Spotify, 3 of 3\"": {
+      "label": "Reorder Spotify, 3 of 3",
+      "anchor": "artist-art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#artist-art-source-list \"More for Spotify\"": {
+      "label": "More for Spotify",
+      "anchor": "artist-art-source-list",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
