@@ -20,6 +20,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from pathlib import Path
 import os
 import shutil
+import subprocess
 import logging
 import logging.handlers
 
@@ -268,6 +269,54 @@ def out_of_process() -> bool:
     to the container's limit in minutes and was killed, taking the app with
     it. a child process gives all of that back when it exits"""
     return bool(FPCALC_PATH)
+
+
+def printed_fingerprint(audio_file: str) -> Optional[Tuple[float, bytes]]:
+    """(seconds, fingerprint) of a file fpcalc complains about, or None.
+
+    a damaged frame makes fpcalc exit with an error after it has printed both,
+    and pyacoustid throws them away: a song that plays to its end stayed
+    unverified for good (#3029). -ignore-errors also hears what comes after the
+    damage; an fpcalc from before 1.5 doesn't know it, so ask without too"""
+    if not FPCALC_PATH:
+        return None
+    for ignore_errors in (['-ignore-errors'], []):
+        try:
+            done = subprocess.run([FPCALC_PATH, *ignore_errors, '-length', '120', audio_file],
+                                  capture_output=True, timeout=300)
+            said = dict(line.strip().split(b'=', 1) for line in done.stdout.splitlines() if b'=' in line)
+            seconds, fp = float(said.get(b'DURATION') or 0), said.get(b'FINGERPRINT')
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            logger.debug("fpcalc said nothing usable about %s: %s", audio_file, e)
+            continue
+        if seconds > 0 and fp:
+            return seconds, fp
+    return None
+
+
+def _fingerprint(acoustid, audio_file: str) -> Tuple[float, Any]:
+    """pyacoustid's fingerprint, or the one it threw away"""
+    try:
+        return acoustid.fingerprint_file(audio_file, force_fpcalc=out_of_process())
+    except acoustid.FingerprintGenerationError:
+        printed = printed_fingerprint(audio_file)
+        if printed is None:
+            raise
+        logger.info("fpcalc complained about %s, its fingerprint is used anyway", audio_file)
+        return printed
+
+
+def _match(acoustid, api_key: str, audio_file: str, parse: bool) -> Any:
+    """acoustid.match, also for a file fpcalc complains about"""
+    try:
+        return acoustid.match(api_key, audio_file, parse=parse, force_fpcalc=out_of_process())
+    except acoustid.FingerprintGenerationError:
+        printed = printed_fingerprint(audio_file)
+        if printed is None:
+            raise
+        logger.info("fpcalc complained about %s, its fingerprint is used anyway", audio_file)
+        answer = acoustid.lookup(api_key, printed[1], printed[0])
+        return acoustid.parse_lookup_result(answer) if parse else answer
 
 
 class AcoustIDClient:
@@ -520,15 +569,14 @@ class AcoustIDClient:
             if user_key:
                 # pyacoustid can't send a user key, so the fingerprint is
                 # looked up here with both keys (#2318)
-                duration, fp = acoustid.fingerprint_file(audio_file, force_fpcalc=out_of_process())
+                duration, fp = _fingerprint(acoustid, audio_file)
 
                 def raw_lookup():
                     return acoustid_account.lookup(fp, duration, self.api_key, user_key)
             elif hasattr(acoustid, 'parse_lookup_result'):
                 def raw_lookup():
                     try:
-                        return acoustid.match(self.api_key, audio_file, parse=False,
-                                              force_fpcalc=out_of_process())
+                        return _match(acoustid, self.api_key, audio_file, parse=False)
                     except (acoustid.NoBackendError, acoustid.FingerprintGenerationError):
                         raise
                     except Exception:
@@ -572,8 +620,7 @@ class AcoustIDClient:
                             'error': f'AcoustID API error (code {err_code}): {err_msg}'}
                 match_results = parse_lookup_with_duration(raw_response)
             else:
-                match_results = acoustid.match(self.api_key, audio_file, parse=True,
-                                               force_fpcalc=out_of_process())
+                match_results = _match(acoustid, self.api_key, audio_file, parse=True)
 
             for result in match_results:
                 # match() with parse=True returns (score, recording_id, title, artist)

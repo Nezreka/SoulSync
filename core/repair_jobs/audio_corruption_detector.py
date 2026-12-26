@@ -31,6 +31,7 @@ progress and every database write stay on the scanning thread.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -78,6 +79,34 @@ def _first_error_line(text: Optional[str]) -> str:
     return ''
 
 
+# "Got error code 0:FLAC__STREAM_DECODER_ERROR_STATUS_LOST_SYNC after processing
+# 4010344 samples"
+_GAVE_UP_RE = re.compile(r'after processing (\d+) samples')
+
+
+def _clock(seconds: float) -> str:
+    return f'{int(seconds) // 60}:{int(seconds) % 60:02d}'
+
+
+def _where_it_gave_up(path: str, said: str) -> Tuple[Optional[float], str]:
+    """(seconds of the song after the spot ``flac -t`` gave up at, that spot in
+    words), (None, '') when it named none or the file doesn't say how long it is"""
+    spot = _GAVE_UP_RE.search(said or '')
+    if not spot:
+        return None, ''
+    try:
+        from mutagen.flac import FLAC
+        info = FLAC(path).info
+        total, rate = int(info.total_samples or 0), int(info.sample_rate or 0)
+    except Exception as e:  # noqa: BLE001 - a header this broken has no length
+        logger.debug("[Corrupt File Detector] no length for %s: %s", path, e)
+        return None, ''
+    if total <= 0 or rate <= 0:
+        return None, ''
+    done = min(int(spot.group(1)), total)
+    return (total - done) / rate, f'at {_clock(done / rate)} of {_clock(total / rate)}'
+
+
 def check_flac_integrity(path: str) -> Tuple[bool, str]:
     """Decode-test a FLAC. Returns (ok, reason).
 
@@ -93,9 +122,19 @@ def check_flac_integrity(path: str) -> Tuple[bool, str]:
                                   capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=_DECODE_TIMEOUT_S)
         except (subprocess.TimeoutExpired, OSError):
             return True, ''  # our own failure — don't flag a good file
-        if proc.returncode != 0:
-            return False, _first_error_line(proc.stderr) or 'flac -t reported errors'
-        return True, ''
+        if proc.returncode == 0:
+            return True, ''
+        left_s, where = _where_it_gave_up(path, proc.stderr)
+        # the whole song came out and only the last frame or something behind it
+        # is off. the import takes such a file, and telling people to download
+        # it again never ended: every copy of that rip has it (#3029)
+        from core.imports.decode_check import AUDIBLE_S
+        if left_s is not None and left_s <= AUDIBLE_S:
+            logger.info("[Corrupt File Detector] %s plays to its end, only the last %.2fs is damaged",
+                        os.path.basename(path), left_s)
+            return True, ''
+        reason = _first_error_line(proc.stderr) or 'flac -t reported errors'
+        return False, f'{reason} ({where})' if where else reason
 
     ffmpeg_bin = shutil.which('ffmpeg')
     if ffmpeg_bin:

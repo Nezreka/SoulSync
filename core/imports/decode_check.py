@@ -27,7 +27,7 @@ logger = get_logger("imports.decode_check")
 _TIMEOUT_S = 180
 #: missing sound this short is encoder padding, not a hole. one damaged frame
 #: is more in every format
-_AUDIBLE_S = 0.1
+AUDIBLE_S = 0.1
 #: refused packets that mean damage when the file doesn't say how long it is
 #: (about half a second); junk between or behind the frames costs a few
 _MANY_PACKETS = 20
@@ -77,7 +77,7 @@ def judge(errors: str, played_s: float, counted_s: float, tolerance_s: float) ->
     missing = counted_s - played_s
     if counted_s and missing > tolerance_s:
         return f"only {_clock(played_s)} of its {_clock(counted_s)} plays"
-    if counted_s and errors.strip() and missing > _AUDIBLE_S:
+    if counted_s and errors.strip() and missing > AUDIBLE_S:
         return f"{missing:.1f}s of the sound is damaged"
     if not counted_s and refused >= _MANY_PACKETS:
         return "parts of the sound are damaged"
