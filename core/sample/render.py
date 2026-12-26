@@ -170,6 +170,8 @@ def _apply_librosa(y: Any, sr: int, pitch_st: float, tempo_ratio: float) -> Any:
     """Pitch-shift then time-stretch, per channel. y: (n, channels)."""
     import numpy as np
 
+    if abs(pitch_st) < 0.01 and abs(tempo_ratio - 1.0) <= 1e-3:
+        return y
     librosa = _load_librosa()
     out = y
     if abs(pitch_st) >= 0.01:

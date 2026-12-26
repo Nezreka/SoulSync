@@ -23,6 +23,8 @@ from typing import Any, Callable, Dict, Tuple
 
 import numpy as np
 
+from core import acceleration
+
 _BLOCK = 1 << 20        # values worked on at once: a whole song's spectrum takes no copy of itself
 
 
@@ -79,6 +81,19 @@ def _peak_pick(x: np.ndarray, pre_max: Any, post_max: Any, pre_avg: Any, post_av
         return
     pre_max, post_max, pre_avg, post_avg, wait = map(int, (pre_max, post_max, pre_avg, post_avg, wait))
     delta = float(np.float32(delta))
+    # Keep the Python loop for unsupported dtypes and unusually large
+    # inputs. The packed copy is a short onset envelope, never raw audio.
+    if (acceleration.native is not None and 32 <= x.size <= 262144
+            and x.dtype in (np.float32, np.float64) and peaks.dtype == np.bool_
+            and 0 <= min(pre_max, pre_avg, wait) and min(post_max, post_avg) > 0
+            and max(pre_max, post_max, pre_avg, post_avg, wait) <= 1024):
+        mask = acceleration.native.peak_pick(
+            x.tobytes(), (pre_max, post_max, pre_avg, post_avg), delta, wait,
+            x.dtype == np.float32, np.result_type(np.float32(0), 0.0) == np.float32)
+        if mask is not None:
+            flags = np.frombuffer(mask, dtype=np.uint8)
+            np.copyto(peaks, flags == 1, where=flags != 2)
+            return
     n = 0
     while n < x.shape[0]:
         here = x[n]

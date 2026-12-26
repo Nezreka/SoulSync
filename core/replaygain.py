@@ -291,7 +291,7 @@ def format_peak(true_peak_dbfs: float) -> str:
 # Tag reading
 # ---------------------------------------------------------------------------
 
-def read_replaygain_tags(file_path: str) -> Dict[str, Optional[str]]:
+def read_replaygain_tags(file_path: str, *, audio=None) -> Dict[str, Optional[str]]:
     """
     Read existing ReplayGain tags from an audio file.
 
@@ -312,10 +312,12 @@ def read_replaygain_tags(file_path: str) -> Dict[str, Optional[str]]:
         return result
 
     try:
-        from mutagen import File as MutagenFile
-        audio = MutagenFile(file_path, easy=False)
+        # The tag scanner already has the full (non-easy) Mutagen file.
         if audio is None:
-            return result
+            from mutagen import File as MutagenFile
+            audio = MutagenFile(file_path, easy=False)
+            if audio is None:
+                return result
 
         if ext == '.mp3':
             result['track_gain'] = _read_id3_txxx(audio, _TAG_TRACK_GAIN)

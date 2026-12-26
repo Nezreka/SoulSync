@@ -127,7 +127,7 @@ def test_scan_proposes_the_real_file_and_writes_nothing(drift_db):
     proposal = report["proposals"][0]
     assert proposal["file_id"] == ids["file_id"]
     assert proposal["status"] == "proposed"
-    assert proposal["candidate_path"] == ids["real"]
+    assert str(Path(proposal["candidate_path"])) == ids["real"]
     assert proposal["proposed_stored_path"] == ids["real"]
 
     # Read-only: the scan itself must not mutate a single row.

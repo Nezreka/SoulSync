@@ -17,6 +17,7 @@ import re
 from types import SimpleNamespace
 from typing import Optional
 
+from core.acceleration import ratio, similar_names
 from core.library.duplicate_rules import is_lossy_companion_file, is_lossy_companion_pair, lossy_companion_exts
 from core.library2.duplicate_relationship import (
     DuplicateRelationshipError, _normalized_title, same_recording,
@@ -743,9 +744,9 @@ def _mount_aliases(a: dict, b: dict) -> bool:
 
 
 def _similar_tags(a: dict, b: dict, settings: dict) -> bool:
-    artist_score = max((SequenceMatcher(None, x, y).ratio() for x in a["artist_names"] for y in b["artist_names"]), default=0)
+    artist_score = max((ratio(x, y) for x in a["artist_names"] for y in b["artist_names"]), default=0)
     if a["norm_title"] and b["norm_title"] and artist_score >= settings["artist_similarity"]:
-        if SequenceMatcher(None, a["norm_title"], b["norm_title"]).ratio() >= settings["title_similarity"]:
+        if ratio(a["norm_title"], b["norm_title"]) >= settings["title_similarity"]:
             return True
     if _filename_key(a["path"]) and _filename_key(a["path"]) == _filename_key(b["path"]):
         if a.get("duration") and b.get("duration"):
@@ -967,9 +968,8 @@ def _review_files(database, config_manager, files, options, *, scope=None, check
         for i, name in enumerate(block):
             if check_stop and check_stop():
                 return []
-            for other in block[i + 1:]:
-                if SequenceMatcher(None, name, other).ratio() >= options['artist_similarity']:
-                    buckets[(owner, 'artist_pair', (name, other))] = artists[(owner, name)] + artists[(owner, other)]
+            for other in similar_names(name, block, i + 1, options['artist_similarity']):
+                buckets[(owner, 'artist_pair', (name, other))] = artists[(owner, name)] + artists[(owner, other)]
     neighbors = defaultdict(set)
     guest_versions = _GuestVersions(database)
     for members in buckets.values():

@@ -129,3 +129,14 @@ def test_analyze_quality_at_44100(tmp_path):
         1 for t in beats if any(abs(d - t) <= 0.1 for d in result["onsets"])
     )
     assert matched / len(beats) >= 0.8, f"recall too low: {result['onsets']!r:.80}"
+
+
+def test_backfill_skips_key_and_chop_markers(tmp_path, monkeypatch):
+    wav = tmp_path / "tone.wav"
+    _tone_wav(wav)
+    lr = _fake_librosa({})
+    lr.util.peak_pick = lambda *a, **k: pytest.fail("unused chop markers")
+    monkeypatch.setattr("core.sample.key.detect_key", lambda *a: pytest.fail("unused key"))
+    monkeypatch.setattr(sample_analyze, "_load_librosa", lambda: lr)
+    monkeypatch.setattr(sample_analyze, "_tempo_of", lambda *a: (99.8, False))
+    assert sample_analyze.analyze_track(str(wav), bpm_only=True) == {"bpm": 99.8, "bpm_sure": False}

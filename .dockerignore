@@ -109,3 +109,8 @@ tests/
 assets/
 docs/
 Support/
+
+# Local native builds and benchmark fixtures
+native/target/
+native/wheels/
+scrap/

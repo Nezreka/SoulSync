@@ -123,24 +123,30 @@ def _decode(path: str, *, sr: int = SR, start: float = 0.0, length: Optional[flo
     out = res.stdout or b""
     if res.returncode != 0 and not out:
         raise RuntimeError((res.stderr or b"").decode("utf-8", "replace")[-300:] or "ffmpeg failed")
-    return np.frombuffer(out[: len(out) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    pcm = np.frombuffer(out, dtype="<i2", count=len(out) // 2)
+    return np.multiply(pcm, 1.0 / 32768.0, dtype=np.float32)
 
 
 def _read_wav(path: str, sr: int, start: float, length: Optional[float]) -> Optional[np.ndarray]:
     """a plain wav needs no ffmpeg"""
     try:
         import soundfile as sf
-        info = sf.info(path)
-        first = int(start * info.samplerate)
-        frames = -1 if length is None else int(length * info.samplerate)
-        y, native = sf.read(path, start=first, frames=frames, dtype="float32", always_2d=True)
+        from core.sample.analyze import read_mono_frames
+        with sf.SoundFile(path) as audio:
+            native = audio.samplerate
+            first = min(len(audio), int(start * native))
+            if first:
+                audio.seek(first)
+            frames = len(audio) - first
+            if length is not None:
+                frames = min(frames, int(length * native))
+            y = read_mono_frames(audio, frames)
     except Exception:  # noqa: BLE001 - not one soundfile reads: ffmpeg's turn
         return None
-    y = y.mean(axis=1)
     if native != sr:
         import librosa
         y = librosa.resample(y, orig_sr=native, target_sr=sr)
-    return y.astype(np.float32)
+    return y.astype(np.float32, copy=False)
 
 
 def _governed(cmd: Sequence[str], timeout: float):
@@ -169,8 +175,15 @@ def envelope(y: np.ndarray, sr: int, buckets: int = WAVEFORM_BUCKETS) -> Dict[st
     frame = max(1, sr // 10)  # 100 ms
     usable = n // frame * frame
     frames = y[:usable].reshape(-1, frame) if usable else y.reshape(1, -1)
-    rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
-    peak = float(np.max(np.abs(y))) or 1e-6
+    # Square a few seconds of complete frames at a time. A 15-minute
+    # decode would otherwise need another 151 MiB just for float64 squares.
+    rms = np.empty(len(frames), dtype=np.float64)
+    batch = 256
+    for start in range(0, len(frames), batch):
+        block = frames[start:start + batch]
+        rms[start:start + len(block)] = np.sqrt(np.mean(np.square(block, dtype=np.float64), axis=1))
+    # Include the trailing partial frame in the peak, as before.
+    peak = max(abs(float(y.min())), abs(float(y.max()))) or 1e-6
     silence, mix_thr = 0.008, max(0.03, peak * 0.14)
     loud = np.nonzero(rms >= silence)[0]
     lead = int(loud[0]) if loud.size else len(rms)
@@ -377,8 +390,8 @@ def analyze(path: str, *, duration: Optional[float] = None, runner=None) -> Dict
     long_file = y.size >= SR * (LONG_S - 1)
     if long_file:
         # a long file: the envelope from a coarse full decode, the rest from excerpts
-        coarse = _decode(path, sr=ENVELOPE_SR, runner=run, timeout=1800)
-        env = envelope(coarse, ENVELOPE_SR)
+        del y  # the initial 15 minutes are no longer needed
+        env = envelope(_decode(path, sr=ENVELOPE_SR, runner=run, timeout=1800), ENVELOPE_SR)
         total = env["duration_s"] or duration or LONG_S
         slices = [_decode(path, start=total * f, length=EXCERPT_S, runner=run) for f in (0.2, 0.5, 0.8)]
         body = slices[1]

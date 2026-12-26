@@ -418,6 +418,7 @@ def read_file_tags(file_path: str) -> Dict[str, Any]:
         result['error'] = f'Unsupported format: {ext}'
         return result
 
+    audio = None
     try:
         audio = MutagenFile(file_path)
         if audio is None:
@@ -544,7 +545,7 @@ def read_file_tags(file_path: str) -> Dict[str, Any]:
     # Read existing ReplayGain tags (additive — never raises)
     try:
         from core.replaygain import read_replaygain_tags
-        rg = read_replaygain_tags(file_path)
+        rg = read_replaygain_tags(file_path, audio=audio)
         result['replaygain_track_gain'] = rg.get('track_gain')
         result['replaygain_track_peak'] = rg.get('track_peak')
         result['replaygain_album_gain'] = rg.get('album_gain')

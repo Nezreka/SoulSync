@@ -261,8 +261,13 @@ def _local_run(monkeypatch, tmp_path, measured, stored=None):
     monkeypatch.setattr('core.repair_jobs.bpm_backfill.active_file_subjects',
                         lambda _db, _config: [_subject(1, path=str(audio), file_id=9)])
     asked = []
-    monkeypatch.setattr('core.sample.isolated.analyze_track_isolated',
-                        lambda path: asked.append(path) or measured)
+
+    def analyze(path, *, bpm_only):
+        assert bpm_only
+        asked.append(path)
+        return measured
+
+    monkeypatch.setattr('core.sample.isolated.analyze_track_isolated', analyze)
     path = str(tmp_path / 'x.db')
     with sqlite3.connect(path) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT, updated_at TIMESTAMP)")
