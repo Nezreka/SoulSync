@@ -47,17 +47,3 @@ def test_the_synced_edition_loses_its_id_to_a_same_titled_one(tmp_path):
     print(f"after:  spotify_id={row['spotify_id']} expected_track_count={row['expected_track_count']} "
           f"external_ids={row['external_ids']}")
     assert row["spotify_id"] == SYNCED
-
-
-def test_the_picker_prefers_the_carried_release_only_between_same_titles():
-    from core.worker_utils import pick_album_match
-
-    def score(a, b):
-        return 1.0 if a.lower() == b.lower() else 0.9
-
-    other, mine = _release(OTHER, "2018", 16), _release(SYNCED, "2017", 15)
-    assert pick_album_match("Vessels", [other, mine], score, 0.8, current_id=SYNCED) is mine
-    assert pick_album_match("Vessels", [other, mine], score, 0.8) is other   # no id: as before
-    # an exact title still beats the carried release under another name
-    deluxe = SimpleNamespace(**{**vars(mine), "name": "Vessels (Deluxe)"})
-    assert pick_album_match("Vessels", [other, deluxe], score, 0.8, current_id=SYNCED) is other

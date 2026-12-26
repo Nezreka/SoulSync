@@ -41,7 +41,10 @@ def _columns(conn, table: str) -> set:
 
 def _lock_guard(column: str, available: set) -> str:
     """Keep a provider write off genres the cleanup locked. a locked row
-    emptied to [] looks like a gap to backfill (review 5 W2-WF-1)."""
+    emptied to [] looks like a gap to backfill (review 5 W2-WF-1). and off a
+    picture somebody chose."""
+    if column == "image_url" and "art_locked" in available:
+        return " AND COALESCE(art_locked,0)=0"
     if column == "genres" and "genres_locked" in available:
         return " AND COALESCE(genres_locked,0)=0"
     return ""
@@ -204,7 +207,11 @@ def write_provider_enrichment(
             for column, value in backfill.items():
                 # G02-3: a year of 0 is 3.6.1's "unknown"; its workers filled it
                 unknown_year = column == "year" and str(row[column]).strip() in ("0", "0.0")
-                if value not in (None, "") and (_is_empty(row[column]) or unknown_year):
+                better = False
+                if column == "image_url" and entity == "artist" and value not in (None, ""):
+                    from core.library2.artist_pictures import takes_picture
+                    better = takes_picture(row[column], key, fills=True)
+                if value not in (None, "") and (_is_empty(row[column]) or unknown_year or better):
                     if column == "genres" and entity in ("artist", "album"):
                         # #2487: one spelling per genre, and who filled them
                         from core.library2.genre_source import genres_for_write, record_source

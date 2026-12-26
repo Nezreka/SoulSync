@@ -9,7 +9,6 @@ Follows the exact same pattern as AudioDBWorker.
 """
 
 import json
-import re
 import threading
 import time
 from difflib import SequenceMatcher
@@ -20,7 +19,7 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.discogs_client import DiscogsClient, _discogs_album_kind, _tag_discogs_album_id
-from core.worker_utils import interruptible_sleep
+from core.worker_utils import bare_name, interruptible_sleep
 from core import outage
 from core.item_clock import ItemClock
 
@@ -230,13 +229,7 @@ class DiscogsWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison."""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if Discogs result name matches our query with fuzzy matching."""

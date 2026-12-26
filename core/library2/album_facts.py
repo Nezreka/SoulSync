@@ -29,7 +29,7 @@ _COVER_HOSTS = (
     ("discogs.com", "discogs"), ("scdn.co", "spotify"), ("spotifycdn.com", "spotify"),
     ("dzcdn.net", "deezer"), ("deezer.com", "deezer"), ("mzstatic.com", "itunes"),
     ("coverartarchive.org", "caa"), ("archive.org", "caa"), ("theaudiodb.com", "audiodb"),
-    ("qobuz.com", "qobuz"), ("tidal.com", "tidal"),
+    ("qobuz.com", "qobuz"), ("tidal.com", "tidal"), ("genius.com", "genius"),
 )
 _ONE_PRESSING = frozenset({"discogs", "musicbrainz"})
 

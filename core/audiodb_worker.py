@@ -1,5 +1,4 @@
 import json
-import re
 import threading
 import time
 from difflib import SequenceMatcher
@@ -11,7 +10,7 @@ from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.audiodb_client import AudioDBClient
 from core.library2.worker_support import accept_artist_match, parent_artist_id, provider_id_conflict
-from core.worker_utils import interruptible_sleep
+from core.worker_utils import bare_name, interruptible_sleep
 from core import outage
 from core.item_clock import ItemClock
 
@@ -206,13 +205,7 @@ class AudioDBWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize artist name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _verify_artist_id(self, item: Dict[str, Any], result: Dict[str, Any]) -> bool:
         """Verify that the result's artist ID matches the parent artist's stored AudioDB ID.

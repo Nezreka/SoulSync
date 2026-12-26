@@ -175,6 +175,10 @@ def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
     if not allow_create or _held(cursor, "artist", artist_id):
         upsert_mapping(cursor, "artist", artist_id, server_source, server_id)
         return artist_id
+    from core.library2.artist_pictures import takes_picture
+    if overwrite and not takes_picture(cursor.execute(
+            "SELECT image_url FROM lib2_artists WHERE id=?", (artist_id,)).fetchone()[0], server_source):
+        image_url = None        # one of the person's own sources has it (#3027)
     image_set = (
         "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url "
         "WHEN image_url IS NULL OR image_url='' THEN COALESCE(?, image_url) "

@@ -5775,8 +5775,10 @@ def get_art_sources():
     Free sources (CAA/Deezer/iTunes/AudioDB) are always available; account
     sources (Spotify) only when connected. The settings UI uses this to offer
     only sources the user is set up with ("not everybody has every source").
+    ``artists``: the ones that have pictures of artists.
     """
     try:
+        from core.library2.artist_pictures import available_sources as artist_picture_sources
         from core.metadata.art_lookup import available_art_sources
         labels = {
             'caa': 'Cover Art Archive', 'deezer': 'Deezer', 'itunes': 'iTunes',
@@ -5784,7 +5786,7 @@ def get_art_sources():
         }
         available = [{'id': s, 'name': labels.get(s, s.title())}
                      for s in available_art_sources()]
-        return jsonify({'available': available})
+        return jsonify({'available': available, 'artists': artist_picture_sources()})
     except Exception as e:
         logger.error(f"Error listing art sources: {e}")
         return jsonify({'available': [], 'error': str(e)}), 500

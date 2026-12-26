@@ -170,6 +170,13 @@ def _normalize_genres(raw: Any) -> Optional[str]:
     return json.dumps(parts) if parts else None
 
 
+def _takes_artist_picture(conn: Any, artist_id: int, source: Any) -> bool:
+    """the order of the picture sources, when one is set (#3027)"""
+    from core.library2.artist_pictures import takes_picture
+    row = conn.execute("SELECT image_url FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
+    return row is None or takes_picture(row[0], source)
+
+
 def _persist_identity(
     conn,
     artist_id: int,
@@ -206,7 +213,7 @@ def _persist_identity(
         assignments.append("external_ids=?")
         params.append(json.dumps(ids, sort_keys=True, separators=(",", ":")))
 
-    if image_url:
+    if image_url and _takes_artist_picture(conn, artist_id, source):
         assignments.append(
             "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
         )
@@ -658,6 +665,9 @@ def _apply_descriptive_metadata(
                 wrote_genres = bool(provider)
             else:
                 value = json.dumps(list(value))
+        if (column == "image_url" and entity_type == "artist"
+                and not _takes_artist_picture(conn, entity_id, provider)):
+            continue
         if column == "image_url" and entity_type in {"artist", "album"}:
             assignments.append(
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
@@ -962,7 +972,7 @@ def enrich_native_entity_for_service(
             image_url = default_artwork_fetcher(
                 artist_name, {actual_source: provider_id},
             )
-        if image_url:
+        if image_url and _takes_artist_picture(conn, entity_id, actual_source):
             conn.execute(
                 "UPDATE lib2_artists SET "
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END, "

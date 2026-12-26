@@ -173,7 +173,7 @@ class TestJioSaavn:
             "VALUES('Someone Else','Someone Else','{\"jiosaavn\": \"7001\"}')")
         conn.commit()
         conn.close()
-        _stub_client(jiosaavn, search_artists=lambda *a, **k: [
+        _stub_client(jiosaavn, get_artist=lambda _id: None, search_artists=lambda *a, **k: [
             SimpleNamespace(id='7001', name='Arijit Singh')])
 
         jiosaavn._process_artist(1, 'Arijit Singh')

@@ -494,6 +494,17 @@ def recording_version_markers(title: str) -> frozenset[str]:
     return frozenset(markers)
 
 
+def another_version(title: str, other: str) -> bool:
+    """a live cut or a remix of the same name, or each says something else of
+    itself: "(TV Ver.)" and "(YUC'e Remix)", "(TV Ver.)" and " - Movie Ver.".
+    one that only one side has ("(Deluxe Edition)") is still the same thing"""
+    if recording_version_markers(title or "") != recording_version_markers(other or ""):
+        return True
+    mine, its = (frozenset(word for part in _recording_qualifier_segments(text or "")
+                           for word in re.findall(r"\w+", _fold(part))) for text in (title, other))
+    return bool(mine and its) and not (mine <= its or its <= mine)
+
+
 def strip_subtitle_qualifiers(title: str, other_title: str) -> str:
     """Remove bracketed qualifiers that are SUBTITLES, not version markers.
 

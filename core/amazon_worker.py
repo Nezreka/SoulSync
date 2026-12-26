@@ -1,4 +1,3 @@
-import re
 import threading
 import time
 from difflib import SequenceMatcher
@@ -9,7 +8,7 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.amazon_client import AmazonClient, amazon_host_configured
-from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.worker_utils import bare_name, idle_backoff_seconds, interruptible_sleep
 from core.library2.ours import Ours
 from core.library2.worker_support import MATCHED, honor_stored_match
 from core import outage
@@ -200,12 +199,7 @@ class AmazonWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         # names that differ by a number are other releases: 'Group Therapy 702'

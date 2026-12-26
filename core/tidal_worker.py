@@ -9,7 +9,7 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.tidal_client import TidalClient
-from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.worker_utils import bare_name, idle_backoff_seconds, interruptible_sleep
 from core.item_clock import ItemClock
 from core.library2.ours import Ours
 from core.library2.worker_support import (
@@ -18,6 +18,7 @@ from core.library2.worker_support import (
     honor_stored_match,
     parent_artist_id,
     provider_id_conflict,
+    refresh_artist_by_id,
     song_on_its_album,
 )
 
@@ -240,13 +241,7 @@ class TidalWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if Tidal result name matches our query with fuzzy matching"""
@@ -388,11 +383,7 @@ class TidalWorker:
 
     def _process_artist(self, artist_id: int, artist_name: str):
         """Process an artist: search Tidal, verify, store metadata"""
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing Tidal ID for artist '{artist_name}': {existing_id}")
-            # Mark as matched so this row is not re-selected on every loop.
-            self._mark_status('artist', artist_id, 'matched')
+        if refresh_artist_by_id(self, artist_id, artist_name, self.client.get_artist):
             return
 
         result = self.client.search_artist(artist_name)
@@ -591,7 +582,7 @@ class TidalWorker:
                        full_data: Optional[Dict[str, Any]] = None):
         """Store Tidal metadata for an artist"""
         self._write('artist', artist_id, data.get('id'),
-                    backfill={'image_url': self._artist_image(data, full_data)})
+                    backfill={'image_url': self._artist_image(data, full_data or data)})
 
     def _update_album(self, album_id: int, search_data: Dict[str, Any],
                       full_data: Optional[Dict[str, Any]]):

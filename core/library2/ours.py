@@ -200,6 +200,14 @@ class Ours:
         return next((hit.record for hit, credits in unsure[:ASKED] if self._with_its_songs(hit, credits) == SAME),
                     None)
 
+    def holds_our_songs(self, record: Any) -> bool:
+        """are the songs on disk on this release? whoever it is by"""
+        return self._with_its_songs(read(record), credits=False) == SAME
+
+    def its_place(self) -> Tuple[int, int]:
+        """the song's disc and number"""
+        return self._release()[2]
+
     def _release(self) -> Tuple[Any, List[Any], Tuple[int, int]]:
         """the song's album, the songs of the release that is matched to, and
         the song's place"""

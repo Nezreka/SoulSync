@@ -314,6 +314,32 @@ def song_on_its_album(db, ours: Any, title: str, fits: Callable[[str], bool]) ->
     return song
 
 
+def refresh_artist_by_id(worker: Any, artist_id: Any, name: str, fetch: Callable[[str], Any]) -> bool:
+    """An artist who has an id already: a playlist import knows it. False when
+    there is none and the caller searches.
+
+    the workers called such an artist done without ever asking, so the source
+    that knew them best was the one whose picture and genres they never got
+    (#3027). the id itself is sure, so no answer is no failure: the albums of
+    an artist wait for them to be matched.
+    """
+    stored = worker._get_existing_id("artist", artist_id)
+    if not stored:
+        return False
+    try:
+        data = fetch(stored)
+    except Exception as exc:  # noqa: BLE001 - the id is all it needs
+        logger.debug("artist '%s' not read by the stored id %s: %s", name, stored, exc)
+        data = None
+    if data:
+        # a source can answer with another id for the same artist
+        worker._update_artist(artist_id, {**data, "id": stored} if isinstance(data, dict) else data)
+        worker.stats["matched"] += 1
+    else:
+        worker._mark_status("artist", artist_id, "matched")
+    return True
+
+
 def honor_stored_match(db, *, entity_type: str, entity_id: Any, service: str,
                        fetch: Callable[[str], Any],
                        on_match: Callable[[Any, str, Any], None],
@@ -395,6 +421,7 @@ __all__ = [
     "honor_stored_match",
     "owned_album_titles",
     "provider_id_conflict",
+    "refresh_artist_by_id",
     "set_expected_track_count",
     "stored_provider_id",
 ]

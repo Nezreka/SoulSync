@@ -1,5 +1,4 @@
 import json
-import re
 import threading
 import time
 from difflib import SequenceMatcher
@@ -14,6 +13,7 @@ from core import outage
 from core.item_clock import ItemClock
 from core.worker_utils import (
     artist_name_matches,
+    bare_name,
     idle_backoff_seconds,
     interruptible_sleep,
     pick_artist_by_catalog,
@@ -27,6 +27,7 @@ from core.library2.worker_support import (
     owned_album_titles,
     parent_artist_id,
     provider_id_conflict,
+    refresh_artist_by_id,
     song_on_its_album,
 )
 
@@ -220,13 +221,7 @@ class DeezerWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if Deezer result name matches our query with fuzzy matching"""
@@ -376,10 +371,7 @@ class DeezerWorker:
 
     def _process_artist(self, artist_id: int, artist_name: str):
         """Process an artist: search Deezer, verify, store metadata"""
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing Deezer ID for artist '{artist_name}': {existing_id}")
-            self._mark_status('artist', artist_id, 'matched')
+        if refresh_artist_by_id(self, artist_id, artist_name, self.client.get_artist_info):
             return
 
         # Multi-candidate search (was single search_artist) so same-name artists

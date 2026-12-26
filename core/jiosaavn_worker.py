@@ -1,4 +1,3 @@
-import re
 import threading
 from difflib import SequenceMatcher
 from typing import Optional, Dict, Any
@@ -9,10 +8,13 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.metadata.registry import get_jiosaavn_client, is_jiosaavn_enabled
-from core.worker_utils import artist_name_matches, interruptible_sleep
+from core.worker_utils import artist_name_matches, bare_name, interruptible_sleep
 from core.item_clock import ItemClock
 from core.library2.worker_support import (
-    MATCHED, accept_artist_match, honor_stored_match,
+    MATCHED,
+    accept_artist_match,
+    honor_stored_match,
+    refresh_artist_by_id,
 )
 
 logger = get_logger("jiosaavn_worker")
@@ -191,12 +193,7 @@ class JioSaavnWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         # names that differ by a number are other releases: 'Group Therapy 702'
@@ -260,13 +257,7 @@ class JioSaavnWorker:
                 conn.close()
 
     def _process_artist(self, artist_id: int, artist_name: str):
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            # Has an id but status may still be NULL (e.g. an id-only manual match),
-            # and _get_next_item selects NULL rows every loop — stamp 'matched' so it
-            # stops re-selecting this artist and blocking the queue (#964).
-            self._mark_status('artist', artist_id, 'matched')
-            logger.debug("Preserving existing JioSaavn ID for artist '%s': %s", artist_name, existing_id)
+        if refresh_artist_by_id(self, artist_id, artist_name, self.client.get_artist):
             return
 
         results = self.client.search_artists(artist_name, limit=5)

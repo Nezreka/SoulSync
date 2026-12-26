@@ -368,14 +368,12 @@ class TestARefusedRelease:
     album goes back into the queue: the same release came round every 4 seconds"""
 
     @pytest.mark.parametrize("which", ["itunes", "spotify"])
-    def test_it_is_not_taken_twice(self, request, which, monkeypatch):
-        import core.itunes_worker
-        import core.spotify_worker
+    def test_it_is_not_taken_twice(self, request, which):
+        import threading
+
         from core.library2.hand_back import hand_back
         worker = request.getfixturevalue(which)
-        module = core.itunes_worker if which == "itunes" else core.spotify_worker
-        monkeypatch.setattr(module, "interruptible_sleep", lambda *a: None)
-        worker._stop_event, worker.batch_inter_item_sleep = None, 0
+        worker._stop_event, worker.batch_inter_item_sleep = threading.Event(), 0
         # 22 letters and digits is a spotify id, digits alone an itunes one
         theirs, ours = ("1567813325", "99") if which == "itunes" else ("4" * 21 + "a", "5" * 21 + "b")
         made = lambda i, name: SimpleNamespace(  # noqa: E731

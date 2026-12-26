@@ -1097,6 +1097,9 @@ class ConfigManager:
                 # free high-res sources: Apple/iTunes, Deezer, CAA, TheAudioDB).
                 # Resolved + walked with fallback by core/metadata/art_sources.py.
                 "album_art_order": ["itunes", "deezer", "caa", "audiodb"],
+                # whose picture an artist gets, best first. empty: the first
+                # one found stays (core/library2/artist_pictures.py, #3027)
+                "artist_art_order": [],
                 # Maximum pixel dimension for embedded cover art (folder cover.jpg
                 # keeps full resolution). 0 disables downscaling.
                 "embed_art_max_size": 1400,

@@ -25,6 +25,22 @@ def normalize_artist_name(name: str) -> str:
     return name
 
 
+def bare_name(name: str) -> str:
+    """a name the way the workers compare it: small letters, no punctuation,
+    without what stands in brackets or behind " - ".
+
+    [square] brackets too: "Steel Haze (...) [Synthwave Arrangement]" and
+    "Majula (...) [Synthwave Arrangement]" were 0.80 alike for the part they
+    share, and one song got the other's id (#3026). a name that is all square
+    brackets keeps its words ("[Alexandros]")"""
+    name = re.sub(r'\s*\(.*?\)\s*', ' ', (name or '').lower().strip())
+    without = re.sub(r'\s*\[.*?\]\s*', ' ', name)
+    name = without if without.strip() else name
+    name = re.sub(r'\s+[-–—]\s+.*$', '', name)
+    name = re.sub(r'[^\w\s]', '', name)
+    return re.sub(r'\s+', ' ', name).strip()
+
+
 def artist_name_matches(query: str, result: str,
                         threshold: float = ARTIST_NAME_MATCH_THRESHOLD) -> bool:
     """True if two artist names match at/above ``threshold`` after normalization."""
@@ -136,7 +152,7 @@ def _numbers_name_another_release(a: str, b: str) -> bool:
     return bool(bare(a) - _title_numbers(b) or bare(b) - _title_numbers(a))
 
 
-def pick_album_match(title, albums, score, threshold, name_of=None, current_id=None):
+def pick_album_match(title, albums, score, threshold, name_of=None, holds_the_songs=None):
     """the best of an artist's releases for one library album title (#2391).
 
     the album batches took the first release scoring over ``threshold``, and
@@ -146,14 +162,15 @@ def pick_album_match(title, albums, score, threshold, name_of=None, current_id=N
     number the other doesn't have ('Vessels 2.0') is another release, never
     a match. ``score(title, name) -> float``; returns the album or None.
 
-    ``current_id`` is the id the library album already carries for this
-    source (the release it was synced from): between releases of the same
-    title, that one wins over whichever the list names first (#2475).
+    '(TV Ver.)' is not '(YUC'e Remix)' either (#3026): another version of the
+    name only counts when ``holds_the_songs(album)`` says the songs on disk are
+    on it. that asks the source, so two of them at most.
     """
     from core.text.fold import fold_title
+    from core.text.title_match import another_version
     name_of = name_of or (lambda album: getattr(album, 'name', None) or '')
     want = fold_title(title or '', drop_brackets=False)
-    best, best_key = None, None
+    fits = []
     for album in albums or []:
         name = name_of(album) or ''
         if _numbers_name_another_release(title or '', name):
@@ -162,11 +179,18 @@ def pick_album_match(title, albums, score, threshold, name_of=None, current_id=N
         if value < threshold:
             continue
         have = fold_title(name, drop_brackets=False)
-        own = current_id is not None and str(getattr(album, 'id', '')) == str(current_id)
-        key = (bool(want) and have == want, own, value, SequenceMatcher(None, want, have).ratio())
-        if best_key is None or key > best_key:
-            best, best_key = album, key
-    return best
+        fits.append(((bool(want) and have == want, value, SequenceMatcher(None, want, have).ratio()),
+                     another_version(title or '', name), album))
+    asked = 0
+    # the first listed goes first among equals
+    for _key, other, album in sorted(fits, key=lambda fit: fit[0], reverse=True):
+        if not other:
+            return album
+        if holds_the_songs is not None and asked < 2:
+            asked += 1
+            if holds_the_songs(album):
+                return album
+    return None
 
 
 def album_current_id(db, album_id, service):

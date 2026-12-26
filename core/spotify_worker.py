@@ -1,5 +1,4 @@
 import json
-import re
 import threading
 import time
 from difflib import SequenceMatcher
@@ -10,14 +9,14 @@ from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
-from core.spotify_client import SpotifyClient, SpotifyRateLimitError
+from core.spotify_client import Artist, SpotifyClient, SpotifyRateLimitError
 from core import outage
 from core.item_clock import ItemClock
+from core.library2.batch_match import match_albums, match_tracks
 from core.worker_utils import (
     ARTIST_NAME_MATCH_THRESHOLD,
-    album_current_id,
+    bare_name,
     interruptible_sleep,
-    pick_album_match,
     pick_artist_by_catalog,
     release_titles,
 )
@@ -29,6 +28,7 @@ from core.library2.worker_support import (
     is_a_strangers,
     owned_album_titles,
     provider_id_conflict,
+    refresh_artist_by_id,
 )
 
 logger = get_logger("spotify_worker")
@@ -458,14 +458,15 @@ class SpotifyWorker:
             if conn:
                 conn.close()
 
+    def _artist_by_id(self, spotify_id: str) -> Optional[Artist]:
+        found = self.client.get_artist(spotify_id, allow_fallback=False)
+        return Artist.from_spotify_artist({**found, 'id': spotify_id}) if found else None
+
     def _process_artist(self, item: Dict[str, Any]):
         artist_id = item['id']
         artist_name = item['name']
 
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing Spotify ID for artist '{artist_name}': {existing_id}")
-            self._mark_status('artist', artist_id, 'matched')
+        if refresh_artist_by_id(self, artist_id, artist_name, self._artist_by_id):
             return
 
         # allow_fallback=False: a deezer/itunes answer gets thrown away below
@@ -553,9 +554,9 @@ class SpotifyWorker:
             return
 
         if not spotify_albums:
+            # the ones that came with an id are still asked for by it
             logger.debug(f"No Spotify albums for artist '{artist_name}'")
-            self._mark_artist_albums_not_found(artist_id)
-            return
+            spotify_albums = []
 
         # Load all unmatched DB albums for this artist
         db_albums = self._get_unmatched_albums_for_artist(artist_id)
@@ -569,26 +570,7 @@ class SpotifyWorker:
             self.stats['errors'] += 1
             return
 
-        matched_count = 0
-        for db_album in db_albums:
-            db_id, db_title = db_album['id'], db_album['title']
-            refused = refused_ids(getattr(self, 'db', None), 'album', db_id, 'spotify')
-            best_match = pick_album_match(
-                db_title, [a for a in spotify_albums if str(a.id) not in refused],
-                self._name_similarity, self.name_similarity_threshold,
-                current_id=album_current_id(getattr(self, 'db', None), db_id, 'spotify'))
-
-            if best_match:
-                self._update_album(db_id, best_match)
-                self.stats['matched'] += 1
-                matched_count += 1
-                logger.info(f"Batch matched album '{db_title}' -> Spotify ID: {best_match.id}")
-            else:
-                self._mark_status('album', db_id, 'not_found')
-                self.stats['not_found'] += 1
-
-            interruptible_sleep(self._stop_event, self.batch_inter_item_sleep)
-
+        matched_count = match_albums(self, 'spotify', db_albums, spotify_albums)
         logger.info(f"Album batch for '{artist_name}': {matched_count}/{len(db_albums)} matched")
 
     # ── Track batch processing ─────────────────────────────────────────
@@ -632,42 +614,7 @@ class SpotifyWorker:
         if not db_tracks:
             return
 
-        matched_count = 0
-        for db_track in db_tracks:
-            db_id = db_track['id']
-            db_title = db_track['title']
-            db_track_number = db_track.get('track_number')
-            best_match = None
-
-            # Strategy A: track_number match + name verification
-            if db_track_number:
-                for sp_track in spotify_tracks:
-                    sp_num = sp_track.get('track_number')
-                    if sp_num and sp_num == db_track_number:
-                        sp_name = sp_track.get('name', '')
-                        if self._name_matches(db_title, sp_name):
-                            best_match = sp_track
-                            break
-
-            # Strategy B: pure name match fallback
-            if not best_match:
-                for sp_track in spotify_tracks:
-                    sp_name = sp_track.get('name', '')
-                    if self._name_matches(db_title, sp_name):
-                        best_match = sp_track
-                        break
-
-            if best_match:
-                self._update_track(db_id, best_match)
-                self.stats['matched'] += 1
-                matched_count += 1
-                logger.info(f"Batch matched track '{db_title}' -> Spotify ID: {best_match.get('id')}")
-            else:
-                self._mark_status('track', db_id, 'not_found')
-                self.stats['not_found'] += 1
-
-            interruptible_sleep(self._stop_event, self.batch_inter_item_sleep)
-
+        matched_count = match_tracks(self, 'spotify', db_tracks, spotify_tracks)
         logger.info(f"Track batch for '{album_name}': {matched_count}/{len(db_tracks)} matched")
 
     # ── Individual fallback processing ─────────────────────────────────
@@ -758,6 +705,18 @@ class SpotifyWorker:
         self._mark_status('album', album_id, 'not_found')
         self.stats['not_found'] += 1
         logger.debug(f"None of the Spotify results is album '{album_name}'")
+
+    def _asked(self, fetch, spotify_id: Any) -> Any:
+        """a request of its own inside a batch: it counts like an item"""
+        if not getattr(self, '_serving_via_free', False):
+            self._increment_daily_budget()
+        return fetch(spotify_id)
+
+    def _album_by_id(self, spotify_id: Any) -> Any:
+        return self._asked(self.client.get_album, spotify_id)
+
+    def _track_by_id(self, spotify_id: Any) -> Any:
+        return self._asked(self.client.get_track_details, spotify_id)
 
     def _tracklist(self, spotify_album_id: Any) -> list:
         return (self.client.get_album_tracks(spotify_album_id, allow_fallback=False) or {}).get('items') or []
@@ -1065,12 +1024,7 @@ class SpotifyWorker:
     # ── Name matching ──────────────────────────────────────────────────
 
     def _normalize_name(self, name: str) -> str:
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)   # Strip "(Remix/Edit/etc)" parentheticals
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)  # Strip " - Remix/Edit/etc" suffixes (Spotify format)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_similarity(self, query_name: str, result_name: str) -> float:
         # names that differ by a number are other releases: 'Group Therapy 702'
