@@ -21,7 +21,7 @@ from core.worker_utils import (
     pick_artist_by_catalog,
     release_titles,
 )
-from core.library2.hand_back import hand_back
+from core.library2.hand_back import hand_back, refused_ids
 from core.library2.ours import Ours
 from core.library2.worker_support import (
     MATCHED,
@@ -572,8 +572,10 @@ class SpotifyWorker:
         matched_count = 0
         for db_album in db_albums:
             db_id, db_title = db_album['id'], db_album['title']
+            refused = refused_ids(getattr(self, 'db', None), 'album', db_id, 'spotify')
             best_match = pick_album_match(
-                db_title, spotify_albums, self._name_similarity, self.name_similarity_threshold,
+                db_title, [a for a in spotify_albums if str(a.id) not in refused],
+                self._name_similarity, self.name_similarity_threshold,
                 current_id=album_current_id(getattr(self, 'db', None), db_id, 'spotify'))
 
             if best_match:

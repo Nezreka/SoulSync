@@ -75,9 +75,28 @@ def whose_list(conn: Any, album_id: Any, service: str, tracks: Iterable[Mapping[
     return whose_album(held, service, (), tracks, conn)
 
 
+#: (database, kind, row, service) -> the ids taken off it since the start
+_refused: Dict[Tuple[str, str, str, str], Set[str]] = {}
+
+
+def _refused_key(db: Any, entity_type: str, entity_id: Any, service: str) -> Tuple[str, str, str, str]:
+    return str(getattr(db, "database_path", "") or id(db)), entity_type, str(entity_id), service
+
+
+def refused_ids(db: Any, entity_type: str, entity_id: Any, service: str) -> Set[str]:
+    """what was handed back already. a worker that picks by the title alone
+    takes the same stranger again, its songs say no again, and it goes round
+    every few seconds"""
+    return _refused.get(_refused_key(db, entity_type, entity_id, service), set())
+
+
 def hand_back(db: Any, entity_type: str, entity_id: Any, service: str, record: Any = None) -> None:
     """a stored match turned out to be a stranger's ``record``. commits"""
+    from core.library2.worker_support import stored_provider_id
     with closing(db._get_connection()) as conn:
+        its = stored_provider_id(conn, entity_type, entity_id, service)
+        if its:
+            _refused.setdefault(_refused_key(db, entity_type, entity_id, service), set()).add(str(its))
         if entity_type == "album":
             hand_back_album(conn, int(entity_id), [service])
         else:
@@ -323,4 +342,4 @@ def _forget_list(conn: Any, album_id: int, services: List[str]) -> None:
 
 
 __all__ = ["OTHER", "another_songs_isrc", "chosen_by_hand", "hand_back", "hand_back_album", "hand_back_song",
-           "whose_list"]
+           "refused_ids", "whose_list"]

@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -98,6 +99,21 @@ def file_key(name: Any, size: Any) -> Optional[str]:
 
 def folder(key: str) -> Path:
     return root() / key[:2] / key
+
+
+def made_folders() -> set:
+    """the keys that have a folder"""
+    out: set = set()
+    try:
+        shards = [shard.path for shard in os.scandir(root()) if len(shard.name) == 2 and shard.is_dir()]
+    except OSError:
+        return out
+    for shard in shards:
+        try:
+            out.update(item.name for item in os.scandir(shard))
+        except OSError:
+            continue
+    return out
 
 
 def read_manifest(key: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -538,6 +554,8 @@ class ChapterThumbWorker:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._unreachable: set = set()
+        self._left: Optional[deque] = None      # what this walk still has to do
+        self._listed_at = 0.0
         self.paused = False
         self.status: Dict[str, Any] = {"state": "idle", "made": 0, "files": 0, "waiting_for": None,
                                        "current": None, "last_pass_at": None}
@@ -582,6 +600,15 @@ class ChapterThumbWorker:
                 finished = False
             self._stop.wait(self.PASS_WAIT if finished else self.IDLE_WAIT)
 
+    def _to_do(self, db: Any) -> deque:
+        """the files without pictures yet, in their order. the folders are
+        listed once: a file without one needs no look inside"""
+        files = candidates(db)
+        self.status["files"] = len(files)
+        there = made_folders()
+        return deque(f for f in files if f["key"] and f["key"] not in self._unreachable
+                     and not (f["key"] in there and is_done(read_manifest(f["key"]))))
+
     def run_pass(self, limit: Optional[int] = None) -> bool:
         """one walk over the library. True when it got to the end (nothing
         left to do), False when it stopped for something more important"""
@@ -590,15 +617,23 @@ class ChapterThumbWorker:
             # nobody uses video and an admin paused it (#2523)
             self.status.update(state="paused", waiting_for=None)
             return False
+        why = self._busy()
+        if why:
+            # asked before the library is listed: a film playing for two
+            # hours had every file of it listed again each minute
+            self.status.update(state="waiting", waiting_for=why)
+            return False
         ffmpeg = self._ffmpeg()
         if not ffmpeg:
             self.status.update(state="no ffmpeg")
             return True
         db = self.db_provider()
-        files = candidates(db)
-        self.status.update(state="running", files=len(files), waiting_for=None)
+        if self._left is None or time.monotonic() - self._listed_at > self.PASS_WAIT:
+            self._left = self._to_do(db)    # again now and then: tonight's episode goes first
+            self._listed_at = time.monotonic()
+        self.status.update(state="running", waiting_for=None)
         done_now = 0
-        for f in files:
+        while self._left:
             if self.paused or self._stop.is_set():
                 self.status.update(state="paused" if self.paused else "stopped")
                 return False
@@ -606,13 +641,13 @@ class ChapterThumbWorker:
             if why:
                 self.status.update(state="waiting", waiting_for=why)
                 return False
+            f = self._left[0]
             key = f["key"]
-            if not key or key in self._unreachable or is_done(read_manifest(key)):
-                continue
             path = self._resolve(db, f)
             if not path:
                 # relayed from the media server, or the drive's asleep: not this run
                 self._unreachable.add(key)
+                self._left.popleft()
                 continue
             self.status["current"] = os.path.basename(path)
             try:
@@ -628,17 +663,20 @@ class ChapterThumbWorker:
             except Exception as exc:  # noqa: BLE001 - one bad file never stops the rest
                 logger.warning("chapter thumbnails for %s failed: %s", os.path.basename(path), exc)
                 record_failure(key, os.path.basename(path), str(exc))
+                self._left.popleft()
                 continue
             finally:
                 self.status["current"] = None
             if manifest is None:
                 self.status.update(state="waiting", waiting_for=self._busy() or "paused")
-                return False
+                return False    # it stays first: what's made of it is kept
+            self._left.popleft()
             if manifest.get("chapters"):
                 self.status["made"] += 1
             done_now += 1
             if limit is not None and done_now >= limit:
                 return False
+        self._left = None
         try:
             prune([f["key"] for f in candidates_all(db) if f["key"]])
         except Exception:  # noqa: BLE001
