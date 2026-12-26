@@ -107,17 +107,21 @@ def location_for(server_folder: str, locations: Iterable[str]) -> Optional[str]:
     return best
 
 
-def changed_folders(conn, since_utc: str, limit: int = MAX_FOLDERS + 1) -> List[str]:
+def changed_folders(conn, since_utc: str, limit: int = MAX_FOLDERS + 1,
+                    added_only: bool = False) -> List[str]:
     """Album folders with a file added or replaced since ``since_utc``
     ('YYYY-MM-DD HH:MM:SS', the catalogue's own clock). At most ``limit``,
-    so a caller can tell "too many" apart from "exactly the cap"."""
+    so a caller can tell "too many" apart from "exactly the cap".
+    ``added_only``: new records only, for a caller that hears of replaced
+    files another way (updated_at moves with background work too)."""
     folders: List[str] = []
     seen = set()
+    changed = "added_at >= ?" if added_only else "(added_at >= ? OR updated_at >= ?)"
     for (path,) in conn.execute(
             "SELECT path FROM lib2_track_files"
-            " WHERE (added_at >= ? OR updated_at >= ?) AND path IS NOT NULL AND TRIM(path) <> ''"
+            f" WHERE {changed} AND path IS NOT NULL AND TRIM(path) <> ''"  # noqa: S608
             "   AND COALESCE(file_state, 'active') = 'active'",
-            (since_utc, since_utc)):
+            (since_utc,) if added_only else (since_utc, since_utc)):
         text = str(path)
         folder = text[:max(text.rfind("/"), text.rfind("\\"))]
         key = _fold(_parts(folder))
@@ -155,7 +159,8 @@ def _still_there(folder: str) -> str:
 def plan_folder_scan(conn, server_source: str, since_utc: str,
                      locations: Sequence[str], roots=None,
                      also: Iterable[str] = (), max_folders: Optional[int] = None,
-                     written: Optional[Iterable[str]] = None) -> Optional[List[str]]:
+                     written: Optional[Iterable[str]] = None,
+                     added_only: bool = False, empty_ok: bool = False) -> Optional[List[str]]:
     """The server folders to scan for what changed since ``since_utc``, or None
     when a whole-library scan is the safe answer: nothing changed, too much
     changed, a folder no learned root covers, or one outside every library
@@ -169,9 +174,15 @@ def plan_folder_scan(conn, server_source: str, since_utc: str,
     # caller knows them. Then they are the plan, and the catalogue's
     # updated_at (touched by background work too) isn't asked
     written = list(dict.fromkeys(written or ()))
-    folders = written[:max_folders + 1] if written else changed_folders(conn, since_utc, limit=max_folders + 1)
+    folders = (written[:max_folders + 1] if written
+               else changed_folders(conn, since_utc, limit=max_folders + 1, added_only=added_only)
+               if since_utc else [])
     folders += [folder for folder in dict.fromkeys(_still_there(f) for f in also) if folder not in folders]
-    if not folders or len(folders) > max_folders:
+    if not folders:
+        # ``empty_ok``: a caller that hears of every written file takes
+        # "nothing changed" as nothing to scan, not as a whole-library scan
+        return [] if empty_ok else None
+    if len(folders) > max_folders:
         return None
     # nothing learned (a new install, or the server sees SoulSync's own paths):
     # the folders are tried as they are, and only pass when the server's own

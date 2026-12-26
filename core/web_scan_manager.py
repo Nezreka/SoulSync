@@ -299,6 +299,17 @@ class WebScanManager:
                 since = self._catalogue_time(self._scan_baseline.get("last_scan"))
             folders = (self._folder_scan_plan(media_client, server_type, since, left_folders)
                        if downloads_only and (since or self._scan_written) else None)
+            if folders == []:
+                # downloads finished, but none wrote a file (already in the
+                # library, or refused) and nothing new was added: a scan would
+                # find nothing, and on a large library it costs hours
+                logger.info("Downloads scan: nothing new was written since the last scan, not scanned")
+                self.last_scan_kind = None
+                with self._lock:
+                    self._last_scan_result = {"status": "skipped", "outcome": "nothing_new",
+                                              "server_type": server_type}
+                self._reset_scan_state()
+                return
             self._last_trigger_utc = self._utc_now(margin_seconds=120)
             self._save_trigger_utc(self._last_trigger_utc)
             success = False
@@ -443,10 +454,16 @@ class WebScanManager:
                         scan_paths.server_pairs(conn, server_type)))
                     self._roots_cache[server_type] = cached
                 limit = int(getattr(media_client, "folder_scan_limit", scan_paths.MAX_FOLDERS))
+                # a server whose whole-library scan costs hours (it says so with
+                # its own folder_scan_limit): replaced files are heard of through
+                # note_written, new records through added_at, and a downloads
+                # scan with neither has nothing to scan
+                costly = hasattr(media_client, "folder_scan_limit")
                 return scan_paths.plan_folder_scan(conn, server_type, since, locations,
                                                    roots=cached[1] or None, also=left_folders,
                                                    max_folders=limit,
-                                                   written=self._scan_written or None)
+                                                   written=self._scan_written or None,
+                                                   added_only=costly, empty_ok=costly)
         except Exception as e:  # noqa: BLE001 - any doubt scans the whole library
             logger.debug(f"folder scan plan failed, scanning everything: {e}")
             return None

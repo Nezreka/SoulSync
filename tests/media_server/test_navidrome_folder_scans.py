@@ -60,7 +60,7 @@ def test_the_plan_takes_navidrome_and_its_larger_limit(monkeypatch):
 
 
 def test_a_plan_with_more_folders_than_its_limit_is_the_whole_library(monkeypatch):
-    monkeypatch.setattr(sp, "changed_folders", lambda conn, since, limit=0: [f"/l/{n}/x" for n in range(limit)])
+    monkeypatch.setattr(sp, "changed_folders", lambda conn, since, limit=0, **_k: [f"/l/{n}/x" for n in range(limit)])
     assert sp.plan_folder_scan(None, "navidrome", "t", ["/l"], roots=[], max_folders=30) is None
 
 
@@ -192,7 +192,7 @@ def test_written_folders_are_the_plan_not_the_catalogues_updated_at(monkeypatch)
 
 
 def test_without_written_folders_the_catalogue_still_says(monkeypatch):
-    monkeypatch.setattr(sp, "changed_folders", lambda conn, since, limit=0: ["/app/Transfer/C/D"])
+    monkeypatch.setattr(sp, "changed_folders", lambda conn, since, limit=0, **_k: ["/app/Transfer/C/D"])
     assert sp.plan_folder_scan(None, "navidrome", "t", ["/music"], roots=_ROOTS,
                                written=None) == ["/music/C/D"]
 
@@ -239,3 +239,39 @@ def test_written_folders_plan_even_with_nothing_kept(monkeypatch):
     mgr.note_written("/app/Transfer/A/B/01 - Song.flac")
     mgr._execute_scan()
     assert calls == [("folders", ["/music/A/B"])]
+
+
+# ── a downloads scan with nothing new ──────────────────────────────────────
+
+def test_with_nothing_written_only_new_records_count(monkeypatch):
+    asked = {}
+    monkeypatch.setattr(sp, "changed_folders",
+                        lambda conn, since, limit=0, added_only=False: asked.update(added_only=added_only) or [])
+    assert sp.plan_folder_scan(None, "navidrome", "t", ["/music"], roots=_ROOTS,
+                               added_only=True, empty_ok=True) == []
+    assert asked == {"added_only": True}
+
+
+def test_other_servers_still_scan_everything_when_nothing_changed(monkeypatch):
+    monkeypatch.setattr(sp, "changed_folders", lambda *a, **k: [])
+    assert sp.plan_folder_scan(None, "plex", "t", ["/music"], roots=_ROOTS) is None
+
+
+def test_the_catalogue_query_with_added_only_leaves_updated_at_out():
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE lib2_track_files (path TEXT, added_at TEXT, updated_at TEXT, file_state TEXT)")
+    conn.executemany("INSERT INTO lib2_track_files VALUES (?, ?, ?, 'active')", [
+        ("/l/Old/Touched/1.flac", "2026-01-01 00:00:00", "2026-12-26 03:00:00"),
+        ("/l/New/Album/1.flac", "2026-12-26 03:00:00", "2026-12-26 03:00:00")])
+    assert sp.changed_folders(conn, "2026-12-26 00:00:00", added_only=True) == ["/l/New/Album"]
+    assert len(sp.changed_folders(conn, "2026-12-26 00:00:00")) == 2
+
+
+def test_a_downloads_scan_with_nothing_new_is_not_sent(monkeypatch):
+    mgr, calls, planned = _downloads_manager(monkeypatch)
+    monkeypatch.setattr(mgr, "_folder_scan_plan", lambda *_a, **_k: [])
+    mgr._execute_scan()
+    assert calls == []
+    assert mgr.get_scan_status()["status"] == "idle"
+    assert mgr._last_scan_result["outcome"] == "nothing_new"
