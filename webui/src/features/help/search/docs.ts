@@ -1,9 +1,10 @@
 /**
- * The docs articles, read from the registry the Help & Docs page already
- * built: each webui/static/docs-content/*.js file calls
+ * The docs articles, read from the Help & Docs page's registry: each
+ * webui/static/docs-content/*.js file calls
  * registerDocsSection({ id, title, pages: [{ id, title, lede, body }] }) as
  * it loads, and docs.js publishes what it collected as
- * window.SoulSyncDocs.sections(). Nothing is copied or fetched again.
+ * window.SoulSyncDocs.sections(). docs.js gets the files the first time
+ * anyone asks (ready()); nothing is copied or fetched again.
  *
  * Read on the first search or article, never at boot, and kept until the
  * registry grows.
@@ -47,6 +48,8 @@ declare global {
     /** docs.js's registry (static/docs.js): only what this viewer may read (#2174) */
     SoulSyncDocs?: {
       sections: () => DocsSection[];
+      /** gets the guides if they aren't in yet. never rejects */
+      ready?: () => Promise<void>;
       /** the guide exists, but isn't for this viewer */
       hidden?: (id: string) => boolean;
       /** this viewer may read the guide */
@@ -109,10 +112,11 @@ const byId = new Map<string, DocsArticle>();
  * Every article. Built once from the registry, and again only when it has
  * grown. Async for its callers' sake: the sheet and the palette await it.
  */
-export function loadDocs(source: DocsSource = registrySections): Promise<DocsArticle[]> {
+export async function loadDocs(source: DocsSource = registrySections): Promise<DocsArticle[]> {
+  if (source === registrySections) await window.SoulSyncDocs?.ready?.();
   const sections = source();
   const shape = shapeOf(sections);
-  if (loaded && loaded.length && shape === builtFrom) return Promise.resolve(loaded);
+  if (loaded && loaded.length && shape === builtFrom) return loaded;
   const articles = toArticles(sections.filter(isSection));
   byId.clear();
   for (const a of articles) {
@@ -123,7 +127,7 @@ export function loadDocs(source: DocsSource = registrySections): Promise<DocsArt
   loaded = articles;
   // nothing there yet (docs.js not run): the next search asks again
   builtFrom = articles.length ? shape : '';
-  return Promise.resolve(articles);
+  return articles;
 }
 
 function isSection(s: unknown): s is DocsSection {

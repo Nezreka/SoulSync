@@ -5,6 +5,8 @@
  * points at the Issues they already have (plan 4.10).
  */
 
+import { useEffect, useState } from 'react';
+
 import type { PageHeading, UseAnswers, UseHeading } from './pages';
 import type { ViewProps } from './view-props';
 
@@ -21,7 +23,7 @@ import {
 } from './links';
 import { isVideoSide } from './page';
 import { articlesFor, pageHelpFor, type AnswerContext, type PageHelp } from './pages';
-import { visibleToViewer } from './search/docs';
+import { loadDocs, visibleToViewer } from './search/docs';
 import { useHelpStore } from './store';
 import { Label, List, Row, Tile } from './ui';
 
@@ -226,6 +228,17 @@ function Answers({ useAnswers, ctx }: { useAnswers: UseAnswers; ctx: AnswerConte
 }
 
 function ReadMore({ entry, isAdmin }: { entry: PageHelp; isAdmin: boolean }) {
+  // the guides come when help opens, and only then say who may read them
+  const [, setLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadDocs().then(() => {
+      if (live) setLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   // only the guides this profile may read (#2174)
   const articles = articlesFor(entry, isAdmin)
     .filter((a) => visibleToViewer(a.id))
