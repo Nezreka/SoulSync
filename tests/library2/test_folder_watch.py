@@ -514,19 +514,49 @@ def test_running_out_of_watches_while_scheduling_falls_back_to_polling(tmp_path)
     assert "ran out of folder watches" in service.roots[music].note
 
 
+def _network_service(tmp_path, fs="nfs4"):
+    # classify() uses the drive type for a Windows drive-letter path even
+    # when supplied with a Linux mount table.
+    if os.name == "nt":
+        return _service(tmp_path, platform="win32", drive_type=lambda drive: 4)
+    return _service(tmp_path, mounts_reader=lambda: [(str(tmp_path), fs)])
+
+
 def test_a_network_share_is_polled(tmp_path):
-    service, music, _staging, _ = _service(
-        tmp_path, mounts_reader=lambda: [(str(tmp_path), "cifs")])
+    service, music, _staging, _ = _network_service(tmp_path, "cifs")
     service.refresh(0.0)
     status = {r["path"]: r for r in service.status()["roots"]}
     assert status[music]["mode"] == "polling"
-    assert status[music]["reason"] == "network share (cifs)"
+    assert status[music]["reason"] == ("network drive" if os.name == "nt" else "network share (cifs)")
     assert status[music]["poll_minutes"] == 15
 
 
+def test_pressure_defers_a_library_walk_without_losing_new_folders(tmp_path, monkeypatch):
+    from pathlib import Path
+    from core.background_work import governor
+
+    service, music, _staging, _calls = _network_service(tmp_path)
+    service.refresh(0.0)
+    state = service.roots[music]
+    gov = governor.never_pauses()
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    monkeypatch.setattr(gov, "gate_reason", lambda cost: "busy")
+    now = time.monotonic()
+    service._poll_due(now)
+    assert state.poller.primed
+    before = state.poller.rounds
+    album = _album(Path(music), "Artist", "Album")
+    state.next_poll = 0
+    service._poll_due(now + 1)
+    assert state.next_poll == 0 and state.poller.rounds == before
+    monkeypatch.setattr(gov, "gate_reason", lambda cost: None)
+    service._poll_due(now + 2)
+    assert state.poller.rounds == before + 1
+    assert str(album) in state.poller.state
+
+
 def test_polling_end_to_end_finds_a_new_album(tmp_path):
-    service, music, _staging, calls = _service(
-        tmp_path, mounts_reader=lambda: [(str(tmp_path), "nfs4")])
+    service, music, _staging, calls = _network_service(tmp_path)
     service.refresh(0.0)
     service._next_refresh = 10_000
     now = time.monotonic()
@@ -548,8 +578,7 @@ def test_polling_end_to_end_finds_a_new_album(tmp_path):
 def test_a_new_folder_changes_its_parent_whatever_the_mtime_says(tmp_path):
     # a share keeps mtimes in coarse ticks: the root's can read the same
     # after a new artist folder appears in it
-    service, music, _staging, calls = _service(
-        tmp_path, mounts_reader=lambda: [(str(tmp_path), "nfs4")])
+    service, music, _staging, calls = _network_service(tmp_path)
     service.refresh(0.0)
     service._next_refresh = 10_000
     now = time.monotonic()

@@ -39,9 +39,10 @@ import zlib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core import acceleration
 from core.library import own_writes
 from core.library.folder_watch_paths import (
-    AUTO, LIVE, MODES, OFF, POLLING,
+    AUDIO_EXTS, AUTO, LIVE, MODES, OFF, POLLING,
     album_unit, classify, coarsen, ignored_dir_name, is_audio_name, is_ignored,
     is_under, norm, parent, parse_mounts,
 )
@@ -268,6 +269,10 @@ class DirectoryPoller:
     def _walk(self) -> Dict[str, Tuple[int, int, Optional[int]]]:
         seen: Dict[str, Tuple[int, int, Optional[int]]] = {}
         stack = [self.root]
+        read_folder = getattr(acceleration.native, "poll_directory", None)
+        if sys.getfilesystemencoding() != "utf-8":
+            read_folder = None
+        extensions = tuple(AUDIO_EXTS)
         self.truncated = False
         while stack:
             folder = stack.pop()
@@ -276,6 +281,21 @@ class DirectoryPoller:
                 break
             try:
                 mtime = os.stat(folder).st_mtime_ns
+                if read_folder is not None:
+                    try:
+                        snapshot = read_folder(folder, extensions, self._in_slice(folder))
+                    except UnicodeEncodeError:
+                        snapshot = None
+                    if snapshot is not None:
+                        directories, joined, stats = snapshot
+                        for name in directories:
+                            if not ignored_dir_name(name):
+                                path = os.path.join(folder, name)
+                                if not any(is_under(path, ex) for ex in self.excluded):
+                                    stack.append(path)
+                        seen[norm(folder)] = (mtime, zlib.crc32(joined.encode()),
+                                              None if stats is None else zlib.crc32(stats.encode()))
+                        continue
                 names: List[str] = []
                 files: List[os.DirEntry] = []
                 with os.scandir(folder) as it:
@@ -661,6 +681,14 @@ class FolderWatchService:
         for state in due:
             if self._stop.is_set():
                 return
+            # Prime promptly so a file added during a pause is still noticed.
+            # Leave an overdue walk due, without blocking live events, imports
+            # or the flush of changes already waiting to settle.
+            if state.kind == LIBRARY and state.poller.primed:
+                from core.background_work.governor import MEDIUM, current_governor
+                governor = current_governor()
+                if governor is not None and (governor.stopped or governor.gate_reason(MEDIUM)):
+                    continue
             state.next_poll = now + self._poll_seconds()
             state.last_check = time.time()
             changed = state.poller.poll()
