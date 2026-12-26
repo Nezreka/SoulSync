@@ -124,7 +124,7 @@ def enrich_stats_items(db, cache):
                     cursor.execute(
                         f"""
                         SELECT al.title, al.image_url, al.id,
-                               COALESCE(ar.canonical_artist_id, ar.id)
+                               COALESCE(ar.canonical_artist_id, ar.id), ar.name_key
                         FROM lib2_albums al
                         JOIN lib2_artists ar ON ar.id = al.primary_artist_id
                         WHERE LOWER(al.title) IN ({placeholders})
@@ -133,6 +133,8 @@ def enrich_stats_items(db, cache):
                     )
                     for row in cursor.fetchall():
                         album_rows.setdefault(_fold(row[0]), row)
+                        # two albums called "Greatest Hits": the artist's own
+                        album_rows.setdefault((_fold(row[0]), row[4]), row)
             missing_album_artists = sorted({
                 _name_key(a.get('artist') or a.get('artist_name'))
                 for a in top_albums
@@ -156,7 +158,9 @@ def enrich_stats_items(db, cache):
                     album_rows.setdefault(_fold(row[0]), row)
 
             for album in top_albums:
-                r = album_rows.get(_fold(album.get('name')))
+                title = _fold(album.get('name'))
+                by = _name_key(album.get('artist') or album.get('artist_name'))
+                r = album_rows.get((title, by)) or album_rows.get(title)
                 if r:
                     album['image_url'] = _fix_image(r[1]) or None
                     album['id'] = r[2]

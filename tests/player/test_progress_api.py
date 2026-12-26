@@ -290,7 +290,8 @@ def test_every_player_route_declares_its_access():
     discover = [r for r in rules if "/discover-playlists" in r.rule]
     playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track")
                                                                   or r.rule.endswith("/more"))]
-    library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
+    year = [r for r in rules if "/player/year" in r.rule]
+    library = [r for r in rules if r not in own and r not in year and r not in music and r not in playlists and r not in discover]
     # library includes POST /playable (#2525): which owned titles can play here
     # and the guide's holiday channels, made from the titles this profile sees
     # playlists includes pinning one and putting them in your own order
@@ -303,6 +304,10 @@ def test_every_player_route_declares_its_access():
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.discover"), rule.rule
     for rule in music:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.library"), rule.rule
+    # your year, and saving it as a playlist: who may see the stats page
+    assert len(year) == 2
+    for rule in year:
+        assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.stats"), rule.rule
     # playlists, an artist's top songs, radio from a song and what's under an
     # album: the music side's own gate
     for rule in playlists:

@@ -1298,6 +1298,42 @@ def music_listening():
     return jsonify({"success": True, **rows})
 
 
+@bp.route("/api/player/year", methods=["GET"])
+@device_playback
+@requires("music.stats")
+def year_in_listening():
+    """this profile's year in listening, and the songs to play under it.
+    ?ready=1: only whether there is one"""
+    from core.player import year
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        read = year.ready if request.args.get("ready") == "1" else year.read
+        return jsonify({"success": True, **read(get_database(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("year in listening", "Couldn't read your year.")
+
+
+@bp.route("/api/player/year/playlist", methods=["POST"])
+@device_playback
+@requires("music.stats")
+def save_year_playlist():
+    """{size: 50 | 100}: the year's most played songs as a playlist of yours"""
+    from core.player import year
+    from core.playlists.user_playlists import UserPlaylistError
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        size = (request.get_json(silent=True) or {}).get("size")
+        return jsonify({"success": True, **year.save_playlist(get_database(), pid, size)})
+    except UserPlaylistError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("year playlist save", "Couldn't save the playlist.")
+
+
 def _session_scope():
     """the library scope the caller picked (#1199), part of the cache key"""
     try:
