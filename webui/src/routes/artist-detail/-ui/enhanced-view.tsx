@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
 
 import type { EnhancedAlbum, EnhancedData, EnhancedTrack } from '../-artist-detail.enhanced';
@@ -45,6 +46,7 @@ interface Props {
  * was fetched, grouped, and then never shown at all.
  */
 export function EnhancedView({ data, status, isAdmin, onReload, focusAlbumId }: Props) {
+  const { t } = useTranslation();
   /**
    * Selection is page-level and shared across albums, as the vanilla's single
    * artistDetailPageState.selectedTracks was: the bulk bar acts on everything
@@ -79,10 +81,13 @@ export function EnhancedView({ data, status, isAdmin, onReload, focusAlbumId }: 
     return (
       <div className="lib-state error">
         <div className="enhanced-loading" style={{ color: 'var(--danger-light)' }}>
-          Failed to load: {status.error}
+          {t('artist.enhancedView.loadFailed', {
+            defaultValue: 'Failed to load: {{error}}',
+            error: status.error,
+          })}
         </div>
         <button type="button" className="lib-btn" onClick={onReload}>
-          Try again
+          {t('artist.enhancedView.retry', { defaultValue: 'Try again' })}
         </button>
       </div>
     );
@@ -167,9 +172,12 @@ export function EnhancedView({ data, status, isAdmin, onReload, focusAlbumId }: 
  * text. the text stays for screen readers and for the tests that read it.
  */
 function LibrarySkeleton() {
+  const { t } = useTranslation();
   return (
     <div className="lib-skeleton" aria-busy="true">
-      <div className="enhanced-loading lib-sr-only">Loading library data...</div>
+      <div className="enhanced-loading lib-sr-only">
+        {t('artist.enhancedView.loading', { defaultValue: 'Loading library data...' })}
+      </div>
       <div className="lib-skeleton-card">
         <div className="lib-skeleton-avatar" />
         <div className="lib-skeleton-lines">
@@ -286,6 +294,7 @@ function EnhancedAlbumWrapper({
   /** This is the album the URL pointed at. */
   focused?: boolean;
 }) {
+  const { t } = useTranslation();
   // an issue's "edit details" asked for this album: open it, form and all
   const [editFocus] = useState(() => {
     const focus = peekArtistEdit(artist?.id as string | number | undefined);
@@ -366,7 +375,13 @@ function EnhancedAlbumWrapper({
 
   const playAlbum = () => {
     if (!rows.length) {
-      window.showToast?.(`No tracks found for ${albumTitle}`, 'info');
+      window.showToast?.(
+        t('artist.enhancedView.noTracksFound', {
+          defaultValue: 'No tracks found for {{album}}',
+          album: albumTitle,
+        }),
+        'info',
+      );
       return;
     }
     const tracks = rows.map((track) => queueTrackPayload(track, album, artist));
@@ -410,8 +425,14 @@ function EnhancedAlbumWrapper({
           <button
             type="button"
             className="enhanced-album-play-btn"
-            aria-label={`Play ${albumTitle}`}
-            title={`Play ${albumTitle}`}
+            aria-label={t('artist.enhancedView.playAlbum', {
+              defaultValue: 'Play {{album}}',
+              album: albumTitle,
+            })}
+            title={t('artist.enhancedView.playAlbum', {
+              defaultValue: 'Play {{album}}',
+              album: albumTitle,
+            })}
             onClick={(e) => {
               e.stopPropagation();
               playAlbum();
@@ -434,9 +455,16 @@ function EnhancedAlbumWrapper({
           {gap > 0 ? (
             <span
               className="lib-pill warn"
-              title={`${gap} of the release's tracks are not in your library`}
+              title={t('artist.enhancedView.gapTitle', {
+                defaultValue: "{{gap}} of the release's tracks are not in your library",
+                gap,
+              })}
             >
-              {gap} missing
+              {t('artist.enhancedView.missingCount', {
+                count: gap,
+                defaultValue_one: '{{count}} missing',
+                defaultValue_other: '{{count}} missing',
+              })}
             </span>
           ) : null}
           {meta.primaryFormat ? (

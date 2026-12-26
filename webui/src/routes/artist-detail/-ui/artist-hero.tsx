@@ -1,6 +1,9 @@
+import type { TFunction } from 'i18next';
+
 import { useEffect, useRef, useState } from 'react';
 
 import { AudiobookRouteToggle } from '@/features/audiobook-routes/audiobook-route-toggle';
+import { useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 import { useMusicGet } from '@/platform/shell/download-rights';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
@@ -96,11 +99,13 @@ function bucketStats(
   return categoryStats(releases);
 }
 
-const CATEGORY_LABELS: { bucket: DiscographyBucket; label: string }[] = [
-  { bucket: 'albums', label: 'Albums' },
-  { bucket: 'eps', label: 'EPs' },
-  { bucket: 'singles', label: 'Singles' },
-];
+const CATEGORY_LABELS: DiscographyBucket[] = ['albums', 'eps', 'singles'];
+
+function categoryLabel(t: TFunction, bucket: DiscographyBucket): string {
+  if (bucket === 'albums') return t('artist.heroView.category.albums', { defaultValue: 'Albums' });
+  if (bucket === 'eps') return t('artist.heroView.category.eps', { defaultValue: 'EPs' });
+  return t('artist.heroView.category.singles', { defaultValue: 'Singles' });
+}
 
 /**
  * Artist photo with the vanilla's three-step fallback.
@@ -115,6 +120,7 @@ const CATEGORY_LABELS: { bucket: DiscographyBucket; label: string }[] = [
  * start at 'fallback' and show the music-note icon over a valid photo.
  */
 function ArtistPhoto({ artist, discography }: { artist: ArtistInfo; discography: Discography }) {
+  const { t } = useTranslation();
   const image = heroImage(artist, discography);
   const [stage, setStage] = useState<HeroImageStage>(image.primary ? 'primary' : 'fallback');
 
@@ -131,7 +137,7 @@ function ArtistPhoto({ artist, discography }: { artist: ArtistInfo; discography:
         className="artist-image"
         id="artist-detail-image"
         src={showFallback ? '' : heroImageSrc(stage, artist, image)}
-        alt={artist.name ?? 'Artist Image'}
+        alt={artist.name ?? t('artist.heroView.imageAlt', { defaultValue: 'Artist Image' })}
         style={{ display: showFallback ? 'none' : 'block' }}
         onError={() => setStage((s) => nextHeroImageStage(s, artist, image))}
       />
@@ -167,6 +173,7 @@ export function ArtistHero({
   onMatchesChanged,
   editionSuperseded,
 }: Props) {
+  const { t } = useTranslation();
   const [deleting, setDeleting] = useState(false);
   /**
    * Remove the artist from the library (database only).
@@ -177,12 +184,14 @@ export function ArtistHero({
    */
   const removeArtist = async () => {
     if (deleting) return;
-    const name = String(artist.name || 'this artist');
+    const name = String(
+      artist.name || t('artist.heroView.thisArtist', { defaultValue: 'this artist' }),
+    );
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Delete Artist',
+      title: t('artist.heroView.deleteTitle', { defaultValue: 'Delete Artist' }),
       message: deleteArtistMessage(name),
-      confirmText: 'Delete',
-      cancelText: 'Cancel',
+      confirmText: t('artist.heroView.deleteConfirm', { defaultValue: 'Delete' }),
+      cancelText: t('artist.heroView.deleteCancel', { defaultValue: 'Cancel' }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -194,7 +203,13 @@ export function ArtistHero({
       window.updateWatchlistCount?.();
       window.navigateToPage?.('library');
     } catch (error) {
-      window.showToast?.(`Delete failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.heroView.deleteFailed', {
+          defaultValue: 'Delete failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
       setDeleting(false);
     }
   };
@@ -321,7 +336,13 @@ export function ArtistHero({
         setWatching(next);
         window.showToast?.(message, 'success');
       } catch (error) {
-        window.showToast?.(`Error: ${(error as Error).message}`, 'error');
+        window.showToast?.(
+          t('artist.heroView.error', {
+            defaultValue: 'Error: {{error}}',
+            error: (error as Error).message,
+          }),
+          'error',
+        );
       }
       setWatchlistBusy(false);
       return;
@@ -365,10 +386,10 @@ export function ArtistHero({
           <ArtPicker
             target={{ kind: 'artist', id: artist.id }}
             currentUrl={appliedPhoto || image.primary || null}
-            subtitle={
-              String(artist.name || '') +
-              ' · applies to SoulSync, your server, and artist.jpg on disk'
-            }
+            subtitle={t('artist.heroView.artPickerSubtitle', {
+              defaultValue: '{{name}} · applies to SoulSync, your server, and artist.jpg on disk',
+              name: String(artist.name || ''),
+            })}
             onApplied={(url) => setAppliedPhoto(url)}
             onClose={() => setPickingPhoto(false)}
           />
@@ -384,7 +405,11 @@ export function ArtistHero({
       <div className="artist-hero-content">
         <div
           className="artist-image-container"
-          title={canChangePhoto ? 'Change artist photo' : undefined}
+          title={
+            canChangePhoto
+              ? t('artist.heroView.changePhotoTitle', { defaultValue: 'Change artist photo' })
+              : undefined
+          }
           onClick={canChangePhoto ? () => setPickingPhoto(true) : undefined}
         >
           <ArtistPhoto
@@ -411,7 +436,7 @@ export function ArtistHero({
                 <circle cx="8.5" cy="8.5" r="1.5" />
                 <path d="m21 15-5-5L5 21" />
               </svg>
-              <span>Change photo</span>
+              <span>{t('artist.heroView.changePhoto', { defaultValue: 'Change photo' })}</span>
             </div>
           ) : null}
         </div>
@@ -452,7 +477,9 @@ export function ArtistHero({
               onClick={() => window.playArtistRadio?.()}
             >
               <span className="radio-icon">📻</span>
-              <span className="radio-text">Artist Radio</span>
+              <span className="radio-text">
+                {t('artist.heroView.artistRadio', { defaultValue: 'Artist Radio' })}
+              </span>
             </button>
             {/*
               The watchlist button is local now (initializeLibraryWatchlistButton's
@@ -472,7 +499,11 @@ export function ArtistHero({
               >
                 <span className="watchlist-icon">👁️</span>
                 <span className="watchlist-text">
-                  {watchlistBusy ? 'Loading...' : watching ? 'Watching...' : 'Add to Watchlist'}
+                  {watchlistBusy
+                    ? t('artist.heroView.watchlistLoading', { defaultValue: 'Loading...' })
+                    : watching
+                      ? t('artist.heroView.watchlistWatching', { defaultValue: 'Watching...' })
+                      : t('artist.heroView.watchlistAdd', { defaultValue: 'Add to Watchlist' })}
                 </span>
               </button>
             ) : null}
@@ -499,7 +530,13 @@ export function ArtistHero({
               >
                 <span className="discog-btn-icon">⬇</span>
                 <span className="discog-btn-text">
-                  {asksFirst ? 'Request Discography' : 'Download Discography'}
+                  {asksFirst
+                    ? t('artist.heroView.requestDiscography', {
+                        defaultValue: 'Request Discography',
+                      })
+                    : t('artist.heroView.downloadDiscography', {
+                        defaultValue: 'Download Discography',
+                      })}
                 </span>
                 <span className="discog-btn-shimmer" />
               </button>
@@ -511,21 +548,30 @@ export function ArtistHero({
               onClick={() => window.openEnhanceQualityModal?.()}
             >
               <span className="enhance-icon">⚡</span>
-              <span className="enhance-text">Enhance Quality</span>
+              <span className="enhance-text">
+                {t('artist.heroView.enhanceQuality', { defaultValue: 'Enhance Quality' })}
+              </span>
             </button>
             {canDelete ? (
               <button
                 type="button"
                 className="library-artist-delete-btn"
                 id="library-artist-delete-btn"
-                title="Remove this artist from the library — database only, no files are deleted"
+                title={t('artist.heroView.deleteButtonTitle', {
+                  defaultValue:
+                    'Remove this artist from the library — database only, no files are deleted',
+                })}
                 disabled={deleting}
                 onClick={() => void removeArtist()}
               >
                 <span className="delete-icon" aria-hidden="true">
                   ✕
                 </span>
-                <span className="delete-text">{deleting ? 'Removing…' : 'Delete Artist'}</span>
+                <span className="delete-text">
+                  {deleting
+                    ? t('artist.heroView.removing', { defaultValue: 'Removing…' })
+                    : t('artist.heroView.deleteArtist', { defaultValue: 'Delete Artist' })}
+                </span>
               </button>
             ) : null}
             {/* library artists only: a source artist has no row to report on */}
@@ -579,7 +625,9 @@ export function ArtistHero({
                   aria-expanded={bioExpanded}
                   onClick={() => setBioExpanded((v) => !v)}
                 >
-                  {bioExpanded ? 'Show less' : 'Read more'}
+                  {bioExpanded
+                    ? t('artist.heroView.showLess', { defaultValue: 'Show less' })
+                    : t('artist.heroView.readMore', { defaultValue: 'Read more' })}
                 </button>
               ) : null}
             </div>
@@ -604,11 +652,11 @@ export function ArtistHero({
               every bar would read 0/0 and mean nothing. */}
           {isSourceArtist ? null : (
             <div className="collection-overview">
-              {CATEGORY_LABELS.map(({ bucket, label }) => {
+              {CATEGORY_LABELS.map((bucket) => {
                 const stats = bucketStats(bucket, discography, streamCounts, streamCompleted);
                 return (
                   <div className="collection-category" key={bucket}>
-                    <span className="category-label">{label}</span>
+                    <span className="category-label">{categoryLabel(t, bucket)}</span>
                     <div className="completion-bar">
                       <div
                         className={`completion-fill${stats.checking ? ' checking' : ''}`}

@@ -308,12 +308,45 @@ export function buildDiscographyPayload(
 export function discogItemStatus(data: Record<string, unknown>): string {
   const parts: string[] = [];
   const n = (key: string) => (data[key] as number) || 0;
-  if (n('tracks_added') > 0) parts.push(`${data.tracks_added} added`);
-  if (n('tracks_skipped_owned') > 0) parts.push(`${data.tracks_skipped_owned} already owned`);
-  if (n('tracks_skipped') > 0) parts.push(`${data.tracks_skipped} already queued`);
-  if (n('tracks_skipped_artist') > 0) parts.push(`${data.tracks_skipped_artist} by other artists`);
-  if (n('tracks_skipped_filter') > 0) parts.push(`${data.tracks_skipped_filter} filtered out`);
-  return parts.join(', ') || 'No tracks';
+  if (n('tracks_added') > 0)
+    parts.push(
+      i18nT('artist.discographyModal.statusAdded', {
+        defaultValue: '{{n}} added',
+        n: data.tracks_added,
+      }),
+    );
+  if (n('tracks_skipped_owned') > 0)
+    parts.push(
+      i18nT('artist.discographyModal.statusAlreadyOwned', {
+        defaultValue: '{{n}} already owned',
+        n: data.tracks_skipped_owned,
+      }),
+    );
+  if (n('tracks_skipped') > 0)
+    parts.push(
+      i18nT('artist.discographyModal.statusAlreadyQueued', {
+        defaultValue: '{{n}} already queued',
+        n: data.tracks_skipped,
+      }),
+    );
+  if (n('tracks_skipped_artist') > 0)
+    parts.push(
+      i18nT('artist.discographyModal.statusOtherArtists', {
+        defaultValue: '{{n}} by other artists',
+        n: data.tracks_skipped_artist,
+      }),
+    );
+  if (n('tracks_skipped_filter') > 0)
+    parts.push(
+      i18nT('artist.discographyModal.statusFilteredOut', {
+        defaultValue: '{{n}} filtered out',
+        n: data.tracks_skipped_filter,
+      }),
+    );
+  return (
+    parts.join(', ') ||
+    i18nT('artist.discographyModal.statusNoTracks', { defaultValue: 'No tracks' })
+  );
 }
 
 export interface DiscogAlbumUpdate {
@@ -404,7 +437,10 @@ export async function watchArtistWithSettings(
   });
   const checkData = await checkResponse.json();
   if (!checkData.success) {
-    throw new Error(checkData.error || 'Failed to check watchlist status');
+    throw new Error(
+      checkData.error ||
+        i18nT('artist.watchlist.checkFailed', { defaultValue: 'Failed to check watchlist status' }),
+    );
   }
   let watching = Boolean(checkData.is_watching);
   let message = '';
@@ -437,7 +473,12 @@ export async function watchArtistWithSettings(
   );
   const configData = await configResponse.json();
   if (!configData.success) {
-    throw new Error(configData.error || 'Failed to save watchlist settings');
+    throw new Error(
+      configData.error ||
+        i18nT('artist.discographyModal.saveWatchlistFailed', {
+          defaultValue: 'Failed to save watchlist settings',
+        }),
+    );
   }
   return { watching, message };
 }

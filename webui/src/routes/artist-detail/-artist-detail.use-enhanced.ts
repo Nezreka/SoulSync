@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { EnhancedData } from './-artist-detail.enhanced';
 
 export interface EnhancedState {
@@ -69,7 +71,11 @@ export function useEnhancedData(artistId: unknown, enabled: boolean): EnhancedSt
           signal: controller.signal,
         });
         const data = await response.json();
-        if (!data.success) throw new Error(data.error || 'Failed to load enhanced data');
+        if (!data.success)
+          throw new Error(
+            data.error ||
+              i18nT('artist.enhanced.loadFailed', { defaultValue: 'Failed to load enhanced data' }),
+          );
         setState({ data, status: { loading: false, error: '' } });
       } catch (error) {
         if (controller.signal.aborted) return;

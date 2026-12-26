@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { SearchVideo } from '../../search/-search.types';
 
 import { videoEmbedUrl } from '../-artist-detail.videos';
@@ -30,6 +32,7 @@ export function YouTubeEmbed({
   onError: (code: number) => void;
   onPlaying: () => void;
 }) {
+  const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YouTubePlayer | null>(null);
   const loadedIdRef = useRef<string | null>(null);
@@ -113,7 +116,9 @@ export function YouTubeEmbed({
       {mode === 'iframe' ? (
         <iframe
           src={videoEmbedUrl(video, window.location.origin)}
-          title={video.title || 'YouTube video'}
+          title={
+            video.title || t('artist.youtubeEmbed.videoFallback', { defaultValue: 'YouTube video' })
+          }
           allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
           allowFullScreen
         />
@@ -121,7 +126,7 @@ export function YouTubeEmbed({
       {mode === 'loading' ? (
         <div className="artist-video-embed-loading" aria-live="polite">
           {video.thumbnail ? <img src={video.thumbnail} alt="" /> : null}
-          <span>Loading player</span>
+          <span>{t('artist.youtubeEmbed.loading', { defaultValue: 'Loading player' })}</span>
         </div>
       ) : null}
     </div>

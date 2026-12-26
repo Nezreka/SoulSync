@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnrichmentOutcome, MatchSearchResult } from '../-artist-detail.enrich-match';
 
 import {
@@ -48,17 +50,29 @@ export function ManualMatchModal({
   onUpdated,
   onClose,
 }: Props) {
+  const { t } = useTranslation();
+  const entityWord =
+    entityType === 'artist'
+      ? t('artist.manualMatchModal.entityArtist', { defaultValue: 'artist' })
+      : entityType === 'album'
+        ? t('artist.manualMatchModal.entityAlbum', { defaultValue: 'album' })
+        : t('artist.manualMatchModal.entityTrack', { defaultValue: 'track' });
   const [query, setQuery] = useState(defaultQuery);
   const [results, setResults] = useState<Results>({
     kind: 'hint',
-    text: 'Press Search or Enter to find matches',
+    text: t('artist.manualMatchModal.hint', {
+      defaultValue: 'Press Search or Enter to find matches',
+    }),
   });
   const label = matchServiceLabel(service);
   const searchedOnOpen = useRef(false);
 
   const search = async (value: string) => {
     if (!value.trim()) {
-      setResults({ kind: 'hint', text: 'Enter a search term' });
+      setResults({
+        kind: 'hint',
+        text: t('artist.manualMatchModal.enterSearchTerm', { defaultValue: 'Enter a search term' }),
+      });
       return;
     }
     setResults({ kind: 'loading' });
@@ -67,10 +81,21 @@ export function ManualMatchModal({
       setResults(
         found.length
           ? { kind: 'loaded', results: found }
-          : { kind: 'hint', text: 'No results found. Try a different search.' },
+          : {
+              kind: 'hint',
+              text: t('artist.manualMatchModal.noResults', {
+                defaultValue: 'No results found. Try a different search.',
+              }),
+            },
       );
     } catch (error) {
-      setResults({ kind: 'hint', text: `Error: ${(error as Error).message}` });
+      setResults({
+        kind: 'hint',
+        text: t('artist.manualMatchModal.errorPrefix', {
+          defaultValue: 'Error: {{message}}',
+          message: (error as Error).message,
+        }),
+      });
     }
   };
 
@@ -84,7 +109,14 @@ export function ManualMatchModal({
 
   const applyMatch = async (result: MatchSearchResult) => {
     try {
-      window.showToast?.(`Matching ${entityType} to ${service}...`, 'info');
+      window.showToast?.(
+        t('artist.manualMatchModal.matchingToast', {
+          defaultValue: 'Matching {{entity}} to {{service}}...',
+          entity: entityWord,
+          service,
+        }),
+        'info',
+      );
       const outcome = await applyManualMatchRequest({
         entityType,
         entityId,
@@ -94,29 +126,56 @@ export function ManualMatchModal({
         artistId,
       });
       const followed = announceWatchlistFollow(outcome, label);
-      window.showToast?.(`Manually matched to ${service} ID: ${result.id}${followed}`, 'success');
+      window.showToast?.(
+        t('artist.manualMatchModal.matchedToast', {
+          defaultValue: 'Manually matched to {{service}} ID: {{id}}{{suffix}}',
+          service,
+          id: result.id,
+          suffix: followed,
+        }),
+        'success',
+      );
       onClose();
       onUpdated(outcome);
     } catch (error) {
-      window.showToast?.(`Match failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.manualMatchModal.matchFailed', {
+          defaultValue: 'Match failed: {{message}}',
+          message: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
   const clearMatch = async () => {
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Clear Match',
-      message: `Clear ${label} match for this ${entityType}? It will revert to "Not Found".`,
-      confirmText: 'Clear Match',
+      title: t('artist.manualMatchModal.clearMatch', { defaultValue: 'Clear Match' }),
+      message: t('artist.manualMatchModal.clearMessage', {
+        defaultValue: 'Clear {{service}} match for this {{entity}}? It will revert to "Not Found".',
+        service: label,
+        entity: entityWord,
+      }),
+      confirmText: t('artist.manualMatchModal.clearMatch', { defaultValue: 'Clear Match' }),
       destructive: true,
     });
     if (!confirmed) return;
     try {
       const outcome = await clearMatchRequest({ entityType, entityId, service, artistId });
-      window.showToast?.(`Cleared ${label} match`, 'success');
+      window.showToast?.(
+        t('artist.manualMatchModal.clearedToast', {
+          defaultValue: 'Cleared {{service}} match',
+          service: label,
+        }),
+        'success',
+      );
       onClose();
       onUpdated(outcome);
     } catch {
-      window.showToast?.('Error clearing match', 'error');
+      window.showToast?.(
+        t('artist.manualMatchModal.clearFailed', { defaultValue: 'Error clearing match' }),
+        'error',
+      );
     }
   };
 
@@ -131,7 +190,11 @@ export function ManualMatchModal({
       <div className="enhanced-manual-match-modal">
         <div className="enhanced-bulk-modal-header">
           <h3>
-            Match {entityType} on {label}
+            {t('artist.manualMatchModal.title', {
+              defaultValue: 'Match {{entity}} on {{service}}',
+              entity: entityWord,
+              service: label,
+            })}
           </h3>
           <button className="enhanced-bulk-modal-close" type="button" onClick={onClose}>
             ×
@@ -151,12 +214,14 @@ export function ManualMatchModal({
             }}
           />
           <button className="enhanced-enrich-btn" type="button" onClick={() => void search(query)}>
-            Search
+            {t('artist.manualMatchModal.search', { defaultValue: 'Search' })}
           </button>
           <button
             className="enhanced-enrich-btn enhanced-clear-match-btn"
             type="button"
-            title="Remove the current match — reverts to Not Found"
+            title={t('artist.manualMatchModal.clearTitle', {
+              defaultValue: 'Remove the current match — reverts to Not Found',
+            })}
             style={{
               background: 'rgba(var(--danger-rgb), 0.12)',
               color: 'var(--danger-light)',
@@ -164,7 +229,7 @@ export function ManualMatchModal({
             }}
             onClick={() => void clearMatch()}
           >
-            Clear Match
+            {t('artist.manualMatchModal.clearMatch', { defaultValue: 'Clear Match' })}
           </button>
         </div>
 
@@ -172,7 +237,9 @@ export function ManualMatchModal({
           {results.kind === 'hint' ? (
             <div className="enhanced-match-results-hint">{results.text}</div>
           ) : results.kind === 'loading' ? (
-            <div className="enhanced-loading">Searching...</div>
+            <div className="enhanced-loading">
+              {t('artist.manualMatchModal.searching', { defaultValue: 'Searching...' })}
+            </div>
           ) : (
             results.results.map((result) => (
               <div
@@ -185,7 +252,10 @@ export function ManualMatchModal({
                   <div className="enhanced-match-result-img-placeholder">🎵</div>
                 )}
                 <div className="enhanced-match-result-info">
-                  <div className="enhanced-match-result-name">{result.name || 'Unknown'}</div>
+                  <div className="enhanced-match-result-name">
+                    {result.name ||
+                      t('artist.manualMatchModal.unknown', { defaultValue: 'Unknown' })}
+                  </div>
                   {result.extra ? (
                     <div className="enhanced-match-result-extra">{result.extra}</div>
                   ) : null}
@@ -199,7 +269,7 @@ export function ManualMatchModal({
                   type="button"
                   onClick={() => void applyMatch(result)}
                 >
-                  Match
+                  {t('artist.manualMatchModal.matchButton', { defaultValue: 'Match' })}
                 </button>
               </div>
             ))

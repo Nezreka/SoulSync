@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   inlineEditDisplay,
   inlineEditInput,
@@ -41,6 +43,7 @@ export function EditableCell({
   onSaved,
   children,
 }: Props) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -89,10 +92,19 @@ export function EditableCell({
       if (!result.success) throw new Error(result.error);
 
       onSaved(field, parsed);
-      window.showToast?.(`Updated ${field}`, 'success');
+      window.showToast?.(
+        t('artist.editableCell.updated', { defaultValue: 'Updated {{field}}', field }),
+        'success',
+      );
     } catch (error) {
       // Nothing was committed, so the cell already shows its old value.
-      window.showToast?.(`Failed to update: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.editableCell.failed', {
+          defaultValue: 'Failed to update: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 

@@ -7,6 +7,8 @@
  * the component, since they are behaviour rather than derivation.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { ArtistInfo } from './-artist-detail.types';
 
 export interface IdBadgeSource {
@@ -171,8 +173,14 @@ export function artistMatchChips(artist: ArtistInfo): ArtistMatchChip[] {
     const state =
       status === 'matched' ? 'matched' : status === 'not_found' ? 'not-found' : 'pending';
     const tip: string[] = [];
-    if (attempted) tip.push(`Last: ${new Date(String(attempted)).toLocaleString()}`);
-    tip.push('Click to rematch');
+    if (attempted)
+      tip.push(
+        i18nT('artist.meta.chipLast', {
+          defaultValue: 'Last: {{when}}',
+          when: new Date(String(attempted)).toLocaleString(dateLocale()),
+        }),
+      );
+    tip.push(i18nT('artist.meta.chipRematch', { defaultValue: 'Click to rematch' }));
     return {
       service: service.svc,
       label: service.label,
@@ -223,6 +231,27 @@ export const ARTIST_EDIT_FIELDS = [
   { key: 'mood', label: 'Mood', textarea: false, isArray: false, wide: false },
   { key: 'summary', label: 'Summary / Bio', textarea: true, isArray: false, wide: true },
 ] as const;
+
+/** Catalog keys for the edit form's field labels; read at render time so a
+ *  language switch reaches the form. */
+export function artistEditFieldLabel(field: { key: string; label: string }): string {
+  switch (field.key) {
+    case 'name':
+      return i18nT('artist.meta.fieldName', { defaultValue: 'Artist Name' });
+    case 'genres':
+      return i18nT('artist.meta.fieldGenres', { defaultValue: 'Genres (comma separated)' });
+    case 'label':
+      return i18nT('artist.meta.fieldLabel', { defaultValue: 'Label' });
+    case 'style':
+      return i18nT('artist.meta.fieldStyle', { defaultValue: 'Style' });
+    case 'mood':
+      return i18nT('artist.meta.fieldMood', { defaultValue: 'Mood' });
+    case 'summary':
+      return i18nT('artist.meta.fieldSummary', { defaultValue: 'Summary / Bio' });
+    default:
+      return field.label;
+  }
+}
 
 export function artistEditValue(
   artist: ArtistInfo,
@@ -280,23 +309,68 @@ export function syncResultMessage(data: Record<string, unknown>): {
     n('empty_albums_removed') > 0;
   if (data.removal_skipped) {
     const parts: string[] = [];
-    if (n('new_albums') > 0) parts.push(`+${data.new_albums} albums`);
-    if (n('new_tracks') > 0) parts.push(`+${data.new_tracks} tracks`);
-    if (data.name_updated) parts.push('name updated');
+    if (n('new_albums') > 0) parts.push(newAlbumsPart(Number(data.new_albums)));
+    if (n('new_tracks') > 0) parts.push(newTracksPart(Number(data.new_tracks)));
+    if (data.name_updated)
+      parts.push(i18nT('artist.meta.syncNameUpdated', { defaultValue: 'name updated' }));
     const added = parts.length ? ` (${parts.join(', ')})` : '';
     return {
-      message: `${data.artist_name}: couldn't fully confirm against your media server — skipped removing tracks to be safe${added}.`,
+      message: i18nT('artist.meta.syncSkipped', {
+        defaultValue:
+          "{{artist}}: couldn't fully confirm against your media server — skipped removing tracks to be safe{{added}}.",
+        artist: String(data.artist_name ?? ''),
+        added,
+      }),
       tone: 'warning',
       changed,
     };
   }
   const parts: string[] = [];
-  if (n('new_albums') > 0) parts.push(`+${data.new_albums} albums`);
-  if (n('new_tracks') > 0) parts.push(`+${data.new_tracks} tracks`);
-  if (n('stale_removed') > 0) parts.push(`${data.stale_removed} stale removed`);
+  if (n('new_albums') > 0) parts.push(newAlbumsPart(Number(data.new_albums)));
+  if (n('new_tracks') > 0) parts.push(newTracksPart(Number(data.new_tracks)));
+  if (n('stale_removed') > 0)
+    parts.push(
+      i18nT('artist.meta.syncStaleRemoved', {
+        count: n('stale_removed'),
+        defaultValue_one: '{{count}} stale removed',
+        defaultValue_other: '{{count}} stale removed',
+      }),
+    );
   if (n('empty_albums_removed') > 0)
-    parts.push(`${data.empty_albums_removed} empty albums cleaned`);
-  if (data.name_updated) parts.push('name updated');
-  if (parts.length === 0) parts.push('Already in sync');
-  return { message: `${data.artist_name}: ${parts.join(', ')}`, tone: 'success', changed };
+    parts.push(
+      i18nT('artist.meta.syncEmptyAlbums', {
+        count: n('empty_albums_removed'),
+        defaultValue_one: '{{count}} empty albums cleaned',
+        defaultValue_other: '{{count}} empty albums cleaned',
+      }),
+    );
+  if (data.name_updated)
+    parts.push(i18nT('artist.meta.syncNameUpdated', { defaultValue: 'name updated' }));
+  if (parts.length === 0)
+    parts.push(i18nT('artist.meta.syncAlreadyInSync', { defaultValue: 'Already in sync' }));
+  return {
+    message: i18nT('artist.meta.syncSummary', {
+      defaultValue: '{{artist}}: {{parts}}',
+      artist: String(data.artist_name ?? ''),
+      parts: parts.join(', '),
+    }),
+    tone: 'success',
+    changed,
+  };
+}
+
+function newAlbumsPart(count: number): string {
+  return i18nT('artist.meta.syncNewAlbums', {
+    count,
+    defaultValue_one: '+{{count}} album',
+    defaultValue_other: '+{{count}} albums',
+  });
+}
+
+function newTracksPart(count: number): string {
+  return i18nT('artist.meta.syncNewTracks', {
+    count,
+    defaultValue_one: '+{{count}} track',
+    defaultValue_other: '+{{count}} tracks',
+  });
 }

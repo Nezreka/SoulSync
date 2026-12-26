@@ -221,8 +221,8 @@ describe('sectionCountLabel', () => {
     expect(sectionCountLabel(3, 40)).toBe('3 releases \u00B7 40 tracks');
   });
 
-  it('never singularises tracks, matching the vanilla', () => {
-    expect(sectionCountLabel(1, 1)).toBe('1 release \u00B7 1 tracks');
+  it('singularises a single track, as the plural key does', () => {
+    expect(sectionCountLabel(1, 1)).toBe('1 release \u00B7 1 track');
   });
 });
 

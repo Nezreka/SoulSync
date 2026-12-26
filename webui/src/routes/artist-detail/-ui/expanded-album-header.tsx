@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedAlbum, EnhancedTrack } from '../-artist-detail.enhanced';
 
 import {
@@ -94,6 +96,7 @@ export function ExpandedAlbumHeader({
   artist,
   onReassigned,
 }: Props) {
+  const { t } = useTranslation();
   const [artBroken, setArtBroken] = useState(false);
   const [pickingArt, setPickingArt] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -139,16 +142,28 @@ export function ExpandedAlbumHeader({
       window.showToast?.(toast.message, toast.tone);
       onAlbumDeleted();
     } catch (error) {
-      window.showToast?.(`Delete failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.expandedAlbum.deleteFailed', {
+          defaultValue: 'Delete failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
   const playAlbum = () => {
     const owned = getAlbumTrackRows(album).filter(
-      (t) => !(t as { _missingExpected?: boolean })._missingExpected,
+      (track) => !(track as { _missingExpected?: boolean })._missingExpected,
     );
     if (!owned.length) {
-      window.showToast?.(`No tracks found for ${albumTitle}`, 'info');
+      window.showToast?.(
+        t('artist.expandedAlbum.noTracks', {
+          defaultValue: 'No tracks found for {{album}}',
+          album: albumTitle,
+        }),
+        'info',
+      );
       return;
     }
     const tracks = owned.map((track) =>
@@ -196,7 +211,7 @@ export function ExpandedAlbumHeader({
       ) : null}
       <div
         className="enhanced-expanded-art-wrap"
-        title="Change cover art"
+        title={t('artist.expandedAlbum.changeCoverTitle', { defaultValue: 'Change cover art' })}
         role="button"
         tabIndex={0}
         onClick={(e) => {
@@ -228,14 +243,16 @@ export function ExpandedAlbumHeader({
         ) : null}
         <div className="enhanced-art-edit-overlay">
           <ImageIcon size={22} />
-          <span>Change cover</span>
+          <span>{t('artist.expandedAlbum.changeCover', { defaultValue: 'Change cover' })}</span>
         </div>
       </div>
 
       <div className="enhanced-expanded-info">
         <div className="lib-eyebrow">
           {String(album.record_type || 'album')}
-          {isHandTagged(album) ? ' · hand-tagged' : ''}
+          {isHandTagged(album)
+            ? t('artist.expandedAlbum.handTagged', { defaultValue: ' · hand-tagged' })
+            : ''}
         </div>
         <div className="enhanced-expanded-title">{albumTitle}</div>
         <div className="enhanced-expanded-meta">{expandedHeaderDetails(album, rows)}</div>
@@ -266,7 +283,7 @@ export function ExpandedAlbumHeader({
             }}
           >
             <PlayIcon />
-            <span>Play</span>
+            <span>{t('artist.expandedAlbum.play', { defaultValue: 'Play' })}</span>
           </button>
 
           {isAdmin ? (
@@ -293,7 +310,9 @@ export function ExpandedAlbumHeader({
             <button
               type="button"
               className="enhanced-report-issue-btn lib-btn quiet"
-              title="Report a problem with this album"
+              title={t('artist.expandedAlbum.reportTitle', {
+                defaultValue: 'Report a problem with this album',
+              })}
               onClick={(e) => {
                 e.stopPropagation();
                 window.showReportIssueModal?.(
@@ -305,7 +324,7 @@ export function ExpandedAlbumHeader({
               }}
             >
               <FlagIcon />
-              <span>Report issue</span>
+              <span>{t('artist.expandedAlbum.reportIssue', { defaultValue: 'Report issue' })}</span>
             </button>
           )}
         </div>
@@ -337,6 +356,7 @@ function AdminAlbumActions({
   }) => void;
   onReport: () => void;
 }) {
+  const { t } = useTranslation();
   const [reassigning, setReassigning] = useState(false);
   const [taggingTracks, setTaggingTracks] = useState<unknown[] | null>(null);
   const [rgBusy, setRgBusy] = useState(false);
@@ -352,7 +372,12 @@ function AdminAlbumActions({
       .filter((t) => (t as { file_path?: string }).file_path)
       .map((t) => t.id);
     if (withFiles.length === 0) {
-      window.showToast?.('No tracks with files in this album', 'error');
+      window.showToast?.(
+        t('artist.expandedAlbum.noTrackFiles', {
+          defaultValue: 'No tracks with files in this album',
+        }),
+        'error',
+      );
       return;
     }
     setTaggingTracks(withFiles);
@@ -366,18 +391,28 @@ function AdminAlbumActions({
 
   const unlockHandTagged = async () => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Unlock hand-tagged details?',
-      message:
-        'You tagged this album yourself. Unlocking lets enrichment and the maintenance jobs match it to a release and change it.',
-      confirmText: 'Unlock',
-      cancelText: 'Keep locked',
+      title: t('artist.expandedAlbum.unlockTitle', { defaultValue: 'Unlock hand-tagged details?' }),
+      message: t('artist.expandedAlbum.unlockMessage', {
+        defaultValue:
+          'You tagged this album yourself. Unlocking lets enrichment and the maintenance jobs match it to a release and change it.',
+      }),
+      confirmText: t('artist.expandedAlbum.unlockConfirm', { defaultValue: 'Unlock' }),
+      cancelText: t('artist.expandedAlbum.unlockCancel', { defaultValue: 'Keep locked' }),
     });
     if (!ok) return;
     if (await unlockHandTaggedAlbumRequest(album.id)) {
-      window.showToast?.('Unlocked. Enrichment can change this album again.', 'success');
+      window.showToast?.(
+        t('artist.expandedAlbum.unlockedToast', {
+          defaultValue: 'Unlocked. Enrichment can change this album again.',
+        }),
+        'success',
+      );
       onReassigned();
     } else {
-      window.showToast?.('Could not unlock this album', 'error');
+      window.showToast?.(
+        t('artist.expandedAlbum.unlockFailed', { defaultValue: 'Could not unlock this album' }),
+        'error',
+      );
     }
   };
 
@@ -389,7 +424,13 @@ function AdminAlbumActions({
     void redownloadAlbumFlow(album, artistName)
       .catch((error: Error) => {
         console.error('Redownload album error:', error);
-        window.showToast?.(`Error: ${error.message}`, 'error');
+        window.showToast?.(
+          t('artist.expandedAlbum.error', {
+            defaultValue: 'Error: {{error}}',
+            error: error.message,
+          }),
+          'error',
+        );
       })
       .finally(() => setRedownloadBusy(false));
   };
@@ -400,20 +441,28 @@ function AdminAlbumActions({
         <button
           type="button"
           className={`lib-btn lib-edit-details${editing ? ' active' : ''}`}
-          title="Edit the album's title, year, label, genres and more"
+          title={t('artist.expandedAlbum.editDetailsTitle', {
+            defaultValue: "Edit the album's title, year, label, genres and more",
+          })}
           onClick={(e) => {
             e.stopPropagation();
             onToggleEdit();
           }}
         >
           <PencilIcon />
-          <span>{editing ? 'Done' : 'Edit details'}</span>
+          <span>
+            {editing
+              ? t('artist.expandedAlbum.done', { defaultValue: 'Done' })
+              : t('artist.expandedAlbum.editDetails', { defaultValue: 'Edit details' })}
+          </span>
         </button>
       ) : null}
 
       <div className="enhanced-enrich-wrap">
         <ActionMenu
-          heading="Pull metadata from"
+          heading={t('artist.expandedAlbum.pullMetadataHeading', {
+            defaultValue: 'Pull metadata from',
+          })}
           items={albumEnrichServices().map((service) => ({
             key: service.id,
             className: 'enhanced-enrich-menu-item',
@@ -429,15 +478,17 @@ function AdminAlbumActions({
                 artistId,
               }).then(onEnrichOutcome),
           }))}
-          trigger={(t) => (
+          trigger={(menuProps) => (
             <button
               type="button"
               className="enhanced-enrich-btn lib-btn"
-              title="Pull fresh metadata for this album from one source"
-              {...t}
+              title={t('artist.expandedAlbum.enrichTitle', {
+                defaultValue: 'Pull fresh metadata for this album from one source',
+              })}
+              {...menuProps}
             >
               <SparkleIcon />
-              <span>Enrich</span>
+              <span>{t('artist.expandedAlbum.enrich', { defaultValue: 'Enrich' })}</span>
               <span className="lib-btn-caret" aria-hidden="true">
                 ▾
               </span>
@@ -452,8 +503,15 @@ function AdminAlbumActions({
           className="enhanced-upgrade-album-btn lib-btn"
           title={
             upgradeQueued
-              ? `Tracks on this album are below your quality profile. ${upgradeQueued} already on the Downloads page.`
-              : 'Tracks on this album are below your quality profile. Find better copies.'
+              ? t('artist.expandedAlbum.upgradeTitleQueued', {
+                  defaultValue:
+                    'Tracks on this album are below your quality profile. {{queued}} already on the Downloads page.',
+                  queued: upgradeQueued,
+                })
+              : t('artist.expandedAlbum.upgradeTitle', {
+                  defaultValue:
+                    'Tracks on this album are below your quality profile. Find better copies.',
+                })
           }
           onClick={(e) => {
             e.stopPropagation();
@@ -462,8 +520,16 @@ function AdminAlbumActions({
         >
           <span aria-hidden="true">↑</span>
           <span>
-            Upgrade {upgradable}
-            {upgradeQueued ? ` · ${upgradeQueued} queued` : ''}
+            {t('artist.expandedAlbum.upgrade', {
+              defaultValue: 'Upgrade {{number}}',
+              number: upgradable,
+            })}
+            {upgradeQueued
+              ? t('artist.expandedAlbum.upgradeQueued', {
+                  defaultValue: ' · {{queued}} queued',
+                  queued: upgradeQueued,
+                })
+              : ''}
           </span>
         </button>
       ) : null}
@@ -471,7 +537,9 @@ function AdminAlbumActions({
       <button
         type="button"
         className="enhanced-reorganize-album-btn lib-btn"
-        title="Reorganize album files using your configured download template"
+        title={t('artist.expandedAlbum.reorganizeTitle', {
+          defaultValue: 'Reorganize album files using your configured download template',
+        })}
         data-album-id={String(album.id)}
         onClick={(e) => {
           e.stopPropagation();
@@ -481,8 +549,12 @@ function AdminAlbumActions({
           if (queuedState) {
             window.showToast?.(
               queuedState === 'running'
-                ? 'Reorganize already running for this album'
-                : 'Album already queued for reorganize',
+                ? t('artist.expandedAlbum.reorganizeRunning', {
+                    defaultValue: 'Reorganize already running for this album',
+                  })
+                : t('artist.expandedAlbum.reorganizeQueued', {
+                    defaultValue: 'Album already queued for reorganize',
+                  }),
               'info',
             );
             void refreshReorganizeQueue();
@@ -492,7 +564,7 @@ function AdminAlbumActions({
         }}
       >
         <FolderIcon />
-        <span>Reorganize</span>
+        <span>{t('artist.expandedAlbum.reorganize', { defaultValue: 'Reorganize' })}</span>
       </button>
 
       <ActionMenu
@@ -501,16 +573,29 @@ function AdminAlbumActions({
             key: 'tags',
             className: 'enhanced-write-tags-album-btn',
             icon: <TagIcon />,
-            label: 'Write all tags to files',
-            title: 'Write DB metadata to file tags for all tracks in this album',
+            label: t('artist.expandedAlbum.writeTagsLabel', {
+              defaultValue: 'Write all tags to files',
+            }),
+            title: t('artist.expandedAlbum.writeTagsTitle', {
+              defaultValue: 'Write DB metadata to file tags for all tracks in this album',
+            }),
             onSelect: writeAllTags,
           },
           {
             key: 'rg',
             className: 'enhanced-rg-album-btn',
             icon: <WaveIcon />,
-            label: rgBusy ? 'Analyzing ReplayGain…' : 'Analyze ReplayGain',
-            title: 'Analyze ReplayGain for all tracks in this album (writes track + album gain)',
+            label: rgBusy
+              ? t('artist.expandedAlbum.analyzingReplayGain', {
+                  defaultValue: 'Analyzing ReplayGain…',
+                })
+              : t('artist.expandedAlbum.analyzeReplayGain', {
+                  defaultValue: 'Analyze ReplayGain',
+                }),
+            title: t('artist.expandedAlbum.analyzeReplayGainTitle', {
+              defaultValue:
+                'Analyze ReplayGain for all tracks in this album (writes track + album gain)',
+            }),
             disabled: rgBusy,
             data: { 'album-id': String(album.id) },
             onSelect: analyzeReplayGain,
@@ -519,8 +604,13 @@ function AdminAlbumActions({
             key: 'redownload',
             className: 'enhanced-redownload-album-btn',
             icon: <DownloadIcon />,
-            label: redownloadBusy ? 'Loading…' : 'Redownload album',
-            title: 'Redownload this album (opens Download Missing modal with force-download)',
+            label: redownloadBusy
+              ? t('artist.expandedAlbum.loading', { defaultValue: 'Loading…' })
+              : t('artist.expandedAlbum.redownloadAlbum', { defaultValue: 'Redownload album' }),
+            title: t('artist.expandedAlbum.redownloadTitle', {
+              defaultValue:
+                'Redownload this album (opens Download Missing modal with force-download)',
+            }),
             disabled: redownloadBusy,
             onSelect: redownload,
           },
@@ -528,8 +618,12 @@ function AdminAlbumActions({
             key: 'reassign',
             className: 'enhanced-reassign-album-btn',
             icon: <SwapIcon />,
-            label: 'Move to another artist…',
-            title: 'Move this album to a different artist',
+            label: t('artist.expandedAlbum.moveToArtist', {
+              defaultValue: 'Move to another artist…',
+            }),
+            title: t('artist.expandedAlbum.moveToArtistTitle', {
+              defaultValue: 'Move this album to a different artist',
+            }),
             data: { 'album-id': String(album.id) },
             onSelect: () => setReassigning(true),
           },
@@ -539,8 +633,12 @@ function AdminAlbumActions({
                   key: 'unlock-manual',
                   className: 'enhanced-unlock-manual-btn',
                   icon: <TagIcon />,
-                  label: 'Unlock hand-tagged details…',
-                  title: 'Let enrichment and maintenance jobs change this album again',
+                  label: t('artist.expandedAlbum.unlockMenuLabel', {
+                    defaultValue: 'Unlock hand-tagged details…',
+                  }),
+                  title: t('artist.expandedAlbum.unlockMenuTitle', {
+                    defaultValue: 'Let enrichment and maintenance jobs change this album again',
+                  }),
                   onSelect: () => void unlockHandTagged(),
                 },
               ]
@@ -549,26 +647,30 @@ function AdminAlbumActions({
             key: 'report',
             className: 'enhanced-report-issue-btn',
             icon: <FlagIcon />,
-            label: 'Report issue',
-            title: 'Report a problem with this album',
+            label: t('artist.expandedAlbum.reportIssue', { defaultValue: 'Report issue' }),
+            title: t('artist.expandedAlbum.reportTitle', {
+              defaultValue: 'Report a problem with this album',
+            }),
             onSelect: onReport,
           },
           {
             key: 'delete',
             className: 'enhanced-delete-album-btn',
             icon: <TrashIcon />,
-            label: 'Delete album…',
+            label: t('artist.expandedAlbum.deleteAlbum', { defaultValue: 'Delete album…' }),
             danger: true,
             onSelect: onDelete,
           },
         ]}
-        trigger={(t) => (
+        trigger={(menuProps) => (
           <button
             type="button"
             className="lib-btn icon lib-more"
-            title="More actions"
-            aria-label="More album actions"
-            {...t}
+            title={t('artist.expandedAlbum.moreActions', { defaultValue: 'More actions' })}
+            aria-label={t('artist.expandedAlbum.moreAlbumActions', {
+              defaultValue: 'More album actions',
+            })}
+            {...menuProps}
           >
             <MoreIcon />
           </button>

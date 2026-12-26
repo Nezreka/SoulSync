@@ -10,6 +10,8 @@
  * toasts.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface TagDiffRow {
   field: string;
   file_value?: string;
@@ -42,7 +44,10 @@ export function offersServerSync(serverType: string | null): boolean {
 }
 
 export function serverSyncLabel(serverType: string | null): string {
-  return `Sync to ${serverType === 'plex' ? 'Plex' : 'Jellyfin'}`;
+  return i18nT('artist.tags.serverSync', {
+    defaultValue: 'Sync to {{server}}',
+    server: serverType === 'plex' ? 'Plex' : 'Jellyfin',
+  });
 }
 
 /** POST write-tags; returns the vanilla's toast line (5429-5435). */
@@ -63,13 +68,24 @@ export async function writeTagsRequest(
   const fieldCount = (result.written_fields || []).length;
   let message =
     typeof result.written === 'number'
-      ? `Tags written successfully (${result.written} files)`
-      : `Tags written successfully (${fieldCount} fields)`;
+      ? i18nT('artist.tags.writtenFiles', {
+          count: result.written,
+          defaultValue_one: 'Tags written successfully ({{count}} file)',
+          defaultValue_other: 'Tags written successfully ({{count}} files)',
+        })
+      : i18nT('artist.tags.writtenFields', {
+          count: fieldCount,
+          defaultValue_one: 'Tags written successfully ({{count}} field)',
+          defaultValue_other: 'Tags written successfully ({{count}} fields)',
+        });
   if (result.server_sync) {
     if (result.server_sync.synced > 0) {
-      message += ` — synced to ${serverType === 'plex' ? 'Plex' : 'Jellyfin'}`;
+      message += i18nT('artist.tags.syncedTo', {
+        defaultValue: ' — synced to {{server}}',
+        server: serverType === 'plex' ? 'Plex' : 'Jellyfin',
+      });
     } else if (result.server_sync.failed > 0) {
-      message += ` — server sync failed`;
+      message += i18nT('artist.tags.syncFailed', { defaultValue: ' — server sync failed' });
     }
   }
   return message;
@@ -108,22 +124,45 @@ export function batchWriteDoneMessage(state: Record<string, unknown>): {
   message: string;
   tone: 'success' | 'warning';
 } {
-  let message = `Tags written: ${state.written} updated`;
-  if (((state.skipped as number) || 0) > 0) message += `, ${state.skipped} unchanged`;
-  if (((state.failed as number) || 0) > 0) message += `, ${state.failed} failed`;
+  let message = i18nT('artist.tags.batchWritten', {
+    defaultValue: 'Tags written: {{written}} updated',
+    written: state.written ?? 0,
+  });
+  if (((state.skipped as number) || 0) > 0)
+    message += i18nT('artist.tags.batchUnchanged', {
+      defaultValue: ', {{skipped}} unchanged',
+      skipped: state.skipped,
+    });
+  if (((state.failed as number) || 0) > 0)
+    message += i18nT('artist.tags.batchFailed', {
+      defaultValue: ', {{failed}} failed',
+      failed: state.failed,
+    });
   if (state.sync_phase === 'done') {
     const server = state.sync_server;
     const serverName =
       server === 'plex' ? 'Plex' : server === 'jellyfin' ? 'Jellyfin' : String(server);
     if (((state.sync_synced as number) || 0) > 0 && ((state.sync_failed as number) || 0) === 0) {
-      message += ` — synced to ${serverName}`;
+      message += i18nT('artist.tags.syncedTo', {
+        defaultValue: ' — synced to {{server}}',
+        server: serverName,
+      });
     } else if (((state.sync_failed as number) || 0) > 0) {
-      message += ` — ${serverName} sync: ${state.sync_synced} synced, ${state.sync_failed} failed`;
+      message += i18nT('artist.tags.serverSyncCounts', {
+        defaultValue: ' — {{server}} sync: {{synced}} synced, {{failed}} failed',
+        server: serverName,
+        synced: state.sync_synced,
+        failed: state.sync_failed,
+      });
     }
   }
   const errors = state.errors as { error?: string }[] | undefined;
   if (((state.failed as number) || 0) > 0 && errors && errors.length > 0) {
-    message += ` (${errors[0].error || 'Unknown error'})`;
+    message += i18nT('artist.tags.errorSuffix', {
+      defaultValue: ' ({{error}})',
+      error:
+        errors[0].error || i18nT('artist.tags.unknownError', { defaultValue: 'Unknown error' }),
+    });
   }
   const tone =
     ((state.failed as number) || 0) > 0 || ((state.sync_failed as number) || 0) > 0
@@ -152,10 +191,23 @@ export async function startBatchWriteTags(
     });
     const result = await response.json();
     if (!result.success) throw new Error(result.error);
-    window.showToast?.(`Writing tags for ${trackIds.length} tracks...`, 'info');
+    window.showToast?.(
+      i18nT('artist.tags.writingFor', {
+        count: trackIds.length,
+        defaultValue_one: 'Writing tags for {{count}} track...',
+        defaultValue_other: 'Writing tags for {{count}} tracks...',
+      }),
+      'info',
+    );
     pollBatchWriteTagsStatus();
   } catch (error) {
-    window.showToast?.(`Failed to start tag write: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('artist.tags.startFailed', {
+        defaultValue: 'Failed to start tag write: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   }
 }
 
@@ -172,11 +224,23 @@ export function pollBatchWriteTagsStatus(): void {
           const server = state.sync_server;
           const serverName =
             server === 'plex' ? 'Plex' : server === 'jellyfin' ? 'Jellyfin' : String(server);
-          window.showToast?.(`Syncing to ${serverName}...`, 'info');
+          window.showToast?.(
+            i18nT('artist.tags.syncingTo', {
+              defaultValue: 'Syncing to {{server}}...',
+              server: serverName,
+            }),
+            'info',
+          );
         } else {
           const pct = state.total > 0 ? Math.round((state.processed / state.total) * 100) : 0;
           window.showToast?.(
-            `Writing tags: ${state.processed}/${state.total} (${pct}%) — ${state.current_track}`,
+            i18nT('artist.tags.batchProgress', {
+              defaultValue: 'Writing tags: {{processed}}/{{total}} ({{pct}}%) — {{track}}',
+              processed: state.processed,
+              total: state.total,
+              pct,
+              track: state.current_track,
+            }),
             'info',
           );
         }
@@ -206,14 +270,27 @@ export async function analyzeTrackReplayGainRequest(trackId: unknown): Promise<v
     const result = await response.json();
     if (result.success) {
       window.showToast?.(
-        `ReplayGain written: ${result.track_gain} (${result.lufs} LUFS)`,
+        i18nT('artist.tags.rgWritten', {
+          defaultValue: 'ReplayGain written: {{gain}} ({{lufs}} LUFS)',
+          gain: result.track_gain,
+          lufs: result.lufs,
+        }),
         'success',
       );
     } else {
-      window.showToast?.(`ReplayGain failed: ${result.error}`, 'error');
+      window.showToast?.(
+        i18nT('artist.tags.rgFailed', {
+          defaultValue: 'ReplayGain failed: {{error}}',
+          error: result.error,
+        }),
+        'error',
+      );
     }
   } catch {
-    window.showToast?.('ReplayGain analysis failed', 'error');
+    window.showToast?.(
+      i18nT('artist.tags.rgAnalysisFailed', { defaultValue: 'ReplayGain analysis failed' }),
+      'error',
+    );
   }
 }
 
@@ -231,13 +308,27 @@ export async function analyzeAlbumReplayGainRequest(
     });
     const result = await response.json();
     if (!result.success) {
-      window.showToast?.(`ReplayGain: ${result.error}`, 'error');
+      window.showToast?.(
+        i18nT('artist.tags.rgError', {
+          defaultValue: 'ReplayGain: {{error}}',
+          error: result.error,
+        }),
+        'error',
+      );
       onDone();
       return;
     }
-    window.showToast?.('Album ReplayGain analysis started…', 'info');
+    window.showToast?.(
+      i18nT('artist.tags.albumRgStarted', { defaultValue: 'Album ReplayGain analysis started…' }),
+      'info',
+    );
   } catch {
-    window.showToast?.('Failed to start album ReplayGain analysis', 'error');
+    window.showToast?.(
+      i18nT('artist.tags.albumRgStartFailed', {
+        defaultValue: 'Failed to start album ReplayGain analysis',
+      }),
+      'error',
+    );
     onDone();
     return;
   }
@@ -250,13 +341,22 @@ export async function analyzeAlbumReplayGainRequest(
       if (state.status === 'running') {
         const pct = state.total > 0 ? Math.round((state.processed / state.total) * 100) : 0;
         window.showToast?.(
-          `ReplayGain: ${state.processed}/${state.total} tracks (${pct}%)`,
+          i18nT('artist.tags.rgProgress', {
+            defaultValue: 'ReplayGain: {{processed}}/{{total}} tracks ({{pct}}%)',
+            processed: state.processed,
+            total: state.total,
+            pct,
+          }),
           'info',
         );
         rgAlbumTimer = setTimeout(poll, 1200);
       } else if (state.status === 'done') {
         window.showToast?.(
-          `ReplayGain done: ${state.analyzed} analyzed, ${state.failed} failed`,
+          i18nT('artist.tags.rgDoneAnalyzed', {
+            defaultValue: 'ReplayGain done: {{analyzed}} analyzed, {{failed}} failed',
+            analyzed: state.analyzed,
+            failed: state.failed,
+          }),
           state.failed > 0 ? 'warning' : 'success',
         );
         onDone();
@@ -281,13 +381,23 @@ export function pollBatchRgStatus(): void {
       if (state.status === 'running') {
         const pct = state.total > 0 ? Math.round((state.processed / state.total) * 100) : 0;
         window.showToast?.(
-          `ReplayGain: ${state.processed}/${state.total} (${pct}%) — ${state.current_track}`,
+          i18nT('artist.tags.rgBatchProgress', {
+            defaultValue: 'ReplayGain: {{processed}}/{{total}} ({{pct}}%) — {{track}}',
+            processed: state.processed,
+            total: state.total,
+            pct,
+            track: state.current_track,
+          }),
           'info',
         );
         rgBatchTimer = setTimeout(poll, 1000);
       } else if (state.status === 'done') {
         window.showToast?.(
-          `ReplayGain done: ${state.analyzed} written, ${state.failed} failed`,
+          i18nT('artist.tags.rgDoneWritten', {
+            defaultValue: 'ReplayGain done: {{analyzed}} written, {{failed}} failed',
+            analyzed: state.analyzed,
+            failed: state.failed,
+          }),
           state.failed > 0 ? 'warning' : 'success',
         );
         rgBatchTimer = null;

@@ -7,6 +7,8 @@
  * needs owned files and a DB row to write back to.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface EnhancedTrack {
   duration?: number;
   file_path?: string;
@@ -117,20 +119,31 @@ export function groupAlbumsByType(albums: EnhancedAlbum[] = []): Record<string, 
   return grouped;
 }
 
-/** The named sections, in this order. Anything else follows via OTHER_SECTION_LABELS. */
-export const ENHANCED_SECTIONS: { type: string; label: string }[] = [
-  { type: 'album', label: 'Albums' },
-  { type: 'ep', label: 'EPs' },
-  { type: 'single', label: 'Singles' },
-];
+/** The named sections, in this order. Anything else follows after them. */
+export const ENHANCED_SECTIONS = ['album', 'ep', 'single'] as const;
 
-/** Titles for the buckets that used to be grouped and then silently dropped. */
-const OTHER_SECTION_LABELS: Record<string, string> = {
-  compilation: 'Compilations',
-  live: 'Live',
-  soundtrack: 'Soundtracks',
-  remix: 'Remixes',
-};
+/** A bucket's heading, in the interface language; an unknown type is shown as
+ *  it came, capitalised. */
+function sectionLabel(type: string): string {
+  switch (type) {
+    case 'album':
+      return i18nT('artist.enhanced.sectionAlbums', { defaultValue: 'Albums' });
+    case 'ep':
+      return i18nT('artist.enhanced.sectionEps', { defaultValue: 'EPs' });
+    case 'single':
+      return i18nT('artist.enhanced.sectionSingles', { defaultValue: 'Singles' });
+    case 'compilation':
+      return i18nT('artist.enhanced.sectionCompilations', { defaultValue: 'Compilations' });
+    case 'live':
+      return i18nT('artist.enhanced.sectionLive', { defaultValue: 'Live' });
+    case 'soundtrack':
+      return i18nT('artist.enhanced.sectionSoundtracks', { defaultValue: 'Soundtracks' });
+    case 'remix':
+      return i18nT('artist.enhanced.sectionRemixes', { defaultValue: 'Remixes' });
+    default:
+      return type.charAt(0).toUpperCase() + type.slice(1);
+  }
+}
 
 /**
  * Every section to render, named ones first.
@@ -143,7 +156,7 @@ const OTHER_SECTION_LABELS: Record<string, string> = {
 export function enhancedSectionsFor(
   albums: EnhancedAlbum[] = [],
 ): { type: string; label: string }[] {
-  const known = new Set(ENHANCED_SECTIONS.map((s) => s.type));
+  const known = new Set<string>(ENHANCED_SECTIONS);
   const extras: { type: string; label: string }[] = [];
   const seen = new Set<string>();
   for (const album of albums) {
@@ -152,11 +165,11 @@ export function enhancedSectionsFor(
     seen.add(type);
     extras.push({
       type,
-      label: OTHER_SECTION_LABELS[type] ?? type.charAt(0).toUpperCase() + type.slice(1),
+      label: sectionLabel(type),
     });
   }
   extras.sort((a, b) => a.label.localeCompare(b.label));
-  return [...ENHANCED_SECTIONS, ...extras];
+  return [...ENHANCED_SECTIONS.map((type) => ({ type, label: sectionLabel(type) })), ...extras];
 }
 
 export interface EnhancedStatItem {
@@ -219,11 +232,23 @@ export function enhancedStats(data: EnhancedData): EnhancedStats {
 
   return {
     items: [
-      { value: totalAlbums, label: 'Albums' },
-      { value: totalEps, label: 'EPs' },
-      { value: totalSingles, label: 'Singles' },
-      { value: totalTracks, label: 'Tracks' },
-      { value: hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`, label: 'Duration' },
+      {
+        value: totalAlbums,
+        label: i18nT('artist.enhanced.statAlbums', { defaultValue: 'Albums' }),
+      },
+      { value: totalEps, label: i18nT('artist.enhanced.statEps', { defaultValue: 'EPs' }) },
+      {
+        value: totalSingles,
+        label: i18nT('artist.enhanced.statSingles', { defaultValue: 'Singles' }),
+      },
+      {
+        value: totalTracks,
+        label: i18nT('artist.enhanced.statTracks', { defaultValue: 'Tracks' }),
+      },
+      {
+        value: hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`,
+        label: i18nT('artist.enhanced.statDuration', { defaultValue: 'Duration' }),
+      },
     ],
     badges: Object.entries(formatCounts)
       // Commonest format first, so the badge row leads with what the library
@@ -249,7 +274,17 @@ export function formatDurationMs(ms: unknown): string {
 
 /** "3 releases · 40 tracks" — singular for exactly one release. */
 export function sectionCountLabel(albumCount: number, trackCount: number): string {
-  return `${albumCount} release${albumCount !== 1 ? 's' : ''} \u00B7 ${trackCount} tracks`;
+  const releases = i18nT('artist.enhanced.sectionReleaseCount', {
+    count: albumCount,
+    defaultValue_one: '{{count}} release',
+    defaultValue_other: '{{count}} releases',
+  });
+  const tracks = i18nT('artist.enhanced.sectionTrackCount', {
+    count: trackCount,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
+  return `${releases} \u00B7 ${tracks}`;
 }
 
 export function sectionTrackTotal(albums: EnhancedAlbum[]): number {
@@ -288,7 +323,13 @@ export function albumRowMeta(album: EnhancedAlbum): AlbumRowMeta {
 
   const parts: string[] = [];
   if (album.year) parts.push(String(album.year));
-  parts.push(`${trackCount} track${trackCount !== 1 ? 's' : ''}`);
+  parts.push(
+    i18nT('artist.enhanced.albumTrackCount', {
+      count: trackCount,
+      defaultValue_one: '{{count}} track',
+      defaultValue_other: '{{count}} tracks',
+    }),
+  );
   if (duration !== '-') parts.push(duration);
   if (album.label) parts.push(String(album.label));
 
@@ -337,7 +378,11 @@ export function bulkEditUpdates(values: BulkEditValues): Record<string, unknown>
 
 /** "Batch Edit 3 Tracks" — singular for one. */
 export function bulkEditTitle(count: number): string {
-  return `Batch Edit ${count} Track${count !== 1 ? 's' : ''}`;
+  return i18nT('artist.enhanced.bulkEditTitle', {
+    count,
+    defaultValue_one: 'Batch Edit {{count}} Track',
+    defaultValue_other: 'Batch Edit {{count}} Tracks',
+  });
 }
 
 /** formats that carry the full signal; everything else counts as lossy. */
@@ -372,7 +417,12 @@ export function qualityBreakdown(badges: EnhancedFormatBadge[]): QualityBreakdow
     lossless,
     lossy,
     total,
-    label: total ? `${losslessPercent}% lossless` : 'no files',
+    label: total
+      ? i18nT('artist.enhanced.losslessPercent', {
+          defaultValue: '{{pct}}% lossless',
+          pct: losslessPercent,
+        })
+      : i18nT('artist.enhanced.noFiles', { defaultValue: 'no files' }),
   };
 }
 
@@ -388,17 +438,49 @@ export interface StatPart {
  */
 export function statsSentenceParts(stats: EnhancedStats): StatPart[] {
   const parts: StatPart[] = [];
-  const word = (n: number, one: string, many: string) => (n === 1 ? one : many);
-  const get = (label: string) => Number(stats.items.find((i) => i.label === label)?.value ?? 0);
-  const albums = get('Albums');
-  const eps = get('EPs');
-  const singles = get('Singles');
-  const tracks = get('Tracks');
-  if (albums) parts.push({ value: albums, label: word(albums, 'album', 'albums') });
-  if (eps) parts.push({ value: eps, label: word(eps, 'EP', 'EPs') });
-  if (singles) parts.push({ value: singles, label: word(singles, 'single', 'singles') });
-  parts.push({ value: tracks, label: word(tracks, 'track', 'tracks') });
-  const duration = stats.items.find((i) => i.label === 'Duration')?.value;
+  // The items come in enhancedStats's fixed order; the labels are translated,
+  // so the positions are what this reads, not the words.
+  const [albumsItem, epsItem, singlesItem, tracksItem, durationItem] = stats.items;
+  const albums = Number(albumsItem?.value ?? 0);
+  const eps = Number(epsItem?.value ?? 0);
+  const singles = Number(singlesItem?.value ?? 0);
+  const tracks = Number(tracksItem?.value ?? 0);
+  if (albums)
+    parts.push({
+      value: albums,
+      label: i18nT('artist.enhanced.unitAlbum', {
+        count: albums,
+        defaultValue_one: 'album',
+        defaultValue_other: 'albums',
+      }),
+    });
+  if (eps)
+    parts.push({
+      value: eps,
+      label: i18nT('artist.enhanced.unitEp', {
+        count: eps,
+        defaultValue_one: 'EP',
+        defaultValue_other: 'EPs',
+      }),
+    });
+  if (singles)
+    parts.push({
+      value: singles,
+      label: i18nT('artist.enhanced.unitSingle', {
+        count: singles,
+        defaultValue_one: 'single',
+        defaultValue_other: 'singles',
+      }),
+    });
+  parts.push({
+    value: tracks,
+    label: i18nT('artist.enhanced.unitTrack', {
+      count: tracks,
+      defaultValue_one: 'track',
+      defaultValue_other: 'tracks',
+    }),
+  });
+  const duration = durationItem?.value;
   if (duration && duration !== '0m') parts.push({ value: duration, label: '' });
   return parts;
 }

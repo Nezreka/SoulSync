@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedAlbum, EnhancedTrack } from '../-artist-detail.enhanced';
 
 import { RedownloadModal } from './redownload-modal';
@@ -24,6 +26,7 @@ export function AlbumUpgradeModal({
   onReload: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [upgrading, setUpgrading] = useState<EnhancedTrack | null>(null);
   const tracks = upgradableTracks(album);
 
@@ -63,21 +66,39 @@ export function AlbumUpgradeModal({
       <div className="redownload-modal album-upgrade-modal">
         <div className="redownload-header">
           <div>
-            <h3 id="album-upgrade-title">Could be better</h3>
+            <h3 id="album-upgrade-title">
+              {t('artist.albumUpgrade.title', { defaultValue: 'Could be better' })}
+            </h3>
             <p className="redownload-header-sub">
-              {tracks.length} track{tracks.length === 1 ? '' : 's'} on{' '}
-              {typeof album.title === 'string' ? album.title : 'this album'}{' '}
-              {tracks.length === 1 ? 'is' : 'are'} below your quality profile. Pick one to find a
-              copy that reaches it.
+              {t('artist.albumUpgrade.sub', {
+                count: tracks.length,
+                album:
+                  typeof album.title === 'string'
+                    ? album.title
+                    : t('artist.albumUpgrade.thisAlbum', { defaultValue: 'this album' }),
+                defaultValue_one:
+                  '{{count}} track on {{album}} is below your quality profile. Pick one to find a copy that reaches it.',
+                defaultValue_other:
+                  '{{count}} tracks on {{album}} are below your quality profile. Pick one to find a copy that reaches it.',
+              })}
             </p>
           </div>
-          <button className="redownload-close" type="button" aria-label="Close" onClick={onClose}>
+          <button
+            className="redownload-close"
+            type="button"
+            aria-label={t('artist.albumUpgrade.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
         <div className="redownload-body">
           {tracks.length === 0 ? (
-            <div className="rdl-src-col-empty">Nothing on this album needs an upgrade.</div>
+            <div className="rdl-src-col-empty">
+              {t('artist.albumUpgrade.empty', {
+                defaultValue: 'Nothing on this album needs an upgrade.',
+              })}
+            </div>
           ) : (
             <ul className="album-upgrade-list">
               {tracks.map((track) => {
@@ -86,15 +107,28 @@ export function AlbumUpgradeModal({
                   <li className="album-upgrade-row" key={String(track.id)}>
                     <div className="album-upgrade-text">
                       <span className="album-upgrade-title">
-                        {typeof track.title === 'string' && track.title ? track.title : 'Unknown'}
+                        {typeof track.title === 'string' && track.title
+                          ? track.title
+                          : t('artist.albumUpgrade.unknown', { defaultValue: 'Unknown' })}
                       </span>
                       {hit.current ? (
                         <span className="album-upgrade-current">
-                          now {hit.current}
-                          {hit.queued ? ' · upgrade queued' : ''}
+                          {t('artist.albumUpgrade.now', {
+                            defaultValue: 'now {{current}}',
+                            current: hit.current,
+                          })}
+                          {hit.queued
+                            ? t('artist.albumUpgrade.upgradeQueuedSuffix', {
+                                defaultValue: ' · upgrade queued',
+                              })
+                            : ''}
                         </span>
                       ) : hit.queued ? (
-                        <span className="album-upgrade-current">upgrade queued</span>
+                        <span className="album-upgrade-current">
+                          {t('artist.albumUpgrade.upgradeQueued', {
+                            defaultValue: 'upgrade queued',
+                          })}
+                        </span>
                       ) : null}
                     </div>
                     <button
@@ -102,7 +136,7 @@ export function AlbumUpgradeModal({
                       className="redownload-btn primary album-upgrade-find"
                       onClick={() => setUpgrading(track)}
                     >
-                      Find a better copy
+                      {t('artist.albumUpgrade.findBetter', { defaultValue: 'Find a better copy' })}
                     </button>
                   </li>
                 );

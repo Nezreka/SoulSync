@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ArtCandidate, ArtPickerTarget } from '../-artist-detail.manage-actions';
 
 import {
@@ -37,6 +39,7 @@ type Grid =
   | { kind: 'loaded'; candidates: ArtCandidate[] };
 
 export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: Props) {
+  const { t } = useTranslation();
   const [grid, setGrid] = useState<Grid>({ kind: 'loading' });
   /** Tiles whose image failed to load remove themselves (1737-1747). */
   const [dead, setDead] = useState<Set<string>>(() => new Set());
@@ -104,16 +107,27 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
       if (result && result.success) {
         window.showToast?.(
           target.kind === 'artist'
-            ? 'Following your server’s artist photo again'
-            : 'Following your server’s cover art again',
+            ? t('artist.artPicker.followArtistPhoto', {
+                defaultValue: 'Following your server’s artist photo again',
+              })
+            : t('artist.artPicker.followCoverArt', {
+                defaultValue: 'Following your server’s cover art again',
+              }),
           'success',
         );
         onClose();
         return;
       }
-      window.showToast?.((result && result.error) || 'Could not release the image', 'error');
+      window.showToast?.(
+        (result && result.error) ||
+          t('artist.artPicker.releaseFailed', { defaultValue: 'Could not release the image' }),
+        'error',
+      );
     } catch {
-      window.showToast?.('Could not release the image', 'error');
+      window.showToast?.(
+        t('artist.artPicker.releaseFailed', { defaultValue: 'Could not release the image' }),
+        'error',
+      );
     }
     setReleasing(false);
   };
@@ -136,23 +150,34 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
       }
       window.showToast?.(
         (result && result.error) ||
-          (target.kind === 'artist' ? 'Failed to update photo' : 'Failed to update art'),
+          (target.kind === 'artist'
+            ? t('artist.artPicker.updatePhotoFailed', { defaultValue: 'Failed to update photo' })
+            : t('artist.artPicker.updateArtFailed', { defaultValue: 'Failed to update art' })),
         'error',
       );
     } catch {
       window.showToast?.(
-        target.kind === 'artist' ? 'Failed to update photo' : 'Failed to update art',
+        target.kind === 'artist'
+          ? t('artist.artPicker.updatePhotoFailed', { defaultValue: 'Failed to update photo' })
+          : t('artist.artPicker.updateArtFailed', { defaultValue: 'Failed to update art' }),
         'error',
       );
     }
     setApplying(false);
   };
 
-  const title = target.kind === 'album' ? 'Choose cover art' : 'Choose artist photo';
+  const title =
+    target.kind === 'album'
+      ? t('artist.artPicker.chooseCoverArt', { defaultValue: 'Choose cover art' })
+      : t('artist.artPicker.chooseArtistPhoto', { defaultValue: 'Choose artist photo' });
   const emptyText =
     target.kind === 'album'
-      ? 'No alternative covers found for this album.'
-      : 'No photos found on your connected sources for this artist.';
+      ? t('artist.artPicker.noAltCovers', {
+          defaultValue: 'No alternative covers found for this album.',
+        })
+      : t('artist.artPicker.noPhotos', {
+          defaultValue: 'No photos found on your connected sources for this artist.',
+        });
 
   return (
     <div
@@ -168,7 +193,12 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
             <div className="art-picker-title">{title}</div>
             <div className="art-picker-subtitle">{subtitle}</div>
           </div>
-          <button className="art-picker-close" aria-label="Close" type="button" onClick={onClose}>
+          <button
+            className="art-picker-close"
+            aria-label={t('artist.artPicker.close', { defaultValue: 'Close' })}
+            type="button"
+            onClick={onClose}
+          >
             ✕
           </button>
         </div>
@@ -182,12 +212,19 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
           ) : grid.kind === 'failed' ? (
             <div className="art-picker-empty">
               {target.kind === 'album'
-                ? "Couldn't load cover options."
-                : "Couldn't load photo options."}
+                ? t('artist.artPicker.loadCoversFailed', {
+                    defaultValue: "Couldn't load cover options.",
+                  })
+                : t('artist.artPicker.loadPhotosFailed', {
+                    defaultValue: "Couldn't load photo options.",
+                  })}
             </div>
           ) : allDead ? (
             <div className="art-picker-empty">
-              Sources returned photos, but none of the images would load — try again in a minute.
+              {t('artist.artPicker.allDead', {
+                defaultValue:
+                  'Sources returned photos, but none of the images would load — try again in a minute.',
+              })}
             </div>
           ) : (
             <>
@@ -196,7 +233,9 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
                   {target.kind === 'artist' && currentUrl ? (
                     <div className="art-picker-tile art-picker-tile--current">
                       <img loading="lazy" src={currentUrl} alt="" />
-                      <span className="art-picker-badge art-picker-badge--current">current</span>
+                      <span className="art-picker-badge art-picker-badge--current">
+                        {t('artist.artPicker.currentBadge', { defaultValue: 'current' })}
+                      </span>
                     </div>
                   ) : null}
                   {live.map((c) => (
@@ -224,14 +263,20 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
                 <input
                   type="url"
                   className="art-picker-url"
-                  placeholder="…or paste an image URL"
+                  placeholder={t('artist.artPicker.urlPlaceholder', {
+                    defaultValue: '…or paste an image URL',
+                  })}
                   autoComplete="off"
                   value={customUrl}
                   onChange={(e) => onCustomInput(e.target.value)}
                 />
                 <div className="art-picker-custom-slot">
                   {customError ? (
-                    <div className="art-picker-custom-err">Couldn't load that image.</div>
+                    <div className="art-picker-custom-err">
+                      {t('artist.artPicker.customImageFailed', {
+                        defaultValue: "Couldn't load that image.",
+                      })}
+                    </div>
                   ) : customTile ? (
                     <button
                       type="button"
@@ -250,7 +295,9 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
                           setCustomTile(null);
                         }}
                       />
-                      <span className="art-picker-badge">custom</span>
+                      <span className="art-picker-badge">
+                        {t('artist.artPicker.customBadge', { defaultValue: 'custom' })}
+                      </span>
                       <span className="art-picker-check">✓</span>
                     </button>
                   ) : null}
@@ -263,8 +310,16 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
           <div className="art-picker-count">
             {grid.kind === 'loaded' && live.length > 0
               ? target.kind === 'album'
-                ? `${live.length} option${live.length === 1 ? '' : 's'}`
-                : `${live.length} source${live.length === 1 ? '' : 's'}`
+                ? t('artist.artPicker.optionsCount', {
+                    count: live.length,
+                    defaultValue_one: '{{count}} option',
+                    defaultValue_other: '{{count}} options',
+                  })
+                : t('artist.artPicker.sourcesCount', {
+                    count: live.length,
+                    defaultValue_one: '{{count}} source',
+                    defaultValue_other: '{{count}} sources',
+                  })
               : ''}
           </div>
           <div className="art-picker-actions">
@@ -272,13 +327,18 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
               className="art-picker-btn art-picker-release"
               type="button"
               disabled={applying || releasing}
-              title="Stop overriding this image — the next library sync restores your media server's own art."
+              title={t('artist.artPicker.releaseTitle', {
+                defaultValue:
+                  "Stop overriding this image — the next library sync restores your media server's own art.",
+              })}
               onClick={release}
             >
-              {releasing ? 'Releasing…' : 'Use server art'}
+              {releasing
+                ? t('artist.artPicker.releasing', { defaultValue: 'Releasing…' })
+                : t('artist.artPicker.useServerArt', { defaultValue: 'Use server art' })}
             </button>
             <button className="art-picker-btn art-picker-cancel" type="button" onClick={onClose}>
-              Cancel
+              {t('artist.artPicker.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               className={'art-picker-btn art-picker-apply' + (applying ? ' loading' : '')}
@@ -286,7 +346,9 @@ export function ArtPicker({ target, currentUrl, subtitle, onApplied, onClose }: 
               disabled={!selected || applying}
               onClick={apply}
             >
-              {applying ? 'Applying…' : 'Apply'}
+              {applying
+                ? t('artist.artPicker.applying', { defaultValue: 'Applying…' })
+                : t('artist.artPicker.apply', { defaultValue: 'Apply' })}
             </button>
           </div>
         </div>
