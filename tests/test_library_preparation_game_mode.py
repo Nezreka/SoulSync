@@ -18,6 +18,9 @@ class _Conn:
     def execute(self, *a, **k):
         return self
 
+    def fetchone(self):
+        return len(self.rows), 0, len(self.rows) - 1
+
     def fetchall(self):
         return list(self.rows)
 
@@ -32,11 +35,11 @@ class _Db:
     def __init__(self, n):
         self.log = []
         self.n = n
-        self.first = True
+        self.queries = 0
 
     def _get_connection(self):
-        if self.first:  # the pending query
-            self.first = False
+        if self.queries < 2:  # pending range, then its one page
+            self.queries += 1
             return _Conn(self.log, [{"id": i, "path": f"/m/{i}.flac"} for i in range(self.n)])
         self.log.append("open")
         return _Conn(self.log)
