@@ -20,6 +20,11 @@ LASTFM_PRO_MESSAGE = (
     "Your key was not accepted. SoulSync falls back to free sources; scrobble "
     "with ListenBrainz instead."
 )
+# error 33 names the method, not the key: reads want pro, scrobbles still go out (#3054)
+LASTFM_READS_PRO_MESSAGE = (
+    "Last.fm only answers API keys with a Pro subscription since 1 December 2026. "
+    "SoulSync uses free sources instead. Scrobbling still works with your key."
+)
 # the history import has no free stand-in, so it says so
 LASTFM_IMPORT_REJECTED_MESSAGE = (
     "Last.fm now needs a Pro subscription for API keys; your key was not accepted. "
@@ -29,7 +34,8 @@ LASTFM_IMPORT_REJECTED_MESSAGE = (
 # permission for the service) only counts on unsigned reads: on a signed call
 # it can be the secret or the session
 KEY_REJECTED_CODES = frozenset({10, 26})
-READ_KEY_REJECTED_CODES = frozenset({4, 10, 26})
+PRO_READS_CODE = 33
+READ_KEY_REJECTED_CODES = frozenset({4, 10, 26, PRO_READS_CODE})
 KEY_REJECTED_HTTP = frozenset({401, 403})
 KEY_REJECT_TTL = 6 * 3600
 
@@ -69,19 +75,22 @@ def note_key_rejected(api_key: str, code: Any = None, message: str = '') -> None
             f": {message}" if message else "", KEY_REJECT_TTL // 3600)
 
 
-def note_key_accepted(api_key: str) -> None:
+def note_key_accepted(api_key: str, writes: bool = False) -> None:
     if not api_key:
         return
     fp = _fingerprint(api_key)
     with _key_state_lock:
+        if writes and _key_state.get(fp, {}).get('code') == PRO_READS_CODE:
+            return      # a scrobble that went out says nothing about reads
         was = _key_state.pop(fp, None)
     if was is not None:
         logger.info("Last.fm accepts the API key again")
 
 
-def key_rejection(api_key: str) -> Optional[Dict[str, Any]]:
+def key_rejection(api_key: str, writes: bool = False) -> Optional[Dict[str, Any]]:
     """the remembered refusal for this key, or None (never refused, or the
-    memory ran out and it is due another try)."""
+    memory ran out and it is due another try). ``writes``: is it refused for
+    scrobbles too? a key without pro is only refused reads (#3054)."""
     if not api_key:
         return None
     fp = _fingerprint(api_key)
@@ -92,7 +101,13 @@ def key_rejection(api_key: str) -> Optional[Dict[str, Any]]:
         if time.time() - state['at'] >= KEY_REJECT_TTL:
             _key_state.pop(fp, None)
             return None
+        if writes and state.get('code') == PRO_READS_CODE:
+            return None
         return dict(state)
+
+
+def rejection_message(code: Any = None) -> str:
+    return LASTFM_READS_PRO_MESSAGE if code == PRO_READS_CODE else LASTFM_PRO_MESSAGE
 
 
 def reset_key_state() -> None:
@@ -123,7 +138,7 @@ def lastfm_key_status(api_key: Optional[str] = None) -> Dict[str, Any]:
         'usable': bool(key) and state is None,
         'key_rejected': state is not None,
         'code': state.get('code') if state else None,
-        'message': LASTFM_PRO_MESSAGE if state else '',
+        'message': rejection_message(state.get('code')) if state else '',
         'retry_at': (state['at'] + KEY_REJECT_TTL) if state else None,
     }
 
@@ -148,7 +163,8 @@ def rate_limited(func):
 
         # a refused key makes no request, so it waits for no slot
         owner = args[0] if args else None
-        if isinstance(owner, LastFMClient) and key_rejection(owner.api_key):
+        if isinstance(owner, LastFMClient) and key_rejection(
+                owner.api_key, writes=func.__name__ in ('scrobble_tracks', 'update_now_playing')):
             return func(*args, **kwargs)
         # paused: no slot to wait for, the request inside fails at once
         if outage_blocked('lastfm'):
@@ -283,7 +299,7 @@ class LastFMClient:
             return True
 
         # a refused key: the plays stay queued (unscrobbled) for when it works
-        if key_rejection(self.api_key):
+        if key_rejection(self.api_key, writes=True):
             return False
 
         # Last.fm accepts max 50 scrobbles per request
@@ -325,7 +341,7 @@ class LastFMClient:
             if 'scrobbles' in data:
                 accepted = data['scrobbles'].get('@attr', {}).get('accepted', 0)
                 logger.info(f"Last.fm scrobbled {accepted}/{len(batch)} tracks")
-                note_key_accepted(self.api_key)
+                note_key_accepted(self.api_key, writes=True)
                 return True
             else:
                 error = data.get('error', 'Unknown')
@@ -348,7 +364,7 @@ class LastFMClient:
         """
         if not self.can_scrobble() or not artist or not track:
             return False
-        if key_rejection(self.api_key):
+        if key_rejection(self.api_key, writes=True):
             return False
         params = {
             'method': 'track.updateNowPlaying',
@@ -367,7 +383,7 @@ class LastFMClient:
             response = self.session.post(self.BASE_URL, data=params, timeout=10)
             data = response.json()
             if 'nowplaying' in data:
-                note_key_accepted(self.api_key)
+                note_key_accepted(self.api_key, writes=True)
                 return True
             error = data.get('error', 'Unknown')
             if _int_code(error) in KEY_REJECTED_CODES:
@@ -427,7 +443,7 @@ class LastFMClient:
                 note_key_rejected(self.api_key, error_code if error_code is not None else status,
                                   (data or {}).get('message', '') if isinstance(data, dict) else '')
                 if raise_on_transient:
-                    raise LastFMKeyRejected(code=error_code)
+                    raise LastFMKeyRejected(rejection_message(error_code), code=error_code)
                 return None
 
             response.raise_for_status()
@@ -903,8 +919,8 @@ class LastFMClient:
         try:
             data = self._make_request('chart.gettopartists', {'limit': 1}, raise_on_transient=True,
                                       ignore_key_memory=True)
-        except LastFMKeyRejected:
-            return False, LASTFM_PRO_MESSAGE
+        except LastFMKeyRejected as e:
+            return False, rejection_message(e.code)
         except Exception as e:  # noqa: BLE001
             import re
             return False, "Could not reach Last.fm: " + re.sub(r"api_key=[^&\s]+", "api_key=REDACTED", str(e))
