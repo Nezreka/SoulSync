@@ -1,0 +1,62 @@
+name: Native acceleration
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "native/**"
+      - "core/acceleration.py"
+      - "core/analysis/without_compiler.py"
+      - "core/matching_engine.py"
+      - "core/matching/audio_verification.py"
+      - "core/library2/duplicate_review.py"
+      - "core/sample/analyze.py"
+      - "tests/test_native_acceleration.py"
+      - ".github/workflows/native.yml"
+      - "Dockerfile"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wheel:
+    name: Wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Build and exercise installed wheel
+        working-directory: native
+        run: |
+          python -m pip install maturin==1.17.1
+          cargo test --locked
+          maturin build --locked --release --out wheels
+          python -m pip install --no-index --find-links wheels soulsync-native
+          python -c "import soulsync_native as n; assert n.API_VERSION == 1 and n.ratios('tide', ['diet']) == [0.25] and n.stereo_peaks(bytes(8), 2, 2) == ([0.0], [0.0])"
+      - name: Check Rust and the native Python paths
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          cargo fmt --manifest-path native/Cargo.toml --check
+          cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+          python -m pip install -r requirements-dev.txt
+          python -c "from core.acceleration import native; assert native is not None"
+          python -m pytest -q tests/test_native_acceleration.py tests/test_analysis_memory_2936.py tests/sample/test_analyze.py tests/library2/test_native_duplicate_review.py tests/matching
+      - name: Verify Docker's extension on the target architecture
+        if: runner.os == 'Linux'
+        run: docker build --target native-check .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soulsync-native-${{ matrix.os }}
+          path: native/wheels/*.whl
+          if-no-files-found: error

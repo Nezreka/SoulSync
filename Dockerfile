@@ -103,6 +103,18 @@ RUN make info && make -j"$(nproc)" soulsync-emu-host && \
     cp soulsync-emu-host /opt/emu_host/bin/soulsync-emu-host && \
     cp -P /usr/local/lib/libdatachannel.so* /opt/emu_host/lib/
 
+# Build on the target architecture. Only the stable-ABI extension enters
+# the Python image. No Rust toolchain or Python headers needed at runtime.
+FROM rust:1.93-slim AS native-builder
+WORKDIR /native
+COPY native/Cargo.toml native/Cargo.lock ./
+COPY native/src/ src/
+RUN PYO3_NO_PYTHON=1 cargo build --locked --release --features pyo3/extension-module
+
+FROM python:3.11-slim AS native-check
+COPY --from=native-builder /native/target/release/libsoulsync_native.so /native/soulsync_native.abi3.so
+RUN PYTHONPATH=/native python -c "import soulsync_native as n; assert n.API_VERSION == 1 and n.ratio('tide', 'diet') == 0.25"
+
 # Stage 1: Builder — install Python dependencies with compilation tools
 FROM python:3.11-slim AS builder
 
@@ -266,6 +278,7 @@ print('sqlite', sqlite3.sqlite_version); assert v >= (3, 51, 3), 'sqlite without
 
 # Copy pre-built virtualenv from builder
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=native-check /native/soulsync_native.abi3.so /opt/venv/lib/python3.11/site-packages/
 ENV VIRTUAL_ENV=/opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 

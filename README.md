@@ -1166,6 +1166,10 @@ gunicorn -c gunicorn.conf.py wsgi:application
 > [!WARNING]
 > After every `git pull`, rebuild the web UI (`cd webui && npm ci && npm run build`) before restarting. If `webui/static/dist/.vite/manifest.json` is missing or stale, pages won't load correctly.
 
+#### Optional native acceleration
+
+Docker includes a Rust extension for matching, waveform peaks and onset detection. Python installs can [use a prebuilt wheel or build locally](native/README.md). The extension is optional. Set `SOULSYNC_NATIVE=0` and restart to use the Python implementations.
+
 #### Where your data lives
 
 Everything SoulSync keeps goes in one data folder: the folder `DATABASE_PATH` points into. Unset, that's `database/` in the app folder, which is fine for a `git pull` install. If your updates replace the app folder (a Proxmox script, an unpacked release), set `DATABASE_PATH` to a file outside it, e.g. `/opt/soulsync/data/music_library.db`.
