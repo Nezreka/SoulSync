@@ -14,6 +14,7 @@ on:
       - "tests/test_native_acceleration.py"
       - ".github/workflows/native.yml"
       - "Dockerfile"
+      - ".dockerignore"
 
 permissions:
   contents: read
@@ -38,6 +39,7 @@ jobs:
           python-version: "3.11"
       - name: Build and exercise installed wheel
         working-directory: native
+        shell: bash
         run: |
           python -m pip install maturin==1.17.1
           cargo test --locked
@@ -49,9 +51,11 @@ jobs:
         run: |
           cargo fmt --manifest-path native/Cargo.toml --check
           cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           python -m pip install -r requirements-dev.txt
           python -c "from core.acceleration import native; assert native is not None"
           python -m pytest -q tests/test_native_acceleration.py tests/test_analysis_memory_2936.py tests/sample/test_analyze.py tests/library2/test_native_duplicate_review.py tests/matching
+          SOULSYNC_NATIVE=0 python -m pytest -q tests/test_native_acceleration.py tests/sample/test_analyze.py
       - name: Verify Docker's extension on the target architecture
         if: runner.os == 'Linux'
         run: docker build --target native-check .
