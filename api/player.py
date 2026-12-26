@@ -2311,8 +2311,11 @@ def get_player_settings():
         return _signed_out()
     try:
         from core.player import setup as player_setup
+        from core.player import song_convert
         server = player_setup.get(player_db())
         return jsonify({"success": True, "settings": settings.get(player_db(), pid),
+                        # the smaller copies of a song a player can ask for (?kbps=)
+                        "song_kbps": list(song_convert.SMALLER) if song_convert.available() else [],
                         "about": {k: v[2] for k, v in settings.SETTINGS.items()},
                         # what the admin set for everyone: the name, the sidebar order a
                         # profile starts from, and the places nobody here gets
