@@ -169,3 +169,33 @@ assert numba.__version__ and W.install() is False
 print("fine")
 """
     assert _run(code).strip() == "fine"
+
+
+def test_pcm_conversion_ignores_partial_sample_and_preserves_all_levels():
+    from types import SimpleNamespace
+
+    samples = np.arange(-32768, 32768, dtype="<i2")
+    response = SimpleNamespace(stdout=samples.tobytes() + b"x", returncode=0)
+    y = features._decode("track.flac", runner=lambda *_: response)
+    assert y.dtype == np.float32
+    np.testing.assert_array_equal(y, samples.astype(np.float32) / 32768.0)
+
+
+def test_envelope_bounds_squares_and_keeps_a_partial_frames_peak(monkeypatch):
+    # A continuous section crosses two block boundaries. The lone last
+    # sample counts toward peak but must not add a 100 ms RMS frame.
+    sr = 1000
+    y = np.zeros(60001, dtype=np.float32)
+    y[25000:52000] = 0.25
+    y[-1] = -1
+    square = np.square
+
+    def bounded(block, **kwargs):
+        assert block.size < len(y)
+        return square(block, **kwargs)
+
+    monkeypatch.setattr(features.np, "square", bounded)
+    env = features.envelope(y, sr, buckets=60)
+    assert env["waveform"] == [0] * 25 + [255] * 27 + [0] * 8
+    assert env["peak_db"] == 0
+    assert env["leading_silence_s"] == 25 and env["trailing_silence_s"] == 8
