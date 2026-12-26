@@ -485,7 +485,7 @@ Requires Python 3.11.
 | slskd downloads | \`/app/downloads\` | Same physical folder slskd writes completed downloads to |
 | Music library | \`/app/Transfer\` | Your media server's monitored music folder (\`:rw\`) |
 | Staging | \`/app/Staging\` | (Optional) Drop files here for the Import feature |
-| Config | \`/app/config\` | \`config.json\` — persists settings |
+| Config | \`/app/config\` | \`config.json\`, read once on the very first start. Settings live in the database |
 | Logs | \`/app/logs\` | \`app.log\`, post-processing logs |
 | Database | \`/app/data\` | database + \`.encryption_key\` + \`server_key\` (sit next to the db, not in config) — **Named volume only** — never a host path |
 
@@ -498,7 +498,7 @@ Requires Python 3.11.
 > [!NOTE]
 > **Podman / rootless Docker:** supported — the entrypoint handles permission alignment automatically.
 >
-> **Config migration:** when upgrading from older versions, SoulSync automatically migrates \`config.json\` settings into the database on first startup. No manual migration needed.
+> **Config migration:** when upgrading from older versions, SoulSync automatically migrates \`config.json\` settings into the database on first startup. No manual migration needed. After that the file is not read again: change settings in the browser, editing \`config.json\` does nothing.
 `
         },
     ]

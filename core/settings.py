@@ -3,7 +3,7 @@ import json
 import os
 import sqlite3
 import time
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from cryptography.fernet import Fernet, InvalidToken
 from pathlib import Path
 from core.imports.album_types import (
@@ -1761,8 +1761,18 @@ class ConfigManager:
                 continue
             leaf = keys[-1]
             if leaf in parent and parent[leaf] not in (None, '', {}, [], 0, False):
-                parent[leaf] = self.REDACTED_SENTINEL
+                # one we can't read isn't saved as far as anyone can tell
+                parent[leaf] = '' if self._unreadable(parent[leaf]) else self.REDACTED_SENTINEL
         return data
+
+    @staticmethod
+    def _unreadable(value: Any) -> bool:
+        """still locked after loading: its key file is gone or another one's"""
+        return isinstance(value, str) and value.startswith('gAAAAA')
+
+    def unreadable_secrets(self) -> List[str]:
+        """the saved logins this install can't unlock, by path"""
+        return sorted(path for path in self._SENSITIVE_PATHS if self._unreadable(self.get(path)))
 
     def set(self, key: str, value: Any):
         # Never let a bulk/settings save blank out a stored secret. Two ways it

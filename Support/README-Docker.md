@@ -29,19 +29,9 @@ chmod +x docker-setup.sh
 ```
 
 ### 2. Configure
-Edit `config/config.json` with your API keys and server settings:
-```json
-{
-  "spotify": {
-    "client_id": "your_spotify_client_id",
-    "client_secret": "your_spotify_client_secret"
-  },
-  "plex": {
-    "url": "http://your-plex-server:32400",
-    "token": "your_plex_token"
-  }
-}
-```
+Nothing to edit by hand. SoulSync asks for your accounts and servers in the browser the first time you open it, and everything can be changed later in **Settings**.
+
+> `config/config.json` is only read the very first time SoulSync starts, to bring over an older setup. From then on the settings live in the database, and editing the file changes nothing.
 
 ### 3. Deploy
 ```bash
@@ -272,7 +262,7 @@ services:
 
 ## 🎯 Production Checklist
 
-- [ ] Configure proper API keys in `config/config.json`
+- [ ] Enter your API keys in **Settings > Connections**
 - [ ] Set appropriate resource limits
 - [ ] Configure proper volume mounts
 - [ ] Set up log rotation

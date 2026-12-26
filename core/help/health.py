@@ -193,8 +193,38 @@ def check_media_server() -> List[dict]:
                     fixes, "gs-connecting")]
 
 
+def check_saved_logins() -> List[dict]:
+    """logins locked with a key file that isn't here any more: they look saved
+    and every one of them is refused by its service"""
+    fn = _p("unreadable_logins")
+    if fn is None:
+        from core.settings import config_manager
+        fn = config_manager.unreadable_secrets
+    paths = list(fn() or [])
+    if not paths:
+        return []
+    names = []
+    for path in paths:
+        first = path.split(".")[0].replace("_download", "").replace("_client", "").replace("_tokens", "")
+        name = {"lastfm": "Last.fm", "listenbrainz": "ListenBrainz", "acoustid": "AcoustID", "metasync": "MetaSync",
+                "soundcloud": "SoundCloud", "musicbrainz": "MusicBrainz", "fanart": "fanart.tv",
+                "soulseek": "Soulseek (slskd)"}.get(first, first.replace("_", " ").title())
+        if name not in names:
+            names.append(name)
+    return [finding("services.logins_unreadable", "error", "services", "Saved logins can't be read",
+                    "They were locked with another .encryption_key file than the one next to the database. Put the old "
+                    f"file back and restart, or enter these again: {', '.join(names)}.",
+                    [fix_settings("Open Connections", "connections")], "ts-common")]
+
+
 def check_metadata() -> List[dict]:
     out = []
+    from core.metadata.spotify_signin import id_problem
+    spotify = {"client_id": str(_config_get("spotify.client_id", "") or "").strip().strip("\"'")}
+    if spotify["client_id"] and not spotify["client_id"].startswith("gAAAAA") and id_problem(spotify):
+        out.append(finding("services.spotify_client_id", "warning", "services", "The Spotify client ID looks wrong",
+                           id_problem(spotify) + " Signing in to Spotify can't work with it.",
+                           [fix_settings("Open Connections", "connections")], "ts-common"))
     source = None
     try:
         from core.metadata.registry import get_primary_source
@@ -870,6 +900,7 @@ _MUSIC_CHECKS = ("metadata", "path_mapping", "library_coverage", "secondary_libr
 def _plan() -> List[tuple]:
     plan = [
         ("media_server", "the media server", check_media_server, 5.0),
+        ("saved_logins", "saved logins", check_saved_logins, 2.0),
         ("metadata", "metadata sources", check_metadata, 3.0),
         ("download_clients", "download clients", check_download_clients, 2.0),
         ("paths", "folders", check_paths, 4.0),

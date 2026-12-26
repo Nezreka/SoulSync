@@ -208,15 +208,7 @@ your storage there hides the code. Persistence lives at `/app/data` instead.
 
 **Why this happens**: Both `/app/config` and `/app/database` directories contain Python module files needed for the app to run. Mounting anything to these paths overwrites the modules. Mount config file specifically and database to `/app/data`.
 
-**Important**: If mounting database to `/app/data`, update your config.json:
-```json
-{
-  "database": {
-    "path": "data/music_library.db",
-    "max_workers": 5
-  }
-}
-```
+**Settings and logins**: enter them in the browser, under **Settings**. `config.json` is only read the very first time SoulSync starts; after that the settings live in the database and editing the file changes nothing.
 
 ### Container Won't Start
 ```bash
