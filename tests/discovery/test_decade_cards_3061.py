@@ -93,8 +93,11 @@ def test_the_page_gets_an_id_for_every_source(pool, monkeypatch):
     """deezer and itunes songs came with no id at all"""
     flask = pytest.importorskip("flask")
     import api.discover_routes as routes
+    import core.personalized_playlists as module
     service, add, _ = pool
     add("deezer", 1965, 12)
+    # the app has one of these for good, and an earlier test can have made it
+    monkeypatch.setattr(module, "_personalized_playlists_instance", service)
     monkeypatch.setattr(routes, "get_database", lambda: service.database)
     monkeypatch.setattr(routes, "_spotify_client", lambda: None)
     app = flask.Flask(__name__)
