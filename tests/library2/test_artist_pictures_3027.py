@@ -98,6 +98,11 @@ def status(db, service):
     return found and found[0]
 
 
+def page(db):
+    with closing(db._get_connection()) as conn:
+        return tuple(conn.execute("SELECT service, page_id, failed FROM lib2_artist_page_reads").fetchone())
+
+
 @pytest.mark.parametrize("service", sorted(ANSWERS))
 def test_an_artist_with_an_id_gets_what_the_source_has(db, service):
     its_id = ID if service == "spotify" else "42"
@@ -108,6 +113,7 @@ def test_an_artist_with_an_id_gets_what_the_source_has(db, service):
     assert made.asked == [its_id] and status(db, service) == "matched"
     assert kept["image_url"] == ANSWERS[service][3]
     assert json.loads(kept["external_ids"])[service] == its_id       # whatever id it answers with
+    assert page(db) == (service, its_id, 0)                          # it was read (#3062)
     if service in ("spotify", "itunes"):
         assert json.loads(kept["genres"])
 
@@ -119,6 +125,7 @@ def test_no_answer_leaves_the_artist_matched(db, service, answer):
     who = add(db, external_ids=json.dumps({service: "42"}))
     look_up(worker(db, service, answer), service, who)
     assert status(db, service) == "matched" and row(db)["image_url"] is None
+    assert page(db) == (service, "42", 1)       # and asked for again later (#3062)
 
 
 # ── the order ───────────────────────────────────────────────────────────────

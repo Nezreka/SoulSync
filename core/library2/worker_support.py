@@ -283,18 +283,20 @@ def match_artist(worker: Any, service: str, artist_id: Any, name: str, *, read: 
     with closing(worker.db._get_connection()) as conn:
         found = settle(conn, artist_id, service, client, search, answers)
     if found.id:
-        _store_artist(worker, artist_id, name, found.id, read, hit=found.hit, whole=whole, known=found.known)
+        _store_artist(worker, service, artist_id, name, found.id, read, hit=found.hit, whole=whole,
+                      known=found.known)
         return
     worker._mark_status("artist", artist_id, "not_found")
     worker.stats["not_found"] += 1
     logger.debug("[%s] no page of '%s' is theirs for sure", service, name)
 
 
-def _store_artist(worker: Any, artist_id: Any, name: str, page_id: str, read: Callable[[str], Any], *,
+def _store_artist(worker: Any, service: str, artist_id: Any, name: str, page_id: str, read: Callable[[str], Any], *,
                   hit: Any = None, whole: bool = False, known: bool = False) -> None:
     """what the source says on the artist's page. an id that was there already
     stays whether the source answers or not: the albums of an artist wait for
-    them to be matched (#3027)"""
+    them to be matched (#3027). a page that couldn't be read is asked for again
+    later (``artist_page_reads``)"""
     try:
         data = hit if whole and hit is not None else read(page_id)
     except Exception as exc:  # noqa: BLE001 - the id is all it needs
@@ -308,11 +310,23 @@ def _store_artist(worker: Any, artist_id: Any, name: str, page_id: str, read: Ca
         # a source can answer with another id for the same artist
         worker._update_artist(artist_id, {**data, "id": page_id} if isinstance(data, dict) else data)
         worker.stats["matched"] += 1
+        _note_page(worker, service, artist_id, page_id, True)
     elif known:
         worker._mark_status("artist", artist_id, "matched")
+        _note_page(worker, service, artist_id, page_id, False)
     else:
         worker._mark_status("artist", artist_id, "error")
         worker.stats["errors"] += 1
+
+
+def _note_page(worker: Any, service: str, artist_id: Any, page_id: str, read: bool) -> None:
+    from core.library2.artist_page_reads import note
+    try:
+        with closing(worker.db._get_connection()) as conn:
+            note(conn, artist_id, service, page_id, read)
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 - the artist is stored, this is for the next time
+        logger.debug("[%s] not noted that the page of artist #%s was asked for: %s", service, artist_id, exc)
 
 
 #: all songs of an artist are read to weigh a page, 2.5 s for 2600 of them, and

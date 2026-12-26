@@ -14,7 +14,8 @@ the writers, so nothing is reported that a refresh of today would still write:
 
 And one about whom to ask: ``ask_for_artists`` sends the artists whose page at a
 source nothing speaks for, or something speaks against, back to that source's
-worker. Which page is theirs is decided there (``artist_page_search``).
+worker, and the ones whose page was never read (``artist_page_reads``). Which
+page is theirs is decided there (``artist_page_search``).
 
 It reads the catalogue, the stored file tags, what each source said
 (``whose.answers``) and the history. It asks no source and opens no file. What is
@@ -53,23 +54,38 @@ AT_ONCE, AT_ONCE_SPOTIFY = 500, 100
 
 
 def ask_for_artists(conn: Any, artist_ids: Iterable[int], stop: Callable[[], bool] = lambda: False) -> int:
-    """have the pages looked at that may be a namesake's: the ones a song speaks
-    against first, then the ones not looked at for the longest. the rest is for
-    the next runs. does not commit"""
+    """have the pages looked at that may be a namesake's, and the ones nobody
+    has read: first the ones a song speaks against, then the ones with the
+    picture the person would rather have, then the ones not asked for the
+    longest. the rest is for the next runs. does not commit"""
+    from core.library2.artist_credit_gate import worker_credit_ready_sql
+    from core.library2.artist_page_reads import unread
+    from core.library2.artist_pictures import picture_order
+    from core.library2.locks import unlocked_sql
     from core.library2.whose_artist import doubts
     from core.library2.worker_support import ask_again
     found: Dict[str, List[Any]] = {}
+    order = picture_order()
+    # one no worker ever gets would hold a place for good
+    theirs = (f"SELECT 1 FROM lib2_artists e WHERE e.id=? AND {worker_credit_ready_sql('artist')}"
+              f" AND {unlocked_sql('artist', 'e', 'metadata')}")
     for artist_id in artist_ids:
         if stop():
             return 0
-        for service, against in doubts(conn, artist_id).items():
+        if not conn.execute(theirs, (artist_id,)).fetchone():
+            continue
+        # 0: a song is against it, 1: a better picture, 2: whenever it's their turn
+        why = {service: 0 if against else 2 for service, against in doubts(conn, artist_id).items()}
+        for service, better in unread(conn, artist_id, order).items():
+            why[service] = min(why.get(service, 2), 1 if better else 2)
+        for service, first in why.items():
             asked = conn.execute("SELECT last_attempted_at FROM lib2_provider_attempts WHERE entity_type='artist'"
                                  " AND entity_id=? AND service=?", (artist_id, service)).fetchone()
-            found.setdefault(service, []).append((asked is not None, not against, asked and str(asked[0]), artist_id))
+            found.setdefault(service, []).append((asked is not None, first, asked and str(asked[0]), artist_id))
     sent = set()
     for service, artists in found.items():
         # the ones that wait already come first, and take their place
-        for asked, _calm, _when, artist_id in sorted(artists, key=lambda one: (one[0], one[1], one[2] or "", one[3]))[
+        for asked, _first, _when, artist_id in sorted(artists, key=lambda one: (one[0], one[1], one[2] or "", one[3]))[
                 :AT_ONCE_SPOTIFY if service == "spotify" else AT_ONCE]:
             if asked:
                 ask_again(conn, "artist", artist_id, service)

@@ -13,7 +13,8 @@ and Reorganize then look at the files by their own settings.
 
 An artist matched to a namesake is no finding, the library can't tell by itself.
 The ones nothing speaks for go back to the source's worker, which looks at the
-pages and puts the match right or takes it off (``artist_page_search``).
+pages and puts the match right or takes it off (``artist_page_search``). So do
+the ones whose page was never read (``artist_page_reads``).
 
 The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 """
@@ -64,7 +65,9 @@ class MetadataIntegrityJob(RepairJob):
         "- A run that replaced a great many titles, lengths and dates at once. Approve to take all of those "
         "back, what the run filled in stays.\n\n"
         "An artist whose page at a source may be a namesake's is looked at again by that source's worker. It "
-        "compares what is on the page with what you have, and with the other sources.\n\n"
+        "compares what is on the page with what you have, and with the other sources. So is one whose page "
+        "couldn't be read yet, or that has a picture you would rather have (Preferred artist picture sources). "
+        "Up to 100 artists a day at Spotify and 500 at every other source.\n\n"
         "Everything else comes from what the library already knows. No provider is asked and no file is opened. "
         "Library Re-tag and Library Reorganize look at the files afterwards, by their own settings."
     )
@@ -113,7 +116,8 @@ class MetadataIntegrityJob(RepairJob):
                 conn.commit()
                 if asked and context.report_progress:
                     context.report_progress(log_line=f"{asked} artists are looked at again by their sources: "
-                                                     "nothing says yet that the pages are theirs", log_type="info")
+                                                     "nothing says yet that the pages are theirs, or the pages "
+                                                     "weren't read", log_type="info")
                 if not context.scope:
                     for run in integrity.mass_changes(conn):
                         self._report_run(context, result, run)

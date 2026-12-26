@@ -330,6 +330,7 @@ def test_the_metadata_check_sends_the_doubtful_ones_back(db):
         _matched(conn, track, "2", name="Amalia Reis")
         for artist in (doubtful, sure):
             record_attempt(conn, entity_type="artist", entity_id=artist, service="deezer", status="matched")
+            conn.execute("UPDATE lib2_artists SET enrichment='{\"deezer\": {\"fans\": 3}}' WHERE id=?", (artist,))
         assert integrity.ask_for_artists(conn, [doubtful, sure]) == 1
         assert _asked_again(conn, doubtful) and not _asked_again(conn, sure)
         assert stored_provider_id(conn, "artist", doubtful, "deezer") == "1"

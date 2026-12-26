@@ -805,7 +805,7 @@ export function MusicTags({ store }: { store: SettingsStore }) {
             stack
             label="Preferred artist picture sources"
             help="A source higher in the list replaces a picture from a lower one. None switched on keeps the first picture found."
-            more="New artists follow it right away, the ones you already have the next time they're refreshed. A picture you picked yourself always stays."
+            more="New artists follow it right away. The ones you already have follow over the next days, up to 100 a day from Spotify and 500 from every other source. A picture you picked yourself always stays."
           >
             <ArtSources store={store} kind="artist" />
           </Row>

@@ -1625,6 +1625,9 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
         # which page of a source is the artist's: what was weighed already
         from core.library2.whose_artist import ensure_artist_pages_schema
         ensure_artist_pages_schema(cursor)
+        # and whether it was ever read (#3062)
+        from core.library2.artist_page_reads import ensure_artist_page_reads_schema
+        ensure_artist_page_reads_schema(cursor)
     except Exception as e:  # noqa: BLE001
         logger.error("provider-credit schema failed (will retry next start): %s", e)
     # Typed provider provenance (audit ADR-06): normalized payload snapshots
