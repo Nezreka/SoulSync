@@ -41,7 +41,16 @@ def _live_status(job: Any) -> Dict[str, Any]:
     st = job.status(counts=False)
     if _job_state(st) in ("working", "waiting", "paused"):
         st = job.status(max_age=LIVE_COUNTS_MAX_AGE)
+    if _job_state(st) == "waiting" and _nothing_left(st):
+        # it only looks for more once there's room, so on a busy server a
+        # finished job stood at "8,501 of 8,501, the server is busy" (#2936)
+        st = {**st, "waiting": CAUGHT_UP}
     return st
+
+
+def _nothing_left(st: Dict[str, Any]) -> bool:
+    total = st.get("total") or st.get("files")
+    return bool(total) and int(st.get("done") or 0) + int(st.get("failed") or 0) >= int(total)
 
 
 def _job_state(st: Dict[str, Any]) -> str:

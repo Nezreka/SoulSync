@@ -5015,6 +5015,8 @@ function _notifActionHTML(label, page) {
     return `<button type="button" class="notif-active-link" onclick="navigateToPage('${_escAttr(page)}')">${_escToast(label)}</button>`;
 }
 
+const _musicAutomationShown = {};   // automation id -> the finished run already shown
+
 function updateMusicAutomationTask(data) {
     if (!data) return;
     if (Object.keys(data).length === 0) {
@@ -5026,8 +5028,14 @@ function updateMusicAutomationTask(data) {
     for (const [aid, state] of Object.entries(data)) {
         if (!state) continue;
         const status = state.status || 'running';
+        const over = status === 'finished' || status === 'error';
+        const run = over ? (state.finished_at || state.started_at || status) : null;
+        // the same finished run comes back with every poll: it has its 30
+        // seconds once, or it stays under Running now at 100% (#2936)
+        if (over && _musicAutomationShown[aid] === run) continue;
+        _musicAutomationShown[aid] = run;
         _musicAutomationTasks[aid] = { ...state, id: aid, updated_at: Date.now() };
-        if (status === 'finished' || status === 'error') {
+        if (over) {
             const updatedAt = _musicAutomationTasks[aid].updated_at;
             setTimeout(() => {
                 const cur = _musicAutomationTasks[aid];

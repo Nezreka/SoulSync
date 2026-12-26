@@ -62,6 +62,21 @@ def test_job_states_read_from_a_status():
     assert bw._job_state({"waiting": "all caught up"}) == "idle"
 
 
+@pytest.mark.parametrize("numbers, state", [
+    ({"done": 8501, "failed": 0, "total": 8501}, "idle"),       # #2936: stood there as waiting, a full bar
+    ({"done": 8499, "failed": 2, "total": 8501}, "idle"),
+    ({"done": 8500, "failed": 0, "total": 8501}, "waiting"),
+    ({"done": 40, "failed": 2, "files": 42}, "idle"),           # the video jobs' word for it
+    ({"done": None, "failed": None, "total": None}, "waiting"),  # not counted yet
+    ({"done": 0, "failed": 0, "total": 0}, "waiting"),
+])
+def test_a_finished_job_does_not_wait_for_a_quiet_server(numbers, state):
+    class Job:
+        def status(self, max_age=0, counts=True):
+            return {"waiting": "the server is busy", **(numbers if counts else {})}
+    assert bw._job_state(bw._live_status(Job())) == state
+
+
 def test_live_returns_three_lanes_and_the_machine(client, monkeypatch):
     monkeypatch.setattr(bw, "music_lane", lambda: bw._lane("music", "Music", []))
     monkeypatch.setattr(bw, "video_lane", lambda: bw._lane("video", "Video", []))
