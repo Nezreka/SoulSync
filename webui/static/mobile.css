@@ -2723,6 +2723,7 @@
     }
 
     .notif-panel-header {
+        flex-wrap: wrap;
         padding: 12px 14px 10px;
     }
 
@@ -2732,7 +2733,6 @@
 
     /* the health pill sat on top of the title on a phone (#2936): it takes
        the row under it */
-    .notif-panel-header { flex-wrap: wrap; }
     .notif-health:not(:empty) { order: 1; flex-basis: 100%; }
 
     /* Helper button */
