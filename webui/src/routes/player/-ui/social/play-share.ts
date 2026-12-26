@@ -12,6 +12,7 @@ import { remoteImage } from '../../-lib/images';
 import { bookItem, episodeItems, movieItem } from '../../-lib/play-items';
 import { youtubeVideoHref } from '../../-lib/rails';
 import { booksQuery, movieDetailQuery, showDetailQuery } from '../../-player.api';
+import { fetchAlbumQueue } from '../playback/album-queue';
 import { usePlayTitle } from '../playback/play-title';
 import { playItems } from '../playback/use-player';
 
