@@ -194,7 +194,7 @@ describe('permissions follow the side the page is showing', () => {
     const boot = between(
       INIT,
       'const homePage = getProfileHomePage();',
-      'const videoHome = profileVideoHomePage();',
+      "if (targetPage === 'artist-detail') {",
     );
     expect(boot).toContain('isPageAccessAllowed(urlPage, window.location.search)');
     expect(boot).toContain('isPageAccessAllowed(redirectedPage, window.location.search)');

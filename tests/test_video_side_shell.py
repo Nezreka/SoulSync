@@ -185,7 +185,8 @@ def test_switching_to_music_from_a_react_video_page_takes_music_home():
     video page under its own sidebar (seen on /tools?media=video)."""
     switch = _block(_JS, r"function switchSide\(side, opts\)", "window._switchAppSide")
     assert "onSharedVideoUrl()" in switch
-    assert "getProfileHomePage" in switch
+    # the music side's own landing: never a video page
+    assert "profileMusicHomePage" in switch
     helper = _block(_JS, r"function onSharedVideoUrl\(\)", "    }\n")
     assert "parseSharedPath" in helper and "/active-downloads" in helper
 
