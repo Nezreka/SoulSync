@@ -588,9 +588,9 @@
 
     // Type chip on a show NOT in the library yet (TMDB preview page): which
     // folder its episodes will be filed in once grabbed -- TV or Anime. Shown
-    // only when an Anime folder is set. The type is stored server-side when the
-    // show is followed / wished / approved (TMDB's suggestion); an admin can
-    // change it here. A show IN the library takes its type from its library
+    // only when an Anime folder is set. The type is stored server-side (TMDB's
+    // suggestion) the first time anyone opens the show here, or when it is
+    // followed / wished / approved; an admin can change it here. A show IN the library takes its type from its library
     // (or by hand in Manage), so this chip is for previews only.
     var TYPE_LABELS = { standard: 'TV', daily: 'Daily', anime: 'Anime' };
     function renderTypeChip(d) {
@@ -598,7 +598,7 @@
         if (!host || !d || d.kind !== 'show' || d.source !== 'tmdb' || !d.tmdb_id || d.owned) return;
         var admin = _canManualMatch();
         var url = '/api/video/detail/tmdb/show/' + encodeURIComponent(d.tmdb_id) + '/series-type';
-        fetch(url + (admin ? '?suggest=1' : ''), { headers: { 'Accept': 'application/json' } })
+        fetch(url + '?suggest=1', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (t) {
                 if (!t || t.owned || !t.anime_folder || data !== d) return;

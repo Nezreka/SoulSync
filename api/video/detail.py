@@ -124,10 +124,10 @@ def register_routes(bp):
 
         A show in a library reports its library's answer (source 'library').
         A show in no library reports its stored hint ('hint-user' / 'hint-tmdb'),
-        or nothing yet. ``?suggest=1`` from an admin, with an anime folder set,
-        asks TMDB once and stores the suggestion first (the approve sheet)."""
-        from flask import g
-
+        or nothing yet. ``?suggest=1``, with an anime folder set, asks TMDB once
+        and stores the suggestion first, for anyone who opens the show page (and
+        the approve sheet): the same answer a follow, wish, approval or the drain
+        would store, and never over a type an admin chose."""
         from . import get_video_db
         db = get_video_db()
         anime_folder = bool(db.get_setting("anime_path"))
@@ -135,8 +135,7 @@ def register_routes(bp):
             return jsonify({"owned": True, "series_type": db.routing_series_type(tmdb_id=tmdb_id),
                             "source": "library", "anime_folder": anime_folder})
         hint = db.show_type_hint(tmdb_id)
-        is_admin = bool(getattr(g, "is_admin", getattr(g, "profile_id", 1) == 1))
-        if not hint and anime_folder and is_admin and request.args.get("suggest") in ("1", "true"):
+        if not hint and anime_folder and request.args.get("suggest") in ("1", "true"):
             from core.video.anime_hint import ensure_show_type_hint
             ensure_show_type_hint(db, tmdb_id)
             hint = db.show_type_hint(tmdb_id)
