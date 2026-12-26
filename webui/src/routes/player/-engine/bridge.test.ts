@@ -51,6 +51,14 @@ const param = () => {
 };
 
 describe('an element taking over from the bridge', () => {
+  // on a clock of its own: a busy machine's late timers put it 20 ms off
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }));
+  afterEach(() => vi.useRealTimers());
+  const played = async (taking: Promise<boolean>) => {
+    await vi.advanceTimersByTimeAsync(5000);
+    return taking;
+  };
+
   /** an element that takes ``slow`` to land and whose clock says ``wrong`` less
    *  than what comes out of it */
   function stage(slow: number, wrong: number, quiet = false) {
@@ -90,7 +98,7 @@ describe('an element taking over from the bridge', () => {
   it('goes by what the element sends out, not by its clock', async () => {
     const t = stage(0.12, 0.07);
     expect(t.own.said).toEqual([['set', 0]]);
-    expect(await t.b.handTo(t.el)).toBe(true);
+    expect(await played(t.b.handTo(t.el))).toBe(true);
     expect(Math.abs(t.off())).toBeLessThan(0.006);
     // the element comes in as the bridge goes out
     expect(t.own.said.slice(1)).toEqual([
@@ -103,7 +111,7 @@ describe('an element taking over from the bridge', () => {
 
   it('goes by the clock when the opening is too quiet to tell', async () => {
     const t = stage(0.1, 0, true);
-    expect(await t.b.handTo(t.el)).toBe(true);
+    expect(await played(t.b.handTo(t.el))).toBe(true);
     expect(Math.abs(t.off())).toBeLessThan(0.006);
   });
 
@@ -111,7 +119,7 @@ describe('an element taking over from the bridge', () => {
     const t = stage(0.05, 0);
     const taking = t.b.handTo(t.el);
     t.b.drop();
-    expect(await taking).toBe(false);
+    expect(await played(taking)).toBe(false);
     expect(t.own.said.at(-1)).toEqual(['set', 1]);
     expect(t.sound.fadeOut).not.toHaveBeenCalled();
   });
