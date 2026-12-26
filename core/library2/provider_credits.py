@@ -19,6 +19,7 @@ before them.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable, List, Optional
 
 from utils.logging_config import get_logger
@@ -414,14 +415,19 @@ def link_credited_artists(conn: Any, entity_type: str, entity_id: int,
     return added
 
 
-def guests_not_in_library(conn: Any, track_id: int, named_in: Iterable[Any]) -> list:
+def guests_not_in_library(conn: Any, track_id: int, named_in: Iterable[Any],
+                          credited_names: Iterable[Any] = ()) -> list:
     """Names a source credits on this track who are no library artist yet, so
     they have no credit row (:func:`link_credited_artists`), in credit order.
 
     Only the ones ``named_in`` (the track's own artist, its title) names too:
     the list comes from a match, and a match can be another song's. Somebody
     who IS a library artist and isn't credited was taken off on purpose, or
-    waits for :func:`materialize_artist_credits`. Never raises."""
+    waits for :func:`materialize_artist_credits`.
+
+    ``credited_names``: the artists the track credits already. A source that
+    spells one of them with another space or hyphen ("Chi Chi" for "Chichi"),
+    under another artist id, names no further guest (#3041). Never raises."""
     try:
         from core.library2.guest_versions import guests
         from core.library2.importer import normalize_name, split_artist_credits
@@ -434,6 +440,11 @@ def guests_not_in_library(conn: Any, track_id: int, named_in: Iterable[Any]) -> 
                 "SELECT source, name, source_artist_id FROM lib2_provider_credits"
                 " WHERE entity_type='track' AND entity_id=? ORDER BY source, position", (int(track_id),)):
             lists.setdefault(source, []).append((name, provider_id))
+        # only spaces and punctuation go: 王菲 and 王非 stay two names
+        def spelling(name: Any) -> str:
+            return re.sub(r"[\W_]+", "", credit_name_key(str(name or "")))
+
+        taken = {spelling(name) for name in credited_names} - {""}
         out: list = []
         for source, credited in lists.items():
             sql = _artist_id_sql(source)
@@ -442,8 +453,11 @@ def guests_not_in_library(conn: Any, track_id: int, named_in: Iterable[Any]) -> 
             for name, provider_id in credited:
                 if not name or not provider_id or conn.execute(sql, (str(provider_id),)).fetchone():
                     continue
+                if spelling(name) in taken:
+                    continue
                 if credit_name_key(name) in named or normalize_name(name) in in_titles:
                     out.append(name)
+                    taken.add(spelling(name) or name)
         return out
     except Exception as exc:  # noqa: BLE001 - a schema without the table
         logger.debug("guests of track %s skipped: %s", track_id, exc)
