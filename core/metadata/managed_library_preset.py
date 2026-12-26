@@ -178,11 +178,10 @@ def apply_managed_library_preset(
             skipped.append(spec.key)
             continue
         val = override_map.get(spec.key, spec.value)
+        config_manager.set(spec.key, val)
         job = _JOB_SWITCH.match(spec.key)
         if job and set_job_enabled is not None:
             set_job_enabled(job.group(1), bool(val))
-        else:
-            config_manager.set(spec.key, val)
         applied.append(spec.key)
 
     return {
