@@ -242,3 +242,27 @@ def test_a_restore_reads_a_packed_backup_through_its_unpacked_copy(env, client, 
     assert r.status_code == 409 and r.get_json().get("newer_schema"), r.get_json()
     assert open(db, "rb").read() == before
     assert [n for n in os.listdir(os.path.dirname(db)) if n.endswith(".restore-check")] == []
+
+
+def test_an_unpack_that_differs_from_its_record_is_refused(env):
+    cfg, db = env
+    old, _new = _backups(db, ["20261201_000000", "20261202_000000"])
+    cfg.values[dbi.BACKUPS_COMPRESS_KEY] = True
+    dbi.compress_older_backups(db)
+    import json
+    record = json.load(open(old + ".gz" + dbi._VERIFIED))
+    record["unpacked_sha256"] = "0" * 64
+    json.dump(record, open(old + ".gz" + dbi._VERIFIED, "w"))
+    with pytest.raises(OSError, match="does not unpack"):
+        with dbi.readable_copy(old + ".gz", db):
+            pass
+    assert [n for n in os.listdir(os.path.dirname(db)) if n.endswith(".restore-check")] == []
+
+
+def test_an_unpack_stops_past_the_size_it_was_given(env, tmp_path):
+    cfg, db = env
+    big = tmp_path / "big.gz"
+    with gzip.open(big, "wb") as f:
+        f.write(b"\0" * (3 * 1024 * 1024))
+    with pytest.raises(OSError, match="more than expected"):
+        dbi.decompress_backup(str(big), str(tmp_path / "out"), max_bytes=1024 * 1024)

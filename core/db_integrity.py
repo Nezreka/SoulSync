@@ -342,24 +342,31 @@ def _pace(started: float, gentle: bool) -> None:
         time.sleep(min(_PACK_MAX_PAUSE_SECONDS, max(0.0, time.monotonic() - started)))
 
 
-def decompress_backup(src: str, dst: str, *, gentle: bool = False) -> str:
-    """unpack a compressed backup to ``dst``; returns the sha-256 of what was
-    written. raises on a damaged file (gzip checks its own CRC and length)"""
+def decompress_backup(src: str, dst: str, *, gentle: bool = False,
+                      max_bytes: Optional[int] = None) -> tuple:
+    """unpack a compressed backup to ``dst``; returns (sha-256, size) of what
+    was written. raises on a damaged file (gzip checks its own CRC and
+    length) and, past ``max_bytes`` (the room that was checked for), before
+    it can fill the drive"""
     import gzip
     import hashlib
     h = hashlib.sha256()
+    written = 0
     with gzip.open(src, "rb") as fin, open(dst, "wb") as fout:
         while True:
             started = time.monotonic()
             chunk = fin.read(_PACK_CHUNK)
             if not chunk:
                 break
+            written += len(chunk)
+            if max_bytes is not None and written > max_bytes:
+                raise OSError("the compressed backup unpacks to more than expected")
             h.update(chunk)
             fout.write(chunk)
             _pace(started, gentle)
         fout.flush()
         os.fsync(fout.fileno())
-    return h.hexdigest()
+    return h.hexdigest(), written
 
 
 def compress_backup(path: str, *, gentle: bool = True) -> str:
@@ -841,13 +848,24 @@ def readable_copy(backup_path: str, beside: str):
     if is_compressed(backup_path):
         # a compressed backup is never read in place: unpacked beside the
         # live database, checked and restored from there, removed afterwards
-        local = os.path.join(here, "." + os.path.basename(backup_path)[:-len(COMPRESSED_SUFFIX)]
-                             + ".restore-check")
-        short = room_for(local, unpacked_size(backup_path))
+        import tempfile
+        expected = unpacked_size(backup_path)
+        short = room_for(os.path.join(here, "x"), expected)
         if short:
             raise OSError(short + " (to unpack the compressed backup)")
+        # a name of its own: two restores never write into one file
+        fd, local = tempfile.mkstemp(
+            prefix="." + os.path.basename(backup_path)[:-len(COMPRESSED_SUFFIX)] + ".",
+            suffix=".restore-check", dir=here)
+        os.close(fd)
         try:
-            decompress_backup(backup_path, local)
+            record = _verified_record(backup_path)
+            digest, written = decompress_backup(backup_path, local, max_bytes=expected)
+            # what it was packed from, when the pack left its record
+            if record.get("unpacked_sha256") and (
+                    digest != record["unpacked_sha256"]
+                    or written != int(record.get("unpacked_size") or -1)):
+                raise OSError("the compressed backup does not unpack to what was packed")
             yield local
         finally:
             for leftover in (local, local + "-wal", local + "-shm"):
