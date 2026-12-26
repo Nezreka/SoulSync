@@ -303,6 +303,49 @@ describe('single quarantine actions', () => {
     expect(toasts[0].message).toContain('2 duplicate candidates removed');
   });
 
+  // #3040: the song has a file by now, so the approve asks what becomes of it
+  it.each([
+    ['confirm' as const, 'replace'],
+    ['alt' as const, 'keep_both'],
+  ])('asks about the copy in the library: %s sends %s', async (picked, sent) => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('/api/quarantine/:id/approve', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        return HttpResponse.json(
+          body.ask
+            ? {
+                success: false,
+                needs_choice: true,
+                library_copy: { quality: 'AAC 128kbps', duration_ms: 256000, size: 4206589 },
+                this_copy: { quality: 'FLAC 16-bit/44kHz', duration_ms: 252467 },
+              }
+            : { success: true },
+        );
+      }),
+    );
+    window.showChoiceDialog = vi.fn().mockResolvedValue(picked);
+    const onDone = vi.fn();
+    await quarantineApproveEntry(entry(), onDone);
+    const message = vi.mocked(window.showChoiceDialog).mock.calls[0]![0].message;
+    expect(message).toContain('In your library: AAC 128kbps, 4:16, 4.0 MB');
+    expect(message).toContain('This copy: FLAC 16-bit/44kHz, 4:12');
+    expect(bodies).toEqual([
+      { remove_siblings: true, ask: true },
+      { remove_siblings: true, library_copy: sent },
+    ]);
+    expect(onDone).toHaveBeenCalled();
+
+    window.showChoiceDialog = vi.fn().mockResolvedValue(null);
+    toasts = [];
+    onDone.mockClear();
+    await quarantineApproveEntry(entry(), onDone);
+    expect(bodies).toHaveLength(3);
+    expect(toasts).toHaveLength(0);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('singularises that count', async () => {
     ok('/api/quarantine/:id/approve', { success: true, removed_siblings: ['a'] });
     await quarantineApproveEntry(entry(), vi.fn());
@@ -379,6 +422,23 @@ describe('bulk actions', () => {
     expect(toasts[0].message).toContain('legacy sidecars need Recover');
     // Never even asked — there was nothing it could do.
     expect(confirmCalls).toHaveLength(0);
+  });
+
+  it('asks nobody in bulk, and says which ones stay behind (#3040)', async () => {
+    let n = 0;
+    server.use(
+      http.post('/api/quarantine/:id/approve', async ({ request }) => {
+        expect(await request.json()).toEqual({ remove_siblings: true });
+        n += 1;
+        return HttpResponse.json(
+          n === 1 ? { success: false, kept_library_copy: true } : { success: true },
+        );
+      }),
+    );
+    await approveAllQuarantine([entry(), entry({ id: 'q2' })], vi.fn(), async () => {});
+    expect(toasts[0].message).toContain('Approved 1/2');
+    expect(toasts[0].message).toContain("1 stays here, your library's copy is as good");
+    expect(toasts[0].type).toBe('success');
   });
 
   it('staggers bulk quarantine approvals', async () => {

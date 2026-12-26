@@ -3015,13 +3015,18 @@ async function approveQuarantineFromDownloadRow(button) {
     button.disabled = true;
     button.textContent = 'Approving...';
     try {
-        const response = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/approve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ task_id: taskId }),
+        const data = await window.approveQuarantined(async extra => {
+            const response = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/approve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ task_id: taskId, ...extra }),
+            });
+            return response.json();
         });
-        const data = await response.json();
-        if (data.success) {
+        if (!data) {
+            button.disabled = false;
+            button.textContent = originalText;
+        } else if (data.success) {
             showToast('Approved quarantined file. Re-running post-processing.', 'success');
         } else {
             showToast(`Approve failed: ${data.error || 'Unknown error'}`, 'error');

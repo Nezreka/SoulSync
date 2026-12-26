@@ -552,6 +552,8 @@ Files that **failed** verification and were **not** imported. Trigger badges: **
 
 Per-row: Play, Compare, Audit, **✔ Approve** (re-imports this exact file into the library, marked human-verified — nothing is renamed), **⤴ Recover** (legacy sidecars without embedded context go back to Staging for manual import), **🗑 Delete** (permanent).
 
+When your library has the song by now, **Approve** shows both copies (quality, length, size) and asks: **Replace it** (the old file goes to the deleted files), **Keep both**, or Cancel. **Approve all** doesn't ask: a better copy replaces the one you have, and one that isn't better stays in Quarantine.
+
 Quarantine clears itself of noise:
 
 - **Near-misses**: when a track's later candidate downloads fine, the files it quarantined on the way leave Review on their own. They go to the 🗑 Deleted recycle bin as "Near-miss, cleared from Review", so **↩ Restore** puts one back in Review. Turn it off with **Clear near-misses once the track downloads** in Settings > Downloads > Retry Logic.

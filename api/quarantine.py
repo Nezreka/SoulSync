@@ -374,6 +374,26 @@ def approve_quarantine_item(entry_id):
                 _sibling_ids = find_quarantine_siblings(_get_quarantine_dir(), entry_id)
             except Exception as sib_exc:
                 logger.warning(f"[Quarantine] Sibling lookup for {entry_id} failed: {sib_exc}")
+        # the song may have a file by now: the retry found another copy while
+        # this one waited (#3040). the review asks, anybody else gets the
+        # better one of the two
+        from core.imports.approve_over_copy import CHOICES, REPLACE, apply_choice, compare, library_copy
+        from core.imports.quarantine import (
+            get_quarantine_entry_context, get_quarantine_entry_stream_info)
+        _choice = _req.get('library_copy') if _req.get('library_copy') in CHOICES else None
+        _held = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
+        _held_context = get_quarantine_entry_context(_get_quarantine_dir(), entry_id) if _held else None
+        _copy = library_copy(get_database(), config_manager, _held_context) if _held_context else None
+        if _copy and _choice is None:
+            _both = compare(_copy, _held[0], _held[1], _held_context)
+            if _req.get('ask'):
+                return jsonify({"success": False, "needs_choice": True, **_both})
+            if not _both['better']:
+                return jsonify({
+                    "success": False, "kept_library_copy": True, **_both,
+                    "error": "Your library already has this song, and this copy isn't better",
+                })
+            _choice = REPLACE
         result, err_msg, err_status = approve_quarantine_entry_detailed(
             _get_quarantine_dir(), entry_id, restore_dir
         )
@@ -388,6 +408,7 @@ def approve_quarantine_item(entry_id):
         # for this one restored pass so multi-reason failures do not loop.
         context['_skip_quarantine_check'] = 'all'
         context['_approved_quarantine_trigger'] = trigger
+        apply_choice(context, _copy, _choice)
         # Acquisition tracks: the approve resolves this track by hand, so the
         # persistent retry walk must not be resumable after a restart.
         try:

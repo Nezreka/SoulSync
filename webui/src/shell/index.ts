@@ -84,6 +84,7 @@ import './library-switch';
 import './server-activity';
 import { initPlexSignIn } from './plex-signin';
 import { initProxyLink } from './proxy-link';
+import { approveQuarantined } from './quarantine-approve';
 import {
   closeServiceSwitchModal,
   openServiceSwitchModal,
@@ -153,6 +154,7 @@ export const SHELL_WINDOW_EXPORTS = {
   // track-detail.js (ported aug 26)
   openTrackDetail,
   closeTrackDetail,
+  approveQuarantined,
   // manual-library-match.js (ported aug 26)
   openManualLibraryMatchTool,
   _mlmClose,
