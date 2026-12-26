@@ -63,3 +63,24 @@ def test_one_name_is_not_split(imported_conn):
     tid = _song(imported_conn, own="Above & Beyond")
     PC.link_credited_artists(imported_conn, "track", tid, "spotify", [{"id": "x", "name": "Above & Beyond"}])
     assert _artist_tag(imported_conn, tid) == "BABYMETAL"
+
+@pytest.mark.parametrize("library, other", [("Chichi", "Chi Chi"), ("Jay Z", "JAY-Z"), ("Beyoncé", "Beyonce")])
+def test_a_credited_guest_in_another_spelling_is_no_further_guest(imported_conn, library, other):
+    """#3041: deezer's "Chi Chi" has another id than the library's "Chichi"."""
+    tid = _song(imported_conn, title=f"METALI!! (feat. {other})", own="BABYMETAL")
+    guest = imported_conn.execute("INSERT INTO lib2_artists(name, sort_name, spotify_id) VALUES(?,?,'c1')",
+                                  (library, library)).lastrowid
+    imported_conn.execute("INSERT INTO lib2_track_artists(track_id, artist_id, role, position)"
+                          " VALUES(?,?, 'featured', 1)", (tid, guest))
+    PC.link_credited_artists(imported_conn, "track", tid, "deezer",
+                             [{"id": "1", "name": "BABYMETAL"}, {"id": "2", "name": other}])
+    tag = _artist_tag(imported_conn, tid)
+    assert library in tag and other not in tag
+
+
+def test_guests_whose_names_only_sound_alike_both_stay(imported_conn):
+    tid = _song(imported_conn, own="BABYMETAL; 王菲; 王非")
+    PC.link_credited_artists(imported_conn, "track", tid, "deezer",
+                             [{"id": "1", "name": "BABYMETAL"}, {"id": "2", "name": "王菲"}, {"id": "3", "name": "王非"}])
+    tag = _artist_tag(imported_conn, tid)
+    assert "王菲" in tag and "王非" in tag

@@ -550,7 +550,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
         from core.library2.provider_credits import guests_not_in_library
         from core.text.normalize import dedupe_credit_names
         artists = dedupe_credit_names(
-            artists + guests_not_in_library(conn, row["id"], (own_artist, row["title"])))
+            artists + guests_not_in_library(conn, row["id"], (own_artist, row["title"]), artists))
     track_artist = _artist_joiner().join(artists) if artists else (album_artist_name or "")
     data: Dict[str, Any] = {
         "title": row["title"],
