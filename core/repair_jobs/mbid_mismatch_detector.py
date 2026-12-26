@@ -70,21 +70,23 @@ def _normalize(s):
     return ' '.join(s.split())
 
 
-def _spellings(title):
+def _spellings(title, tail_goes=True):
     """the title, and the shorter ways MusicBrainz writes it: without
     "feat. X", without Spotify's " - From the series ..." (#3032)"""
     title = unicodedata.normalize('NFKC', title or '')     # full-width spaces and letters
     alone = strip_featuring_credit(title)
-    return [form for form in dict.fromkeys(
-        _normalize(t) for t in (title, alone, base_title_before_dash(alone))) if form]
+    forms = [title, alone] + ([base_title_before_dash(alone)] if tail_goes else [])
+    return [form for form in dict.fromkeys(map(_normalize, forms)) if form]
 
 
 def _title_matches(file_title, mb_title, threshold=TITLE_SIMILARITY_THRESHOLD):
     """Check if two titles are similar enough to be the same track."""
     if not _normalize(file_title) or not _normalize(mb_title):
         return True  # Can't compare, assume OK
+    # two tails can name two songs: "Suite - Prelude", "Suite - Gigue"
+    one_tail = not all(' - ' in strip_featuring_credit(t) for t in (file_title, mb_title))
     return any(a == b or SequenceMatcher(None, a, b).ratio() >= threshold
-               for a in _spellings(file_title) for b in _spellings(mb_title))
+               for a in _spellings(file_title, one_tail) for b in _spellings(mb_title, one_tail))
 
 
 def _foreign_to(a, b):
