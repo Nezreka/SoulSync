@@ -45,9 +45,8 @@
         return btn.style.display !== 'none' && !btn.classList.contains('nav-feature-hidden');
     }
 
-    /** what a page's count says right now, null when it says nothing */
-    function badgeOf(btn) {
-        var el = btn.querySelector('.dl-nav-badge, .issues-nav-badge');
+    /** what a count says right now, null when it says nothing */
+    function readBadge(el) {
         if (!el || el.classList.contains('hidden') || el.style.display === 'none') return null;
         var text = (el.textContent || '').trim();
         if (!text || text === '0') return null;
@@ -56,6 +55,35 @@
             title: el.getAttribute('title') || '',
             urgent: el.classList.contains('dl-nav-badge--attention')
                 || el.classList.contains('dl-nav-badge--review'),
+        };
+    }
+
+    function badgeOf(btn) {
+        return readBadge(btn.querySelector('.dl-nav-badge:not(.dl-nav-badge--anime), .issues-nav-badge'));
+    }
+
+    /** the video wishlist, watchlist and requests count anime in a badge of
+     *  its own, beside the rest */
+    function animeBadgeOf(btn) {
+        return readBadge(btn.querySelector('.dl-nav-badge--anime'));
+    }
+
+    /** a badge's number: past five digits the full one is in its title
+     *  (shell/nav-badges.ts) */
+    function countOf(badge) {
+        return Number((/k$/.test(badge.text) ? badge.title : badge.text).replace(/\D/g, '')) || 0;
+    }
+
+    /** a page's two counts as one: they are the same thing counted apart */
+    function wholeOf(btn) {
+        var rest = badgeOf(btn);
+        var anime = animeBadgeOf(btn);
+        if (!rest || !anime) return rest || anime;
+        var n = countOf(rest) + countOf(anime);
+        return {
+            text: n < 100000 ? n.toLocaleString() : Math.floor(n / 1000).toLocaleString() + 'k',
+            title: n.toLocaleString() + ', ' + countOf(anime).toLocaleString() + ' of them anime',
+            urgent: rest.urgent || anime.urgent,
         };
     }
 
@@ -69,25 +97,26 @@
     function hubBadge(pages) {
         var first = null;
         for (var i = 0; i < pages.length; i++) {
-            var b = badgeOf(pages[i]);
+            var b = wholeOf(pages[i]);
             if (b && b.urgent) return b;
             if (b && !first) first = b;
         }
         return first;
     }
 
-    function drawBadge(host, badge, className) {
-        var el = host.querySelector('[data-hub-badge]');
+    function drawBadge(host, badge, className, mark) {
+        mark = mark || 'data-hub-badge';
+        var el = host.querySelector('[' + mark + ']');
         if (!badge) {
             if (el) el.remove();
             return;
         }
         if (!el) {
             el = document.createElement('span');
-            el.setAttribute('data-hub-badge', '');
+            el.setAttribute(mark, '');
             host.appendChild(el);
         }
-        setAttr(el, 'class', className + (badge.urgent ? ' ' + className + '--attention' : ''));
+        setAttr(el, 'class', className + (badge.urgent ? ' ' + className.split(' ')[0] + '--attention' : ''));
         setAttr(el, 'title', badge.title || null);
         if (el.textContent !== badge.text) el.textContent = badge.text;
     }
@@ -157,7 +186,11 @@
         }
         hub.links.forEach(function (a) {
             setAttr(a, 'aria-current', a._navPage === hub.current ? 'page' : null);
+            // anime's after the rest: a first count coming in later goes before it
+            var anime = animeBadgeOf(a._navPage);
+            if (badgeOf(a._navPage) && !a.querySelector('[data-hub-badge]')) drawBadge(a, null, '', 'data-hub-anime');
             drawBadge(a, badgeOf(a._navPage), 'nav-hub-count');
+            drawBadge(a, anime, 'nav-hub-count nav-hub-count--anime', 'data-hub-anime');
         });
         if (bar.hidden) bar.hidden = false;
         // on a narrow phone the row scrolls: bring the page you're on into it

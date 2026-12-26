@@ -3509,7 +3509,7 @@
             return '<div class="voe-pop-result" data-pick="' + esc(JSON.stringify(it)) + '">' +
                 (thumb ? '<img src="' + esc(thumb) + '" alt="">' : '<img alt="">') +
                 '<div style="min-width:0"><div class="voe-pop-result-t">' + esc(it.title) + '</div>' +
-                '<div class="voe-pop-result-m">' + _kindLabel(it.kind) + (it.year ? ' · ' + esc(it.year) : '') + '</div></div></div>';
+                '<div class="voe-pop-result-m">' + (it.anime ? 'Anime' : _kindLabel(it.kind)) + (it.year ? ' · ' + esc(it.year) : '') + '</div></div></div>';
         }).join('');
         box.querySelectorAll('[data-pick]').forEach(function (row) {
             row.addEventListener('click', function () { setPreviewTitle(JSON.parse(row.getAttribute('data-pick'))); });
@@ -3538,7 +3538,8 @@
         Promise.all([one('movies'), one('shows'), one('anime')]).then(function (r) {
             var rows = [];
             (r[0] || []).forEach(function (m) { rows.push({ kind: 'movie', id: m.id, title: m.title, year: m.year, hasPoster: m.has_poster, tmdbId: m.tmdb_id }); });
-            (r[1] || []).concat(r[2] || []).forEach(function (s) { rows.push({ kind: 'show', id: s.id, title: s.title, year: s.year, hasPoster: s.has_poster, tmdbId: s.tmdb_id }); });
+            (r[1] || []).forEach(function (s) { rows.push({ kind: 'show', id: s.id, title: s.title, year: s.year, hasPoster: s.has_poster, tmdbId: s.tmdb_id }); });
+            (r[2] || []).forEach(function (s) { rows.push({ kind: 'show', anime: true, id: s.id, title: s.title, year: s.year, hasPoster: s.has_poster, tmdbId: s.tmdb_id }); });
             renderPreviewResults(box, rows);
         });
     }

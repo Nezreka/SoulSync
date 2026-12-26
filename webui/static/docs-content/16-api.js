@@ -4061,7 +4061,7 @@ for badges.
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| kind | string | no | — | \`movie\` for movie cards, \`show\` for shows grouped show → season → episode with wanted/done roll-ups. Omit for counts only. |
+| kind | string | no | — | \`movie\` for movie cards, \`show\` for shows grouped show → season → episode with wanted/done roll-ups, \`anime\` for anime shows the same way. While the anime folder is set \`show\` leaves anime out (with none, \`anime\` is empty and \`show\` is every show). Omit for counts only. |
 | search | string | no | \`""\` | Case-insensitive substring filter on title. |
 | sort | string | no | \`added\` | Movies: \`added\` (newest first), \`title\`, \`oldest\`. Shows add \`wanted\` (most episodes first). Unknown values fall back to \`added\`. |
 | page | int | no | \`1\` | Page number (min 1; non-numeric falls back to 1). |
@@ -4080,7 +4080,7 @@ where each episode carries \`episode_number\`, \`title\`, \`still_url\`,
 also annotated with live state (\`downloading_count\` / \`upgrade_count\` for
 shows) where known.
 
-Without \`kind\`: \`data\` is \`{"counts": {"movie", "show", "episode", "total"}}\`
+Without \`kind\`: \`data\` is \`{"counts": {"movie", "show", "episode", "total"}}\`, plus \`anime\` and \`anime_episode\` while the anime folder is set (\`show\` and \`episode\` then leave anime out; \`total\` is still every row)
 where \`total\` is movies + episodes and \`show\` is the distinct show count.
 
 \`\`\`json
@@ -4188,7 +4188,7 @@ show, one season, or one episode.
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| scope | string | **yes** | \`movie\` \\| \`show\` \\| \`season\` \\| \`episode\`. |
+| scope | string | **yes** | \`movie\` \\| \`show\` \\| \`anime\` \\| \`season\` \\| \`episode\`. \`anime\` is a whole show on the anime side, refused (\`400\`) when it isn't. |
 | tmdb_id | int | **yes** | TMDB id of the title. |
 | season_number | int | for \`season\`/\`episode\` | Which season. |
 | episode_number | int | for \`episode\` | Which episode. |
@@ -4225,7 +4225,7 @@ returns the grouped overview (shows/people/studios lists plus counts).
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| kind | string | no | — | \`show\`, \`person\`, or \`studio\`. Omit for the grouped overview. |
+| kind | string | no | — | \`show\`, \`anime\`, \`person\`, or \`studio\`. While the anime folder is set \`anime\` is the anime shows and \`show\` the rest, and \`counts\` carries \`anime\` (with none, \`anime\` is empty and \`show\` is every show). Omit for the grouped overview, which then has \`anime\` beside \`shows\`. |
 | search | string | no | \`""\` | Substring filter (paged mode). |
 | sort | string | no | \`default\` | Ordering (paged mode). |
 | page | int | no | \`1\` | Page number (paged mode). |
@@ -4262,7 +4262,7 @@ lands even if the episode expansion fails.
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| kind | string | **yes** | \`show\` \\| \`person\` \\| \`studio\`. |
+| kind | string | **yes** | \`show\` \\| \`anime\` \\| \`person\` \\| \`studio\`. \`anime\` follows a show on the anime side and is refused (\`400\`) when it isn't; it is stored as a show. |
 | tmdb_id | int | **yes** | TMDB id. |
 | title | string | **yes** | Non-blank display title. |
 | poster_url | string | no | Artwork URL. |
@@ -4299,7 +4299,7 @@ Unfollow a show, person, or studio.
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| kind | string | **yes** | \`show\` \\| \`person\` \\| \`studio\`. |
+| kind | string | **yes** | \`show\` \\| \`anime\` \\| \`person\` \\| \`studio\`. \`anime\` is refused (\`400\`) for a show that isn't anime. |
 | tmdb_id | int | **yes** | TMDB id. |
 
 **Response**

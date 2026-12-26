@@ -51973,6 +51973,29 @@ body.max-performance #page-particles-canvas {
     box-shadow: 0 2px 6px rgba(var(--accent-rgb), 0.3);
 }
 
+/* two badges on one nav button (the video watchlist and wishlist: anime
+   beside the rest): the pair sits where one badge would, anime after the rest */
+.dl-nav-badges {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+    display: flex;
+    gap: 4px;
+}
+
+.dl-nav-badges > .dl-nav-badge {
+    position: static;
+    transform: none;
+}
+
+/* anime's badge: the same pill, outlined, so it reads as its own count */
+.dl-nav-badge.dl-nav-badge--anime {
+    background: transparent;
+    color: rgb(var(--accent-rgb));
+    box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.7);
+}
+
 /* files waiting in quarantine with nothing downloading, or requests
    waiting on you (#2821) */
 .dl-nav-badge.dl-nav-badge--review,
@@ -61549,6 +61572,16 @@ html.nav-pending .side-toggle { visibility: hidden; }
     font-variant-numeric: tabular-nums;
     opacity: 0.7;
 }
+/* anime's count beside the rest, outlined like its badge in the sidebar */
+.nav-hub-count--anime {
+    padding: 0 6px;
+    border-radius: var(--radius-md);
+    line-height: 16px;
+    color: rgb(var(--accent-rgb));
+    box-shadow: inset 0 0 0 1px currentColor;
+    opacity: 1;
+}
+.nav-hub-tab[aria-current="page"] .nav-hub-count--anime { color: inherit; }
 .nav-hub-count--attention {
     padding: 0 6px;
     border-radius: var(--radius-md);
@@ -61785,6 +61818,17 @@ html[data-sidebar="collapsed"] .nav-button :is(.dl-nav-badge, .issues-nav-badge)
     font-size: 9px;
     line-height: 16px;
 }
+/* two counts: one in the top corner, anime's in the bottom one */
+html[data-sidebar="collapsed"] .nav-button .dl-nav-badges {
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    transform: none;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: space-between;
+}
+html[data-sidebar="collapsed"] .nav-button .dl-nav-badges > .dl-nav-badge { position: static; }
 
 /* A section header with no readable text is a dead control — you would be
    clicking a nameless chevron and items would vanish with no way to tell what

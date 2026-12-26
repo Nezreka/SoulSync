@@ -140,12 +140,15 @@ def register_routes(bp):
         filters: [{id, name, kind}] of the ones switched on with a folder.
         Names only, so any profile with video access can read it (the full
         config is the admin-only /libraries/folders). ``anime_side``: an
-        anime library is usable, so the library page has an Anime tab."""
+        anime library is usable, so the library page has an Anime tab.
+        ``anime`` marks the Anime and Anime 4K libraries (the Anime tabs'
+        filters list those, TV's the rest)."""
         from . import get_video_db
         from core.video.libraries import list_libraries
         try:
             db = get_video_db()
-            return jsonify({"libraries": [{"id": x["id"], "name": x["name"], "kind": x["kind"]}
+            return jsonify({"libraries": [{"id": x["id"], "name": x["name"], "kind": x["kind"],
+                                           "anime": x.get("builtin") in ("anime", "anime4k")}
                                           for x in list_libraries(db) if x["usable"]],
                             "anime_side": db.anime_side_on()})
         except Exception:

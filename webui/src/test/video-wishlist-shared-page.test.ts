@@ -6,7 +6,8 @@ import { extractFunction } from './vanilla-extract';
 
 /**
  * The video wishlist is a shared page, like Downloads: the React /wishlist route
- * on its Movies / TV / YouTube tabs. From the video sidebar it opens in place,
+ * on its Movies / TV / Anime / YouTube tabs (Anime only while an anime library
+ * is usable; the page itself falls back to TV without one). From the video sidebar it opens in place,
  * the shell side never flips, and a profile is let in by the VIDEO wishlist's
  * permission. These run the real functions out of video-side.js and init.js.
  */
@@ -41,7 +42,7 @@ function storage(initial: Record<string, string> = {}) {
 
 function sideFns(session: ReturnType<typeof storage>['api']) {
   const body = [
-    'var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, youtube: 1 };',
+    'var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, anime: 1, youtube: 1 };',
     extractFunction('lastVideoWishlistTab', SIDE),
     extractFunction('parseSharedPath', SIDE),
   ].join('\n');
@@ -83,6 +84,19 @@ describe('the sidebar hands off to the React page', () => {
     expect(SIDE_CSS).toContain(
       'body[data-side="video"][data-video-page="video-wishlist"] #video-page-host',
     );
+  });
+
+  it('the frozen VIDEO_WISHLIST_TABS above is the one video-side.js declares', () => {
+    expect(SIDE).toContain('var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, anime: 1, youtube: 1 };');
+  });
+
+  it('reopens on the Anime tab too', () => {
+    expect(
+      sideFns(storage({ 'soulsync.videoWishlistTab': 'anime' }).api).lastVideoWishlistTab(),
+    ).toBe('anime');
+    const s = storage();
+    expect(sideFns(s.api).parseSharedPath('/wishlist', '?media=anime')).toBe('video-wishlist');
+    expect(s.data['soulsync.videoWishlistTab']).toBe('anime');
   });
 
   it('reopens on the tab you last had, and on Movies when it knows nothing', () => {
@@ -150,7 +164,7 @@ describe('permissions follow the side the page is showing', () => {
   function access(profile: { allowedPages: string[] | null; sides: 'music' | 'video' | 'both' }) {
     // the real init.js functions, over a stub of the profile state they read
     const body = [
-      "var SHARED_VIDEO_VIEWS = { wishlist: { media: ['movies', 'tv', 'youtube'], videoPage: 'video-wishlist' } };",
+      "var SHARED_VIDEO_VIEWS = { wishlist: { media: ['movies', 'tv', 'anime', 'youtube'], videoPage: 'video-wishlist' } };",
       extractFunction('isPageAccessAllowed', INIT),
     ].join('\n');
     const isPageAllowed = (id: string) =>
@@ -166,13 +180,14 @@ describe('permissions follow the side the page is showing', () => {
 
   it('the frozen SHARED_VIDEO_VIEWS above is the one init.js declares', () => {
     expect(INIT).toContain(
-      "    wishlist: { media: ['movies', 'tv', 'youtube'], videoPage: 'video-wishlist' },",
+      "    wishlist: { media: ['movies', 'tv', 'anime', 'youtube'], videoPage: 'video-wishlist' },",
     );
   });
 
   it('a video-only profile reaches the video wishlist without the music one', () => {
     const can = access({ allowedPages: ['video-wishlist'], sides: 'video' });
     expect(can('wishlist', '?media=tv')).toBe(true);
+    expect(can('wishlist', '?media=anime')).toBe(true);
     expect(can('wishlist', '?media=movies&q=dune')).toBe(true);
     expect(can('wishlist', '')).toBe(false); // the music wishlist is still theirs to be denied
     expect(can('wishlist', '?media=music')).toBe(false);

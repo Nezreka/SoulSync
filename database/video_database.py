@@ -4000,6 +4000,28 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def show_types_known(self, tmdb_ids) -> set:
+        """The TMDB ids whose type SoulSync already knows: a library row on
+        any server, or a stored type (show_type_hints). For the rest only
+        TMDB's own row can say. Never raises."""
+        tmdbs = sorted({int(t) for t in tmdb_ids if str(t).isdigit()})
+        if not tmdbs:
+            return set()
+        conn = self._get_connection()
+        try:
+            out = set()
+            for i in range(0, len(tmdbs), 500):
+                chunk = json.dumps(tmdbs[i:i + 500])
+                out |= {int(r[0]) for r in conn.execute(
+                    "SELECT j.value FROM json_each(?) j WHERE EXISTS (SELECT 1 FROM shows s "
+                    "WHERE s.tmdb_id = j.value) OR EXISTS (SELECT 1 FROM show_type_hints h "
+                    "WHERE h.tmdb_id = j.value)", (chunk,))}
+            return out
+        except sqlite3.Error:
+            return set()
+        finally:
+            conn.close()
+
     def anime_side_on(self) -> bool:
         """An anime library is usable (the anime folder is set), so the
         library page has an Anime tab and its counts split shows from anime
@@ -13652,9 +13674,27 @@ class VideoDatabase:
                         "date_added": None, "auto": True})
         return out
 
+    def anime_watchlist_tmdb_ids(self, shows) -> set:
+        """Which effective-watchlist show rows (_effective_shows) are on the
+        anime side: a follow by its TMDB id (anime_tmdb_sql, as its wishlist
+        rows are), an airing library row by that row itself (anime_side_sql,
+        on the active server). Empty while no anime library is usable."""
+        auto = [r["library_id"] for r in shows if r.get("auto") and r.get("library_id") is not None]
+        follows = [r["tmdb_id"] for r in shows if not r.get("auto") and r.get("tmdb_id") is not None]
+        if not auto and not follows:
+            return set()
+        refs = self.anime_side_refs(show_ids=auto, tmdb_ids=follows)
+        return {r["tmdb_id"] for r in shows
+                if (r.get("library_id") in refs["ids"] if r.get("auto") else r.get("tmdb_id") in refs["tmdb_ids"])}
+
     def list_watchlist(self, kind: str | None = None, server_source=None, profile_id: int = 1) -> list[dict]:
         """Effective watchlist. Shows include the airing-library default; people and
-        studios are explicit follows only."""
+        studios are explicit follows only.
+
+        kind='anime' is the shows on the anime side (anime_watchlist_tmdb_ids)
+        and kind='show' the rest, so every show is on exactly one tab; while no
+        anime library is usable anime is empty and show is every show. no kind
+        lists every show. an anime row is still kind 'show'."""
         conn = self._get_connection()
         try:
             people = []
@@ -13671,16 +13711,17 @@ class VideoDatabase:
                         "FROM video_watchlist WHERE profile_id=? AND kind='studio' AND state='follow' "
                         "ORDER BY date_added DESC, id DESC", (int(profile_id),)):
                     d = dict(r); d["kind"] = "studio"; studios.append(d)
-            shows = self._effective_shows(conn, server_source, profile_id) if kind in (None, "show") else []
-            if kind == "person":
-                return people
-            if kind == "studio":
-                return studios
-            if kind == "show":
-                return shows
-            return shows + people + studios
+            shows = self._effective_shows(conn, server_source, profile_id) if kind in (None, "show", "anime") else []
         finally:
             conn.close()
+        if kind == "person":
+            return people
+        if kind == "studio":
+            return studios
+        if kind in ("show", "anime"):
+            anime = self.anime_watchlist_tmdb_ids(shows)
+            return [r for r in shows if (r["tmdb_id"] in anime) == (kind == "anime")]
+        return shows + people + studios
 
     def watchlist_state(self, kind: str, tmdb_ids, server_source=None, profile_id: int = 1) -> dict:
         """{tmdb_id: True} for ids that are watched — explicit follow OR (for
@@ -13716,6 +13757,11 @@ class VideoDatabase:
     def watchlist_counts(self, server_source=None, profile_id: int = 1) -> dict:
         """{'show': n, 'person': n, 'studio': n, 'total': n} over the EFFECTIVE watchlist.
 
+        While an anime library is usable anime is counted apart, as the
+        watchlist's Anime tab lists it (anime_watchlist_tmdb_ids): 'anime'
+        beside 'show', which leaves it out. 'total' is still every row. With
+        none, the shape is as it was.
+
         COUNT queries, not list materialization: this used to call
         list_watchlist() three times just for len() — and the show pass runs
         _effective_shows with two correlated episode-count subqueries PER
@@ -13733,8 +13779,17 @@ class VideoDatabase:
 
             people = _follows("person")
             studios = _follows("studio")
-            shows = _follows("show")
-            auto_sql = ("SELECT COUNT(DISTINCT s.tmdb_id) FROM shows s "
+            anime_on = bool(conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0])
+            # a follow is on a side by its TMDB id
+            follow_side = anime_tmdb_sql("w.tmdb_id", gated=False) if anime_on else "0"
+            follows = {int(r[0]): r[1] for r in conn.execute(
+                "SELECT " + follow_side + " AS anime, COUNT(*) FROM video_watchlist w "
+                "WHERE w.profile_id=? AND w.kind='show' AND w.state='follow' GROUP BY anime",
+                (int(profile_id),))}
+            # an airing library show by the row the list keeps for its TMDB id
+            # (the first by name, as _effective_shows reads them)
+            auto_sql = ("SELECT s.id, s.tmdb_id, ROW_NUMBER() OVER (PARTITION BY s.tmdb_id "
+                        "ORDER BY COALESCE(s.sort_title, s.title) COLLATE NOCASE, s.id) AS rn FROM shows s "
                         "WHERE s.tmdb_id IS NOT NULL AND " + self._ACTIVE_SHOW_SQL +
                         " AND s.tmdb_id NOT IN (SELECT tmdb_id FROM video_watchlist "
                         "WHERE profile_id=? AND kind='show' AND state IN ('follow', 'mute'))")
@@ -13742,9 +13797,17 @@ class VideoDatabase:
             if server_source:
                 auto_sql += " AND s.server_source = ?"
                 args.append(server_source)
-            shows += conn.execute(auto_sql, args).fetchone()[0]
-            return {"show": shows, "person": people, "studio": studios,
-                    "total": shows + people + studios}
+            auto_side = anime_side_sql("a", gated=False) if anime_on else "0"
+            autos = {int(r[0]): r[1] for r in conn.execute(
+                "WITH a AS MATERIALIZED (" + auto_sql + ") SELECT " + auto_side + " AS anime, COUNT(*) "
+                "FROM a WHERE a.rn = 1 GROUP BY anime", args)}
+            shows = follows.get(0, 0) + autos.get(0, 0)
+            anime = follows.get(1, 0) + autos.get(1, 0)
+            out = {"show": shows, "person": people, "studio": studios,
+                   "total": shows + anime + people + studios}
+            if anime_on:
+                out["anime"] = anime
+            return out
         finally:
             conn.close()
 
@@ -13775,15 +13838,17 @@ class VideoDatabase:
         Shows also answer ``facets``: how many are missing episodes, complete and
         not in the library, over the whole list (not the search), for the page's
         chips. ``show_filter`` narrows to one of WATCHLIST_SHOW_FILTERS; anything
-        else is every show."""
+        else is every show. kind='anime' is the anime shows (see list_watchlist)
+        and answers the same way."""
         try:
             page = max(1, int(page or 1))
             limit = max(1, min(200, int(limit or 60)))
         except (TypeError, ValueError):
             page, limit = 1, 60
-        items = self.list_watchlist(kind, server_source=server_source, profile_id=profile_id) if kind in ("show", "person", "studio") else []
+        shows = kind in ("show", "anime")
+        items = self.list_watchlist(kind, server_source=server_source, profile_id=profile_id) if kind in ("show", "anime", "person", "studio") else []
         facets = None
-        if kind == "show":
+        if shows:
             facets = {"all": len(items), "missing": 0, "complete": 0, "unowned": 0,
                       "missing_episodes": 0}
             for it in items:
@@ -13797,7 +13862,7 @@ class VideoDatabase:
             items = [it for it in items if s in (it.get("title") or "").lower()]
         if sort == "added":   # opt-in: explicit follows (have a date) newest-first
             items.sort(key=lambda it: (it.get("date_added") or ""), reverse=True)
-        elif sort == "missing" and kind == "show":
+        elif sort == "missing" and shows:
             # the furthest behind first; ties (and everything complete) by name
             items.sort(key=lambda it: (
                 -(self._watchlist_show_gap(it) if it.get("library_id") is not None else 0),
@@ -14410,30 +14475,39 @@ class VideoDatabase:
 
     def clear_wishlist(self, kind: str, profile_id: int = 1) -> int:
         """Empty an entire wishlist tab in one go. ``kind`` is the user-facing tab:
-        'movie' | 'show' (TV) | 'youtube'. Only the caller's profile is cleared.
-        Returns the number of rows removed."""
-        dbkind = {"movie": "movie", "show": "episode", "youtube": "video"}.get(kind)
+        'movie' | 'show' (TV) | 'anime' | 'youtube'. Only the caller's profile is
+        cleared. While an anime library is usable TV and Anime each clear only
+        their own shows' episodes (anime_tmdb_sql); with none, TV clears every
+        episode and Anime nothing. Returns the number of rows removed."""
+        dbkind = {"movie": "movie", "show": "episode", "anime": "episode", "youtube": "video"}.get(kind)
         if not dbkind:
             return 0
+        side = {"show": " AND NOT " + anime_tmdb_sql("video_wishlist.tmdb_id"),
+                "anime": " AND " + anime_tmdb_sql("video_wishlist.tmdb_id")}.get(kind, "")
         conn = self._get_connection()
         try:
-            cur = conn.execute("DELETE FROM video_wishlist WHERE profile_id=? AND kind=?",
+            cur = conn.execute("DELETE FROM video_wishlist WHERE profile_id=? AND kind=?" + side,
                                (int(profile_id), dbkind,))
             conn.commit()
             return cur.rowcount
         finally:
             conn.close()
 
-    def wishlist_export_items(self, profile_id: int = 1, kinds=None) -> list:
+    def wishlist_export_items(self, profile_id: int = 1, kinds=None, anime=None) -> list:
         """Every wanted row of a profile's video wishlist for an export, oldest
         first and grouped the way the page reads (a show's episodes together).
-        ``kinds`` limits it to some of movie / episode / video."""
+        ``kinds`` limits it to some of movie / episode / video. ``anime`` True
+        keeps only anime shows' episodes, False leaves them out (the TV and
+        Anime tabs; anime_tmdb_sql, so with no anime library False keeps
+        every episode and True none)."""
         sql = ("SELECT kind, tmdb_id, title, year, release_date, season_number, episode_number, "
                "episode_title, air_date, status, date_added FROM video_wishlist WHERE profile_id = ?")
         params: list = [int(profile_id)]
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             params.extend(kinds)
+        if anime is not None:
+            sql += (" AND " if anime else " AND NOT ") + anime_tmdb_sql("video_wishlist.tmdb_id")
         sql += (" ORDER BY CASE kind WHEN 'movie' THEN 0 WHEN 'episode' THEN 1 ELSE 2 END, "
                 "title COLLATE NOCASE, season_number, episode_number, date_added")
         conn = self._get_connection()
@@ -14444,22 +14518,40 @@ class VideoDatabase:
 
     def wishlist_counts(self, profile_id: int | None = 1) -> dict:
         """{'movie': n, 'show': n, 'episode': n, 'total': movies+episodes}.
-        ``profile_id=None``: everyone's, each title once (#2517)."""
+        ``profile_id=None``: everyone's, each title once (#2517).
+
+        While an anime library is usable anime is counted apart, as the
+        wishlist's Anime tab lists it (anime_tmdb_sql): 'anime' (shows) and
+        'anime_episode' beside them, with 'show' and 'episode' leaving anime
+        out, in everyone's view too. 'total' is still every row. With none,
+        the shape is as it was."""
         conn = self._get_connection()
         try:
             if profile_id is None:
                 movie = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE kind='movie' AND "
                                      + self._EVERYONE_MOVIE).fetchone()["c"]
-                episode = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE kind='episode' AND "
-                                       + self._EVERYONE_EPISODE).fetchone()["c"]
-                shows = conn.execute("SELECT COUNT(DISTINCT tmdb_id) c FROM video_wishlist "
-                                     "WHERE kind='episode'").fetchone()["c"]
-                return {"movie": movie, "show": shows, "episode": episode, "total": movie + episode}
-            pid = (int(profile_id),)
-            movie = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='movie'", pid).fetchone()["c"]
-            episode = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='episode'", pid).fetchone()["c"]
-            shows = conn.execute("SELECT COUNT(DISTINCT tmdb_id) c FROM video_wishlist WHERE profile_id=? AND kind='episode'", pid).fetchone()["c"]
-            return {"movie": movie, "show": shows, "episode": episode, "total": movie + episode}
+                # one row per episode, whoever wants it
+                whose, whose_args = self._EVERYONE_EPISODE, ()
+            else:
+                pid = (int(profile_id),)
+                movie = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='movie'",
+                                     pid).fetchone()["c"]
+                whose, whose_args = "w.profile_id=?", pid
+            out = {"movie": movie}
+            anime_on = bool(conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0])
+            side = anime_tmdb_sql("t.tmdb_id", gated=False) if anime_on else "0"
+            # each show's side once, then its episodes summed on that side
+            by_side = {int(r[0]): (r[1], r[2]) for r in conn.execute(
+                "WITH t AS MATERIALIZED (SELECT w.tmdb_id, COUNT(*) AS n FROM video_wishlist w "
+                "WHERE w.kind='episode' AND " + whose + " GROUP BY w.tmdb_id) "
+                "SELECT " + side + " AS anime, COUNT(t.tmdb_id), SUM(t.n) FROM t GROUP BY anime", whose_args)}
+            shows, episode = by_side.get(0, (0, 0))
+            out.update(show=shows or 0, episode=episode or 0)
+            if anime_on:
+                anime, anime_episode = by_side.get(1, (0, 0))
+                out.update(anime=anime or 0, anime_episode=anime_episode or 0)
+            out["total"] = movie + sum((n or 0) for _s, n in by_side.values())
+            return out
         finally:
             conn.close()
 
@@ -14684,7 +14776,12 @@ class VideoDatabase:
         pagination} like the other paged queries.
 
         ``profile_id=None`` is everyone's (#2517, an admin's view): each title
-        once, with ``wanted_by`` = the profile ids whose wishlist has it."""
+        once, with ``wanted_by`` = the profile ids whose wishlist has it.
+
+        kind='anime' is the shows on the anime side (anime_tmdb_sql) and
+        kind='show' the rest, so every show is on exactly one tab, in
+        everyone's view too. while no anime library is usable anime is empty
+        and show is every show. an anime card is still kind 'show'."""
         everyone = profile_id is None
         try:
             page = max(1, int(page or 1))
@@ -14744,8 +14841,16 @@ class VideoDatabase:
             else:   # shows (grouped from episode rows)
                 if everyone:
                     where, args = ["kind='episode'", self._EVERYONE_EPISODE], []
+                    pool, pool_args = "kind='episode'", []
                 else:
                     where, args = ["kind='episode'", "profile_id=?"], [int(profile_id)]
+                    pool, pool_args = "profile_id=? AND kind='episode'", [int(profile_id)]
+                # each show's side judged once, not once per episode row
+                anime_ids = ("(SELECT t.tmdb_id FROM (SELECT DISTINCT tmdb_id FROM video_wishlist "
+                             "WHERE " + pool + ") t WHERE " + anime_tmdb_sql("t.tmdb_id") + ")")
+                where.append("tmdb_id IN " + anime_ids if kind == "anime"
+                             else "(tmdb_id IS NULL OR tmdb_id NOT IN " + anime_ids + ")")
+                args.extend(pool_args)
                 if vlib:
                     where.append(lib_sql("show")); args.append(vlib)
                 if s:
@@ -16240,11 +16345,18 @@ class VideoDatabase:
         wishlist. that's them saying they don't want it anymore: their open
         approved requests it covers get a ``wish_removed`` history line, and
         keep_monitored never puts the wish back. ``scope`` is the wishlist's
-        (movie | show | season | episode), or 'all-movie' / 'all-show' for
-        clearing a tab. returns requests marked."""
+        (movie | show | season | episode), or 'all-movie' / 'all-show' /
+        'all-anime' for clearing a tab: while an anime library is usable the
+        TV tab's clear covers the shows that aren't anime and the Anime tab's
+        the anime ones, as the tabs list them (anime_tmdb_sql). returns
+        requests marked."""
         if scope in ("movie", "all-movie"):
             kinds, extra, args = ("movie",), "", []
-        elif scope in ("show", "all-show"):
+        elif scope == "all-show":
+            kinds, extra, args = ("show", "episode"), " AND NOT " + anime_tmdb_sql("video_requests.tmdb_id"), []
+        elif scope == "all-anime":
+            kinds, extra, args = ("show", "episode"), " AND " + anime_tmdb_sql("video_requests.tmdb_id"), []
+        elif scope == "show":
             kinds, extra, args = ("show", "episode"), "", []
         elif scope == "season":
             kinds, extra, args = ("episode", "show"), " AND (kind='show' OR season_number=?)", [season_number]

@@ -95,6 +95,7 @@ describe('the overlay studio preview search', () => {
       OVERLAYS.indexOf('function loadRandomPreview('),
     );
     expect(search).toContain("Promise.all([one('movies'), one('shows'), one('anime')])");
-    expect(search).toContain('(r[1] || []).concat(r[2] || [])');
+    // still a show underneath, labelled anime
+    expect(search).toContain("rows.push({ kind: 'show', anime: true,");
   });
 });
