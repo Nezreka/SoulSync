@@ -128,7 +128,17 @@ beforeEach(() => {
     h.engine[k] = vi.fn();
   h.engine.getState = vi.fn(() => h.state);
   h.engine.place = vi.fn(() => 5);
-  for (const k of ['listen', 'join', 'get', 'state', 'changeSong', 'leave', 'remove', 'chat'])
+  for (const k of [
+    'listen',
+    'join',
+    'get',
+    'state',
+    'changeSong',
+    'leave',
+    'remove',
+    'chat',
+    'invite',
+  ])
     h.api[k] = vi.fn(async () => party());
 });
 afterEach(async () => {
@@ -201,7 +211,7 @@ describe('the room', () => {
     const asked = song(9, { added_by: 2, profile: { name: 'Ben' } });
     const sheet = await open(party({}, { suggestions: [asked] }));
     expect(within(sheet).getByText('2 listening')).toBeInTheDocument();
-    expect(within(sheet).queryByText('Cleo')).toBeNull();
+    expect(within(sheet).queryByText('Cleo', { selector: 'li *' })).toBeNull();
     expect(within(sheet).getByText('Someone · from Ben')).toBeInTheDocument();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Add Song 9 to the queue' }));
     fireEvent.click(within(sheet).getByRole('button', { name: 'Turn down Song 9' }));
@@ -217,6 +227,30 @@ describe('the room', () => {
     });
     expect(h.api.remove).toHaveBeenCalledWith('room');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('anyone asks more people along, each of them once', async () => {
+    const sheet = await open(party({ is_host: false }));
+    const faces = await within(sheet).findByRole('group', { name: 'Invite more people' });
+    // Ben is here already
+    expect(within(faces).queryByText('Ben')).toBeNull();
+    const cleo = within(faces).getByRole('checkbox', { name: 'Cleo' });
+    fireEvent.click(cleo);
+    fireEvent.click(cleo);
+    await waitFor(() => expect(cleo).toBeChecked());
+    expect(h.api.invite.mock.calls).toEqual([['room', [3]]]);
+  });
+
+  it("an invite that didn't go out can be sent again", async () => {
+    h.api.invite.mockRejectedValueOnce(new Error('No connection'));
+    const sheet = await open(party());
+    const cleo = await within(sheet).findByRole('checkbox', { name: 'Cleo' });
+    fireEvent.click(cleo);
+    await waitFor(() => expect(h.said.at(-1)?.text).toBe('No connection'));
+    expect(cleo).not.toBeChecked();
+    fireEvent.click(cleo);
+    await waitFor(() => expect(cleo).toBeChecked());
+    expect(h.api.invite).toHaveBeenCalledTimes(2);
   });
 
   it('a guest can take back their own, talk and leave, and no more', async () => {

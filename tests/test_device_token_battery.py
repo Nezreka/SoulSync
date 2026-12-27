@@ -397,6 +397,7 @@ OPTED_IN = {
     "devices.device_sign_out": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
+    "player.invite_to_watch_party": A.PLAYBACK,
     "player.create_watch_party": A.PLAYBACK,
     "player.get_watch_party": A.PLAYBACK,
     "player.join_watch_party": A.PLAYBACK,

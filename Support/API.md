@@ -1366,6 +1366,7 @@ A listening party is a watch party with music in it, on the same routes.
 - `GET /api/player/parties/<id>?rev=N`: the party with `music`: `{song_id, adds, finished, rev, can_add: "yes"|"suggest"|"no", songs, suggestions}`. With the `rev` you have, an unchanged `songs` and `suggestions` are left out. A song this profile may not play has `may_play: false` and no name; it keeps its turn.
 - `POST /api/player/parties/<id>/songs` `{tracks: [ids], where?: "end"|"next"|"now"}`: `{party, added: "queue"|"suggested"}`.
 - `POST /api/player/parties/<id>/songs/<song_id>` `{action: "move"|"remove"|"accept"|"dismiss", before?}`: `{party}`.
+- `POST /api/player/parties/<id>/invite` `{invite: [profile ids]}`: tells more people about it, from anyone in it. Watch parties too. `{invited: [ids]}` leaves out the ones there already.
 
 #### Guide channels and your lineup
 

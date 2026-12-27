@@ -297,7 +297,7 @@ def test_every_player_route_declares_its_access():
     # playlists includes pinning one and putting them in your own order
     # own includes the watchlist sync's 8 (#2845), when those channels are on (2),
     # and the equalizer's curves and headphones (3, #3059)
-    assert len(own) == 86 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
+    assert len(own) == 87 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:

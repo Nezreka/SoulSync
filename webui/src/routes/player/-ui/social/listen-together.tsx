@@ -6,7 +6,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 
 import { currentPlace } from '@/platform/place';
 import { visiting } from '@/platform/share-visit';
@@ -14,6 +14,7 @@ import { appURL } from '@/platform/url-base';
 
 import type { PlayItem } from '../../-engine/types';
 import type { PartyAdds, PartySong } from '../../-player.api';
+import type { SocialPerson } from '../../-player.types';
 
 import { remoteImage } from '../../-lib/images';
 import {
@@ -85,6 +86,52 @@ const CONTROL: { value: 'host' | 'everyone'; label: string }[] = [
   { value: 'host', label: 'Host' },
   { value: 'everyone', label: 'Everyone' },
 ];
+
+/** faces to pick from. ``onPick`` says who, picked or not */
+function People({
+  list,
+  title,
+  chosen,
+  onPick,
+}: {
+  list: SocialPerson[];
+  title: string;
+  chosen: number[];
+  onPick: (id: number) => void;
+}) {
+  const label = useId();
+  if (!list.length) return null;
+  return (
+    <>
+      <h3 className={s.label} id={label}>
+        {title}
+      </h3>
+      <div className={e.people} role="group" aria-labelledby={label}>
+        {list.map((p) => {
+          const on = chosen.includes(p.id);
+          return (
+            <label key={p.id} className={e.person} data-on={on ? 'true' : undefined}>
+              <input
+                type="checkbox"
+                className={e.personBox}
+                checked={on}
+                onChange={() => onPick(p.id)}
+                data-nav
+              />
+              <span className={e.personFace}>
+                <Avatar who={p} size={48} />
+                <span className={e.personCheck} aria-hidden="true">
+                  <CheckIcon />
+                </span>
+              </span>
+              <span className={e.personName}>{p.name}</span>
+            </label>
+          );
+        })}
+      </div>
+    </>
+  );
+}
 
 function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void }) {
   const social = useSocial();
@@ -166,38 +213,14 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
           onPick={setControl}
         />
       </Row>
-      {list.length ? (
-        <>
-          <h3 className={s.label} id="listen-invite">
-            Invite
-          </h3>
-          <div className={e.people} role="group" aria-labelledby="listen-invite">
-            {list.map((p) => {
-              const on = invite.includes(p.id);
-              return (
-                <label key={p.id} className={e.person} data-on={on ? 'true' : undefined}>
-                  <input
-                    type="checkbox"
-                    className={e.personBox}
-                    checked={on}
-                    onChange={() =>
-                      setInvite((was) => (on ? was.filter((x) => x !== p.id) : [...was, p.id]))
-                    }
-                    data-nav
-                  />
-                  <span className={e.personFace}>
-                    <Avatar who={p} size={48} />
-                    <span className={e.personCheck} aria-hidden="true">
-                      <CheckIcon />
-                    </span>
-                  </span>
-                  <span className={e.personName}>{p.name}</span>
-                </label>
-              );
-            })}
-          </div>
-        </>
-      ) : null}
+      <People
+        list={list}
+        title="Invite"
+        chosen={invite}
+        onPick={(id) =>
+          setInvite((was) => (was.includes(id) ? was.filter((x) => x !== id) : [...was, id]))
+        }
+      />
     </Sheet>
   );
 }
@@ -303,6 +326,32 @@ function Chat({ room }: { room: ListeningRoom }) {
         </button>
       </form>
     </>
+  );
+}
+
+/** the ones who aren't here yet. a tap asks them at once, and only once */
+function InviteMore({ room }: { room: ListeningRoom }) {
+  const social = useSocial();
+  const people = useQuery({ ...socialPeopleQuery(), enabled: !!social });
+  const [asked, setAsked] = useState<number[]>([]);
+  const here = new Set(peopleHere(room).map((m) => m.profile_id));
+  const ask = async (id: number) => {
+    if (asked.includes(id)) return;
+    setAsked((was) => [...was, id]);
+    try {
+      await watchPartyApi.invite(room.party.id, [id]);
+    } catch (err) {
+      setAsked((was) => was.filter((x) => x !== id));
+      notify(err instanceof Error && err.message ? err.message : "That didn't send", 'error');
+    }
+  };
+  return (
+    <People
+      list={(people.data ?? []).filter((p) => !here.has(p.id))}
+      title="Invite more people"
+      chosen={asked}
+      onPick={(id) => void ask(id)}
+    />
   );
 }
 
@@ -444,6 +493,8 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
           </ul>
         </>
       ) : null}
+
+      <InviteMore room={room} />
 
       <Chat room={room} />
     </Sheet>

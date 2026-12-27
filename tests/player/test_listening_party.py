@@ -426,6 +426,27 @@ def test_only_people_who_may_play_music_are_invited(db, monkeypatch):
     assert told == [("Ana", [MEMBER])]
 
 
+def test_more_people_are_invited_later_by_anyone_in_the_room(web, monkeypatch):
+    from api import player
+    ask, t, who = web
+    told = []
+    monkeypatch.setattr(player, "_tell_party_guests", lambda party, by, invite, _who: told.append((by, invite)))
+    made = ask(HOST, "POST", "", {"item_type": "track", "tracks": [t["Geyser"]]})[1]["party"]
+    told.clear()
+    room = f"/{made['id']}/invite"
+    # someone outside it can't send invitations in its name
+    assert ask(MEMBER, "POST", room, {"invite": [STRANGER]})[0] == 400
+    ask(MEMBER, "POST", f"/{made['id']}/join", {})
+    # the host is here already, and the rest isn't a profile
+    status, body = ask(MEMBER, "POST", room, {"invite": [HOST, STRANGER, "x", True]})
+    assert (status, body["invited"], told) == (200, [STRANGER], [(MEMBER, [STRANGER])])
+    assert ask(MEMBER, "POST", room, {"invite": "3"})[1]["invited"] == []
+    assert ask(MEMBER, "POST", "/nope/invite", {"invite": [STRANGER]})[0] == 404
+    who["music"] = False
+    assert ask(MEMBER, "POST", room, {"invite": [STRANGER]})[0] == 404
+    assert len(told) == 1
+
+
 def test_an_invitation_says_listen(db, monkeypatch):
     from core.player import notifications as N
     told = []
