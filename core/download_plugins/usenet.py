@@ -153,6 +153,21 @@ def remove_imported_album_job(job_id: str, label: str = '') -> bool:
     mode = _remove_completed_mode()
     if mode == remove_completed.OFF or not job_id:
         return False
+    # a track that was picked on its own can follow the album's job by now: its
+    # files are in the same folder
+    conn = _grabs_conn()
+    if conn is not None:
+        try:
+            waiting = _job_still_needed(conn, str(job_id), '', for_album=True)
+        except Exception as e:  # noqa: BLE001 - no answer: nobody else is known to need it
+            logger.debug("remove completed: sharer check failed for %s: %s", job_id, e)
+            waiting = 0
+        finally:
+            conn.close()
+        if waiting:
+            logger.info("Remove Completed: keeping usenet job %s, %d track(s) from the "
+                        "same release still to import", label or job_id, waiting)
+            return False
     removed = _remove_job(job_id, mode, label=label)
     if removed:
         _forget_shared_job(job_id)
@@ -271,15 +286,49 @@ def _normalize_usenet_job_name(name: Optional[str]) -> str:
     return text.casefold()
 
 
+def _our_client_jobs(job_ids: List[str]) -> set:
+    """which of these client jobs SoulSync sent itself and isn't cancelling.
+    the client is often shared with Lidarr and others: their job may have the
+    same release name, and following it would let Remove Completed or a cancel
+    take their files away"""
+    conn = _grabs_conn()
+    if conn is None or not job_ids:
+        return set()
+    try:
+        marks = ','.join('?' * len(job_ids))
+        rows = conn.execute(
+            f"""SELECT external_job_id, status FROM acquisition_grabs
+                 WHERE source='usenet' AND external_job_id IN ({marks})""",  # noqa: S608
+            job_ids).fetchall()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("grab lookup for client jobs failed: %s", exc)
+        return set()
+    finally:
+        conn.close()
+    going = {str(job) for job, status in rows if status == 'cancel_pending'}
+    return {str(job) for job, _status in rows} - going
+
+
+def _folder_has_release(folder: Path) -> bool:
+    """audio in it, or an archive that may hold some. an importer that moves
+    the files leaves an empty folder behind, and following that job would fail
+    every time instead of downloading again"""
+    from core.archive_pipeline import ARCHIVE_EXTENSIONS, AUDIO_EXTENSIONS
+    if folder.is_file():
+        return folder.suffix.lower() in (AUDIO_EXTENSIONS | ARCHIVE_EXTENSIONS)
+    return any(p.suffix.lower() in (AUDIO_EXTENSIONS | ARCHIVE_EXTENSIONS)
+               for p in folder.rglob('*') if p.is_file())
+
+
 def _find_reusable_client_job(
     adapter: Any,
     release_title: Optional[str],
     file_size: int = 0,
 ) -> Optional[str]:
-    """Return an existing client ``job_id`` when the Usenet client is already
-    downloading this exact structured release (or holds its completed folder
-    on disk), preventing ``<job>.1`` / ``<job>.2`` duplicate grabs across
-    restarts or parallel flows."""
+    """Return an existing client ``job_id`` of ours when the Usenet client is
+    already downloading this exact structured release (or holds its completed
+    folder on disk), preventing ``<job>.1`` / ``<job>.2`` duplicate grabs
+    across restarts or parallel flows."""
     if not release_title:
         return None
     # Require structured release evidence (year + format/group marker) so a
@@ -299,11 +348,12 @@ def _find_reusable_client_job(
         return None
 
     expected_size = int(file_size) if file_size and int(file_size) > 0 else 0
+    statuses = [st for st in statuses
+                if _normalize_usenet_job_name(getattr(st, 'name', None)) == target_name]
+    ours = _our_client_jobs([str(getattr(st, 'id', '') or '').strip() for st in statuses])
     for st in statuses:
         job_id = str(getattr(st, 'id', '') or '').strip()
-        if not job_id or getattr(st, 'removed_by_user', False):
-            continue
-        if _normalize_usenet_job_name(getattr(st, 'name', None)) != target_name:
+        if job_id not in ours or getattr(st, 'removed_by_user', False):
             continue
         reported_size = int(getattr(st, 'size', 0) or 0)
         if expected_size > 0 and reported_size > 0:
@@ -316,15 +366,19 @@ def _find_reusable_client_job(
         if state in _COMPLETE_STATES:
             save_path = getattr(st, 'save_path', None)
             if save_path:
-                resolved = resolve_reported_save_path(str(save_path))
-                if resolved and Path(resolved).exists():
-                    return job_id
+                try:
+                    resolved = resolve_reported_save_path(str(save_path))
+                    if resolved and _folder_has_release(Path(resolved)):
+                        return job_id
+                except OSError as exc:  # a folder we may not read: download it again
+                    logger.debug("couldn't look into %s: %s", save_path, exc)
     return None
 
 
-def _job_still_needed(conn, job_id: str, download_id: str) -> int:
-    """how many OTHER track grabs on this client job still need its files:
-    not cancelled or failed, and not yet imported (``removal_ready``)."""
+def _job_still_needed(conn, job_id: str, download_id: str, *, for_album: bool = False) -> int:
+    """how many OTHER grabs on this client job still need its files: not
+    cancelled or failed, and not yet imported (``removal_ready``).
+    ``for_album``: an album that has its copies is done with the job"""
     import json as _json
     rows = conn.execute(
         """SELECT context_json, status FROM acquisition_grabs
@@ -338,7 +392,11 @@ def _job_still_needed(conn, job_id: str, download_id: str) -> int:
             ctx = _json.loads(context_json or '{}')
         except (TypeError, ValueError):
             ctx = {}
-        if not (isinstance(ctx, dict) and ctx.get('removal_ready')):
+        if not isinstance(ctx, dict):
+            ctx = {}
+        if for_album and status == 'completed' and ctx.get('flow') == 'album_bundle':
+            continue
+        if not ctx.get('removal_ready'):
             needed += 1
     return needed
 
@@ -422,7 +480,8 @@ def _grabs_conn():
         return None
 
 
-_SETTLED_DOWNLOAD_TTL_SECONDS = 3600.0
+# a batch that waits its turn behind a slow import still finds its files here
+_SETTLED_DOWNLOAD_TTL_SECONDS = 6 * 3600.0
 
 
 def _is_settled_state(state: Any) -> bool:
@@ -1020,7 +1079,8 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             self._update_grab(download_id, external_job_id=job_id,
                               client=adapter.__class__.__name__)
             with self._lock:
-                followed = any(
+                # an album has no row in here
+                followed = shared.get('album') or any(
                     not _cancel_requested(self.active_downloads.get(m))
                     for m in shared['members'] if m != download_id)
             if followed or adopted_existing_job:
@@ -1588,6 +1648,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         )
         grab_id = str(uuid.uuid4())
         leader, shared = _claim_shared_job(shared_keys, grab_id)
+        shared['album'] = True
         job_id = None
         fetch_error = None
         if not leader:
