@@ -2028,13 +2028,14 @@ def keyword_titles():
 @device_playback
 @requires("music.access")
 def player_playlists():
-    """this profile's music playlists: yours (Liked Songs first) and mirrored"""
+    """this profile's music playlists: yours (Liked Songs first) and mirrored.
+    ``may_create``: an app can make one here, older servers don't say"""
     pid = _profile()
     if pid is None:
         return _signed_out()
     from core.player import playlists
     try:
-        return jsonify({"success": True, **playlists.list_for(get_database(), pid)})
+        return jsonify({"success": True, "may_create": True, **playlists.list_for(get_database(), pid)})
     except Exception:  # noqa: BLE001
         return _failed("playlists", "Couldn't load your playlists.")
 

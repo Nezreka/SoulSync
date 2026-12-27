@@ -297,8 +297,19 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
     from core.playlists.shelf_order import stamp
     out = stamp(db, profile_id, [summary(p)])[0]
     out.update({"songs": songs, "duration_ms": total_ms, "hides_explicit": bool(hide_explicit),
-                "playable_count": sum(1 for s in songs if s["track_id"] is not None)})
+                "playable_count": sum(1 for s in songs if s["track_id"] is not None),
+                "may": may_change(p, role or collab.OWNER)})
     return out
+
+
+def may_change(p: Dict[str, Any], role: str) -> Dict[str, bool]:
+    """what this profile may do to a playlist: put songs in, out and in
+    another order, and name or delete it. the routes under
+    /api/user-playlists check the same."""
+    from core.playlists import collab
+    from core.playlists import user_playlists as up
+    return {"songs": up.is_editable(p) and collab.allows(role, "edit"),
+            "playlist": up.is_user_playlist(p) and not up.is_liked_playlist(p) and collab.allows(role, "own")}
 
 
 def top_tracks(conn, artist_id: int, *, scope: Any, hide_explicit: bool,
