@@ -1342,6 +1342,12 @@ def _profile_key_gate():
     g.allowed_sides = 'both' if admin else (profile.get('allowed_sides') or 'music')
     g.request_limit = int(profile.get('request_limit') or 0)
     g.request_limit_days = int(profile.get('request_limit_days') or 7)
+    own = None if admin else PK.v1_own(request.method, rule)
+    if own is not None:
+        # v1 routes have no permission of their own: hold the member to the web's
+        from core.permissions import can as _perm_can, refusal as _perm_refusal
+        if not _perm_can(None, own[1]):
+            return _perm_refusal(own[1])
     PK.touch(database, row['id'])
     return None
 

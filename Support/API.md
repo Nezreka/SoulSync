@@ -99,13 +99,15 @@ Any profile can have keys that act as that profile and never as more. They start
 
 | Scope | What it may do |
 |-------|----------------|
-| `read` | `GET` on the routes the paired apps use, as the profile |
+| `read` | `GET` on the routes the paired apps use, as the profile. Under `/api/v1`: `GET /wishlist`, `GET /watchlist` and `POST /search/tracks`, `/search/albums`, `/search/artists` |
 | `playback` | `read`, plus playing: progress, the queue, favorites, playlists |
-| `requests` | `playback`, plus asking for things (`POST /api/video/requests`, `POST /api/player/music/request-track`), with the profile's own request rights and limits |
+| `requests` | `playback`, plus asking for things (`POST /api/video/requests`, `POST /api/player/music/request-track`), with the profile's own request rights and limits. Under `/api/v1`: `POST /wishlist`, `DELETE /wishlist/<id>`, `POST /watchlist`, `PATCH` and `DELETE /watchlist/<id>` |
 | `admin` | everything an admin session can, as that admin. Only an admin profile can have one |
 
 - A key can never be more than its profile: the scope has to be one the profile may hold when it is made and on every request. A member made a non-admin, a profile turned off or deleted, or one that lost "use the apps" stops its keys at once (`401 api_key_invalid` or `403 api_key_above_profile`).
-- A member key gets nothing under `/api/v1`, `/mcp`, `/lidarr`, Seerr, `/rest` or `/api/devices`, and never acts for another profile: an `X-Profile-Id` or `?profile_id` that isn't its own is `403`.
+- Under `/api/v1` a member key gets those routes and no others. They always read and write the key's own lists, answer like they do for an admin key, and hold the member to what they may do on the web: no music requests means no adding (`403`), no Watchlist page means no changing it, hidden explicit music is left out of search and can't be added, and what needs an approval waits for one. `DELETE /wishlist/<id>` also keeps watchlist scans from adding the song back, like Remove on the page.
+- An admin's `spk_` key acts for its own profile unless the request names another.
+- A member key gets nothing under the rest of `/api/v1`, or `/mcp`, `/lidarr`, Seerr, `/rest` or `/api/devices`, and never acts for another profile: an `X-Profile-Id` or `?profile_id` that isn't its own is `403`.
 - Members only make keys when the admin turns on **Let members make their own API keys** (`security.profile_api_keys`, off by default). Admins always can.
 - Keys from Settings > API keys (`sk_`) are unchanged.
 
