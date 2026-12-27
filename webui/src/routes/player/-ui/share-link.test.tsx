@@ -100,6 +100,37 @@ describe('Share a one-time link', () => {
   });
 });
 
+describe('Share a playlist link', () => {
+  it('asks which kind, mirror unless said, and makes a standing link', async () => {
+    wrap(<ShareLinkHost />);
+    act(() =>
+      openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix', subtitle: '4 songs' }),
+    );
+    expect(await screen.findByText('Share this playlist')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /List only/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    expect(sent).toEqual([
+      ['POST', '/api/share-links', { kind: 'playlist', id: '9', mode: 'mirror' }],
+    ]);
+  });
+
+  it('sends stream when that kind is picked', async () => {
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Play from here/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    expect(sent).toEqual([
+      ['POST', '/api/share-links', { kind: 'playlist', id: '9', mode: 'stream' }],
+    ]);
+    expect(screen.getByText(/Each person who opens it gets 24 hours/)).toBeTruthy();
+  });
+});
+
 describe('Shared links', () => {
   it('lists them with what became of each, and ends one', async () => {
     links = [
@@ -121,6 +152,30 @@ describe('Shared links', () => {
     expect(screen.queryByRole('button', { name: 'End the link to Old' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'End the link to Heat' }));
     await waitFor(() => expect(sent).toEqual([['DELETE', '/api/share-links/5', null]]));
+  });
+
+  it('shows a standing playlist link with its kind, and turns it', async () => {
+    links = [
+      {
+        ...LINK,
+        id: 7,
+        kind: 'playlist',
+        title: 'Admin Mix',
+        subtitle: '4 songs',
+        state: 'live',
+        mode: 'mirror',
+        persistent: true,
+      },
+    ];
+    wrap(<ShareLinksSection />);
+    expect(await screen.findByText(/Standing · list only, nothing plays from here/)).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Turn the link to Admin Mix for a new one' }),
+    );
+    await waitFor(() => expect(sent).toEqual([['POST', '/api/share-links/7/rotate', null]]));
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'End the link to Admin Mix' }));
+    await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/api/share-links/7', null]));
   });
 
   it('is a section only for people who may share', () => {
