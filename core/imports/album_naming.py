@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from typing import Any, Dict
 
 from core.imports.context import extract_artist_name, has_real_album_name
@@ -15,6 +16,22 @@ logger = get_logger("imports.album_naming")
 _album_cache_lock = threading.Lock()
 _album_editions: dict[str, str] = {}
 _album_name_cache: dict[str, str] = {}
+# when each album key was last used. a grouping decision is for the tracks of
+# one download wave (so a deluxe track arriving late lifts the whole album);
+# kept for the life of the process it made every later download of that album
+# "(Deluxe Edition)" -- a single "(Remastered)" track was enough -- until a
+# restart, and the dicts grew by every album ever imported.
+_album_last_used: dict[str, float] = {}
+ALBUM_GROUP_IDLE_SECONDS = 6 * 3600
+
+
+def _expire_album_groups(now: float) -> None:
+    """Drop grouping decisions idle for ALBUM_GROUP_IDLE_SECONDS. Caller holds the lock."""
+    stale = [key for key, at in _album_last_used.items() if now - at > ALBUM_GROUP_IDLE_SECONDS]
+    for key in stale:
+        _album_last_used.pop(key, None)
+        _album_editions.pop(key, None)
+        _album_name_cache.pop(key, None)
 
 
 def clear_album_grouping_cache() -> None:
@@ -25,6 +42,7 @@ def clear_album_grouping_cache() -> None:
     with _album_cache_lock:
         _album_editions.clear()
         _album_name_cache.clear()
+        _album_last_used.clear()
 
 
 def get_base_album_name(album_name: str) -> str:
@@ -153,6 +171,9 @@ def resolve_album_group(artist_context: dict, album_info: dict, original_album: 
 
             base_album = normalize_base_album_name(base_album, artist_name)
             album_key = f"{artist_name}::{base_album}"
+            now = time.monotonic()
+            _expire_album_groups(now)
+            _album_last_used[album_key] = now
             is_deluxe_track = False
             if detected_album:
                 is_deluxe_track = detect_deluxe_edition(detected_album)
