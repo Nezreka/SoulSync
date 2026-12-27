@@ -24,7 +24,7 @@ function setup(opts: {
   prepare?: EngineDeps['prepare'];
   passedOver?: EngineDeps['passedOver'];
   mediaSession?: MediaSession;
-  iosMediaSession?: boolean;
+  iosPlays?: () => void;
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -52,7 +52,7 @@ function setup(opts: {
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
     mediaSession: opts.mediaSession ?? null,
-    iosMediaSession: opts.iosMediaSession,
+    iosPlays: opts.iosPlays,
     setInterval: (fn) => intervals.push(fn),
     clearInterval: () => undefined,
   };
@@ -1990,11 +1990,13 @@ describe('iOS media controls', () => {
   it('refreshes track actions and clears seek buttons when audio plays', async () => {
     const setActionHandler = vi.fn();
     const mediaSession = { setActionHandler } as unknown as MediaSession;
-    const t = setup({ mediaSession, iosMediaSession: true });
+    const iosPlays = vi.fn();
+    const t = setup({ mediaSession, iosPlays });
     t.engine.playItems([track('1'), track('2')]);
     await t.flush();
     setActionHandler.mockClear();
     t.media.audio!.emit('playing');
+    expect(iosPlays).toHaveBeenCalled();
     expect(setActionHandler).toHaveBeenCalledWith('nexttrack', expect.any(Function));
     expect(setActionHandler).toHaveBeenCalledWith('previoustrack', expect.any(Function));
     expect(setActionHandler).toHaveBeenCalledWith('seekforward', null);
@@ -2004,11 +2006,23 @@ describe('iOS media controls', () => {
   it('keeps seek controls for video on iOS', async () => {
     const setActionHandler = vi.fn();
     const mediaSession = { setActionHandler } as unknown as MediaSession;
-    const t = setup({ mediaSession, iosMediaSession: true });
+    const t = setup({ mediaSession, iosPlays: vi.fn() });
     t.engine.playItems([movie('1')]);
     await t.flush();
     setActionHandler.mockClear();
     t.media.video!.emit('playing');
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
+  });
+
+  it("a podcast keeps its skip buttons on an iphone's lock screen", async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession, iosPlays: vi.fn() });
+    t.engine.playItems([{ type: 'podcast_episode', id: 'p1', title: 'An episode' }]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.audio!.emit('playing');
     expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
     expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
   });

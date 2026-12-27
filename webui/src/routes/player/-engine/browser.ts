@@ -7,6 +7,7 @@
 
 import { apiClient } from '@/app/api-client';
 import { onOutput, speakers } from '@/platform/audio-output';
+import { configureIOSAudioSession } from '@/platform/ios-audio';
 import { sharePicture, visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
@@ -37,7 +38,6 @@ import {
   type EqAudioChain,
 } from './eq';
 import { wantedKbps } from './song-size';
-import { configureIOSAudioSession } from './ios-media';
 
 const STORE_PREFIX = 'ss-player:';
 const PLAYABLE_TIMEOUT_MS = 90_000;
@@ -670,9 +670,9 @@ export function browserDeps(): EngineDeps {
 }
 
 function everyoneDeps(): EngineDeps {
-  const iosMediaSession = configureIOSAudioSession(navigator);
+  const ios = configureIOSAudioSession(navigator);
   return {
-    iosMediaSession,
+    iosPlays: ios ? () => void configureIOSAudioSession(navigator) : undefined,
     createMedia,
     playable,
     prepare,
