@@ -272,6 +272,11 @@ def _match_liked_artists_to_all_sources(database, profile_id: int):
                 image_url=best_image, all_ids=harvested_ids
             )
             matched += 1
+        else:
+            # nothing anywhere: try the others first next time
+            mark_attempted = getattr(database, "mark_liked_artist_match_attempted", None)
+            if callable(mark_attempted):
+                mark_attempted(pool_id)
 
     database.sync_liked_artists_watchlist_flags(profile_id)
     logger.info(f"[Your Artists] Matched {matched}/{len(pending)} artists to {len(search_clients)} sources ({api_calls} API calls)")
