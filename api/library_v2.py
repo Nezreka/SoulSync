@@ -1881,6 +1881,55 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs, "seed": seed, "next": go_on})
 
+    def _by_folder(read):
+        """``read(conn, **the profile's limits)``, or a 404 for a folder that's
+        gone or has nothing for this profile"""
+        from core.library2.folders import Gone
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        scope, hide = _scope(), hides_explicit()
+        with closing(_conn()) as conn:
+            allow = None
+            if hide or scope is not None:
+                def allow(ids):
+                    return playable_ids(conn, ids, scope=scope, hide_explicit=hide)
+            try:
+                return read(conn, scope=scope, allow=allow)
+            except Gone:
+                return _fail("That folder isn't there any more", 404)
+
+    @_route("/api/library/v2/folders")
+    @device_playback
+    def lib2_folders():
+        """the library by folder, the way the files lie on the disk
+        (core/library2/folders.py): ?path= from an answer before, ?page=, ?search="""
+        from core.library2 import folders as F
+        from core.library2.queries import song_rows
+
+        def read(conn, **limits):
+            here = F.level(conn, request.args.get("path", ""), page=request.args.get("page", 1, type=int),
+                           search=request.args.get("search", "")[:200], **limits)
+            here["song_count"] = len(here["songs"])
+            songs = song_rows(conn, here["songs"][:F.MOST_SONGS])
+            return jsonify({"success": True, **here, "songs": _song_payload(songs)})
+        return _by_folder(read)
+
+    @_route("/api/library/v2/folders/songs")
+    @device_playback
+    def lib2_folder_songs():
+        """every song in a folder and in the folders in it, in file order:
+        ?path=, ?after= (0, then the answer's ``next``), ?count= up to 500.
+        ?shuffle=1 is a random handful of all of them"""
+        from core.library2 import folders as F
+        from core.library2.queries import song_rows
+
+        def read(conn, **limits):
+            ids, go_on = F.below(conn, request.args.get("path", ""), after=request.args.get("after", 0, type=int),
+                                 count=request.args.get("count", 200, type=int),
+                                 mixed=request.args.get("shuffle") == "1", **limits)
+            return jsonify({"success": True, "songs": _song_payload(song_rows(conn, ids)), "next": go_on})
+        return _by_folder(read)
+
     @_route("/api/library/v2/recent-albums")
     @device_playback
     def lib2_recent_albums():
