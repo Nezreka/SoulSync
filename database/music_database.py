@@ -4721,6 +4721,10 @@ class MusicDatabase:
             liked_artist_columns = {column[1] for column in cursor.fetchall()}
             if 'musicbrainz_artist_id' not in liked_artist_columns:
                 cursor.execute("ALTER TABLE liked_artists_pool ADD COLUMN musicbrainz_artist_id TEXT")
+            # when the matcher last tried a still-pending artist; the pending
+            # queue reads least recently tried first so unmatchable names rotate
+            if 'match_attempted_at' not in liked_artist_columns:
+                cursor.execute("ALTER TABLE liked_artists_pool ADD COLUMN match_attempted_at TIMESTAMP")
 
             # Liked albums pool — aggregated saved/liked albums from connected services
             cursor.execute("""
@@ -24762,21 +24766,37 @@ class MusicDatabase:
             return 0
 
     def get_liked_artists_pending_match(self, profile_id: int = 1, limit: int = 50) -> list:
-        """Get artists that haven't been matched to the active source yet."""
+        """Get artists that haven't been matched to the active source yet.
+
+        Never-tried first, then least recently tried: an artist no source knows
+        stays 'pending', and ordering by created_at alone let `limit` of those
+        fill every batch so newer likes were never matched."""
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT * FROM liked_artists_pool
                 WHERE profile_id = ? AND match_status = 'pending'
-                ORDER BY created_at
+                ORDER BY match_attempted_at IS NOT NULL, match_attempted_at, created_at, id
                 LIMIT ?
             """, (profile_id, limit))
-            import json
             return [dict(r) for r in cursor.fetchall()]
         except Exception as e:
             logger.error(f"Error getting pending liked artists: {e}")
             return []
+
+    def mark_liked_artist_match_attempted(self, pool_id: int) -> None:
+        """Stamp a match attempt that found nothing (see get_liked_artists_pending_match)."""
+        try:
+            conn = self._get_connection()
+            try:
+                conn.execute("UPDATE liked_artists_pool SET match_attempted_at = CURRENT_TIMESTAMP "
+                             "WHERE id = ?", (pool_id,))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001 - ordering hint only
+            logger.debug("liked artist attempt stamp failed: %s", e)
 
     def clear_liked_artists(self, profile_id: int = 1) -> int:
         """Clear all liked artists for a profile."""
