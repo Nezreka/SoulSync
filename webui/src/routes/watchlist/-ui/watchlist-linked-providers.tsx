@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   ProviderSearchResult,
   WatchlistArtistConfigResponse,
@@ -41,6 +43,7 @@ interface Props {
 }
 
 export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // The stored watchlist name is what the search box seeds with — it is the
   // name this entry was added under, not whatever a provider calls it now.
@@ -70,9 +73,21 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
         queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY }),
       ]);
       if (variables.providerId) {
-        window.showToast?.(`Linked on ${variables.provider}`, 'success');
+        window.showToast?.(
+          i18nT('watchlist.linkedProviders.linkedToast', {
+            defaultValue: 'Linked on {{provider}}',
+            provider: variables.provider,
+          }),
+          'success',
+        );
       } else {
-        window.showToast?.(`Cleared ${variables.provider} match`, 'success');
+        window.showToast?.(
+          i18nT('watchlist.linkedProviders.clearedToast', {
+            defaultValue: 'Cleared {{provider}} match',
+            provider: variables.provider,
+          }),
+          'success',
+        );
       }
     },
     onError: (error: Error) => window.showToast?.(error.message, 'error'),
@@ -105,9 +120,13 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
   return (
     // id restores this section's helper.js contextual-help entry.
     <div id="watchlist-linked-provider-section" className="config-section">
-      <h3 className="config-section-title">Linked Artist</h3>
+      <h3 className="config-section-title">
+        {t('watchlist.linkedProviders.title', { defaultValue: 'Linked Artist' })}
+      </h3>
       <p className="config-section-subtitle">
-        The metadata provider artist linked to this watchlist entry
+        {t('watchlist.linkedProviders.subtitle', {
+          defaultValue: 'The metadata provider artist linked to this watchlist entry',
+        })}
       </p>
 
       <div className="wl-linked-sources">
@@ -129,7 +148,9 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
                     {shortenProviderId(id)}
                   </span>
                 ) : (
-                  <span className="wl-linked-none">Not matched</span>
+                  <span className="wl-linked-none">
+                    {t('watchlist.linkedProviders.notMatched', { defaultValue: 'Not matched' })}
+                  </span>
                 )}
               </span>
               <button
@@ -137,14 +158,21 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
                 className="wl-linked-fix-btn"
                 onClick={() => openSearch(row.key)}
               >
-                {matched ? 'Fix' : 'Match'}
+                {matched
+                  ? t('watchlist.linkedProviders.fix', { defaultValue: 'Fix' })
+                  : t('watchlist.linkedProviders.match', { defaultValue: 'Match' })}
               </button>
               {matched ? (
                 <button
                   type="button"
                   className="wl-linked-clear-btn"
-                  title="Clear this match"
-                  aria-label={`Clear ${row.label} match`}
+                  title={t('watchlist.linkedProviders.clearMatchTitle', {
+                    defaultValue: 'Clear this match',
+                  })}
+                  aria-label={t('watchlist.linkedProviders.clearMatchAria', {
+                    defaultValue: 'Clear {{provider}} match',
+                    provider: row.label,
+                  })}
                   disabled={link.isPending}
                   onClick={() => link.mutate({ provider: row.key, providerId: '' })}
                 >
@@ -159,11 +187,18 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
       {openProvider ? (
         <div className="wl-linked-search-panel">
           <div className="wl-linked-search-header">
-            <span>Search {openLabel}</span>
+            <span>
+              {t('watchlist.linkedProviders.searchPanelTitle', {
+                defaultValue: 'Search {{provider}}',
+                provider: openLabel,
+              })}
+            </span>
             <button
               type="button"
               className="wl-linked-search-close"
-              aria-label="Close search"
+              aria-label={t('watchlist.linkedProviders.closeSearch', {
+                defaultValue: 'Close search',
+              })}
               onClick={() => setOpenProvider(null)}
             >
               ×
@@ -173,8 +208,13 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
             <input
               type="text"
               className="watchlist-linked-search-input"
-              placeholder="Search..."
-              aria-label={`Search ${openLabel}`}
+              placeholder={t('watchlist.linkedProviders.searchPlaceholder', {
+                defaultValue: 'Search...',
+              })}
+              aria-label={t('watchlist.linkedProviders.searchPanelTitle', {
+                defaultValue: 'Search {{provider}}',
+                provider: openLabel,
+              })}
               autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -187,23 +227,25 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
               className="watchlist-linked-search-btn"
               onClick={() => void runSearch(openProvider, query)}
             >
-              Search
+              {t('common.action.search', { defaultValue: 'Search' })}
             </button>
           </div>
           <div className="wl-linked-search-results">
             {searchState === 'searching' ? (
               <div style={{ padding: 12, color: 'var(--text-3)', textAlign: 'center' }}>
-                Searching...
+                {t('watchlist.linkedProviders.searching', { defaultValue: 'Searching...' })}
               </div>
             ) : null}
             {searchState === 'error' ? (
               <div style={{ padding: 12, color: 'var(--danger)', textAlign: 'center' }}>
-                Search error
+                {t('watchlist.linkedProviders.searchError', { defaultValue: 'Search error' })}
               </div>
             ) : null}
             {searchState === 'idle' && results?.length === 0 ? (
               <div style={{ padding: 12, color: 'var(--text-3)', textAlign: 'center' }}>
-                No artists found
+                {t('watchlist.linkedProviders.noArtistsFound', {
+                  defaultValue: 'No artists found',
+                })}
               </div>
             ) : null}
             {searchState === 'idle'
@@ -231,7 +273,7 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
                         link.mutate({ provider: openProvider, providerId: String(result.id) })
                       }
                     >
-                      Select
+                      {t('watchlist.linkedProviders.select', { defaultValue: 'Select' })}
                     </button>
                   </div>
                 ))

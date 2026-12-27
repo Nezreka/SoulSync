@@ -14,6 +14,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 /** how long Undo stands, longer than a plain toast: it has to be read first */
 export const UNDO_MS = 8000;
 
@@ -70,7 +72,10 @@ export function removeWithUndo({ scope, ids, message, commit }: UndoableRemoval)
         await commit();
       } catch (error) {
         window.showToast?.(
-          `Could not remove: ${error instanceof Error ? error.message : String(error)}`,
+          i18nT('common.undo.couldNotRemove', {
+            defaultValue: 'Could not remove: {{error}}',
+            error: error instanceof Error ? error.message : String(error),
+          }),
           'error',
         );
       } finally {
@@ -92,7 +97,7 @@ export function removeWithUndo({ scope, ids, message, commit }: UndoableRemoval)
     // an Undo in the notification list would outlive what it can undo
     history: false,
     duration: UNDO_MS,
-    action: { label: 'Undo', run: undo },
+    action: { label: i18nT('common.action.undo', { defaultValue: 'Undo' }), run: undo },
     onClose: finish,
   }) as unknown;
   // showToast says true once it is on screen. without one there is nothing to

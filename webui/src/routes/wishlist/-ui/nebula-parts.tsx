@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { orbAnimationDelay } from '../-wishlist.helpers';
 import { WishlistCover } from './wishlist-cover';
 
@@ -132,8 +134,9 @@ export function NebulaOrb({
   tooltipSub,
   onToggle,
   onOpen,
-  openTitle = 'Open',
+  openTitle,
 }: NebulaOrbProps) {
+  const { t } = useTranslation();
   // the entrance plays once. a poll refetch can reorder orbs, and moving a node
   // restarts its css animations, so without this every moved orb blinked out
   // and faded back in while a wishlist run was going.
@@ -196,7 +199,7 @@ export function NebulaOrb({
       <button
         type="button"
         className="wl-orb-label"
-        title={openTitle}
+        title={openTitle ?? t('wishlist.nebula.open', { defaultValue: 'Open' })}
         onClick={(event) => {
           event.stopPropagation();
           onOpen?.();
@@ -335,8 +338,9 @@ export function NebulaSheet({
   actions,
   children,
   onClose,
-  closeLabel = 'Close artist panel',
+  closeLabel,
 }: NebulaSheetProps) {
+  const { t } = useTranslation();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -361,8 +365,11 @@ export function NebulaSheet({
         <button
           type="button"
           className="wlp-sheet-close"
-          aria-label={closeLabel}
-          title="Close"
+          aria-label={
+            closeLabel ??
+            t('wishlist.nebula.closeArtistPanel', { defaultValue: 'Close artist panel' })
+          }
+          title={t('common.action.close', { defaultValue: 'Close' })}
           onClick={onClose}
         >
           ✕

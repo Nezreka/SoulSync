@@ -1,0 +1,46 @@
+{
+  "blocklist": {
+    "block": "Block",
+    "blockError": "Error blocking item",
+    "blockFailed": "Failed to block",
+    "blocked": {
+      "album": "Blocked album: {{name}}",
+      "artist": "Blocked artist: {{name}}",
+      "track": "Blocked track: {{name}}"
+    },
+    "close": "Close",
+    "currentlyBlocked": "Currently blocked",
+    "emptyCurrent": {
+      "album": "No blocked albums yet.",
+      "artist": "No blocked artists yet.",
+      "track": "No blocked tracks yet."
+    },
+    "failedToLoad": "Failed to load",
+    "loadError": "Couldn't load: {{message}}",
+    "loading": "Loading…",
+    "matchedAcross_one": "Matched across {{count}} source",
+    "matchedAcross_other": "Matched across {{count}} sources",
+    "matchingSources": "Matching other sources…",
+    "noMatches": "No matches.",
+    "remove": "Remove",
+    "removeError": "Error removing entry",
+    "removeFailed": "Failed to remove",
+    "removed": "Removed from blocklist",
+    "searchError": "Couldn't search: {{message}}",
+    "searchFailed": "Search failed",
+    "searchPlaceholder": {
+      "album": "Search albums to block…",
+      "any": "Search to block…",
+      "artist": "Search artists to block…",
+      "track": "Search tracks to block…"
+    },
+    "sub": "Block an artist, album, or track from ever being downloaded. Matched across all your metadata sources.",
+    "tabs": {
+      "album": "Albums",
+      "artist": "Artists",
+      "track": "Tracks"
+    },
+    "title": "Blocklist",
+    "unknownName": "Unknown"
+  }
+}

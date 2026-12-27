@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { WatchlistScanStatusResponse } from './-watchlist.types';
 
 /** The window event core.js re-broadcasts `scan:watchlist` on. */
@@ -48,20 +50,43 @@ export interface WatchlistScanFrame extends WatchlistScanStatusResponse {
  * the map does not know.
  */
 export function prettyScanPhase(phase: string | null | undefined): string {
-  if (!phase) return 'Working…';
+  if (!phase) return i18nT('watchlist.scan.phase.working', { defaultValue: 'Working…' });
 
   const match = /^checking_album_(\d+)_of_(\d+)$/.exec(phase);
-  if (match) return `Checking album ${match[1]} of ${match[2]}`;
+  if (match) {
+    return i18nT('watchlist.scan.phase.checkingAlbum', {
+      defaultValue: 'Checking album {{current}} of {{total}}',
+      current: match[1],
+      total: match[2],
+    });
+  }
 
-  const map: Record<string, string> = {
-    starting: 'Starting…',
-    fetching_discography: 'Fetching releases…',
-    scanning_labels: 'Scanning record labels…',
-    populating_discovery_pool: 'Populating discovery…',
-    updating_listenbrainz: 'Updating ListenBrainz…',
-    matching_sources: 'Matching artists to sources…',
-  };
-  return map[phase] || phase.replace(/_/g, ' ');
+  switch (phase) {
+    case 'starting':
+      return i18nT('watchlist.scan.phase.starting', { defaultValue: 'Starting…' });
+    case 'fetching_discography':
+      return i18nT('watchlist.scan.phase.fetchingDiscography', {
+        defaultValue: 'Fetching releases…',
+      });
+    case 'scanning_labels':
+      return i18nT('watchlist.scan.phase.scanningLabels', {
+        defaultValue: 'Scanning record labels…',
+      });
+    case 'populating_discovery_pool':
+      return i18nT('watchlist.scan.phase.populatingDiscovery', {
+        defaultValue: 'Populating discovery…',
+      });
+    case 'updating_listenbrainz':
+      return i18nT('watchlist.scan.phase.updatingListenbrainz', {
+        defaultValue: 'Updating ListenBrainz…',
+      });
+    case 'matching_sources':
+      return i18nT('watchlist.scan.phase.matchingSources', {
+        defaultValue: 'Matching artists to sources…',
+      });
+    default:
+      return phase.replace(/_/g, ' ');
+  }
 }
 
 /** Just the fields the progress helpers read, so callers (and tests) do not
@@ -97,14 +122,27 @@ export function scanProgressText(frame: ScanProgressFields): string {
       const done = Math.min(frame.matching_artists_done || 0, matched);
       const source = frame.matching_source;
       return source
-        ? `Matching ${done} / ${matched} artists to ${source}`
-        : `Matching ${done} / ${matched} artists`;
+        ? i18nT('watchlist.scan.progress.matchingToSource', {
+            defaultValue: 'Matching {{done}} / {{matched}} artists to {{source}}',
+            done,
+            matched,
+            source,
+          })
+        : i18nT('watchlist.scan.progress.matching', {
+            defaultValue: 'Matching {{done}} / {{matched}} artists',
+            done,
+            matched,
+          });
     }
   }
   const total = frame.total_artists || 0;
   if (!total) return '';
   const index = Math.min((frame.current_artist_index || 0) + 1, total);
-  return `${index} / ${total} artists`;
+  return i18nT('watchlist.scan.progress.artists', {
+    defaultValue: '{{index}} / {{total}} artists',
+    index,
+    total,
+  });
 }
 
 /** Progress bar width as a percentage. 0 when the total is unknown. */
@@ -132,8 +170,10 @@ export function scanAlbumLine(
 ): string {
   if (frame.current_album) return frame.current_album;
   return frame.current_phase === 'fetching_discography'
-    ? 'Fetching releases…'
-    : 'Looking for new releases…';
+    ? i18nT('watchlist.scan.phase.fetchingDiscography', { defaultValue: 'Fetching releases…' })
+    : i18nT('watchlist.scan.albumLine.looking', {
+        defaultValue: 'Looking for new releases…',
+      });
 }
 
 /** The completion sentence under a finished scan. */
@@ -148,12 +188,27 @@ export function scanCompletionMessage(summary: {
   const newTracks = summary.new_tracks_found || 0;
   const added = summary.tracks_added_to_wishlist || 0;
 
-  let message = `Scan completed: ${successful}/${total} artists scanned`;
+  let message = i18nT('watchlist.scan.completion.scanned', {
+    defaultValue: 'Scan completed: {{successful}}/{{total}} artists scanned',
+    successful,
+    total,
+  });
   if (newTracks > 0) {
-    message += `, found ${newTracks} new track${newTracks !== 1 ? 's' : ''}`;
-    if (added > 0) message += `, added ${added} to wishlist`;
+    message += i18nT('watchlist.scan.completion.foundTracks', {
+      count: newTracks,
+      defaultValue_one: ', found {{count}} new track',
+      defaultValue_other: ', found {{count}} new tracks',
+    });
+    if (added > 0) {
+      message += i18nT('watchlist.scan.completion.added', {
+        defaultValue: ', added {{added}} to wishlist',
+        added,
+      });
+    }
   } else {
-    message += ', no new tracks found';
+    message += i18nT('watchlist.scan.completion.noNewTracks', {
+      defaultValue: ', no new tracks found',
+    });
   }
   return message;
 }

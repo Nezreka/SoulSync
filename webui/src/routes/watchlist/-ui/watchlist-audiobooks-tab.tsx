@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { AudiobookFollowedAuthor } from '@/routes/audiobooks/-audiobooks.types';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { usePermMode } from '@/platform/shell/my-permissions';
 import { removeWithUndo, useRemoved } from '@/platform/undo';
 import {
@@ -33,24 +34,54 @@ function cardLink(role: 'author' | 'narrator' | 'series', name: string) {
   return { to: '/audiobooks/author/$name' as const, params: { name } };
 }
 
-/** A backfill follow carries a sentinel date from before audiobooks existed; say what it means. */
-function watchingLine(since: string | undefined, role: 'author' | 'narrator' | 'series') {
-  if (!since) return ROLE_LABEL[role];
-  if (since < '1970-01-01') return `${ROLE_LABEL[role]} · every volume`;
-  return `Watching since ${since}`;
+function roleLabel(role: 'author' | 'narrator' | 'series') {
+  if (role === 'narrator') {
+    return i18nT('watchlist.audiobooksTab.roleNarrator', { defaultValue: 'Narrator' });
+  }
+  if (role === 'series') {
+    return i18nT('watchlist.audiobooksTab.roleSeries', { defaultValue: 'Series' });
+  }
+  return i18nT('watchlist.audiobooksTab.roleAuthor', { defaultValue: 'Author' });
 }
 
-const ROLE_LABEL = { author: 'Author', narrator: 'Narrator', series: 'Series' } as const;
+/** A backfill follow carries a sentinel date from before audiobooks existed; say what it means. */
+function watchingLine(since: string | undefined, role: 'author' | 'narrator' | 'series') {
+  if (!since) return roleLabel(role);
+  if (since < '1970-01-01') {
+    return i18nT('watchlist.audiobooksTab.everyVolume', {
+      defaultValue: '{{role}} · every volume',
+      role: roleLabel(role),
+    });
+  }
+  return i18nT('watchlist.audiobooksTab.watchingSince', {
+    defaultValue: 'Watching since {{date}}',
+    date: since,
+  });
+}
 
 function relativeTime(seconds: number): string {
-  if (!seconds) return 'never';
+  if (!seconds) return i18nT('watchlist.audiobooksTab.time.never', { defaultValue: 'never' });
   const delta = Date.now() / 1000 - seconds;
-  if (delta < 90) return 'just now';
+  if (delta < 90)
+    return i18nT('watchlist.audiobooksTab.time.justNow', { defaultValue: 'just now' });
   const minutes = Math.round(delta / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) {
+    return i18nT('watchlist.audiobooksTab.time.minutesAgo', {
+      count: minutes,
+      defaultValue: '{{count}}m ago',
+    });
+  }
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
+  if (hours < 24) {
+    return i18nT('watchlist.audiobooksTab.time.hoursAgo', {
+      count: hours,
+      defaultValue: '{{count}}h ago',
+    });
+  }
+  return i18nT('watchlist.audiobooksTab.time.daysAgo', {
+    count: Math.round(hours / 24),
+    defaultValue: '{{count}}d ago',
+  });
 }
 
 const WATCHED_AUTHORS = 'watchlist-authors';
@@ -71,6 +102,7 @@ interface WatchlistAudiobooksTabProps {
  * broken scan rather than an author who has not published since Tuesday.
  */
 export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobooksTabProps) {
+  const { t } = useTranslation();
   const [allAuthors, setAuthors] = useState<AudiobookFollowedAuthor[]>([]);
   const removed = useRemoved(WATCHED_AUTHORS);
   const authors = allAuthors.filter((a) => !removed.has(authorKey(a)));
@@ -112,10 +144,20 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
     removeWithUndo({
       scope: WATCHED_AUTHORS,
       ids: [authorKey(author)],
-      message: `Stopped watching ${author.name}`,
+      message: t('watchlist.audiobooksTab.toast.unwatched', {
+        defaultValue: 'Stopped watching {{name}}',
+        name: author.name,
+      }),
       commit: async () => {
         const gone = await unfollowAuthor(author.name, followRole(author));
-        if (!gone) throw new Error(`${author.name} is still on your watchlist`);
+        if (!gone) {
+          throw new Error(
+            t('watchlist.audiobooksTab.error.stillOnWatchlist', {
+              defaultValue: '{{name}} is still on your watchlist',
+              name: author.name,
+            }),
+          );
+        }
         await load();
       },
     });
@@ -130,8 +172,14 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
       const found = summary.wishlisted ?? 0;
       setNotice(
         found > 0
-          ? `Wishlisted ${found} new ${found === 1 ? 'release' : 'releases'}.`
-          : 'No new releases since the last look.',
+          ? t('watchlist.audiobooksTab.notice.wishlisted', {
+              count: found,
+              defaultValue_one: 'Wishlisted {{count}} new release.',
+              defaultValue_other: 'Wishlisted {{count}} new releases.',
+            })
+          : t('watchlist.audiobooksTab.notice.noNewReleases', {
+              defaultValue: 'No new releases since the last look.',
+            }),
       );
     }
     void load();
@@ -144,7 +192,9 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
   if (loading) {
     return (
       <div className={styles.podcastsTabContainer}>
-        <p style={{ color: 'var(--text-secondary)' }}>Loading followed authors…</p>
+        <p style={{ color: 'var(--text-secondary)' }}>
+          {t('watchlist.audiobooksTab.loading', { defaultValue: 'Loading followed authors…' })}
+        </p>
       </div>
     );
   }
@@ -153,11 +203,13 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
     return (
       <div className="watchlist-page-empty" style={{ padding: '40px 0', textAlign: 'center' }}>
         <p style={{ color: 'var(--text-secondary)' }}>
-          You are not following any authors yet. Open an author from the audiobooks page and use the
-          watchlist button to have their next release picked up automatically.
+          {t('watchlist.audiobooksTab.emptyHint', {
+            defaultValue:
+              'You are not following any authors yet. Open an author from the audiobooks page and use the watchlist button to have their next release picked up automatically.',
+          })}
         </p>
         <Link to="/audiobooks" className="btn btn--primary">
-          Browse Audiobooks
+          {t('watchlist.audiobooksTab.browseAudiobooks', { defaultValue: 'Browse Audiobooks' })}
         </Link>
       </div>
     );
@@ -176,8 +228,10 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
         }}
       >
         <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-          Checked once a day. Authors and narrators: only books published after you followed.
-          Series: every missing volume, or new books only if you chose that.
+          {t('watchlist.audiobooksTab.scheduleHint', {
+            defaultValue:
+              'Checked once a day. Authors and narrators: only books published after you followed. Series: every missing volume, or new books only if you chose that.',
+          })}
         </p>
         {canGet && (
           <button
@@ -186,7 +240,9 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
             onClick={() => void scanNow()}
             disabled={scanning}
           >
-            {scanning ? 'Checking…' : 'Check now'}
+            {scanning
+              ? t('watchlist.audiobooksTab.checking', { defaultValue: 'Checking…' })
+              : t('watchlist.audiobooksTab.checkNow', { defaultValue: 'Check now' })}
           </button>
         )}
       </div>
@@ -200,7 +256,10 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
       {filtered.length === 0 ? (
         <div className="watchlist-page-empty" style={{ padding: '40px 0' }}>
           <p style={{ color: 'var(--text-secondary)' }}>
-            No authors match &quot;{searchFilter}&quot;
+            {t('watchlist.audiobooksTab.noMatch', {
+              defaultValue: 'No authors match "{{query}}"',
+              query: searchFilter,
+            })}
           </p>
         </div>
       ) : (
@@ -242,8 +301,12 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
                     <button
                       type="button"
                       className={styles.podcastMenuBtn}
-                      title="Author options"
-                      aria-label="Author options"
+                      title={t('watchlist.audiobooksTab.authorOptions', {
+                        defaultValue: 'Author options',
+                      })}
+                      aria-label={t('watchlist.audiobooksTab.authorOptions', {
+                        defaultValue: 'Author options',
+                      })}
                       onClick={() => setOpenMenu(isMenuOpen ? null : rowKey)}
                     >
                       •••
@@ -260,7 +323,11 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
                           }}
                         >
                           <span>⚙️</span>
-                          <span>Watchlist Settings</span>
+                          <span>
+                            {t('watchlist.audiobooksTab.watchlistSettings', {
+                              defaultValue: 'Watchlist Settings',
+                            })}
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -268,7 +335,11 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
                           onClick={() => remove(author)}
                         >
                           <span>🗑️</span>
-                          <span>Remove from Watchlist</span>
+                          <span>
+                            {t('watchlist.common.removeFromWatchlist', {
+                              defaultValue: 'Remove from Watchlist',
+                            })}
+                          </span>
                         </button>
                       </div>
                     )}
@@ -287,16 +358,24 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
                     {autoOn ? (
                       <span
                         className={styles.podcastBadgeSuccess}
-                        title="New releases are added to your wishlist automatically"
+                        title={t('watchlist.audiobooksTab.autoWishlistHint', {
+                          defaultValue: 'New releases are added to your wishlist automatically',
+                        })}
                       >
-                        ⚡ Auto-wishlist
+                        {t('watchlist.audiobooksTab.autoWishlistBadge', {
+                          defaultValue: '⚡ Auto-wishlist',
+                        })}
                       </span>
                     ) : (
                       <span
                         className={styles.podcastBadgeMuted}
-                        title="New releases are recorded but not downloaded"
+                        title={t('watchlist.audiobooksTab.monitoredHint', {
+                          defaultValue: 'New releases are recorded but not downloaded',
+                        })}
                       >
-                        👁️ Monitored
+                        {t('watchlist.audiobooksTab.monitoredBadge', {
+                          defaultValue: '👁️ Monitored',
+                        })}
                       </span>
                     )}
 
@@ -304,23 +383,44 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
                       className={styles.podcastBadgeRetention}
                       title={
                         author.narrator_mode === 'any'
-                          ? 'Any narrator is accepted for their new releases'
-                          : 'Only the narrator credited on the book itself'
+                          ? t('watchlist.audiobooksTab.anyNarratorHint', {
+                              defaultValue: 'Any narrator is accepted for their new releases',
+                            })
+                          : t('watchlist.audiobooksTab.exactNarratorHint', {
+                              defaultValue: 'Only the narrator credited on the book itself',
+                            })
                       }
                     >
-                      {author.narrator_mode === 'any' ? '🎙️ Any narrator' : '🎙️ Exact narrator'}
+                      {author.narrator_mode === 'any'
+                        ? t('watchlist.audiobooksTab.anyNarratorBadge', {
+                            defaultValue: '🎙️ Any narrator',
+                          })
+                        : t('watchlist.audiobooksTab.exactNarratorBadge', {
+                            defaultValue: '🎙️ Exact narrator',
+                          })}
                     </span>
 
                     {author.found_total > 0 && (
-                      <span className={styles.podcastBadgeCount}>{author.found_total} found</span>
+                      <span className={styles.podcastBadgeCount}>
+                        {t('watchlist.audiobooksTab.foundCount', {
+                          defaultValue: '{{total}} found',
+                          total: author.found_total,
+                        })}
+                      </span>
                     )}
                   </div>
 
                   <div className={styles.podcastFooter}>
                     <span className={styles.podcastScanText}>
                       {author.last_error
-                        ? `Last check failed: ${author.last_error}`
-                        : `Checked ${relativeTime(author.last_scanned_at)}`}
+                        ? t('watchlist.audiobooksTab.lastCheckFailed', {
+                            defaultValue: 'Last check failed: {{error}}',
+                            error: author.last_error,
+                          })
+                        : t('watchlist.audiobooksTab.lastChecked', {
+                            defaultValue: 'Checked {{when}}',
+                            when: relativeTime(author.last_scanned_at),
+                          })}
                     </span>
                   </div>
                 </div>

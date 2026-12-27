@@ -1,3 +1,5 @@
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   ParsedWishlistTrack,
   WishlistAlbumGroup,
@@ -11,7 +13,6 @@ import {
   orbImage,
   orbImageFallback,
   shortStamp,
-  trackCountLabel,
 } from '../-wishlist.helpers';
 import { openWishlistSearch } from '../../library/-ui/interactive-search-host';
 import { mayUseFile, openWishlistUseFile } from '../../library/-ui/use-file-host';
@@ -43,7 +44,18 @@ function troubleCallout(stuck: ParsedWishlistTrack[]): { headline: string; detai
     const last = shortStamp(track.lastTried);
     return {
       headline,
-      detail: `${detail} ${track.retry} tries${last ? `, last ${last}` : ''}.`,
+      detail: last
+        ? i18nT('wishlist.artistSheet.calloutDetailTriesLast', {
+            defaultValue: '{{detail}} {{count}} tries, last {{last}}.',
+            count: track.retry,
+            detail,
+            last,
+          })
+        : i18nT('wishlist.artistSheet.calloutDetailTries', {
+            defaultValue: '{{detail}} {{count}} tries.',
+            count: track.retry,
+            detail,
+          }),
     };
   }
   const counts = { rejected: 0, notfound: 0, failed: 0 };
@@ -52,12 +64,30 @@ function troubleCallout(stuck: ParsedWishlistTrack[]): { headline: string; detai
     if (kind !== 'hunting') counts[kind] += 1;
   }
   const parts = [
-    counts.rejected ? `${counts.rejected} came in bad and were rejected` : '',
-    counts.notfound ? `${counts.notfound} had no match on your sources` : '',
-    counts.failed ? `${counts.failed} kept failing to download` : '',
+    counts.rejected
+      ? i18nT('wishlist.artistSheet.calloutRejected', {
+          defaultValue: '{{count}} came in bad and were rejected',
+          count: counts.rejected,
+        })
+      : '',
+    counts.notfound
+      ? i18nT('wishlist.artistSheet.calloutNotFound', {
+          defaultValue: '{{count}} had no match on your sources',
+          count: counts.notfound,
+        })
+      : '',
+    counts.failed
+      ? i18nT('wishlist.artistSheet.calloutFailed', {
+          defaultValue: '{{count}} kept failing to download',
+          count: counts.failed,
+        })
+      : '',
   ].filter(Boolean);
   return {
-    headline: `${stuck.length} tracks stuck`,
+    headline: i18nT('wishlist.artistSheet.calloutHeadline', {
+      defaultValue: '{{count}} tracks stuck',
+      count: stuck.length,
+    }),
     detail: `${parts.join(', ')}.`.replace(/^./, (c) => c.toUpperCase()),
   };
 }
@@ -79,22 +109,35 @@ export function WishlistArtistSheet({
   onRemoveArtist,
   actionBusy = false,
 }: Props) {
+  const { t } = useTranslation();
   const image = orbImage(group, artistImages);
   const stuck = groupTracks(group).filter((track) => track.failing);
   const callout = stuck.length > 0 ? troubleCallout(stuck) : null;
 
   return (
     <NebulaSheet
-      label={`${group.name} on the wishlist`}
+      label={t('wishlist.artistSheet.sheetLabel', {
+        defaultValue: '{{name}} on the wishlist',
+        name: group.name,
+      })}
       image={image}
       imageFallback={orbImageFallback(group, artistImages, artistImageFallbacks ?? new Map())}
       avatarFallback={group.name.substring(0, 2).toUpperCase()}
       name={group.name}
       meta={
         <>
-          {trackCountLabel(group.total)} wanted
+          {t('wishlist.artistSheet.tracksWanted', {
+            count: group.total,
+            defaultValue_one: '{{count}} track wanted',
+            defaultValue_other: '{{count}} tracks wanted',
+          })}
           {stuck.length > 0 ? (
-            <span className="wlp-sheet-stuck"> · {stuck.length} stuck</span>
+            <span className="wlp-sheet-stuck">
+              {t('wishlist.artistSheet.stuckCount', {
+                defaultValue: ' · {{count}} stuck',
+                count: stuck.length,
+              })}
+            </span>
           ) : null}
         </>
       }
@@ -106,21 +149,36 @@ export function WishlistArtistSheet({
             type="button"
             className="wlp-btn wlp-btn--primary wlp-sheet-primary"
             disabled={actionBusy}
-            title={`Download all ${trackCountLabel(group.total)} by ${group.name} now`}
-            aria-label={`Download all tracks by ${group.name} now`}
+            title={t('wishlist.artistSheet.downloadAllTitle', {
+              count: group.total,
+              artist: group.name,
+              defaultValue_one: 'Download all {{count}} track by {{artist}} now',
+              defaultValue_other: 'Download all {{count}} tracks by {{artist}} now',
+            })}
+            aria-label={t('wishlist.artistSheet.downloadAllTracksAria', {
+              defaultValue: 'Download all tracks by {{artist}} now',
+              artist: group.name,
+            })}
             onClick={onGrabArtist}
           >
-            {group.total === 1 ? 'Grab now' : `Grab all ${group.total} now`}
+            {group.total === 1
+              ? t('wishlist.artistSheet.grabNow', { defaultValue: 'Grab now' })
+              : t('wishlist.artistSheet.grabAllNow', {
+                  defaultValue: 'Grab all {{count}} now',
+                  count: group.total,
+                })}
           </button>
           {stuck.length > 0 ? (
             <button
               type="button"
               className="wlp-btn wlp-sheet-ghost"
               disabled={actionBusy}
-              title="Search for the failing ones again now"
+              title={t('wishlist.artistSheet.retryFailingTitle', {
+                defaultValue: 'Search for the failing ones again now',
+              })}
               onClick={() => onRetry(stuck.map((track) => track.id))}
             >
-              Retry now
+              {t('wishlist.common.retryNow', { defaultValue: 'Retry now' })}
             </button>
           ) : null}
           <button
@@ -128,7 +186,7 @@ export function WishlistArtistSheet({
             className="wlp-btn wlp-sheet-ghost"
             onClick={() => window._navigateToArtistFromWishlist?.(group.name)}
           >
-            Open artist
+            {t('wishlist.common.openArtist', { defaultValue: 'Open artist' })}
           </button>
         </>
       }
@@ -151,24 +209,39 @@ export function WishlistArtistSheet({
                 {album.name}
               </div>
               <div className="wlp-sheet-album-count">
-                {trackCountLabel(album.tracks.length)} wanted
+                {t('wishlist.artistSheet.tracksWanted', {
+                  count: album.tracks.length,
+                  defaultValue_one: '{{count}} track wanted',
+                  defaultValue_other: '{{count}} tracks wanted',
+                })}
               </div>
             </div>
             <button
               type="button"
               className="wlp-sheet-chip"
               disabled={actionBusy}
-              title={`Download "${album.name}" now`}
-              aria-label={`Download album ${album.name} now`}
+              title={t('wishlist.artistSheet.downloadAlbumTitle', {
+                defaultValue: 'Download "{{album}}" now',
+                album: album.name,
+              })}
+              aria-label={t('wishlist.artistSheet.downloadAlbumAria', {
+                defaultValue: 'Download album {{album}} now',
+                album: album.name,
+              })}
               onClick={() => onGrabAlbum(album)}
             >
-              Grab
+              {t('wishlist.common.grab', { defaultValue: 'Grab' })}
             </button>
             <button
               type="button"
               className="wlp-sheet-x"
-              title="Remove album from the wishlist"
-              aria-label={`Remove album ${album.name}`}
+              title={t('wishlist.artistSheet.removeAlbumTitle', {
+                defaultValue: 'Remove album from the wishlist',
+              })}
+              aria-label={t('wishlist.artistSheet.removeAlbumAria', {
+                defaultValue: 'Remove album {{album}}',
+                album: album.name,
+              })}
               onClick={() => onRemoveAlbum(album.name, group.name)}
             >
               ✕
@@ -186,7 +259,9 @@ export function WishlistArtistSheet({
 
       {group.singles.length > 0 ? (
         <section className="wlp-sheet-album">
-          <h3 className="wlp-sheet-label">Singles</h3>
+          <h3 className="wlp-sheet-label">
+            {t('wishlist.common.singles', { defaultValue: 'Singles' })}
+          </h3>
           {group.singles.map((track) => (
             <SheetTrack
               key={track.id || track.track}
@@ -201,11 +276,19 @@ export function WishlistArtistSheet({
       <button
         type="button"
         className="wlp-sheet-remove"
-        title={`Remove ${group.name} from the wishlist`}
-        aria-label={`Remove ${group.name} from the wishlist`}
+        title={t('wishlist.artistSheet.removeArtistTitle', {
+          defaultValue: 'Remove {{name}} from the wishlist',
+          name: group.name,
+        })}
+        aria-label={t('wishlist.artistSheet.removeArtistTitle', {
+          defaultValue: 'Remove {{name}} from the wishlist',
+          name: group.name,
+        })}
         onClick={onRemoveArtist}
       >
-        Remove artist from wishlist
+        {t('wishlist.artistSheet.removeArtistButton', {
+          defaultValue: 'Remove artist from wishlist',
+        })}
       </button>
     </NebulaSheet>
   );
@@ -220,14 +303,25 @@ function SheetTrack({
   withCover?: boolean;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   const trouble = describeTrouble(track);
+  const last = shortStamp(track.lastTried);
   const pill = track.failing
-    ? `${track.retry} tries`
+    ? t('wishlist.artistSheet.tries', { count: track.retry, defaultValue: '{{count}} tries' })
     : track.retry > 0
-      ? `Tried ${track.retry}×`
-      : 'Waiting';
+      ? t('wishlist.artistSheet.triedTimes', {
+          count: track.retry,
+          defaultValue: 'Tried {{count}}×',
+        })
+      : t('wishlist.common.waiting', { defaultValue: 'Waiting' });
   const line = track.failing
-    ? `${trouble.headline}${shortStamp(track.lastTried) ? ` · last ${shortStamp(track.lastTried)}` : ''}`
+    ? last
+      ? t('wishlist.artistSheet.lineWithLast', {
+          defaultValue: '{{headline}} · last {{when}}',
+          headline: trouble.headline,
+          when: last,
+        })
+      : trouble.headline
     : trouble.detail;
   return (
     <div className={`wlp-sheet-track${track.failing ? ' is-stuck' : ''}`}>
@@ -269,29 +363,42 @@ function SheetTrack({
       <button
         type="button"
         className="wlp-sheet-chip"
-        title="Interactive Search — pick a source yourself"
-        aria-label={`Interactive Search for ${track.track}`}
+        title={t('wishlist.artistSheet.interactiveSearchTitle', {
+          defaultValue: 'Interactive Search — pick a source yourself',
+        })}
+        aria-label={t('wishlist.artistSheet.interactiveSearchAria', {
+          defaultValue: 'Interactive Search for {{track}}',
+          track: track.track,
+        })}
         // the library's Interactive Search for a library track, else the inspector
         onClick={() => void openWishlistSearch(track)}
       >
-        Search
+        {t('common.action.search', { defaultValue: 'Search' })}
       </button>
       {!track.upgrade && mayUseFile() ? (
         <button
           type="button"
           className="wlp-sheet-chip"
-          title="Use a file I have: link a file you already have instead of downloading"
-          aria-label={`Use a file I have for ${track.track}`}
+          title={t('wishlist.artistSheet.useAFileTitle', {
+            defaultValue: 'Use a file I have: link a file you already have instead of downloading',
+          })}
+          aria-label={t('wishlist.artistSheet.useAFileForTrack', {
+            defaultValue: 'Use a file I have for {{track}}',
+            track: track.track,
+          })}
           onClick={() => void openWishlistUseFile(track)}
         >
-          Use a file
+          {t('wishlist.artistSheet.useAFileButton', { defaultValue: 'Use a file' })}
         </button>
       ) : null}
       <button
         type="button"
         className="wlp-sheet-x"
-        title="Remove track"
-        aria-label={`Remove ${track.track}`}
+        title={t('wishlist.artistSheet.removeTrackTitle', { defaultValue: 'Remove track' })}
+        aria-label={t('wishlist.artistSheet.removeTrackAria', {
+          defaultValue: 'Remove {{track}}',
+          track: track.track,
+        })}
         onClick={onRemove}
       >
         ✕

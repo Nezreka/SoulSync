@@ -12,6 +12,7 @@ import {
 } from '@/components/release-statuses';
 import { AudiobookRouteToggle } from '@/features/audiobook-routes/audiobook-route-toggle';
 import { playTrackByMetadata } from '@/features/playback/play-track';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { removeWithUndo } from '@/platform/undo';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
@@ -69,38 +70,180 @@ const CONTENT_FILTER_KEYS = [
 type IncludeKey = (typeof RELEASE_TYPE_KEYS)[number] | (typeof CONTENT_FILTER_KEYS)[number];
 
 const OPTION_COPY: Record<IncludeKey, { title: string; description: string }> = {
-  include_albums: { title: 'Albums', description: 'Full-length studio albums' },
-  include_eps: { title: 'EPs', description: 'Extended plays (4-6 tracks)' },
-  include_singles: { title: 'Singles', description: 'Single tracks and 2-3 track releases' },
-  include_live: { title: 'Live albums', description: 'Concert recordings and unplugged sets' },
-  include_live_tracks: {
-    title: 'Live tracks',
-    description: 'Live versions on other releases, like a live bonus track',
+  include_albums: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.albums.title', { defaultValue: 'Albums' });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.albums.description', {
+        defaultValue: 'Full-length studio albums',
+      });
+    },
   },
-  include_remixes: { title: 'Remixes', description: 'Remix versions and edits' },
-  include_acoustic: { title: 'Acoustic', description: 'Acoustic and stripped versions' },
-  include_compilations: { title: 'Compilations', description: 'Greatest hits and collections' },
+  include_eps: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.eps.title', { defaultValue: 'EPs' });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.eps.description', {
+        defaultValue: 'Extended plays (4-6 tracks)',
+      });
+    },
+  },
+  include_singles: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.singles.title', { defaultValue: 'Singles' });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.singles.description', {
+        defaultValue: 'Single tracks and 2-3 track releases',
+      });
+    },
+  },
+  include_live: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.liveAlbums.title', {
+        defaultValue: 'Live albums',
+      });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.liveAlbums.description', {
+        defaultValue: 'Concert recordings and unplugged sets',
+      });
+    },
+  },
+  include_live_tracks: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.liveTracks.title', {
+        defaultValue: 'Live tracks',
+      });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.liveTracks.description', {
+        defaultValue: 'Live versions on other releases, like a live bonus track',
+      });
+    },
+  },
+  include_remixes: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.remixes.title', { defaultValue: 'Remixes' });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.remixes.description', {
+        defaultValue: 'Remix versions and edits',
+      });
+    },
+  },
+  include_acoustic: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.acoustic.title', { defaultValue: 'Acoustic' });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.acoustic.description', {
+        defaultValue: 'Acoustic and stripped versions',
+      });
+    },
+  },
+  include_compilations: {
+    get title() {
+      return i18nT('watchlist.artistPanel.options.compilations.title', {
+        defaultValue: 'Compilations',
+      });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.compilations.description', {
+        defaultValue: 'Greatest hits and collections',
+      });
+    },
+  },
   include_instrumentals: {
-    title: 'Instrumentals',
-    description: 'Instrumental, karaoke and backing track versions',
+    get title() {
+      return i18nT('watchlist.artistPanel.options.instrumentals.title', {
+        defaultValue: 'Instrumentals',
+      });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.instrumentals.description', {
+        defaultValue: 'Instrumental, karaoke and backing track versions',
+      });
+    },
   },
   include_other_artists: {
-    title: 'Other artists',
-    description: 'Tracks by other artists on tributes, soundtracks and compilations',
+    get title() {
+      return i18nT('watchlist.artistPanel.options.otherArtists.title', {
+        defaultValue: 'Other artists',
+      });
+    },
+    get description() {
+      return i18nT('watchlist.artistPanel.options.otherArtists.description', {
+        defaultValue: 'Tracks by other artists on tributes, soundtracks and compilations',
+      });
+    },
   },
 };
 
 /** The fixed lookback options from the vanilla <select>. */
 const LOOKBACK_OPTIONS: { value: string; label: string }[] = [
-  { value: '', label: 'Use Global Setting' },
-  { value: '7', label: 'Last 7 days' },
-  { value: '30', label: 'Last 30 days' },
-  { value: '90', label: 'Last 90 days' },
-  { value: '180', label: 'Last 6 months' },
-  { value: '365', label: 'Last year' },
-  { value: '730', label: 'Last 2 years' },
-  { value: '1825', label: 'Last 5 years' },
-  { value: '36500', label: 'Entire discography' },
+  {
+    value: '',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.useGlobalSetting', {
+        defaultValue: 'Use Global Setting',
+      });
+    },
+  },
+  {
+    value: '7',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.last7Days', { defaultValue: 'Last 7 days' });
+    },
+  },
+  {
+    value: '30',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.last30Days', { defaultValue: 'Last 30 days' });
+    },
+  },
+  {
+    value: '90',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.last90Days', { defaultValue: 'Last 90 days' });
+    },
+  },
+  {
+    value: '180',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.last6Months', {
+        defaultValue: 'Last 6 months',
+      });
+    },
+  },
+  {
+    value: '365',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.lastYear', { defaultValue: 'Last year' });
+    },
+  },
+  {
+    value: '730',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.last2Years', { defaultValue: 'Last 2 years' });
+    },
+  },
+  {
+    value: '1825',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.last5Years', { defaultValue: 'Last 5 years' });
+    },
+  },
+  {
+    value: '36500',
+    get label() {
+      return i18nT('watchlist.artistPanel.lookback.entireDiscography', {
+        defaultValue: 'Entire discography',
+      });
+    },
+  },
 ];
 
 const METADATA_SOURCE_META: Record<
@@ -235,6 +378,7 @@ interface Props {
 export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose }: Props) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const configQuery = useQuery(watchlistArtistConfigQueryOptions(profileId, artistId));
   const payload = configQuery.data;
 
@@ -273,11 +417,20 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
     mutationFn: (update: WatchlistArtistConfigUpdate) =>
       saveWatchlistArtistConfig(artistId, update),
     onSuccess: async () => {
-      window.showToast?.('Artist preferences saved', 'success');
+      window.showToast?.(
+        t('watchlist.artistPanel.toast.saved', { defaultValue: 'Artist preferences saved' }),
+        'success',
+      );
       await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
     },
     onError: (error: Error) =>
-      window.showToast?.(`Error saving preferences: ${error.message}`, 'error'),
+      window.showToast?.(
+        t('watchlist.artistPanel.toast.saveFailed', {
+          defaultValue: 'Error saving preferences: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   const artist = payload?.artist;
@@ -287,7 +440,12 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
   const onSave = () => {
     if (!draft) return;
     if (!draft.follow_defaults && !artistConfigIsSavable(draft)) {
-      window.showToast?.('Please select at least one release type', 'error');
+      window.showToast?.(
+        t('watchlist.artistPanel.toast.selectReleaseType', {
+          defaultValue: 'Please select at least one release type',
+        }),
+        'error',
+      );
       return;
     }
     save.mutate(updateFromDraft(draft));
@@ -297,7 +455,10 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
     removeWithUndo({
       scope: WATCHED_ARTISTS,
       ids: [artistId],
-      message: `Removed ${name || 'the artist'} from your watchlist`,
+      message: t('watchlist.artistPanel.toast.removed', {
+        defaultValue: 'Removed {{name}} from your watchlist',
+        name: name || t('watchlist.artistPanel.theArtist', { defaultValue: 'the artist' }),
+      }),
       commit: async () => {
         await removeWatchlistArtist(artistId);
         await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
@@ -354,12 +515,24 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
           image_url: row.image_url || album.thumb_url || null,
         }));
       if (!tracks.length) {
-        window.showToast?.(`No playable tracks in ${album.title}`, 'info');
+        window.showToast?.(
+          t('watchlist.artistPanel.toast.noPlayableTracks', {
+            defaultValue: 'No playable tracks in {{album}}',
+            album: album.title,
+          }),
+          'info',
+        );
         return;
       }
       await window.playTrackList?.(tracks, album.title);
     } catch {
-      window.showToast?.(`Could not play ${album.title}`, 'error');
+      window.showToast?.(
+        t('watchlist.artistPanel.toast.couldNotPlay', {
+          defaultValue: 'Could not play {{album}}',
+          album: album.title,
+        }),
+        'error',
+      );
     }
   };
   const openLibraryArtist = () => {
@@ -387,9 +560,12 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
     METADATA_SOURCE_META[globalSource as WatchlistMetadataSource]?.label ?? globalSource;
   const scanText = config?.last_scan_timestamp
     ? formatRelativeScanTime(config.last_scan_timestamp)
-    : 'Never scanned';
+    : t('watchlist.artistPanel.scan.neverScanned', { defaultValue: 'Never scanned' });
   const addedText = config?.date_added
-    ? `added ${new Date(config.date_added).toLocaleDateString()}`
+    ? t('watchlist.artistPanel.added', {
+        defaultValue: 'added {{when}}',
+        when: new Date(config.date_added).toLocaleDateString(dateLocale()),
+      })
     : '';
 
   const heroImage = !heroFailed && artist?.image_url ? artist.image_url : null;
@@ -400,19 +576,24 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
           <button
             type="button"
             className="wap-name-link"
-            title={`Open ${name} in the library`}
+            title={t('watchlist.artistPanel.head.openInLibrary', {
+              defaultValue: 'Open {{name}} in the library',
+              name,
+            })}
             onClick={() => openInLibrary(false)}
           >
             {name}
           </button>
         ) : (
-          name || 'Loading…'
+          name || t('watchlist.artistPanel.head.loading', { defaultValue: 'Loading…' })
         )}
       </h2>
       <span className="wap-sub">
         {config ? (
           <span className={`wap-pill${artistHasOwnRules(config) ? ' wap-pill--custom' : ''}`}>
-            {artistHasOwnRules(config) ? 'Custom rules' : 'Defaults'}
+            {artistHasOwnRules(config)
+              ? t('watchlist.artistPanel.pill.customRules', { defaultValue: 'Custom rules' })
+              : t('watchlist.artistPanel.pill.defaults', { defaultValue: 'Defaults' })}
           </span>
         ) : null}
         {scanText}
@@ -427,7 +608,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
         items={[
           {
             key: 'remove',
-            label: 'Remove from watchlist',
+            label: t('watchlist.artistPanel.menu.removeFromWatchlist', {
+              defaultValue: 'Remove from watchlist',
+            }),
             danger: true,
             onSelect: () => void onRemove(),
           },
@@ -436,7 +619,7 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
           <button
             type="button"
             className="watchlist-inspector-close-btn"
-            aria-label="Artist actions"
+            aria-label={t('watchlist.artistPanel.menu.trigger', { defaultValue: 'Artist actions' })}
             {...props}
             ref={props.ref as (el: HTMLButtonElement | null) => void}
           >
@@ -447,7 +630,7 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
       <button
         type="button"
         className="watchlist-inspector-close-btn"
-        aria-label="Close"
+        aria-label={t('common.action.close', { defaultValue: 'Close' })}
         onClick={onClose}
       >
         ✕
@@ -461,7 +644,16 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
         className="watchlist-inspector-drawer wap"
         role="dialog"
         aria-modal="true"
-        aria-label={name ? `${name} on your watchlist` : 'Watchlist artist'}
+        aria-label={
+          name
+            ? t('watchlist.artistPanel.dialog.label', {
+                defaultValue: '{{name}} on your watchlist',
+                name,
+              })
+            : t('watchlist.artistPanel.dialog.labelFallback', {
+                defaultValue: 'Watchlist artist',
+              })
+        }
         onClick={(event) => event.stopPropagation()}
       >
         {heroImage ? (
@@ -483,7 +675,11 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
           </div>
         )}
 
-        <div className="wap-tabs" role="tablist" aria-label="Artist panel">
+        <div
+          className="wap-tabs"
+          role="tablist"
+          aria-label={t('watchlist.artistPanel.tabs.aria', { defaultValue: 'Artist panel' })}
+        >
           {(['overview', 'rules', 'sources'] as const).map((key) => (
             <button
               key={key}
@@ -493,13 +689,21 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
               className={`wap-tab${tab === key ? ' is-on' : ''}`}
               onClick={() => setTab(key)}
             >
-              {key === 'overview' ? 'Overview' : key === 'rules' ? 'Rules' : 'Sources'}
+              {key === 'overview'
+                ? t('watchlist.artistPanel.tab.overview', { defaultValue: 'Overview' })
+                : key === 'rules'
+                  ? t('watchlist.artistPanel.tab.rules', { defaultValue: 'Rules' })
+                  : t('watchlist.artistPanel.tab.sources', { defaultValue: 'Sources' })}
             </button>
           ))}
         </div>
 
         {configQuery.isError ? (
-          <p className="wap-note">Could not load this artist&apos;s settings.</p>
+          <p className="wap-note">
+            {t('watchlist.artistPanel.errors.load', {
+              defaultValue: "Could not load this artist's settings.",
+            })}
+          </p>
         ) : null}
 
         {tab === 'overview' ? (
@@ -509,13 +713,19 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                 {artist.followers ? (
                   <div>
                     <b>{formatFollowers(artist.followers)}</b>
-                    <span>Followers</span>
+                    <span>
+                      {t('watchlist.artistPanel.stats.followers', { defaultValue: 'Followers' })}
+                    </span>
                   </div>
                 ) : null}
                 {artist.popularity ? (
                   <div>
                     <b>{artist.popularity}/100</b>
-                    <span>Popularity</span>
+                    <span>
+                      {t('watchlist.artistPanel.stats.popularity', {
+                        defaultValue: 'Popularity',
+                      })}
+                    </span>
                   </div>
                 ) : null}
               </div>
@@ -536,19 +746,33 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             ) : null}
             {listening ? (
               <section className="wap-section">
-                <h3>Your listening</h3>
+                <h3>
+                  {t('watchlist.artistPanel.listening.title', { defaultValue: 'Your listening' })}
+                </h3>
                 <div className="wap-listen">
                   <div className="wap-listen-top">
                     <div className="wap-listen-hero">
                       <b>{listening.play_count.toLocaleString()}</b>
-                      <span>{listening.play_count === 1 ? 'play' : 'plays'}</span>
+                      <span>
+                        {t('watchlist.artistPanel.listening.plays', {
+                          count: listening.play_count,
+                          defaultValue_one: 'play',
+                          defaultValue_other: 'plays',
+                        })}
+                      </span>
                     </div>
                     <PlaysByMonth months={listening.months ?? []} />
                   </div>
                   <p className="wap-listen-meta">
-                    {listening.plays_30d.toLocaleString()} in the last 30 days
+                    {t('watchlist.artistPanel.listening.last30Days', {
+                      defaultValue: '{{plays}} in the last 30 days',
+                      plays: listening.plays_30d.toLocaleString(),
+                    })}
                     {listening.last_played
-                      ? ` · last played ${formatSince(listening.last_played)}`
+                      ? ` · ${t('watchlist.artistPanel.listening.lastPlayed', {
+                          defaultValue: 'last played {{when}}',
+                          when: formatSince(listening.last_played),
+                        })}`
                       : ''}
                   </p>
                   {listening.top_tracks.length > 0 ? (
@@ -557,7 +781,10 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                         <li key={track.title}>
                           <button
                             type="button"
-                            title={`Play ${track.title}`}
+                            title={t('watchlist.artistPanel.playTitle', {
+                              defaultValue: 'Play {{title}}',
+                              title: track.title,
+                            })}
                             onClick={() =>
                               void playTrackByMetadata(
                                 getShellBridge(),
@@ -582,7 +809,13 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                             </span>
                             <span className="wap-toptrack-count">
                               {track.play_count.toLocaleString()}
-                              <small>{track.play_count === 1 ? 'play' : 'plays'}</small>
+                              <small>
+                                {t('watchlist.artistPanel.listening.plays', {
+                                  count: track.play_count,
+                                  defaultValue_one: 'play',
+                                  defaultValue_other: 'plays',
+                                })}
+                              </small>
                             </span>
                           </button>
                         </li>
@@ -595,14 +828,25 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             {library ? (
               <section className="wap-section">
                 <div className="wap-section-head">
-                  <h3>In your library</h3>
+                  <h3>
+                    {t('watchlist.artistPanel.library.title', { defaultValue: 'In your library' })}
+                  </h3>
                   <button type="button" className="wap-link" onClick={openLibraryArtist}>
-                    Open
+                    {t('watchlist.artistPanel.library.open', { defaultValue: 'Open' })}
                   </button>
                 </div>
                 <span className="wap-hint">
-                  {library.album_count} {library.album_count === 1 ? 'album' : 'albums'} ·{' '}
-                  {library.track_count} {library.track_count === 1 ? 'track' : 'tracks'}
+                  {t('watchlist.artistPanel.library.albumCount', {
+                    count: library.album_count,
+                    defaultValue_one: '{{count}} album',
+                    defaultValue_other: '{{count}} albums',
+                  })}{' '}
+                  ·{' '}
+                  {t('watchlist.artistPanel.library.trackCount', {
+                    count: library.track_count,
+                    defaultValue_one: '{{count}} track',
+                    defaultValue_other: '{{count}} tracks',
+                  })}
                 </span>
                 {library.recent_albums.length > 0 ? (
                   <div className="wap-releases">
@@ -611,7 +855,10 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                         key={String(album.id)}
                         type="button"
                         className="wap-release-btn"
-                        title={`Play ${album.title}`}
+                        title={t('watchlist.artistPanel.playTitle', {
+                          defaultValue: 'Play {{title}}',
+                          title: album.title,
+                        })}
                         onClick={() => void playLibraryAlbum(album)}
                       >
                         <span className="wap-release-art">
@@ -627,8 +874,15 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                         <span>{album.title}</span>
                         <small>
                           {formatSince(album.added_at)
-                            ? `added ${formatSince(album.added_at)}`
-                            : album.year || `${album.track_count} tracks`}
+                            ? t('watchlist.artistPanel.added', {
+                                defaultValue: 'added {{when}}',
+                                when: formatSince(album.added_at),
+                              })
+                            : album.year ||
+                              t('watchlist.artistPanel.library.albumTracksFallback', {
+                                count: album.track_count,
+                                defaultValue: '{{count}} tracks',
+                              })}
                         </small>
                       </button>
                     ))}
@@ -638,7 +892,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             ) : null}
             {releases.length > 0 ? (
               <section className="wap-section">
-                <h3>Recent releases</h3>
+                <h3>
+                  {t('watchlist.artistPanel.releases.title', { defaultValue: 'Recent releases' })}
+                </h3>
                 <div className="wap-releases">
                   {releases.map((release) => (
                     <div key={`${release.album_name}-${release.release_date ?? ''}`}>
@@ -649,8 +905,16 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                       )}
                       <span>{release.album_name}</span>
                       <small>
-                        {release.release_date || 'Unknown date'}
-                        {release.track_count ? ` · ${release.track_count} tracks` : ''}
+                        {release.release_date ||
+                          t('watchlist.artistPanel.releases.unknownDate', {
+                            defaultValue: 'Unknown date',
+                          })}
+                        {release.track_count
+                          ? t('watchlist.artistPanel.releases.tracks', {
+                              count: release.track_count,
+                              defaultValue: ' · {{count}} tracks',
+                            })
+                          : ''}
                       </small>
                     </div>
                   ))}
@@ -659,14 +923,16 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             ) : null}
             {artist?.summary ? (
               <section className="wap-section">
-                <h3>About</h3>
+                <h3>{t('watchlist.artistPanel.about.title', { defaultValue: 'About' })}</h3>
                 <p className={`wap-bio${bioOpen ? '' : ' is-clamped'}`}>{artist.summary}</p>
                 <button
                   type="button"
                   className="wap-link wap-link--start"
                   onClick={() => setBioOpen((open) => !open)}
                 >
-                  {bioOpen ? 'Less' : 'More'}
+                  {bioOpen
+                    ? t('watchlist.artistPanel.about.less', { defaultValue: 'Less' })
+                    : t('watchlist.artistPanel.about.more', { defaultValue: 'More' })}
                 </button>
               </section>
             ) : null}
@@ -676,8 +942,10 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
               disabled={!discography && !library}
               title={
                 payload && !discography && !library
-                  ? 'This artist is only matched on disabled metadata sources. ' +
-                    'Match it to your active source under Sources.'
+                  ? t('watchlist.artistPanel.button.discographyDisabledTitle', {
+                      defaultValue:
+                        'This artist is only matched on disabled metadata sources. Match it to your active source under Sources.',
+                    })
                   : undefined
               }
               onClick={() => {
@@ -692,7 +960,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                 });
               }}
             >
-              View Discography
+              {t('watchlist.artistPanel.button.viewDiscography', {
+                defaultValue: 'View Discography',
+              })}
             </button>
           </div>
         ) : null}
@@ -702,11 +972,20 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
           <div className="wap-body" id="watchlist-artist-config-modal">
             <label className="wap-follow">
               <span>
-                <b>Follow watchlist defaults</b>
+                <b>
+                  {t('watchlist.artistPanel.rules.followDefaults', {
+                    defaultValue: 'Follow watchlist defaults',
+                  })}
+                </b>
                 <small className="wap-hint">
                   {following
-                    ? 'Uses the defaults, and changes with them. Change a rule below to give this artist its own.'
-                    : 'This artist has its own rules.'}
+                    ? t('watchlist.artistPanel.rules.followHintOn', {
+                        defaultValue:
+                          'Uses the defaults, and changes with them. Change a rule below to give this artist its own.',
+                      })
+                    : t('watchlist.artistPanel.rules.followHintOff', {
+                        defaultValue: 'This artist has its own rules.',
+                      })}
                 </small>
               </span>
               <input
@@ -718,7 +997,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             </label>
 
             <section className="config-section wap-section wap-grab">
-              <h3>What to grab</h3>
+              <h3>
+                {t('watchlist.artistPanel.rules.whatToGrab', { defaultValue: 'What to grab' })}
+              </h3>
               <div className="wap-chips">
                 {RELEASE_TYPE_KEYS.map((key) => (
                   <ToggleChip
@@ -732,7 +1013,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             </section>
 
             <section className="config-section wap-section wap-include">
-              <h3>Also include</h3>
+              <h3>
+                {t('watchlist.artistPanel.rules.alsoInclude', { defaultValue: 'Also include' })}
+              </h3>
               <div className="wap-chips">
                 {CONTENT_FILTER_KEYS.map((key) => (
                   <ToggleChip
@@ -749,7 +1032,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                 only show for its own: the default is said in the option. */}
             <section className="config-section wap-section">
               <label className="wap-label" htmlFor="watchlist-config-release-status">
-                Release status
+                {t('watchlist.artistPanel.rules.releaseStatus', {
+                  defaultValue: 'Release status',
+                })}
               </label>
               <select
                 id="watchlist-config-release-status"
@@ -760,12 +1045,25 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                 }
               >
                 <option value="inherit">
-                  Use the default ({describeStatuses(libraryStatuses)})
+                  {t('watchlist.artistPanel.rules.useDefaultStatuses', {
+                    defaultValue: 'Use the default ({{statuses}})',
+                    statuses: describeStatuses(libraryStatuses),
+                  })}
                 </option>
-                <option value="custom">Pick for this artist</option>
+                <option value="custom">
+                  {t('watchlist.artistPanel.rules.pickForArtist', {
+                    defaultValue: 'Pick for this artist',
+                  })}
+                </option>
               </select>
               {ownStatuses ? (
-                <div className="wap-chips" role="group" aria-label="Release statuses">
+                <div
+                  className="wap-chips"
+                  role="group"
+                  aria-label={t('watchlist.artistPanel.rules.statusesAria', {
+                    defaultValue: 'Release statuses',
+                  })}
+                >
                   {RELEASE_STATUSES.map((status) => {
                     const on = ownStatuses.includes(status);
                     return (
@@ -784,14 +1082,18 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                 </div>
               ) : null}
               <small className="wap-hint">
-                Statuses come from MusicBrainz. A release from another source, or with no status,
-                always gets through.
+                {t('watchlist.artistPanel.rules.statusesHint', {
+                  defaultValue:
+                    'Statuses come from MusicBrainz. A release from another source, or with no status, always gets through.',
+                })}
               </small>
             </section>
 
             <section className="config-section wap-section">
               <label className="wap-label" htmlFor="watchlist-config-auto-download">
-                New releases from this artist
+                {t('watchlist.artistPanel.rules.newReleasesForArtist', {
+                  defaultValue: 'New releases from this artist',
+                })}
               </label>
               {/* Three states, not a checkbox. "Follow the global" is a real,
                   distinct answer: it is what lets the defaults move every artist
@@ -818,11 +1120,24 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                 }
               >
                 <option value="inherit">
-                  Use the global default (currently{' '}
-                  {draft.global_auto_download === false ? 'off' : 'on'})
+                  {t('watchlist.artistPanel.rules.globalDefaultOption', {
+                    defaultValue: 'Use the global default (currently {{state}})',
+                    state:
+                      draft.global_auto_download === false
+                        ? t('watchlist.artistPanel.rules.stateOff', { defaultValue: 'off' })
+                        : t('watchlist.artistPanel.rules.stateOn', { defaultValue: 'on' }),
+                  })}
                 </option>
-                <option value="always">Always download</option>
-                <option value="never">Never download — follow only</option>
+                <option value="always">
+                  {t('watchlist.artistPanel.rules.alwaysDownload', {
+                    defaultValue: 'Always download',
+                  })}
+                </option>
+                <option value="never">
+                  {t('watchlist.artistPanel.rules.neverDownload', {
+                    defaultValue: 'Never download — follow only',
+                  })}
+                </option>
               </select>
               <small className="wap-hint">
                 {describeAutoDownload(draft.auto_download_pref, draft.global_auto_download ?? true)}
@@ -830,10 +1145,14 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
             </section>
 
             <details className="wap-advanced">
-              <summary>Advanced</summary>
+              <summary>
+                {t('watchlist.artistPanel.rules.advanced', { defaultValue: 'Advanced' })}
+              </summary>
               <div className="wap-advanced-body">
                 <label className="wap-label" htmlFor="watchlist-config-quality-profile">
-                  Quality Profile
+                  {t('watchlist.artistPanel.rules.qualityProfile', {
+                    defaultValue: 'Quality Profile',
+                  })}
                 </label>
                 <select
                   id="watchlist-config-quality-profile"
@@ -855,18 +1174,36 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                   {/* Explicit "Use default" so an artist with no saved profile —
                       or one whose profile was since deleted — never silently
                       adopts the first listed profile on save. */}
-                  <option value="">Use default</option>
+                  <option value="">
+                    {t('watchlist.artistPanel.rules.useDefaultProfile', {
+                      defaultValue: 'Use default',
+                    })}
+                  </option>
                   {(payload?.quality_profiles ?? []).map((profile) => (
                     <option key={profile.id} value={String(profile.id)}>
-                      {profile.name || `Profile ${profile.id}`}
-                      {profile.is_default ? ' (Default)' : ''}
+                      {profile.name ||
+                        t('watchlist.artistPanel.rules.profileNameFallback', {
+                          defaultValue: 'Profile {{id}}',
+                          id: profile.id,
+                        })}
+                      {profile.is_default
+                        ? t('watchlist.artistPanel.rules.profileIsDefault', {
+                            defaultValue: ' (Default)',
+                          })
+                        : ''}
                     </option>
                   ))}
                 </select>
-                <small className="wap-hint">Every release this artist queues uses it.</small>
+                <small className="wap-hint">
+                  {t('watchlist.artistPanel.rules.qualityProfileHint', {
+                    defaultValue: 'Every release this artist queues uses it.',
+                  })}
+                </small>
 
                 <label className="wap-label" htmlFor="watchlist-config-lookback">
-                  Scan lookback
+                  {t('watchlist.artistPanel.rules.scanLookback', {
+                    defaultValue: 'Scan lookback',
+                  })}
                 </label>
                 <select
                   id="watchlist-config-lookback"
@@ -892,15 +1229,23 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
                   ))}
                 </select>
                 <small className="wap-hint">
-                  How far back the first scan of this artist looks.
+                  {t('watchlist.artistPanel.rules.scanLookbackHint', {
+                    defaultValue: 'How far back the first scan of this artist looks.',
+                  })}
                 </small>
 
                 {artist?.name ? (
                   <>
-                    <span className="wap-label">Audiobooks</span>
+                    <span className="wap-label">
+                      {t('watchlist.artistPanel.rules.audiobooks', {
+                        defaultValue: 'Audiobooks',
+                      })}
+                    </span>
                     <small className="wap-hint">
-                      File this artist&apos;s downloads in the audiobook library, for spoken-word
-                      releases like children&apos;s audio plays. Applies to every download.
+                      {t('watchlist.artistPanel.rules.audiobooksHint', {
+                        defaultValue:
+                          "File this artist's downloads in the audiobook library, for spoken-word releases like children's audio plays. Applies to every download.",
+                      })}
                     </small>
                     <AudiobookRouteToggle name={String(artist.name)} />
                   </>
@@ -913,22 +1258,32 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
         {tab === 'sources' && draft ? (
           <div className="wap-body">
             <section className="wap-section">
-              <h3>Scan source</h3>
+              <h3>{t('watchlist.artistPanel.sources.title', { defaultValue: 'Scan source' })}</h3>
               <small className="wap-hint">
-                Which provider is asked for this artist&apos;s new releases.
+                {t('watchlist.artistPanel.sources.hint', {
+                  defaultValue: "Which provider is asked for this artist's new releases.",
+                })}
               </small>
               <div className="config-metadata-source-selector">
                 <button
                   type="button"
                   className={`config-msrc-btn${!draft.preferred_metadata_source ? ' active' : ''}`}
-                  title={`Use global default (${globalSourceLabel})`}
+                  title={t('watchlist.artistPanel.sources.useGlobalDefaultTitle', {
+                    defaultValue: 'Use global default ({{source}})',
+                    source: globalSourceLabel,
+                  })}
                   onClick={() =>
                     setDraft((previous) =>
                       previous ? { ...previous, preferred_metadata_source: null } : previous,
                     )
                   }
                 >
-                  <span className="config-msrc-label">Default ({globalSourceLabel})</span>
+                  <span className="config-msrc-label">
+                    {t('watchlist.artistPanel.sources.defaultLabel', {
+                      defaultValue: 'Default ({{source}})',
+                      source: globalSourceLabel,
+                    })}
+                  </span>
                 </button>
                 {/* Only providers this artist is actually matched on can be
                     chosen as its scan source. */}
@@ -963,13 +1318,15 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
 
         {dirty ? (
           <div className="wap-savebar">
-            <span>Unsaved changes</span>
+            <span>
+              {t('watchlist.artistPanel.savebar.unsaved', { defaultValue: 'Unsaved changes' })}
+            </span>
             <button
               type="button"
               className="wl-chip wl-chip--slate"
               onClick={() => payload?.config && setDraft(payload.config)}
             >
-              Discard
+              {t('watchlist.artistPanel.savebar.discard', { defaultValue: 'Discard' })}
             </button>
             <button
               type="button"
@@ -977,7 +1334,9 @@ export function WatchlistArtistPanel({ profileId, artistId, initialTab, onClose 
               disabled={save.isPending}
               onClick={onSave}
             >
-              {save.isPending ? 'Saving…' : 'Save changes'}
+              {save.isPending
+                ? t('watchlist.artistPanel.savebar.saving', { defaultValue: 'Saving…' })
+                : t('watchlist.artistPanel.savebar.save', { defaultValue: 'Save changes' })}
             </button>
           </div>
         ) : null}
@@ -1017,22 +1376,33 @@ function ToggleChip({
  * it. a month with no plays keeps a stub so the year still reads as a year.
  */
 function PlaysByMonth({ months }: { months: Array<{ month: string; plays: number }> }) {
+  const { t } = useTranslation();
   if (months.length === 0) return null;
   const peak = Math.max(1, ...months.map((entry) => entry.plays));
   const label = (key: string, style: 'short' | 'long') => {
     const [year, month] = key.split('-').map(Number);
-    return new Date(year, month - 1, 1).toLocaleString(undefined, {
+    return new Date(Date.UTC(year, month - 1, 1)).toLocaleString(dateLocale(), {
       month: style,
+      timeZone: 'UTC',
       ...(style === 'long' ? { year: 'numeric' } : {}),
     });
   };
   return (
-    <figure className="wap-months" aria-label="Plays per month, the last 12 months">
+    <figure
+      className="wap-months"
+      aria-label={t('watchlist.artistPanel.playsByMonth.aria', {
+        defaultValue: 'Plays per month, the last 12 months',
+      })}
+    >
       <div className="wap-months-bars">
         {months.map((entry) => {
-          const tip = `${label(entry.month, 'long')}: ${entry.plays.toLocaleString()} ${
-            entry.plays === 1 ? 'play' : 'plays'
-          }`;
+          const tip = t('watchlist.artistPanel.playsByMonth.tip', {
+            count: entry.plays,
+            plays: entry.plays.toLocaleString(),
+            month: label(entry.month, 'long'),
+            defaultValue_one: '{{month}}: {{plays}} play',
+            defaultValue_other: '{{month}}: {{plays}} plays',
+          });
           return (
             <span key={entry.month} className="wap-months-col" data-tip={tip} aria-label={tip}>
               <span

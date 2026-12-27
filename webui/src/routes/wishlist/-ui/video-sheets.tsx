@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { ActionMenu, type ActionMenuItem } from '@/routes/artist-detail/-ui/action-menu';
 
 import type { VideoEpisode, VideoMovieItem, VideoSeason, VideoShowItem } from '../-video.types';
@@ -36,8 +37,6 @@ import {
 import { type VideoWishlistActions, canSearch, forOwner, targetKey } from '../-video.use-actions';
 import { NebulaSheet } from './nebula-parts';
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** open a title, person or channel page on the video side. */
 export function openVideoDetail(kind: string, id: number | string, source?: string): void {
   window.SoulSyncVideo?.openDetail?.({ kind, id, source });
@@ -47,13 +46,30 @@ export function openVideoDetail(kind: string, id: number | string, source?: stri
 
 /** "why is this stuck", in place: ids, landing folder, and every release the last search judged. */
 export function VideoDiagDrawer({ diagKey }: { diagKey: VideoDiagKey }) {
+  const { t } = useTranslation();
   const query = useQuery(videoDiagnosticsQueryOptions(diagKey));
   if (query.isPending)
-    return <div className="wlp-diag wlp-diag--note">Reading the last search…</div>;
+    return (
+      <div className="wlp-diag wlp-diag--note">
+        {t('wishlist.videoSheets.diagDrawer.reading', { defaultValue: 'Reading the last search…' })}
+      </div>
+    );
   if (query.isError)
-    return <div className="wlp-diag wlp-diag--note">Could not read the diagnostics.</div>;
+    return (
+      <div className="wlp-diag wlp-diag--note">
+        {t('wishlist.videoSheets.diagDrawer.readFailed', {
+          defaultValue: 'Could not read the diagnostics.',
+        })}
+      </div>
+    );
   if (!query.data?.success)
-    return <div className="wlp-diag wlp-diag--note">Nothing recorded for this row yet.</div>;
+    return (
+      <div className="wlp-diag wlp-diag--note">
+        {t('wishlist.videoSheets.diagDrawer.nothingRecorded', {
+          defaultValue: 'Nothing recorded for this row yet.',
+        })}
+      </div>
+    );
   const model = diagModel(query.data);
   return (
     <div className="wlp-diag" data-testid="video-diag">
@@ -80,7 +96,10 @@ export function VideoDiagDrawer({ diagKey }: { diagKey: VideoDiagKey }) {
             ))
           ) : (
             <div className="wlp-diag-rel is-none">
-              no releases recorded — this row has not been searched since receipts were added
+              {t('wishlist.videoSheets.diagDrawer.noReleases', {
+                defaultValue:
+                  'no releases recorded — this row has not been searched since receipts were added',
+              })}
             </div>
           )}
         </div>
@@ -138,7 +157,7 @@ function MoreMenu({ label, items }: { label: string; items: ActionMenuItem[] }) 
 
 function stuckCallout(
   rows: { row: VideoEpisode | VideoMovieItem; muted?: boolean; youtube?: boolean }[],
-  noun: [string, string],
+  youtube: boolean,
 ): { headline: string; detail: string } | null {
   const stuck = rows
     .map((r) => describeVideoRow(r.row, { muted: r.muted, youtube: r.youtube }))
@@ -151,19 +170,34 @@ function stuckCallout(
     ([zone, n]) => `${n} ${videoZoneCopy(zone).title.toLowerCase()}`,
   );
   return {
-    headline: `${stuck.length} ${noun[1]} stuck`,
-    detail: `${parts.join(', ')}. Open one to see what the last search found.`.replace(/^./, (c) =>
-      c.toUpperCase(),
-    ),
+    headline: youtube
+      ? i18nT('wishlist.videoSheets.stuckCallout.headlineVideos', {
+          count: stuck.length,
+          defaultValue: '{{count}} videos stuck',
+        })
+      : i18nT('wishlist.videoSheets.stuckCallout.headlineEpisodes', {
+          count: stuck.length,
+          defaultValue: '{{count}} episodes stuck',
+        }),
+    detail: i18nT('wishlist.videoSheets.stuckCallout.detail', {
+      defaultValue: '{{parts}}. Open one to see what the last search found.',
+      parts: parts.join(', '),
+    }).replace(/^./, (c) => c.toUpperCase()),
   };
 }
 
 /** #2560: whose wish a search in everyone's view is for. the first one
  *  until you pick, and the pick shows when there's more than one */
 function useWishOwner(item: { wanted_by?: number[]; wanted_by_names?: string[] }) {
+  const { t } = useTranslation();
   const owners = (item.wanted_by ?? []).map((id, i) => ({
     id,
-    name: item.wanted_by_names?.[i] || `Profile ${id}`,
+    name:
+      item.wanted_by_names?.[i] ||
+      t('wishlist.videoSheets.ownerPick.profileFallback', {
+        defaultValue: 'Profile {{id}}',
+        id,
+      }),
   }));
   const [picked, setPicked] = useState<number | null>(null);
   const owner = owners.some((o) => o.id === picked) ? picked : (owners[0]?.id ?? null);
@@ -179,12 +213,15 @@ function OwnerPick({
   owner: number | null;
   onPick: (id: number) => void;
 }) {
+  const { t } = useTranslation();
   if (owners.length < 2) return null;
   return (
     <label className="wlp-sheet-owner">
-      <span>For</span>
+      <span>{t('wishlist.videoSheets.ownerPick.for', { defaultValue: 'For' })}</span>
       <select
-        aria-label="Whose wish to search"
+        aria-label={t('wishlist.videoSheets.ownerPick.whoseWishAria', {
+          defaultValue: 'Whose wish to search',
+        })}
         value={owner ?? ''}
         onChange={(e) => onPick(Number(e.target.value))}
       >
@@ -209,6 +246,7 @@ export function VideoMovieSheet({
   actions: VideoWishlistActions;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [showDiag, setShowDiag] = useState(false);
   const { owners, owner, setOwner } = useWishOwner(movie);
   const act = forOwner(actions, owner);
@@ -221,7 +259,14 @@ export function VideoMovieSheet({
   const meta = [
     movie.video_library_name,
     movie.year,
-    movie.upgrade_from ? `⇪ from ${movie.upgrade_from}` : owned ? 'In library' : null,
+    movie.upgrade_from
+      ? t('wishlist.videoSheets.movieSheet.upgradeFrom', {
+          defaultValue: '⇪ from {{from}}',
+          from: movie.upgrade_from,
+        })
+      : owned
+        ? t('wishlist.common.inLibrary', { defaultValue: 'In library' })
+        : null,
     VIDEO_STATUS[st],
   ]
     .filter(Boolean)
@@ -229,7 +274,10 @@ export function VideoMovieSheet({
 
   return (
     <NebulaSheet
-      label={`${movie.title} on the wishlist`}
+      label={t('wishlist.videoSheets.shared.panelLabel', {
+        defaultValue: '{{title}} on the wishlist',
+        title: movie.title,
+      })}
       image={sized(movie.poster_url || '', 342)}
       avatarShape="poster"
       avatarFallback={initials(movie.title)}
@@ -237,7 +285,9 @@ export function VideoMovieSheet({
       meta={<span className={stuck ? 'wlp-sheet-stuck' : undefined}>{meta}</span>}
       callout={stuck ? { headline: desc.headline, detail: desc.detail } : null}
       onClose={onClose}
-      closeLabel="Close movie panel"
+      closeLabel={t('wishlist.videoSheets.movieSheet.closeLabel', {
+        defaultValue: 'Close movie panel',
+      })}
       actions={
         <>
           {searches && st !== 'downloading' ? (
@@ -248,20 +298,24 @@ export function VideoMovieSheet({
               type="button"
               className="wlp-btn wlp-btn--primary wlp-sheet-primary"
               disabled={actions.isBusy(targetKey('hunt', target))}
-              title="Search now, past the release window"
+              title={t('wishlist.videoSheets.movieSheet.searchTitle', {
+                defaultValue: 'Search now, past the release window',
+              })}
               onClick={() => void act.searchNow(target)}
             >
-              Search now
+              {t('wishlist.common.searchNow', { defaultValue: 'Search now' })}
             </button>
           ) : null}
           {searches && st !== 'downloading' ? (
             <button
               type="button"
               className="wlp-btn wlp-sheet-ghost"
-              title="Manual search — pick a release"
+              title={t('wishlist.common.manualSearch', {
+                defaultValue: 'Manual search — pick a release',
+              })}
               onClick={() => actions.pickMovie(movie)}
             >
-              Pick a release
+              {t('wishlist.videoSheets.shared.pickRelease', { defaultValue: 'Pick a release' })}
             </button>
           ) : null}
           {searches && isFailingItem(movie) ? (
@@ -269,10 +323,14 @@ export function VideoMovieSheet({
               type="button"
               className="wlp-btn wlp-sheet-ghost"
               disabled={actions.isBusy(targetKey('retry', target))}
-              title="Clear the backoff and search every source now"
+              title={t('wishlist.videoSheets.movieSheet.retryTitle', {
+                defaultValue: 'Clear the backoff and search every source now',
+              })}
               onClick={() => void act.retry(target)}
             >
-              Retry with all sources
+              {t('wishlist.videoSheets.shared.retryAllSources', {
+                defaultValue: 'Retry with all sources',
+              })}
             </button>
           ) : null}
           <button
@@ -286,7 +344,7 @@ export function VideoMovieSheet({
               )
             }
           >
-            Open movie
+            {t('wishlist.videoSheets.movieSheet.openMovie', { defaultValue: 'Open movie' })}
           </button>
         </>
       }
@@ -300,7 +358,13 @@ export function VideoMovieSheet({
             title={failWhy(movie, Number(movie.search_attempts) || 0)}
             onClick={() => setShowDiag((v) => !v)}
           >
-            {showDiag ? 'Hide the last search' : 'What the last search found'}
+            {showDiag
+              ? t('wishlist.videoSheets.movieSheet.hideLastSearch', {
+                  defaultValue: 'Hide the last search',
+                })
+              : t('wishlist.videoSheets.movieSheet.lastSearchFound', {
+                  defaultValue: 'What the last search found',
+                })}
           </button>
           {showDiag ? (
             <VideoDiagDrawer diagKey={{ kind: 'movie', tmdb_id: movie.tmdb_id }} />
@@ -311,11 +375,14 @@ export function VideoMovieSheet({
         <button
           type="button"
           className="wlp-sheet-remove"
-          aria-label={`Remove ${movie.title} from the wishlist`}
+          aria-label={t('wishlist.videoSheets.shared.removeTitleAria', {
+            defaultValue: 'Remove {{title}} from the wishlist',
+            title: movie.title,
+          })}
           disabled={actions.isBusy(targetKey('rm', target))}
           onClick={() => void actions.remove(target)}
         >
-          Remove from wishlist
+          {t('wishlist.common.removeFromWishlist', { defaultValue: 'Remove from wishlist' })}
         </button>
       )}
     </NebulaSheet>
@@ -337,15 +404,15 @@ export function VideoShowSheet({
   actions: VideoWishlistActions;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const youtube = show.source === 'youtube';
   const img = (u: string | null | undefined) => (youtube ? ytImg(u) : u);
   const poster =
     show.poster_url || (youtube && show.seasons?.[0] ? show.seasons[0].poster_url : null);
   const eps = showEpisodes(show);
-  const noun: [string, string] = youtube ? ['video', 'videos'] : ['episode', 'episodes'];
   const callout = stuckCallout(
     eps.map((row) => ({ row, muted: show.muted, youtube })),
-    noun,
+    youtube,
   );
   const stuckCount = eps.filter((e) =>
     VIDEO_STUCK_ZONES.has(rowZone(e, { muted: show.muted, youtube })),
@@ -365,21 +432,56 @@ export function VideoShowSheet({
 
   return (
     <NebulaSheet
-      label={`${show.title} on the wishlist`}
+      label={t('wishlist.videoSheets.shared.panelLabel', {
+        defaultValue: '{{title}} on the wishlist',
+        title: show.title,
+      })}
       image={sized(img(poster) || '', 342)}
       avatarFallback={initials(show.title)}
       name={show.title}
       meta={
         <>
-          {plural(show.wanted, noun[0], noun[1])} wanted
-          {show.done ? ` · ${show.done} done` : ''}
-          {show.muted ? ' · not followed' : ''}
-          {stuckCount > 0 ? <span className="wlp-sheet-stuck"> · {stuckCount} stuck</span> : null}
+          {youtube
+            ? t('wishlist.videoSheets.showSheet.wantedVideos', {
+                count: show.wanted,
+                defaultValue_one: '{{count}} video wanted',
+                defaultValue_other: '{{count}} videos wanted',
+              })
+            : t('wishlist.videoSheets.showSheet.wantedEpisodes', {
+                count: show.wanted,
+                defaultValue_one: '{{count}} episode wanted',
+                defaultValue_other: '{{count}} episodes wanted',
+              })}
+          {show.done
+            ? t('wishlist.videoSheets.showSheet.doneSuffix', {
+                defaultValue: ' · {{count}} done',
+                count: show.done,
+              })
+            : ''}
+          {show.muted
+            ? t('wishlist.videoSheets.showSheet.notFollowed', { defaultValue: ' · not followed' })
+            : ''}
+          {stuckCount > 0 ? (
+            <span className="wlp-sheet-stuck">
+              {t('wishlist.videoSheets.showSheet.stuckSuffix', {
+                defaultValue: ' · {{count}} stuck',
+                count: stuckCount,
+              })}
+            </span>
+          ) : null}
         </>
       }
       callout={callout}
       onClose={onClose}
-      closeLabel={youtube ? 'Close channel panel' : 'Close show panel'}
+      closeLabel={
+        youtube
+          ? t('wishlist.videoSheets.showSheet.closeChannelLabel', {
+              defaultValue: 'Close channel panel',
+            })
+          : t('wishlist.videoSheets.showSheet.closeShowLabel', {
+              defaultValue: 'Close show panel',
+            })
+      }
       actions={
         youtube ? (
           <button
@@ -387,7 +489,7 @@ export function VideoShowSheet({
             className="wlp-btn wlp-btn--primary wlp-sheet-primary"
             onClick={openPage}
           >
-            Open channel
+            {t('wishlist.videoSheets.showSheet.openChannel', { defaultValue: 'Open channel' })}
           </button>
         ) : (
           <>
@@ -397,10 +499,17 @@ export function VideoShowSheet({
                 type="button"
                 className="wlp-btn wlp-btn--primary wlp-sheet-primary"
                 disabled={actions.isBusy(targetKey('hunt', showTarget))}
-                title="Search every wanted episode now, past the release window"
+                title={t('wishlist.videoSheets.showSheet.searchAllTitle', {
+                  defaultValue: 'Search every wanted episode now, past the release window',
+                })}
                 onClick={() => void act.searchNow(showTarget)}
               >
-                {show.wanted === 1 ? 'Search now' : `Search all ${show.wanted} now`}
+                {show.wanted === 1
+                  ? t('wishlist.common.searchNow', { defaultValue: 'Search now' })
+                  : t('wishlist.videoSheets.showSheet.searchAllCount', {
+                      defaultValue: 'Search all {{count}} now',
+                      count: show.wanted,
+                    })}
               </button>
             ) : null}
             {searches && stuckCount > 0 ? (
@@ -408,14 +517,18 @@ export function VideoShowSheet({
                 type="button"
                 className="wlp-btn wlp-sheet-ghost"
                 disabled={actions.isBusy(targetKey('retry', showTarget))}
-                title="Clear the backoff on every episode and search every source now"
+                title={t('wishlist.videoSheets.showSheet.retryTitle', {
+                  defaultValue: 'Clear the backoff on every episode and search every source now',
+                })}
                 onClick={() => void act.retry(showTarget)}
               >
-                Retry with all sources
+                {t('wishlist.videoSheets.shared.retryAllSources', {
+                  defaultValue: 'Retry with all sources',
+                })}
               </button>
             ) : null}
             <button type="button" className="wlp-btn wlp-sheet-ghost" onClick={openPage}>
-              Open show
+              {t('wishlist.videoSheets.showSheet.openShow', { defaultValue: 'Open show' })}
             </button>
           </>
         )
@@ -435,7 +548,10 @@ export function VideoShowSheet({
         <button
           type="button"
           className="wlp-sheet-remove"
-          aria-label={`Remove ${show.title} from the wishlist`}
+          aria-label={t('wishlist.videoSheets.shared.removeTitleAria', {
+            defaultValue: 'Remove {{title}} from the wishlist',
+            title: show.title,
+          })}
           disabled={actions.isBusy(
             targetKey('rm', youtube ? `channel:${show.youtube_id}` : showTarget),
           )}
@@ -444,11 +560,24 @@ export function VideoShowSheet({
               ? void actions.removeChannel(show)
               : void actions.remove(
                   showTarget,
-                  `Remove all ${plural(show.wanted, 'episode')} of "${show.title}" from the wishlist?`,
+                  t('wishlist.videoSheets.showSheet.removeAllConfirm', {
+                    count: show.wanted,
+                    defaultValue_one:
+                      'Remove all {{count}} episode of "{{title}}" from the wishlist?',
+                    defaultValue_other:
+                      'Remove all {{count}} episodes of "{{title}}" from the wishlist?',
+                    title: show.title,
+                  }),
                 )
           }
         >
-          {youtube ? 'Unfollow and remove channel' : 'Remove show from wishlist'}
+          {youtube
+            ? t('wishlist.videoSheets.showSheet.unfollowChannel', {
+                defaultValue: 'Unfollow and remove channel',
+              })
+            : t('wishlist.videoSheets.showSheet.removeShow', {
+                defaultValue: 'Remove show from wishlist',
+              })}
         </button>
       )}
     </NebulaSheet>
@@ -474,8 +603,12 @@ function CastRow({
 }: {
   cast: { tmdb_id?: number; name: string; character?: string | null; photo?: string | null }[];
 }) {
+  const { t } = useTranslation();
   return (
-    <div className="wlp-cast" aria-label="Cast">
+    <div
+      className="wlp-cast"
+      aria-label={t('wishlist.videoSheets.cast.aria', { defaultValue: 'Cast' })}
+    >
       {cast.map((c) => (
         <button
           key={`${c.tmdb_id ?? c.name}`}
@@ -506,14 +639,18 @@ function SeasonBlock({
   youtube: boolean;
   actions: VideoWishlistActions;
 }) {
+  const { t } = useTranslation();
   const img = (u: string | null | undefined) => (youtube ? ytImg(u) : u);
   const posterUrl = season.poster_url || show.poster_url || null;
   const n = season.episodes.length;
   const name = youtube
     ? season.season_number
       ? String(season.season_number)
-      : 'Undated'
-    : `Season ${season.season_number}`;
+      : t('wishlist.videoSheets.seasonBlock.undated', { defaultValue: 'Undated' })
+    : t('wishlist.videoSheets.seasonBlock.seasonName', {
+        defaultValue: 'Season {{number}}',
+        number: season.season_number,
+      });
   const seasonTarget: VideoActionTarget = {
     scope: 'season',
     tmdb_id: show.tmdb_id,
@@ -538,28 +675,52 @@ function SeasonBlock({
         )}
         <div className="wlp-sheet-album-id">
           <div className="wlp-sheet-album-name">{name}</div>
-          <div className="wlp-sheet-album-count">{plural(n, youtube ? 'video' : 'episode')}</div>
+          <div className="wlp-sheet-album-count">
+            {youtube
+              ? t('wishlist.videoSheets.seasonBlock.videoCount', {
+                  count: n,
+                  defaultValue_one: '{{count}} video',
+                  defaultValue_other: '{{count}} videos',
+                })
+              : t('wishlist.videoSheets.seasonBlock.episodeCount', {
+                  count: n,
+                  defaultValue_one: '{{count}} episode',
+                  defaultValue_other: '{{count}} episodes',
+                })}
+          </div>
         </div>
         {!youtube && canSearch(actions) ? (
           <button
             type="button"
             className="wlp-sheet-chip"
             disabled={actions.isBusy(targetKey('hunt', seasonTarget))}
-            title="Search this season now"
-            aria-label={`Search ${name} now`}
+            title={t('wishlist.videoSheets.seasonBlock.searchTitle', {
+              defaultValue: 'Search this season now',
+            })}
+            aria-label={t('wishlist.videoSheets.shared.searchNowAria', {
+              defaultValue: 'Search {{name}} now',
+              name,
+            })}
             onClick={() => void actions.searchNow(seasonTarget)}
           >
-            Search
+            {t('common.action.search', { defaultValue: 'Search' })}
           </button>
         ) : null}
         {!youtube && canSearch(actions) ? (
           <MoreMenu
-            label={`More for ${name}`}
+            label={t('wishlist.videoSheets.shared.moreFor', {
+              defaultValue: 'More for {{name}}',
+              name,
+            })}
             items={[
               {
                 key: 'pick',
-                label: 'Pick a release',
-                title: 'Manual search — pick a release',
+                label: t('wishlist.videoSheets.shared.pickRelease', {
+                  defaultValue: 'Pick a release',
+                }),
+                title: t('wishlist.common.manualSearch', {
+                  defaultValue: 'Manual search — pick a release',
+                }),
                 onSelect: () => actions.pickEpisodes(show, season.season_number, null),
               },
             ]}
@@ -569,18 +730,34 @@ function SeasonBlock({
           <button
             type="button"
             className="wlp-sheet-x"
-            title="Remove from the wishlist"
-            aria-label={`Remove ${name} from the wishlist`}
+            title={t('wishlist.videoSheets.seasonBlock.removeTitle', {
+              defaultValue: 'Remove from the wishlist',
+            })}
+            aria-label={t('wishlist.videoSheets.shared.removeTitleAria', {
+              defaultValue: 'Remove {{title}} from the wishlist',
+              title: name,
+            })}
             onClick={() =>
               youtube
                 ? void actions.removeYoutubeVideos(
                     `year:${show.youtube_id}:${season.season_number}`,
                     ytIds,
-                    `Remove ${plural(ytIds.length, 'video')} from ${name} on the wishlist?`,
+                    t('wishlist.videoSheets.seasonBlock.removeVideosConfirm', {
+                      count: ytIds.length,
+                      defaultValue_one: 'Remove {{count}} video from {{name}} on the wishlist?',
+                      defaultValue_other: 'Remove {{count}} videos from {{name}} on the wishlist?',
+                      name,
+                    }),
                   )
                 : void actions.remove(
                     seasonTarget,
-                    `Remove ${plural(n, 'episode')} of ${name} from the wishlist?`,
+                    t('wishlist.videoSheets.seasonBlock.removeEpisodesConfirm', {
+                      count: n,
+                      defaultValue_one: 'Remove {{count}} episode of {{name}} from the wishlist?',
+                      defaultValue_other:
+                        'Remove {{count}} episodes of {{name}} from the wishlist?',
+                      name,
+                    }),
                   )
             }
           >
@@ -615,16 +792,24 @@ function EpisodeRow({
   youtube: boolean;
   actions: VideoWishlistActions;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const img = (u: string | null | undefined) => (youtube ? ytImg(u) : u);
-  const title = ep.title || (youtube ? 'Untitled' : `Episode ${ep.episode_number}`);
+  const title =
+    ep.title ||
+    (youtube
+      ? t('wishlist.common.untitled', { defaultValue: 'Untitled' })
+      : t('wishlist.videoSheets.episodeRow.episodeName', {
+          defaultValue: 'Episode {{number}}',
+          number: ep.episode_number,
+        }));
   const st = liveStatus(ep, show.muted);
   const desc = describeVideoRow(ep, { muted: show.muted, youtube });
   const stuck = VIDEO_STUCK_ZONES.has(desc.zone);
   const fails = Number(ep.search_attempts) || 0;
   const date = fmtDate(ep.air_date);
   const label = youtube
-    ? date || 'Video'
+    ? date || t('wishlist.videoSheets.episodeRow.videoLabel', { defaultValue: 'Video' })
     : `S${season.season_number}·E${ep.episode_number}${date ? ` · ${date}` : ''}`;
   const target: VideoActionTarget = {
     scope: 'episode',
@@ -634,9 +819,12 @@ function EpisodeRow({
   };
   const pill = stuck
     ? youtube && ep.unavailable
-      ? 'Unavailable'
-      : `${fails} tries`
-    : (VIDEO_STATUS[st] ?? 'Wanted');
+      ? t('wishlist.common.unavailable', { defaultValue: 'Unavailable' })
+      : t('wishlist.videoSheets.episodeRow.triesCount', {
+          count: fails,
+          defaultValue: '{{count}} tries',
+        })
+    : (VIDEO_STATUS[st] ?? t('wishlist.common.wanted', { defaultValue: 'Wanted' }));
   const why = stuck || desc.zone === 'awaiting' ? desc.headline : desc.detail;
 
   const more: ActionMenuItem[] =
@@ -647,8 +835,12 @@ function EpisodeRow({
             ? [
                 {
                   key: 'pick',
-                  label: 'Pick a release',
-                  title: 'Manual search — pick a release',
+                  label: t('wishlist.videoSheets.shared.pickRelease', {
+                    defaultValue: 'Pick a release',
+                  }),
+                  title: t('wishlist.common.manualSearch', {
+                    defaultValue: 'Manual search — pick a release',
+                  }),
                   onSelect: () =>
                     actions.pickEpisodes(show, season.season_number, ep.episode_number),
                 },
@@ -658,7 +850,9 @@ function EpisodeRow({
             ? [
                 {
                   key: 'retry',
-                  label: 'Retry with all sources',
+                  label: t('wishlist.videoSheets.shared.retryAllSources', {
+                    defaultValue: 'Retry with all sources',
+                  }),
                   onSelect: () => void actions.retry(target),
                 },
               ]
@@ -707,32 +901,51 @@ function EpisodeRow({
               type="button"
               className="wlp-sheet-chip"
               disabled={actions.isBusy(targetKey('yt-now', ep.source_id || ''))}
-              title="Download this video now, ignoring the retry wait"
-              aria-label={`Download ${title} now`}
+              title={t('wishlist.videoSheets.episodeRow.downloadTitle', {
+                defaultValue: 'Download this video now, ignoring the retry wait',
+              })}
+              aria-label={t('wishlist.videoSheets.episodeRow.downloadAria', {
+                defaultValue: 'Download {{title}} now',
+                title,
+              })}
               onClick={() => void actions.youtubeNow(show, ep)}
             >
-              Download
+              {t('common.action.download', { defaultValue: 'Download' })}
             </button>
           ) : (
             <button
               type="button"
               className="wlp-sheet-chip"
               disabled={actions.isBusy(targetKey('hunt', target))}
-              title="Search now"
-              aria-label={`Search ${label} now`}
+              title={t('wishlist.common.searchNow', { defaultValue: 'Search now' })}
+              aria-label={t('wishlist.videoSheets.shared.searchNowAria', {
+                defaultValue: 'Search {{name}} now',
+                name: label,
+              })}
               onClick={() => void actions.searchNow(target)}
             >
-              Search
+              {t('common.action.search', { defaultValue: 'Search' })}
             </button>
           )
         ) : null}
-        {more.length ? <MoreMenu label={`More for ${title}`} items={more} /> : null}
+        {more.length ? (
+          <MoreMenu
+            label={t('wishlist.videoSheets.shared.moreFor', {
+              defaultValue: 'More for {{name}}',
+              name: title,
+            })}
+            items={more}
+          />
+        ) : null}
         {actions.readOnly ? null : (
           <button
             type="button"
             className="wlp-sheet-x"
-            title="Remove"
-            aria-label={`Remove ${title}`}
+            title={t('wishlist.common.remove', { defaultValue: 'Remove' })}
+            aria-label={t('wishlist.videoSheets.shared.removeAria', {
+              defaultValue: 'Remove {{title}}',
+              title,
+            })}
             onClick={() =>
               youtube
                 ? void actions.removeYoutubeVideos(
@@ -768,13 +981,19 @@ function EpisodeDetail({
   ep: VideoEpisode;
   stuck: boolean;
 }) {
+  const { t } = useTranslation();
   const guests = useQuery(
     videoEpisodeInfoQueryOptions(show.tmdb_id, season.season_number, ep.episode_number),
   );
   const cast = (guests.data?.guest_stars || []).slice(0, 8);
   return (
     <div className="wlp-video-ep-detail">
-      <p className="wlp-sheet-overview">{ep.overview || 'No synopsis for this episode.'}</p>
+      <p className="wlp-sheet-overview">
+        {ep.overview ||
+          t('wishlist.videoSheets.episodeDetail.noSynopsis', {
+            defaultValue: 'No synopsis for this episode.',
+          })}
+      </p>
       {cast.length ? <CastRow cast={cast} /> : null}
       {stuck ? (
         <VideoDiagDrawer
@@ -791,13 +1010,17 @@ function EpisodeDetail({
 }
 
 function YoutubeVideoDetail({ ep }: { ep: VideoEpisode }) {
+  const { t } = useTranslation();
   const info = useQuery(youtubeVideoInfoQueryOptions(ep.source_id || ''));
   const vd = info.data?.video;
   const bits = [
     fmtDate(vd?.published_at || ep.air_date),
     fmtDuration(vd?.duration_seconds),
     vd?.view_count != null && compactCount(vd.view_count)
-      ? `${compactCount(vd.view_count)} views`
+      ? t('wishlist.videoSheets.youtubeDetail.views', {
+          defaultValue: '{{views}} views',
+          views: compactCount(vd.view_count),
+        })
       : '',
   ].filter(Boolean);
   const desc = vd?.description || ep.overview || '';
@@ -805,7 +1028,12 @@ function YoutubeVideoDetail({ ep }: { ep: VideoEpisode }) {
     <div className="wlp-video-ep-detail">
       {bits.length ? <div className="wlp-video-eyebrow">{bits.join(' · ')}</div> : null}
       <p className="wlp-sheet-overview">
-        {desc || (info.isPending ? 'Loading details…' : 'No description for this video.')}
+        {desc ||
+          (info.isPending
+            ? t('wishlist.videoSheets.youtubeDetail.loading', { defaultValue: 'Loading details…' })
+            : t('wishlist.videoSheets.youtubeDetail.noDescription', {
+                defaultValue: 'No description for this video.',
+              }))}
       </p>
       {ep.last_refusal ? <p className="wlp-video-note">{ep.last_refusal}</p> : null}
       <a
@@ -814,7 +1042,7 @@ function YoutubeVideoDetail({ ep }: { ep: VideoEpisode }) {
         target="_blank"
         rel="noopener noreferrer"
       >
-        Watch on YouTube ↗
+        {t('wishlist.videoSheets.youtubeDetail.watch', { defaultValue: 'Watch on YouTube ↗' })}
       </a>
     </div>
   );

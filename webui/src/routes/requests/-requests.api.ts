@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   AcquisitionMode,
@@ -72,7 +73,10 @@ export async function fetchMusicRequests(profileId: number): Promise<MusicReques
       searchParams: { status: 'all' },
     }),
   );
-  assertOk(payload, 'Failed to load requests');
+  assertOk(
+    payload,
+    i18nT('requests.api.loadRequestsFailed', { defaultValue: 'Failed to load requests' }),
+  );
   return {
     pending: payload.pending ?? [],
     history: payload.history ?? [],
@@ -93,7 +97,10 @@ export async function fetchMusicRequestQuota(profileId: number): Promise<Request
   const payload = await readJson<Ok & { quota?: Partial<RequestQuota> | null }>(
     apiClient.get('requests/music/quota', { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Failed to load your request limit');
+  assertOk(
+    payload,
+    i18nT('requests.api.loadQuotaFailed', { defaultValue: 'Failed to load your request limit' }),
+  );
   return normalizeQuota(payload.quota);
 }
 
@@ -108,7 +115,10 @@ export async function approveAllMusicRequests(
       json: onlyProfileId == null ? {} : { profile_id: onlyProfileId },
     }),
   );
-  assertOk(payload, 'Could not approve those requests');
+  assertOk(
+    payload,
+    i18nT('requests.api.approveAllFailed', { defaultValue: 'Could not approve those requests' }),
+  );
   return Number(payload.approved) || 0;
 }
 
@@ -116,7 +126,10 @@ export async function fetchMusicRequestCounts(profileId: number): Promise<MusicR
   const payload = await readJson<Ok & Partial<MusicRequestBadgeCounts>>(
     apiClient.get('requests/music/counts', { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Failed to load request counts');
+  assertOk(
+    payload,
+    i18nT('requests.api.loadCountsFailed', { defaultValue: 'Failed to load request counts' }),
+  );
   return { pending: Number(payload.pending) || 0, updates: Number(payload.updates) || 0 };
 }
 
@@ -134,7 +147,10 @@ export async function approveMusicRequest(
   const payload = await readJson<Ok>(
     apiClient.post('requests/music/approve', { headers: headersFor(profileId), json: body }),
   );
-  assertOk(payload, 'Could not approve that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.approveFailed', { defaultValue: 'Could not approve that request' }),
+  );
 }
 
 export async function declineMusicRequest(
@@ -144,21 +160,30 @@ export async function declineMusicRequest(
   const payload = await readJson<Ok>(
     apiClient.post('requests/music/decline', { headers: headersFor(profileId), json: body }),
   );
-  assertOk(payload, 'Could not decline that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.declineFailed', { defaultValue: 'Could not decline that request' }),
+  );
 }
 
 export async function withdrawMusicRequest(profileId: number, key: string): Promise<void> {
   const payload = await readJson<Ok>(
     apiClient.post('requests/music/withdraw', { headers: headersFor(profileId), json: { key } }),
   );
-  assertOk(payload, 'Could not withdraw that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.withdrawFailed', { defaultValue: 'Could not withdraw that request' }),
+  );
 }
 
 export async function deleteMusicRequest(profileId: number, requestId: number): Promise<void> {
   const payload = await readJson<Ok>(
     apiClient.delete(`requests/music/${requestId}`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not remove that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.removeFailed', { defaultValue: 'Could not remove that request' }),
+  );
 }
 
 /** remove a finished video request from history (own, or any as admin). */
@@ -166,14 +191,20 @@ export async function deleteMusicVideoRequest(profileId: number, requestId: numb
   const payload = await readJson<Ok>(
     apiClient.delete(`requests/music/videos/${requestId}`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not remove that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.removeFailed', { defaultValue: 'Could not remove that request' }),
+  );
 }
 
 export async function markMusicRequestsSeen(profileId: number): Promise<void> {
   const payload = await readJson<Ok>(
     apiClient.post('requests/music/seen', { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not mark requests seen');
+  assertOk(
+    payload,
+    i18nT('requests.api.markSeenFailed', { defaultValue: 'Could not mark requests seen' }),
+  );
 }
 
 export interface FileMusicVideoRequestBody {
@@ -196,7 +227,10 @@ export async function fileMusicVideoRequest(
   const payload = await readJson<Ok & { id?: number; already?: boolean }>(
     apiClient.post('requests/music/videos', { headers: headersFor(profileId), json: body }),
   );
-  assertOk(payload, 'Could not request that video');
+  assertOk(
+    payload,
+    i18nT('requests.api.requestVideoFailed', { defaultValue: 'Could not request that video' }),
+  );
   return { id: payload.id, already: payload.already };
 }
 
@@ -210,7 +244,10 @@ export async function approveMusicVideoRequest(
       headers: headersFor(profileId),
     }),
   );
-  assertOk(payload, 'Could not approve that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.approveFailed', { defaultValue: 'Could not approve that request' }),
+  );
 }
 
 export async function declineMusicVideoRequest(
@@ -224,7 +261,10 @@ export async function declineMusicVideoRequest(
       json: response ? { response } : {},
     }),
   );
-  assertOk(payload, 'Could not decline that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.declineFailed', { defaultValue: 'Could not decline that request' }),
+  );
 }
 
 /** a member takes back their own waiting video request. */
@@ -237,7 +277,10 @@ export async function withdrawMusicVideoRequest(
       headers: headersFor(profileId),
     }),
   );
-  assertOk(payload, 'Could not withdraw that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.withdrawFailed', { defaultValue: 'Could not withdraw that request' }),
+  );
 }
 
 /** an audiobook or episode ask (#2188): approving puts the book on their
@@ -253,7 +296,10 @@ export async function approveMediaRequest(
       ...(acquisition ? { json: { acquisition } } : {}),
     }),
   );
-  assertOk(payload, 'Could not approve that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.approveFailed', { defaultValue: 'Could not approve that request' }),
+  );
 }
 
 export async function declineMediaRequest(
@@ -267,21 +313,30 @@ export async function declineMediaRequest(
       json: response ? { response } : {},
     }),
   );
-  assertOk(payload, 'Could not decline that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.declineFailed', { defaultValue: 'Could not decline that request' }),
+  );
 }
 
 export async function withdrawMediaRequest(profileId: number, requestId: number): Promise<void> {
   const payload = await readJson<Ok>(
     apiClient.post(`requests/media/${requestId}/withdraw`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not withdraw that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.withdrawFailed', { defaultValue: 'Could not withdraw that request' }),
+  );
 }
 
 export async function deleteMediaRequest(profileId: number, requestId: number): Promise<void> {
   const payload = await readJson<Ok>(
     apiClient.delete(`requests/media/${requestId}`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not remove that request');
+  assertOk(
+    payload,
+    i18nT('requests.api.removeFailed', { defaultValue: 'Could not remove that request' }),
+  );
 }
 
 export function musicRequestsQueryOptions(profileId: number) {
@@ -305,7 +360,12 @@ export async function fetchAcquisitionModes(profileId: number): Promise<Acquisit
   const payload = await readJson<
     Ok & { modes?: Partial<AcquisitionModes>; may_change?: boolean; anime_side?: boolean }
   >(apiClient.get('requests/acquisition', { headers: headersFor(profileId) }));
-  assertOk(payload, 'Could not load the approval settings');
+  assertOk(
+    payload,
+    i18nT('requests.api.loadApprovalSettingsFailed', {
+      defaultValue: 'Could not load the approval settings',
+    }),
+  );
   return {
     modes: normalizeModes(payload.modes),
     mayChange: payload.may_change === true,
@@ -321,7 +381,12 @@ export async function saveAcquisitionModes(
   const payload = await readJson<Ok & { modes?: Partial<AcquisitionModes> }>(
     apiClient.put('requests/acquisition', { headers: headersFor(profileId), json: { modes } }),
   );
-  assertOk(payload, 'Could not save the approval settings');
+  assertOk(
+    payload,
+    i18nT('requests.api.saveApprovalSettingsFailed', {
+      defaultValue: 'Could not save the approval settings',
+    }),
+  );
   return normalizeModes(payload.modes);
 }
 
@@ -356,7 +421,12 @@ export async function releaseMusicRequestToAuto(
   const payload = await readJson<Ok>(
     apiClient.post('requests/music/awaiting/auto', { headers: headersFor(profileId), json: body }),
   );
-  assertOk(payload, 'Could not hand that request to the automatic download');
+  assertOk(
+    payload,
+    i18nT('requests.api.handToAutoFailed', {
+      defaultValue: 'Could not hand that request to the automatic download',
+    }),
+  );
 }
 
 /** a release was grabbed for a held book: the request moves on. */
@@ -364,7 +434,12 @@ export async function markMediaRequestPicked(profileId: number, requestId: numbe
   const payload = await readJson<Ok>(
     apiClient.post(`requests/media/${requestId}/picked`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'The release is on its way, but the request didn’t update');
+  assertOk(
+    payload,
+    i18nT('requests.api.releaseOnItsWay', {
+      defaultValue: 'The release is on its way, but the request didn’t update',
+    }),
+  );
 }
 
 export async function releaseMediaRequestToAuto(
@@ -374,7 +449,12 @@ export async function releaseMediaRequestToAuto(
   const payload = await readJson<Ok>(
     apiClient.post(`requests/media/${requestId}/auto`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not hand that request to the automatic download');
+  assertOk(
+    payload,
+    i18nT('requests.api.handToAutoFailed', {
+      defaultValue: 'Could not hand that request to the automatic download',
+    }),
+  );
 }
 
 export async function releaseVideoRequestToAuto(
@@ -384,5 +464,10 @@ export async function releaseVideoRequestToAuto(
   const payload = await readJson<Ok>(
     apiClient.post(`video/requests/${requestId}/auto`, { headers: headersFor(profileId) }),
   );
-  assertOk(payload, 'Could not hand that request to the automatic download');
+  assertOk(
+    payload,
+    i18nT('requests.api.handToAutoFailed', {
+      defaultValue: 'Could not hand that request to the automatic download',
+    }),
+  );
 }

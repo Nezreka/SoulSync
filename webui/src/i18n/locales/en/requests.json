@@ -1,0 +1,416 @@
+{
+  "requests": {
+    "access": {
+      "approve": "Approve",
+      "askedLine": "{{name}} asked for this to be switched on for them",
+      "decline": "Decline",
+      "declineAria": "Decline {{label}} for {{name}}",
+      "error": {
+        "answerFailed": "Could not answer that request"
+      },
+      "kind": "Access",
+      "sectionLabel": "Access requests",
+      "someone": "Someone",
+      "switchOnAria": "Switch on {{label}} for {{name}}",
+      "them": "them",
+      "toast": {
+        "declined": "Declined",
+        "switchedOn": "Switched on for them"
+      }
+    },
+    "api": {
+      "approveAllFailed": "Could not approve those requests",
+      "approveFailed": "Could not approve that request",
+      "declineFailed": "Could not decline that request",
+      "handToAutoFailed": "Could not hand that request to the automatic download",
+      "loadApprovalSettingsFailed": "Could not load the approval settings",
+      "loadCountsFailed": "Failed to load request counts",
+      "loadQuotaFailed": "Failed to load your request limit",
+      "loadRequestsFailed": "Failed to load requests",
+      "markSeenFailed": "Could not mark requests seen",
+      "releaseOnItsWay": "The release is on its way, but the request didn’t update",
+      "removeFailed": "Could not remove that request",
+      "requestVideoFailed": "Could not request that video",
+      "saveApprovalSettingsFailed": "Could not save the approval settings",
+      "withdrawFailed": "Could not withdraw that request"
+    },
+    "approval": {
+      "dialog": {
+        "note": "Picking it yourself: an approved request waits on the Pick a release tab, and nothing automatic downloads it until you choose one. You can still go the other way for one request from its menu when you approve it. Music videos and podcast episodes always download right away.",
+        "saving": "Saving…",
+        "subtitle": "What happens next, for each kind of request",
+        "title": "When you approve a request"
+      },
+      "row": {
+        "anime": {
+          "hint": "Anime shows and single episodes",
+          "label": "Anime"
+        },
+        "audiobook": {
+          "hint": "Books, not podcast episodes",
+          "label": "Audiobooks"
+        },
+        "downloadAuto": "Download automatically",
+        "downloadAutoAria": "{{kind}}: download automatically",
+        "movie": {
+          "hint": "Every movie request",
+          "label": "Movies"
+        },
+        "music": {
+          "hint": "Albums and tracks",
+          "label": "Music"
+        },
+        "pickRelease": "I pick the release",
+        "pickReleaseAria": "{{kind}}: I pick the release",
+        "tv": {
+          "hint": "Shows and single episodes",
+          "label": "TV"
+        }
+      }
+    },
+    "friendCopies": {
+      "approve": "Approve",
+      "aria": {
+        "cancelCopy": "Cancel the copy of {{title}}",
+        "decline": "Decline {{title}} for {{name}}",
+        "send": "Send {{name}} {{title}}",
+        "stopSending": "Stop sending {{title}}"
+      },
+      "decline": "Decline",
+      "error": {
+        "tryAgain": "That didn’t work. Try again."
+      },
+      "group": {
+        "episodes": "{{count}} episodes",
+        "movies": "{{count}} movies",
+        "songs": "{{count}} songs"
+      },
+      "in": {
+        "asked": "Waiting for {{name}}",
+        "cancelled": "Cancelled",
+        "copying": "Copying",
+        "copyingAt": "Copying {{percent}}% at {{rate}}",
+        "copyingPercent": "Copying {{percent}}%",
+        "copyingRate": "Copying at {{rate}}",
+        "done": "Copied here",
+        "notArrived": "It didn’t arrive",
+        "waitingTurn": "Waiting its turn"
+      },
+      "kind": "Copy",
+      "out": {
+        "done": "They have it",
+        "refused": "You said no",
+        "sending": "Sending",
+        "sendingAt": "Sending {{percent}}% at {{rate}}",
+        "sendingPercent": "Sending {{percent}}%",
+        "sendingRate": "Sending at {{rate}}",
+        "waitingServer": "Waiting for their server"
+      },
+      "rate": "{{rate}} Mbps",
+      "sectionLabel": "Friends’ servers",
+      "stop": "Stop",
+      "toast": {
+        "allowed": "{{name}} can copy {{title}}.",
+        "cancelled": "Cancelled {{title}}.",
+        "refused": "Told {{name}} no.",
+        "stopped": "Stopped sending {{title}}."
+      },
+      "who": {
+        "from": "From {{name}}",
+        "goingTo": "Going to {{name}}",
+        "wouldLike": "{{name}} would like to keep a copy"
+      }
+    },
+    "helpers": {
+      "empty": {
+        "all": "You haven’t asked for anything yet.",
+        "allAdmin": "No requests yet.",
+        "available": "Nothing has arrived yet.",
+        "declined": "Nothing declined.",
+        "onTheWay": "Nothing on the way right now.",
+        "pick": "Nothing waiting for a release pick.",
+        "waiting": "Nothing waiting.",
+        "waitingAdmin": "Nothing waiting. When someone asks for something, it lands here.",
+        "waitingAsksFirst": "Nothing waiting. Add an album or track to your wishlist and it comes here as a request."
+      },
+      "history": {
+        "admin": "Admin",
+        "availableIn": "Available in {{library}}",
+        "heldForPick": "Held for release pick",
+        "system": "System"
+      },
+      "kind": {
+        "album": "Album",
+        "audiobook": "Audiobook",
+        "game": "Game",
+        "playlist": "Playlist",
+        "podcast": "Podcast episode",
+        "track": "Track",
+        "video": "Music video"
+      },
+      "quality": {
+        "audio": "Audio",
+        "default": "Default",
+        "verifiedRom": "Verified ROM",
+        "video": "Video"
+      },
+      "quota": {
+        "left_one": "{{remaining}} of {{limit}} music request left {{span}}",
+        "left_other": "{{remaining}} of {{limit}} music requests left {{span}}",
+        "span": {
+          "lastDays": "in the last {{count}} days",
+          "thisMonth": "this month",
+          "thisWeek": "this week",
+          "today": "today"
+        },
+        "usedAll_one": "You’ve used all {{count}} music request {{span}}",
+        "usedAll_other": "You’ve used all {{count}} music requests {{span}}",
+        "usedOne": "You’ve used your music request {{span}}"
+      },
+      "requester": {
+        "someone": "Someone"
+      },
+      "status": {
+        "available": "In your library",
+        "awaitingPick": "Approved, waiting for a release to be picked",
+        "declined": "Declined",
+        "onTheWay": "On the way",
+        "removed": "Removed before it arrived",
+        "waiting": "Waiting"
+      },
+      "subLine": {
+        "channelVideo": "{{channel}} · Music video",
+        "musicVideo": "Music video",
+        "playlistSongs_one": "{{count}} song from this playlist",
+        "playlistSongs_other": "{{count}} songs from this playlist",
+        "tracks_one": "{{count}} track",
+        "tracks_other": "{{count}} tracks"
+      },
+      "tabLabel": {
+        "withCount": "{{label}} · {{n}}"
+      },
+      "tabs": {
+        "all": "All",
+        "available": "Available",
+        "declined": "Declined",
+        "onTheWay": "On the way",
+        "pick": "Pick a release",
+        "waiting": "Waiting"
+      },
+      "targetLibrary": {
+        "audiobooks": "Audiobooks",
+        "games": "Games",
+        "music": "Music",
+        "musicVideos": "Music Videos",
+        "podcasts": "Podcasts"
+      },
+      "time": {
+        "daysAgo_one": "{{count}} day ago",
+        "daysAgo_other": "{{count}} days ago",
+        "hoursAgo_one": "{{count}} hour ago",
+        "hoursAgo_other": "{{count}} hours ago",
+        "justNow": "just now",
+        "minutesAgo": "{{count}} min ago",
+        "monthsAgo_one": "{{count}} month ago",
+        "monthsAgo_other": "{{count}} months ago",
+        "yearsAgo_one": "{{count}} year ago",
+        "yearsAgo_other": "{{count}} years ago"
+      },
+      "untitled": "Untitled",
+      "whoAsked": {
+        "asked": "{{name}} asked",
+        "askedAgo": "{{name}} asked · {{ago}}",
+        "askedDecided": "{{name}} asked · decided {{ago}}",
+        "someone": "Someone",
+        "youAsked": "You asked",
+        "youAskedAgo": "You asked · {{ago}}",
+        "youAskedDecided": "You asked · decided {{ago}}"
+      }
+    },
+    "page": {
+      "confirm": {
+        "approveAllMessage": "Everything waiting starts downloading, and everyone who asked hears it’s on the way.",
+        "approveAllTitle_one": "Approve all {{count}} request?",
+        "approveAllTitle_other": "Approve all {{count}} requests?",
+        "withdrawConfirm": "Withdraw",
+        "withdrawMessage": "Take back your request for {{title}}?",
+        "withdrawMessageWishlist": "Take back your request for {{title}}? It comes off your wishlist too.",
+        "withdrawTitle": "Withdraw request"
+      },
+      "declineDialog": {
+        "confirm": "Decline",
+        "declining": "Declining…",
+        "placeholderAnonymous": "They see this",
+        "placeholderNamed": "{{name}} sees this",
+        "reasonLabel": "Reason (optional)",
+        "title": "Decline request"
+      },
+      "error": {
+        "notWaiting": "That request isn’t waiting any more",
+        "onlyFinishedRemovable": "Only finished requests can be removed"
+      },
+      "event": {
+        "approved": "Request approved",
+        "available": "Available in library",
+        "declined": "Request declined",
+        "downloadStarted": "Download initiated",
+        "modified": "Request updated",
+        "submitted": "Request submitted",
+        "unknown": "Event"
+      },
+      "filters": {
+        "allLibraries": "All libraries",
+        "allQualities": "All qualities",
+        "allRequesters": "All requesters",
+        "allTypes": "All types",
+        "library": "Library",
+        "libraryAria": "Filter by library",
+        "mediaType": "Media type",
+        "mediaTypeAria": "Filter by media type",
+        "quality": "Quality",
+        "qualityAria": "Filter by quality profile",
+        "regionAria": "Filter and sort requests",
+        "requester": "Requester",
+        "requesterAria": "Filter by requester",
+        "reset": "Reset ({{shown}}/{{total}})",
+        "sort": "Sort",
+        "sortAria": "Sort requests",
+        "sortLastModified": "Last modified",
+        "sortRequestedAsc": "Request date (oldest)",
+        "sortRequestedDesc": "Request date (newest)",
+        "sortRequesterAZ": "Requester (A–Z)",
+        "sortStatus": "Status"
+      },
+      "header": {
+        "approvalSettings": "Approval settings",
+        "approveAll": "Approve all",
+        "approving": "Approving…",
+        "ledeAdmin": "What your household asked for. Approve once, everyone who asked hears about it.",
+        "ledeModerator": "What your household asked for. You answer everyone’s asks but your own.",
+        "ledeOwn": "What you asked for, and where it’s at.",
+        "ledeSeeAll": "What your household asked for, and where it’s at.",
+        "title": "Requests",
+        "titleGame": "Game Requests"
+      },
+      "list": {
+        "loadFailed": "Couldn’t load requests.",
+        "loading": "Loading…",
+        "noFilterMatch": "No requests match the current filters.",
+        "tryAgain": "Try again"
+      },
+      "row": {
+        "admin": "Admin",
+        "approve": "Approve",
+        "approveAutoDownload": "Approve & auto-download",
+        "approvePickRelease": "Approve & pick release",
+        "approveSongAria": "Approve {{title}}",
+        "approveThenPickTitle": "Approve, then pick its release",
+        "approvedBy": "Approved by",
+        "approvedOn": "Approved on",
+        "decline": "Decline",
+        "declineEllipsis": "Decline…",
+        "declineSongAria": "Decline {{title}}",
+        "declinedBy": "Declined by",
+        "declinedOn": "Declined on",
+        "hideRequestHistory": "Hide request history",
+        "hideTracks": "Hide tracks",
+        "lastModified": "Last modified",
+        "modifiedBy": "by {{name}}",
+        "moreAria": "More for {{title}}",
+        "notModified": "Not modified",
+        "pickARelease": "Pick a release",
+        "qualityProfile": "Quality profile",
+        "removeFromHistory": "Remove from history",
+        "requestSource": "Request source",
+        "requestedOn": "Requested on",
+        "showTracks_one": "Show {{count}} track",
+        "showTracks_other": "Show {{count}} tracks",
+        "targetLibrary": "Target library",
+        "viewAudiobook": "View audiobook",
+        "viewRequestHistory": "View request history",
+        "withdraw": "Withdraw",
+        "you": "You"
+      },
+      "tabs": {
+        "aria": "Request status"
+      },
+      "toast": {
+        "answerFailed": "Could not answer that song",
+        "approveAllDone_one": "Approved {{count}} request. Everyone who asked will hear",
+        "approveAllDone_other": "Approved {{count}} requests. Everyone who asked will hear",
+        "approveAllFailed": "Could not approve those requests",
+        "approveAllNone": "Nothing was waiting",
+        "approveFailed": "Could not approve that request",
+        "approveHeld": "Approved. Pick its release on the Pick a release tab",
+        "approveNamed": "Approved. {{name}} will hear when it lands",
+        "approved": "Approved",
+        "bookPickedFailed": "The release is on its way, but the request didn’t update",
+        "declineFailed": "Could not decline that request",
+        "declined": "Declined",
+        "handBackDone": "It downloads automatically now",
+        "handBackFailed": "Could not hand that request to the automatic download",
+        "onItsWay": "On its way",
+        "onItsWayNamed": "On its way. {{name}} will hear when it lands",
+        "removeFailed": "Could not remove that request",
+        "saveSettingsFailed": "Could not save the approval settings",
+        "saved": "Saved",
+        "songApproved": "Approved that song",
+        "songDeclined": "Declined that song",
+        "withdrawFailed": "Could not withdraw that request",
+        "withdrawn": "Request withdrawn"
+      }
+    },
+    "pickQueue": {
+      "aria": {
+        "pickForTrack": "Pick a release for {{title}}"
+      },
+      "empty": "Nothing waiting for a release pick.",
+      "error": {
+        "load": "Couldn’t load what’s waiting for a pick.",
+        "tryAgain": "Try again"
+      },
+      "hideTracks": "Hide tracks",
+      "intro": "Approved, waiting for you to choose the release. Nothing downloads these on its own. Pick one and it downloads, imports and lands for whoever asked, like any other request.",
+      "kind": {
+        "album": "Album",
+        "anime": "Anime",
+        "animeEpisode": "Anime episode",
+        "audiobook": "Audiobook",
+        "episode": "Episode",
+        "movie": "Movie",
+        "show": "Show",
+        "track": "Track"
+      },
+      "loading": "Loading…",
+      "menu": {
+        "downloadAutoInstead": "Download automatically instead"
+      },
+      "moreFor": "More for {{title}}",
+      "pick": "Pick",
+      "pickRelease": "Pick release",
+      "pickReleases": "Pick releases",
+      "row": {
+        "episodesToPick_one": "{{count}} episode to pick",
+        "episodesToPick_other": "{{count}} episodes to pick",
+        "tracksToPick_one": "{{count}} track to pick",
+        "tracksToPick_other": "{{count}} tracks to pick"
+      },
+      "season": "Season {{number}}",
+      "status": {
+        "downloading": "Downloading",
+        "waitingForPick": "Waiting for a pick"
+      },
+      "title": {
+        "untitled": "Untitled"
+      },
+      "toast": {
+        "videoPickerMissing": "The video release picker isn’t loaded. Reload the page."
+      },
+      "who": {
+        "asked": "{{who}} asked",
+        "askedApproved": "{{who}} asked · approved {{ago}}",
+        "someone": "Someone"
+      }
+    }
+  }
+}

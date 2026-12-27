@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 /**
  * "Download now" (#1822). One click starts the wishlist; progress shows on the
  * page instead of in a modal you have to drive. The old path was Download
@@ -71,14 +73,16 @@ export interface RunSummary {
 const FAILED = new Set(['failed', 'not_found']);
 const SETTLED = new Set(['completed', 'failed', 'not_found', 'cancelled', 'skipped']);
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
 /** " · 75 albums waiting" while part of a big run waits its turn. */
 function waitingNote(status: RunStatusPayload): string {
   const waiting = status.run_batches?.waiting ?? 0;
-  return waiting > 0 ? ` · ${plural(waiting, 'album')} waiting` : '';
+  return waiting > 0
+    ? i18nT('wishlist.run.waitingNote', {
+        count: waiting,
+        defaultValue_one: ' · {{count}} album waiting',
+        defaultValue_other: ' · {{count}} albums waiting',
+      })
+    : '';
 }
 
 /** what the strip says about a run, from the merged batch status. */
@@ -103,7 +107,14 @@ function summarizeRunStatus(status: RunStatusPayload | null | undefined): RunSum
       failed: 0,
       fraction: total > 0 ? Math.min(1, processed / total) : 0,
       label:
-        total > 0 ? `Getting ready · ${processed} of ${plural(total, 'track')}` : 'Getting ready',
+        total > 0
+          ? i18nT('wishlist.run.preparingProgress', {
+              count: total,
+              processed,
+              defaultValue_one: 'Getting ready · {{processed}} of {{count}} track',
+              defaultValue_other: 'Getting ready · {{processed}} of {{count}} tracks',
+            })
+          : i18nT('wishlist.run.gettingReady', { defaultValue: 'Getting ready' }),
     };
   }
   const tasks = status.tasks ?? [];
@@ -118,16 +129,33 @@ function summarizeRunStatus(status: RunStatusPayload | null | undefined): RunSum
         ? 'finished'
         : 'downloading';
   const verb =
-    stage === 'downloading' ? 'Downloading' : stage === 'stopped' ? 'Stopped' : 'Finished';
-  const parts = [`${done} done`];
-  if (failed) parts.push(`${failed} failed`);
+    stage === 'downloading'
+      ? i18nT('wishlist.run.downloading', { defaultValue: 'Downloading' })
+      : stage === 'stopped'
+        ? i18nT('wishlist.run.stopped', { defaultValue: 'Stopped' })
+        : i18nT('wishlist.run.finished', { defaultValue: 'Finished' });
+  const parts = [i18nT('wishlist.run.donePart', { count: done, defaultValue: '{{count}} done' })];
+  if (failed) {
+    parts.push(
+      i18nT('wishlist.run.failedPart', { count: failed, defaultValue: '{{count}} failed' }),
+    );
+  }
   return {
     stage,
     total,
     done,
     failed,
     fraction: total > 0 ? settled / total : stage === 'downloading' ? 0 : 1,
-    label: total > 0 ? `${verb} ${plural(total, 'track')} · ${parts.join(' · ')}` : `${verb}`,
+    label:
+      total > 0
+        ? i18nT('wishlist.run.labelWithTotal', {
+            count: total,
+            verb,
+            parts: parts.join(' · '),
+            defaultValue_one: '{{verb}} {{count}} track · {{parts}}',
+            defaultValue_other: '{{verb}} {{count}} tracks · {{parts}}',
+          })
+        : verb,
   };
 }
 

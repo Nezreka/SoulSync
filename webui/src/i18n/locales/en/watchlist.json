@@ -1,0 +1,726 @@
+{
+  "watchlist": {
+    "api": {
+      "addArtistFailed": "Failed to add artist to watchlist",
+      "cancelScanFailed": "Failed to cancel watchlist scan",
+      "clearFailed": "Failed to clear",
+      "linkFailed": "Failed to link",
+      "loadArtistConfigFailed": "Failed to load artist configuration",
+      "loadArtistsFailed": "Failed to load watchlist",
+      "loadCountFailed": "Failed to load watchlist count",
+      "loadFoundFailed": "Failed to load what the watchlist found",
+      "loadLastScanFailed": "Failed to load the last scan",
+      "loadPodcastsFailed": "Failed to load watchlist podcasts",
+      "loadRecentReleasesFailed": "Failed to load recent watchlist releases",
+      "loadScanStatusFailed": "Failed to load scan status",
+      "removeArtistFailed": "Failed to remove artist from watchlist",
+      "removeArtistsFailed": "Failed to remove artists from watchlist",
+      "removePodcastFailed": "Failed to remove podcast from watchlist",
+      "resetArtistsFailed": "Failed to reset artists",
+      "saveArtistConfigFailed": "Failed to save artist preferences",
+      "saveGlobalConfigFailed": "Failed to save global watchlist settings",
+      "searchFailed": "Search failed",
+      "startScanFailed": "Failed to start watchlist scan",
+      "unfollowLabelFailed": "Failed to unfollow label",
+      "updateLabelBacklogFailed": "Failed to update label backlog",
+      "updatePodcastSettingsFailed": "Failed to update podcast settings",
+      "updateSimilarArtistsFailed": "Failed to update similar artists"
+    },
+    "artistPanel": {
+      "about": {
+        "less": "Less",
+        "more": "More",
+        "title": "About"
+      },
+      "added": "added {{when}}",
+      "button": {
+        "discographyDisabledTitle": "This artist is only matched on disabled metadata sources. Match it to your active source under Sources.",
+        "viewDiscography": "View Discography"
+      },
+      "dialog": {
+        "label": "{{name}} on your watchlist",
+        "labelFallback": "Watchlist artist"
+      },
+      "errors": {
+        "load": "Could not load this artist's settings."
+      },
+      "head": {
+        "loading": "Loading…",
+        "openInLibrary": "Open {{name}} in the library"
+      },
+      "library": {
+        "albumCount_one": "{{count}} album",
+        "albumCount_other": "{{count}} albums",
+        "albumTracksFallback": "{{count}} tracks",
+        "open": "Open",
+        "title": "In your library",
+        "trackCount_one": "{{count}} track",
+        "trackCount_other": "{{count}} tracks"
+      },
+      "listening": {
+        "last30Days": "{{plays}} in the last 30 days",
+        "lastPlayed": "last played {{when}}",
+        "plays_one": "play",
+        "plays_other": "plays",
+        "title": "Your listening"
+      },
+      "lookback": {
+        "entireDiscography": "Entire discography",
+        "last2Years": "Last 2 years",
+        "last30Days": "Last 30 days",
+        "last5Years": "Last 5 years",
+        "last6Months": "Last 6 months",
+        "last7Days": "Last 7 days",
+        "last90Days": "Last 90 days",
+        "lastYear": "Last year",
+        "useGlobalSetting": "Use Global Setting"
+      },
+      "menu": {
+        "removeFromWatchlist": "Remove from watchlist",
+        "trigger": "Artist actions"
+      },
+      "options": {
+        "acoustic": {
+          "description": "Acoustic and stripped versions",
+          "title": "Acoustic"
+        },
+        "albums": {
+          "description": "Full-length studio albums",
+          "title": "Albums"
+        },
+        "compilations": {
+          "description": "Greatest hits and collections",
+          "title": "Compilations"
+        },
+        "eps": {
+          "description": "Extended plays (4-6 tracks)",
+          "title": "EPs"
+        },
+        "instrumentals": {
+          "description": "Instrumental, karaoke and backing track versions",
+          "title": "Instrumentals"
+        },
+        "liveAlbums": {
+          "description": "Concert recordings and unplugged sets",
+          "title": "Live albums"
+        },
+        "liveTracks": {
+          "description": "Live versions on other releases, like a live bonus track",
+          "title": "Live tracks"
+        },
+        "otherArtists": {
+          "description": "Tracks by other artists on tributes, soundtracks and compilations",
+          "title": "Other artists"
+        },
+        "remixes": {
+          "description": "Remix versions and edits",
+          "title": "Remixes"
+        },
+        "singles": {
+          "description": "Single tracks and 2-3 track releases",
+          "title": "Singles"
+        }
+      },
+      "pill": {
+        "customRules": "Custom rules",
+        "defaults": "Defaults"
+      },
+      "playTitle": "Play {{title}}",
+      "playsByMonth": {
+        "aria": "Plays per month, the last 12 months",
+        "tip_one": "{{month}}: {{plays}} play",
+        "tip_other": "{{month}}: {{plays}} plays"
+      },
+      "releases": {
+        "title": "Recent releases",
+        "tracks": " · {{count}} tracks",
+        "unknownDate": "Unknown date"
+      },
+      "rules": {
+        "advanced": "Advanced",
+        "alsoInclude": "Also include",
+        "alwaysDownload": "Always download",
+        "audiobooks": "Audiobooks",
+        "audiobooksHint": "File this artist's downloads in the audiobook library, for spoken-word releases like children's audio plays. Applies to every download.",
+        "followDefaults": "Follow watchlist defaults",
+        "followHintOff": "This artist has its own rules.",
+        "followHintOn": "Uses the defaults, and changes with them. Change a rule below to give this artist its own.",
+        "globalDefaultOption": "Use the global default (currently {{state}})",
+        "neverDownload": "Never download — follow only",
+        "newReleasesForArtist": "New releases from this artist",
+        "pickForArtist": "Pick for this artist",
+        "profileIsDefault": " (Default)",
+        "profileNameFallback": "Profile {{id}}",
+        "qualityProfile": "Quality Profile",
+        "qualityProfileHint": "Every release this artist queues uses it.",
+        "releaseStatus": "Release status",
+        "scanLookback": "Scan lookback",
+        "scanLookbackHint": "How far back the first scan of this artist looks.",
+        "stateOff": "off",
+        "stateOn": "on",
+        "statusesAria": "Release statuses",
+        "statusesHint": "Statuses come from MusicBrainz. A release from another source, or with no status, always gets through.",
+        "useDefaultProfile": "Use default",
+        "useDefaultStatuses": "Use the default ({{statuses}})",
+        "whatToGrab": "What to grab"
+      },
+      "savebar": {
+        "discard": "Discard",
+        "save": "Save changes",
+        "saving": "Saving…",
+        "unsaved": "Unsaved changes"
+      },
+      "scan": {
+        "neverScanned": "Never scanned"
+      },
+      "sources": {
+        "defaultLabel": "Default ({{source}})",
+        "hint": "Which provider is asked for this artist's new releases.",
+        "title": "Scan source",
+        "useGlobalDefaultTitle": "Use global default ({{source}})"
+      },
+      "stats": {
+        "followers": "Followers",
+        "popularity": "Popularity"
+      },
+      "tab": {
+        "overview": "Overview",
+        "rules": "Rules",
+        "sources": "Sources"
+      },
+      "tabs": {
+        "aria": "Artist panel"
+      },
+      "theArtist": "the artist",
+      "toast": {
+        "couldNotPlay": "Could not play {{album}}",
+        "noPlayableTracks": "No playable tracks in {{album}}",
+        "removed": "Removed {{name}} from your watchlist",
+        "saveFailed": "Error saving preferences: {{error}}",
+        "saved": "Artist preferences saved",
+        "selectReleaseType": "Please select at least one release type"
+      }
+    },
+    "audiobooksTab": {
+      "anyNarratorBadge": "🎙️ Any narrator",
+      "anyNarratorHint": "Any narrator is accepted for their new releases",
+      "authorOptions": "Author options",
+      "autoWishlistBadge": "⚡ Auto-wishlist",
+      "autoWishlistHint": "New releases are added to your wishlist automatically",
+      "browseAudiobooks": "Browse Audiobooks",
+      "checkNow": "Check now",
+      "checking": "Checking…",
+      "emptyHint": "You are not following any authors yet. Open an author from the audiobooks page and use the watchlist button to have their next release picked up automatically.",
+      "error": {
+        "stillOnWatchlist": "{{name}} is still on your watchlist"
+      },
+      "everyVolume": "{{role}} · every volume",
+      "exactNarratorBadge": "🎙️ Exact narrator",
+      "exactNarratorHint": "Only the narrator credited on the book itself",
+      "foundCount": "{{total}} found",
+      "lastCheckFailed": "Last check failed: {{error}}",
+      "lastChecked": "Checked {{when}}",
+      "loading": "Loading followed authors…",
+      "monitoredBadge": "👁️ Monitored",
+      "monitoredHint": "New releases are recorded but not downloaded",
+      "noMatch": "No authors match \"{{query}}\"",
+      "notice": {
+        "noNewReleases": "No new releases since the last look.",
+        "wishlisted_one": "Wishlisted {{count}} new release.",
+        "wishlisted_other": "Wishlisted {{count}} new releases."
+      },
+      "roleAuthor": "Author",
+      "roleNarrator": "Narrator",
+      "roleSeries": "Series",
+      "scheduleHint": "Checked once a day. Authors and narrators: only books published after you followed. Series: every missing volume, or new books only if you chose that.",
+      "time": {
+        "daysAgo": "{{count}}d ago",
+        "hoursAgo": "{{count}}h ago",
+        "justNow": "just now",
+        "minutesAgo": "{{count}}m ago",
+        "never": "never"
+      },
+      "toast": {
+        "unwatched": "Stopped watching {{name}}"
+      },
+      "watchingSince": "Watching since {{date}}",
+      "watchlistSettings": "Watchlist Settings"
+    },
+    "authorSettings": {
+      "addNewReleasesDescription": "Off, their new books are still found and counted, just not queued for download.",
+      "addNewReleasesTitle": "Add new releases to the wishlist",
+      "dialogAria": "Author Watchlist Settings",
+      "narratorAny": "Any narrator",
+      "narratorAnyHint": "A release naming a different narrator is still accepted, just ranked lower.",
+      "narratorExactHint": "A release naming a different narrator is rejected. Releases that name nobody are always allowed, because most do not say.",
+      "narratorOnlyCredited": "Only the credited narrator",
+      "narratorSubtitle": "Answered here because nobody sees an auto-wishlisted book before it is queued. A book is always one narrator, never a mixture.",
+      "narratorTitle": "Narrator",
+      "newReleasesSubtitle": "What to do when this author publishes something you do not already have.",
+      "newReleasesTitle": "New Releases",
+      "preferencesSubtitle": "New Release Preferences",
+      "publishedAfterLabel": "Published after:",
+      "removeDescription": "Stop watching this {{role}} for new releases. Anything already downloaded or wishlisted is untouched.",
+      "roleAuthor": "author",
+      "roleNarrator": "narrator",
+      "roleSeries": "series",
+      "watchingSinceSubtitle": "Only books published after this date are picked up. Move it back to pull in titles you missed; following an author deliberately does not queue their whole back catalogue.",
+      "watchingSinceTitle": "Watching Since"
+    },
+    "common": {
+      "dangerZone": "Danger Zone",
+      "remove": "Remove",
+      "removeFromWatchlist": "Remove from Watchlist",
+      "saveChanges": "Save Changes",
+      "saving": "Saving..."
+    },
+    "globalSettings": {
+      "autoDownloadOptionDescription": "Off = follow only: scans still find new releases, but nothing is downloaded unless you turn it on for that artist",
+      "autoDownloadOptionTitle": "Auto-download new releases by default",
+      "autoDownloadSubtitle": "The default for every artist you have not set individually. Artists you have explicitly switched on or off keep their own setting either way.",
+      "autoDownloadTitle": "Auto-Download",
+      "contentFiltersSubtitle": "Check to INCLUDE, leave unchecked to EXCLUDE (default: all excluded)",
+      "contentFiltersTitle": "Content Filters",
+      "customNotice_one": "{{count}} artist has its own rules and doesn't use these.",
+      "customNotice_other": "{{count}} artists have their own rules and don't use these.",
+      "editionAll": "All editions",
+      "editionOneComplete": "One per album · Most complete",
+      "editionOneStandard": "One per album · Standard",
+      "editionPreferenceAria": "Edition preference",
+      "editionPreferenceSubtitle": "When an album exists in several editions, scan for and pre-check one edition per album instead of every edition",
+      "editionPreferenceTitle": "Edition Preference",
+      "editionsLabel": "Editions",
+      "errorToast": "Error: {{message}}",
+      "excludeTermsAria": "Custom exclusion terms",
+      "excludeTermsHint": "Applied to every watchlist scan. Case-insensitive substring matching.",
+      "excludeTermsPlaceholder": "e.g. commentary, interlude, skit, demo, a cappella",
+      "excludeTermsSubtitle": "Comma-separated terms — tracks or albums matching any term will be skipped during scans",
+      "excludeTermsTitle": "Custom Exclusion Terms",
+      "includeEverythingDescription": "Enable all release types AND content filters (live, remixes, acoustic, compilations, instrumentals)",
+      "includeEverythingTitle": "Include Everything",
+      "keepOneStatus": "Keep at least one status",
+      "needReleaseType": "Please select at least one release type",
+      "optionAcousticDescription": "Acoustic and stripped versions",
+      "optionAcousticTitle": "Include Acoustic Versions",
+      "optionAlbumsDescription": "Full-length studio albums",
+      "optionAlbumsTitle": "Albums",
+      "optionCompilationsDescription": "Greatest hits and collections",
+      "optionCompilationsTitle": "Include Compilations",
+      "optionEpsDescription": "Extended plays (4-6 tracks)",
+      "optionEpsTitle": "EPs",
+      "optionInstrumentalsDescription": "Instrumental, karaoke, and backing track versions",
+      "optionInstrumentalsTitle": "Include Instrumentals",
+      "optionLiveAlbumsDescription": "Concert recordings and unplugged sets",
+      "optionLiveAlbumsTitle": "Include Live Albums",
+      "optionLiveTracksDescription": "Live versions on other releases, like a live bonus track",
+      "optionLiveTracksTitle": "Include Live Tracks",
+      "optionOtherArtistsDescription": "Tracks by other artists found on tributes, soundtracks and compilations",
+      "optionOtherArtistsTitle": "Include Other Artists",
+      "optionRemixesDescription": "Remix versions and edits",
+      "optionRemixesTitle": "Include Remixes",
+      "optionSinglesDescription": "Single tracks and 2-3 track releases",
+      "optionSinglesTitle": "Singles",
+      "preferExplicitEdition": "Prefer explicit edition",
+      "releaseStatusGroup": "Release statuses",
+      "releaseStatusSubtitle": "Which MusicBrainz statuses to grab. A release from another source, or with no status, always gets through.",
+      "releaseStatusTitle": "Release Status",
+      "releaseTypesSubtitle": "Which release types to grab",
+      "releaseTypesTitle": "Release Types",
+      "resetAllButton": "Reset all to defaults",
+      "resetConfirmButton": "Reset",
+      "resetConfirm_one": "{{count}} artist has its own rules. Put it back on the defaults?",
+      "resetConfirm_other": "{{count}} artists have their own rules. Put them back on the defaults?",
+      "resetDone_one": "{{count}} artist back on the defaults",
+      "resetDone_other": "{{count}} artists back on the defaults",
+      "resetTitle": "Reset to defaults",
+      "resetting": "Resetting…",
+      "saveDefaults": "Save defaults",
+      "saved": "Watchlist defaults saved",
+      "subtitle": "Every artist uses these unless you give it its own rules.",
+      "tieBreakLabel": "Tie-break",
+      "title": "Watchlist defaults"
+    },
+    "helpers": {
+      "artistCount_one": "{{count}} artist",
+      "artistCount_other": "{{count}} artists",
+      "autoDownload": {
+        "always": "Set on this artist — downloads even when the global default is off.",
+        "inheritOff": "Following the global default, which is currently OFF — nothing downloads automatically.",
+        "inheritOn": "Following the global default, which is currently ON — new releases download.",
+        "never": "Set on this artist — follow only, even when the global default is on."
+      },
+      "countdown": {
+        "disabled": "Next Auto: --",
+        "hoursMinutes": "Next Auto: {{hours}}h {{minutes}}m",
+        "minutesSeconds": "Next Auto: {{minutes}}m {{seconds}}s",
+        "seconds": "Next Auto: {{seconds}}s"
+      },
+      "pills": {
+        "acoustic": "Acoustic",
+        "albums": "Albums",
+        "compilations": "Compilations",
+        "eps": "EPs",
+        "live": "Live",
+        "remixes": "Remixes",
+        "singles": "Singles"
+      },
+      "scanTime": {
+        "daysAgo": "Scanned {{count}}d ago",
+        "hoursAgo": "Scanned {{count}}h ago",
+        "justNow": "Scanned just now",
+        "minutesAgo": "Scanned {{count}}m ago",
+        "monthsAgo": "Scanned {{count}}mo ago",
+        "never": "Never scanned"
+      },
+      "since": {
+        "daysAgo": "{{count}} days ago",
+        "monthsAgo": "{{count}} months ago",
+        "today": "today",
+        "weeksAgo": "{{count}} weeks ago",
+        "yearAgo": "a year ago",
+        "yearsAgo": "{{count}} years ago",
+        "yesterday": "yesterday"
+      },
+      "timeAgo": {
+        "daysAgo": "{{count}}d ago",
+        "hoursAgo": "{{count}}h ago",
+        "justNow": "just now",
+        "minutesAgo": "{{count}}m ago",
+        "yesterday": "yesterday"
+      }
+    },
+    "labelsTab": {
+      "backlogOffTitle": "Monitoring new releases only — click for full backlog",
+      "backlogOnTitle": "Monitoring full backlog — click for new-releases-only",
+      "emptyHint": "Search a record label, open it, and hit Follow to monitor its new releases here.",
+      "emptyTitle": "No labels followed yet",
+      "fullBacklog": "Full backlog",
+      "labelFallback": "label",
+      "newReleases": "New releases",
+      "notScanned": "Not scanned yet",
+      "openSearch": "Open Search",
+      "theLabel": "the label",
+      "toast": {
+        "unfollowed": "Unfollowed {{name}}",
+        "updateFailed": "Could not update label setting"
+      },
+      "unfollowAria": "Unfollow {{name}}",
+      "unfollowTitle": "Unfollow label",
+      "untitledLabel": "Label"
+    },
+    "linkedProviders": {
+      "clearMatchAria": "Clear {{provider}} match",
+      "clearMatchTitle": "Clear this match",
+      "clearedToast": "Cleared {{provider}} match",
+      "closeSearch": "Close search",
+      "fix": "Fix",
+      "linkedToast": "Linked on {{provider}}",
+      "match": "Match",
+      "noArtistsFound": "No artists found",
+      "notMatched": "Not matched",
+      "searchError": "Search error",
+      "searchPanelTitle": "Search {{provider}}",
+      "searchPlaceholder": "Search...",
+      "searching": "Searching...",
+      "select": "Select",
+      "subtitle": "The metadata provider artist linked to this watchlist entry",
+      "title": "Linked Artist"
+    },
+    "page": {
+      "add": {
+        "add": "Add",
+        "adding": "Adding",
+        "clearAria": "Clear artist search",
+        "closeAria": "Close add artist",
+        "found": "{{count}} found",
+        "hint": "Type 2 or more letters.",
+        "inputAria": "Artist to watch",
+        "noResults": "No artists found for “{{query}}”.",
+        "placeholder": "Search {{provider}} for an artist",
+        "providerAria": "Provider",
+        "searchFailed": "Could not search {{provider}}.",
+        "searching": "Searching {{provider}}…",
+        "title": "Add an artist"
+      },
+      "addArtist": "Add artist",
+      "batch": {
+        "aria": "Selected artists",
+        "clearVisible": "Clear visible",
+        "done": "Done",
+        "remove": "Remove Selected",
+        "selectAllVisible": "Select all visible",
+        "selected": "{{count}} selected"
+      },
+      "card": {
+        "actionsAria": "Actions for {{name}}",
+        "added": "Added {{date}}",
+        "addedUnknown": "Added date unknown",
+        "clearSelection": "Clear selection",
+        "editRules": "Edit rules",
+        "matchedOn": "Matched on {{sources}}",
+        "moreAria": "More actions for {{name}}",
+        "moreTitle": "More actions",
+        "newRelease": "New: {{title}}",
+        "noReleaseTypes": "No release types",
+        "notMatched": "Not matched on any source",
+        "open": "Open",
+        "removeFromWatchlist": "Remove from watchlist",
+        "selectAria": "Select {{name}}",
+        "selectForBatch": "Select for batch"
+      },
+      "confirm": {
+        "removeConfirm": "Remove",
+        "removeMessage_one": "Remove {{count}} artist from your watchlist?",
+        "removeMessage_other": "Remove {{count}} artists from your watchlist?",
+        "removeTitle": "Remove Artists"
+      },
+      "empty": {
+        "body": "Watch an artist and SoulSync checks them for new releases on every scan.",
+        "noMatch": "No artist matches “{{query}}”.",
+        "nobody": "Nobody here right now.",
+        "openSearch": "Open Search",
+        "title": "Your watchlist is empty"
+      },
+      "filter": {
+        "all": "All",
+        "aria": "Show",
+        "custom": "Own rules",
+        "fresh": "New releases",
+        "never": "Never scanned",
+        "stale": "Not scanned in 30 days"
+      },
+      "found": {
+        "playAria": "Play {{album}} by {{artist}}",
+        "showAll": "Show all",
+        "sub": "New music your scans added to the wishlist.",
+        "title": "Found by your watchlist"
+      },
+      "header": {
+        "artistCount_one": "{{count}} artist",
+        "artistCount_other": "{{count}} artists",
+        "booksFollowed": "New books by the authors and series you follow",
+        "labelCount_one": "{{count}} label",
+        "labelCount_other": "{{count}} labels",
+        "podcastCount_one": "{{count}} podcast",
+        "podcastCount_other": "{{count}} podcasts"
+      },
+      "nextScan": {
+        "inHours": "in {{hours}}h {{minutes}}m",
+        "inMinutes": "in {{minutes}}m {{seconds}}s",
+        "inSeconds": "in {{seconds}}s"
+      },
+      "play": {
+        "failed": "Could not play {{title}}",
+        "noTracks": "No playable tracks in {{title}}"
+      },
+      "provider": {
+        "fallback": "Watchlist"
+      },
+      "recent": {
+        "loading": "Loading…",
+        "sub": "The latest releases the watchlist has seen.",
+        "thisArtist": "this artist",
+        "title": "New releases from your artists",
+        "unknownArtist": "Unknown artist"
+      },
+      "release": {
+        "inLibrary": "In library",
+        "openAria": "Open {{name}}",
+        "trackCount_one": "{{count}} track",
+        "trackCount_other": "{{count}} tracks"
+      },
+      "scan": {
+        "button": "Scan now",
+        "starting": "Starting…",
+        "title": "Check every watched artist for new releases"
+      },
+      "search": {
+        "aria": "Filter watchlist",
+        "placeholder": "Find an artist"
+      },
+      "section": {
+        "ofCount": "{{visible}} of {{total}}",
+        "yourArtists": "Your artists"
+      },
+      "select": {
+        "all": "Select all",
+        "allVisibleAria": "Select all visible artists",
+        "artists": "Select artists",
+        "trigger": "Select"
+      },
+      "sort": {
+        "addedNewest": "Recently Added",
+        "by": "Sort by",
+        "closeMenu": "Close menu",
+        "nameAsc": "Name A-Z",
+        "nameDesc": "Name Z-A",
+        "scanNewest": "Recently Scanned",
+        "scanOldest": "Oldest Scanned"
+      },
+      "stop": {
+        "button": "Stop scan",
+        "stopping": "Stopping…"
+      },
+      "tabs": {
+        "aria": "Watchlist sections",
+        "artists": "Artists",
+        "audiobooks": "Audiobooks",
+        "labels": "Labels",
+        "podcasts": "Podcasts"
+      },
+      "title": "Watchlist",
+      "toast": {
+        "addError": "Error adding artist: {{error}}",
+        "artistAdded": "Added {{name}} to watchlist",
+        "batchRemoveDone_one": "Removed {{count}} artist from your watchlist",
+        "batchRemoveDone_other": "Removed {{count}} artists from your watchlist",
+        "batchRemovePending_one": "Removed {{count}} artist so far, {{pending}} still going. Refresh in a minute.",
+        "batchRemovePending_other": "Removed {{count}} artists so far, {{pending}} still going. Refresh in a minute.",
+        "error": "Error: {{error}}",
+        "removeError": "Error removing artists: {{error}}",
+        "removedOne": "Removed {{name}} from your watchlist",
+        "scanCancelError": "Error cancelling scan: {{error}}",
+        "scanCancelSent": "Cancel request sent — scan will stop after current artist",
+        "scanStartError": "Error starting scan: {{error}}",
+        "similarDone": "Updated similar artists for {{count}} artists!",
+        "similarError": "Error updating similar artists",
+        "similarStarted": "Updating similar artists in background..."
+      },
+      "tools": {
+        "blocklist": "Blocklist",
+        "blocklistDesc": "Artists, albums or tracks never to download.",
+        "blocklistTitle": "Block artists, albums or tracks from ever being downloaded",
+        "button": "Tools",
+        "defaults": "Watchlist defaults",
+        "defaultsDesc": "The rules every artist follows by default.",
+        "history": "Scan history",
+        "historyDesc": "Past scans and what each added to the wishlist.",
+        "historyTitle": "Every past scan and the tracks it added to the wishlist",
+        "origins": "Download origins",
+        "originsDesc": "Every track your watchlist downloaded.",
+        "originsTitle": "See every track your watchlist downloaded",
+        "similarDesc": "Refresh who sounds like the artists you watch.",
+        "similarUpdate": "Update similar artists",
+        "similarUpdating": "Updating similar artists…",
+        "triggerTitle": "Similar artists, defaults, origins, history, blocklist"
+      }
+    },
+    "podcastSettings": {
+      "autoDownloadOptionDescription": "Automatically grab fresh episodes when new feed releases are detected.",
+      "autoDownloadOptionTitle": "Auto-download new episodes",
+      "autoDownloadSubtitle": "Configure automatic downloading for newly published episodes.",
+      "autoDownloadTitle": "Auto-Download",
+      "customRetentionLabel": "Custom retention (days):",
+      "daysSuffix": "days",
+      "dialogAria": "Podcast Settings",
+      "preferencesSubtitle": "Download & Retention Preferences",
+      "preset14days": "14 days (Default)",
+      "preset30days": "30 days",
+      "preset60days": "60 days",
+      "preset7days": "7 days",
+      "presetKeepForever": "Keep forever (0)",
+      "removeDescription": "Stop monitoring this show for new releases. Existing downloads are untouched.",
+      "retentionHintDays": "Episodes older than {{count}} days will be eligible for cleanup.",
+      "retentionHintForever": "Episodes will be kept indefinitely (never cleaned up).",
+      "retentionSubtitle": "Podcasts are episodic and can accumulate quickly. How long should downloaded episodes be kept before automated cleanup?",
+      "retentionTitle": "Episode Retention Period",
+      "settingsUpdated": "Podcast settings updated",
+      "updateFailed": "Failed to update settings"
+    },
+    "podcastsTab": {
+      "autoDownloadBadge": "⚡ Auto-download",
+      "autoDownloadHint": "Automatically downloading new episodes",
+      "downloadSettings": "Download Settings",
+      "emptyHint": "Browse or search podcasts, then click \"Add to Watchlist\" to follow new episodes and manage downloads.",
+      "emptyTitle": "No podcasts in watchlist",
+      "episodeCount_one": "{{count}} eps",
+      "episodeCount_other": "{{count}} eps",
+      "explore": "Explore Podcasts",
+      "keepForever": "Keep forever",
+      "monitoredBadge": "👁️ Monitored",
+      "monitoredHint": "Monitoring for updates without auto-download",
+      "noMatch": "No podcasts match \"{{query}}\"",
+      "notScanned": "Not scanned yet",
+      "podcastOptions": "Podcast options",
+      "retentionDaysBadge": "⏳ {{days}}d",
+      "retentionTitleDays": "Episodes kept for {{days}} days",
+      "retentionTitleForever": "Episodes kept for indefinitely",
+      "thePodcast": "the podcast",
+      "toast": {
+        "removed": "Removed {{title}} from your watchlist"
+      },
+      "unknownHost": "Unknown Host"
+    },
+    "scan": {
+      "albumLine": {
+        "looking": "Looking for new releases…"
+      },
+      "completion": {
+        "added": ", added {{added}} to wishlist",
+        "foundTracks_one": ", found {{count}} new track",
+        "foundTracks_other": ", found {{count}} new tracks",
+        "noNewTracks": ", no new tracks found",
+        "scanned": "Scan completed: {{successful}}/{{total}} artists scanned"
+      },
+      "phase": {
+        "checkingAlbum": "Checking album {{current}} of {{total}}",
+        "fetchingDiscography": "Fetching releases…",
+        "matchingSources": "Matching artists to sources…",
+        "populatingDiscovery": "Populating discovery…",
+        "scanningLabels": "Scanning record labels…",
+        "starting": "Starting…",
+        "updatingListenbrainz": "Updating ListenBrainz…",
+        "working": "Working…"
+      },
+      "progress": {
+        "artists": "{{index}} / {{total}} artists",
+        "matching": "Matching {{done}} / {{matched}} artists",
+        "matchingToSource": "Matching {{done}} / {{matched}} artists to {{source}}"
+      }
+    },
+    "scanDeck": {
+      "addedWord": "added",
+      "artistCountOf_one": "{{count}} artist",
+      "artistCountOf_other": "{{count}} artists",
+      "artistCount_one": "{{count}} artist",
+      "artistCount_other": "{{count}} artists",
+      "badgeAdded": "added",
+      "badgeSkipped": "skipped",
+      "feedEmpty": "No tracks added yet…",
+      "feedLabel": "Added to wishlist this run",
+      "foundWord": "found",
+      "headline": {
+        "noScans": "No scans yet",
+        "stopped": "Last scan stopped",
+        "tracksAdded_one": "{{count}} new track added",
+        "tracksAdded_other": "{{count}} new tracks added",
+        "upToDate": "Up to date"
+      },
+      "hideTracks": "Hide tracks",
+      "ledger": {
+        "addedLabel": "Added to wishlist",
+        "skippedLabel": "Found but skipped, already queued or blocklisted"
+      },
+      "line": {
+        "allAdded": "{{when}} checked {{scanned}} of {{total}}, found {{found}} and added {{added}} to the wishlist.",
+        "allQueued": "{{when}} checked {{scanned}} of {{total}} and found {{found}}, all already queued or blocklisted.",
+        "noScans": "Scan now checks every artist for new releases.",
+        "nothingAll": "{{when}} checked all {{total}} and found nothing new.",
+        "nothingSome": "{{when}} checked {{scanned}} of {{total}} and found nothing new.",
+        "stopped_one": "It was stopped after {{count}} artist and added {{added}} to the wishlist.",
+        "stopped_other": "It was stopped after {{count}} artists and added {{added}} to the wishlist."
+      },
+      "newTrackCount_one": "{{count}} new track",
+      "newTrackCount_other": "{{count}} new tracks",
+      "nextScan": "Next scan",
+      "scanAria": "Watchlist scan",
+      "scanHistory": "Scan history",
+      "scanning": "Scanning",
+      "showTracks": "Show tracks",
+      "starting": "Starting…",
+      "statusAria": "Last watchlist scan",
+      "theLastScan": "The last scan",
+      "theLastScanAt": "The last scan, {{when}},"
+    }
+  }
+}

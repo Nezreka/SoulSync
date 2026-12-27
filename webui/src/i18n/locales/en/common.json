@@ -9,11 +9,21 @@
       "retry": "Retry",
       "save": "Save",
       "search": "Search",
+      "undo": "Undo",
       "upload": "Upload"
     },
     "app": {
       "name": "SoulSync",
       "tagline": "Music Sync & Manager"
+    },
+    "audiobookRoute": {
+      "fileTitle": "File downloads by this artist in your audiobook library instead of the music library.",
+      "filedTitle": "Downloads by this artist are filed in your audiobook library. Click to file them as music again.",
+      "label": "Audiobook",
+      "saving": "Saving...",
+      "setFolderFirst": "Set the audiobook folder first (Settings > Library > Folders).",
+      "title": "Downloads by this artist are filed in your audiobook library",
+      "treat": "Treat as audiobook"
     },
     "automations": {
       "unknown": "Unknown"
@@ -41,6 +51,13 @@
       "uploadFailed": "Could not load that file",
       "uploadHint": "The file replaces this language's pack. A language the list does not have is added by the upload.",
       "uploaded": "Translation loaded"
+    },
+    "playback": {
+      "cleanProfile": "Only songs in your library and clean clips play on this profile",
+      "failed": "Failed to play track",
+      "notFound": "Track not found in library or any source",
+      "searchingFor": "Searching for {{title}}...",
+      "streamUnavailable": "Streaming not available"
     },
     "player": {
       "audioPlayer": "Audio player",
@@ -215,6 +232,37 @@
       "willDownloadFirst_other": "{{count}} songs will download first",
       "yourPlaylists": "Your playlists"
     },
+    "releaseStatuses": {
+      "bootleg": {
+        "hint": "Unofficial releases",
+        "label": "Bootleg"
+      },
+      "cancelled": {
+        "hint": "Announced but never released",
+        "label": "Cancelled"
+      },
+      "every": "every status",
+      "expunged": {
+        "hint": "Withdrawn and disowned by the artist",
+        "label": "Expunged"
+      },
+      "official": {
+        "hint": "Released by the artist or their label",
+        "label": "Official"
+      },
+      "promotion": {
+        "hint": "Promos and giveaways",
+        "label": "Promotion"
+      },
+      "pseudoRelease": {
+        "hint": "Translated or transliterated track listings",
+        "label": "Pseudo-Release"
+      },
+      "withdrawn": {
+        "hint": "Released, then pulled",
+        "label": "Withdrawn"
+      }
+    },
     "sourceProblem": {
       "againDetail": "Your songs stay. SoulSync looks for it again now and then.",
       "cookiesAgain": "Add your YouTube cookies again",
@@ -237,6 +285,9 @@
       "saving": "Saving…",
       "unknownArtist": "Unknown artist",
       "untitled": "Untitled"
+    },
+    "undo": {
+      "couldNotRemove": "Could not remove: {{error}}"
     }
   }
 }

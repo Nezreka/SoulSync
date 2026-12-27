@@ -12,16 +12,22 @@
  * dashboard's Recently Played rail.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { ShellBridge } from '../../platform/shell/bridge';
 
 /** #2545 / #2752: a clean (kids) profile plays what's in the library and a
  *  song's 30s clip when deezer doesn't mark it explicit. the server decides
  *  (it can check the clip); this says its refusal in words */
-export const CLEAN_PROFILE_NOTE = 'Only songs in your library and clean clips play on this profile';
+function cleanProfileNote(): string {
+  return i18nT('common.playback.cleanProfile', {
+    defaultValue: 'Only songs in your library and clean clips play on this profile',
+  });
+}
 
 export function showCleanProfileRefusal(answer: unknown): boolean {
   if (!(answer as { restricted?: boolean } | null)?.restricted) return false;
-  window.showToast?.(CLEAN_PROFILE_NOTE, 'info');
+  window.showToast?.(cleanProfileNote(), 'info');
   return true;
 }
 
@@ -100,7 +106,12 @@ export async function playTrackByMetadata(
     bridge?.playLibraryTrack(track, albumTitle, artistName);
     return;
   }
-  bridge?.showLoadingOverlay(`Searching for ${title}...`);
+  bridge?.showLoadingOverlay(
+    i18nT('common.playback.searchingFor', {
+      defaultValue: 'Searching for {{title}}...',
+      title,
+    }),
+  );
   try {
     const response = await fetch('/api/enhanced-search/stream-track', {
       method: 'POST',
@@ -117,13 +128,26 @@ export async function playTrackByMetadata(
 
     if (data?.success && data.result) {
       if (bridge) await bridge.startStream(data.result);
-      else window.showToast?.('Streaming not available', 'error');
+      else
+        window.showToast?.(
+          i18nT('common.playback.streamUnavailable', { defaultValue: 'Streaming not available' }),
+          'error',
+        );
       return;
     }
     if (showCleanProfileRefusal(data)) return;
-    window.showToast?.(data?.error || 'Track not found in library or any source', 'error');
+    window.showToast?.(
+      data?.error ||
+        i18nT('common.playback.notFound', {
+          defaultValue: 'Track not found in library or any source',
+        }),
+      'error',
+    );
   } catch {
     bridge?.hideLoadingOverlay();
-    window.showToast?.('Failed to play track', 'error');
+    window.showToast?.(
+      i18nT('common.playback.failed', { defaultValue: 'Failed to play track' }),
+      'error',
+    );
   }
 }

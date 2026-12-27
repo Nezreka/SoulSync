@@ -2,23 +2,69 @@ import { useEffect, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button, OptionButton, OptionButtonGroup } from '@/components/form';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { AcquisitionKind, AcquisitionMode, AcquisitionModes } from '../-requests.types';
 
 import styles from './requests-page.module.css';
 
 /** the kinds a release can be picked for, in the order people think of them.
- *  anime only while there is an anime side */
+ *  anime only while there is an anime side. label and hint are getters: i18nT
+ *  runs when a row is drawn, not at import, so a language switch lands. */
 export const ACQUISITION_ROWS: ReadonlyArray<{
   kind: AcquisitionKind;
   label: string;
   hint: string;
 }> = [
-  { kind: 'music', label: 'Music', hint: 'Albums and tracks' },
-  { kind: 'movie', label: 'Movies', hint: 'Every movie request' },
-  { kind: 'tv', label: 'TV', hint: 'Shows and single episodes' },
-  { kind: 'anime', label: 'Anime', hint: 'Anime shows and single episodes' },
-  { kind: 'audiobook', label: 'Audiobooks', hint: 'Books, not podcast episodes' },
+  {
+    kind: 'music',
+    get label() {
+      return i18nT('requests.approval.row.music.label', { defaultValue: 'Music' });
+    },
+    get hint() {
+      return i18nT('requests.approval.row.music.hint', { defaultValue: 'Albums and tracks' });
+    },
+  },
+  {
+    kind: 'movie',
+    get label() {
+      return i18nT('requests.approval.row.movie.label', { defaultValue: 'Movies' });
+    },
+    get hint() {
+      return i18nT('requests.approval.row.movie.hint', { defaultValue: 'Every movie request' });
+    },
+  },
+  {
+    kind: 'tv',
+    get label() {
+      return i18nT('requests.approval.row.tv.label', { defaultValue: 'TV' });
+    },
+    get hint() {
+      return i18nT('requests.approval.row.tv.hint', { defaultValue: 'Shows and single episodes' });
+    },
+  },
+  {
+    kind: 'anime',
+    get label() {
+      return i18nT('requests.approval.row.anime.label', { defaultValue: 'Anime' });
+    },
+    get hint() {
+      return i18nT('requests.approval.row.anime.hint', {
+        defaultValue: 'Anime shows and single episodes',
+      });
+    },
+  },
+  {
+    kind: 'audiobook',
+    get label() {
+      return i18nT('requests.approval.row.audiobook.label', { defaultValue: 'Audiobooks' });
+    },
+    get hint() {
+      return i18nT('requests.approval.row.audiobook.hint', {
+        defaultValue: 'Books, not podcast episodes',
+      });
+    },
+  },
 ];
 
 /** the rows to show: anime's only with an anime side */
@@ -62,6 +108,7 @@ export function ApprovalModeRows({
   disabled?: boolean;
   onChange: (kind: AcquisitionKind, mode: AcquisitionMode) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <ul className={styles.modeList}>
       {rows.map((row) => (
@@ -73,19 +120,25 @@ export function ApprovalModeRows({
           <OptionButtonGroup size="sm">
             <OptionButton
               selected={modes[row.kind] === 'auto'}
-              aria-label={`${row.label}: download automatically`}
+              aria-label={t('requests.approval.row.downloadAutoAria', {
+                defaultValue: '{{kind}}: download automatically',
+                kind: row.label,
+              })}
               disabled={disabled}
               onClick={() => onChange(row.kind, 'auto')}
             >
-              Download automatically
+              {t('requests.approval.row.downloadAuto', { defaultValue: 'Download automatically' })}
             </OptionButton>
             <OptionButton
               selected={modes[row.kind] === 'manual'}
-              aria-label={`${row.label}: I pick the release`}
+              aria-label={t('requests.approval.row.pickReleaseAria', {
+                defaultValue: '{{kind}}: I pick the release',
+                kind: row.label,
+              })}
               disabled={disabled}
               onClick={() => onChange(row.kind, 'manual')}
             >
-              I pick the release
+              {t('requests.approval.row.pickRelease', { defaultValue: 'I pick the release' })}
             </OptionButton>
           </OptionButtonGroup>
         </li>
@@ -117,6 +170,7 @@ export function ApprovalSettingsDialog({
   onClose: () => void;
   onSave: (changed: Partial<AcquisitionModes>) => void;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<AcquisitionModes>(modes);
 
   useEffect(() => {
@@ -130,24 +184,32 @@ export function ApprovalSettingsDialog({
 
   return (
     <DialogFrame open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
-      <DialogHeader title="When you approve a request">
-        <span>What happens next, for each kind of request</span>
+      <DialogHeader
+        title={t('requests.approval.dialog.title', { defaultValue: 'When you approve a request' })}
+      >
+        <span>
+          {t('requests.approval.dialog.subtitle', {
+            defaultValue: 'What happens next, for each kind of request',
+          })}
+        </span>
       </DialogHeader>
       <DialogBody>
         <ApprovalModeRows rows={acquisitionRows(animeSide)} modes={draft} onChange={set} />
         <p className={styles.modeNote}>
-          Picking it yourself: an approved request waits on the Pick a release tab, and nothing
-          automatic downloads it until you choose one. You can still go the other way for one
-          request from its menu when you approve it. Music videos and podcast episodes always
-          download right away.
+          {t('requests.approval.dialog.note', {
+            defaultValue:
+              'Picking it yourself: an approved request waits on the Pick a release tab, and nothing automatic downloads it until you choose one. You can still go the other way for one request from its menu when you approve it. Music videos and podcast episodes always download right away.',
+          })}
         </p>
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose} disabled={saving}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </Button>
         <Button variant="primary" disabled={!dirty || saving} onClick={() => onSave(changed)}>
-          {saving ? 'Saving…' : 'Save'}
+          {saving
+            ? t('requests.approval.dialog.saving', { defaultValue: 'Saving…' })
+            : t('common.action.save', { defaultValue: 'Save' })}
         </Button>
       </DialogFooter>
     </DialogFrame>

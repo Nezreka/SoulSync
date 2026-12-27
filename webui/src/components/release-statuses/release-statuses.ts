@@ -7,6 +7,8 @@
  * source of truth (core/release_statuses.py); these mirror its order.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export const RELEASE_STATUSES = [
   'official',
   'promotion',
@@ -20,16 +22,76 @@ export const RELEASE_STATUSES = [
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
 export const RELEASE_STATUS_COPY: Record<ReleaseStatus, { label: string; hint: string }> = {
-  official: { label: 'Official', hint: 'Released by the artist or their label' },
-  promotion: { label: 'Promotion', hint: 'Promos and giveaways' },
-  bootleg: { label: 'Bootleg', hint: 'Unofficial releases' },
-  'pseudo-release': {
-    label: 'Pseudo-Release',
-    hint: 'Translated or transliterated track listings',
+  official: {
+    get label() {
+      return i18nT('common.releaseStatuses.official.label', { defaultValue: 'Official' });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.official.hint', {
+        defaultValue: 'Released by the artist or their label',
+      });
+    },
   },
-  withdrawn: { label: 'Withdrawn', hint: 'Released, then pulled' },
-  expunged: { label: 'Expunged', hint: 'Withdrawn and disowned by the artist' },
-  cancelled: { label: 'Cancelled', hint: 'Announced but never released' },
+  promotion: {
+    get label() {
+      return i18nT('common.releaseStatuses.promotion.label', { defaultValue: 'Promotion' });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.promotion.hint', {
+        defaultValue: 'Promos and giveaways',
+      });
+    },
+  },
+  bootleg: {
+    get label() {
+      return i18nT('common.releaseStatuses.bootleg.label', { defaultValue: 'Bootleg' });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.bootleg.hint', { defaultValue: 'Unofficial releases' });
+    },
+  },
+  'pseudo-release': {
+    get label() {
+      return i18nT('common.releaseStatuses.pseudoRelease.label', {
+        defaultValue: 'Pseudo-Release',
+      });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.pseudoRelease.hint', {
+        defaultValue: 'Translated or transliterated track listings',
+      });
+    },
+  },
+  withdrawn: {
+    get label() {
+      return i18nT('common.releaseStatuses.withdrawn.label', { defaultValue: 'Withdrawn' });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.withdrawn.hint', {
+        defaultValue: 'Released, then pulled',
+      });
+    },
+  },
+  expunged: {
+    get label() {
+      return i18nT('common.releaseStatuses.expunged.label', { defaultValue: 'Expunged' });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.expunged.hint', {
+        defaultValue: 'Withdrawn and disowned by the artist',
+      });
+    },
+  },
+  cancelled: {
+    get label() {
+      return i18nT('common.releaseStatuses.cancelled.label', { defaultValue: 'Cancelled' });
+    },
+    get hint() {
+      return i18nT('common.releaseStatuses.cancelled.hint', {
+        defaultValue: 'Announced but never released',
+      });
+    },
+  },
 };
 
 /** A server list as known statuses, in MusicBrainz's order. Nothing usable
@@ -64,6 +126,7 @@ export function allStatuses(statuses: readonly ReleaseStatus[]): boolean {
 
 /** "every status" or "Official, Promotion": the short form a hint uses. */
 export function describeStatuses(statuses: readonly ReleaseStatus[]): string {
-  if (allStatuses(statuses)) return 'every status';
+  if (allStatuses(statuses))
+    return i18nT('common.releaseStatuses.every', { defaultValue: 'every status' });
   return statuses.map((status) => RELEASE_STATUS_COPY[status].label).join(', ');
 }
