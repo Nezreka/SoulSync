@@ -957,6 +957,10 @@ export const watchPartyApi = {
     ),
   join: (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
     partyOf(apiClient.post(partyUrl(partyId, '/join'), { json: opts ?? {} })),
+  /** tell more people about it. who's there or was told already isn't told again */
+  invite: async (partyId: string, profileIds: number[]): Promise<void> => {
+    await readJson(apiClient.post(partyUrl(partyId, '/invite'), { json: { invite: profileIds } }));
+  },
   leave: async (partyId: string): Promise<void> => {
     await readJson(apiClient.post(partyUrl(partyId, '/leave')));
   },

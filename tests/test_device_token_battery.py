@@ -155,6 +155,13 @@ OPTED_IN = {
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
+    # its own playlists: made, renamed, put in another order, songs moved or taken out (and put back), gone
+    "user_playlists.create_user_playlist": A.PLAYBACK,
+    "user_playlists.update_user_playlist": A.PLAYBACK,
+    "user_playlists.delete_user_playlist": A.PLAYBACK,
+    "user_playlists.reorder_user_playlist": A.PLAYBACK,
+    "user_playlists.edit_user_playlist_songs": A.PLAYBACK,
+    "user_playlists.undo_user_playlist_edit": A.PLAYBACK,
     # read only: songs that would fit in a playlist of yours, and the order its songs flow in
     "user_playlists.user_playlist_suggestions": A.PLAYBACK,
     "mirrored_playlists.mirrored_playlist_flow_order": A.PLAYBACK,
@@ -397,6 +404,7 @@ OPTED_IN = {
     "devices.device_sign_out": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
+    "player.invite_to_watch_party": A.PLAYBACK,
     "player.create_watch_party": A.PLAYBACK,
     "player.get_watch_party": A.PLAYBACK,
     "player.join_watch_party": A.PLAYBACK,

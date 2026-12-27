@@ -794,6 +794,26 @@ def carry_cover_file(db: Any, from_id: int, playlist: Dict[str, Any],
         db.restore_mirrored_playlist_source_cover(playlist['id'], profile_id=playlist.get('profile_id'))
 
 
+def rename_playlist(db: Any, playlist: Dict[str, Any], name: Any) -> str:
+    """a new name for one of your playlists. Liked Songs keeps its own, that's
+    what everyone calls it."""
+    if is_liked_playlist(playlist):
+        raise UserPlaylistError("Liked Songs can't be renamed")
+    cleaned = clean_name(name)
+    if not db.set_mirrored_playlist_custom_name(playlist['id'], cleaned, profile_id=playlist.get('profile_id')):
+        raise RuntimeError('could not save the name')
+    return cleaned
+
+
+def delete_playlist(db: Any, playlist: Dict[str, Any], base_dir: Optional[str]) -> None:
+    """the playlist and its cover go. no song's file does."""
+    if is_liked_playlist(playlist):
+        raise UserPlaylistError("Liked Songs can't be deleted")
+    if not db.delete_mirrored_playlist(playlist['id'], profile_id=playlist.get('profile_id')):
+        raise RuntimeError('could not delete the playlist')
+    remove_cover_file(playlist['id'], base_dir)
+
+
 def set_description(db: Any, playlist: Dict[str, Any], description: Any) -> str:
     """one short blurb on the playlist. blank clears it."""
     cleaned = re.sub(r'\n{3,}', '\n\n', str(description or '').strip())[:MAX_DESCRIPTION_LENGTH]

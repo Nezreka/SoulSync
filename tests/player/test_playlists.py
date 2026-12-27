@@ -214,3 +214,20 @@ def test_the_lobby_picks_an_owned_track_without_sorting_the_library(mdb, lib, mo
     # only tracks with a file; "Gone" has none
     assert seen <= {lib["Geyser"], lib["Nobody"]}
     assert lib["Gone"] not in seen
+
+def test_it_says_what_this_profile_may_change(mdb):
+    """what an app goes by: its own list, Liked Songs, a mirror, a smart one, and ones shared with it"""
+    from core.playlists import collab
+    mine = create_playlist(mdb, 1, "Road trip")
+    liked = liked_playlist(mdb, 1, create=True)["id"]
+    mirror = mdb.mirror_playlist(source="spotify", source_playlist_id="sp1", name="Discover Weekly", tracks=[],
+                                 profile_id=1)
+    may = {n: P.detail(mdb, 1, pid, scope=None, hide_explicit=False)["may"]
+           for n, pid in (("mine", mine), ("liked", liked), ("mirror", mirror))}
+    assert may == {"mine": {"songs": True, "playlist": True}, "liked": {"songs": True, "playlist": False},
+                   "mirror": {"songs": False, "playlist": False}}
+    _x(mdb, "UPDATE mirrored_playlists SET curated = 1 WHERE id = ?", (mirror,))
+    assert P.detail(mdb, 1, mirror, scope=None, hide_explicit=False)["may"] == {"songs": True, "playlist": False}
+    p = mdb.get_mirrored_playlist(mine)
+    assert P.may_change(p, collab.EDITOR) == {"songs": True, "playlist": False}
+    assert P.may_change(p, collab.VIEWER) == {"songs": False, "playlist": False}

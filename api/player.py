@@ -2028,13 +2028,14 @@ def keyword_titles():
 @device_playback
 @requires("music.access")
 def player_playlists():
-    """this profile's music playlists: yours (Liked Songs first) and mirrored"""
+    """this profile's music playlists: yours (Liked Songs first) and mirrored.
+    ``may_create``: an app can make one here, older servers don't say"""
     pid = _profile()
     if pid is None:
         return _signed_out()
     from core.player import playlists
     try:
-        return jsonify({"success": True, **playlists.list_for(get_database(), pid)})
+        return jsonify({"success": True, "may_create": True, **playlists.list_for(get_database(), pid)})
     except Exception:  # noqa: BLE001
         return _failed("playlists", "Couldn't load your playlists.")
 
@@ -3638,6 +3639,31 @@ def join_watch_party(party_id):
         return _bad(e)
     who = _profiles_by_id()
     return jsonify({"success": True, "party": _hydrate_party_profiles(party, who)})
+
+
+@bp.route("/api/player/parties/<party_id>/invite", methods=["POST"])
+@device_playback
+@self_only
+def invite_to_watch_party(party_id):
+    """tell more people about a party that's going: ``invite`` is their profile
+    ids. anyone in it may ask someone along; who's there already isn't told again."""
+    from core.player import parties
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    if not party or party.get("status") == "ended":
+        return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
+    if not (party.get("is_host") or party.get("is_member")):
+        return _bad("Join the party first")
+    raw = (request.get_json(silent=True) or {}).get("invite")
+    here = {int(m["profile_id"]) for m in party["members"]
+            if party["server_now"] - (m.get("seen_at") or 0) < 60}
+    asked = [int(x) for x in (raw if isinstance(raw, list) else [])
+             if not isinstance(x, bool) and str(x).isdigit() and int(x) not in here]
+    if asked:
+        _tell_party_guests(party, pid, asked, _profiles_by_id())
+    return jsonify({"success": True, "invited": asked})
 
 
 @bp.route("/api/player/parties/<party_id>/leave", methods=["POST"])
