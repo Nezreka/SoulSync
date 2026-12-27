@@ -567,12 +567,13 @@ def test_a_server_that_is_always_busy_still_gets_its_new_songs(tmp_path, monkeyp
     now = time.monotonic()
     service._poll_due(now)
     before, due = state.poller.rounds, state.next_poll
+    # a second to each side: (due + 3600) - due can come out just under 3600
     service._poll_due(due + 3599)
     assert state.poller.rounds == before
-    service._poll_due(due + 3600)
+    service._poll_due(due + 3601)
     assert state.poller.rounds == before + 1
     # and the next one waits its turn again
-    service._poll_due(due + 3601)
+    service._poll_due(due + 3602)
     assert state.poller.rounds == before + 1
 
 
