@@ -4,6 +4,10 @@
  * share. Nothing here touches the network or the DOM.
  */
 
+import type { TFunction } from 'i18next';
+
+import { t as i18nT } from '@/i18n';
+
 import type {
   ImportInboxFilter,
   ImportInboxFile,
@@ -25,24 +29,112 @@ export interface InboxStatusMeta {
 }
 
 export const INBOX_STATUS_META: Record<ImportInboxStatus, InboxStatusMeta> = {
-  waiting: { label: 'Waiting', tone: 'neutral', hint: 'Not looked at yet' },
-  identifying: { label: 'Identifying', tone: 'info', hint: 'Looking it up' },
-  needs_review: { label: 'Needs review', tone: 'warning', hint: 'Probable match, wants a look' },
-  needs_identify: {
-    label: 'Needs identifying',
-    tone: 'danger',
-    hint: 'Could not work out what this is',
+  waiting: {
+    get label() {
+      return i18nT('import.inbox.status.waiting.label', { defaultValue: 'Waiting' });
+    },
+    tone: 'neutral',
+    get hint() {
+      return i18nT('import.inbox.status.waiting.hint', { defaultValue: 'Not looked at yet' });
+    },
   },
-  queued: { label: 'Queued', tone: 'info', hint: 'Approved, importing on the next pass' },
-  importing: { label: 'Importing', tone: 'info', hint: 'Tagging and moving files' },
-  imported: { label: 'Imported', tone: 'success', hint: 'In the library' },
-  partial: {
-    label: 'Partially imported',
+  identifying: {
+    get label() {
+      return i18nT('import.inbox.status.identifying.label', { defaultValue: 'Identifying' });
+    },
+    tone: 'info',
+    get hint() {
+      return i18nT('import.inbox.status.identifying.hint', { defaultValue: 'Looking it up' });
+    },
+  },
+  needs_review: {
+    get label() {
+      return i18nT('import.inbox.status.needsReview.label', { defaultValue: 'Needs review' });
+    },
     tone: 'warning',
-    hint: 'Some tracks imported — the rest did not make it',
+    get hint() {
+      return i18nT('import.inbox.status.needsReview.hint', {
+        defaultValue: 'Probable match, wants a look',
+      });
+    },
   },
-  failed: { label: 'Failed', tone: 'danger', hint: 'The import did not finish' },
-  dismissed: { label: 'Dismissed', tone: 'neutral', hint: 'Left in the import folder' },
+  needs_identify: {
+    get label() {
+      return i18nT('import.inbox.status.needsIdentify.label', {
+        defaultValue: 'Needs identifying',
+      });
+    },
+    tone: 'danger',
+    get hint() {
+      return i18nT('import.inbox.status.needsIdentify.hint', {
+        defaultValue: 'Could not work out what this is',
+      });
+    },
+  },
+  queued: {
+    get label() {
+      return i18nT('import.inbox.status.queued.label', { defaultValue: 'Queued' });
+    },
+    tone: 'info',
+    get hint() {
+      return i18nT('import.inbox.status.queued.hint', {
+        defaultValue: 'Approved, importing on the next pass',
+      });
+    },
+  },
+  importing: {
+    get label() {
+      return i18nT('import.inbox.status.importing.label', { defaultValue: 'Importing' });
+    },
+    tone: 'info',
+    get hint() {
+      return i18nT('import.inbox.status.importing.hint', {
+        defaultValue: 'Tagging and moving files',
+      });
+    },
+  },
+  imported: {
+    get label() {
+      return i18nT('import.inbox.status.imported.label', { defaultValue: 'Imported' });
+    },
+    tone: 'success',
+    get hint() {
+      return i18nT('import.inbox.status.imported.hint', { defaultValue: 'In the library' });
+    },
+  },
+  partial: {
+    get label() {
+      return i18nT('import.inbox.status.partial.label', { defaultValue: 'Partially imported' });
+    },
+    tone: 'warning',
+    get hint() {
+      return i18nT('import.inbox.status.partial.hint', {
+        defaultValue: 'Some tracks imported — the rest did not make it',
+      });
+    },
+  },
+  failed: {
+    get label() {
+      return i18nT('import.inbox.status.failed.label', { defaultValue: 'Failed' });
+    },
+    tone: 'danger',
+    get hint() {
+      return i18nT('import.inbox.status.failed.hint', {
+        defaultValue: 'The import did not finish',
+      });
+    },
+  },
+  dismissed: {
+    get label() {
+      return i18nT('import.inbox.status.dismissed.label', { defaultValue: 'Dismissed' });
+    },
+    tone: 'neutral',
+    get hint() {
+      return i18nT('import.inbox.status.dismissed.hint', {
+        defaultValue: 'Left in the import folder',
+      });
+    },
+  },
 };
 
 /** statuses a person has to do something about, in the order they should see them. */
@@ -145,25 +237,29 @@ export function inboxActions(item: ImportInboxItem): InboxAction[] {
 }
 
 /** "12 tracks · FLAC · 48:12 · 412 MB", dropping the parts that are zero */
-export function describeItemFiles(item: ImportInboxItem): string {
+export function describeItemFiles(item: ImportInboxItem, t: TFunction = i18nT): string {
   const parts: string[] = [];
   parts.push(
     item.kind === 'single'
-      ? '1 file'
-      : `${item.file_count} track${item.file_count === 1 ? '' : 's'}`,
+      ? t('import.inbox.describe.singleFile', { defaultValue: '1 file' })
+      : t('import.inbox.describe.tracks', {
+          count: item.file_count,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        }),
   );
   if (item.formats.length) parts.push(item.formats.join('/'));
   if (item.total_duration_ms) parts.push(formatDuration(item.total_duration_ms));
-  if (item.total_size) parts.push(formatImportBytes(item.total_size));
+  if (item.total_size) parts.push(formatImportBytes(item.total_size, t));
   return parts.join(' · ');
 }
 
 /** "FLAC · 3:41 · 1,013 kbps · 31 MB" for one file */
-export function describeFile(file: ImportInboxFile): string {
+export function describeFile(file: ImportInboxFile, t: TFunction = i18nT): string {
   const parts: string[] = [file.format];
   if (file.duration_ms) parts.push(formatDuration(file.duration_ms));
   if (file.bitrate) parts.push(formatBitrate(file.bitrate));
-  if (file.size) parts.push(formatImportBytes(file.size));
+  if (file.size) parts.push(formatImportBytes(file.size, t));
   return parts.join(' · ');
 }
 
@@ -173,14 +269,28 @@ export function formatBitrate(bitrate: number | null | undefined): string {
 }
 
 /** The match summary a row shows: "9/12 tracks matched" or the live track. */
-export function describeItemMatch(item: ImportInboxItem): string {
+export function describeItemMatch(item: ImportInboxItem, t: TFunction = i18nT): string {
   if (item.live && item.live.track_total > 0) {
-    return `Track ${item.live.track_index}/${item.live.track_total}${
-      item.live.track_name ? `: ${item.live.track_name}` : ''
-    }`;
+    return item.live.track_name
+      ? t('import.inbox.describe.liveTrack', {
+          index: item.live.track_index,
+          total: item.live.track_total,
+          name: item.live.track_name,
+          defaultValue: 'Track {{index}}/{{total}}: {{name}}',
+        })
+      : t('import.inbox.describe.liveTrackBare', {
+          index: item.live.track_index,
+          total: item.live.track_total,
+          defaultValue: 'Track {{index}}/{{total}}',
+        });
   }
   if (item.match && item.match.total_tracks > 0) {
-    return `${item.match.matched_count}/${item.match.total_tracks} tracks matched`;
+    return t('import.inbox.describe.tracksMatched', {
+      matched: item.match.matched_count,
+      count: item.match.total_tracks,
+      defaultValue_one: '{{matched}}/{{count}} track matched',
+      defaultValue_other: '{{matched}}/{{count}} tracks matched',
+    });
   }
   return '';
 }
@@ -202,14 +312,29 @@ export function importOutcomeCounts(item: ImportInboxItem): ImportOutcomeSummary
 }
 
 /** "12 imported · 47 already in library · 2 upgraded", '' before it ran */
-export function describeImportOutcome(item: ImportInboxItem): string {
+export function describeImportOutcome(item: ImportInboxItem, t: TFunction = i18nT): string {
   const counts = importOutcomeCounts(item);
   if (!counts) return '';
   const parts: string[] = [];
-  if (counts.imported) parts.push(`${counts.imported} imported`);
-  if (counts.skipped_owned) parts.push(`${counts.skipped_owned} already in library`);
-  if (counts.upgraded) parts.push(`${counts.upgraded} upgraded`);
-  if (counts.failed) parts.push(`${counts.failed} failed`);
+  if (counts.imported)
+    parts.push(
+      t('import.inbox.outcome.imported', { n: counts.imported, defaultValue: '{{n}} imported' }),
+    );
+  if (counts.skipped_owned)
+    parts.push(
+      t('import.inbox.outcome.alreadyInLibrary', {
+        n: counts.skipped_owned,
+        defaultValue: '{{n}} already in library',
+      }),
+    );
+  if (counts.upgraded)
+    parts.push(
+      t('import.inbox.outcome.upgraded', { n: counts.upgraded, defaultValue: '{{n}} upgraded' }),
+    );
+  if (counts.failed)
+    parts.push(
+      t('import.inbox.outcome.failed', { n: counts.failed, defaultValue: '{{n}} failed' }),
+    );
   return parts.join(' · ');
 }
 
@@ -223,11 +348,38 @@ export function everythingWasOwned(item: ImportInboxItem): boolean {
 }
 
 export const TRACK_OUTCOME_META: Record<ImportTrackOutcome, { label: string; tone: InboxTone }> = {
-  completed: { label: 'Imported', tone: 'success' },
-  upgraded: { label: 'Upgraded', tone: 'info' },
-  skipped_owned: { label: 'Already in library', tone: 'neutral' },
-  failed: { label: 'Failed', tone: 'danger' },
-  left_behind: { label: 'Left in Import', tone: 'warning' },
+  completed: {
+    get label() {
+      return i18nT('import.inbox.trackOutcome.completed', { defaultValue: 'Imported' });
+    },
+    tone: 'success',
+  },
+  upgraded: {
+    get label() {
+      return i18nT('import.inbox.trackOutcome.upgraded', { defaultValue: 'Upgraded' });
+    },
+    tone: 'info',
+  },
+  skipped_owned: {
+    get label() {
+      return i18nT('import.inbox.trackOutcome.skippedOwned', {
+        defaultValue: 'Already in library',
+      });
+    },
+    tone: 'neutral',
+  },
+  failed: {
+    get label() {
+      return i18nT('import.inbox.trackOutcome.failed', { defaultValue: 'Failed' });
+    },
+    tone: 'danger',
+  },
+  left_behind: {
+    get label() {
+      return i18nT('import.inbox.trackOutcome.leftBehind', { defaultValue: 'Left in Import' });
+    },
+    tone: 'warning',
+  },
 };
 
 export interface ImportOutcomeLine {
@@ -241,7 +393,10 @@ export interface ImportOutcomeLine {
 
 /** one line per track the import decided something about, in track order,
  * then the files it left in Import with the reason (#2220) */
-export function importOutcomeLines(item: ImportInboxItem): ImportOutcomeLine[] {
+export function importOutcomeLines(
+  item: ImportInboxItem,
+  t: TFunction = i18nT,
+): ImportOutcomeLine[] {
   const ran = (item.match?.matches ?? [])
     .filter((m) => m.import_status)
     .map((m, index) => ({
@@ -260,7 +415,11 @@ export function importOutcomeLines(item: ImportInboxItem): ImportOutcomeLine[] {
     track: entry.file,
     file: entry.file,
     outcome: 'left_behind' as const,
-    why: entry.why || 'not matched to a track on this release',
+    why:
+      entry.why ||
+      t('import.inbox.outcome.notMatched', {
+        defaultValue: 'not matched to a track on this release',
+      }),
   }));
   return [...ran, ...left];
 }
@@ -295,35 +454,44 @@ export function confidenceTone(percent: number): 'high' | 'medium' | 'low' {
   return 'low';
 }
 
-const METHOD_LABELS: Record<string, string> = {
-  tags: 'from tags',
-  folder_name: 'from folder name',
-  acoustid: 'by fingerprint',
-  filename: 'from filenames',
-  exact_id: 'from embedded ids',
-  manual: 'by hand',
-  rematch_hint: 'by re-identify',
-  sibling_release: 'from the rest of the folder',
+const METHOD_LABELS: Record<string, { label: string; key: string }> = {
+  tags: { label: 'from tags', key: 'import.inbox.method.tags' },
+  folder_name: { label: 'from folder name', key: 'import.inbox.method.folderName' },
+  acoustid: { label: 'by fingerprint', key: 'import.inbox.method.acoustid' },
+  filename: { label: 'from filenames', key: 'import.inbox.method.filename' },
+  exact_id: { label: 'from embedded ids', key: 'import.inbox.method.exactId' },
+  manual: { label: 'by hand', key: 'import.inbox.method.manual' },
+  rematch_hint: { label: 'by re-identify', key: 'import.inbox.method.rematchHint' },
+  sibling_release: {
+    label: 'from the rest of the folder',
+    key: 'import.inbox.method.siblingRelease',
+  },
 };
 
-export function methodLabel(method: string | null | undefined): string {
+export function methodLabel(method: string | null | undefined, t: TFunction = i18nT): string {
   if (!method) return '';
-  return METHOD_LABELS[method] ?? method.replace(/_/g, ' ');
+  const entry = METHOD_LABELS[method];
+  return entry ? t(entry.key, { defaultValue: entry.label }) : method.replace(/_/g, ' ');
 }
 
-/** "3 minutes ago" for the row's time column, blank when unknown */
-export function timeAgo(iso: string | null | undefined, now: number = Date.now()): string {
+/** "just now" / "12m ago" for the row's time column, blank when unknown */
+export function timeAgo(
+  iso: string | null | undefined,
+  now: number = Date.now(),
+  t: TFunction = i18nT,
+): string {
   if (!iso) return '';
   const then = new Date(iso).getTime();
   if (!Number.isFinite(then)) return '';
   const seconds = Math.max(0, Math.round((now - then) / 1000));
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) return t('import.inbox.time.justNow', { defaultValue: 'just now' });
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60)
+    return t('import.inbox.time.minutesAgo', { minutes, defaultValue: '{{minutes}}m ago' });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return t('import.inbox.time.hoursAgo', { hours, defaultValue: '{{hours}}h ago' });
   const days = Math.round(hours / 24);
-  return `${days}d ago`;
+  return t('import.inbox.time.daysAgo', { days, defaultValue: '{{days}}d ago' });
 }
 
 /** The row's subtitle: what it is, from the best thing we know. */

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Button, Checkbox, Switch } from '@/components/form/form';
 import { Notice } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 import type {
@@ -78,6 +79,7 @@ export function Inbox({
   filter: ImportInboxFilter;
   onFilterChange: (next: ImportInboxFilter) => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { addQueueJob } = useImportQueueActions();
@@ -195,8 +197,13 @@ export function Inbox({
     }
     if (processed == null) return;
     toastArm.current = null;
-    window.showToast?.('Import complete — nothing left to import', 'success');
-  }, [payload]);
+    window.showToast?.(
+      t('import.inbox.toast.complete', {
+        defaultValue: 'Import complete — nothing left to import',
+      }),
+      'success',
+    );
+  }, [payload, t]);
 
   const items = display?.items ?? [];
   const workerRunning = Boolean(display?.worker?.running);
@@ -226,7 +233,14 @@ export function Inbox({
       return unique.length;
     },
     onSuccess: (n) => {
-      window.showToast?.(n === 1 ? 'Approved, importing' : `Approved ${n}, importing`, 'success');
+      window.showToast?.(
+        t('import.inbox.toast.approved', {
+          count: n,
+          defaultValue_one: 'Approved, importing',
+          defaultValue_other: 'Approved {{count}}, importing',
+        }),
+        'success',
+      );
       setSelected(new Set());
       refreshAll();
     },
@@ -239,7 +253,14 @@ export function Inbox({
       return unique.length;
     },
     onSuccess: (n) => {
-      window.showToast?.(n === 1 ? 'Dismissed' : `Dismissed ${n}`, 'success');
+      window.showToast?.(
+        t('import.inbox.toast.dismissed', {
+          count: n,
+          defaultValue_one: 'Dismissed',
+          defaultValue_other: 'Dismissed {{count}}',
+        }),
+        'success',
+      );
       setSelected(new Set());
       refreshAll();
     },
@@ -248,16 +269,25 @@ export function Inbox({
   const clearHistory = useMutation({
     mutationFn: async () => {
       const ok = await confirmAction({
-        title: 'Clear history',
-        message:
-          'Forget every imported, failed and dismissed record? Items still in the import folder are kept.',
-        confirmText: 'Clear',
+        title: t('import.inbox.clearHistory', { defaultValue: 'Clear history' }),
+        message: t('import.inbox.confirm.clearHistoryMessage', {
+          defaultValue:
+            'Forget every imported, failed and dismissed record? Items still in the import folder are kept.',
+        }),
+        confirmText: t('import.inbox.confirm.clear', { defaultValue: 'Clear' }),
       });
       return ok ? await clearCompletedAutoImportResults() : null;
     },
     onSuccess: (n) => {
       if (n === null) return;
-      window.showToast?.(`Cleared ${n} ${n === 1 ? 'record' : 'records'}`, 'success');
+      window.showToast?.(
+        t('import.inbox.toast.cleared', {
+          count: n,
+          defaultValue_one: 'Cleared {{count}} record',
+          defaultValue_other: 'Cleared {{count}} records',
+        }),
+        'success',
+      );
       refreshAll();
     },
     onError,
@@ -265,7 +295,12 @@ export function Inbox({
   const retry = useMutation({
     mutationFn: retryAutoImportResult,
     onSuccess: () => {
-      window.showToast?.('Will be looked at again on the next scan', 'success');
+      window.showToast?.(
+        t('import.inbox.toast.retryQueued', {
+          defaultValue: 'Will be looked at again on the next scan',
+        }),
+        'success',
+      );
       refreshAll();
     },
     onError,
@@ -300,7 +335,11 @@ export function Inbox({
     });
     addQueueJob({
       type: 'singles',
-      label: `${files.length} ${files.length === 1 ? 'single' : 'singles'} from tags`,
+      label: t('import.inbox.singlesFromTags', {
+        count: files.length,
+        defaultValue_one: '{{count}} single from tags',
+        defaultValue_other: '{{count}} singles from tags',
+      }),
       sublabel:
         files
           .map((f) => f.title || f.filename)
@@ -348,9 +387,12 @@ export function Inbox({
           if (current && inboxActions(current).includes('dismiss') && current.history_id != null) {
             void (async () => {
               const ok = await confirmAction({
-                title: 'Dismiss',
-                message: `Dismiss "${current.name}"? Its files stay in the import folder.`,
-                confirmText: 'Dismiss',
+                title: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
+                message: t('import.inbox.confirm.dismissOne', {
+                  name: current.name,
+                  defaultValue: 'Dismiss "{{name}}"? Its files stay in the import folder.',
+                }),
+                confirmText: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
               });
               if (ok) dismiss.mutate([current.history_id!]);
             })();
@@ -372,7 +414,7 @@ export function Inbox({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [visible, focused, navigate, approve, dismiss]);
+  }, [visible, focused, navigate, approve, dismiss, t]);
   useEffect(() => {
     if (!focused) return;
     const el = document.querySelector(`[data-inbox-key="${CSS.escape(focused)}"]`);
@@ -393,40 +435,52 @@ export function Inbox({
 
       {display?.problems?.length ? (
         <Notice tone="warning" role="alert">
-          {display.problems.length === 1 ? 'A folder' : `${display.problems.length} folders`} in the
-          import folder could not be read, so files inside will not appear:{' '}
-          {display.problems
-            .slice(0, 3)
-            .map((problem) => `${problem.path} (${problem.error})`)
-            .join('; ')}
-          {display.problems.length > 3 ? '; …' : ''}. If this is a bind mount, check the folder's
-          owner against the container's PUID/PGID.
+          {t('import.inbox.problems.unreadable', {
+            count: display.problems.length,
+            list:
+              display.problems
+                .slice(0, 3)
+                .map((problem) => `${problem.path} (${problem.error})`)
+                .join('; ') + (display.problems.length > 3 ? '; …' : ''),
+            defaultValue_one:
+              'A folder in the import folder could not be read, so files inside will not appear: {{list}}.',
+            defaultValue_other:
+              '{{count}} folders in the import folder could not be read, so files inside will not appear: {{list}}.',
+          })}{' '}
+          {t('import.inbox.problems.bindMount', {
+            defaultValue:
+              "If this is a bind mount, check the folder's owner against the container's PUID/PGID.",
+          })}
         </Notice>
       ) : null}
 
       <div className={styles.toolbar}>
-        <div className={styles.pills} role="tablist" aria-label="Show">
+        <div
+          className={styles.pills}
+          role="tablist"
+          aria-label={t('import.inbox.tabs.aria', { defaultValue: 'Show' })}
+        >
           <FilterPill
             active={filter === 'attention'}
             count={counts.attention}
             warn={counts.attention > 0}
             onClick={() => onFilterChange('attention')}
           >
-            Needs attention
+            {t('import.inbox.tabs.attention', { defaultValue: 'Needs attention' })}
           </FilterPill>
           <FilterPill
             active={filter === 'all'}
             count={counts.all}
             onClick={() => onFilterChange('all')}
           >
-            Everything
+            {t('import.inbox.tabs.all', { defaultValue: 'Everything' })}
           </FilterPill>
           <FilterPill
             active={filter === 'history'}
             count={counts.history}
             onClick={() => onFilterChange('history')}
           >
-            History
+            {t('import.inbox.tabs.history', { defaultValue: 'History' })}
           </FilterPill>
         </div>
         <div className={styles.toolbarSpacer} />
@@ -438,13 +492,15 @@ export function Inbox({
             disabled={clearHistory.isPending}
             onClick={() => clearHistory.mutate()}
           >
-            Clear history
+            {t('import.inbox.clearHistory', { defaultValue: 'Clear history' })}
           </Button>
         ) : null}
         {selectable.length > 1 ? (
           <div className={styles.toolbarActions}>
             {selected.size > 0 ? (
-              <span className={styles.selectionNote}>{selected.size} selected</span>
+              <span className={styles.selectionNote}>
+                {t('import.inbox.selected', { n: selected.size, defaultValue: '{{n}} selected' })}
+              </span>
             ) : null}
             <Button
               variant="ghost"
@@ -457,7 +513,9 @@ export function Inbox({
                 )
               }
             >
-              {selected.size === selectable.length ? 'Select none' : 'Select all'}
+              {selected.size === selectable.length
+                ? t('import.inbox.selectNone', { defaultValue: 'Select none' })
+                : t('import.inbox.selectAll', { defaultValue: 'Select all' })}
             </Button>
             {selectedApprovable.length > 0 ? (
               <Button
@@ -466,17 +524,25 @@ export function Inbox({
                 disabled={approve.isPending}
                 onClick={() => approve.mutate(selectedApprovable.map((item) => item.history_id!))}
               >
-                Approve {selectedApprovable.length}
+                {t('import.inbox.bulk.approve', {
+                  n: selectedApprovable.length,
+                  defaultValue: 'Approve {{n}}',
+                })}
               </Button>
             ) : null}
             {selectedSingles.length > 0 ? (
               <Button
                 variant={selectedApprovable.length > 0 ? 'secondary' : 'primary'}
                 size="sm"
-                title="Import these files as they are, tagged from what they carry"
+                title={t('import.inbox.bulk.importSinglesHint', {
+                  defaultValue: 'Import these files as they are, tagged from what they carry',
+                })}
                 onClick={importSinglesFromTags}
               >
-                Import {selectedSingles.length} from tags
+                {t('import.inbox.bulk.importSingles', {
+                  n: selectedSingles.length,
+                  defaultValue: 'Import {{n}} from tags',
+                })}
               </Button>
             ) : null}
             {selectedDismissable.length > 0 ? (
@@ -486,14 +552,22 @@ export function Inbox({
                 disabled={dismiss.isPending}
                 onClick={async () => {
                   const ok = await confirmAction({
-                    title: 'Dismiss',
-                    message: `Dismiss ${selectedDismissable.length} items? Their files stay in the import folder.`,
-                    confirmText: 'Dismiss',
+                    title: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
+                    message: t('import.inbox.confirm.dismissMany', {
+                      count: selectedDismissable.length,
+                      defaultValue_one: 'Dismiss 1 item? Its files stay in the import folder.',
+                      defaultValue_other:
+                        'Dismiss {{count}} items? Their files stay in the import folder.',
+                    }),
+                    confirmText: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
                   });
                   if (ok) dismiss.mutate(selectedDismissable.map((item) => item.history_id!));
                 }}
               >
-                Dismiss {selectedDismissable.length}
+                {t('import.inbox.bulk.dismiss', {
+                  n: selectedDismissable.length,
+                  defaultValue: 'Dismiss {{n}}',
+                })}
               </Button>
             ) : null}
           </div>
@@ -504,9 +578,13 @@ export function Inbox({
         {scanning && items.length > 0 ? (
           <div className={styles.scanBanner} role="status">
             <span className={styles.liveDot} aria-hidden="true" />
-            Reading the import folder…
+            {t('import.inbox.scan.reading', { defaultValue: 'Reading the import folder…' })}
             {payload?.progress && payload.progress.total > 0
-              ? ` ${payload.progress.scanned} of ${payload.progress.total} files`
+              ? ` ${t('import.inbox.scan.progress', {
+                  scanned: payload.progress.scanned,
+                  total: payload.progress.total,
+                  defaultValue: '{{scanned}} of {{total}} files',
+                })}`
               : null}
           </div>
         ) : null}
@@ -516,9 +594,15 @@ export function Inbox({
           </Notice>
         ) : scanning && items.length === 0 ? (
           <div className={styles.empty}>
-            <div className={styles.emptyTitle}>Reading the import folder…</div>
+            <div className={styles.emptyTitle}>
+              {t('import.inbox.scan.reading', { defaultValue: 'Reading the import folder…' })}
+            </div>
             {payload?.progress && payload.progress.total > 0
-              ? `${payload.progress.scanned} of ${payload.progress.total} files`
+              ? t('import.inbox.scan.progress', {
+                  scanned: payload.progress.scanned,
+                  total: payload.progress.total,
+                  defaultValue: '{{scanned}} of {{total}} files',
+                })
               : null}
           </div>
         ) : !inbox.isLoading && visible.length === 0 ? (
@@ -558,8 +642,11 @@ export function Inbox({
         )}
         {visible.length > 1 ? (
           <div className={styles.kbdHint}>
-            <kbd>j</kbd> <kbd>k</kbd> move · <kbd>x</kbd> tick · <kbd>a</kbd> approve · <kbd>d</kbd>{' '}
-            dismiss · <kbd>↵</kbd> open
+            <kbd>j</kbd> <kbd>k</kbd> {t('import.inbox.kbd.move', { defaultValue: 'move' })} ·{' '}
+            <kbd>x</kbd> {t('import.inbox.kbd.tick', { defaultValue: 'tick' })} · <kbd>a</kbd>{' '}
+            {t('import.inbox.kbd.approve', { defaultValue: 'approve' })} · <kbd>d</kbd>{' '}
+            {t('import.inbox.kbd.dismiss', { defaultValue: 'dismiss' })} · <kbd>↵</kbd>{' '}
+            {t('import.inbox.kbd.open', { defaultValue: 'open' })}
           </div>
         ) : null}
       </UploadZone>
@@ -610,6 +697,7 @@ function StatusStrip({
   error: unknown;
   loading: boolean;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settings = useQuery(autoImportSettingsQueryOptions());
   const [now, setNow] = useState(() => Date.now());
@@ -622,7 +710,12 @@ function StatusStrip({
   const toggle = useMutation({
     mutationFn: toggleAutoImport,
     onSuccess: (_, enabled) => {
-      window.showToast?.(enabled ? 'Auto-import on' : 'Auto-import off', 'success');
+      window.showToast?.(
+        enabled
+          ? t('import.inbox.worker.autoOn', { defaultValue: 'Auto-import on' })
+          : t('import.inbox.worker.autoOff', { defaultValue: 'Auto-import off' }),
+        'success',
+      );
       void invalidateAutoImportQueries(queryClient);
     },
     onError: (err) => window.showToast?.(getErrorMessage(err), 'error'),
@@ -630,7 +723,10 @@ function StatusStrip({
   const scan = useMutation({
     mutationFn: triggerAutoImportScan,
     onSuccess: () => {
-      window.showToast?.('Scanning', 'success');
+      window.showToast?.(
+        t('import.inbox.worker.scanning', { defaultValue: 'Scanning' }),
+        'success',
+      );
       void invalidateAutoImportQueries(queryClient);
     },
     onError: (err) => window.showToast?.(getErrorMessage(err), 'error'),
@@ -651,19 +747,35 @@ function StatusStrip({
       >
         <FolderIcon />
         {error && !payload
-          ? `Import folder: ${getErrorMessage(error)}`
+          ? t('import.inbox.worker.folderError', {
+              error: getErrorMessage(error),
+              defaultValue: 'Import folder: {{error}}',
+            })
           : loading || (payload?.scanning && !payload?.staging_path)
-            ? 'Reading import folder…'
-            : payload?.staging_path || 'Import folder not configured'}
+            ? t('import.inbox.worker.readingFolder', { defaultValue: 'Reading import folder…' })
+            : payload?.staging_path ||
+              t('import.inbox.worker.notConfigured', {
+                defaultValue: 'Import folder not configured',
+              })}
       </span>
       {summary ? (
         <span className={styles.stripStat} id="import-page-staging-stats">
-          <strong>{summary.items}</strong> {summary.items === 1 ? 'item' : 'items'} ·{' '}
-          <strong>{summary.files}</strong> {summary.files === 1 ? 'file' : 'files'}
+          <strong>{summary.items}</strong>{' '}
+          {t('import.inbox.worker.items', {
+            count: summary.items,
+            defaultValue_one: 'item',
+            defaultValue_other: 'items',
+          })}{' '}
+          · <strong>{summary.files}</strong>{' '}
+          {t('import.inbox.worker.files', {
+            count: summary.files,
+            defaultValue_one: 'file',
+            defaultValue_other: 'files',
+          })}
           {summary.size ? (
             <>
               {' '}
-              · <strong>{formatImportBytes(summary.size)}</strong>
+              · <strong>{formatImportBytes(summary.size, t)}</strong>
             </>
           ) : null}
         </span>
@@ -674,28 +786,33 @@ function StatusStrip({
             <Switch
               checked={worker.running}
               disabled={toggle.isPending}
-              aria-label="Auto-import"
+              aria-label={t('import.inbox.worker.autoImport', { defaultValue: 'Auto-import' })}
               id="auto-import-enabled"
               onCheckedChange={(checked) => toggle.mutate(checked)}
             />
-            Auto-import
+            {t('import.inbox.worker.autoImport', { defaultValue: 'Auto-import' })}
             {live ? <span className={styles.liveDot} aria-hidden="true" /> : null}
           </span>
           {worker.running ? (
             <span className={styles.stripCountdown} id="auto-import-status-text">
               {live
                 ? worker.current_status === 'processing'
-                  ? 'importing'
-                  : 'scanning'
+                  ? t('import.inbox.worker.statusImporting', { defaultValue: 'importing' })
+                  : t('import.inbox.worker.statusScanning', { defaultValue: 'scanning' })
                 : nextIn == null
-                  ? 'waiting for first scan'
+                  ? t('import.inbox.worker.waitingFirstScan', {
+                      defaultValue: 'waiting for first scan',
+                    })
                   : nextIn === 0
-                    ? 'scanning soon'
-                    : `next scan in ${nextIn}s`}
+                    ? t('import.inbox.worker.scanningSoon', { defaultValue: 'scanning soon' })
+                    : t('import.inbox.worker.nextScanIn', {
+                        seconds: nextIn,
+                        defaultValue: 'next scan in {{seconds}}s',
+                      })}
             </span>
           ) : (
             <span className={styles.stripCountdown} id="auto-import-status-text">
-              off
+              {t('import.inbox.worker.off', { defaultValue: 'off' })}
             </span>
           )}
           {worker.running ? (
@@ -703,8 +820,8 @@ function StatusStrip({
               type="button"
               className={styles.iconButton}
               id="auto-import-scan-now"
-              title="Scan now"
-              aria-label="Scan now"
+              title={t('import.inbox.worker.scanNow', { defaultValue: 'Scan now' })}
+              aria-label={t('import.inbox.worker.scanNow', { defaultValue: 'Scan now' })}
               aria-busy={scan.isPending || Boolean(live)}
               disabled={scan.isPending}
               onClick={() => scan.mutate()}
@@ -727,11 +844,19 @@ function EmptyState({
   total: number;
   stagingPath: string | undefined;
 }) {
+  const { t } = useTranslation();
   if (total === 0) {
     return (
       <div className={styles.empty} id="import-inbox-empty">
-        <div className={styles.emptyTitle}>Nothing to import</div>
-        <div>Drop album folders or single tracks into the import folder and they show up here.</div>
+        <div className={styles.emptyTitle}>
+          {t('import.inbox.empty.nothingToImport', { defaultValue: 'Nothing to import' })}
+        </div>
+        <div>
+          {t('import.inbox.empty.nothingHint', {
+            defaultValue:
+              'Drop album folders or single tracks into the import folder and they show up here.',
+          })}
+        </div>
         {stagingPath ? <div className={styles.emptyPath}>{stagingPath}</div> : null}
       </div>
     );
@@ -740,13 +865,18 @@ function EmptyState({
     <div className={styles.empty} id="import-inbox-empty">
       <div className={styles.emptyTitle}>
         {filter === 'attention'
-          ? 'Nothing needs you'
+          ? t('import.inbox.empty.nothingNeedsYou', { defaultValue: 'Nothing needs you' })
           : filter === 'history'
-            ? 'No history yet'
-            : 'Nothing here'}
+            ? t('import.inbox.empty.noHistory', { defaultValue: 'No history yet' })
+            : t('import.inbox.empty.nothingHere', { defaultValue: 'Nothing here' })}
       </div>
       {filter === 'attention' ? (
-        <div>Everything in the import folder is being handled. Check Everything to watch it.</div>
+        <div>
+          {t('import.inbox.empty.handled', {
+            defaultValue:
+              'Everything in the import folder is being handled. Check Everything to watch it.',
+          })}
+        </div>
       ) : null}
     </div>
   );
@@ -803,12 +933,19 @@ function InboxRow({
   onDismiss: () => void;
   onRetry: () => void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
   const meta =
     item.status === 'imported' && everythingWasOwned(item)
-      ? { label: 'Already in library', tone: 'neutral' as const, hint: 'Nothing new to import' }
+      ? {
+          label: t('import.inbox.row.alreadyInLibrary', { defaultValue: 'Already in library' }),
+          tone: 'neutral' as const,
+          hint: t('import.inbox.row.alreadyInLibraryHint', {
+            defaultValue: 'Nothing new to import',
+          }),
+        }
       : INBOX_STATUS_META[item.status];
   const actions = inboxActions(item);
   const percent = confidencePercent(item);
@@ -846,7 +983,10 @@ function InboxRow({
         <Checkbox
           checked={selected}
           disabled={!selectable}
-          aria-label={`Select ${displayTitle}`}
+          aria-label={t('import.inbox.row.select', {
+            name: displayTitle,
+            defaultValue: 'Select {{name}}',
+          })}
           onCheckedChange={(next) => onSelectedChange(Boolean(next))}
         />
       </div>
@@ -873,7 +1013,10 @@ function InboxRow({
         </div>
         {item.guessed_name && item.guessed_name !== displayTitle ? (
           <span className={styles.rowGuessed} title={item.guessed_name}>
-            tags say “{item.guessed_name}”
+            {t('import.inbox.row.tagsSay', {
+              name: item.guessed_name,
+              defaultValue: 'tags say “{{name}}”',
+            })}
           </span>
         ) : null}
         {item.artist ? (
@@ -882,10 +1025,17 @@ function InboxRow({
           </span>
         ) : null}
         <div className={styles.rowMeta}>
-          <span>{describeItemFiles(item)}</span>
+          <span>{describeItemFiles(item, t)}</span>
           {item.in_staging ? <code title={item.folder_path}>{itemSubtitle(item)}</code> : null}
           {matchLine ? <span>{matchLine}</span> : null}
-          {method ? <span>identified {method}</span> : null}
+          {method ? (
+            <span>
+              {t('import.inbox.row.identified', {
+                method,
+                defaultValue: 'identified {{method}}',
+              })}
+            </span>
+          ) : null}
           {when ? <span>{when}</span> : null}
           {item.in_staging && item.files.length > 0 ? (
             <button
@@ -894,7 +1044,13 @@ function InboxRow({
               aria-expanded={expanded}
               onClick={() => setExpanded((open) => !open)}
             >
-              {expanded ? 'Hide files' : `Show ${item.files.length === 1 ? 'file' : 'files'}`}
+              {expanded
+                ? t('import.inbox.row.hideFiles', { defaultValue: 'Hide files' })
+                : t('import.inbox.row.showFiles', {
+                    count: item.files.length,
+                    defaultValue_one: 'Show {{count}} file',
+                    defaultValue_other: 'Show {{count}} files',
+                  })}
             </button>
           ) : null}
           {outcomeLines.length > 0 ? (
@@ -904,7 +1060,9 @@ function InboxRow({
               aria-expanded={outcomeOpen}
               onClick={() => setOutcomeOpen((open) => !open)}
             >
-              {outcomeOpen ? 'Hide what happened' : 'What happened'}
+              {outcomeOpen
+                ? t('import.inbox.row.hideOutcome', { defaultValue: 'Hide what happened' })
+                : t('import.inbox.row.whatHappened', { defaultValue: 'What happened' })}
             </button>
           ) : null}
         </div>
@@ -918,7 +1076,12 @@ function InboxRow({
       <div className={styles.rowSide}>
         <div className={styles.rowSideTop}>
           {percent != null && !isLive ? (
-            <span className={styles.confidence} title="How sure the match is">
+            <span
+              className={styles.confidence}
+              title={t('import.inbox.row.confidenceHint', {
+                defaultValue: 'How sure the match is',
+              })}
+            >
               <span className={styles.confidenceBar}>
                 <span
                   className={styles.confidenceFill}
@@ -950,17 +1113,23 @@ function InboxRow({
                 visible buttons never shift. */}
             {actions.includes('approve') ? (
               <Button variant="primary" size="sm" disabled={busy} onClick={onApprove}>
-                Approve
+                {t('import.inbox.action.approve', { defaultValue: 'Approve' })}
               </Button>
             ) : (
-              <ActionPlaceholder variant="primary" label="Approve" />
+              <ActionPlaceholder
+                variant="primary"
+                label={t('import.inbox.action.approve', { defaultValue: 'Approve' })}
+              />
             )}
             {actions.includes('retry') ? (
               <Button variant="secondary" size="sm" disabled={busy} onClick={onRetry}>
-                Retry
+                {t('import.inbox.action.retry', { defaultValue: 'Retry' })}
               </Button>
             ) : (
-              <ActionPlaceholder variant="secondary" label="Retry" />
+              <ActionPlaceholder
+                variant="secondary"
+                label={t('import.inbox.action.retry', { defaultValue: 'Retry' })}
+              />
             )}
             {actions.includes('identify') ? (
               <Button
@@ -972,18 +1141,25 @@ function InboxRow({
                 style={{ minWidth: 86 }}
               >
                 {item.status === 'needs_review' || item.status === 'failed'
-                  ? 'Fix match'
-                  : 'Identify'}
+                  ? t('import.inbox.action.fixMatch', { defaultValue: 'Fix match' })
+                  : t('import.inbox.action.identify', { defaultValue: 'Identify' })}
               </Button>
             ) : (
-              <ActionPlaceholder variant="primary" label="Identify" minWidth={86} />
+              <ActionPlaceholder
+                variant="primary"
+                label={t('import.inbox.action.identify', { defaultValue: 'Identify' })}
+                minWidth={86}
+              />
             )}
             {actions.includes('dismiss') ? (
               <Button variant="ghost" size="sm" disabled={busy} onClick={onDismiss}>
-                Dismiss
+                {t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' })}
               </Button>
             ) : (
-              <ActionPlaceholder variant="ghost" label="Dismiss" />
+              <ActionPlaceholder
+                variant="ghost"
+                label={t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' })}
+              />
             )}
           </div>
         ) : null}
@@ -1013,7 +1189,7 @@ function InboxRow({
                 params={{ key: item.key }}
                 className={styles.matcherBack}
               >
-                Open in the matcher →
+                {t('import.inbox.row.openInMatcher', { defaultValue: 'Open in the matcher →' })}
               </Link>
             </div>
           ) : null}
@@ -1043,6 +1219,7 @@ function OutcomeLine({ line, index }: { line: ImportOutcomeLine; index: number }
 }
 
 function FileLine({ file, index }: { file: ImportInboxItem['files'][number]; index: number }) {
+  const { t } = useTranslation();
   const num = file.track_number ? String(file.track_number) : String(index + 1);
   return (
     <>
@@ -1051,7 +1228,7 @@ function FileLine({ file, index }: { file: ImportInboxItem['files'][number]; ind
         {file.title || file.filename}
         {file.title && file.title !== file.filename ? <small>{file.filename}</small> : null}
       </span>
-      <span className={styles.fileFacts}>{describeFile(file)}</span>
+      <span className={styles.fileFacts}>{describeFile(file, t)}</span>
     </>
   );
 }
