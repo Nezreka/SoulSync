@@ -11350,6 +11350,7 @@ function CatalogueArtistHero({
   const { t } = useTranslation();
   const matchStatus = useQuery(libraryV2ArtistMatchStatusQueryOptions(artist.id));
   const canWish = useLibraryV2CanWish();
+  const [discographyOpen, setDiscographyOpen] = useState(false);
   const providerIds = artist.provider_ids ?? {};
   const info = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'hero-stats', artist.name],
@@ -11415,6 +11416,7 @@ function CatalogueArtistHero({
                 : null;
             })()}
             imageUrl={artist.image_url ?? ''}
+            onDownloadExisting={() => setDiscographyOpen(true)}
           />
         )
       }
@@ -11442,6 +11444,8 @@ function CatalogueArtistHero({
             artistName={artist.name}
             imageUrl={artist.image_url ?? ''}
             providerIds={artist.provider_ids}
+            open={discographyOpen}
+            onOpenChange={setDiscographyOpen}
           />
           <ArtistAliases artistId={artist.id} artistName={artist.name} {...filePreviews} />
           <OwnedArtistHeroExtras
@@ -12064,12 +12068,14 @@ function ProviderArtistView({
  * flag, which is global and the admin's. Without it a member saw no way to
  * watch an artist on its page.
  */
-function ProfileWatchlistButton({
+export function ProfileWatchlistButton({
   watchlist,
   imageUrl,
+  onDownloadExisting,
 }: {
   watchlist: { id: string; name: string; source?: string } | null;
   imageUrl: string;
+  onDownloadExisting: () => void;
 }) {
   const { t } = useTranslation();
   const [watching, setWatching] = useState<boolean | null>(null);
@@ -12077,6 +12083,7 @@ function ProfileWatchlistButton({
   const [adding, setAdding] = useState(false);
   // #2209: no Watchlist in the profile, no button (the server refuses it)
   const mayWatch = usePermNotOff('music.watchlist');
+  const { cantRequest } = useMusicGet();
   const watchlistId = mayWatch ? (watchlist?.id ?? null) : null;
   const watchlistSource = watchlist?.source;
   useEffect(() => {
@@ -12139,7 +12146,7 @@ function ProfileWatchlistButton({
           artist={{ id: watchlist.id, name: watchlist.name, source: watchlist.source, imageUrl }}
           onClose={() => setAdding(false)}
           onWatched={() => setWatching(true)}
-          onDownloadExisting={() => setAdding(false)}
+          onDownloadExisting={cantRequest ? undefined : onDownloadExisting}
         />
       ) : null}
     </>
@@ -12258,7 +12265,9 @@ function ProviderArtistActions({
           }}
           onClose={() => setAdding(false)}
           onWatched={() => setWatching(true)}
-          onDownloadExisting={() => setDownloading(true)}
+          onDownloadExisting={
+            payload.discography && !musicGet.cantRequest ? () => setDownloading(true) : undefined
+          }
         />
       ) : null}
     </>

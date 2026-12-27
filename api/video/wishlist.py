@@ -547,7 +547,9 @@ def register_routes(bp):
         """Add a movie or a set of a show's episodes. Body is one of:
             {"movie": {tmdb_id, title, year?, poster_url?, library_id?}}
             {"show": {tmdb_id, title, poster_url?, library_id?},
-             "episodes": [{season_number, episode_number, title?, air_date?}, …]}
+             "episodes": [{season_number, episode_number, title?, air_date?}, …],
+             "watch": false}   (just these: owning them doesn't put a running
+                                show on the watchlist, #3082)
             {"anime": {...as show}, "episodes": [...]}: a show on the anime
             side (refused when it isn't); stored as a show, like any other"""
         from . import get_video_db
@@ -606,6 +608,8 @@ def register_routes(bp):
                     profile_id=_profile())
                 if n > 0:
                     _wanted_again(db, "show", show["tmdb_id"])
+                    if body.get("watch") is False:
+                        db.only_picked_episodes(int(show["tmdb_id"]), [_profile()])
                     # a show not in any library yet: store its type (TMDB's
                     # suggestion) so its episodes are filed in the right folder
                     from core.video.anime_hint import note_show_wanted

@@ -2749,6 +2749,11 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
     background: rgba(var(--accent-rgb), 0.12); }
 .vreq-choice-label { font-size: 13.5px; font-weight: 600; }
 .vreq-choice-hint { font-size: 12px; color: var(--fg-a50); }
+.vreq-follow { display: flex; align-items: center; gap: 11px; padding: 11px 12px; margin-top: 6px; cursor: pointer; }
+.vreq-follow[hidden] { display: none; }
+.vreq-follow input { accent-color: rgb(var(--accent-rgb)); width: 17px; height: 17px; flex-shrink: 0; cursor: pointer; }
+.vreq-follow b { display: block; font-size: 13.5px; font-weight: 600; }
+.vreq-follow i { font-style: normal; font-size: 12px; color: var(--fg-a50); }
 .vreq-sheet-label { display: block; font-size: 12.5px; color: var(--fg-a60); margin-bottom: 6px; }
 .vreq-sheet-input { width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: var(--radius-control); resize: vertical;
     font: inherit; font-size: 13px; border: 1px solid var(--line-a12); background: var(--well-a30); color: var(--text-1); }
