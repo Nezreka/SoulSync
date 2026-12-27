@@ -332,7 +332,7 @@ Give someone with no account one film, show, season, episode, album or song. Ope
 - **List only**: the songs, artists and albums, and nothing plays.
 - **Play from here**: they play it from your server. Everyone who opens it gets 24 hours, and can open it again after that.
 
-It shows the playlist as it is now, so a song you add today is there today. In **Player Settings > Shared links**, **Turn** swaps the address for a new one: the old address, and whatever was playing from it, stops. Sharing the same playlist again also ends the link before it.
+It shows the playlist as it is now, so a song you add today is there today. In **Player Settings > Shared links**, **New link** swaps the address for a new one: the old address, and whatever was playing from it, stops. Sharing the same playlist again also ends the link before it.
 
 ## Downloads & offline
 

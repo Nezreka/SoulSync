@@ -261,9 +261,9 @@ const SHARE_LINKS: SectionInfo = {
   group: 'you',
   icon: <LinkIcon />,
   title: 'Shared links',
-  inside: 'One-time links you made',
+  inside: 'Links you gave people',
   description:
-    'Links you gave people with no account. Each opens once and lasts a day. End one here and it stops playing for them.',
+    'Links you gave people with no account. A one-time link opens once and lasts a day, one to a playlist stays until you end it. End one here and it stops playing for them.',
   scope: 'This profile',
 };
 
