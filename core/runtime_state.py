@@ -75,6 +75,10 @@ class _BoundedIdSet(MutableSet):
         with self._lock:
             self._items.clear()
 
+    @classmethod
+    def _from_iterable(cls, it):
+        return set(it)
+
 
 MAX_PROCESSED_DOWNLOAD_IDS = 10_000
 

@@ -22,6 +22,11 @@ def test_bounded_id_set_evicts_oldest_and_supports_set_ops():
     with pytest.raises(KeyError):
         seen.remove("c")
 
+    assert (seen - {"a"}) == {"d"}
+    assert (seen | {"e"}) == {"a", "d", "e"}
+    assert (seen & {"d", "z"}) == {"d"}
+    assert (seen ^ {"a", "z"}) == {"d", "z"}
+
     seen.clear()
     assert len(seen) == 0
 
