@@ -649,7 +649,7 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
       />
 
       {away && party.is_host ? (
-        <div className={s.guestActs}>
+        <div className={s.here}>
           <button type="button" className={f.btn} onClick={() => void playItHere()} data-nav>
             Play it here
           </button>
@@ -659,7 +659,7 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
 
       <Listeners room={room} />
 
-      {away && steers(party) ? <JukeboxControls room={room} /> : null}
+      {away && steers(party) ? <JukeboxControls room={room} className={s.steer} /> : null}
       {away ? <ComingUp room={room} /> : null}
 
       {party.is_host ? (

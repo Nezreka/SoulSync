@@ -128,4 +128,10 @@
   .cover {
     width: min(64vw, calc(var(--u) * 20));
   }
+
+  /* a jukebox is for picking: the search is on the first screen */
+  .cover[data-still] {
+    width: min(38vw, calc(var(--u) * 11));
+    margin-bottom: 0;
+  }
 }

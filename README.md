@@ -303,7 +303,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 
 - **Watching now** shows everyone sharing what they watch on this server, and "watching the same thing" starts a party in one click.
 - **Watch parties**: a waiting room with seats, ready checks and lobby music from your library, a synced countdown, live chat and reactions on screen, a break button, scheduled premieres, and everyone steers.
-- **Listen together**: the same for music. Everyone hears the same song at the same moment, each on their own device, from one queue. The host says who may add songs and who only suggests them. The host can also make a link (or show its code) that lets anyone in by name, in a browser and with no account: they hear the party's songs, chat and suggest, nothing else, and the link ends with the party.
+- **Listen together**: the same for music. Everyone hears the same song at the same moment, each on their own device, from one queue. The host says who may add songs and who only suggests them. The host can also make a link (or show its code) that lets anyone in by name, in a browser and with no account: they hear the party's songs, chat and suggest, nothing else, and the link ends with the party. Or make it a **jukebox**: only one device plays, everyone else picks songs on their own phone, and they take turns.
 
 ## Reactions & send to
 

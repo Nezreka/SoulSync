@@ -256,7 +256,7 @@ describe('a jukebox', () => {
     expect(h.engine.setRoom).not.toHaveBeenCalled();
     expect(h.engine.roomQueue).not.toHaveBeenCalled();
     expect(h.engine.roomSong).not.toHaveBeenCalled();
-    await act(async () => void (await leaveListening()));
+    await act(() => leaveListening());
     expect(h.engine.setRoom).not.toHaveBeenCalled();
   });
 

@@ -18,11 +18,17 @@ export function useNow(room: ListeningRoom) {
   return roomNow(room);
 }
 
-export function JukeboxControls({ room }: { room: ListeningRoom }) {
+export function JukeboxControls({
+  room,
+  className = '',
+}: {
+  room: ListeningRoom;
+  className?: string;
+}) {
   const { position, song } = useNow(room);
   const on = room.party.status === 'playing' && !room.party.music?.finished;
   return (
-    <div className={s.controls}>
+    <div className={`${s.controls} ${className}`}>
       <button
         type="button"
         className={s.ctl}
