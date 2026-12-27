@@ -42,6 +42,31 @@ def test_ownership_index_is_deferred_and_keeps_owner_and_path_rules():
                 assert [r[0] for r in db.execute(f"SELECT id FROM sample t WHERE {expr} ORDER BY id")] == expected
 
 
+def test_a_library_without_numbers_gets_none_for_this_index_alone():
+    """numbers for one index only made sqlite walk every file for one artist"""
+    name = "idx_lib2_track_files_live_owner"
+
+    def analysed(before):
+        with closing(sqlite3.connect(":memory:")) as db:
+            schema.ensure_library_v2_schema(db, run_backfills=False)
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.executemany("INSERT INTO lib2_track_files(track_id, path, format) VALUES (?, ?, 'flac')",
+                           [(i, f"/m/{i}.flac") for i in range(1, 40)])
+            db.commit()
+            if before:
+                db.execute("ANALYZE")
+            schema.run_library_v2_backfills(db)
+            one = [row[3] for row in db.execute(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM lib2_artists e WHERE e.id = 1 AND "
+                + owned_sql("artist", "e", scope=ANY_OWNER))]
+            has = db.execute("SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1'").fetchone() and \
+                db.execute("SELECT 1 FROM sqlite_stat1 WHERE idx=?", (name,)).fetchone()
+            return bool(has), [step for step in one if step.startswith("SCAN owned_f")]
+
+    assert analysed(before=False) == (False, [])
+    assert analysed(before=True)[0] is True
+
+
 def test_complete_loudness_measurements_skip_tag_parsing():
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript("""
