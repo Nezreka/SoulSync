@@ -399,7 +399,7 @@ def _here():
 
 _ROOM = ("id", "title", "status", "position", "position_at", "resume_at", "server_now", "control_mode", "can_control",
          "is_host", "is_member", "created_at", "item_type", "item_id")
-_SONG = ("id", "track_id", "title", "artist", "album", "album_id", "artwork", "duration_ms", "may_play")
+_SONG = ("id", "track_id", "title", "artist", "album", "album_id", "artwork", "duration_ms", "may_play", "asked")
 
 
 def _as_guest(party, key):
@@ -422,7 +422,7 @@ def _as_guest(party, key):
                  for n, m in enumerate(party["members"])],
         messages=[{"id": m["id"], "profile_id": 0, "kind": m["kind"], "body": m["body"], "created_at": m["created_at"],
                    "you": m["you"], "profile": who(m.get("profile"))} for m in party["messages"]],
-        music={**{k: music[k] for k in ("song_id", "adds", "finished", "rev", "can_add") if k in music},
+        music={**{k: music[k] for k in ("song_id", "adds", "sound", "plays", "finished", "rev", "can_add") if k in music},
                **{k: [song(s) for s in music[k]] for k in ("songs", "suggestions") if k in music}})
     return out
 

@@ -93,6 +93,18 @@ def test_the_same_link_again_and_a_new_one_after_it_ended(shelf):
     assert _invite(party)["path"] != first["path"]
 
 
+def test_a_guest_of_a_jukebox_only_picks(shelf):
+    party = _start(shelf, "one", "two", sound="host", player="the-kitchen")
+    ann = _come(_invite(party))
+    music = ann["party"]["music"]
+    # their own phone stays quiet, and the host's device is none of their business
+    assert (music["sound"], music["plays"], music["can_add"]) == ("host", False, "yes")
+    assert "the-kitchen" not in str(ann)
+    songs = _ask(ann, "/songs", "POST", json={"tracks": [shelf["one"]]}).get_json()["party"]["music"]["songs"]
+    # before the songs it began with
+    assert [(s["title"], s["asked"], s["yours"]) for s in songs] == [("First", 0, False), ("First", 1, True), ("Second", 0, False)]
+
+
 def test_nothing_of_the_people_here_goes_out_but_names(shelf):
     party = _start(shelf, "one", adds="host")
     ann = _come(_invite(party))
