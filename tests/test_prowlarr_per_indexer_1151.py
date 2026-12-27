@@ -219,26 +219,24 @@ def test_search_each_indexer_runs_them_concurrently(monkeypatch):
 
     client = ProwlarrClient()
     started: list = []
+    # each one waits until all three are asked. no stopwatch: a slow machine
+    # took 0.35 s for what was allowed 0.12
+    all_asked = asyncio.Event()
 
     async def _slow(query, categories=None, indexer_ids=None, limit=100,
                     search_type='search', extra_params=None, timeout=None,
                     throttle=True):
         started.append(indexer_ids[0])
-        await asyncio.sleep(0.05)
+        if len(started) == 3:
+            all_asked.set()
+        await asyncio.wait_for(all_asked.wait(), 10)
         return [_result(indexer_ids[0])]
 
     monkeypatch.setattr(client, 'search', _slow)
 
-    async def _go():
-        loop = asyncio.get_running_loop()
-        begin = loop.time()
-        results, failures = await client.search_each_indexer('q', [1, 2, 3])
-        return results, failures, loop.time() - begin
+    results, failures = asyncio.run(client.search_each_indexer('q', [1, 2, 3]))
 
-    results, failures, elapsed = asyncio.run(_go())
-
-    assert len(results) == 3 and failures == []
-    assert elapsed < 0.12, f'ran sequentially ({elapsed:.2f}s for 3 x 0.05s)'
+    assert len(results) == 3 and failures == [], f'ran one after the other, only {started} were asked'
 
 
 def test_search_each_indexer_separates_successes_from_failures(monkeypatch):
