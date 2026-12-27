@@ -276,7 +276,8 @@ def _dicts(cursor: Any) -> List[Dict[str, Any]]:
 
 
 def changes(conn: Any, *, entity_type: Optional[str] = None, entity_ids: Iterable[int] = (),
-            run_id: Optional[str] = None, fields: Iterable[str] = (), limit: int = 200) -> List[Dict[str, Any]]:
+            run_id: Optional[str] = None, fields: Iterable[str] = (), limit: int = 200,
+            offset: int = 0) -> List[Dict[str, Any]]:
     """the changes, newest first, each with ``reverted``: was it taken back"""
     if not _table_there(conn):
         return []
@@ -296,8 +297,8 @@ def changes(conn: Any, *, entity_type: Optional[str] = None, entity_ids: Iterabl
         params += fields
     return _dicts(conn.execute(
         "SELECT h.*, EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id) AS reverted"
-        f"  FROM lib2_field_history h WHERE {' AND '.join(where)} ORDER BY h.occurred_at DESC, h.id DESC LIMIT ?",
-        (*params, int(limit))))
+        f"  FROM lib2_field_history h WHERE {' AND '.join(where)} ORDER BY h.occurred_at DESC, h.id DESC"
+        " LIMIT ? OFFSET ?", (*params, int(limit), int(offset))))
 
 
 def runs(conn: Any, *, limit: int = 50, least: int = 1) -> List[Dict[str, Any]]:
@@ -318,6 +319,19 @@ def runs(conn: Any, *, limit: int = 50, least: int = 1) -> List[Dict[str, Any]]:
                 "SELECT h.entity_type, h.field, COUNT(*),"
                 "       SUM(EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id))"
                 "  FROM lib2_field_history h WHERE h.run_id=? GROUP BY 1, 2 ORDER BY 3 DESC", (run["run_id"],))]
+    return found
+
+
+def names(conn: Any, rows: Iterable[Dict[str, Any]]) -> Dict[Tuple[str, int], str]:
+    """{(entity_type, entity_id): what it is called now} for these changes"""
+    found: Dict[Tuple[str, int], str] = {}
+    for kind, table in TABLES.items():
+        ids = sorted({int(row["entity_id"]) for row in rows if row["entity_type"] == kind})
+        named = "name" if kind == "artist" else "title"
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            found.update({(kind, row[0]): row[1] for row in conn.execute(
+                f"SELECT id, {named} FROM {table} WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
     return found
 
 

@@ -3423,8 +3423,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_metadata_history():
         """Who changed which catalogue field, when, from what to what.
 
-        ``entity_type`` (artist/album/track) with ``entity_id``, or ``run_id``;
-        with neither, the runs themselves, newest first."""
+        ``entity_type`` (artist/album/track) with ``entity_id``, or ``run_id``,
+        only some ``fields`` (comma separated) if asked; with neither, the
+        runs themselves, newest first."""
         from core.library2 import field_history
         # every profile's library reads this one catalogue: admin only
         if not _is_admin():
@@ -3435,14 +3436,18 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         try:
             entity_id = int(request.args["entity_id"]) if kind else None
             limit = min(max(int(request.args.get("limit", 200)), 1), 2000)
+            offset = max(int(request.args.get("offset", 0)), 0)
         except (KeyError, TypeError, ValueError):
-            return _fail("entity_id and limit must be integers")
+            return _fail("entity_id, limit and offset must be integers")
+        fields = [f for f in str(request.args.get("fields") or "").split(",") if f.strip()]
         with closing(_conn()) as conn:
             if not kind and not run_id:
                 return jsonify({"success": True, "runs": field_history.runs(conn, limit=min(limit, 200))})
             found = field_history.changes(conn, entity_type=kind or None, entity_ids=[entity_id] if kind else (),
-                                          run_id=run_id, limit=limit)
-        return jsonify({"success": True, "changes": found})
+                                          run_id=run_id, fields=fields, limit=limit, offset=offset)
+            called = field_history.names(conn, found)
+        return jsonify({"success": True, "changes": [
+            {**row, "name": called.get((row["entity_type"], row["entity_id"]))} for row in found]})
 
     @_route("/api/library/v2/metadata-history/revert", methods=["POST"])
     def lib2_metadata_history_revert():
