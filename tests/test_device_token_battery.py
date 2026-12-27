@@ -295,6 +295,8 @@ OPTED_IN = {
     "lib2_list_albums": A.PLAYBACK,
     "lib2_list_songs": A.PLAYBACK,
     "lib2_shuffle_songs": A.PLAYBACK,
+    "lib2_folders": A.PLAYBACK,
+    "lib2_folder_songs": A.PLAYBACK,
     "player_remote.remote_targets": A.PLAYBACK,
     "player_remote.remote_inbox": A.PLAYBACK,
     "player_remote.remote_command": A.PLAYBACK,
