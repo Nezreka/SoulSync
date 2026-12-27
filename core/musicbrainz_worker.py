@@ -334,20 +334,25 @@ class MusicBrainzWorker:
                 pinned=read_enrichment_priority('musicbrainz') or None,
             )
             if item and item.get('type') == 'track':
-                # Upstream (#1509, #1608): the track's own length gates the
-                # recording match, and the artist the track itself is credited
-                # to is asked before the album's (a soundtrack's singer); #1705:
-                # its stored ISRC feeds the exact-identifier rung.
+                # Upstream (#1509, #1608): the length of the song on disk gates
+                # the recording match, the same one Metadata Check holds it to
+                # (docs/library-v2-data-flow.md, whose.its_recording). the
+                # catalogue's is often a source's, rounded: what fits that and
+                # not the file came off and back on. the artist the track itself
+                # is credited to is asked before the album's (a soundtrack's
+                # singer); #1705: its stored ISRC feeds the exact-identifier rung.
                 row = conn.execute(
-                    "SELECT t.duration, "
-                    "(SELECT ar.name FROM lib2_track_artists ta "
+                    "SELECT (SELECT ar.name FROM lib2_track_artists ta "
                     "   JOIN lib2_artists ar ON ar.id = ta.artist_id "
                     "  WHERE ta.track_id = t.id "
                     "  ORDER BY CASE WHEN ta.role = 'primary' THEN 0 ELSE 1 END, "
                     "           ta.position, ta.artist_id LIMIT 1), t.isrc "
                     "FROM lib2_tracks t WHERE t.id = ?", (item['id'],)).fetchone()
                 if row:
-                    item['duration'], item['track_artist'], item['isrc'] = row[0], row[1], row[2]
+                    from core.library2.whose import held_song
+                    item['track_artist'], item['isrc'] = row
+                    held = held_song(conn, item['id'])
+                    item['duration'] = held.length or None if held else None
             return (item
                     or self._release_group_item(
                         conn, retry_before=datetime.now() - timedelta(days=self.retry_days))

@@ -137,3 +137,31 @@ def test_a_plain_name_says_nothing_about_a_version(db):  # noqa: F811
     """MusicBrainz leaves the "(Live)" off"""
     assert _renamed_song(db, "Harbour (Live)", "Harbour", {"musicbrainz": _claim("m", "Harbour", 244000)}) \
         == ("Harbour (Live)", [])
+
+
+# ── what somebody took back ──────────────────────────────────────────────────
+
+@pytest.mark.parametrize("kind, has", [("album", "Lanterns"), ("track", "Paper Boats")])
+def test_an_import_does_not_bring_back_what_was_taken_back(db, kind, has):  # noqa: F811
+    """the next song of the album comes with the source's name for it"""
+    from contextlib import closing
+    from core.library2 import field_history
+    from core.library2.media_server_sync import upsert_album, upsert_track
+    _library(db)
+    _song(db)
+    _poison(db, rows={(kind, 1, "title"): "Night Ferry"})
+    with closing(db._get_connection()) as conn, conn:
+        field_history.revert(conn, entity=(kind, 1), fields=["title"])
+
+    def imported(title):
+        with closing(db._get_connection()) as conn, conn:
+            conn.execute(f"UPDATE lib2_{kind}s SET server_source='navidrome', server_id='s1' WHERE id=1")
+            same = {"server_source": "navidrome", "server_id": "s1", "title": title, "artist_id": 1, "allow_create": True}
+            if kind == "album":
+                upsert_album(conn.cursor(), **same)
+            else:
+                upsert_track(conn.cursor(), album_id=1, **same)
+        return _row(db, kind)["title"]
+
+    assert imported("Night Ferry") == has
+    assert imported(has.upper()) == has.upper()

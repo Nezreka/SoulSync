@@ -118,12 +118,14 @@ def _strangers(conn: Any, held: HeldSong, track_id: int, claims: Mapping[str, An
 
 def _title_before(conn: Any, track_id: int, now: str, length: int, claims: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     """the change that gave the song another name. one the scan made from the
-    file (``title_heals``) is on record and meant, a match made by hand names
-    the song, and one stays that a source with the file's length calls it by,
-    while none with it has the old name"""
+    file (``title_heals``) is on record and meant, unless that name had been
+    taken back before. a match made by hand names the song, and one stays that
+    a source with the file's length calls it by, while none with it has the old
+    name"""
     from core.library2.hand_back import chosen_by_hand
     from core.library2.version_words import drops_version_qualifier, renames
-    if conn.execute("SELECT 1 FROM lib2_title_heals WHERE track_id=?", (track_id,)).fetchone():
+    if (conn.execute("SELECT 1 FROM lib2_title_heals WHERE track_id=?", (track_id,)).fetchone()
+            and not field_history.refused(conn, "track", track_id, "title", now)):
         return None
     back = field_history.revert(conn, entity=("track", track_id), fields=["title"], dry_run=True,
                                 only=lambda change: renames(change["before"], change["after"]))

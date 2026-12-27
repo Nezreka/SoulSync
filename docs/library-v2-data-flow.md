@@ -486,7 +486,7 @@ Anybody may fill an empty field. Replacing a value has one owner, the refresh
 | year, release date | the owner by the source order, never a later year once the album is out. An album pinned by hand has that release's |
 | cover, genres | the cover order, the genre order |
 | anything else | the first provider in the metadata order that knows it, once per refresh |
-| a value somebody took back | not written again (`field_history.refused`) |
+| a value somebody took back | not written again, by a source or from the file (`field_history.refused`) |
 
 `tests/library2/test_catalogue_writers_ratchet.py` lists the modules that
 replace a title, name, length, year, date or kind, each with its reason.

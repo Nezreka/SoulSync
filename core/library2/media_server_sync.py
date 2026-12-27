@@ -128,10 +128,13 @@ def _held(cursor, entity_type: str, entity_id: int) -> bool:
 def _own_title(cursor, table: str, row_id: int, title: str) -> str:
     """the title an existing row gets: the incoming spelling, but its own when
     that is another version's. "Song" does not become of "Song (Instrumental)"
-    (#2549), nor the other way round"""
+    (#2549), nor the other way round. a name somebody took back stays away"""
+    from core.library2.field_history import refused
     from core.library2.version_words import names_another_version
     current = cursor.execute(f"SELECT title FROM {table} WHERE id=?", (row_id,)).fetchone()
-    return current[0] if current and names_another_version(current[0], title) else title
+    kind = "album" if table == "lib2_albums" else "track"
+    return current[0] if current and (names_another_version(current[0], title)
+                                      or refused(cursor, kind, row_id, "title", title)) else title
 
 
 def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
