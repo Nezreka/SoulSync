@@ -257,13 +257,16 @@ class ThumbsJob:
                          f.added_at DESC, f.id DESC
                 LIMIT ? OFFSET ?""", (limit, int(offset)))
 
+    def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
+        return [dict(r) for r in self._ordered(conn, offset, BATCH)]
+
     def _pages(self, conn):
         # Cheap top-N for a ready queue. If a backlog is already done, sort
         # the rest only once and drain in batches, never across video work.
         offset = self._offset
-        first = self._ordered(conn, offset, BATCH).fetchall()
+        first = self._rows(conn, offset)
         if first:
-            yield [dict(r) for r in first]
+            yield first
         if len(first) < BATCH:
             return
         cursor = self._ordered(conn, offset + BATCH, -1)
