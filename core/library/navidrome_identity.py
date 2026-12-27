@@ -417,6 +417,94 @@ def same_path_pairs(db):
     return {path: sorted(ids.values()) for path, ids in tracks.items() if len(ids) > 1}
 
 
+# The whole-library walk above is 1-3 s with a warm cache but 70-90 s when the
+# disk is cold or busy, and it ran after every library update (hourly) with
+# the background workers paused. A rekey shows up as a new catalogue track
+# filed beside the old one: a new file row or a new Navidrome mapping. So
+# between whole walks only the paths of rows added since the last check are
+# looked at, plus the shared paths already known. The whole walk still runs
+# on the first check of a process and at least once a day, which also
+# catches a pair made by a path change of an existing row.
+SAME_PATH_FULL_WALK_SECONDS = 24 * 3600
+_same_path_state = {}
+
+# NOT INDEXED keeps the first part on the rowid range: a plain UNION let the
+# planner walk the whole path index instead (11 s on 1.2M files), and UNION
+# ALL needs no sort (the caller makes a set)
+_NEW_ROW_PATHS = """
+    SELECT f.path FROM lib2_track_files f NOT INDEXED
+     WHERE f.id > ? AND f.path IS NOT NULL AND f.path <> ''
+    UNION ALL
+    SELECT f.path FROM lib2_media_server_mappings m
+      JOIN lib2_track_files f ON f.track_id = m.entity_id
+     WHERE m.id > ? AND m.entity_type = 'track' AND m.server_source = 'navidrome'
+       AND f.path IS NOT NULL AND f.path <> ''
+"""
+
+_PAIRS_AMONG = """
+    WITH wanted(path) AS (SELECT value FROM json_each(?)),
+    shared AS (
+        SELECT f.path FROM lib2_track_files f
+         WHERE f.path IN (SELECT path FROM wanted)
+           AND COALESCE(f.file_state, 'active') = 'active'
+         GROUP BY f.path
+        HAVING COUNT(DISTINCT f.track_id) > 1
+    )
+    SELECT f.path AS path, m.entity_id AS track_id, m.server_id AS server_id
+      FROM shared
+      JOIN lib2_track_files f
+        ON f.path = shared.path AND COALESCE(f.file_state, 'active') = 'active'
+      JOIN lib2_media_server_mappings m
+        ON m.entity_type = 'track' AND m.entity_id = f.track_id
+       AND m.server_source = 'navidrome'
+"""
+
+
+def _group_pairs(rows):
+    tracks = defaultdict(dict)
+    for row in rows:
+        path, track_id, server_id = (row['path'], row['track_id'], row['server_id']) \
+            if hasattr(row, 'keys') else tuple(row)
+        tracks[path][track_id] = str(server_id)
+    return {path: sorted(ids.values()) for path, ids in tracks.items() if len(ids) > 1}
+
+
+def _high_marks(conn):
+    def top(table):
+        row = conn.execute(f"SELECT MAX(id) FROM {table}").fetchone()
+        return int((row[0] if row else 0) or 0)
+    return top('lib2_track_files'), top('lib2_media_server_mappings')
+
+
+def pairs_to_check(db, now=None):
+    """same_path_pairs for the post-scan repair, without walking the whole
+    library each time: the whole walk on the first check of the process and
+    once a day, otherwise only the paths of the file rows and Navidrome
+    mappings added since the last check and the shared paths already known.
+    Never raises for a missing index (same_path_pairs falls back)."""
+    import json
+    now = time.time() if now is None else now
+    path = getattr(db, 'database_path', None)
+    key = path or id(db)
+    state = _same_path_state.get(key)
+    if state is not None and not path and state.get('db') is not db:
+        state = None  # an id reused by another catalogue object
+    with db._get_connection() as conn:
+        marks = _high_marks(conn)
+        if state is not None and now - state['at'] < SAME_PATH_FULL_WALK_SECONDS:
+            paths = {str(r[0]) for r in conn.execute(
+                _NEW_ROW_PATHS, (state['file_id'], state['map_id']))}
+            paths |= state['paths']
+            pairs = _group_pairs(conn.execute(
+                _PAIRS_AMONG, (json.dumps(sorted(paths)),)).fetchall()) if paths else {}
+            state.update(file_id=marks[0], map_id=marks[1], paths=set(pairs))
+            return pairs
+    pairs = same_path_pairs(db)
+    _same_path_state[key] = dict(at=now, file_id=marks[0], map_id=marks[1], paths=set(pairs),
+                                 db=None if path else db)
+    return pairs
+
+
 def has_same_path_duplicates(db):
     """Whether any two Navidrome rows share a file path, the only case the
     rekey repair has work for. The one place that knows which table holds
@@ -435,7 +523,7 @@ def repair_if_needed(db, client):
     to repair, and no inventory is read. A gone id is repaired from the
     complete inventory as before; a library too large to read whole is
     repaired from the pairs' own live songs, the evidence a rekey leaves."""
-    pairs = same_path_pairs(db)
+    pairs = pairs_to_check(db)
     if not pairs:
         return 0
     ids = sorted({sid for group in pairs.values() for sid in group})

@@ -174,3 +174,84 @@ def test_a_call_that_never_reaches_the_server_clears_the_previous_code():
     client.last_api_error = 'Song not found'
     with pytest.raises(IdentityError):
         identity._get_song(client, 'old')
+
+
+# --- the post-scan check without a whole-library walk each time ---
+
+def _counting_walk(monkeypatch):
+    walks = []
+    real = identity.same_path_pairs
+
+    def walk(db):
+        walks.append(db)
+        return real(db)
+    monkeypatch.setattr(identity, 'same_path_pairs', walk)
+    return walks
+
+
+def test_between_daily_walks_only_new_rows_are_looked_at(monkeypatch):
+    monkeypatch.setattr(identity, '_same_path_state', {})
+    walks = _counting_walk(monkeypatch)
+    db = _old_db()
+    conn = db._get_connection()
+    assert identity.pairs_to_check(db, now=1000.0) == {}
+    assert len(walks) == 1
+    # a reissued id filed beside the old one: a new track, file row and mapping
+    conn.execute("INSERT INTO lib2_tracks(id,title,duration,server_source,server_id)"
+                 " VALUES(2,'Song',180000,'navidrome','new')")
+    conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(2,'/song')")
+    conn.execute("INSERT INTO lib2_media_server_mappings(entity_type,entity_id,server_source,server_id)"
+                 " VALUES('track',2,'navidrome','new')")
+    conn.commit()
+    assert identity.pairs_to_check(db, now=2000.0) == {'/song': ['new', 'old']}
+    assert len(walks) == 1, "no whole-library walk between the daily ones"
+    # nothing new since: the known shared path is still checked
+    assert identity.pairs_to_check(db, now=3000.0) == {'/song': ['new', 'old']}
+    assert len(walks) == 1
+
+
+def test_a_new_mapping_on_an_older_file_row_is_seen(monkeypatch):
+    monkeypatch.setattr(identity, '_same_path_state', {})
+    walks = _counting_walk(monkeypatch)
+    db = _old_db()
+    conn = db._get_connection()
+    conn.execute("INSERT INTO lib2_tracks(id,title,duration) VALUES(2,'Song',180000)")
+    conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(2,'/song')")
+    conn.commit()
+    assert identity.pairs_to_check(db, now=1000.0) == {}  # track 2 is not on Navidrome yet
+    conn.execute("INSERT INTO lib2_media_server_mappings(entity_type,entity_id,server_source,server_id)"
+                 " VALUES('track',2,'navidrome','new')")
+    conn.commit()
+    assert identity.pairs_to_check(db, now=2000.0) == {'/song': ['new', 'old']}
+    assert len(walks) == 1
+
+
+def test_the_whole_walk_runs_again_after_a_day(monkeypatch):
+    monkeypatch.setattr(identity, '_same_path_state', {})
+    walks = _counting_walk(monkeypatch)
+    db = _old_db()
+    conn = db._get_connection()
+    conn.execute("INSERT INTO lib2_tracks(id,title,duration,server_source,server_id)"
+                 " VALUES(2,'Song',180000,'navidrome','new')")
+    conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(2,'/elsewhere')")
+    conn.execute("INSERT INTO lib2_media_server_mappings(entity_type,entity_id,server_source,server_id)"
+                 " VALUES('track',2,'navidrome','new')")
+    conn.commit()
+    assert identity.pairs_to_check(db, now=1000.0) == {}
+    # an existing row moved onto the other's path: no new row says so
+    conn.execute("UPDATE lib2_track_files SET path='/song' WHERE track_id=2")
+    conn.commit()
+    assert identity.pairs_to_check(db, now=1000.0 + 3600) == {}
+    day = identity.SAME_PATH_FULL_WALK_SECONDS
+    assert identity.pairs_to_check(db, now=1000.0 + day + 1) == {'/song': ['new', 'old']}
+    assert len(walks) == 2
+
+
+def test_a_fresh_catalogue_object_gets_its_own_whole_walk(monkeypatch):
+    monkeypatch.setattr(identity, '_same_path_state', {})
+    walks = _counting_walk(monkeypatch)
+    first, _ = _pair_db()
+    assert identity.pairs_to_check(first, now=1000.0) == {'/song': ['new', 'old']}
+    second = _old_db()
+    assert identity.pairs_to_check(second, now=1001.0) == {}
+    assert len(walks) == 2
