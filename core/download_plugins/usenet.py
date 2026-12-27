@@ -19,7 +19,7 @@ import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.archive_pipeline import collect_audio_after_extraction
 from core.async_utils import run_blocking
@@ -220,18 +220,22 @@ def _job_still_needed(conn, job_id: str, download_id: str) -> int:
     return needed
 
 
-def remove_imported_usenet_job(download_id: str) -> bool:
-    """Remove Completed for a single-track grab: once post-processing has
-    imported the requested track (and any other album tracks the profile
-    takes from the release), take the job out of the client per
-    ``usenet_client.remove_completed``. The client job id comes from the
-    grab row (written at submit, so it survives a restart). Best-effort: a
-    job left in the client is the old behavior, never an error."""
+def remove_imported_usenet_job(
+    download_id: str,
+    *,
+    connection_factory: Optional[Callable[[], Any]] = None,
+) -> bool:
+    """Remove Completed for a single-track or acquisition grab: once the
+    import has published every wanted track from the release, take the job out
+    of the client per ``usenet_client.remove_completed``. The client job id
+    comes from the grab row (written at submit, so it survives a restart).
+    Best-effort: a job left in the client is the old behavior, never an error."""
     from core.downloads import remove_completed
     mode = _remove_completed_mode()
     if mode == remove_completed.OFF or not download_id:
         return False
-    conn = _grabs_conn()
+    open_conn = connection_factory or _grabs_conn
+    conn = open_conn()
     if conn is None:
         return False
     try:
@@ -249,7 +253,7 @@ def remove_imported_usenet_job(download_id: str) -> bool:
         return False
     # other tracks may share this job (#2371): it goes only when the last of
     # them has imported. the flag is persisted, so a restart keeps count
-    conn = _grabs_conn()
+    conn = open_conn()
     if conn is None:
         return False
     try:
@@ -295,6 +299,14 @@ def _grabs_conn():
         return None
 
 
+_SETTLED_DOWNLOAD_TTL_SECONDS = 3600.0
+
+
+def _is_settled_state(state: Any) -> bool:
+    text = str(state or '')
+    return text.startswith('Completed') or text == 'Cancelled'
+
+
 def _cancel_requested(row: Optional[Dict[str, Any]]) -> bool:
     """A gone row, a cancel the client confirmed, or one still pending."""
     return row is None or bool(row.get('cancel_requested')) \
@@ -314,6 +326,30 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         # album grabs older than this belong to a worker a restart killed
         from datetime import datetime, timezone
         self._started_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    def _prune_settled_downloads_locked(self, now: Optional[float] = None) -> None:
+        """Evict settled rows past their TTL so finished/errored downloads do
+        not stay in ``active_downloads`` forever when never manually cleared."""
+        ts = time.monotonic() if now is None else now
+        expired = [
+            did for did, row in self.active_downloads.items()
+            if _is_settled_state(row.get('state'))
+            and row.get('_settled_at') is not None
+            and ts - float(row['_settled_at']) > _SETTLED_DOWNLOAD_TTL_SECONDS
+        ]
+        for did in expired:
+            self.active_downloads.pop(did, None)
+
+    def forget_completed_download(self, download_id: str) -> bool:
+        """Drop one settled row once post-processing has consumed its files."""
+        if not download_id:
+            return False
+        with self._lock:
+            row = self.active_downloads.get(download_id)
+            if row is None or not _is_settled_state(row.get('state')):
+                return False
+            self.active_downloads.pop(download_id, None)
+            return True
 
     # ------------------------------------------------------------------
     # Grab correlation (ADR-07): the client is the live queue; SoulSync
@@ -419,6 +455,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             raise ValueError("Usenet monitor requires an external job id")
         download_id = prepared.download_id
         with self._lock:
+            self._prune_settled_downloads_locked()
             existing = self.active_downloads.get(download_id)
             if existing is not None:
                 if existing.get("job_id") != submission.external_job_id:
@@ -570,6 +607,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             row = self.active_downloads.get(download_id)
             if row is not None:
                 row['state'] = 'Cancelled'
+                row['_settled_at'] = time.monotonic()
 
     def set_shutdown_check(self, check_callable):
         self.shutdown_check = check_callable
@@ -749,6 +787,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
 
         download_id = str(uuid.uuid4())
         with self._lock:
+            self._prune_settled_downloads_locked()
             self.active_downloads[download_id] = {
                 'id': download_id,
                 'filename': filename,
@@ -1106,6 +1145,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 row['progress'] = 100.0
                 row['file_path'] = str(primary)
                 row['audio_files'] = [str(path) for path in audio_files]
+                row['_settled_at'] = time.monotonic()
         if row is None and self._persisted_cancel(download_id):
             return
         self._persist_terminal_grab(
@@ -1125,6 +1165,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             if row is not None:
                 row['state'] = 'Completed, Errored'
                 row['error'] = message
+                row['_settled_at'] = time.monotonic()
         # Ours: a request-bound grab is settled even with no row in memory
         # (the central monitor's path) -- unless the user cancelled it and
         # the row went with the cancel.
@@ -1145,6 +1186,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
     async def get_all_downloads(self) -> List[DownloadStatus]:
         self._restore_grabs_once()
         with self._lock:
+            self._prune_settled_downloads_locked()
             rows = list(self.active_downloads.values())
         return [_row_to_status(r) for r in rows]
 
@@ -1241,6 +1283,8 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 row = self.active_downloads.get(download_id)
                 if row is not None:
                     row['state'] = 'Cancelled' if cancel_confirmed else 'Cancelling'
+                    if cancel_confirmed:
+                        row['_settled_at'] = time.monotonic()
         return cancel_confirmed
 
     def _shared_with_others(self, job_id: str, download_id: str) -> bool:

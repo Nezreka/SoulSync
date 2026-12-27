@@ -1199,6 +1199,13 @@ def _try_candidate(database, unit, candidate, staging, *, read, check, validate,
         # a journal left behind means some file could not be put back
         stuck = os.path.exists(os.path.join(staging, JOURNAL_NAME))
         return _Verdict(False, reason, stop=stuck)
+    on_imported = getattr(fetched, "on_imported", None)
+    if callable(on_imported):
+        try:
+            on_imported()
+        except Exception as exc:  # noqa: BLE001 - client cleanup never fails a completed swap
+            logger.warning("[Album upgrade] post-swap client cleanup failed for %s: %s",
+                           unit.name, exc)
     return _Verdict(True, warnings=warnings)
 
 

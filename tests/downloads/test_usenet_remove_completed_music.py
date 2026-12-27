@@ -358,3 +358,65 @@ def test_both_sides_hand_their_library_folders_to_the_folder_check(monkeypatch):
     import inspect
     from core.video import download_monitor
     assert "libraries=_library_roots()" in inspect.getsource(download_monitor._remove_completed_usenet)
+
+
+# ── active_downloads memory hygiene ───────────────────────────────────────────
+
+def test_forget_completed_download_evicts_settled_rows_only():
+    plugin = UsenetDownloadPlugin()
+    plugin.active_downloads['live'] = {'id': 'live', 'state': 'InProgress, Downloading'}
+    plugin.active_downloads['cancelling'] = {'id': 'cancelling', 'state': 'Cancelling'}
+    plugin.active_downloads['done'] = {'id': 'done', 'state': 'Completed, Succeeded', '_settled_at': 10.0}
+    plugin.active_downloads['err'] = {'id': 'err', 'state': 'Completed, Errored', '_settled_at': 10.0}
+    plugin.active_downloads['cancelled'] = {'id': 'cancelled', 'state': 'Cancelled', '_settled_at': 10.0}
+
+    assert plugin.forget_completed_download('live') is False
+    assert plugin.forget_completed_download('cancelling') is False
+    assert plugin.forget_completed_download('missing') is False
+    assert plugin.forget_completed_download('') is False
+    assert plugin.forget_completed_download('done') is True
+    assert plugin.forget_completed_download('err') is True
+    assert plugin.forget_completed_download('cancelled') is True
+    assert set(plugin.active_downloads.keys()) == {'live', 'cancelling'}
+
+
+def test_settled_downloads_expire_past_ttl_on_plugin_activity(monkeypatch):
+    plugin = UsenetDownloadPlugin()
+    plugin._grabs_restored = True
+    now = 10_000.0
+    plugin.active_downloads['stale_ok'] = {
+        'id': 'stale_ok', 'filename': 'a', 'username': 'usenet',
+        'state': 'Completed, Succeeded', '_settled_at': now - usenet._SETTLED_DOWNLOAD_TTL_SECONDS - 5.0,
+    }
+    plugin.active_downloads['stale_err'] = {
+        'id': 'stale_err', 'filename': 'b', 'username': 'usenet',
+        'state': 'Completed, Errored', '_settled_at': now - usenet._SETTLED_DOWNLOAD_TTL_SECONDS - 1.0,
+    }
+    plugin.active_downloads['fresh_ok'] = {
+        'id': 'fresh_ok', 'filename': 'c', 'username': 'usenet',
+        'state': 'Completed, Succeeded', '_settled_at': now - 30.0,
+    }
+    plugin.active_downloads['live'] = {
+        'id': 'live', 'filename': 'd', 'username': 'usenet',
+        'state': 'InProgress, Downloading',
+    }
+
+    monkeypatch.setattr(usenet.time, 'monotonic', lambda: now)
+    statuses = asyncio.run(plugin.get_all_downloads())
+    assert {s.id for s in statuses} == {'fresh_ok', 'live'}
+    assert set(plugin.active_downloads.keys()) == {'fresh_ok', 'live'}
+
+
+def test_post_processing_helper_forgets_settled_usenet_download():
+    from core.downloads.post_processing import _forget_settled_usenet_download
+
+    plugin = UsenetDownloadPlugin()
+    plugin.active_downloads['dl-done'] = {'id': 'dl-done', 'state': 'Completed, Succeeded'}
+    plugin.active_downloads['dl-live'] = {'id': 'dl-live', 'state': 'InProgress, Downloading'}
+    orchestrator = SimpleNamespace(client=lambda name: plugin if name == 'usenet' else None)
+
+    _forget_settled_usenet_download(orchestrator, 'dl-done')
+    _forget_settled_usenet_download(orchestrator, 'dl-live')
+    assert 'dl-done' not in plugin.active_downloads
+    assert 'dl-live' in plugin.active_downloads
+
