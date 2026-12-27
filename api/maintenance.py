@@ -11,6 +11,8 @@ nobody clicked to a stricter rule:
   only once somebody said yes (``confirmed``)
 - so is a run of a job that would change files, tags or the wishlist without
   filing findings first
+- a file is deleted one at a time, after a look at which one it is, and over mcp
+  only while the switch in settings allows it
 - a key is not the person at the page: what is locked as reviewed stays, unless
   that one finding was confirmed
 
@@ -25,10 +27,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from flask import request
 
+from core.repair_fix_kinds import takes_a_file
 from utils.logging_config import get_logger
 
 from .auth import require_api_key
 from .helpers import api_error, api_success, build_pagination, parse_pagination
+from .mcp import files_must_stay
 from .relay import relay, said
 
 logger = get_logger("api.maintenance")
@@ -177,6 +181,16 @@ def _fix_summary(kind):
             "fixable": kind["fixable"], "in_a_group": why is None, **({"because": why} if why else {})}
 
 
+def _held_back(kind, off) -> Dict[str, Any]:
+    """which answers of a fix can't be given while deleting is ``off``"""
+    if not off:
+        return {}
+    held = [answer for answer in kind.get("choices") or {} if takes_a_file(kind["type"], answer)]
+    if not kind.get("choices") and takes_a_file(kind["type"]):
+        held = ["every answer"]
+    return {"not_allowed": held, "not_allowed_because": off} if held else {}
+
+
 def _history_run(run_id) -> Optional[str]:
     """the run id when the metadata history has something under it"""
     from core.library2 import field_history
@@ -223,6 +237,28 @@ def _fix_group(worker, ids):
     results = [out[fid] for fid in ids]
     return {"results": results, "fixed": sum(r["result"] == "fixed" for r in results),
             "history_run_id": _history_run(run_id) if todo else None}
+
+
+# ── a song's files ───────────────────────────────────────────────────────────
+
+def _song_files(track_id) -> List[Dict[str, Any]]:
+    from database.music_database import get_database
+    conn = get_database()._get_connection()
+    try:
+        return [dict(row) for row in conn.execute(
+            """SELECT tf.id AS file_id, tf.path, tf.size, tf.format, tf.bitrate, tf.sample_rate, tf.bit_depth,
+                      tf.is_primary, t.title, t.album_id, al.title AS album, ar.name AS artist
+                 FROM lib2_track_files tf JOIN lib2_tracks t ON t.id = tf.track_id
+                 JOIN lib2_albums al ON al.id = t.album_id JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                WHERE tf.track_id = ? AND tf.file_state <> 'deleted' ORDER BY tf.is_primary DESC, tf.id""",
+            (track_id,))]
+    finally:
+        conn.close()
+
+
+def _told_file(row) -> Dict[str, Any]:
+    return {**_pick(row, "file_id", "title", "artist", "album", "path", "size", "format", "bitrate", "sample_rate",
+                    "bit_depth"), "is_primary": bool(row["is_primary"])}
 
 
 # ── the metadata history ─────────────────────────────────────────────────────
@@ -350,6 +386,10 @@ def register_routes(bp):
         if _job_row(worker, job)["waiting"] or job["is_running"]:
             return api_success({"job_id": job_id, "started": False,
                                 "note": "It is running already." if job["is_running"] else "It is waiting to run already."})
+        off = files_must_stay() if "delete" in worker.changes_without_asking(job_id) else None
+        if off:
+            return api_error("DELETING_OFF",
+                             f"{job['display_name']} removes files by itself, as it is set now. {off}", 403)
         alone = _alone_does(worker, job_id)
         if alone and body.get("confirmed") is not True:
             return api_success({
@@ -476,11 +516,14 @@ def register_routes(bp):
         if item["status"] != "pending" or not (kind and kind["fixable"]):
             why = f"It is {item['status']} already." if item["status"] != "pending" else "There is no fix for it."
             return api_error("BAD_REQUEST", why, 400)
+        off = files_must_stay()
         if body.get("confirmed") is not True:
             return api_success({"fixed": False, "needs_confirmation": True, "finding": item,
-                                "fix": _fix_summary(kind),
+                                "fix": {**_fix_summary(kind), **_held_back(kind, off)},
                                 "note": "Nothing was changed. Ask first, then send confirmed true, with one of the "
                                         "choices as fix_action if there are any."})
+        if off and takes_a_file(kind["type"], body.get("fix_action")):
+            return api_error("DELETING_OFF", f"This can remove a file. {off}", 403)
         return _relayed("POST", f"/api/repair/findings/{finding_id}/fix", lambda answer: {
             "fixed": True, **_pick(answer, "action", "message", "partial"),
             "history_run_id": _history_run(f"finding:{finding_id}")},
@@ -509,6 +552,79 @@ def register_routes(bp):
             return refused
         done = [fid for fid in ids if worker.reopen_finding(fid)]
         return api_success({"reopened": len(done), "not_reopened": sorted(set(ids) - set(done))})
+
+    # ---- one wrong file ----
+
+    @route("/delete-file", ["POST"])
+    def maintenance_delete_file(worker):
+        """Take one file of one song off the library, into the deleted files.
+        Body: {track_id, file_id?, preview_token?, download_again?}. Without
+        the preview_token of the answer before, nothing happens and the answer
+        says which file it is. A song with several files needs the file_id."""
+        off = files_must_stay()
+        if off:
+            return api_error("DELETING_OFF", off, 403)
+        body = _body()
+        track_id, refused = _entity("track", body.get("track_id"))
+        if refused:
+            return refused
+        files = _song_files(track_id)
+        asked = body.get("file_id") or (files[0]["file_id"] if len(files) == 1 else None)
+        if not files:
+            return api_error("NOT_FOUND", "This song has no file.", 404)
+        if asked is None:
+            return api_success({"deleted": False, "files": [_told_file(f) for f in files],
+                                "note": "This song has several files. Send the file_id of the wrong one."})
+        file = next((f for f in files if f["file_id"] == asked), None)
+        if file is None:
+            return api_error("NOT_FOUND", "This song has no file with that file_id.", 404)
+        web = f"/api/library/v2/albums/{file['album_id']}/file-delete"
+        if not body.get("preview_token"):
+            def shown(answer):
+                item = (answer["files"] or [{"reason": "in the library of one person, who removes it there"}])[0]
+                can = bool(item.get("deletable")) or item["reason"] == "already_gone"
+                return {"deleted": False, "needs_confirmation": can, "file": {
+                            **_told_file(file), **_pick(item, "path", "size"),
+                            **({} if item.get("deletable") else {"why": item["reason"]})},
+                        **({"preview_token": answer["preview_token"]} if can else {}),
+                        "note": "Nothing was deleted. Show the person which file it is and ask. Then send the "
+                                "preview_token, and download_again false if the song shouldn't be looked for again. "
+                                "The file goes to the deleted files, where it can be put back." if can else
+                                "This file can't be deleted from here."}
+            return _relayed("GET", f"{web}-preview", shown, query={"file_ids": str(asked)})
+        again = body.get("download_again") is not False
+        return _relayed("POST", web, lambda answer: {
+            "deleted": answer["operation"]["status"] == "completed", "file": _told_file(file), "download_again": again,
+            **({"why": why} if (why := [i["error"] for i in answer["operation"]["items"] if i.get("error")]) else {})},
+            body={"preview_token": str(body["preview_token"]), "file_ids": [asked],
+                  **({} if again else {"unmonitor": True})})
+
+    @route("/deleted-files")
+    def maintenance_deleted_files(worker):
+        """What was deleted and can be put back, the last one first. ?search in
+        the path, ?page, ?limit."""
+        page, limit = parse_pagination(request, max_limit=100)
+        wanted = (request.args.get("search") or "").strip().casefold()
+
+        def shown(answer):
+            rows = [row for row in answer["entries"] if wanted in str(row["original_path"]).casefold()]
+            rows.sort(key=lambda row: row["deleted_at"] or "", reverse=True)
+            return {"files": [_pick(row, "id", "original_path", "size", "deleted_at", "source")
+                              for row in rows[(page - 1) * limit:page * limit]],
+                    "total": len(rows), "page": page, "keep_days": answer["keep_days"]}
+        return _relayed("GET", "/api/deleted-files", shown)
+
+    @route("/deleted-files/restore", ["POST"])
+    def maintenance_restore_files(worker):
+        """Put deleted files back where they were. Body: {ids}, at most 20.
+        Never over a file that is there now."""
+        ids = _body().get("ids")
+        if not isinstance(ids, list) or not 0 < len(ids) <= FIX_MOST or not all(isinstance(i, str) for i in ids):
+            return api_error("BAD_REQUEST", f"ids must be a list of 1 to {FIX_MOST} ids from the deleted files.", 400)
+        note = ("They are back on disk. The library still counts them as deleted: run orphan_file_detector, then fix "
+                "its finding with index.")
+        return _relayed("POST", "/api/deleted-files/restore",
+                        lambda answer: {**_pick(answer, "restored", "errors"), "note": note}, body={"ids": ids})
 
     # ---- who changed what in the catalogue ----
 

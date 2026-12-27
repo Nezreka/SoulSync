@@ -277,6 +277,29 @@ API_TOOLS: List[Tool] = [
          "POST", "/maintenance/findings/dismiss", {"ids": _ids("finding ids", 100)}, ("ids",)),
     _api("reopen_findings", "Reopen findings", "Open dismissed or fixed findings again.",
          "POST", "/maintenance/findings/reopen", {"ids": _ids("finding ids", 100)}, ("ids",)),
+
+    # one wrong file. off until a person turns it on in settings (mcp.allow_delete)
+    _api("delete_song_file", "Delete one wrong file",
+         "Take one file of one library song off the library, for a file that is wrong or broken. Off until a person "
+         "allows it in SoulSync's settings. The first call deletes nothing: it says which file it is and gives a "
+         "preview_token. Show the person the song and the path, and only send the token when they said yes to that "
+         "file. It goes to the deleted files, restore_deleted_files puts it back.",
+         "POST", "/maintenance/delete-file",
+         {"track_id": _desc(STR, "the library song"), "file_id": _desc(INT, "which file, when the song has several"),
+          "preview_token": _desc(STR, "from the first call, once the person said yes to exactly this file"),
+          "download_again": _desc(BOOL, "false: don't look for this song again. Otherwise a wanted song is searched "
+                                        "for again, and the same wrong file may come back")},
+         ("track_id",), destructive=True),
+    _api("list_deleted_files", "Deleted files", "What was deleted from the library and can be put back, newest first.",
+         "GET", "/maintenance/deleted-files",
+         {"search": _desc(STR, "part of the path"), "page": PAGE, "limit": {**LIMIT, "maximum": 100}}),
+    _api("restore_deleted_files", "Put deleted files back",
+         "Move deleted files back to where they were, by their ids from list_deleted_files. Never over a file that is "
+         "there now. The library still counts them as deleted until run_maintenance_job orphan_file_detector finds them "
+         "and fix_finding with fix_action index takes them back, by their own tags.",
+         "POST", "/maintenance/deleted-files/restore",
+         {"ids": _desc({"type": "array", "items": STR, "minItems": 1, "maxItems": 20}, "ids of deleted files")},
+         ("ids",)),
 ]
 
 

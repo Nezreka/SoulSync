@@ -192,6 +192,32 @@ FIX_CHOICES: Dict[str, Dict[str, str]] = {
 }
 
 
+# the destructive types that can be fixed with every music file left on disk:
+# by which answers, or by all of them (None)
+KEEPS_THE_FILE: Dict[str, Optional[frozenset]] = {
+    'dead_file': None,                    # there is none any more
+    'library_unreachable': None,
+    'empty_folder': None,
+    'native_duplicate_releases': None,    # albums merge in the library, the files stay
+    'orphan_file': frozenset({'staging', 'index'}),
+    'acoustid_mismatch': frozenset({'retag', 'relocate'}),
+    'quality_upgrade': frozenset({''}),
+}
+
+
+def takes_a_file(finding_type: str, answer: Optional[str] = None) -> bool:
+    """whether this fix can remove a music file, answered like this. a
+    destructive type nobody listed does"""
+    if finding_type == 'missing_lossy_copy':
+        return True    # when the quality profile says to delete the original
+    if music_nature(finding_type) != DESTRUCTIVE:
+        return False
+    if finding_type not in KEEPS_THE_FILE:
+        return True
+    answers = KEEPS_THE_FILE[finding_type]
+    return answers is not None and str(answer or '').partition(':')[0] not in answers
+
+
 def music_nature(finding_type: str) -> str:
     """the nature of a music type. one nobody classified is a decision: a new
     handler fixes nothing by itself until someone says what it does"""

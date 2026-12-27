@@ -537,6 +537,20 @@ export function ApiView({ store }: { store: SettingsStore }) {
           >
             <Switch id="mcp-enabled" {...toggle('mcp')} />
           </Row>
+          <Row
+            sub
+            off={!enabled('mcp')}
+            label="Let them delete music files"
+            htmlFor="mcp-allow-delete"
+            help="Off, no MCP tool can remove a file from your library."
+            more="On, an admin key can delete one wrong file at a time, and run the fixes and jobs that remove files. The app is told to show you the file and ask first. Deleted files go to the deleted-files folder and can be put back. Only this page can change it, an AI can't."
+          >
+            <Switch
+              id="mcp-allow-delete"
+              checked={loads ? (settings['mcp'] || {}).allow_delete === true : false}
+              onChange={(event) => store.set('mcp', 'allow_delete', event.target.checked)}
+            />
+          </Row>
         </Card>
 
         <Card title="Lidarr compatible API">

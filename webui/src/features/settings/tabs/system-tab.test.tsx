@@ -138,6 +138,7 @@ describe('the page', () => {
         'api-key-label',
         'api-key-scope',
         'mcp-enabled',
+        'mcp-allow-delete',
         'lidarr-compat-enabled',
         'lidarr-compat-profile',
         'seerr-compat-enabled',
@@ -486,6 +487,15 @@ describe('API', () => {
       lidarr_compat: { enabled: true, profile_id: 1 },
       mcp: { enabled: false },
     });
+  });
+
+  it('an AI may delete files only once somebody switches it on', async () => {
+    act(() => store.hydrate({ mcp: { enabled: true } }));
+    page('api');
+    expect(input('mcp-allow-delete').checked).toBe(false);
+    fireEvent.click(input('mcp-allow-delete'));
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({ mcp: { allow_delete: true } });
   });
 
   it('Seerr loads and saves its switch and fallback profile (#2151)', async () => {

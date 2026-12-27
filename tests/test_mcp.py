@@ -11,6 +11,7 @@ import hashlib
 import json
 
 import pytest
+from flask.testing import FlaskClient
 
 from api import auth
 from core.mcp import protocol
@@ -195,13 +196,19 @@ def test_nothing_that_can_wreck_a_library_is_a_tool():
         assert not any(m == method and p.startswith(prefix) for m, p in paths), prefix
     # what can move or delete files says so, and nothing is done "for all"
     tools = {t.name: t for t in API_TOOLS}
-    for name in ("fix_findings", "fix_finding", "run_maintenance_job", "revert_metadata", "undo_tag_write"):
+    for name in ("fix_findings", "fix_finding", "run_maintenance_job", "revert_metadata", "undo_tag_write",
+                 "delete_song_file"):
         assert tools[name].destructive and not tools[name].read_only, name
     assert not tools["run_maintenance_checks"].read_only and "confirmed" not in tools["run_maintenance_checks"].schema["properties"]
     for name in ("fix_findings", "dismiss_findings", "reopen_findings"):
         ids = tools[name].schema["properties"]["ids"]
         assert set(tools[name].schema["properties"]) == {"ids"} and ids["minItems"] == 1 and ids["maxItems"] <= 100
-    assert not any(p.endswith(("/bulk-fix", "/bulk", "/clear")) for _, p in paths)
+    assert not any(p.endswith(("/bulk-fix", "/bulk", "/clear", "/purge")) for _, p in paths)
+    # one file of one song, never a list, an album or an artist
+    one = tools["delete_song_file"].schema
+    assert one["required"] == ["track_id"] and one["properties"]["file_id"]["type"] == "integer"
+    assert [t.name for t in API_TOOLS if "delete" in t.path] == ["delete_song_file", "list_deleted_files",
+                                                                 "restore_deleted_files"]
 
 
 # ---- through the real app ----------------------------------------------------------
@@ -407,9 +414,11 @@ def test_v1_routes_a_tool_names_all_exist(app_state):
 
 SAFE, DANGEROUS = "genre_cleanup", "dead_file"
 ACTING = ("run_maintenance_job", "run_maintenance_checks", "stop_maintenance_job", "fix_findings", "fix_finding", "undo_finding_fix",
-          "dismiss_findings", "reopen_findings", "revert_metadata", "undo_tag_write", "adopt_backup")
+          "dismiss_findings", "reopen_findings", "revert_metadata", "undo_tag_write", "adopt_backup", "delete_song_file",
+          "restore_deleted_files")
 LOOKING = ("list_maintenance_jobs", "get_maintenance_job", "list_maintenance_runs", "list_finding_groups",
-           "list_findings", "get_finding", "metadata_history", "list_tag_writes", "list_backups", "read_log")
+           "list_findings", "get_finding", "metadata_history", "list_tag_writes", "list_backups", "read_log",
+           "list_deleted_files")
 
 
 @pytest.fixture
@@ -559,6 +568,7 @@ def test_findings_are_dismissed_and_opened_again_by_id(library):
 
 
 def test_a_job_that_acts_by_itself_says_so_before_it_runs(library, monkeypatch):
+    library.state["mcp.allow_delete"] = True
     queued = []
     monkeypatch.setattr(library.worker, "run_job_now", lambda job_id, scope=None: queued.append(job_id) or True)
     assert library.ask("run_maintenance_job", job_id="genre_cleanup")["data"]["started"] and queued == ["genre_cleanup"]
@@ -670,6 +680,121 @@ def test_the_findings_about_one_artist_album_or_song(lanterns):
     assert about(track_id=lib.songs[0]) == {of_song} and about(track_id=lib.songs[1]) == {names_song}
     assert {of_artist, of_song, elsewhere, of_album, of_other} <= about(artist_id=lib.artist)
     assert "only one of" in lib.ask("list_findings", album_id=str(lib.album), track_id="1")
+
+
+# ---- deleting a file, and the switch for it ---------------------------------------
+
+@pytest.fixture
+def files(lanterns, tmp_path):
+    """the songs of ``lanterns`` with real files in a library folder"""
+    lib = lanterns
+    lib.music, lib.paths = tmp_path / "Music", []
+    lib.music.mkdir()
+    lib.state.update({"library.music_paths": [str(lib.music)], "soulseek.transfer_path": str(tmp_path / "Transfer"),
+                      "library.deleted_keep_days": 0})
+    for n, song in enumerate(lib.songs):
+        lib.paths.append(lib.music / f"{n}.flac")
+        lib.paths[-1].write_bytes(b"fLaC" + bytes(100 + n))
+        lib.sql("UPDATE lib2_track_files SET path=? WHERE track_id=?", str(lib.paths[-1]), song)
+    lib.track = f"lib2:{lib.songs[0]}"
+    return lib
+
+
+def test_one_wrong_file_is_deleted_after_a_look_and_can_come_back(files):
+    lib, path = files, files.paths[0]
+    lib.state["mcp.allow_delete"] = True
+    seen = lib.ask("delete_song_file", track_id=lib.track)["data"]
+    assert seen["needs_confirmation"] and not seen["deleted"] and path.exists()
+    assert (seen["file"]["path"], seen["file"]["title"], seen["file"]["album"]) == (str(path), "Song 0", "Lanterns")
+
+    path.write_bytes(b"another file by now")
+    assert "stale" in lib.ask("delete_song_file", track_id=lib.track, preview_token=seen["preview_token"])
+    assert "stale" in lib.ask("delete_song_file", track_id=lib.track, preview_token="made up") and path.exists()
+
+    token = lib.ask("delete_song_file", track_id=lib.track)["data"]["preview_token"]
+    gone = lib.ask("delete_song_file", track_id=lib.track, preview_token=token, download_again=False)["data"]
+    assert gone["deleted"] and gone["download_again"] is False and not path.exists()
+    assert all(p.exists() for p in lib.paths[1:])
+    assert lib.sql("SELECT monitored FROM lib2_tracks WHERE id=?", lib.songs[0]) == [(0,)]
+    assert "no file" in lib.ask("delete_song_file", track_id=lib.track)
+
+    kept = lib.ask("list_deleted_files", search="0.FLAC")["data"]
+    assert kept["total"] == 1 and kept["files"][0]["original_path"] == str(path)
+    assert lib.ask("list_deleted_files", search="nowhere")["data"]["total"] == 0
+    back = lib.ask("restore_deleted_files", ids=[kept["files"][0]["id"]])["data"]
+    assert back["restored"] and path.read_bytes() == b"another file by now"
+    assert "orphan_file_detector" in back["note"], "it is on disk again, not in the library"
+
+
+def test_a_song_with_several_files_needs_to_be_told_which(files):
+    lib = files
+    lib.state["mcp.allow_delete"] = True
+    worse = lib.music / "0.mp3"
+    worse.write_bytes(b"ID3")
+    second = lib.sql("INSERT INTO lib2_track_files(track_id, path) VALUES(?, ?)", lib.songs[0], str(worse))
+    both = lib.ask("delete_song_file", track_id=lib.track)["data"]
+    assert "preview_token" not in both and {f["path"] for f in both["files"]} == {str(lib.paths[0]), str(worse)}
+    seen = lib.ask("delete_song_file", track_id=lib.track, file_id=second)["data"]
+    assert lib.ask("delete_song_file", track_id=lib.track, file_id=second, preview_token=seen["preview_token"])["data"]["deleted"]
+    assert not worse.exists() and lib.paths[0].exists()
+    others = lib.sql("SELECT id FROM lib2_track_files WHERE track_id=?", lib.songs[1])[0][0]
+    assert "no file with that" in lib.ask("delete_song_file", track_id=lib.track, file_id=others)
+
+
+def test_a_file_outside_the_library_folders_stays(files, tmp_path):
+    lib = files
+    lib.state["mcp.allow_delete"] = True
+    away = tmp_path / "away.flac"
+    away.write_bytes(b"fLaC")
+    lib.sql("UPDATE lib2_track_files SET path=? WHERE track_id=?", str(away), lib.songs[0])
+    seen = lib.ask("delete_song_file", track_id=lib.track)["data"]
+    assert not seen["needs_confirmation"] and "preview_token" not in seen
+    assert seen["file"]["why"] == "outside_configured_library_roots" and away.exists()
+
+
+def test_nothing_is_deleted_over_mcp_until_the_switch_is_on(files, monkeypatch):
+    """one switch for every way there is: the file itself, a fix, a job"""
+    lib = files
+    fixed = []
+    monkeypatch.setattr(lib.worker, "fix_finding", lambda fid, **kw: fixed.append(kw["fix_action"]) or {
+        "success": True, "action": "done"})
+    real = lib.worker.get_job_config
+    monkeypatch.setattr(lib.worker, "get_job_config", lambda job_id: {
+        **real(job_id), "settings": {**real(job_id)["settings"], "dry_run": False}})
+    stray, copies = lib.finding("orphan_file"), lib.finding("corrupt_audio")
+
+    for args in ({}, {"preview_token": "x"}):
+        assert "switched off" in lib.ask("delete_song_file", track_id=lib.track, **args)
+    says = lib.ask("fix_finding", finding_id=stray)["data"]["fix"]
+    assert says["not_allowed"] == ["delete"] and "Settings" in says["not_allowed_because"]
+    assert lib.ask("fix_finding", finding_id=copies)["data"]["fix"]["not_allowed"] == ["every answer"]
+    assert "switched off" in lib.ask("fix_finding", finding_id=stray, confirmed=True, fix_action="delete")
+    assert "switched off" in lib.ask("fix_finding", finding_id=copies, confirmed=True)
+    assert "switched off" in lib.ask("run_maintenance_job", job_id="expired_download_cleaner", confirmed=True)
+    assert not fixed and not lib.runs and all(p.exists() for p in lib.paths)
+    assert lib.ask("fix_finding", finding_id=stray, confirmed=True, fix_action="staging")["data"]["fixed"]
+
+    # the switch is about mcp: a script with the same key is asked to confirm, as before
+    said = lib.client.post("/api/v1/maintenance/jobs/expired_download_cleaner/run", json={}, headers=ADMIN).get_json()
+    assert said["data"]["needs_confirmation"]
+
+    lib.state["mcp.allow_delete"] = True
+    assert "not_allowed" not in lib.ask("fix_finding", finding_id=copies)["data"]["fix"]
+    assert lib.ask("fix_finding", finding_id=copies, confirmed=True)["data"]["fixed"]
+    assert lib.ask("run_maintenance_job", job_id="expired_download_cleaner")["data"]["needs_confirmation"]
+    assert lib.ask("run_maintenance_job", job_id="expired_download_cleaner", confirmed=True)["data"]["started"]
+    assert fixed == ["staging", None] and len(lib.runs) == 1
+
+
+def test_no_key_turns_the_delete_switch(app_state, monkeypatch):
+    _, state = app_state
+    state['security.require_login'] = True      # else the settings page is anybody's who can reach it
+    client, wrote = FlaskClient(web_server.app, web_server.app.response_class), []
+    monkeypatch.setattr(web_server.config_manager, 'set', lambda *a, **k: wrote.append(a))
+    for body in ({"mcp.allow_delete": True}, {"mcp": {"enabled": True, "allow_delete": True}}):
+        assert client.patch("/api/v1/settings", json=body, headers=ADMIN).status_code == 403
+        assert client.post("/api/settings", json=body, headers=ADMIN).status_code in (401, 403)
+    assert not wrote
 
 
 def test_jobs_runs_backups_and_logs_can_be_read(library):

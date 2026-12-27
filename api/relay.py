@@ -15,6 +15,9 @@ from flask import current_app, request
 
 from core.profile_context import KEY_RELAY
 
+# wsgi environ mark of a request an mcp tool sent. a header can't set it
+FROM_MCP = "soulsync.mcp"
+
 
 def ask(method: str, path: str, raw_key: str, *, query: Optional[Dict[str, Any]] = None,
         body: Any = None, marks: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Dict[str, Any]], int]:

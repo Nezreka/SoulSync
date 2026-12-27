@@ -24,8 +24,8 @@ from pathlib import Path
 import pytest
 
 from core.repair_fix_kinds import (
-    ACQUIRES, AUTO_FIX_CONFIG_KEY, DATA, DECISION, DESTRUCTIVE, FILES, MUSIC_FIX_NATURE,
-    TAGS, auto_fix_on, can_switch, clean_auto_fix_choices, is_safe_flags, nature_flags,
+    ACQUIRES, AUTO_FIX_CONFIG_KEY, DATA, DECISION, DESTRUCTIVE, FILES, FIX_CHOICES, KEEPS_THE_FILE, MUSIC_FIX_NATURE,
+    TAGS, auto_fix_on, can_switch, clean_auto_fix_choices, is_safe_flags, nature_flags, takes_a_file,
 )
 from core.video.repair.catalog import VIDEO_FINDING_TYPE_META, is_safe_type
 
@@ -97,6 +97,19 @@ def test_destructive_types_are_still_the_ones_the_worker_kept_out():
         'unwanted_content', 'short_preview_track', 'expired_download', 'empty_folder',
         'duplicate_tracks', 'native_duplicate_tracks', 'native_duplicate_releases',
         'single_album_redundant', 'quality_upgrade', 'acoustid_mismatch'})
+
+
+def test_which_fixes_can_take_a_file_away():
+    """a new destructive type does until somebody says which answers keep it"""
+    can = {t for t in MUSIC_FIX_NATURE if takes_a_file(t, 'delete')}
+    destructive = {t for t, nature in MUSIC_FIX_NATURE.items() if nature == DESTRUCTIVE}
+    assert can - destructive == {'missing_lossy_copy'}
+    assert destructive - can == {'dead_file', 'library_unreachable', 'empty_folder', 'native_duplicate_releases'}
+    for t, answers in KEEPS_THE_FILE.items():
+        assert MUSIC_FIX_NATURE[t] == DESTRUCTIVE
+        assert answers is None or answers <= {a.partition(':')[0] for a in FIX_CHOICES[t]} | {''}, t
+    assert takes_a_file('acoustid_mismatch', 'redownload') and not takes_a_file('acoustid_mismatch', 'retag:2')
+    assert takes_a_file('orphan_file') and takes_a_file('orphan_file', 'delete_confirmed')
 
 
 def test_defaults_are_on_for_data_and_tags_only():

@@ -79,6 +79,11 @@ def register_routes(bp):
         if not body:
             return api_error("BAD_REQUEST", "Empty body.", 400)
 
+        # whether an ai may delete files is a person's to say, and a key is what
+        # the ai holds
+        if "mcp.allow_delete" in body or (isinstance(body.get("mcp"), dict) and "allow_delete" in body["mcp"]):
+            return api_error("FORBIDDEN", "Only the settings page can change mcp.allow_delete.", 403)
+
         try:
             cfg = current_app.soulsync["config_manager"]
             # the same sign-in rules the settings page passes (#1839): a key

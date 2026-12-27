@@ -3397,6 +3397,9 @@ Admin keys only, reading too: findings, the history and the logs name files on d
 | \`POST /api/v1/maintenance/findings/<id>/fix\` | Fix one finding of any type. Body \`{confirmed, fix_action?}\`. Without \`confirmed\` nothing changes and the answer says what the fix would do |
 | \`POST /api/v1/maintenance/findings/<id>/undo\` | Put the file tags a fix changed back and open the finding again |
 | \`POST /api/v1/maintenance/findings/dismiss\`, \`.../reopen\` | Dismiss or reopen up to 100 findings. Body \`{ids}\` |
+| \`POST /api/v1/maintenance/delete-file\` | Take one file of one song off the library, into the deleted files. Body \`{track_id, file_id?, preview_token?, download_again?}\`. Without \`preview_token\` nothing is deleted: the answer says which file it is and carries the token. A song with several files answers with the list until \`file_id\` says which. \`download_again: false\` stops SoulSync looking for the song again |
+| \`GET /api/v1/maintenance/deleted-files\` | What was deleted and can be put back, newest first. \`?search\`, \`?page\`, \`?limit\` (at most 100) |
+| \`POST /api/v1/maintenance/deleted-files/restore\` | Put up to 20 deleted files back. Body \`{ids}\`. Never over a file that is there now |
 | \`GET /api/v1/metadata-history\` | Who changed which artist, album or track field. Alone the runs, with \`?run_id\` or \`?entity_type\` + \`?entity_id\` the changes, \`?fields=title,genres\`, \`?page\`, \`?limit\` |
 | \`POST /api/v1/metadata-history/revert\` | Take changes back. Body \`{run_id | change_ids | entity_type + entity_id, fields?, dry_run?}\`. A dry run unless \`dry_run\` is false |
 | \`GET /api/v1/metadata-history/backups\` | SoulSync's own database backups |
@@ -4891,9 +4894,10 @@ Both protocol styles work: \`2026-07-28\` (no handshake) and \`2025-03-26\` thro
 
 Every tool call runs as the matching \`/api/v1\` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 57 tools.
+- An **admin** key gets all 60 tools.
 - A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers \`403\` if one is ever called with a read key.
 - Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
+- **No tool removes a music file** until a person turns on **Let them delete music files** next to the MCP switch in the settings. That holds for \`delete_song_file\`, for the answers of \`fix_finding\` that remove a file, and for running a job that is set to remove files by itself. No tool and no API key can turn it on, \`PATCH /api/v1/settings\` refuses it too.
 
 ## Tools
 
@@ -4910,12 +4914,15 @@ Every tool call runs as the matching \`/api/v1\` request with your key, so the u
 | Taking it back | \`revert_metadata\`, \`undo_tag_write\`, \`adopt_backup\` |
 | Library maintenance | \`list_maintenance_jobs\`, \`get_maintenance_job\`, \`list_maintenance_runs\`, \`run_maintenance_job\`, \`run_maintenance_checks\`, \`stop_maintenance_job\` |
 | Findings | \`list_finding_groups\`, \`list_findings\`, \`get_finding\`, \`fix_findings\`, \`fix_finding\`, \`undo_finding_fix\`, \`dismiss_findings\`, \`reopen_findings\` |
+| Wrong files | \`delete_song_file\`, \`list_deleted_files\`, \`restore_deleted_files\` |
 
 To get a whole album, the client calls \`find_album\` with "Artist - Album" and then \`request_album\` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, \`request_track\` takes "Artist - Title".
 
 To look one album or song over, ask for just that: \`run_maintenance_checks\` takes the id of an artist, an album or a song and runs the maintenance jobs on that alone, \`list_findings\` with the same id shows what they found. A single job runs on one with \`run_maintenance_job\`.
 
 To look after the library, ask the client what the maintenance jobs found. \`fix_findings\` fixes up to 20 findings at a time, only of the types that write SoulSync's own data or tags. What moves or deletes files, starts downloads or needs a decision goes one at a time through \`fix_finding\`, which says what it would do until it is called with \`confirmed\`. The same holds for running a job that is set to change things by itself. \`metadata_history\` shows who changed what, and \`revert_metadata\` takes it back after a preview. There is no tool that fixes or dismisses everything at once.
+
+To get rid of a wrong file, \`delete_song_file\` takes the id of one song. The first call deletes nothing, it says which file it is and gives a token; the second call sends the token once you said yes. If the file changed in between, the token is refused. The file goes to the deleted-files folder: \`list_deleted_files\` shows what is in there and \`restore_deleted_files\` puts it back on disk. The library counts it as deleted until the \`orphan_file_detector\` job finds it and its finding is fixed with \`index\`.
 `
         },
         {
