@@ -413,3 +413,47 @@ def test_bg_job_marks_batch_complete_when_wishlist_genuinely_empty():
     assert master_calls == []
     assert batch_map[payload["batch_id"]]["phase"] == "complete"
     assert batch_map[payload["batch_id"]]["error"] == "No tracks in wishlist"
+
+
+def test_direct_track_batch_bundles_multi_track_album_selection():
+    """Multi-track Library-v2 direct searches for the same album must bundle
+    as one album download (cycle='albums') instead of firing N per-track searches."""
+    runtime, _service, _db, executor, _logger, _activity, batch_map, _master_calls = _build_runtime(
+        tracks=[]
+    )
+    direct_tracks = [
+        {
+            "id": f"sp-tr-{n}",
+            "name": f"Song {n}",
+            "artists": [{"name": "Band"}],
+            "album": {"id": "alb-42", "name": "Full Record", "album_type": "album"},
+            "spotify_data": {
+                "id": f"sp-tr-{n}",
+                "name": f"Song {n}",
+                "artists": [{"name": "Band"}],
+                "album": {"id": "alb-42", "name": "Full Record", "album_type": "album"},
+            },
+            "source_info": {"lib2_track_id": 100 + n, "lib2_album_id": 42},
+            "quality_profile_id": 1,
+            "_lib2_direct_search": True,
+        }
+        for n in (1, 2, 3)
+    ]
+
+    payload, status = processing.start_direct_track_download_batch(runtime, direct_tracks)
+    assert status == 200
+    batch_id = payload["batch_id"]
+
+    _run_submitted_bg_job(executor)
+
+    dispatched = _dispatched(executor, runtime)
+    assert len(dispatched) == 1
+    _fn, args, _kw = dispatched[0]
+    assert args[0] == batch_id
+    assert args[1] == "library_v2_search"
+    assert args[3] is True  # serialize=True on album bundle sub-batch
+    assert batch_map[batch_id]["is_album_download"] is True
+    assert batch_map[batch_id]["album_context"]["name"] == "Full Record"
+    assert batch_map[batch_id]["requeue_failed_to_wishlist"] is False
+    assert batch_map[batch_id]["transient_search"] is True
+

@@ -41,6 +41,12 @@ _TASK_STATUS_BUCKET = {
 # Every bucket an album roll-up reports, so the key set is stable whether or
 # not a given album currently has a track in that state.
 _ALBUM_BUCKETS = ("queued", "searching", "downloading", "processing")
+_BUCKET_PRIORITY = {
+    "queued": 1,
+    "searching": 2,
+    "downloading": 3,
+    "processing": 4,
+}
 
 
 def _as_dict(value: Any) -> Dict[str, Any]:
@@ -114,6 +120,11 @@ def get_queue_status(
     tracks: Dict[int, Dict[str, Any]] = {}
     albums: Dict[int, Dict[str, Any]] = {}
     progress_totals: Dict[int, int] = {}
+    # (status, progress_pct, safe_album_id) per recorded track_id so overlapping
+    # batch/retry tasks for the same track keep the furthest-progressed state
+    # and never double-count the album roll-up.
+    recorded_meta: Dict[int, tuple[str, int, Optional[int]]] = {}
+    batch_track_ids: set[int] = set()
     # A correlated manual grab can temporarily exist in BOTH runtime maps. Once its precise batch task
     # reaches a terminal state, that terminal observation must suppress any leaked/stale matched
     # context. Otherwise the context fallback below resurrects a completed/failed track as permanently
@@ -132,17 +143,60 @@ def get_queue_status(
             live_transfers = get_cached_transfer_data() or {}
         return live_transfers.get(make_context_key(username, filename))
 
-    def _record(track_id: int, album_id: Any, status: str, progress_pct: int) -> None:
-        tracks[track_id] = {"status": status, "progress_pct": progress_pct}
-        safe_album_id = _safe_int(album_id)
-        if safe_album_id is None:
-            return
-        rollup = albums.get(safe_album_id)
+    def _ensure_rollup(album_id: int) -> Dict[str, Any]:
+        rollup = albums.get(album_id)
         if rollup is None:
-            rollup = albums[safe_album_id] = {
+            rollup = albums[album_id] = {
                 "active": 0, "progress_pct": 0,
                 **{bucket: 0 for bucket in _ALBUM_BUCKETS},
             }
+        return rollup
+
+    def _record(track_id: int, album_id: Any, status: str, progress_pct: int) -> None:
+        safe_album_id = _safe_int(album_id)
+        prev = recorded_meta.get(track_id)
+        if prev is not None:
+            prev_status, prev_pct, prev_album_id = prev
+            new_rank = (_BUCKET_PRIORITY.get(status, 0), progress_pct)
+            prev_rank = (_BUCKET_PRIORITY.get(prev_status, 0), prev_pct)
+            target_album_id = prev_album_id if prev_album_id is not None else safe_album_id
+            if new_rank < prev_rank:
+                # Duplicate task is behind the already-recorded state; only
+                # backfill album roll-up if the earlier task lacked an album id.
+                if prev_album_id is None and safe_album_id is not None:
+                    rollup = _ensure_rollup(safe_album_id)
+                    rollup["active"] += 1
+                    rollup[prev_status] = rollup.get(prev_status, 0) + 1
+                    progress_totals[safe_album_id] = (
+                        progress_totals.get(safe_album_id, 0) + prev_pct
+                    )
+                    recorded_meta[track_id] = (prev_status, prev_pct, safe_album_id)
+                return
+            if new_rank == prev_rank and not (prev_album_id is None and safe_album_id is not None):
+                return
+            tracks[track_id] = {"status": status, "progress_pct": progress_pct}
+            if prev_album_id is not None:
+                prev_rollup = _ensure_rollup(prev_album_id)
+                prev_rollup[prev_status] = max(0, prev_rollup.get(prev_status, 0) - 1)
+                prev_rollup[status] = prev_rollup.get(status, 0) + 1
+                progress_totals[prev_album_id] = (
+                    progress_totals.get(prev_album_id, 0) - prev_pct + progress_pct
+                )
+            elif target_album_id is not None:
+                rollup = _ensure_rollup(target_album_id)
+                rollup["active"] += 1
+                rollup[status] = rollup.get(status, 0) + 1
+                progress_totals[target_album_id] = (
+                    progress_totals.get(target_album_id, 0) + progress_pct
+                )
+            recorded_meta[track_id] = (status, progress_pct, target_album_id)
+            return
+
+        tracks[track_id] = {"status": status, "progress_pct": progress_pct}
+        recorded_meta[track_id] = (status, progress_pct, safe_album_id)
+        if safe_album_id is None:
+            return
+        rollup = _ensure_rollup(safe_album_id)
         rollup["active"] += 1
         rollup[status] = rollup.get(status, 0) + 1
         # Mean over every active track, not only the downloading ones: an album with one file at 90%
@@ -188,6 +242,7 @@ def get_queue_status(
             if live_info:
                 progress_pct = int(live_info.get("percentComplete") or 0)
 
+        batch_track_ids.add(track_id)
         _record(track_id, raw_album_id, bucket, progress_pct)
 
     with matched_context_lock:
@@ -200,7 +255,7 @@ def get_queue_status(
             continue
         # A batch-task entry for the same track already won (more precise
         # status machine); don't let a shadow manual-grab context override it.
-        if track_id not in wanted or track_id in tracks or track_id in terminal_track_ids:
+        if track_id not in wanted or track_id in batch_track_ids or track_id in terminal_track_ids:
             continue
 
         if context_key in processed_download_ids:

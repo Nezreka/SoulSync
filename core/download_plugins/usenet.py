@@ -37,7 +37,13 @@ from core.download_plugins.album_bundle import (
 )
 from core.download_plugins.base import DownloadSourcePlugin
 from core.download_plugins.candidate_store import get_candidate_store
-from core.download_plugins.release_identity import dedupe_prowlarr_releases, torrent_hash_evidence, release_sources, release_evidence as get_release_evidence
+from core.download_plugins.release_identity import (
+    dedupe_prowlarr_releases,
+    release_evidence as get_release_evidence,
+    release_key,
+    release_sources,
+    torrent_hash_evidence,
+)
 from core.download_plugins.torrent import (
     prowlarr_search_with_variants,
     prowlarr_track_search,
@@ -147,7 +153,10 @@ def remove_imported_album_job(job_id: str, label: str = '') -> bool:
     mode = _remove_completed_mode()
     if mode == remove_completed.OFF or not job_id:
         return False
-    return _remove_job(job_id, mode, label=label)
+    removed = _remove_job(job_id, mode, label=label)
+    if removed:
+        _forget_shared_job(job_id)
+    return removed
 
 
 # ── one release, one client job (#2371) ────────────────────────────────────
@@ -155,38 +164,94 @@ def remove_imported_album_job(job_id: str, label: str = '') -> bool:
 # NZB. each submitted it again, and SABnzbd downloaded the album once per
 # track (<job>, <job>.1, <job>.2 ...). the first submits; the rest follow its
 # job, and post-processing takes each requested track out of the one folder.
-# keyed by the NZB url; an entry lives while its job is in the client.
+# keyed by both the NZB url and the conservative release identity (title +
+# exact size + quality evidence) so different indexers or fresh Prowlarr tokens
+# for the same release also share a single client job.
 _SHARED_JOB_TTL_SECONDS = 6 * 3600
-_shared_jobs: Dict[str, Dict[str, Any]] = {}
+_REUSABLE_ACTIVE_CLIENT_STATES = frozenset({
+    'queued', 'downloading', 'extracting', 'verifying', 'repairing',
+})
+_shared_jobs: Dict[Any, Dict[str, Any]] = {}
 _shared_jobs_lock = threading.Lock()
 
 
-def _claim_shared_job(nzb_url: str, download_id: str) -> Tuple[bool, Dict[str, Any]]:
+def _shared_release_keys(
+    nzb_urls: Any,
+    *,
+    release_title: Optional[str] = None,
+    file_size: int = 0,
+    categories: Optional[List[Any]] = None,
+) -> Tuple[Any, ...]:
+    """Build lookup keys linking an NZB URL (or URL list) and its conservative
+    cross-indexer release identity when title + exact byte size qualify."""
+    keys: List[Any] = []
+    if release_title and file_size and int(file_size) > 0:
+        base = release_key('usenet', release_title, int(file_size))
+        if base is not None:
+            aq = audio_quality_from_release(release_title, list(categories or []))
+            rel_key = base + (
+                tuple(getattr(aq, field, None)
+                      for field in ('format', 'bitrate', 'bit_depth', 'sample_rate')),
+            )
+            keys.append(rel_key)
+    urls = [nzb_urls] if isinstance(nzb_urls, str) else list(nzb_urls or [])
+    for url in urls:
+        if url:
+            url_key = ('url', str(url))
+            if url_key not in keys:
+                keys.append(url_key)
+    return tuple(keys)
+
+
+def _coerce_shared_keys(key_or_keys: Any) -> Tuple[Any, ...]:
+    if isinstance(key_or_keys, str):
+        return (('url', key_or_keys),) if key_or_keys else ()
+    if isinstance(key_or_keys, tuple) and key_or_keys and not isinstance(key_or_keys[0], tuple):
+        return (key_or_keys,)
+    return tuple(key_or_keys or ())
+
+
+def _claim_shared_job(key_or_keys: Any, download_id: str) -> Tuple[bool, Dict[str, Any]]:
     """``(leader, entry)``: leader submits the NZB and fills ``entry``; a
     follower waits on ``entry['ready']`` for the leader's job id."""
+    keys = _coerce_shared_keys(key_or_keys)
     now = time.monotonic()
     with _shared_jobs_lock:
         for key in [k for k, e in _shared_jobs.items()
                     if now - e['at'] > _SHARED_JOB_TTL_SECONDS]:
             _shared_jobs.pop(key, None)
-        entry = _shared_jobs.get(nzb_url)
+        entry = None
+        for key in keys:
+            entry = _shared_jobs.get(key)
+            if entry is not None:
+                break
         if entry is not None:
-            entry['members'].add(download_id)
+            if download_id:
+                entry['members'].add(download_id)
+            for key in keys:
+                _shared_jobs.setdefault(key, entry)
             return False, entry
+        members = {download_id} if download_id else set()
         entry = {'at': now, 'job_id': None, 'error': None,
-                 'ready': threading.Event(), 'members': {download_id}}
-        _shared_jobs[nzb_url] = entry
+                 'ready': threading.Event(), 'members': members}
+        for key in keys:
+            _shared_jobs[key] = entry
         return True, entry
 
 
-def _settle_shared_job(nzb_url: str, entry: Dict[str, Any],
+def _settle_shared_job(key_or_keys: Any, entry: Dict[str, Any],
                        job_id: Optional[str], error: Optional[str]) -> None:
     """the leader's submit is in: hand the job (or the failure) to every
     follower. a failed submit leaves nothing to share."""
+    keys = _coerce_shared_keys(key_or_keys)
     with _shared_jobs_lock:
         entry['job_id'], entry['error'] = job_id, error
-        if not job_id and _shared_jobs.get(nzb_url) is entry:
-            _shared_jobs.pop(nzb_url, None)
+        if not job_id:
+            for key in keys:
+                if _shared_jobs.get(key) is entry:
+                    _shared_jobs.pop(key, None)
+            for key in [k for k, e in _shared_jobs.items() if e is entry]:
+                _shared_jobs.pop(key, None)
     entry['ready'].set()
 
 
@@ -197,6 +262,64 @@ def _forget_shared_job(job_id: Optional[str]) -> None:
     with _shared_jobs_lock:
         for key in [k for k, e in _shared_jobs.items() if e.get('job_id') == str(job_id)]:
             _shared_jobs.pop(key, None)
+
+
+def _normalize_usenet_job_name(name: Optional[str]) -> str:
+    text = ' '.join(str(name or '').split()).strip()
+    if text.lower().endswith('.nzb'):
+        text = text[:-4].strip()
+    return text.casefold()
+
+
+def _find_reusable_client_job(
+    adapter: Any,
+    release_title: Optional[str],
+    file_size: int = 0,
+) -> Optional[str]:
+    """Return an existing client ``job_id`` when the Usenet client is already
+    downloading this exact structured release (or holds its completed folder
+    on disk), preventing ``<job>.1`` / ``<job>.2`` duplicate grabs across
+    restarts or parallel flows."""
+    if not release_title:
+        return None
+    # Require structured release evidence (year + format/group marker) so a
+    # generic bare album title never matches a different edition or format.
+    if release_key('usenet', release_title, int(file_size) if file_size and int(file_size) > 0 else 1) is None:
+        return None
+    get_all_fn = getattr(adapter, 'get_all', None)
+    if not callable(get_all_fn):
+        return None
+    target_name = _normalize_usenet_job_name(release_title)
+    if not target_name:
+        return None
+    try:
+        statuses = run_async(get_all_fn()) or []
+    except Exception as exc:  # noqa: BLE001 - best-effort check before add_nzb
+        logger.debug("Usenet client queue inspection skipped: %s", exc)
+        return None
+
+    expected_size = int(file_size) if file_size and int(file_size) > 0 else 0
+    for st in statuses:
+        job_id = str(getattr(st, 'id', '') or '').strip()
+        if not job_id or getattr(st, 'removed_by_user', False):
+            continue
+        if _normalize_usenet_job_name(getattr(st, 'name', None)) != target_name:
+            continue
+        reported_size = int(getattr(st, 'size', 0) or 0)
+        if expected_size > 0 and reported_size > 0:
+            tolerance = max(5 * 1024 * 1024, int(expected_size * 0.10))
+            if abs(reported_size - expected_size) > tolerance:
+                continue
+        state = str(getattr(st, 'state', '') or '').lower()
+        if state in _REUSABLE_ACTIVE_CLIENT_STATES:
+            return job_id
+        if state in _COMPLETE_STATES:
+            save_path = getattr(st, 'save_path', None)
+            if save_path:
+                resolved = resolve_reported_save_path(str(save_path))
+                if resolved and Path(resolved).exists():
+                    return job_id
+    return None
 
 
 def _job_still_needed(conn, job_id: str, download_id: str) -> int:
@@ -785,6 +908,8 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                             display_name, why)
                 return None
 
+        release_title = candidate_metadata.get('release_title') or display_name
+        release_categories = list(candidate_metadata.get('categories') or [])
         download_id = str(uuid.uuid4())
         with self._lock:
             self._prune_settled_downloads_locked()
@@ -793,6 +918,8 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 'filename': filename,
                 'username': 'usenet',
                 'display_name': display_name,
+                'release_title': release_title,
+                'categories': release_categories,
                 'state': 'Initializing',
                 'progress': 0.0,
                 'size': file_size,
@@ -828,24 +955,44 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 # Nothing reached the client, so the cancel is complete.
                 self._confirm_cancelled(download_id)
                 return
-        leader, shared = _claim_shared_job(nzb_url, download_id)
+            release_title = (
+                submission_row.get('release_title') or submission_row.get('display_name')
+            )
+            file_size = int(submission_row.get('size') or 0)
+            categories = submission_row.get('categories')
+        shared_keys = _shared_release_keys(
+            nzb_url,
+            release_title=release_title,
+            file_size=file_size,
+            categories=categories,
+        )
+        leader, shared = _claim_shared_job(shared_keys, download_id)
         if not leader:
             self._follow_shared_job(download_id, shared, adapter)
             return
-        try:
-            from core.settings import config_manager
-            routing = config_manager.get('download_routing.libraries', {}) or {}
-            music_ov = routing.get('music') if isinstance(routing, dict) else None
-            ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
-            job_id = run_async(adapter.add_nzb(nzb_url, category=ov_cat) if ov_cat else adapter.add_nzb(nzb_url))
-        except NzbFetchError as e:
-            # #2030: the nzb could not be fetched, nothing reached the client
-            job_id, error = None, f"Usenet grab failed: {e}"
-        except Exception as e:
-            job_id, error = None, f"add_nzb failed: {e}"
+
+        adopted_existing_job = False
+        job_id = _find_reusable_client_job(adapter, release_title, file_size)
+        error = "Usenet client refused the NZB"
+        if job_id:
+            adopted_existing_job = True
+            logger.info(
+                "Usenet %s: adopting existing client job %s for %r instead of re-submitting",
+                download_id[:8], job_id, release_title,
+            )
         else:
-            error = "Usenet client refused the NZB"
-        _settle_shared_job(nzb_url, shared, str(job_id) if job_id else None,
+            try:
+                from core.settings import config_manager
+                routing = config_manager.get('download_routing.libraries', {}) or {}
+                music_ov = routing.get('music') if isinstance(routing, dict) else None
+                ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
+                job_id = run_async(adapter.add_nzb(nzb_url, category=ov_cat) if ov_cat else adapter.add_nzb(nzb_url))
+            except NzbFetchError as e:
+                # #2030: the nzb could not be fetched, nothing reached the client
+                job_id, error = None, f"Usenet grab failed: {e}"
+            except Exception as e:
+                job_id, error = None, f"add_nzb failed: {e}"
+        _settle_shared_job(shared_keys, shared, str(job_id) if job_id else None,
                            None if job_id else error)
         if not job_id:
             with self._lock:
@@ -876,9 +1023,9 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 followed = any(
                     not _cancel_requested(self.active_downloads.get(m))
                     for m in shared['members'] if m != download_id)
-            if followed:
-                # other tracks of the release follow this job (#2371): it
-                # stays for them, only this request lets go
+            if followed or adopted_existing_job:
+                # other tracks of the release follow this job (#2371), or it
+                # was already running in the client before us: leave it alone
                 self._confirm_cancelled(download_id)
                 return
             try:
@@ -887,6 +1034,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 logger.warning("Usenet late-job cleanup failed (%s)", type(exc).__name__)
                 return
             if removed:
+                _forget_shared_job(job_id)
                 self._confirm_cancelled(download_id)
             return
         from core.acquisition.grabs import STATUS_QUEUED
@@ -975,6 +1123,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
 
             if status is None:
                 if misses.record_miss():
+                    _forget_shared_job(job_id)
                     self._mark_error(
                         download_id,
                         f"Usenet job disappeared from client (no status after {misses.threshold} polls)",
@@ -1430,38 +1579,70 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                     picked.title, picked.size / 1_048_576, picked.grabs, picked.indexer_name)
         _emit('queued', release=picked.title, size=picked.size, grabs=picked.grabs)
 
+        sources = release_sources(picked)
+        shared_keys = _shared_release_keys(
+            [s.download_url for s in sources if s.download_url],
+            release_title=picked.title,
+            file_size=picked.size,
+            categories=picked.categories,
+        )
+        grab_id = str(uuid.uuid4())
+        leader, shared = _claim_shared_job(shared_keys, grab_id)
         job_id = None
         fetch_error = None
-        from core.settings import config_manager
-        routing = config_manager.get('download_routing.libraries', {}) or {}
-        music_ov = routing.get('music') if isinstance(routing, dict) else None
-        ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
-        for source in release_sources(picked):
-            if not source.download_url:
-                continue
-            try:
-                job_id = run_async(
-                    adapter.add_nzb(source.download_url, category=ov_cat)
-                    if ov_cat
-                    else adapter.add_nzb(source.download_url)
+        if not leader:
+            if not shared['ready'].wait(timeout=600):
+                result['error'] = 'Usenet: the shared release never reached the client'
+                return result
+            job_id = shared.get('job_id')
+            if not job_id:
+                result['error'] = (
+                    shared.get('error')
+                    or 'Usenet client refused the NZB on every indexer source'
                 )
-            except NzbFetchError as e:
-                # #2030: this indexer's nzb could not be fetched; try the next
-                job_id, fetch_error = None, str(e)
-            except Exception:  # endpoint unavailable; do not log signed URLs
-                job_id = None
+                return result
+            logger.info("[Usenet album] Following shared client job %s for '%s'",
+                        job_id, picked.title)
+        else:
+            job_id = _find_reusable_client_job(adapter, picked.title, picked.size)
             if job_id:
-                break
-        if not job_id:
-            result['error'] = (f'Usenet grab failed: {fetch_error}' if fetch_error
-                               else 'Usenet client refused the NZB on every indexer source')
-            return result
+                logger.info("[Usenet album] Adopting existing client job %s for '%s'",
+                            job_id, picked.title)
+            else:
+                from core.settings import config_manager
+                routing = config_manager.get('download_routing.libraries', {}) or {}
+                music_ov = routing.get('music') if isinstance(routing, dict) else None
+                ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
+                for source in sources:
+                    if not source.download_url:
+                        continue
+                    try:
+                        job_id = run_async(
+                            adapter.add_nzb(source.download_url, category=ov_cat)
+                            if ov_cat
+                            else adapter.add_nzb(source.download_url)
+                        )
+                    except NzbFetchError as e:
+                        # #2030: this indexer's nzb could not be fetched; try the next
+                        job_id, fetch_error = None, str(e)
+                    except Exception:  # endpoint unavailable; do not log signed URLs
+                        job_id = None
+                    if job_id:
+                        break
+            submit_error = (
+                f'Usenet grab failed: {fetch_error}' if fetch_error
+                else 'Usenet client refused the NZB on every indexer source'
+            )
+            _settle_shared_job(shared_keys, shared, str(job_id) if job_id else None,
+                               None if job_id else submit_error)
+            if not job_id:
+                result['error'] = submit_error
+                return result
 
         # Persistent correlation (ADR-07): the bundle worker itself is not
         # restart-safe (P1-27), but the grab row keeps client + job id +
         # outcome, so nothing about the external job is ever untraceable.
         from core.acquisition.grabs import STATUS_COMPLETED, STATUS_FAILED, STATUS_QUEUED
-        grab_id = str(uuid.uuid4())
         self._record_grab(grab_id, picked.title,
                           {'flow': 'album_bundle', 'album': album_name,
                            'artist': artist_name})
@@ -1490,6 +1671,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             # poll_album_download already emitted the terminal 'failed'
             # state on every failure path (timeout / disappeared /
             # explicit failure / unmapped). UI is unstuck either way.
+            _forget_shared_job(job_id)
             result['error'] = 'Usenet download failed or timed out'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
             return result
@@ -1503,10 +1685,12 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         try:
             audio_files = collect_audio_after_extraction(Path(local_path))
         except Exception as e:
+            _forget_shared_job(job_id)
             result['error'] = f'Failed to walk audio files: {e}'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
             return result
         if not audio_files:
+            _forget_shared_job(job_id)
             suffix = f' (resolved: {local_path})' if local_path != save_path else ''
             result['error'] = f'No audio files found in {save_path}{suffix}'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
