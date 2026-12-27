@@ -188,6 +188,9 @@ OPTED_IN = {
     "player.list_eq_curves": A.PLAYBACK,
     "player.change_eq_curve": A.PLAYBACK,
     "player.find_headphones": A.PLAYBACK,
+    # its own year in listening, and the playlist made of it
+    "player.year_in_listening": A.PLAYBACK,
+    "player.save_year_playlist": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,
     "player.presence_stop": A.PLAYBACK,
     "player.presence_list": A.PLAYBACK,
