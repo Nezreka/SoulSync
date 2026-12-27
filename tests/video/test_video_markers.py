@@ -774,3 +774,14 @@ def test_a_caught_up_marker_job_is_idle_to_the_live_strip(db):
     st = bw._live_status(job)
     assert bw._job_state(st) == "idle", st.get("waiting")
     assert asked == []
+
+
+def test_skip_body_fingerprints_when_recaps_are_off(db, tmp_path):
+    _, _, files = _show(db, tmp_path)
+    p = A.Print(np.arange(32, dtype=np.uint32), 0, A.STEP, "soulsync")
+    for region in ("head", "body", "tail"):
+        store.save_print(db, files[0], region, p)
+    assert set(store.prints(db, files)[files[0]]) == {"head", "body", "tail"}
+    small = store.prints(db, files, bodies=False)[files[0]]
+    assert set(small) == {"head", "tail"}
+    assert np.array_equal(small["head"].fp, p.fp)

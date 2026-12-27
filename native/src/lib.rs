@@ -7,6 +7,7 @@ mod audio;
 mod detection;
 mod matching;
 mod poll;
+mod video;
 
 #[pymodule]
 fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -20,5 +21,6 @@ fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detection::tempo_lag, m)?)?;
     m.add_function(wrap_pyfunction!(detection::key_scores, m)?)?;
     m.add_function(wrap_pyfunction!(poll::poll_directory, m)?)?;
+    m.add_function(wrap_pyfunction!(video::marker_runs, m)?)?;
     Ok(())
 }

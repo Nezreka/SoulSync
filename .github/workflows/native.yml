@@ -19,6 +19,11 @@ on:
       - "core/sample/analyze.py"
       - "tests/test_native_acceleration.py"
       - "tests/test_analysis_memory_2936.py"
+      - "core/background_work/proc.py"
+      - "core/video/markers/**"
+      - "core/video/subtitles/scoring.py"
+      - "tests/video/test_video_performance.py"
+      - "scripts/benchmark_video.py"
       - "scripts/benchmark_native.py"
       - ".github/workflows/native.yml"
       - "Dockerfile"
@@ -53,7 +58,7 @@ jobs:
           cargo test --locked
           maturin build --locked --release --out wheels
           python -m pip install --no-index --find-links wheels soulsync-native
-          python -c "import soulsync_native as n; assert n.API_VERSION == 1 and n.normalize_batch(['A-B']) == ['a b'] and n.ratios('tide', ['diet']) == [0.25] and n.stereo_peaks(bytes(8), 2, 2) == ([0.0], [0.0])"
+          python -c "import soulsync_native as n; assert n.API_VERSION == 1 and n.normalize_batch(['A-B']) == ['a b'] and n.ratios('tide', ['diet']) == [0.25] and n.stereo_peaks(bytes(8), 2, 2) == ([0.0], [0.0]) and n.marker_runs(bytes(8), bytes(8), 8, 2, 6, 0) == []"
       - name: Check Rust and the native Python paths
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -65,11 +70,19 @@ jobs:
           python -m pytest -q tests/test_native_acceleration.py tests/test_analysis_memory_2936.py tests/sample/test_analyze.py tests/library2/test_native_duplicate_review.py tests/matching
           python -m pytest -q tests/library2/test_folder_watch.py tests/library2/test_standalone_refresh_contract.py tests/library2/test_rescan_writes_only_changes.py tests/test_song_analysis_isolated.py
           SOULSYNC_NATIVE=0 python -m pytest -q tests/test_native_acceleration.py tests/sample/test_analyze.py
+      - name: Verify video results with real FFmpeg and Chromaprint
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get install -y -qq libchromaprint-tools
+          command -v fpcalc
+          python -m pytest -q tests/video/test_video_performance.py tests/video/test_video_markers.py tests/video/test_video_markers_clips.py tests/test_subtitle_scoring.py
+          SOULSYNC_NATIVE=0 python -m pytest -q tests/video/test_video_performance.py
       - name: Compare native and Python outputs and record benchmark medians
         if: matrix.os == 'ubuntu-24.04'
         shell: bash
         run: |
           python -m scripts.benchmark_native | tee native-benchmark.txt
+          python -m scripts.benchmark_video | tee -a native-benchmark.txt
           {
             echo '### Native benchmarks (generated inputs, median of five runs)'
             echo '~~~'

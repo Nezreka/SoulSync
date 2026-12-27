@@ -127,7 +127,7 @@ def save_print(db, file_id: int, region: str, p: Print) -> None:
              to_blob(p.env, "u1"), ANALYZER_VERSION))
 
 
-def prints(db, file_ids: Iterable[int]) -> Dict[int, Dict[str, Print]]:
+def prints(db, file_ids: Iterable[int], *, bodies: bool = True) -> Dict[int, Dict[str, Print]]:
     ids = [int(i) for i in file_ids]
     out: Dict[int, Dict[str, Print]] = {}
     if not ids:
@@ -139,12 +139,13 @@ def prints(db, file_ids: Iterable[int]) -> Dict[int, Dict[str, Print]]:
             for r in conn.execute(
                     "SELECT media_file_id, region, algo, offset_s, step_s, fp, envelope "  # noqa: S608
                     f"FROM video_audio_fingerprints WHERE media_file_id IN ({marks}) "
-                    "AND analyzer_version = ?", (*chunk, ANALYZER_VERSION)):
+                    "AND analyzer_version = ?" + ("" if bodies else " AND region != 'body'"),
+                    (*chunk, ANALYZER_VERSION)):
                 fp = from_blob(r[5], "<u4")
                 if fp is None:
                     continue
                 out.setdefault(int(r[0]), {})[r[1]] = Print(
-                    fp.astype("uint32"), float(r[3]), float(r[4]), r[2], from_blob(r[6], "u1"))
+                    fp.astype("uint32", copy=False), float(r[3]), float(r[4]), r[2], from_blob(r[6], "u1"))
     return out
 
 

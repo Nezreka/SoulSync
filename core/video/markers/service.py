@@ -320,9 +320,8 @@ def analyze(db, ctx: FileCtx, ffmpeg: str, fpcalc: Optional[str], *, recaps: boo
         if recaps:
             if should_stop():
                 raise InterruptedError
-            p = audio.fingerprint(audio.decode(ffmpeg, source, 0.0, None, timeout=3600), 0.0, fpcalc)
+            p = audio.recap_print(ffmpeg, source, fpcalc, should_stop)
             if p:
-                p.env = None   # recaps only need the fingerprint
                 store.save_print(db, ctx.file_id, "body", p)
     if should_stop():
         raise InterruptedError
@@ -373,7 +372,8 @@ def match(db, ctx: FileCtx) -> List[int]:
     rows = season_files(db, ctx.show_id, [season - 1, season, season + 1])
     ids = [r["file_id"] for r in rows]
     res = store.results(db, ids)
-    fps = store.prints(db, ids)
+    recaps = bool(options_for(db, ctx).get("markers_recaps"))
+    fps = store.prints(db, res, bodies=recaps)
     pool = []
     for r in rows:
         got = res.get(r["file_id"])
@@ -386,7 +386,6 @@ def match(db, ctx: FileCtx) -> List[int]:
         if r["season"] != season:
             f.extra["reference_only"] = True
         pool.append(f)
-    recaps = bool(options_for(db, ctx).get("markers_recaps"))
     found = detect.season(pool, recaps=recaps)
     changed = []
     for fid, markers in found.items():

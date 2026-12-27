@@ -16,20 +16,23 @@ matching two fingerprints:
      agreeing, and stops at silence, so a skip lands within 13 ms (under a
      frame) instead of a fingerprint step
 
-decoding streams into memory a region at a time (mono, 11025 Hz, 16 bit:
-about 13 MB for ten minutes), under ``nice``/``ionice`` and one ffmpeg thread.
+heads and tails fit in memory (mono, 11025 Hz, 16 bit, about 13 MB for
+ten minutes). whole episodes for recaps stream through a pipe. ffmpeg
+uses one thread under the background governor.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import BinaryIO, Iterable, List, Optional, Tuple
 
 import numpy as np
 
+from core import acceleration
 from core.background_work.governor import HEAVY
 from core.background_work.proc import run as bg_run
 from utils.logging_config import get_logger
@@ -83,9 +86,7 @@ def fpcalc_path() -> Optional[str]:
     return shutil.which("fpcalc")
 
 
-def decode(ffmpeg: str, source: str, start: float, length: Optional[float],
-           rate: int = RATE, timeout: float = 900) -> np.ndarray:
-    """mono 16-bit pcm of [start, start + length) (length None: to the end)"""
+def _decode_command(ffmpeg, source, start, length, rate):
     cmd = low_priority() + [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1"]
     if start > 0:
         cmd += ["-ss", f"{start:.3f}"]
@@ -93,6 +94,13 @@ def decode(ffmpeg: str, source: str, start: float, length: Optional[float],
         cmd += ["-t", f"{length:.3f}"]
     cmd += ["-i", source, "-map", "0:a:0", "-vn", "-sn", "-ac", "1", "-ar", str(rate),
             "-f", "s16le", "pipe:1"]
+    return cmd
+
+
+def decode(ffmpeg: str, source: str, start: float, length: Optional[float],
+           rate: int = RATE, timeout: float = 900) -> np.ndarray:
+    """mono 16-bit pcm of [start, start + length) (length None: to the end)"""
+    cmd = _decode_command(ffmpeg, source, start, length, rate)
     # through the governor: a stream that needs the machine pauses it mid-file
     res = bg_run(cmd, job="markers", cost=HEAVY, capture_output=True, timeout=timeout)
     if res.returncode != 0 and not res.stdout:
@@ -111,10 +119,16 @@ def chromaprint(fpcalc: str, pcm: np.ndarray, rate: int = RATE) -> Optional[np.n
     try:
         res = bg_run(cmd, job="markers", cost=HEAVY, input=memoryview(pcm.astype("<i2", copy=False)).cast("B"),
                      capture_output=True, timeout=300)
+    except InterruptedError:
+        raise
     except (OSError, subprocess.SubprocessError):
         logger.debug("fpcalc failed", exc_info=True)
         return None
-    for line in res.stdout.decode("ascii", "replace").splitlines():
+    return _parse_chromaprint(res.stdout)
+
+
+def _parse_chromaprint(raw: bytes) -> Optional[np.ndarray]:
+    for line in raw.decode("ascii", "replace").splitlines():
         if line.startswith("FINGERPRINT="):
             try:
                 vals = [int(v) & 0xFFFFFFFF for v in line[12:].split(",") if v.strip()]
@@ -135,22 +149,45 @@ def own_fingerprint(pcm: np.ndarray, rate: int = RATE) -> np.ndarray:
     """one uint32 per HOP samples, from band-energy changes (pure numpy).
     log energies over long, smoothed windows: the same sound read half a
     step later still gives (nearly) the same bits."""
-    x = pcm.astype(np.float32) / 32768.0
-    n = 1 + (x.size - _FRAME) // HOP if x.size >= _FRAME else 0
-    if n < 2:
-        return np.zeros(0, dtype=np.uint32)
+    width = _FRAME + 511 * HOP
+    return _from_blocks((pcm[i:i + width] for i in range(0, pcm.size, 512 * HOP)), rate)
+
+
+def _pcm_blocks(stream: BinaryIO) -> Iterable[np.ndarray]:
+    """Preserve the overlap needed by the next 512-frame FFT batch."""
+    overlap = b""
+    width = (_FRAME + 511 * HOP) * 2
+    while True:
+        data = overlap + stream.read(width - len(overlap))
+        if len(data) < 2 * _FRAME or (not overlap and len(data) < 2 * RATE * 3):
+            return
+        yield np.frombuffer(data, dtype="<i2", count=len(data) // 2)
+        if len(data) < width:
+            return
+        overlap = data[512 * HOP * 2:]
+
+
+def _from_blocks(blocks: Iterable[np.ndarray], rate: int) -> np.ndarray:
     window = np.hanning(_FRAME).astype(np.float32)
     freqs = np.fft.rfftfreq(_FRAME, 1.0 / rate)
     bins = np.digitize(freqs, _BANDS) - 1
     bands = np.zeros((freqs.size, 33), dtype=np.float32)
     for b in range(33):
         bands[bins == b, b] = 1.0
-    energy = np.empty((n, 33), dtype=np.float64)
-    for start in range(0, n, 512):          # a block at a time keeps memory small
-        stop = min(n, start + 512)
-        idx = np.arange(_FRAME)[None, :] + HOP * np.arange(start, stop)[:, None]
-        power = np.abs(np.fft.rfft(x[idx] * window[None, :], axis=1)) ** 2
-        energy[start:stop] = np.log(power @ bands + 1e-9)
+    energies = []
+    for pcm in blocks:
+        if pcm.size < _FRAME:
+            break
+        x = np.multiply(pcm, 1.0 / 32768, dtype=np.float32)
+        frames = np.lib.stride_tricks.sliding_window_view(x, _FRAME)[::HOP]
+        power = np.abs(np.fft.rfft(frames * window, axis=1)) ** 2
+        energies.append(np.log(power @ bands + 1e-9).astype(np.float64))
+        del power
+    if not energies or sum(len(e) for e in energies) < 2:
+        return np.zeros(0, dtype=np.uint32)
+    # Smooth once across batch boundaries, exactly as in the in-memory path.
+    energy = np.concatenate(energies)
+    del energies
     if _SMOOTH > 1:
         kernel = np.ones(_SMOOTH) / _SMOOTH
         pad = np.pad(energy, ((_SMOOTH // 2, _SMOOTH // 2), (0, 0)), mode="edge")
@@ -189,6 +226,57 @@ def fingerprint(pcm: np.ndarray, offset: float, fpcalc: Optional[str]) -> Option
     if fp.size < 8:
         return None
     return Print(fp, offset, STEP, "soulsync", env)
+
+
+def _read_body(ffmpeg: str, source: str, fpcalc: Optional[str], should_stop):
+    """A kernel pipe keeps ffmpeg and its reader in step, even when paused.
+
+    Both subprocesses stay under the existing governor. Close the parent's
+    reader before joining the producer so an early reader exit unblocks it.
+    """
+    cmd = _decode_command(ffmpeg, source, 0.0, None, RATE)
+    read_fd, write_fd = os.pipe()
+
+    def produce():
+        with os.fdopen(write_fd, "wb") as writer:
+            return bg_run(cmd, job="markers", cost=HEAVY, stdout=writer,
+                          timeout=3600, cancel=should_stop)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="recap") as pool:
+        producer = pool.submit(produce)
+        with os.fdopen(read_fd, "rb") as reader:
+            if fpcalc:
+                # Read to EOF, independent of inaccurate container durations.
+                args = low_priority() + [fpcalc, "-raw", "-rate", str(RATE), "-channels", "1",
+                                         "-format", "s16le", "-length", "0", "-"]
+                try:
+                    res = bg_run(args, job="markers", cost=HEAVY, stdin_file=reader,
+                                 capture_output=True, timeout=3600, cancel=should_stop)
+                    fp = _parse_chromaprint(res.stdout)
+                    if reader.read(1):  # the reader stopped early
+                        fp = None
+                except InterruptedError:
+                    raise
+                except (OSError, subprocess.SubprocessError):
+                    fp = None
+            else:
+                fp = _from_blocks(_pcm_blocks(reader), RATE)
+        result = producer.result()
+    if result.returncode and not fpcalc and not fp.size:
+        raise RuntimeError((result.stderr or b"").decode("utf-8", "replace")[-300:] or "ffmpeg failed")
+    return fp
+
+
+def recap_print(ffmpeg: str, source: str, fpcalc: Optional[str], should_stop) -> Optional[Print]:
+    """Recaps compare fingerprints only. No envelope or full PCM buffer."""
+    if fpcalc:
+        fp = _read_body(ffmpeg, source, fpcalc, should_stop)
+        if fp is not None and fp.size > 8:
+            return Print(fp, 0.0, STEP, "chromaprint")
+    fp = _read_body(ffmpeg, source, None, should_stop)
+    if fp.size < 8:
+        return None
+    return Print(fp, 0.0, STEP, "soulsync")
 
 
 # ── matching ─────────────────────────────────────────────────────────────
@@ -270,6 +358,23 @@ def runs_at(a: np.ndarray, b: np.ndarray, shift: int, max_gap: int,
     return out
 
 
+def _matches(a: Print, b: Print, top: int, max_gap: int, min_s: float):
+    """Rank shifts and find runs in one call. Keep the final time checks below."""
+    scan = getattr(acceleration.native, "marker_runs", None)
+    if (scan is not None and 0 <= top <= 30 and max_gap <= 65536
+            and all(x.ndim == 1 and x.dtype == np.uint32 and x.size <= 65536 for x in (a.fp, b.fp))):
+        # Conservatively drop only runs shorter than the minimum, leaving
+        # one frame of slack at floating-point boundaries.
+        minimum = min(65536, max(0, int(min_s / a.step) - 1))
+        runs = scan(a.fp.tobytes(), b.fp.tobytes(), top, max_gap, MAX_BIT_ERRORS, minimum)
+        if runs is not None:
+            for first, last, shift, count in runs:
+                yield Match(first, last, shift, count / (last - first + 1))
+            return
+    for shift in candidate_shifts(a.fp, b.fp, top=top):
+        yield from runs_at(a.fp, b.fp, shift, max_gap)
+
+
 def best_match(a: Print, b: Print, *, min_s: float, max_s: float,
                a_start_max: Optional[float] = None, b_start_max: Optional[float] = None,
                a_end_min: Optional[float] = None, gap_s: float = 3.5,
@@ -280,21 +385,20 @@ def best_match(a: Print, b: Print, *, min_s: float, max_s: float,
         return None
     max_gap = max(1, int(round(gap_s / a.step)))
     best: Optional[Match] = None
-    for shift in candidate_shifts(a.fp, b.fp):
-        for m in runs_at(a.fp, b.fp, shift, max_gap):
-            secs = m.length * a.step
-            if secs < min_s or m.ratio < min_ratio:
-                continue
-            if secs > max_s:
-                continue
-            if a_start_max is not None and a.time(m.a0) > a_start_max:
-                continue
-            if b_start_max is not None and b.time(m.a0 - m.shift) > b_start_max:
-                continue
-            if a_end_min is not None and a.time(m.a1 + 1) < a_end_min:
-                continue
-            if best is None or (m.length * m.ratio) > (best.length * best.ratio):
-                best = m
+    for m in _matches(a, b, 8, max_gap, min_s):
+        secs = m.length * a.step
+        if secs < min_s or m.ratio < min_ratio:
+            continue
+        if secs > max_s:
+            continue
+        if a_start_max is not None and a.time(m.a0) > a_start_max:
+            continue
+        if b_start_max is not None and b.time(m.a0 - m.shift) > b_start_max:
+            continue
+        if a_end_min is not None and a.time(m.a1 + 1) < a_end_min:
+            continue
+        if best is None or (m.length * m.ratio) > (best.length * best.ratio):
+            best = m
     return best
 
 
@@ -306,10 +410,9 @@ def all_matches(a: Print, b: Print, *, min_s: float, gap_s: float = 1.0,
         return []
     max_gap = max(1, int(round(gap_s / a.step)))
     spans = []
-    for shift in candidate_shifts(a.fp, b.fp, top=top):
-        for m in runs_at(a.fp, b.fp, shift, max_gap):
-            if m.length * a.step >= min_s and m.ratio >= 0.5:
-                spans.append((a.time(m.a0), a.time(m.a1 + 1)))
+    for m in _matches(a, b, top, max_gap, min_s):
+        if m.length * a.step >= min_s and m.ratio >= 0.5:
+            spans.append((a.time(m.a0), a.time(m.a1 + 1)))
     return merge_spans(spans, 0.5)
 
 

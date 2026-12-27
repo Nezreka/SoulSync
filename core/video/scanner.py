@@ -274,7 +274,11 @@ class VideoLibraryScanner:
             # it: what a scan has to match before it may remove a lot (#2488)
             server_totals: dict = {}
             try:
-                c = source.counts(incremental=incremental) or {}
+                scoped_counts = getattr(source, "counts_for_scan", None)
+                if disk and scoped_counts:
+                    c = scoped_counts(movies=do_movies, shows=do_shows)
+                else:
+                    c = source.counts(incremental=incremental) or {}
                 total = (int(c.get("movies", 0) or 0) if do_movies else 0) + \
                         (int(c.get("shows", 0) or 0) if do_shows else 0)
                 if not incremental and not disk:

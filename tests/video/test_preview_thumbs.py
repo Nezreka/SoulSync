@@ -483,3 +483,26 @@ def test_the_whole_job_switched_off_stops_the_video_too(cfg, vdb, tmp_path):
     assert job.still_wanted({**row}) is True
     cfg[J.ENABLED_KEY] = False
     assert job.still_wanted(row) is False
+
+
+def test_caught_up_pages_retry_without_new_arrivals(cfg, vdb, tmp_path, monkeypatch):
+    cfg[J.SINCE_KEY] = 0
+    monkeypatch.setattr(J, "BATCH", 2)
+    job, _ = _job(vdb)
+    calls = []
+    ordered = job._ordered
+
+    def track(conn, offset, limit):
+        calls.append((offset, limit))
+        return ordered(conn, offset, limit)
+
+    monkeypatch.setattr(job, "_ordered", track)
+    for i in range(9):
+        _movie(vdb, tmp_path, str(i))
+        job._record(f"{i}.mkv", 64, "failed" if i == 8 else "done")
+    assert job.next_item() is None
+    assert calls == [(0, 2), (2, -1)]
+    now = job._clock()
+    job._clock = lambda: now + J.RETRY_AFTER_S
+    assert os.path.basename(job.next_item()["relative_path"]) == "8.mkv"
+    assert calls[-1] == (0, 2)
