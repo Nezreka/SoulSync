@@ -179,6 +179,26 @@ describe('Shared links', () => {
     await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/api/share-links/8', null]));
   });
 
+  it('shows a server claim on a playlist link, and clears it', async () => {
+    links = [
+      {
+        ...LINK,
+        id: 7,
+        kind: 'playlist',
+        title: 'Admin Mix',
+        subtitle: '4 songs',
+        state: 'live',
+        mode: 'stream',
+        persistent: true,
+        claim: { fingerprint: 'abc123def456', at: NOW },
+      },
+    ];
+    wrap(<ShareLinksSection />);
+    expect(await screen.findByText(/claimed by a server \(abc123def456\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the claim on Admin Mix' }));
+    await waitFor(() => expect(sent).toEqual([['POST', '/api/share-links/7/clear-claim', null]]));
+  });
+
   it('copies the address of its own row when two were turned, on plain http too', async () => {
     const row = { ...LINK, kind: 'playlist', state: 'live', mode: 'mirror', persistent: true };
     links = [

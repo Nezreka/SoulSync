@@ -1,0 +1,158 @@
+/* playlists followed on someone else's server: a row each, its songs
+   under it when it's a stream follow opened up */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.8);
+}
+
+.row {
+  border-radius: var(--radius-md);
+  background: var(--elev-a05);
+  padding: calc(var(--u) * 1.1) calc(var(--u) * 1.3);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 1);
+  flex-wrap: wrap;
+}
+
+.name {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about {
+  color: var(--text-dim);
+  font-size: 0.85em;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.warn {
+  color: var(--warning);
+}
+
+.actions {
+  display: flex;
+  gap: calc(var(--u) * 0.5);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.act {
+  border: 0;
+  background: var(--elev-a10);
+  color: inherit;
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.9);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.88em;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+}
+
+.act:hover {
+  background: var(--elev-a15, var(--elev-a10));
+}
+
+.act:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tracks {
+  margin-top: calc(var(--u) * 0.8);
+  display: flex;
+  flex-direction: column;
+}
+
+.track {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.4);
+  border-radius: var(--radius-sm);
+}
+
+.track:hover {
+  background: var(--elev-a05);
+}
+
+.trackPlay {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  padding: calc(var(--u) * 0.3);
+}
+
+.trackPlay svg {
+  width: calc(var(--u) * 1.5);
+  height: calc(var(--u) * 1.5);
+}
+
+.trackText {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.trackTitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trackSub {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.85em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview {
+  border-radius: var(--radius-md);
+  background: var(--elev-a05);
+  padding: calc(var(--u) * 1) calc(var(--u) * 1.2);
+  margin-top: calc(var(--u) * 1);
+}
+
+.previewName {
+  font-weight: 600;
+}
+
+.previewAbout {
+  color: var(--text-dim);
+  font-size: 0.9em;
+  margin-top: calc(var(--u) * 0.3);
+}
+
+.claim {
+  display: flex;
+  gap: calc(var(--u) * 0.7);
+  align-items: flex-start;
+  margin-top: calc(var(--u) * 1.1);
+  cursor: pointer;
+}
+
+.claim input {
+  margin-top: 0.2em;
+}
+
+.claim small {
+  display: block;
+  color: var(--text-dim);
+}

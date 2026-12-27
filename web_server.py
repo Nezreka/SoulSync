@@ -27575,6 +27575,11 @@ from api.share_links import configure as _cfg_share, create_blueprint as _bp_sha
 _cfg_share(get_database=get_database, config_manager=config_manager, require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_share())
 
+# following another server's playlist links (api/playlist_follows.py)
+from api.playlist_follows import configure as _cfg_follows, create_blueprint as _bp_follows
+_cfg_follows(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_follows())
+
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
 from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra

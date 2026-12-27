@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import {
+  clearShareClaim,
   endShareLink,
   leftWords,
   type NewShareLink,
@@ -59,6 +60,11 @@ export function ShareLinksSection() {
     },
     onError: notifyError("Couldn't make a new link"),
   });
+  const clearClaim = useMutation({
+    mutationFn: clearShareClaim,
+    onSuccess: () => void refresh(),
+    onError: notifyError("Couldn't clear that claim"),
+  });
   if (links.isLoading) return <div className={p.card} aria-busy="true" />;
   if (!links.data?.length)
     return (
@@ -93,6 +99,15 @@ export function ShareLinksSection() {
               <span className={c.about}>
                 {stateWords(link)}
                 {link.by ? ` · from ${link.by}` : ''}
+                {link.claim
+                  ? ` · claimed by a server (${link.claim.fingerprint}) since ${new Date(
+                      link.claim.at * 1000,
+                    ).toLocaleDateString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}`
+                  : ''}
               </span>
             </span>
             {link.state === 'ended' ? (
@@ -110,6 +125,19 @@ export function ShareLinksSection() {
                     data-nav
                   >
                     {rotate.isPending && rotate.variables === link.id ? 'Making it…' : 'New link'}
+                  </button>
+                ) : null}
+                {link.claim ? (
+                  <button
+                    type="button"
+                    className={c.end}
+                    disabled={clearClaim.isPending && clearClaim.variables === link.id}
+                    onClick={() => clearClaim.mutate(link.id)}
+                    aria-label={`Clear the claim on ${link.title}`}
+                    title="Its list opens to any server again, until another claims it."
+                    data-nav
+                  >
+                    Clear claim
                   </button>
                 ) : null}
                 <button
