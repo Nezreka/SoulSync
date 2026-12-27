@@ -72,12 +72,22 @@ def songs_of(raw: Any) -> List[Dict[str, Any]]:
             for t in ids if t in ok and t in facts]
 
 
+def room_player() -> Any:
+    """what the player asking calls itself. one that doesn't say is any of them"""
+    from core.player.listening import device_key
+    return device_key(request.headers.get("X-Room-Player"))
+
+
 def for_viewer(party: Dict[str, Any], who: Dict[int, Any]) -> Dict[str, Any]:
     """a party's music as the profile asking may see it: ``may_play`` on every
     song, and no name on one it may not"""
     music = party.get("music")
     if not music:
         return party
+    # a jukebox plays on one device, not on every one the host has
+    player = music.pop("player", None)
+    if music.get("sound") == "host" and player and player != room_player():
+        music["plays"] = False
     songs = [*music.get("songs", []), *music.get("suggestions", []), *([music["song"]] if music.get("song") else [])]
     try:
         on: Optional[int] = int(party["item_id"])

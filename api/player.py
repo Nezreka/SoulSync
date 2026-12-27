@@ -3684,7 +3684,11 @@ def leave_watch_party(party_id):
     pid = _profile()
     if pid is None:
         return _signed_out()
-    parties.leave_party(player_db(), party_id, pid)
+    from api.player_listening import room_player
+    from core.player import listening
+    # the host's phone goes, and their tv plays on
+    if not listening.elsewhere(player_db(), party_id, pid, room_player()):
+        parties.leave_party(player_db(), party_id, pid)
     return jsonify({"success": True})
 
 

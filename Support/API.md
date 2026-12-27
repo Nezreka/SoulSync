@@ -1329,7 +1329,7 @@ For someone in a listening party by its link: `POST /api/shared/<token>/open` wi
 - `GET /api/shared/party/find?q=`: songs they could ask for, `403 host_only` where only the host adds. `POST /api/shared/party/songs` with `{tracks: [id]}`, one at a time, adds or suggests it by the host's rule. `POST /api/shared/party/songs/<song_id>` with `{action: "remove"|"dismiss"}` takes back their own.
 - `POST /api/shared/party/leave`.
 
-A guest never steers, hosts or keeps a party going, and only the songs in its queue play for them.
+A guest never steers, hosts or keeps a party going, and only the songs in its queue play for them. In a jukebox (`music.plays` is false) they only pick.
 
 #### Playlists followed on another server
 
@@ -1391,8 +1391,9 @@ A profile sees and drives its own open browsers. Never another profile's, admins
 A listening party is a watch party with music in it, on the same routes.
 
 - `GET /api/player/parties?music=1`: the parties, listening ones too. Without it they're left out.
-- `POST /api/player/parties` with `{item_type: "track", tracks: [ids], index?, position?, title?, adds?: "host"|"suggest"|"everyone", control_mode?, invite?}` starts one. `adds` says who puts songs in the queue ("suggest" when left out: others suggest, the host takes them). 500 songs at most.
-- `GET /api/player/parties/<id>?rev=N`: the party with `music`: `{song_id, adds, finished, rev, can_add: "yes"|"suggest"|"no", songs, suggestions}`. With the `rev` you have, an unchanged `songs` and `suggestions` are left out. A song this profile may not play has `may_play: false` and no name; it keeps its turn.
+- `POST /api/player/parties` with `{item_type: "track", tracks: [ids], index?, position?, title?, adds?: "host"|"suggest"|"everyone", sound?: "all"|"host", player?, control_mode?, invite?}` starts one. `adds` says who puts songs in the queue ("suggest" when left out: others suggest, the host takes them). 500 songs at most.
+- `sound: "host"` makes it a jukebox: only the host's device plays, the others pick. `adds` is "everyone" then when left out. Songs people add come before the ones it began with, and take turns by person. It ends when the host leaves, or after ten minutes without them; nobody takes it over. `player` is a name the device that plays makes up for itself (8 to 64 letters, numbers, `-`, `_`): send it as `X-Room-Player` on every party request too, and the host's other devices are told they don't play. `POST .../state` with `{sound}` or `{player}` (the host) changes either later.
+- `GET /api/player/parties/<id>?rev=N`: the party with `music`: `{song_id, adds, sound, plays, finished, rev, can_add: "yes"|"suggest"|"no", songs, suggestions}`. `plays: false` is a jukebox on another device: show it, play nothing. A song's `asked` is 1 when somebody added it, 0 when the party began with it. With the `rev` you have, an unchanged `songs` and `suggestions` are left out. A song this profile may not play has `may_play: false` and no name; it keeps its turn.
 - `POST /api/player/parties/<id>/songs` `{tracks: [ids], where?: "end"|"next"|"now"}`: `{party, added: "queue"|"suggested"}`.
 - `POST /api/player/parties/<id>/songs/<song_id>` `{action: "move"|"remove"|"accept"|"dismiss", before?}`: `{party}`.
 - `POST /api/player/parties/<id>/invite` `{invite: [profile ids]}`: tells more people about it, from anyone in it. Watch parties too. `{invited: [ids]}` leaves out the ones there already.

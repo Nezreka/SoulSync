@@ -14,7 +14,7 @@ import type { PlayItem } from '../../-engine/types';
 
 import { upcoming } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
-import { steers, useListening } from '../../-lib/listening';
+import { playsElsewhere, steers, useListening } from '../../-lib/listening';
 import { itemLine } from '../../-lib/missing-songs';
 import { GripIcon } from '../icons';
 import { notify } from '../notice';
@@ -57,7 +57,8 @@ export function QueueList({
   const next = upcoming(queue);
   const [shown, setShown] = useState(PAGE);
   // a listening room's queue: yours to change if you steer, your own songs if not
-  const room = useListening();
+  const listening = useListening();
+  const room = listening && !playsElsewhere(listening.party) ? listening : null;
   const orders = !room || steers(room.party);
   const me = room?.party.members.find((m) => m.you)?.profile_id;
   const mine = (item: PlayItem) =>

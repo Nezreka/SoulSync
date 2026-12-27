@@ -2,7 +2,8 @@
  * a listening party for someone who came by link: what's on, who's there,
  * what comes next, a chat, and asking for a song where the host allows it.
  * the music follows the room as it does for everyone (-lib/listening.ts);
- * only the calls behind it are a guest's own.
+ * only the calls behind it are a guest's own. a jukebox plays on the host's
+ * device: here it's only for picking.
  */
 
 import { type FormEvent, useEffect, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import {
   enterAsGuest,
   leaveListening,
   type ListeningRoom,
+  playsElsewhere,
   roomLine,
   roomNow,
   useListening,
@@ -22,7 +24,13 @@ import {
 import { PlayIcon } from '@/routes/player/-ui/icons';
 import { QueueList } from '@/routes/player/-ui/playback/queue-list';
 import { getEngine, usePlayer, useVideoOpen } from '@/routes/player/-ui/playback/use-player';
-import { Chat, Listeners, SongLine, Suggestions } from '@/routes/player/-ui/social/listen-together';
+import {
+  Chat,
+  ComingUp,
+  Listeners,
+  SongLine,
+  Suggestions,
+} from '@/routes/player/-ui/social/listen-together';
 
 import p from './party-room.module.css';
 import s from './share-page.module.css';
@@ -56,18 +64,32 @@ function Room({ room }: { room: ListeningRoom }) {
   const art = remoteImage(song?.artwork);
   const canAdd = party.music?.can_add ?? 'no';
   // the browser starts sound only from a click: after a refresh that's this one
-  const waiting = room.away || (party.status === 'playing' && state.status === 'paused');
+  const quiet = playsElsewhere(party);
+  const waiting =
+    !quiet && (room.away || (party.status === 'playing' && state.status === 'paused'));
+  const pick =
+    canAdd === 'no' ? (
+      <p className={s.note}>The host picks the songs.</p>
+    ) : (
+      <FindSong suggest={canAdd === 'suggest'} />
+    );
   return (
     <div className={p.room}>
       <section className={p.now} aria-label="What's on">
-        <button
-          type="button"
-          className={p.cover}
-          aria-label="Open the full player"
-          onClick={() => setOpen(true)}
-        >
-          {art ? <img src={art} alt="" /> : null}
-        </button>
+        {quiet ? (
+          <div className={p.cover} data-still="true">
+            {art ? <img src={art} alt="" /> : null}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={p.cover}
+            aria-label="Open the full player"
+            onClick={() => setOpen(true)}
+          >
+            {art ? <img src={art} alt="" /> : null}
+          </button>
+        )}
         <p className={s.by}>{party.title}</p>
         <h1 className={p.song}>
           {song ? (song.may_play ? song.title : "A song that can't play here") : 'Nothing on yet'}
@@ -79,6 +101,9 @@ function Room({ room }: { room: ListeningRoom }) {
             Listen
           </button>
         ) : null}
+        {quiet ? (
+          <p className={s.note}>{`It plays on ${party.host_profile.name}'s device. You pick.`}</p>
+        ) : null}
         {line && !waiting ? <p className={s.note}>{line}</p> : null}
         {party.status === 'paused' ? <p className={s.note}>Paused for everyone.</p> : null}
         <Listeners room={room} />
@@ -87,18 +112,22 @@ function Room({ room }: { room: ListeningRoom }) {
         </button>
       </section>
       <section className={p.side} aria-label="The room">
-        <h2 className={p.head}>Next up</h2>
-        {state.queue.index + 1 < state.queue.items.length ? (
-          <QueueList state={state} className={p.queue} times />
+        {/* picking is what they came for: that's first */}
+        {quiet ? pick : null}
+        {quiet ? (
+          <ComingUp room={room} />
         ) : (
-          <p className={s.note}>Nothing after this.</p>
+          <>
+            <h2 className={p.head}>Next up</h2>
+            {state.queue.index + 1 < state.queue.items.length ? (
+              <QueueList state={state} className={p.queue} times />
+            ) : (
+              <p className={s.note}>Nothing after this.</p>
+            )}
+          </>
         )}
         <Suggestions room={room} />
-        {canAdd === 'no' ? (
-          <p className={s.note}>The host picks the songs.</p>
-        ) : (
-          <FindSong suggest={canAdd === 'suggest'} />
-        )}
+        {quiet ? null : pick}
         <Chat room={room} />
       </section>
     </div>

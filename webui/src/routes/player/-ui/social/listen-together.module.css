@@ -100,7 +100,30 @@
 
 .suggestions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--u) * 0.6);
+}
+
+/* the bar leaves skipping to the sheet on a phone, so here they stay */
+.steer {
+  margin-top: calc(var(--u) * 1);
+}
+
+.steer.steer button {
+  display: grid;
+  place-items: center;
+}
+
+.here {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.6) calc(var(--u) * 0.9);
+  margin-top: calc(var(--u) * 0.9);
+}
+
+.here .how {
+  margin: 0;
 }
 
 .no {

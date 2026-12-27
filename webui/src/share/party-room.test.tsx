@@ -59,7 +59,7 @@ const person = (n: number, name: string, you: boolean) => ({
   seen_at: now(),
 });
 
-let songs: ReturnType<typeof song>[];
+let songs: (ReturnType<typeof song> & { asked?: number })[];
 let suggestions: ReturnType<typeof song>[];
 let canAdd: 'yes' | 'suggest' | 'no';
 const room = (more: object = {}) => ({
@@ -283,6 +283,37 @@ describe('a listening party by link', () => {
     await waitFor(() =>
       expect(did('POST /api/shared/party/chat')[0]?.body).toEqual({ kind: 'chat', body: 'hey' }),
     );
+  });
+
+  it('only picks for a jukebox: nothing plays here, and picking comes first', async () => {
+    canAdd = 'yes';
+    songs = [song(1, 'First'), { ...song(4, 'Mine', true), asked: 1 }, song(2, 'Second')];
+    const plain = answers['POST /api/shared/tok/open'];
+    const quiet = (r: ReturnType<typeof room>) => ({
+      ...r,
+      music: { ...r.music, sound: 'host', plays: false },
+    });
+    answers['POST /api/shared/tok/open'] = (b) => {
+      const [status, body] = plain(b) as [number, object];
+      return [status, { ...body, party: quiet(room()) }];
+    };
+    answers['GET /api/shared/party'] = () => [200, { success: true, party: quiet(room()) }];
+    await comeIn();
+    expect(screen.getByText("It plays on Ada's device. You pick.")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^(Listen|Open the full player)$/ })).toBeNull();
+    expect(getEngine().getState().queue.items).toEqual([]);
+    expect(did('GET /api/player/playable/track/10')).toEqual([]);
+    const side = within(screen.getByRole('region', { name: 'The room' }));
+    expect(side.getAllByRole('heading').map((x) => x.textContent)).toEqual([
+      'Add a song',
+      'Next up · 2',
+      'Chat',
+    ]);
+    fireEvent.click(side.getByRole('button', { name: 'Take back Mine' }));
+    await waitFor(() =>
+      expect(did('POST /api/shared/party/songs/4')[0].body).toEqual({ action: 'remove' }),
+    );
+    expect(side.queryByRole('button', { name: /Second/ })).toBeNull();
   });
 
   it('leaves to the door, and the key is forgotten', async () => {

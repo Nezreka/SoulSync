@@ -63,6 +63,7 @@ import { Search } from './search';
 import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
 import { ShareLinkHost } from './share-link';
 import { Sheet } from './sheet';
+import { JukeboxBar, useJukebox } from './social/jukebox-bar';
 import { ListenTogetherHost } from './social/listen-together';
 import { SendSheetHost } from './social/send-sheet';
 import { useShownPath } from './use-shown-path';
@@ -502,6 +503,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
   usePlayerSync();
   const nowPlaying = useNowPlaying();
   const elsewhere = useElsewhere();
+  const jukebox = useJukebox();
   // the header sits clear over a hero at the top, and goes solid once the
   // page scrolls under it, so nothing reads through the search bar
   const [scrolled, setScrolled] = useState(false);
@@ -573,7 +575,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       className={s.app}
       ref={rootRef}
       data-player-root
-      data-bar={nowPlaying || elsewhere ? 'true' : undefined}
+      data-bar={nowPlaying || jukebox || elsewhere ? 'true' : undefined}
       data-side-collapsed={collapsed ? 'true' : undefined}
       style={
         {
@@ -606,7 +608,13 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
           <Outlet />
         </div>
       </main>
-      {nowPlaying ? <TransportBar /> : elsewhere ? <ElsewhereBar {...elsewhere} /> : null}
+      {nowPlaying ? (
+        <TransportBar />
+      ) : jukebox ? (
+        <JukeboxBar room={jukebox} />
+      ) : elsewhere ? (
+        <ElsewhereBar {...elsewhere} />
+      ) : null}
       <VideoPlayer />
       <ResumeAsk />
       <MusicView />
