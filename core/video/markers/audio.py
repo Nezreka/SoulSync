@@ -462,6 +462,63 @@ def fine_shift(a: Print, b: Print, start: float, end: float, shift_s: float,
     return best
 
 
+def _shared_cut(a: Print, b: Print, t: float, shift: float) -> Optional[float]:
+    """Find a sharp, simultaneous level change near a candidate intro edge."""
+    i = round((t - a.offset) * ENV_HZ)
+    j = round((t - shift - b.offset) * ENV_HZ)
+    width = ENV_HZ // 4
+    radius = 2 * ENV_HZ
+    lo = max(-radius, width - i, width - j)
+    hi = min(radius, len(a.env) - width - i, len(b.env) - width - j)
+    if hi < lo:
+        return None
+
+    def change(env, center):
+        segment = env[center + lo - width:center + hi + width]
+        means = np.convolve(segment, np.full(width, 1.0 / width), "valid")
+        return means[width:] - means[:-width]
+
+    x, y = change(a.env, i), change(b.env, j)
+    # Both tracks must jump by at least 12 dB in the same direction.
+    strength = np.where(x * y > 0, np.minimum(np.abs(x), np.abs(y)), 0)
+    peak = int(strength.argmax())
+    if strength[peak] < 12:
+        return None
+    return a.offset + (i + lo + peak) / ENV_HZ
+
+
+def refine_intro(a: Print, b: Print, m: Match) -> Tuple[float, float]:
+    """Avoid skipping a cold open when similar noise bridges to a real intro.
+
+    Chromaprint can intermittently agree on unrelated background noise.
+    Look for two seconds of stronger agreement inside a loose match. Only
+    trim a long weak flank if both recordings confirm both cuts.
+    """
+    start, end, shift = a.time(m.a0), a.time(m.a1 + 1), m.shift * a.step
+    original = refine(a, b, start, end, shift)
+    if a.algo != "chromaprint" or a.env is None or b.env is None:
+        return original
+    window = round(2 / a.step)
+    if m.length < window:
+        return original
+    errors = popcount(a.fp[m.a0:m.a1 + 1] ^ b.fp[m.a0 - m.shift:m.a1 + 1 - m.shift])
+    sums = np.convolve(errors, np.ones(window, dtype=np.int32), "valid")
+    strong = np.flatnonzero(sums <= window * (MAX_BIT_ERRORS // 2))
+    if not strong.size:
+        return original
+    # Approximate centre of Chromaprint's 2.6 s analysis window.
+    left = start + int(strong[0]) * a.step + 1.3
+    right = start + (int(strong[-1]) + window) * a.step + 1.3
+    if max(left - original[0], original[1] - right) < 3:
+        return original
+    aligned = fine_shift(a, b, left, right, shift)
+    s = _shared_cut(a, b, left, aligned)
+    e = _shared_cut(a, b, right, aligned)
+    if s is None or e is None or e - s < 0.5 * (end - start):
+        return original
+    return round(s, 3), round(e, 3)
+
+
 def refine(a: Print, b: Print, start: float, end: float, shift_s: float,
            reach: float = 3.0, grow: float = 1.0, tol: int = 6) -> Tuple[float, float]:
     """move a shared span's edges (``a``'s clock; ``b`` runs ``shift_s``

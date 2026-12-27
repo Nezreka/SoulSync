@@ -76,7 +76,7 @@ jobs:
           sudo apt-get install -y -qq libchromaprint-tools
           command -v fpcalc
           python -m pytest -q tests/video/test_video_performance.py tests/video/test_video_markers.py tests/video/test_video_markers_clips.py tests/test_subtitle_scoring.py
-          SOULSYNC_NATIVE=0 python -m pytest -q tests/video/test_video_performance.py
+          SOULSYNC_NATIVE=0 python -m pytest -q tests/video/test_video_performance.py tests/video/test_video_markers_clips.py
       - name: Compare native and Python outputs and record benchmark medians
         if: matrix.os == 'ubuntu-24.04'
         shell: bash

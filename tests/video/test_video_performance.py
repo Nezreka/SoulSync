@@ -42,6 +42,28 @@ def test_native_bounds_and_silence():
     assert scan(bytes(512), bytes(512), 8, 2, 6, 0) == []
 
 
+def test_chromaprint_noise_needs_two_confirmed_cuts():
+    fp = np.arange(450, dtype=np.uint32)
+    other = fp.copy()
+    # Intermittent agreements on noise flank a clean match from 8 to 48 s.
+    other[:54] ^= 255
+    other[378:] ^= 255
+    env = np.full(60 * audio.ENV_HZ, 60, dtype=np.uint8)
+    env[8 * audio.ENV_HZ:48 * audio.ENV_HZ] = 84
+    a = audio.Print(fp, 0, audio.STEP, "chromaprint", env)
+    b = audio.Print(other, 0, audio.STEP, "chromaprint", env.copy())
+    m = audio.Match(0, len(fp) - 1, 0, 0.72)
+    assert audio.refine_intro(a, b, m) == (8.0, 48.0)
+    # One missing cut, missing envelopes or a different fingerprint format
+    # must retain the standard envelope refinement.
+    for algo, level in (("chromaprint", 80), ("chromaprint", None), ("soulsync", 60)):
+        a.algo = b.algo = algo
+        b.env = env.copy() if level is not None else None
+        if b.env is not None:
+            b.env[:8 * audio.ENV_HZ] = level
+        assert audio.refine_intro(a, b, m) == audio.refine(a, b, 0, a.time(m.a1 + 1), 0)
+
+
 def test_credit_features_keep_float32_thresholds():
     rng = np.random.default_rng(933)
     raw = rng.integers(0, 256, (267, visual.W * visual.H), dtype=np.uint8)
