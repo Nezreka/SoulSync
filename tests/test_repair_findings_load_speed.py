@@ -55,15 +55,8 @@ def test_the_landing_counts_never_read_a_table_row(worker, query):
     assert 'COVERING INDEX' in _plan(worker, query)
 
 
-def test_the_hand_set_count_reads_only_the_rows_it_counts(worker):
-    conn = worker.db._get_connection()
-    for index, manual in enumerate([True, True, False]):
-        conn.execute(
-            "INSERT INTO repair_findings (job_id, finding_type, severity, status, file_path, title, details_json)"
-            " VALUES ('library_retag','library_retag','info','pending',?,?,?)",
-            (f'/m/{index}.flac', str(index), json.dumps({'has_manual_conflict': manual})))
-    conn.commit()
-    conn.close()
+def _spy(worker):
+    """every query the worker's cursors run from here on"""
     seen = []
     real = worker.db._get_connection
 
@@ -89,6 +82,61 @@ def test_the_hand_set_count_reads_only_the_rows_it_counts(worker):
             return getattr(self._inner, name)
 
     worker.db._get_connection = lambda: _Spy(real())
+    return seen
+
+
+def test_the_page_counts_what_fix_all_safe_takes_3085(worker):
+    """356 on the button, 48 taken: re-tags with no blank tag and guesses are
+    left for a person, and the number has to leave them out too"""
+    checks = lambda **kw: {'validation': {'checks': kw}}  # noqa: E731
+    rows = [
+        ('library_retag', checks(album='mismatch', title='correct')),        # left
+        ('library_retag', checks(album='mismatch', artist='mismatch')),      # left
+        ('library_retag', checks(album='mismatch', genre='missing')),
+        ('library_retag', {**checks(album='mismatch'), 'diff': [{'file_key': 'album'}]}),
+        ('library_retag', {**checks(album='mismatch'), 'retag_options': {'mode': 'overwrite'}}),
+        ('library_retag', None),
+        ('missing_artist_art', {'by_name_only': True}),                      # left
+        ('missing_artist_art', {'by_name_only': False}),
+        ('album_tag_inconsistency', {'folder_split': True, 'guessed_owner': True}),   # left
+        ('album_tag_inconsistency', {'folder_split': True}),                 # left, from before it was marked
+        ('album_tag_inconsistency', {'folder_split': True, 'guessed_owner': False}),
+        ('missing_lyrics', {}),
+    ]
+    conn = worker.db._get_connection()
+    for index, (kind, details) in enumerate(rows):
+        conn.execute(
+            "INSERT INTO repair_findings (job_id, finding_type, severity, status, file_path, title, details_json)"
+            " VALUES ('job', ?, ?, 'pending', ?, ?, ?)",
+            (kind, 'info' if index else 'warning', f'/m/{index}.flac', str(index),
+             None if details is None else json.dumps(details)))
+    conn.commit()
+    conn.close()
+    seen = _spy(worker)
+    groups = {g['finding_type']: g for g in worker.get_finding_groups()}
+    assert {t: g.get('needs_you', 0) for t, g in groups.items()} == {
+        'library_retag': 2, 'missing_artist_art': 1, 'album_tag_inconsistency': 2, 'missing_lyrics': 0}
+    # the button's number and the run's
+    assert sum(g['pending'] - g.get('needs_you', 0) for g in groups.values()) == 7
+    assert len(worker._pending_fixable_ids(safe_only=True)) == 7
+    # the inbox's filters narrow it like the row's count
+    by_severity = {g['finding_type']: g for g in worker.get_finding_groups(severity='warning')}
+    assert by_severity['library_retag']['pending'] == by_severity['library_retag']['needs_you'] == 1
+    # 28k re-tags took 5 s to parse: one query each, off the index that holds the rows
+    asked = [sql for sql in seen if 'guessed_owner' in sql and 'COUNT(*)' in sql]
+    assert len(asked) == 2 and all('INDEXED BY idx_rf_left_for_you' in sql for sql in asked)
+
+
+def test_the_hand_set_count_reads_only_the_rows_it_counts(worker):
+    conn = worker.db._get_connection()
+    for index, manual in enumerate([True, True, False]):
+        conn.execute(
+            "INSERT INTO repair_findings (job_id, finding_type, severity, status, file_path, title, details_json)"
+            " VALUES ('library_retag','library_retag','info','pending',?,?,?)",
+            (f'/m/{index}.flac', str(index), json.dumps({'has_manual_conflict': manual})))
+    conn.commit()
+    conn.close()
+    seen = _spy(worker)
     groups = {g['finding_type']: g for g in worker.get_finding_groups()}
     assert groups['library_retag']['manual_conflicts'] == 2
     asked = [sql for sql in seen if 'has_manual_conflict' in sql]

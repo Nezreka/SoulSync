@@ -47,6 +47,32 @@ ON_BY_DEFAULT = frozenset({DATA, TAGS})
 
 AUTO_FIX_CONFIG_KEY = 'repair.auto_fix_types'
 
+# open findings of a type that fixes itself which a run still leaves for a
+# person, as sql over repair_findings. the run, the count on its button and the
+# index behind that count all read these: the button said 356 and the run took
+# 48 (#3085). json_valid first and instr instead of LIKE, so an index can hold it
+#
+# a tag scan's re-tag where no tag is blank, only different: a run fills and
+# doesn't replace. one a job made has a reviewed diff or its options
+RETAG_ONLY_DIFFERS_SQL = (
+    "(finding_type = 'library_retag' AND json_valid(COALESCE(details_json, ''))"
+    " AND json_extract(details_json, '$.retag_options') IS NULL"
+    " AND json_extract(details_json, '$.diff') IS NULL"
+    " AND json_extract(details_json, '$.validation.checks') IS NOT NULL"
+    " AND instr(json_extract(details_json, '$.validation.checks'), '\"missing\"') = 0)")
+# a guess is never applied by a run nobody looks at: a photo found by name
+# alone can be a namesake's (#2888), and a split release whose artist only the
+# files' majority names is filed under them as a whole (#2072; a finding from
+# before that was marked counts as one)
+IS_A_GUESS_SQL = (
+    "(finding_type IN ('missing_artist_art', 'album_tag_inconsistency')"
+    " AND json_valid(COALESCE(details_json, ''))"
+    " AND CASE finding_type WHEN 'missing_artist_art'"
+    " THEN COALESCE(json_extract(details_json, '$.by_name_only'), 0)"
+    " ELSE COALESCE(json_extract(details_json, '$.guessed_owner'),"
+    " json_extract(details_json, '$.folder_split'), 0) END = 1)")
+LEFT_FOR_YOU_SQL = f"({RETAG_ONLY_DIFFERS_SQL} OR {IS_A_GUESS_SQL})"
+
 # two types that fix the same thing in opposite directions. Library Re-tag
 # writes SoulSync's info into the files; File Tags Differ takes the files'
 # tags into SoulSync. both fixing themselves would undo each other on every

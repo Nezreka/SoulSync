@@ -1227,7 +1227,12 @@ export function FindingsSurface({
         // Two requests wear one button: write the library's values, and write
         // them even over the fields this user edited by hand. The count comes
         // with the group so the choice is informed rather than a coin toss.
-        fixAction = await prompts.promptRetag(count, group.manual_conflicts || 0, true);
+        fixAction = await prompts.promptRetag(
+          count,
+          group.manual_conflicts || 0,
+          true,
+          group.needs_you || 0,
+        );
         if (!fixAction) return;
         if (fixAction === 'replace_differences') {
           // the one bulk answer that throws a file's own tag away: asked twice
