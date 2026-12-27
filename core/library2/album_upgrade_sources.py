@@ -52,6 +52,7 @@ class FetchContext:
 @dataclass
 class Fetched:
     error: str = ""
+    on_imported: Optional[Callable[[], Any]] = None
 
 
 @dataclass
@@ -257,7 +258,16 @@ def bundle_candidates(ctx: FetchContext, source: str) -> Iterator[Candidate]:
             return Fetched(outcome.get("error") or "the download failed")
         if outcome.get("partial"):
             return Fetched("the release came down incomplete")
-        return Fetched()
+        on_imported = None
+        if source == "usenet" and outcome.get("client_job_id"):
+            job_id = str(outcome["client_job_id"])
+            label = str(outcome.get("client_job_label") or "")
+
+            def on_imported(_job: str = job_id, _label: str = label) -> None:
+                from core.download_plugins.usenet import remove_imported_album_job
+                remove_imported_album_job(_job, label=_label)
+
+        return Fetched(on_imported=on_imported)
 
     yield Candidate(f"{source} release", fetch=fetch)
 

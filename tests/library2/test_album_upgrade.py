@@ -567,3 +567,78 @@ def test_a_real_album_still_upgrades_whole(library):
         assert not au.is_single_release(conn, library.album)
         assert track_wishlist_payload(conn, library.tracks[0])["_should_queue"] is False
         assert au.pending_album_ids(conn, profile_id=1) == [library.album]
+
+
+def test_usenet_upgrade_removes_completed_job_only_after_swap_succeeds(library, tmp_path):
+    cleaned = []
+
+    def fetcher(*, on_imported):
+        def fetch_candidates(_ctx, _source):
+            def fetch(staging):
+                for number, (title, _ms) in enumerate(TRACKS, 1):
+                    with open(os.path.join(staging, f"{number:02d} - {title}.flac"), "wb") as h:
+                        h.write(b"new flac " + title.encode() * 50)
+                return aus.Fetched(on_imported=on_imported)
+            yield aus.Candidate("usenet release", fetch=fetch)
+        return fetch_candidates
+
+    # Failed validation must NOT invoke on_imported (files stay in client)
+    failed = _run(
+        library,
+        fetcher(on_imported=lambda: cleaned.append("after-validation-fail")),
+        files=lambda p: AudioQuality(format="mp3", bitrate=320) if "Song Two" in p else _flac(p),
+    )
+    assert not failed.upgraded
+    assert cleaned == []
+
+    # Failed swap must NOT invoke on_imported
+    swap_failed = _run(
+        library,
+        fetcher(on_imported=lambda: cleaned.append("after-swap-fail")),
+        swap=lambda *_a, **_k: (False, "disk full", []),
+    )
+    assert not swap_failed.upgraded
+    assert cleaned == []
+
+    # Successful swap DOES invoke on_imported
+    succeeded = _run(
+        library,
+        fetcher(on_imported=lambda: cleaned.append("after-swap-ok")),
+    )
+    assert succeeded.upgraded
+    assert cleaned == ["after-swap-ok"]
+
+
+def test_usenet_bundle_candidate_wires_remove_imported_album_job(library, tmp_path, monkeypatch):
+    import core.download_plugins.usenet as usenet_plugin
+
+    class FakeUsenetClient:
+        def download_album_to_staging(self, *_a, **_kw):
+            return {
+                "success": True,
+                "files": [str(tmp_path / "01 - Intro.flac")],
+                "client_job_id": "SABnzbd_nzo_upgrade_1",
+                "client_job_label": "Band-Record-WEB-FLAC-2001",
+            }
+
+    removed = []
+    monkeypatch.setattr(aus, "_client", lambda src: FakeUsenetClient() if src == "usenet" else None)
+    monkeypatch.setattr(
+        usenet_plugin,
+        "remove_imported_album_job",
+        lambda job_id, label="": removed.append((job_id, label)) or True,
+    )
+
+    ctx = aus.FetchContext(database=library.db, unit=_unit(library),
+                           config_get=lambda *_a: None, emit=lambda _m: None,
+                           check=au.check_complete)
+    [cand] = list(aus.bundle_candidates(ctx, "usenet"))
+    staging = tmp_path / "upgrade_staging"
+    staging.mkdir()
+    fetched = cand.fetch(str(staging))
+    assert removed == []
+    assert callable(fetched.on_imported)
+    fetched.on_imported()
+    assert removed == [("SABnzbd_nzo_upgrade_1", "Band-Record-WEB-FLAC-2001")]
+
+

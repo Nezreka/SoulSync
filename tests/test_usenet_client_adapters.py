@@ -870,6 +870,41 @@ def test_sab_poll_waits_through_history_post_processing_then_completes() -> None
     assert 'failed' not in [e[0] for e in emits]
 
 
+def test_sab_remove_short_circuits_when_queue_deleted_job() -> None:
+    adapter = _sab_with_config()
+    with patch.object(
+        adapter,
+        '_call_sync',
+        return_value={'status': True, 'nzo_ids': ['SABnzbd_nzo_1']},
+    ) as call:
+        assert adapter._remove_sync('SABnzbd_nzo_1', delete_files=True) is True
+    assert call.call_args_list == [
+        (('queue',), {'name': 'delete', 'value': 'SABnzbd_nzo_1', 'del_files': 1}),
+    ]
+
+
+def test_sab_remove_takes_a_finished_job_out_of_the_history() -> None:
+    """SABnzbd's queue delete returns ``{"status": True, "nzo_ids": []}`` when
+    the job already finished and moved to History, so ``_remove_sync`` must
+    fall through to ``mode=history&name=delete``."""
+    adapter = _sab_with_config()
+    for in_history, delete_files in ((True, False), (True, True), (False, False)):
+        def fake_call(mode, **params):
+            if mode == 'queue':
+                return {'status': True, 'nzo_ids': []}
+            return {'status': in_history}
+
+        with patch.object(adapter, '_call_sync', side_effect=fake_call) as call:
+            assert adapter._remove_sync('SABnzbd_nzo_9', delete_files=delete_files) is in_history
+        want_params = {'name': 'delete', 'value': 'SABnzbd_nzo_9'}
+        if delete_files:
+            want_params['del_files'] = 1
+        assert call.call_args_list == [
+            (('queue',), want_params),
+            (('history',), want_params),
+        ]
+
+
 # ---------------------------------------------------------------------------
 # NZBGet
 # ---------------------------------------------------------------------------
