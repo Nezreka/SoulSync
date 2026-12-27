@@ -115,7 +115,9 @@ def _view(row, names=None):
            "count": about["count"], "state": SL.state(row, now), "created_at": row["created_at"],
            "open_by": row["open_by"], "opened_at": row["opened_at"], "watch_until": row["visit_until"],
            "ref_id": row["ref_id"], "season": row["season"], "art": SL.plain_picture(about["art"]), "playing": None,
-           "mode": row.get("mode"), "persistent": SL.is_standing(row), "claim": SL.claimed(row)}
+           "mode": row.get("mode"), "persistent": SL.is_playlist(row), "claim": SL.claimed(row)}
+    if SL.is_party(row):
+        out["count"] = PL.guests_here(row, now) if row["ended_at"] is None else 0
     if SL.is_playlist(row):
         # a playlist is renamed and grows after its link is made: say it as
         # it stands, not as it was
@@ -521,9 +523,11 @@ def party_take_back(song_id):
     """a song of their own that hasn't played yet"""
     def work(row, guest, party):
         from api.player import player_db
-        from core.player import listening
+        from core.player import listening, parties
         body = request.get_json(silent=True)
-        action = "remove" if not isinstance(body, dict) or body.get("action") != "dismiss" else "dismiss"
+        action = body.get("action") if isinstance(body, dict) else None
+        if action not in ("remove", "dismiss"):
+            raise parties.PartyError("Only the host can do that")
         return jsonify({"success": True, "party": _shown(
             listening.change_song(player_db(), party, guest, song_id, action), row, guest)})
     return _in_room(work)

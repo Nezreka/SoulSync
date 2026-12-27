@@ -1310,6 +1310,8 @@ A playlist's link stands until it's ended. `POST /api/share-links` with `{kind: 
 
 - `POST /api/share-links/<id>/rotate`: a new address for a playlist link, answered like a new link. It takes the old one's place with a new `id`; the old address, its visits, and every play and picture address handed out under it stop for good.
 
+A listening party's link lasts as long as the party. `POST /api/share-links` with `{kind: "party", id}`: the id of a party you host. Asking again answers with the same link. In a link, `state` is `live` or `ended` and `count` is how many are listening by it now. `DELETE` ends it and takes everyone who came by it out of the room.
+
 For the page at `/share/<token>` (no sign-in):
 
 - `GET /api/shared/<token>`: what it is, with `by` and `open_by`. Never uses the link up.
@@ -1317,6 +1319,15 @@ For the page at `/share/<token>` (no sign-in):
 - `POST /api/shared/<token>/claim` with `{public_key}`, signed with a server's connect identity (`X-Server-Id`, `X-Server-Timestamp`, `X-Server-Nonce`, `X-Server-Signature`): from now on only that server may follow the playlist. `403 claimed` when another one has it, `403 signature` when it isn't signed right. The page and playing stay open to anyone with the link. `POST /api/share-links/<id>/clear-claim` (yours, or an admin) opens it to every server again.
 - `POST /api/shared/<token>/open`: uses it up (a `stream` playlist link opens again and again, 24 hours each time; a `mirror` one is `400 view_only`). `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
 - With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
+
+For someone in a listening party by its link: `POST /api/shared/<token>/open` with `{name}` (up to 24 letters; they show as "name (guest)") answers with `key` and `party`, the room like in *Listening together* but with no numbers of anyone in it: `yours` marks their own songs. `429 full` past 20 guests. With the key as `X-Share-Key`:
+
+- `GET /api/shared/party?rev=N`: the room as it is now. `404 gone` when the party is over, `410 over` when they're not in it any more (the host asked them to go, or ended the link).
+- `POST /api/shared/party/chat` with `{kind: "chat"|"reaction", body}`.
+- `GET /api/shared/party/find?q=`: songs they could ask for, `403 host_only` where only the host adds. `POST /api/shared/party/songs` with `{tracks: [id]}`, one at a time, adds or suggests it by the host's rule. `POST /api/shared/party/songs/<song_id>` with `{action: "remove"|"dismiss"}` takes back their own.
+- `POST /api/shared/party/leave`.
+
+A guest never steers, hosts or keeps a party going, and only the songs in its queue play for them.
 
 #### Playlists followed on another server
 
@@ -1383,6 +1394,7 @@ A listening party is a watch party with music in it, on the same routes.
 - `POST /api/player/parties/<id>/songs` `{tracks: [ids], where?: "end"|"next"|"now"}`: `{party, added: "queue"|"suggested"}`.
 - `POST /api/player/parties/<id>/songs/<song_id>` `{action: "move"|"remove"|"accept"|"dismiss", before?}`: `{party}`.
 - `POST /api/player/parties/<id>/invite` `{invite: [profile ids]}`: tells more people about it, from anyone in it. Watch parties too. `{invited: [ids]}` leaves out the ones there already.
+- The host's answers have `guest_link`: `on`, `off`, or `no` when they may not share. Someone who came by that link (see *One-time share links*) is a member with `profile: {name, guest: true, guest_id}`. `DELETE /api/player/parties/<id>/guests/<guest_id>` (the host): out of the room, `{party}`.
 
 #### Guide channels and your lineup
 

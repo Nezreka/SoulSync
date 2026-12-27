@@ -23,6 +23,12 @@ import { Card, Row } from './kit';
 import p from './settings.module.css';
 
 function stateWords(link: ShareLink): string {
+  if (link.kind === 'party')
+    return link.state === 'ended'
+      ? 'Ended'
+      : link.count
+        ? `Live · ${link.count} listening by link`
+        : 'Live · nobody came in by link yet';
   if (link.persistent) {
     if (link.state === 'ended') return 'Ended';
     const how =

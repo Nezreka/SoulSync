@@ -239,6 +239,15 @@ def album_shows(db, row: Mapping[str, Any], album_id: int) -> bool:
 
 # ── coming in, and what's said ───────────────────────────────────────────
 
+def guests_here(row: Mapping[str, Any], now: float) -> int:
+    from core.player import parties
+    player = _player_db()
+    parties.ensure_schema(player)
+    with player._get_connection() as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {parties.MEMBERS_TABLE} WHERE party_id = ? AND profile_id <= ? "  # noqa: S608
+                            "AND seen_at > ?", (party_id(row), -_FIRST_GUEST, now - HERE_SEC)).fetchone()[0]
+
+
 def open_link(g, db, row: Mapping[str, Any], name: Any, *, now: float) -> Tuple[Dict[str, Any], str]:
     """(the link wearing this visit's hours, the visit key): one more in the room"""
     from core.player import parties
@@ -246,10 +255,7 @@ def open_link(g, db, row: Mapping[str, Any], name: Any, *, now: float) -> Tuple[
         raise SL._gone()
     standing(db, row)
     room, player = party_id(row), _player_db()
-    with player._get_connection() as conn:
-        here = conn.execute(f"SELECT COUNT(*) FROM {parties.MEMBERS_TABLE} WHERE party_id = ? AND profile_id <= ? "  # noqa: S608
-                            "AND seen_at > ?", (room, -_FIRST_GUEST, now - HERE_SEC)).fetchone()[0]
-    if here >= MAX_GUESTS:
+    if guests_here(row, now) >= MAX_GUESTS:
         raise SL.Shut(429, "full", "The room is full right now. Try again in a bit.")
     key = secrets.token_urlsafe(32)
     until = now + SL.WATCH_FOR
@@ -304,5 +310,5 @@ def may_say(guest: int, *, now: Optional[float] = None) -> bool:
 
 
 __all__ = ["KIND", "MODE", "MAX_GUESTS", "guest_id", "visit_of", "clean_name", "with_guests", "still_here", "party_id",
-           "link_for", "create", "standing", "forget_over", "items", "may_look", "album_shows", "open_link", "put_out",
+           "guests_here", "link_for", "create", "standing", "forget_over", "items", "may_look", "album_shows", "open_link", "put_out",
            "everyone_out", "may_say"]

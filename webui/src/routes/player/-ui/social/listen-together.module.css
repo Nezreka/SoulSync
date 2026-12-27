@@ -127,6 +127,31 @@
   font-size: calc(var(--u) * 0.82);
 }
 
+.guest {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: calc(var(--u) * 1.1);
+  align-items: center;
+  margin-top: calc(var(--u) * 0.8);
+}
+
+.code {
+  display: block;
+  width: calc(var(--u) * 9);
+  border-radius: var(--radius-md);
+}
+
+.guestText {
+  min-width: 0;
+}
+
+.guestActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.6);
+  margin-top: calc(var(--u) * 0.8);
+}
+
 .chat {
   display: grid;
   gap: calc(var(--u) * 0.3);

@@ -1,8 +1,10 @@
 /** the share page's own calls (api/share_links.py) */
 
 import type { ItemType, PlayItem } from '@/routes/player/-engine/types';
+import type { RoomCalls } from '@/routes/player/-lib/listening';
+import type { WatchParty } from '@/routes/player/-player.api';
 
-import { startShareVisit, SHARE_HEADER } from '@/platform/share-visit';
+import { shareHeaders, startShareVisit, SHARE_HEADER } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 /** one song of a playlist link, as a list shows it: a name, never a file */
@@ -14,7 +16,7 @@ export interface ShareTrackMeta {
 }
 
 export interface ShareCard {
-  kind: 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track' | 'playlist';
+  kind: 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track' | 'playlist' | 'party';
   title: string;
   subtitle: string;
   overview: string;
@@ -33,12 +35,16 @@ export interface ShareVisitAnswer extends ShareCard {
   items: PlayItem[];
   /** seconds since 1970 */
   watch_until: number;
+  /** a listening party's link: the room, and when it was asked for and came
+   *  (the clocks of the two are never the same) */
+  room?: { party: WatchParty; sent: number; got: number };
 }
 
 interface Wire extends ShareCard {
   key?: string;
   pictures: string;
   watch_until: number;
+  party?: WatchParty;
   items: (Omit<PlayItem, 'type'> & { type: ItemType })[];
 }
 
@@ -47,6 +53,8 @@ export class ShareError extends Error {
   constructor(
     message: string,
     readonly code: string,
+    /** like the player's own calls say it */
+    readonly response?: { status: number },
   ) {
     super(message);
   }
@@ -61,7 +69,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init,
       credentials: 'omit',
       cache: 'no-store',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: init.signal ?? AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
     throw new ShareError("Can't reach the server right now. Try again in a moment.", 'offline');
@@ -73,6 +81,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ShareError(
       body?.message ?? 'Something went wrong. Try again.',
       body?.error ?? 'failed',
+      { status: res.status },
     );
   return body;
 }
@@ -98,10 +107,11 @@ function keep(token: string, key: string | null) {
   }
 }
 
-function begin(key: string, body: Wire): ShareVisitAnswer {
+function begin(key: string, { party, ...body }: Wire, sent: number): ShareVisitAnswer {
   startShareVisit({ key, pictures: body.pictures });
   return {
     ...body,
+    room: party && { party, sent, got: Date.now() },
     art: picture(body.art),
     wide: picture(body.wide),
     items: body.items.map((i) => ({
@@ -120,22 +130,69 @@ export async function lookAtLink(token: string): Promise<ShareCard> {
   return { ...card, art: picture(card.art), wide: picture(card.wide) };
 }
 
-/** Play: the link is used up, and this tab has it */
-export async function openLink(token: string): Promise<ShareVisitAnswer> {
-  const body = await call<Wire>(`/api/shared/${encodeURIComponent(token)}/open`, {
-    method: 'POST',
-  });
+const json = (body: object): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** Play: the link is used up, and this tab has it. ``name``: who comes into
+ *  a listening party */
+export async function openLink(token: string, name?: string): Promise<ShareVisitAnswer> {
+  const sent = Date.now();
+  const body = await call<Wire>(
+    `/api/shared/${encodeURIComponent(token)}/open`,
+    name === undefined ? { method: 'POST' } : json({ name }),
+  );
   keep(token, body.key!);
-  return begin(body.key!, body);
+  return begin(body.key!, body, sent);
 }
+
+/** the key opens nothing any more */
+export const forgetVisit = (token: string) => keep(token, null);
+
+// ── a listening party's guest ─────────────────────────────────────────
+
+export interface FoundSong {
+  track_id: number;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  artwork: string | null;
+  duration_ms: number;
+}
+
+const inRoom = <T>(path: string, init: RequestInit = {}) => {
+  // read when it's sent: a guest who comes in again has another key
+  const { headers, ...rest } = init;
+  return call<T>(`/api/shared/party${path}`, {
+    ...rest,
+    headers: { ...(headers as Record<string, string>), ...shareHeaders('/api/shared/party') },
+  });
+};
+
+export const guestCalls: RoomCalls = {
+  get: async (_, rev) =>
+    (await inRoom<{ party: WatchParty }>(rev === undefined ? '' : `?rev=${rev}`)).party,
+  addSongs: (_, tracks) => inRoom('/songs', json({ tracks })),
+  changeSong: async (_, song, action) =>
+    (await inRoom<{ party: WatchParty }>(`/songs/${song}`, json({ action }))).party,
+  chat: (_, kind, body) => inRoom('/chat', json({ kind, body })),
+  leave: async () => void (await inRoom('/leave', json({}))),
+  state: () => Promise.reject(new Error('Only the host can control the music here')),
+};
+
+export const findSongs = async (q: string, signal?: AbortSignal) =>
+  (await inRoom<{ songs: FoundSong[] }>(`/find?q=${encodeURIComponent(q)}`, { signal })).songs;
 
 /** this tab opened it before (a refresh): the same thing again, or null */
 export async function comeBack(token: string): Promise<ShareVisitAnswer | null> {
   const key = savedKey(token);
   if (!key) return null;
+  const sent = Date.now();
   try {
     const body = await call<Wire>('/api/shared/visit', { headers: { [SHARE_HEADER]: key } });
-    return begin(key, body);
+    return begin(key, body, sent);
   } catch (e) {
     if (e instanceof ShareError && e.code === 'over') keep(token, null);
     throw e;

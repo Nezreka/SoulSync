@@ -51,7 +51,8 @@ def _host(party, pid=1):
 def test_a_guest_comes_in_by_name_and_hears_what_the_room_hears(shelf):
     party = _start(shelf, "one", "two")
     shared = _invite(party)
-    assert shared["link"]["persistent"] and shared["link"]["kind"] == "party"
+    # it can't be swapped for a new address, so it doesn't say it can
+    assert shared["link"]["kind"] == "party" and shared["link"]["state"] == "live" and not shared["link"]["persistent"]
     # the door says what it is, not who's in there or what's on
     door = _anyone(shared["path"].replace("/share/", "/api/shared/")).get_json()
     assert (door["title"], door["kind"], door["count"], door.get("items")) == ("Friday", "party", 0, None)
@@ -62,6 +63,8 @@ def test_a_guest_comes_in_by_name_and_hears_what_the_room_hears(shelf):
     assert [s["title"] for s in room["music"]["songs"]] == ["First", "Second"]
     assert not room["is_host"] and not room["can_control"]
     # the host sees them come, by the name they gave and as a guest
+    assert [li["count"] for li in _as(1).get("/api/share-links").get_json()["links"]
+            if li["id"] == shared["link"]["id"]] == [1]
     seen = _host(party)
     guest = next(m for m in seen["members"] if not m["you"])
     assert guest["profile"]["name"] == "Ann of the North, with a (guest)" and guest["profile"]["guest"]
@@ -151,6 +154,17 @@ def test_suggesting_and_adding_go_by_the_hosts_rules(shelf):
     assert [s["yours"] for s in mine] == [True]
     assert _ask(ann, f"/songs/{mine[0]['id']}", "POST", json={"action": "dismiss"}).status_code == 200
     assert _host(party)["music"]["suggestions"] == []
+
+
+def test_a_guests_own_song_goes_out_and_is_never_moved(shelf):
+    party = _start(shelf, "one", "two", adds="everyone")
+    ann = _come(_invite(party))
+    songs = _ask(ann, "/songs", "POST", json={"tracks": [shelf["one"]]}).get_json()["party"]["music"]["songs"]
+    assert [s["yours"] for s in songs] == [False, False, True]
+    assert _ask(ann, f"/songs/{songs[2]['id']}", "POST", json={"action": "move"}).status_code == 400
+    assert len(_host(party)["music"]["songs"]) == 3
+    assert _ask(ann, f"/songs/{songs[2]['id']}", "POST", json={"action": "remove"}).status_code == 200
+    assert len(_host(party)["music"]["songs"]) == 2
 
 
 def test_only_the_host_adds(shelf):

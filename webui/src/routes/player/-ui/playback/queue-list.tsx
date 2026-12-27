@@ -7,6 +7,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 import type { PlayItem } from '../../-engine/types';
 
@@ -59,7 +61,10 @@ export function QueueList({
   const orders = !room || steers(room.party);
   const me = room?.party.members.find((m) => m.you)?.profile_id;
   const mine = (item: PlayItem) =>
-    orders || room.songs.some((x) => x.id === item.roomSong && x.added_by === me);
+    orders ||
+    room.songs.some(
+      (x) => x.id === item.roomSong && (x.yours ?? (x.added_by === me && !visiting())),
+    );
 
   const list = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<{ item: PlayItem; from: number; to: number } | null>(null);

@@ -790,7 +790,8 @@ export interface WatchPartyLobbyTrack {
 
 export interface WatchPartyMember {
   profile_id: number;
-  profile: WatchingSession['profile'];
+  /** ``guest_id``: someone who came by the host's link */
+  profile: WatchingSession['profile'] & { guest?: boolean; guest_id?: number };
   status: 'rsvp' | 'joined';
   ready: boolean;
   joined_at: number;
@@ -837,6 +838,9 @@ export interface WatchParty {
   status: 'scheduled' | 'lobby' | 'playing' | 'paused' | 'ended';
   scheduled_for: number | null;
   control_mode: 'host' | 'everyone';
+  /** said to a listening party's host: is there a link for people with no
+   *  account, or may this profile not share */
+  guest_link?: 'no' | 'off' | 'on';
   position: number;
   position_at: number;
   live_position: number;
@@ -861,6 +865,8 @@ export interface PartySong {
   artwork: string | null;
   duration_ms: number;
   added_by: number;
+  /** said to a guest by link, who gets no numbers of people */
+  yours?: boolean;
   profile: WatchingSession['profile'];
   may_play: boolean;
 }
@@ -961,6 +967,9 @@ export const watchPartyApi = {
   invite: async (partyId: string, profileIds: number[]): Promise<void> => {
     await readJson(apiClient.post(partyUrl(partyId, '/invite'), { json: { invite: profileIds } }));
   },
+  /** someone who came by link has to go */
+  putGuestOut: (partyId: string, guest: number): Promise<WatchParty> =>
+    partyOf(apiClient.delete(partyUrl(partyId, `/guests/${guest}`))),
   leave: async (partyId: string): Promise<void> => {
     await readJson(apiClient.post(partyUrl(partyId, '/leave')));
   },

@@ -425,6 +425,8 @@ OPTED_IN = {
     "player.delete_watch_party": A.PLAYBACK,
     "player_listening.add_party_songs": A.PLAYBACK,
     "player_listening.change_party_song": A.PLAYBACK,
+    # a phone's host asks someone who came by their link to go
+    "player_listening.put_party_guest_out": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
     # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
     "player.collection_placement": A.PLAYBACK,

@@ -5,10 +5,11 @@
  * -lib/listening.ts.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 
 import { currentPlace } from '@/platform/place';
+import { QrImage } from '@/platform/qr/qr-image';
 import { visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
@@ -24,8 +25,10 @@ import {
   joinListening,
   leaveListening,
   type ListeningRoom,
+  putGuestOut,
   roomBefore,
   roomNow,
+  sayInRoom,
   showListeningRoom,
   startListening,
   steers,
@@ -34,11 +37,14 @@ import {
   useListeningSheet,
 } from '../../-lib/listening';
 import { songCount } from '../../-lib/playlists';
+import { createShareLink, endShareLink, shareLinksQuery } from '../../-lib/share-links';
 import { socialPeopleQuery, watchPartyApi } from '../../-player.api';
 import { CheckIcon } from '../icons';
 import { notify } from '../notice';
 import { usePlayer } from '../playback/use-player';
 import { Choices, Row } from '../settings/kit';
+import { CopyLink, Made } from '../share-link';
+import c from '../share-link.module.css';
 import { Sheet } from '../sheet';
 import f from '../sheet.module.css';
 import { Avatar } from './avatar';
@@ -250,12 +256,12 @@ function copyInvite(id: string) {
     .catch(() => window.prompt('Copy this invite link', link));
 }
 
-function SongLine({
+export function SongLine({
   song,
   line,
   children,
 }: {
-  song: PartySong | null;
+  song: Pick<PartySong, 'title' | 'artist' | 'artwork' | 'may_play'> | null;
   line?: string;
   children?: React.ReactNode;
 }) {
@@ -275,21 +281,22 @@ function SongLine({
   );
 }
 
-function Chat({ room }: { room: ListeningRoom }) {
+export function Chat({ room }: { room: ListeningRoom }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const messages = room.party.messages;
   const last = messages.at(-1)?.id;
   useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'nearest' });
+    // the chat alone: scrolling to its last line took the whole page along
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [last]);
   const send = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!text.trim() || sending) return;
     setSending(true);
     try {
-      await watchPartyApi.chat(room.party.id, 'chat', text.trim());
+      await sayInRoom(text.trim());
       setText('');
     } catch (err) {
       notify(err instanceof Error && err.message ? err.message : "That didn't send", 'error');
@@ -300,7 +307,7 @@ function Chat({ room }: { room: ListeningRoom }) {
   return (
     <>
       <h3 className={s.label}>Chat</h3>
-      <div className={s.chat} role="log" aria-label="Chat">
+      <div className={s.chat} role="log" aria-label="Chat" ref={box}>
         {messages.map((m) => (
           <p
             key={m.id}
@@ -310,7 +317,6 @@ function Chat({ room }: { room: ListeningRoom }) {
             <span className={s.who}>{m.you ? 'You' : m.profile.name}</span> {m.body}
           </p>
         ))}
-        <div ref={end} />
       </div>
       <form className={s.say} onSubmit={(ev) => void send(ev)}>
         <input
@@ -325,6 +331,166 @@ function Chat({ room }: { room: ListeningRoom }) {
           Send
         </button>
       </form>
+    </>
+  );
+}
+
+/** who's listening. the host can ask someone who came by link to go */
+export function Listeners({ room }: { room: ListeningRoom }) {
+  const here = peopleHere(room);
+  const putOut = async (guest: number, name: string) => {
+    if (await putGuestOut(guest))
+      notify(`${name} is out. The link still works until you turn it off`);
+  };
+  return (
+    <>
+      <h3 className={s.label}>
+        {here.length === 1 ? 'Only you so far' : `${here.length} listening`}
+      </h3>
+      <ul className={s.people}>
+        {here.map((m) => {
+          const guest = room.party.is_host ? m.profile.guest_id : undefined;
+          return (
+            <li key={m.profile_id}>
+              <Avatar who={m.profile} size={32} />
+              <span>{m.you ? 'You' : m.profile.name}</span>
+              {m.is_host ? <span className={s.host}>Host</span> : null}
+              {guest ? (
+                <button
+                  type="button"
+                  className={s.no}
+                  aria-label={`Ask ${m.profile.name} to leave`}
+                  title="Out of the room"
+                  data-not-first
+                  onClick={() => void putOut(guest, m.profile.name)}
+                  data-nav
+                >
+                  ×
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** what others asked for: yours to take back, and to answer if you steer */
+export function Suggestions({ room }: { room: ListeningRoom }) {
+  const { party, suggestions } = room;
+  const mine = steers(party);
+  if (!suggestions.length) return null;
+  return (
+    <>
+      <h3 className={s.label}>Suggested</h3>
+      <ul className={s.suggestions}>
+        {suggestions.map((x) => {
+          const own = x.yours ?? party.members.some((m) => m.you && m.profile_id === x.added_by);
+          const name = x.title ?? 'this song';
+          return (
+            <li key={x.id}>
+              <SongLine
+                song={x}
+                line={`${x.artist ?? ''}${x.artist ? ' · ' : ''}${own ? 'from you' : `from ${x.profile.name}`}`}
+              >
+                {mine ? (
+                  <button
+                    type="button"
+                    className={f.btn}
+                    aria-label={`Add ${name} to the queue`}
+                    onClick={() => void changeRoomSong(x.id, 'accept')}
+                    data-nav
+                  >
+                    Add
+                  </button>
+                ) : null}
+                {mine || own ? (
+                  <button
+                    type="button"
+                    className={s.no}
+                    aria-label={own && !mine ? `Take back ${name}` : `Turn down ${name}`}
+                    onClick={() => void changeRoomSong(x.id, 'dismiss')}
+                    data-nav
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </SongLine>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** a link for someone with no account here: a browser is all they need */
+function GuestLink({ room }: { room: ListeningRoom }) {
+  const { id, title, guest_link: link } = room.party;
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+  // the same party has the same link, so asking again shows it again
+  const make = useMutation({
+    mutationFn: () => createShareLink({ kind: 'party', id, title }),
+    onSuccess: refresh,
+  });
+  const end = useMutation({
+    mutationFn: (n: number) => endShareLink(n),
+    onSuccess: () => {
+      make.reset();
+      void refresh();
+    },
+  });
+  if (!room.party.is_host || !link || link === 'no') return null;
+  const made = make.data;
+  const problem = make.error ?? end.error;
+  return (
+    <>
+      <h3 className={s.label}>People without an account</h3>
+      <p className={s.how}>
+        A link lets anyone in by name, in their browser. They hear the songs of this party and
+        nothing else, and it ends with the party.
+      </p>
+      {made ? (
+        <>
+          <div className={s.guest}>
+            <QrImage className={s.code} text={made.url} label="A code to scan, for the same link" />
+            <span className={s.guestText}>
+              <Made made={made} once={false} />
+            </span>
+          </div>
+          <div className={s.guestActs}>
+            <CopyLink url={made.url} title={title} />
+            <button
+              type="button"
+              className={c.end}
+              disabled={end.isPending}
+              onClick={() => end.mutate(made.link.id)}
+              data-nav
+            >
+              {end.isPending ? 'Turning it off…' : 'Turn the link off'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className={s.guestActs}>
+          <button
+            type="button"
+            className={f.btn}
+            disabled={make.isPending}
+            onClick={() => make.mutate()}
+            data-nav
+          >
+            {make.isPending ? 'One moment…' : link === 'on' ? 'Show the link' : 'Make a link'}
+          </button>
+        </div>
+      )}
+      {problem ? (
+        <p className={f.error} role="alert">
+          {problem.message}
+        </p>
+      ) : null}
     </>
   );
 }
@@ -356,11 +522,9 @@ function InviteMore({ room }: { room: ListeningRoom }) {
 }
 
 function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void }) {
-  const { party, suggestions } = room;
+  const { party } = room;
   const music = party.music;
-  const here = peopleHere(room);
   const { song } = roomNow(room);
-  const mine = steers(party);
   const added = song && !party.members.find((m) => m.profile_id === song.added_by)?.is_host;
   return (
     <Sheet
@@ -409,18 +573,7 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
         }
       />
 
-      <h3 className={s.label}>
-        {here.length === 1 ? 'Only you so far' : `${here.length} listening`}
-      </h3>
-      <ul className={s.people}>
-        {here.map((m) => (
-          <li key={m.profile_id}>
-            <Avatar who={m.profile} size={32} />
-            <span>{m.you ? 'You' : m.profile.name}</span>
-            {m.is_host ? <span className={s.host}>Host</span> : null}
-          </li>
-        ))}
-      </ul>
+      <Listeners room={room} />
 
       {party.is_host ? (
         <>
@@ -451,50 +604,11 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
         </p>
       )}
 
-      {suggestions.length ? (
-        <>
-          <h3 className={s.label}>Suggested</h3>
-          <ul className={s.suggestions}>
-            {suggestions.map((x) => {
-              const own = party.members.some((m) => m.you && m.profile_id === x.added_by);
-              const name = x.title ?? 'this song';
-              return (
-                <li key={x.id}>
-                  <SongLine
-                    song={x}
-                    line={`${x.artist ?? ''}${x.artist ? ' · ' : ''}${own ? 'from you' : `from ${x.profile.name}`}`}
-                  >
-                    {mine ? (
-                      <button
-                        type="button"
-                        className={f.btn}
-                        aria-label={`Add ${name} to the queue`}
-                        onClick={() => void changeRoomSong(x.id, 'accept')}
-                        data-nav
-                      >
-                        Add
-                      </button>
-                    ) : null}
-                    {mine || own ? (
-                      <button
-                        type="button"
-                        className={s.no}
-                        aria-label={own && !mine ? `Take back ${name}` : `Turn down ${name}`}
-                        onClick={() => void changeRoomSong(x.id, 'dismiss')}
-                        data-nav
-                      >
-                        ×
-                      </button>
-                    ) : null}
-                  </SongLine>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      ) : null}
+      <Suggestions room={room} />
 
       <InviteMore room={room} />
+
+      <GuestLink room={room} />
 
       <Chat room={room} />
     </Sheet>
@@ -542,6 +656,8 @@ export function ListenTogetherButton({
   const look = className && !beside ? className : `${s.pill} ${className}`;
   const state = usePlayer();
   const room = useListening();
+  // a guest's page is the room itself
+  if (visiting()) return null;
   if (room) {
     const n = peopleHere(room).length;
     return (

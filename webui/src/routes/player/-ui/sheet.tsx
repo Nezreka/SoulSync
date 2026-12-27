@@ -36,10 +36,10 @@ export function Sheet({
   closeRef.current = onClose;
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
-    // the first field, else the first button
+    // the first field, else the first button (one that puts someone out isn't it)
     const first =
       (calm ? null : panel.current?.querySelector<HTMLElement>('input, textarea, select')) ??
-      panel.current?.querySelector<HTMLElement>('button:not([data-close])');
+      panel.current?.querySelector<HTMLElement>('button:not([data-close], [data-not-first])');
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;

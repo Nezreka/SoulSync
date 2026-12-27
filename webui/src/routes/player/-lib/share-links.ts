@@ -14,7 +14,8 @@ export type ShareLinkKind =
   | 'episode'
   | 'album'
   | 'track'
-  | 'playlist';
+  | 'playlist'
+  | 'party';
 
 /** a playlist link's kind: the list of songs only, or playing from here */
 export type ShareLinkMode = 'mirror' | 'stream';

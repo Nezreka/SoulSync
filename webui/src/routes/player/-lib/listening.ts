@@ -11,6 +11,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { RoomAct, Status } from '../-engine/engine';
 import type { PlayItem } from '../-engine/types';
 
@@ -30,6 +32,13 @@ const TURN = 2.5;
 /** a seek needs a moment before it can be told whether it helped */
 const SEEK_REST_MS = 3_000;
 const PLAY_TRIES = 3;
+const OVER = 'The listening party is over';
+
+/** what a room is asked. a guest by link has their own few (share/party.ts) */
+export type RoomCalls = Pick<
+  typeof watchPartyApi,
+  'get' | 'addSongs' | 'changeSong' | 'chat' | 'leave' | 'state'
+>;
 
 export interface ListeningRoom {
   party: WatchParty;
@@ -126,6 +135,11 @@ export function stepTo(here: Here, there: Place, length: number, seeked = false)
 // ── the room this player is in ────────────────────────────────────────
 
 let room: ListeningRoom | null = null;
+let calls: RoomCalls = watchPartyApi;
+/** out of the room, and why; without words they left by themselves */
+let out: (words?: string) => void = (words) => {
+  if (words) notify(words);
+};
 let sheet: 'room' | null = null;
 let clock = { offset: 0, trip: Infinity, at: 0 };
 /** an answer asked for before the last thing done here is old news */
@@ -169,7 +183,8 @@ export function showListeningRoom(open = true) {
   emit();
 }
 
-export const steers = (party: WatchParty) => party.is_host || party.control_mode === 'everyone';
+export const steers = (party: WatchParty) =>
+  party.is_host || (party.control_mode === 'everyone' && !visiting());
 
 const now = () => Date.now() / 1000 + clock.offset;
 
@@ -196,7 +211,8 @@ export function roomItem(x: PartySong): PlayItem {
     title: x.title ?? '',
     subtitle: x.artist ?? undefined,
     artwork: x.artwork,
-    href: x.album_id ? `/player/music/album/${x.album_id}` : undefined,
+    // a guest has no pages to go to
+    href: x.album_id && !visiting() ? `/player/music/album/${x.album_id}` : undefined,
     parentId: x.album_id ? String(x.album_id) : undefined,
     parentTitle: x.album ?? undefined,
     duration: seconds,
@@ -278,7 +294,7 @@ function take(party: WatchParty, sent: number, got: number) {
     clock = { offset: party.server_now - (sent + got) / 2000, trip, at: got };
   if (party.status === 'ended' || !party.music) {
     leave();
-    notify('The listening party is over');
+    out(OVER);
     return;
   }
   const { songs, suggestions } = party.music;
@@ -320,14 +336,14 @@ async function poll() {
   const asked = done;
   const sent = Date.now();
   try {
-    const got = await watchPartyApi.get(party.id, room.songs.length ? party.music?.rev : undefined);
+    const got = await calls.get(party.id, room.songs.length ? party.music?.rev : undefined);
     if (room?.party.id === party.id && asked === done) take(got, sent, Date.now());
   } catch (e) {
     // no answer: the clock knows the way. a room that's gone is another matter
-    const gone = (e as { response?: { status?: number } } | null)?.response?.status === 404;
-    if (gone && room?.party.id === party.id) {
+    const status = (e as { response?: { status?: number } } | null)?.response?.status;
+    if ((status === 404 || status === 410) && room?.party.id === party.id) {
       leave();
-      notify('The listening party is over');
+      out(status === 410 && e instanceof Error ? e.message : OVER);
     }
   } finally {
     polling = false;
@@ -357,10 +373,10 @@ async function ask<T>(
   }
 }
 
-type Change = Parameters<typeof watchPartyApi.state>[1];
+type Change = Parameters<RoomCalls['state']>[1];
 export const tellRoom = (change: Change) =>
   ask(
-    (id) => watchPartyApi.state(id, change),
+    (id) => calls.state(id, change),
     (p) => p,
   );
 
@@ -370,9 +386,20 @@ export const changeRoomSong = (
   before?: number | null,
 ) =>
   ask(
-    (id) => watchPartyApi.changeSong(id, song, action, before),
+    (id) => calls.changeSong(id, song, action, before),
     (p) => p,
   );
+
+/** someone who came by link has to go */
+export const putGuestOut = (guest: number) =>
+  ask(
+    (id) => watchPartyApi.putGuestOut(id, guest),
+    (p) => p,
+  );
+
+export const sayInRoom = async (text: string) => {
+  if (room) await calls.chat(room.party.id, 'chat', text);
+};
 
 /** the songs of these a room can play: ones in the library */
 function shareable(items: readonly PlayItem[]): number[] {
@@ -381,25 +408,29 @@ function shareable(items: readonly PlayItem[]): number[] {
     .map((x) => Number(x.id));
 }
 
-async function addSongs(items: readonly PlayItem[], how: 'end' | 'next' | 'now') {
-  if (!room) return;
+export async function addSongs(
+  items: readonly PlayItem[],
+  how: 'end' | 'next' | 'now',
+): Promise<boolean> {
+  if (!room) return false;
   if (room.party.music?.can_add === 'no') {
     notify('Only the host adds songs here');
-    return;
+    return false;
   }
   const tracks = shareable(items);
   if (!tracks.length) {
     notify('Only songs in the library can play here');
-    return;
+    return false;
   }
   const answer = await ask(
-    (id) => watchPartyApi.addSongs(id, tracks, how),
+    (id) => calls.addSongs(id, tracks, how),
     (a) => a.party,
   );
-  if (!answer) return;
+  if (!answer) return false;
   const what = tracks.length > 1 ? `${tracks.length} songs` : (items[0]?.title ?? 'It');
   if (answer.added === 'suggested') notify(`Suggested ${what} to the host`);
   else if (how !== 'now') notify(`Added ${what} for everyone`);
+  return true;
 }
 
 const onlyHost = () => notify('Only the host can control the music here');
@@ -506,7 +537,7 @@ function enter(party: WatchParty, sent: number, got: number) {
   played = getEngine().getState().status === 'playing';
   room = { party, songs: [], suggestions: party.music?.suggestions ?? [], away: false };
   getEngine().setRoom(act);
-  remember(party.id);
+  if (!visiting()) remember(party.id);
   timers = [window.setInterval(() => void poll(), POLL_MS), window.setInterval(follow, FOLLOW_MS)];
   take(party, sent, got);
 }
@@ -527,7 +558,20 @@ function leave() {
 export async function leaveListening() {
   const id = room?.party.id;
   leave();
-  if (id) await watchPartyApi.leave(id).catch(() => undefined);
+  if (!id) return;
+  out();
+  await calls.leave(id).catch(() => undefined);
+}
+
+/** in by a link, with the few calls that has. ``gone``: out again, and why */
+export function enterAsGuest(
+  { party, sent, got }: { party: WatchParty; sent: number; got: number },
+  theirs: RoomCalls,
+  gone: (words?: string) => void,
+) {
+  calls = theirs;
+  out = gone;
+  enter(party, sent, got);
 }
 
 /** the host is done: over for everyone */

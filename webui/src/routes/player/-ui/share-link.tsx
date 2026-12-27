@@ -61,6 +61,7 @@ const KIND: Record<ShareLinkKind, string> = {
   album: 'Album',
   track: 'Song',
   playlist: 'Playlist',
+  party: 'Listening party',
 };
 
 const MODES: { id: ShareLinkMode; name: string; sub: string }[] = [
@@ -191,7 +192,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
   );
 }
 
-function Made({ made, once }: { made: NewShareLink; once: boolean }) {
+export function Made({ made, once }: { made: NewShareLink; once: boolean }) {
   return (
     <>
       <input

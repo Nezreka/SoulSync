@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   said: [] as { text: string; act?: { label: string; run: () => void } }[],
   people: [] as { id: number; name: string }[],
   social: true,
+  link: vi.fn(),
+  endLink: vi.fn(),
   engine: {} as Record<string, ReturnType<typeof vi.fn>>,
 }));
 
@@ -36,7 +38,18 @@ vi.mock('../../-player.api', async (original) => ({
   watchPartyApi: new Proxy({}, { get: (_t, k: string) => h.api[k] }),
 }));
 
-import { joinListening, leaveListening, listeningRoom } from '../../-lib/listening';
+vi.mock('../../-lib/share-links', async (original) => ({
+  ...(await original<object>()),
+  createShareLink: (ask: object) => h.link(ask),
+  endShareLink: (id: number) => h.endLink(id),
+}));
+
+import {
+  joinListening,
+  leaveListening,
+  listeningRoom,
+  showListeningRoom,
+} from '../../-lib/listening';
 import { QueuePanel } from '../playback/queue-panel';
 import { ListenTogetherButton, ListenTogetherHost, openListenTogether } from './listen-together';
 import { ListeningParties } from './listening-parties';
@@ -138,6 +151,7 @@ beforeEach(() => {
     'remove',
     'chat',
     'invite',
+    'putGuestOut',
   ])
     h.api[k] = vi.fn(async () => party());
 });
@@ -270,6 +284,68 @@ describe('the room', () => {
       fireEvent.click(within(sheet).getByRole('button', { name: 'Leave' }));
     });
     expect(h.api.leave).toHaveBeenCalledWith('room');
+  });
+
+  it('the host makes a link for people with no account, and turns it off', async () => {
+    h.link.mockResolvedValue({
+      link: { id: 7, kind: 'party', title: 'Friday' },
+      url: 'https://music.example/share/tok',
+      reach: 'home',
+      no_login: false,
+    });
+    h.endLink.mockResolvedValue({ success: true });
+    show(<ListenTogetherHost />);
+    await inRoom(party({ guest_link: 'off' }));
+    act(() => showListeningRoom());
+    fireEvent.click(await screen.findByRole('button', { name: 'Make a link' }));
+    expect(await screen.findByRole('textbox', { name: 'The link' })).toHaveValue(
+      'https://music.example/share/tok',
+    );
+    expect(h.link).toHaveBeenCalledWith({ kind: 'party', id: 'room', title: 'Friday' });
+    expect(screen.getByRole('img', { name: 'A code to scan, for the same link' })).toBeTruthy();
+    expect(screen.getByText(/only opens on your home network/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn the link off' }));
+    await waitFor(() => expect(h.endLink).toHaveBeenCalledWith(7));
+    expect(await screen.findByRole('button', { name: /Make a link/ })).toBeTruthy();
+  });
+
+  it.each([
+    ['the host may not share', { guest_link: 'no' as const }],
+    ["an older server doesn't say", {}],
+    ['a member', { is_host: false, guest_link: 'on' as const }],
+  ])('no link for people without an account: %s', async (_, over) => {
+    show(<ListenTogetherHost />);
+    await inRoom(party(over));
+    act(() => showListeningRoom());
+    expect(await screen.findByText('Chat')).toBeTruthy();
+    expect(screen.queryByText('People without an account')).toBeNull();
+  });
+
+  it('only the host can ask someone who came by link to go', async () => {
+    const guest = (you: boolean) => {
+      const p = party({ is_host: !you });
+      p.members.push({
+        ...p.members[1],
+        profile_id: -9,
+        you: false,
+        profile: { name: 'Ann (guest)', guest: true, guest_id: 31 },
+      });
+      return p;
+    };
+    show(<ListenTogetherHost />);
+    await inRoom(guest(false));
+    act(() => showListeningRoom());
+    const putOut = await screen.findByRole('button', { name: 'Ask Ann (guest) to leave' });
+    // opening the room doesn't put a finger on it
+    expect(putOut).not.toHaveFocus();
+    fireEvent.click(putOut);
+    await waitFor(() => expect(h.api.putGuestOut).toHaveBeenCalledWith('room', 31));
+    expect(screen.queryByRole('button', { name: 'Ask Ben to leave' })).toBeNull();
+    await act(async () => leaveListening());
+    await inRoom(guest(true));
+    act(() => showListeningRoom());
+    expect(await screen.findByText('Ann (guest)')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Ask .* to leave/ })).toBeNull();
   });
 
   it("a song that isn't for them is not named", async () => {

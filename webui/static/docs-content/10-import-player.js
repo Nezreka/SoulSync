@@ -216,6 +216,8 @@ You only see your own profile's browsers. A channel or a listening party can't b
 **Listen together** in the menu of an album, a playlist or a mix, or in the player while music plays, starts a listening party: everyone hears the same song at the same moment, each on their own device. Pick who to invite, and who adds songs: only you, everyone, or others suggest and you take what you like. Who's listening, the queue and a chat are one press away.
 
 Music that's running shows under **Listening together** on the watching page, for anyone who may join. Pausing on your own only pauses you: press play and you're back where everyone is. If the host leaves, somebody else takes over. A song a profile isn't allowed to hear stays silent for that profile, without its name.
+
+People without an account can come too. As the host, open the party and press **Make a link** under **People without an account**, then send the link or let them scan the code. They type a name and listen in their browser, on a phone or a computer. They hear the songs of this party and nothing else, they can chat, and where you let others add songs they can suggest or add some. They can't skip or pause for the others. The × beside someone's name asks them to go, **Turn the link off** takes out everyone who came by it, and the link ends with the party. Making one needs **Share links** in your permissions; admins always have it.
 `
         },
         {
@@ -726,6 +728,8 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
 
 A playlist is different: **Share a link** on one of yours makes a link that keeps working until you end it. **List only** shows the songs and plays nothing; **Play from here** lets them play it from your server, 24 hours each time they open it. **New link** in Shared links swaps the address for a new one, and the old one stops.
+
+A listening party has a link of its own, made in the party: see **Listen together**.
 
 Someone with a SoulSync of their own can follow that playlist from there: see **Playlists from Other Servers**.
 
