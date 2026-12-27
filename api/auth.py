@@ -184,11 +184,15 @@ def require_api_key(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         # a per-profile key was checked and its profile stamped by the
-        # profile key gate (web_server._profile_key_gate). only an admin
-        # profile's admin key gets this far; anything else stops here too
+        # profile key gate (web_server._profile_key_gate). an admin profile's
+        # admin key gets this far, and a member's for its own lists and the
+        # searches; anything else stops here too
         profile_key = getattr(g, "profile_key", None)
         if profile_key is not None:
-            if profile_key.get("scope") != SCOPE_ADMIN or not getattr(g, "is_admin", False):
+            from core.security.profile_keys import v1_own
+            admin = profile_key.get("scope") == SCOPE_ADMIN and getattr(g, "is_admin", False)
+            rule = request.url_rule.rule if request.url_rule is not None else ""
+            if not admin and v1_own(request.method, rule) is None:
                 return api_error("INSUFFICIENT_SCOPE", "This API key can't use /api/v1. "
                                  "Use an admin key from Settings.", 403)
             return f(*args, **kwargs)

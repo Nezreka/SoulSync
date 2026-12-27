@@ -3553,7 +3553,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             finally:
                 release_perfect_run_slot(assigned_id)
 
-        threading.Thread(target=_bg, name=f"make-perfect-{assigned_id[:8]}", daemon=True).start()
+        threading.Thread(target=carrying_scope(_bg), name=f"make-perfect-{assigned_id[:8]}",
+                         daemon=True).start()
         return jsonify({"success": True, "run_id": assigned_id, "status": "queued"})
 
     @_route("/api/library/v2/make-it-perfect/runs/<run_id>")
@@ -8190,6 +8191,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         lib2_bootstrap.run_deferred_backfills(get_database())
                     except Exception as conv_err:  # noqa: BLE001 - retries next start
                         logger.warning("Library convergence after import failed: %s", conv_err)
+                # no carrying_scope here: this is the whole library's pass, and
+                # parts of it run once per import. under the caller's own library
+                # it would skip the rest and still be marked done
                 threading.Thread(target=_converge, name="lib2-converge", daemon=True).start()
             except Exception as e:  # noqa: BLE001
                 logger.error("Library import failed: %s", e, exc_info=True)

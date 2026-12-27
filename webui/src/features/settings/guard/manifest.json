@@ -9557,6 +9557,24 @@
       "asked": "7",
       "showsEndpoint": "/api/discovery/lookback-period"
     },
+    "#discover-pool-keep-days": {
+      "sel": "#discover-pool-keep-days",
+      "kind": "select",
+      "only": "music",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "365",
+      "to": "30",
+      "saves": {
+        "settings": {
+          "discover": {
+            "pool_keep_days": 30
+          }
+        }
+      },
+      "asked": "30",
+      "shows": ["discover.pool_keep_days"]
+    },
     "#discovery-hemisphere": {
       "sel": "#discovery-hemisphere",
       "kind": "radiogroup",
@@ -17951,7 +17969,7 @@
     "#stg-view-discovery-recommendations \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-discovery-recommendations",
-      "count": 6,
+      "count": 7,
       "sides": ["music", "video"],
       "scenario": "music"
     },

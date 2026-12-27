@@ -725,6 +725,8 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
             body: `
 Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
 
+A playlist is different: **Share a link** on one of yours makes a link that keeps working until you end it. **List only** shows the songs and plays nothing; **Play from here** lets them play it from your server, 24 hours each time they open it. **New link** in Shared links swaps the address for a new one, and the old one stops.
+
 - **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
 - They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
 - The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.

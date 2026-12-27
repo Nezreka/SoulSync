@@ -4768,6 +4768,47 @@ def test_a_forced_import_still_runs_over_a_converged_library(api, monkeypatch):
         time.sleep(0.01)
 
 
+def test_the_pass_after_an_import_is_never_one_persons_library(api, monkeypatch):
+    """#3067: it merges twins once per import. run inside the library the admin
+    had picked, it looked at that one alone and was marked done for the rest"""
+    import threading
+    from core.library2 import artwork, bootstrap as lib2_bootstrap, completeness
+    from core.library2 import importer, tag_cache
+    from core.library_scope import current_library_scope, reset_library_scope, set_library_scope
+    from api import library_v2 as api_module
+
+    client, _db, _ids = api
+    scopes = {}
+    ran = threading.Event()
+
+    def converge(*_a, **_k):
+        scopes["after"] = current_library_scope()
+        ran.set()
+        return {}
+
+    def run_import(*_a, **_k):
+        scopes["import"] = current_library_scope()
+        return {"artists": 0, "albums": 0, "tracks": 0}
+
+    monkeypatch.setattr(importer, "import_legacy_library", run_import)
+    monkeypatch.setattr(completeness, "precache_tracklists", lambda *_a, **_k: 0)
+    monkeypatch.setattr(tag_cache, "precache_tag_cache", lambda *_a, **_k: {})
+    monkeypatch.setattr(artwork, "precache_all_artwork", lambda *_a, **_k: {})
+    monkeypatch.setattr(lib2_bootstrap, "run_deferred_backfills", converge)
+    api_module._import_state.update(running=False, stage=None, current=0, total=0,
+                                    stats=None, error=None, finished_at=None)
+    api_module._reset_artwork_cache_state()
+
+    token = set_library_scope(7)
+    try:
+        assert client.post("/api/library/v2/import", json={"force": True}).status_code == 200
+    finally:
+        reset_library_scope(token)
+
+    assert ran.wait(5)
+    assert scopes == {"import": 7, "after": "shared"}
+
+
 def test_a_manual_match_fetches_the_new_releases_credits(api, monkeypatch):
     """3.6.1 queued a credit refetch on a rematch; the native route asks for
     the new match's guests after it commits, and a clear asks for nothing."""

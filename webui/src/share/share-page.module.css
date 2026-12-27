@@ -197,6 +197,13 @@
   opacity: 0.6;
 }
 
+/* a row that's only there to read: a mirror link's songs */
+.rowPlain,
+.rowPlain:hover {
+  background: none;
+  cursor: default;
+}
+
 .number {
   width: calc(var(--u) * 2);
   color: var(--pl-text-3);

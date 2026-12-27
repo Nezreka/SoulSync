@@ -9793,17 +9793,11 @@ class MusicDatabase:
 
         always scoped to one pile. no owner means the shared one, so a caller
         that forgets can never read a profile's private plays."""
-        from core.listening_scope import stats_owner_clause
+        from core.listening_scope import range_start_sql, stats_owner_clause
         prefix = f"{alias}." if alias else ""
         scope = stats_owner_clause(owner, alias)
-        if time_range == '7d':
-            return f"WHERE {prefix}played_at >= datetime('now', '-7 days') AND {scope}"
-        elif time_range == '30d':
-            return f"WHERE {prefix}played_at >= datetime('now', '-30 days') AND {scope}"
-        elif time_range == '12m':
-            return f"WHERE {prefix}played_at >= datetime('now', '-12 months') AND {scope}"
-        else:
-            return f"WHERE {scope}"
+        start = range_start_sql(time_range)
+        return f"WHERE {prefix}played_at >= {start} AND {scope}" if start else f"WHERE {scope}"
 
     # The window of the SAME length immediately before the current one, so a
     # stat can say "vs last month" instead of standing alone. A total with no
@@ -9811,12 +9805,6 @@ class MusicDatabase:
     #
     # 'all' has no previous window by definition — the caller must not render a
     # delta for it rather than us inventing a zero to compare against.
-    _PREVIOUS_WINDOW = {
-        '7d': ('-14 days', '-7 days'),
-        '30d': ('-60 days', '-30 days'),
-        '12m': ('-24 months', '-12 months'),
-    }
-
     @staticmethod
     def _listening_previous_filter(time_range, alias='', owner=None):
         """WHERE clause for the period immediately BEFORE ``time_range``.
@@ -9824,14 +9812,14 @@ class MusicDatabase:
         Returns None for 'all' (and anything unrecognised) — there is no
         "before everything", and a caller that gets None must omit the
         comparison rather than compare against nothing."""
-        from core.listening_scope import stats_owner_clause
-        window = MusicDatabase._PREVIOUS_WINDOW.get(time_range)
+        from core.listening_scope import range_before_sql, stats_owner_clause
+        window = range_before_sql(time_range)
         if not window:
             return None
         start, end = window
         prefix = f"{alias}." if alias else ""
-        return (f"WHERE {prefix}played_at >= datetime('now', '{start}') "
-                f"AND {prefix}played_at < datetime('now', '{end}') "
+        return (f"WHERE {prefix}played_at >= {start} "
+                f"AND {prefix}played_at < {end} "
                 f"AND {stats_owner_clause(owner, alias)}")
 
     def set_profile_spotify(self, profile_id: int, client_id: str, client_secret: str,

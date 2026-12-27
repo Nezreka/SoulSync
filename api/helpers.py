@@ -60,8 +60,30 @@ def parse_fields(request) -> Optional[Set[str]]:
     return {f.strip() for f in raw.split(",") if f.strip()}
 
 
+def own_key_profile() -> Optional[int]:
+    """the profile whose own api key this request carries, or None"""
+    from flask import g, has_request_context
+    key = getattr(g, "profile_key", None) if has_request_context() else None
+    return int(key["profile_id"]) if key else None
+
+
+def member_key_request() -> bool:
+    """a profile's own api key that isn't an admin's: held to what the same
+    person may do on the web"""
+    from flask import g
+    return own_key_profile() is not None and not getattr(g, "is_admin", False)
+
+
 def parse_profile_id(request, default: int = 1) -> int:
-    """Extract profile_id from X-Profile-Id header or ?profile_id query param."""
+    """Extract profile_id from X-Profile-Id header or ?profile_id query param.
+
+    a profile's own api key (spk_) is that profile: a member's whatever the
+    request names, an admin's until it names someone."""
+    own = own_key_profile()
+    if own is not None:
+        if member_key_request():
+            return own
+        default = own
     try:
         header = request.headers.get("X-Profile-Id")
         if header:

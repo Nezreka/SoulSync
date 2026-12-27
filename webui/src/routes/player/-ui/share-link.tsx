@@ -1,8 +1,10 @@
 /**
- * Share a one-time link: a movie, show, season, episode, album or song for
- * someone with no account. it opens once, in a browser, on a page with only
- * the player and only this title. openShareLink from anywhere (the More menu,
- * an album's page); drawn once by ShareLinkHost in the shell.
+ * Share a link: a one-time one to a movie, show, season, episode, album or
+ * song for someone with no account (it opens once, in a browser, on a page
+ * with only the player and only this title), or a standing one to a
+ * playlist, which keeps working until it's turned off. openShareLink from
+ * anywhere (the More menu, an album's page, a playlist's page); drawn once
+ * by ShareLinkHost in the shell.
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,6 +16,7 @@ import {
   type NewShareLink,
   type ShareLinkAsk,
   type ShareLinkKind,
+  type ShareLinkMode,
   shareLinksQuery,
 } from '../-lib/share-links';
 import { CheckIcon, LinkIcon } from './icons';
@@ -57,12 +60,23 @@ const KIND: Record<ShareLinkKind, string> = {
   episode: 'Episode',
   album: 'Album',
   track: 'Song',
+  playlist: 'Playlist',
 };
+
+const MODES: { id: ShareLinkMode; name: string; sub: string }[] = [
+  { id: 'mirror', name: 'List only', sub: 'People see which songs are on it. Nothing plays.' },
+  { id: 'stream', name: 'Play from here', sub: 'People play it from your server.' },
+];
 
 function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => void }) {
   const queryClient = useQueryClient();
   const refresh = () => queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
-  const make = useMutation({ mutationFn: () => createShareLink(ask), onSuccess: refresh });
+  const playlist = ask.kind === 'playlist';
+  const [mode, setMode] = useState<ShareLinkMode>(ask.mode ?? 'mirror');
+  const make = useMutation({
+    mutationFn: () => createShareLink(playlist ? { ...ask, mode } : ask),
+    onSuccess: refresh,
+  });
   const end = useMutation({
     mutationFn: (id: number) => endShareLink(id),
     onSuccess: () => {
@@ -75,8 +89,12 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
 
   return (
     <Sheet
-      title="Share a one-time link"
-      subtitle="For someone with no account here. It opens in a browser and plays only this."
+      title={playlist ? 'Share this playlist' : 'Share a one-time link'}
+      subtitle={
+        playlist
+          ? 'For someone with no account here.'
+          : 'For someone with no account here. It opens in a browser and plays only this.'
+      }
       onClose={onClose}
       wide
       footer={
@@ -124,17 +142,55 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
           {ask.subtitle ? <span className={e.sendSub}>{ask.subtitle}</span> : null}
         </span>
       </div>
-      {made ? <Made made={made} /> : null}
-      <ul className={c.rules}>
-        <li>It works once. Whoever presses Play first has it.</li>
-        <li>They have 24 hours to press Play, then 24 hours to watch as often as they like.</li>
-        <li>Closing the tab ends it, and you can end it from Settings at any time.</li>
-      </ul>
+      {playlist && !made ? (
+        <div className={c.modes} role="radiogroup" aria-label="How they listen">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={mode === m.id}
+              className={c.mode}
+              data-on={mode === m.id ? 'true' : undefined}
+              onClick={() => setMode(m.id)}
+              data-nav
+            >
+              <span className={c.dot} aria-hidden="true" />
+              <span className={c.modeText}>
+                <b>{m.name}</b>
+                <span>{m.sub}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {made ? <Made made={made} once={!playlist} /> : null}
+      {playlist ? (
+        <ul className={c.rules}>
+          <li>The link keeps working until you end it, or swap it for a new one, in Settings.</li>
+          <li>Sharing this playlist again makes a new link and ends the one before.</li>
+          <li>Anyone with the link can open it. There's no password.</li>
+          {mode === 'mirror' ? (
+            <li>They see the songs as the playlist stands. Add a song and it's there for them.</li>
+          ) : (
+            <li>
+              Each person who opens it gets 24 hours to listen, and the songs play as the playlist
+              stands.
+            </li>
+          )}
+        </ul>
+      ) : (
+        <ul className={c.rules}>
+          <li>It works once. Whoever presses Play first has it.</li>
+          <li>They have 24 hours to press Play, then 24 hours to watch as often as they like.</li>
+          <li>Closing the tab ends it, and you can end it from Settings at any time.</li>
+        </ul>
+      )}
     </Sheet>
   );
 }
 
-function Made({ made }: { made: NewShareLink }) {
+function Made({ made, once }: { made: NewShareLink; once: boolean }) {
   return (
     <>
       <input
@@ -154,7 +210,7 @@ function Made({ made }: { made: NewShareLink }) {
       {made.reach === 'maybe' ? (
         <p className={c.warn} role="status">
           <b>Not tried from outside yet.</b> Open the link on a phone that isn't on your wifi and
-          make sure the page shows. Looking doesn't use it up, only Play does.
+          make sure the page shows.{once ? " Looking doesn't use it up, only Play does." : ''}
         </p>
       ) : null}
       {made.no_login ? (
@@ -174,7 +230,9 @@ async function copy(url: string): Promise<boolean> {
     await navigator.clipboard.writeText(url);
     return true;
   } catch {
-    const field = document.querySelector<HTMLInputElement>('[data-share-url]');
+    // settings can show several at once: the one with this address in it
+    const fields = [...document.querySelectorAll<HTMLInputElement>('[data-share-url]')];
+    const field = fields.find((f) => f.value === url);
     field?.focus();
     field?.select();
     try {
@@ -185,7 +243,7 @@ async function copy(url: string): Promise<boolean> {
   }
 }
 
-function CopyLink({ url, title }: { url: string; title: string }) {
+export function CopyLink({ url, title }: { url: string; title: string }) {
   const [said, setSaid] = useState<string | null>(null);
   const timer = useRef(0);
   const say = (words: string) => {

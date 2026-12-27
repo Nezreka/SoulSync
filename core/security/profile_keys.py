@@ -22,8 +22,9 @@ before.
   key stops at once. the routes still check the profile's own permissions
   on top
 - non-admin keys get the routes paired apps get (core/connect/device_access
-  marks, deny by default), and nothing under /api/v1, which was built for
-  admin keys and acts for any profile. they never reach music apps (/rest)
+  marks, deny by default). /api/v1 was built for admin keys and acts for any
+  profile, so of that they only get V1_OWN: their own wishlist and watchlist,
+  and the searches that find what to add. they never reach music apps (/rest)
   or the device routes
 - members only make keys when the admin turns that on
   (``security.profile_api_keys``, off by default). admins always can
@@ -75,6 +76,24 @@ NOT_ASKS = frozenset({
 # never for a profile key, whatever its scope (except admin, which goes
 # everywhere an admin key from settings would not: see the module doc)
 NEVER_PREFIXES = ("/rest", "/api/devices/", "/api/v1/", "/mcp", "/lidarr/", "/api/seerr")
+
+# the /api/v1 routes a member's key may use (#3064): the least scope, and the
+# permission the web asks for the same thing. a route listed here has to read
+# its profile with api.helpers.parse_profile_id, which answers with the key's
+# own; tests/test_profile_keys_v1.py tries each one with two members' lists
+V1_OWN = {
+    ("GET", "/api/v1/wishlist"): (READ, "music.access"),
+    ("GET", "/api/v1/watchlist"): (READ, "music.access"),
+    # lookups, though they're a POST
+    ("POST", "/api/v1/search/tracks"): (READ, "music.access"),
+    ("POST", "/api/v1/search/albums"): (READ, "music.access"),
+    ("POST", "/api/v1/search/artists"): (READ, "music.access"),
+    ("POST", "/api/v1/wishlist"): (REQUESTS, "music.access"),
+    ("DELETE", "/api/v1/wishlist/<track_id>"): (REQUESTS, "music.access"),
+    ("POST", "/api/v1/watchlist"): (REQUESTS, "music.watchlist"),
+    ("PATCH", "/api/v1/watchlist/<artist_id>"): (REQUESTS, "music.watchlist"),
+    ("DELETE", "/api/v1/watchlist/<artist_id>"): (REQUESTS, "music.watchlist"),
+}
 
 _REQUEST_PERMS = ("music.get", "movies.get", "tv.get", "anime.get", "books.get", "podcasts.get")
 
@@ -271,6 +290,12 @@ def is_ask(method: str, rule: str) -> bool:
     return ((method or "").upper(), rule or "") in ASKS
 
 
+def v1_own(method: str, rule: str) -> Optional[Tuple[str, str]]:
+    """(least scope, permission) of a v1 route a member's key may use, or None"""
+    method = (method or "").upper()
+    return V1_OWN.get(("GET" if method == "HEAD" else method, rule or ""))
+
+
 def decide(row: Optional[Dict[str, Any]], profile: Optional[Dict[str, Any]], allowed: List[str],
            access: Optional[str], method: str, path: str, rule: str) -> Tuple[Any, Optional[str], Optional[str]]:
     """may this key make this request? ``allowed`` is scopes_for(profile)
@@ -288,6 +313,12 @@ def decide(row: Optional[Dict[str, Any]], profile: Optional[Dict[str, Any]], all
         return 403, "api_key_above_profile", "This API key asks for more than its profile is allowed now."
     if scope == ADMIN:
         return OK, None, None
+    own = v1_own(method, rule)
+    if own is not None:
+        # SCOPES goes from the least to the most
+        if SCOPES.index(scope) >= SCOPES.index(own[0]):
+            return OK, None, None
+        return 403, "api_key_scope", "This API key can only look. Make one with the requests scope to change your lists."
     path = path or ""
     for prefix in NEVER_PREFIXES:
         if path == prefix.rstrip("/") or path.startswith(prefix):
@@ -325,4 +356,5 @@ def _reset_for_tests() -> None:
 __all__ = ["PREFIX", "READ", "PLAYBACK", "REQUESTS", "ADMIN", "SCOPES", "SETTING_MEMBERS", "ASKS", "NOT_ASKS",
            "ensure_tables", "hash_key", "looks_like_key", "request_key", "query_key", "scopes_for",
            "may_make_keys", "public_view", "create", "list_for", "revoke", "find", "touch", "decide",
+           "V1_OWN", "v1_own",
            "names_another_profile", "OK"]

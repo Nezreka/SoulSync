@@ -220,6 +220,76 @@ describe('the share page', () => {
   });
 });
 
+describe('a playlist link', () => {
+  const PCARD = {
+    success: true,
+    kind: 'playlist',
+    mode: 'mirror',
+    title: 'Admin Mix',
+    subtitle: '2 songs',
+    overview: '',
+    count: 2,
+    art: null,
+    wide: null,
+    by: 'Ada',
+    tracks: [
+      { title: 'First', artist: 'Share Band', album: 'Share Album', duration_ms: 200_000 },
+      { title: 'Second', artist: 'Share Band', album: 'Share Album', duration_ms: 190_000 },
+    ],
+  };
+  const SONGS = [1, 2].map((n) => ({
+    type: 'track',
+    id: String(n),
+    title: `Song ${n}`,
+    subtitle: 'Share Band',
+    duration: 200,
+    artwork: null,
+    backdrop: null,
+  }));
+
+  it('a mirror link shows the songs and has no Play', async () => {
+    answers['GET /api/shared/tok'] = [200, PCARD];
+    open();
+    const list = await screen.findByRole('list', { name: 'The songs in this playlist' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText(/shared as a list/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(paths()).toEqual(['GET /api/shared/tok']);
+  });
+
+  it('a stream link plays and says the link stays live', async () => {
+    answers['GET /api/shared/tok'] = [200, { ...PCARD, mode: 'stream' }];
+    answers['POST /api/shared/tok/open'] = [
+      200,
+      {
+        ...PCARD,
+        mode: 'stream',
+        key: 'the-key',
+        pictures: 'pics',
+        watch_until: VISIT.watch_until,
+        items: SONGS,
+      },
+    ];
+    open();
+    expect(await screen.findByText(/This link stays live/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(await screen.findByRole('list', { name: "What's in this link" })).toBeTruthy();
+    expect(screen.getByText(/The link stays live/)).toBeTruthy();
+  });
+
+  it('an over visit goes back to the door, because the link stands', async () => {
+    sessionStorage.setItem('soulsync.share.tok', 'old');
+    answers['GET /api/shared/visit'] = [
+      410,
+      { success: false, error: 'over', message: 'This link has ended.' },
+    ];
+    answers['GET /api/shared/tok'] = [200, { ...PCARD, mode: 'stream' }];
+    open();
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy();
+    expect(screen.queryByText('This link has ended.')).toBeNull();
+  });
+});
+
 describe('a visit', () => {
   it('refuses every call that is not the link’s', () => {
     vi.restoreAllMocks();

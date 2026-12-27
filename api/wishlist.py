@@ -4,8 +4,11 @@ Wishlist endpoints — view, add, remove, and trigger processing.
 
 from flask import request
 from core.api_validation import parse_strict_int
+from core.permission_store import WISH_EXPLICIT, WISH_NOT_ALLOWED
 from .auth import require_api_key
-from .helpers import api_success, api_error, parse_pagination, build_pagination, parse_fields, parse_profile_id
+from .helpers import (
+    api_success, api_error, build_pagination, member_key_request, parse_fields, parse_pagination, parse_profile_id,
+)
 from .serializers import serialize_wishlist_track
 
 
@@ -68,6 +71,10 @@ def register_routes(bp):
 
         if not track_data or not isinstance(track_data, dict):
             return api_error("BAD_REQUEST", "Missing 'track_data' in body.", 400)
+        if member_key_request():
+            # what only the server or an admin may say about a wish, as in the web's add
+            from core.imports.upgrade_intent import sanitize_client_import_metadata
+            track_data = sanitize_client_import_metadata(track_data)
 
         try:
             from database.music_database import get_database
@@ -121,6 +128,8 @@ def register_routes(bp):
                     },
                     status=201 if created else 200,
                 )
+            if outcome.get("reason") in (WISH_NOT_ALLOWED, WISH_EXPLICIT):
+                return api_error("NOT_ALLOWED", outcome["reason"], 403)
             if outcome["status"] == "rejected":
                 return api_error("BAD_REQUEST", outcome.get("reason") or "Track rejected.", 400)
             return api_error(
@@ -136,6 +145,15 @@ def register_routes(bp):
     def remove_from_wishlist(track_id):
         """Remove a track from the wishlist by its track ID."""
         profile_id = parse_profile_id(request)
+        if member_key_request():
+            # the wishlist page's own remove: a scan doesn't put the song
+            # straight back
+            from api.wishlist_routes import _build_wishlist_route_runtime
+            from core.wishlist.routes import remove_track_from_wishlist
+            payload, status = remove_track_from_wishlist(_build_wishlist_route_runtime(), track_id)
+            if status == 200:
+                return api_success({"message": "Track removed from wishlist."})
+            return api_error("NOT_FOUND" if status == 404 else "WISHLIST_ERROR", payload.get("error"), status)
         try:
             from database.music_database import get_database
             db = get_database()

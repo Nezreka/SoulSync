@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nav } from '../nav';
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
-import { resolveDiscovery } from './discovery';
+import { poolKeepChoices, poolKeepDays, resolveDiscovery } from './discovery';
 import { saveLookback } from './discovery-tab';
 import { DiscoveryTab } from './discovery/discovery-page';
 import { helpFirstLine } from './parts';
@@ -85,6 +85,7 @@ describe('the Discovery page', () => {
       'listening-stats-enabled': 'recommendations',
       'listening-stats-interval': 'recommendations',
       'discovery-lookback-period': 'recommendations',
+      'discover-pool-keep-days': 'recommendations',
       'discovery-hemisphere': 'recommendations',
       'playlist-sync-mode': 'playlists',
       'create-backup': 'playlists',
@@ -174,6 +175,7 @@ describe('the values', () => {
       statsEnabled: false,
       statsInterval: 30,
       adventurousness: 0.3,
+      poolKeepDays: 365,
       holidayMode: 'season',
       holidayStart: '11-15',
       holidayEnd: '01-06',
@@ -218,6 +220,41 @@ describe('changing a setting saves only its own key', () => {
       listening_stats: { enabled: true, poll_interval: 45 },
       discover: { adventurousness: 0.75 },
     });
+  });
+
+  it('how long a song stays in the pool, a number set by hand included', async () => {
+    store.hydrate({ discover: { pool_keep_days: 45 } });
+    page();
+    const keep = () => document.getElementById('discover-pool-keep-days') as HTMLSelectElement;
+    expect(keep().selectedOptions[0].textContent).toBe('45 days');
+    fireEvent.change(keep(), { target: { value: '90' } });
+    await waitFor(() => expect(posted.at(-1)).toEqual({ discover: { pool_keep_days: 90 } }));
+  });
+
+  it('the pool shows the days the server goes by', () => {
+    // same answers as core/discovery/pool_retention.py
+    for (const [saved, days] of [
+      [undefined, 365],
+      [null, 365],
+      ['', 365],
+      ['soon', 365],
+      [90, 90],
+      ['90', 90],
+      [0, 30],
+      [-5, 30],
+      [99999, 3650],
+    ] as const)
+      expect(poolKeepDays(saved), String(saved)).toBe(days);
+    expect(poolKeepChoices(365)).toHaveLength(6);
+    expect(poolKeepChoices(45).map((o) => o.value)).toEqual([
+      '30',
+      '45',
+      '90',
+      '180',
+      '365',
+      '730',
+      '3650',
+    ]);
   });
 
   it('an emptied poll interval keeps the empty field and saves 30', async () => {

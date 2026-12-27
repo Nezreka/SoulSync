@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import contextvars
 from contextlib import contextmanager
-from typing import Dict, FrozenSet, Iterator, List, Optional
+from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -291,6 +291,31 @@ def owner_key(base: str, owner: Optional[int]) -> str:
 # every metadata key a pile owns. owner_key() suffixes each for a profile's own
 # pile. keep this in step with the stats cache and the listenbrainz importer.
 STATS_CACHE_RANGES = ('7d', '30d', '12m', 'all')
+
+# a range is whole days in the user's own time: today and the 6 before it, this
+# month and the 11 before it. counted back from this very minute, the oldest bar
+# of the chart lost its plays hour by hour (30 at noon, 4 by the evening), and a
+# listenbrainz sync that redrew the page looked like it had deleted them (#3065)
+_RANGE_BACK = {'7d': ('day', 6, 13, '-7 days'), '30d': ('day', 29, 59, '-30 days'),
+               '12m': ('month', 11, 23, '-12 months')}
+
+
+def range_start_sql(time_range: str) -> Optional[str]:
+    """where a range starts, as sql for a utc played_at. None: no start ('all')"""
+    if time_range not in _RANGE_BACK:
+        return None
+    unit, back, _before, _length = _RANGE_BACK[time_range]
+    return f"datetime('now', 'localtime', 'start of {unit}', '-{back} {unit}s', 'utc')"
+
+
+def range_before_sql(time_range: str) -> Optional[Tuple[str, str]]:
+    """(from, up to) of the period before a range, for "vs the last one". as long
+    as this one is so far: today isn't over, so its last day stops at this hour too"""
+    if time_range not in _RANGE_BACK:
+        return None
+    unit, _back, before, length = _RANGE_BACK[time_range]
+    return (f"datetime('now', 'localtime', 'start of {unit}', '-{before} {unit}s', 'utc')",
+            f"datetime('now', '{length}')")
 PILE_KEY_BASES = (
     *(f'stats_cache_{r}' for r in STATS_CACHE_RANGES),
     'stats_cache_recent',

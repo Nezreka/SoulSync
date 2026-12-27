@@ -26,7 +26,7 @@ export interface MyKeys {
 export const SCOPE_WORDS: Record<string, string> = {
   read: 'Read: look around as you',
   playback: 'Playback: read, and play',
-  requests: 'Requests: playback, and ask for things',
+  requests: 'Requests: playback, ask for things, change your lists',
   admin: 'Admin: everything, as you',
 };
 

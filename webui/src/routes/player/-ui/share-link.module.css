@@ -27,6 +27,57 @@
   color: var(--pl-text);
 }
 
+/* a playlist link's kind: the list of songs, or playing from here */
+.modes {
+  display: grid;
+  gap: calc(var(--u) * 0.6);
+  margin-top: calc(var(--u) * 1);
+}
+
+.mode {
+  display: flex;
+  gap: calc(var(--u) * 0.8);
+  align-items: center;
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.9);
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mode[data-on='true'] {
+  border-color: var(--accent);
+}
+
+.dot {
+  flex: none;
+  width: calc(var(--u) * 1.1);
+  aspect-ratio: 1;
+  border: 2px solid var(--line-a12);
+  border-radius: var(--radius-circle);
+}
+
+.mode[data-on='true'] .dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--elev-a06);
+}
+
+.modeText {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+  min-width: 0;
+}
+
+.modeText span {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.9);
+}
+
 .rules {
   display: grid;
   gap: calc(var(--u) * 0.4);
@@ -66,8 +117,26 @@
   padding: calc(var(--u) * 0.8) calc(var(--u) * 1);
 }
 
-.link + .link {
+.linkWrap + .linkWrap {
   border-top: 1px solid var(--line-a08);
+}
+
+.actions {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+}
+
+/* a turned link's new address, under its row until it's copied */
+.turned {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+  align-items: center;
+  padding: 0 calc(var(--u) * 1) calc(var(--u) * 0.9);
+}
+
+.turned .url {
+  flex: 1;
+  margin-top: 0;
 }
 
 .link[data-state='ended'] {

@@ -1,7 +1,10 @@
 /**
- * what someone with a one-time link sees: what was shared and one button.
- * pressing Play uses the link up and hands this tab the player, the same one
- * SoulSync has, with only the shared titles in it.
+ * what someone with a share link sees: what was shared and one button.
+ * pressing Play uses a one-time link up and hands this tab the player, the
+ * same one SoulSync has, with only the shared titles in it. a playlist link
+ * stands instead: Play starts a day of listening and the link is still
+ * there tomorrow, and a mirror playlist link has no Play at all, only the
+ * list of its songs.
  */
 
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
@@ -41,7 +44,7 @@ type View =
   | { at: 'door'; card: ShareCard }
   | { at: 'in'; visit: ShareVisitAnswer };
 
-const AUDIO = new Set(['album', 'track']);
+const AUDIO = new Set(['album', 'track', 'playlist']);
 
 /**
  * the browser lets sound start only from a click, and Play has to ask the
@@ -58,13 +61,41 @@ export function SharePage({ token }: { token: string }) {
 
   const load = useCallback(async () => {
     setView({ at: 'loading' });
-    try {
-      const visit = await comeBack(token);
-      setView(visit ? { at: 'in', visit } : { at: 'door', card: await lookAtLink(token) });
-    } catch (e) {
+    const closed = (e: unknown) => {
       const offline =
         e instanceof ShareError && ['offline', 'failed', 'slow_down'].includes(e.code);
       setView({ at: 'closed', words: (e as Error).message, retry: offline });
+    };
+    let visit: ShareVisitAnswer | null = null;
+    try {
+      visit = await comeBack(token);
+    } catch (e) {
+      if (e instanceof ShareError && e.code === 'over') {
+        // a standing link's day ran out but the link itself stands: back to
+        // the door. anything else that has ended stays ended, in its own words
+        try {
+          const card = await lookAtLink(token);
+          if (card.kind === 'playlist') {
+            setView({ at: 'door', card });
+            return;
+          }
+        } catch {
+          /* the look said no too */
+        }
+        closed(e);
+        return;
+      }
+      closed(e);
+      return;
+    }
+    if (visit) {
+      setView({ at: 'in', visit });
+      return;
+    }
+    try {
+      setView({ at: 'door', card: await lookAtLink(token) });
+    } catch (e) {
+      closed(e);
     }
   }, [token]);
   useEffect(() => void load(), [load]);
@@ -107,7 +138,10 @@ export function SharePage({ token }: { token: string }) {
           ) : null}
         </div>
       ) : null}
-      {view.at === 'door' ? (
+      {view.at === 'door' && view.card.kind === 'playlist' && view.card.mode === 'mirror' ? (
+        <ListOnly card={view.card} />
+      ) : null}
+      {view.at === 'door' && !(view.card.kind === 'playlist' && view.card.mode === 'mirror') ? (
         <Hero card={view.card}>
           <button type="button" className={s.play} onClick={() => void enter()} disabled={busy}>
             <PlayIcon />
@@ -118,10 +152,17 @@ export function SharePage({ token }: { token: string }) {
               {problem}
             </p>
           ) : null}
-          <p className={s.note}>
-            This link opens once. After you press Play you have 24 hours, as many times as you like,
-            as long as this tab stays open.
-          </p>
+          {view.card.kind === 'playlist' ? (
+            <p className={s.note}>
+              This link stays live. Pressing Play gives you 24 hours, and when they're up you can
+              open it again, as long as it stands.
+            </p>
+          ) : (
+            <p className={s.note}>
+              This link opens once. After you press Play you have 24 hours, as many times as you
+              like, as long as this tab stays open.
+            </p>
+          )}
         </Hero>
       ) : null}
       {view.at === 'in' ? <Inside visit={view.visit} /> : null}
@@ -183,6 +224,39 @@ function Hero({ card, children }: { card: ShareCard; children: ReactNode }) {
   );
 }
 
+/** a mirror playlist link: the songs to read, and nothing to press */
+function ListOnly({ card }: { card: ShareCard }) {
+  const tracks = card.tracks ?? [];
+  return (
+    <>
+      <Hero card={card}>
+        <p className={s.note}>
+          This playlist is shared as a list: the songs are here to see, and nothing plays from this
+          server.
+        </p>
+      </Hero>
+      {tracks.length ? (
+        <ol className={s.list} aria-label="The songs in this playlist">
+          {tracks.map((t, index) => (
+            <li key={index} className={`${s.row} ${s.rowPlain}`}>
+              <span className={s.number}>{index + 1}</span>
+              <span className={s.rowText}>
+                <span className={s.rowTitle}>{t.title}</span>
+                {t.artist ? (
+                  <span className={s.rowSub}>
+                    {t.album ? `${t.artist} · ${t.album}` : t.artist}
+                  </span>
+                ) : null}
+              </span>
+              <span className={s.rowTime}>{t.duration_ms ? clock(t.duration_ms / 1000) : ''}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </>
+  );
+}
+
 /** when the day is up, in this person's own clock */
 function untilWords(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString(undefined, {
@@ -221,9 +295,17 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
           <PlayIcon />
           {state.item ? 'Back to it' : begun ? 'Keep going' : 'Play'}
         </button>
-        <p className={s.note}>
-          Yours until {untilWords(visit.watch_until)}. Keep this tab open: closing it ends the link.
-        </p>
+        {visit.kind === 'playlist' ? (
+          <p className={s.note}>
+            Yours until {untilWords(visit.watch_until)}. The link stays live: when your day is up,
+            open it again and press Play.
+          </p>
+        ) : (
+          <p className={s.note}>
+            Yours until {untilWords(visit.watch_until)}. Keep this tab open: closing it ends the
+            link.
+          </p>
+        )}
       </Hero>
       {items.length > 1 ? (
         <ol className={s.list} aria-label="What's in this link">

@@ -17,7 +17,13 @@ from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
 from core.listening_scope import (
-    listening_owner, owner_key, play_duration_sql, stats_owner_clause, stats_view,
+    listening_owner,
+    owner_key,
+    play_duration_sql,
+    range_before_sql,
+    range_start_sql,
+    stats_owner_clause,
+    stats_view,
 )
 
 logger = logging.getLogger(__name__)
@@ -898,9 +904,9 @@ def _library_album_cover(cursor, title) -> Optional[str]:
 def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
     """This-week listening digest for the dashboard banner.
 
-    Trailing 7 days, using the same ``datetime('now', '-7 days')`` window the
-    stats page uses for its 7d range — the banner can never disagree with the
-    stats page about what "this week" means. (played_at is stored utc; the
+    Today and the 6 days before it, the stats page's own 7d range
+    (listening_scope.range_start_sql), so the banner can never disagree with
+    it about what "this week" means. (played_at is stored utc; the
     day buckets below read it with 'localtime', the day the user actually
     listened.)
 
@@ -914,7 +920,9 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
     """
     owner = listening_owner(database, profile_id)
     scope = stats_owner_clause(owner, 'lh')
-    window = "lh.played_at >= datetime('now', '-7 days')"
+    week_start = range_start_sql('7d')
+    before_from, before_to = range_before_sql('7d')
+    window = f"lh.played_at >= {week_start}"
     # the + keeps sqlite off idx_listening_artist. "artist IS NOT NULL" reads
     # as a range on that index, so without it sqlite walked every play ever
     # made through the artist index just to find this week's. 23 s on 150k
@@ -953,7 +961,7 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
                 WHERE NOT EXISTS (
                     SELECT 1 FROM listening_history o
                     WHERE o.artist = week.artist AND {stats_owner_clause(owner, 'o')}
-                      AND +o.played_at < datetime('now', '-7 days')
+                      AND +o.played_at < {week_start}
                 )"""
         )
         discoveries = cursor.fetchone()[0] or 0
@@ -974,8 +982,8 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
         cursor.execute(
             f"""SELECT COALESCE(SUM({play_duration_sql('lh')}), 0)
                 FROM listening_history lh
-                WHERE lh.played_at >= datetime('now', '-14 days')
-                  AND lh.played_at < datetime('now', '-7 days') AND {scope}"""
+                WHERE lh.played_at >= {before_from}
+                  AND lh.played_at < {before_to} AND {scope}"""
         )
         previous_ms = cursor.fetchone()[0] or 0
 

@@ -206,6 +206,7 @@ These live on other tabs, not Downloads:
 
 - **Search timeout** (Downloads › Behaviour) — how long to spend searching per track before giving up
 - **Lookback period** (Discovery → Recommendations): how far back the discovery engine looks for new releases
+- **Keep songs for** (Discovery → Recommendations): how long a song stays in the discovery pool, a year unless you change it. On a small install the pool can be the biggest part of the database and of every backup. The setting is \`discover.pool_keep_days\`, any number from 30 to 3650
 `
         },
         {
@@ -248,7 +249,7 @@ One page: the accent color (a preset or your own), the sidebar visualizer, the e
 
 ## Discovery
 
-Three pills. **Recommendations**: how adventurous they are, listening stats, and the discovery pool's lookback period and hemisphere. **Playlists**: the server playlist sync mode, missing tracks to the wishlist, and every M3U setting. **Import lists** (video side): the TMDB, IMDb and Plex lists that add movies and shows on their own.
+Three pills. **Recommendations**: how adventurous they are, listening stats, and the discovery pool's lookback period, how long it keeps a song, and hemisphere. **Playlists**: the server playlist sync mode, missing tracks to the wishlist, and every M3U setting. **Import lists** (video side): the TMDB, IMDb and Plex lists that add movies and shows on their own.
 
 ## REST API keys
 
