@@ -155,6 +155,13 @@ OPTED_IN = {
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
+    # its own playlists: made, renamed, put in another order, songs moved or taken out (and put back), gone
+    "user_playlists.create_user_playlist": A.PLAYBACK,
+    "user_playlists.update_user_playlist": A.PLAYBACK,
+    "user_playlists.delete_user_playlist": A.PLAYBACK,
+    "user_playlists.reorder_user_playlist": A.PLAYBACK,
+    "user_playlists.edit_user_playlist_songs": A.PLAYBACK,
+    "user_playlists.undo_user_playlist_edit": A.PLAYBACK,
     # read only: songs that would fit in a playlist of yours, and the order its songs flow in
     "user_playlists.user_playlist_suggestions": A.PLAYBACK,
     "mirrored_playlists.mirrored_playlist_flow_order": A.PLAYBACK,

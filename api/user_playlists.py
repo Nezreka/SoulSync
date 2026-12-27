@@ -122,6 +122,7 @@ def list_user_playlists():
 
 
 @bp.route('/api/user-playlists', methods=['POST'])
+@device_playback
 @requires("music.access")
 def create_user_playlist():
     data = request.get_json(silent=True) or {}
@@ -331,6 +332,7 @@ def remove_user_playlist_track(playlist_id, position):
 
 
 @bp.route('/api/user-playlists/<int:playlist_id>/tracks/batch', methods=['POST'])
+@device_playback
 @requires("music.access")
 def edit_user_playlist_songs(playlist_id):
     """several songs at once: {action: remove|top|bottom|copy|move, songs:
@@ -385,6 +387,7 @@ def edit_user_playlist_songs(playlist_id):
 
 
 @bp.route('/api/user-playlists/undo', methods=['POST'])
+@device_playback
 @requires("music.access")
 def undo_user_playlist_edit():
     """put the last batch edit back: {undo: the token it answered with}. 409
@@ -402,6 +405,7 @@ def undo_user_playlist_edit():
 
 
 @bp.route('/api/user-playlists/<int:playlist_id>/order', methods=['PUT'])
+@device_playback
 @requires("music.access")
 def reorder_user_playlist(playlist_id):
     data = request.get_json(silent=True) or {}
@@ -423,24 +427,49 @@ def reorder_user_playlist(playlist_id):
 
 
 @bp.route('/api/user-playlists/<int:playlist_id>', methods=['PATCH'])
+@device_playback
 @requires("music.access")
 def update_user_playlist(playlist_id):
-    """description for now; rename stays on the mirrored custom-name route."""
+    """the name and the description of a playlist of yours, either or both."""
     data = request.get_json(silent=True) or {}
-    if 'description' not in data:
+    if 'description' not in data and 'name' not in data:
         return jsonify({"error": "Nothing to update"}), 400
     try:
         database = get_database()
         playlist, _role, refused = _playlist_for(database, playlist_id, 'own')
         if refused:
             return refused
-        description = up.set_description(database, playlist, data.get('description'))
-        return jsonify({"success": True, "description": description})
+        result = {}
+        if 'name' in data:
+            result["name"] = up.rename_playlist(database, playlist, data['name'])
+        if 'description' in data:
+            result["description"] = up.set_description(database, playlist, data['description'])
+        return jsonify({"success": True, **result})
     except up.UserPlaylistError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         logger.error(f"Error updating user playlist {playlist_id}: {e}")
         return jsonify({"error": "Failed to update playlist"}), 500
+
+
+@bp.route('/api/user-playlists/<int:playlist_id>', methods=['DELETE'])
+@device_playback
+@requires("music.access")
+def delete_user_playlist(playlist_id):
+    """a playlist of yours goes, its songs' files stay. taking the files with
+    it is the main app's (/api/mirrored-playlists/<id>?files=)."""
+    try:
+        database = get_database()
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'own')
+        if refused:
+            return refused
+        up.delete_playlist(database, playlist, _cover_base_dir())
+        return jsonify({"success": True})
+    except up.UserPlaylistError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error deleting user playlist {playlist_id}: {e}")
+        return jsonify({"error": "Failed to delete playlist"}), 500
 
 
 @bp.route('/api/user-playlists/<int:playlist_id>/duplicate', methods=['POST'])

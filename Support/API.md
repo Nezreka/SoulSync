@@ -1204,6 +1204,8 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 - `GET /api/user-playlists/<id>/suggestions?page=0`: songs to add. `{tracks: [{track_name, artist_name, album_name, image_url, duration_ms, in_library, lib2_track_id | source + source_id, reason}], based_on, from_listening, more}`. `reason` is "Sounds like …", "Similar to …" or "More from …". Reads only what SoulSync already has.
 - `GET /api/player/playlists/<id>`: one of them with `songs`, each `{position, title, artist, album, album_id, artist_id, duration_ms, image_url, added_at, track_id}`. `track_id` is the library track it plays (the match identify stamped, else the library's own match by name, the same one Subsonic apps get), or null when this profile can't play it (not in its library, or explicit on a profile that hides it). Also `duration_ms` and `playable_count`.
 - Changing your playlists uses the playlist routes the music side already has (`/api/user-playlists`, `/api/mirrored-playlists/<id>/custom-name`, `DELETE /api/mirrored-playlists/<id>`).
+- `PATCH /api/user-playlists/<id>` `{name?, description?}` and `DELETE /api/user-playlists/<id>`: a new name or description for a playlist of yours, or it goes. No song's file is touched. Liked Songs keeps its name and stays (`400`).
+- Paired devices may make a playlist, change it with the two above, send a new order, and use `/tracks`, `/tracks/remove`, `/tracks/batch` and `/api/user-playlists/undo`.
 
 #### Discovery playlists
 
