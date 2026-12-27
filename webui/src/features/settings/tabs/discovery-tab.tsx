@@ -2,7 +2,7 @@
  * The Discovery tab's cards (settings-bic DESIGN.md 3.3), on the parts:
  *  - Recommendations: how adventurous, the play history they read, and the
  *    discovery pool's lookback and hemisphere (music side, their own
- *    endpoints)
+ *    endpoints) and how long its songs stay
  *  - Playlists: server playlist sync, the M3U files, and the three M3U path
  *    options that were on Library
  *  - Import Lists (video side): video-row-lists.tsx
@@ -26,6 +26,7 @@ import {
   SYNC_MODES,
   formatDay,
   parseDay,
+  poolKeepChoices,
   resolveDiscovery,
   sayDay,
 } from './discovery';
@@ -235,6 +236,23 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
               value={pool.lookback ?? '30'}
               options={LOOKBACK_PERIODS.map((o) => ({ ...o }))}
               onChange={(event) => pool.pickLookback(event.target.value)}
+            />
+          </Row>
+          <Row
+            field
+            label="Keep songs for"
+            htmlFor="discover-pool-keep-days"
+            changed={changed('discover', 'pool_keep_days')}
+            help="How long a song stays in the discovery pool after it was found. Shorter keeps the database and its backups smaller."
+            more="Older songs go the next time the pool refreshes. A shorter time leaves the Discover rows fewer songs to pick from. Your own music isn't touched."
+          >
+            <Select
+              id="discover-pool-keep-days"
+              value={String(values.poolKeepDays)}
+              options={poolKeepChoices(values.poolKeepDays)}
+              onChange={(event) =>
+                store.set('discover', 'pool_keep_days', parseInt(event.target.value, 10))
+              }
             />
           </Row>
           <Row

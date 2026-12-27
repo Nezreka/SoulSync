@@ -1255,6 +1255,15 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     side: 'music',
   },
   {
+    label: 'Keep songs for',
+    tab: 'discovery',
+    anchor: id('discover-pool-keep-days'),
+    file: 'discovery-tab.tsx',
+    hint: 'how long the discovery pool keeps a song',
+    keywords: 'discovery pool days retention database size cleanup backup',
+    side: 'music',
+  },
+  {
     label: 'Hemisphere',
     tab: 'discovery',
     anchor: id('discovery-hemisphere'),

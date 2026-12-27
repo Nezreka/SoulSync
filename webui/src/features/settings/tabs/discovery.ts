@@ -32,6 +32,31 @@ export const LOOKBACK_PERIODS = [
   { value: 'all', label: 'Entire discography' },
 ] as const;
 
+/** discover.pool_keep_days, the days a song stays in the discovery pool (#3068) */
+export const POOL_KEEP_DAYS = [
+  { value: '30', label: '30 days' },
+  { value: '90', label: '3 months' },
+  { value: '180', label: '6 months' },
+  { value: '365', label: '1 year (default)' },
+  { value: '730', label: '2 years' },
+  { value: '3650', label: '10 years' },
+];
+
+/** the choices, with the saved number among them when it was set by hand */
+export function poolKeepChoices(days: number) {
+  const value = String(days);
+  if (POOL_KEEP_DAYS.some((o) => o.value === value)) return POOL_KEEP_DAYS;
+  return [...POOL_KEEP_DAYS, { value, label: `${days} days` }].sort(
+    (a, b) => Number(a.value) - Number(b.value),
+  );
+}
+
+/** the days the server goes by: 30 to 3650, a year when unset or unreadable */
+export function poolKeepDays(saved: unknown): number {
+  const days = saved === null || saved === '' ? NaN : Math.trunc(Number(saved ?? NaN));
+  return Number.isNaN(days) ? 365 : Math.max(30, Math.min(3650, days));
+}
+
 export const HEMISPHERES = [
   { value: 'northern', label: 'Northern' },
   { value: 'southern', label: 'Southern' },
@@ -104,6 +129,7 @@ export interface DiscoveryValues {
   statsEnabled: boolean;
   statsInterval: number;
   adventurousness: number;
+  poolKeepDays: number;
   holidayMode: string;
   holidayStart: string;
   holidayEnd: string;
@@ -128,6 +154,7 @@ export function resolveDiscovery(settings: SettingsPayload): DiscoveryValues {
     statsEnabled: stats.enabled === true,
     statsInterval: (stats.poll_interval as number) || 30,
     adventurousness: typeof adventure === 'number' ? adventure : 0.3,
+    poolKeepDays: poolKeepDays(settings.discover?.pool_keep_days),
     // older installs have no holiday_music section: in season, Nov 15 to Jan 6
     holidayMode: HOLIDAY_MODES.some((m) => m.value === mode) ? mode : 'season',
     holidayStart: formatDay(...parseDay(holiday.season_start, '11-15')),
