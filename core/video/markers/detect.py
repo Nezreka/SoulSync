@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import Any, Dict, List, Optional, Tuple
 
-from .audio import Print, all_matches, best_match, refine
+from .audio import Print, all_matches, best_match, refine, refine_intro
 from .edl import head_window
 
 INTRO_MIN, INTRO_MAX = 10.0, 150.0
@@ -105,8 +105,7 @@ def intro(target: Features, siblings: List[Features]) -> Optional[Dict[str, Any]
                        a_start_max=window, b_start_max=head_window(sib.duration))
         if m is None:
             continue
-        a = target.head
-        s, e = refine(a, sib.head, a.time(m.a0), a.time(m.a1 + 1), m.shift * a.step)
+        s, e = refine_intro(target.head, sib.head, m)
         cands.append((s, e, m.ratio))
     found = _consensus(cands)
     if not found:

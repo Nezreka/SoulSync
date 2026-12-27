@@ -189,9 +189,14 @@ class ThumbsJob:
         with self.db._get_connection() as conn:
             for i in range(0, len(keys), 400):
                 chunk = keys[i:i + 400]
-                where = " OR ".join("(file_name = ? AND size_bytes = ?)" for _ in chunk)
+                marks = ",".join(["(?, ?)"] * len(chunk))
                 args = [x for k in chunk for x in k]
-                for r in conn.execute(f"SELECT * FROM video_preview_thumbs WHERE {where}", args):  # noqa: S608
+                # Drive lookups from the small batch, via the composite PK.
+                for r in conn.execute(
+                        f"WITH wanted(name, size) AS (VALUES {marks}) "  # noqa: S608
+                        "SELECT t.file_name, t.size_bytes, t.status, t.attempts, t.updated_at "
+                        "FROM wanted w CROSS JOIN video_preview_thumbs t "
+                        "WHERE t.file_name=w.name AND t.size_bytes=w.size", args):
                     out[(r["file_name"], int(r["size_bytes"]))] = dict(r)
         return out
 
@@ -237,8 +242,8 @@ class ThumbsJob:
         return self.mode_for(row, self._library_modes()) != "off"
 
     # ── the queue ──
-    def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
-        return [dict(r) for r in conn.execute(
+    def _ordered(self, conn, offset: int, limit: int):
+        return conn.execute(
             f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
                       f.movie_id, f.episode_id, f.video_id,
                       {FILE_LIBRARY_SQL} AS library_id
@@ -250,7 +255,26 @@ class ThumbsJob:
                 ORDER BY (f.added_at >= datetime('now', '-14 days')) DESC,
                          (COALESCE(m.play_count, s.watched_episodes, 0) > 0) DESC,
                          f.added_at DESC, f.id DESC
-                LIMIT ? OFFSET ?""", (BATCH, int(offset)))]
+                LIMIT ? OFFSET ?""", (limit, int(offset)))
+
+    def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
+        return [dict(r) for r in self._ordered(conn, offset, BATCH)]
+
+    def _pages(self, conn):
+        # Cheap top-N for a ready queue. If a backlog is already done, sort
+        # the rest only once and drain in batches, never across video work.
+        offset = self._offset
+        first = self._rows(conn, offset)
+        if first:
+            yield first
+        if len(first) < BATCH:
+            return
+        cursor = self._ordered(conn, offset + BATCH, -1)
+        try:
+            while rows := cursor.fetchmany(BATCH):
+                yield [dict(r) for r in rows]
+        finally:
+            cursor.close()
 
     def _wanted(self, row: Dict[str, Any], mode: str, since: float, played: bool) -> bool:
         if mode == "off":
@@ -301,17 +325,18 @@ class ThumbsJob:
             top = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM media_files").fetchone()[0])
             if top > self._top:
                 self._top, self._offset = top, 0
-            while True:
-                rows = self._rows(conn, self._offset)
-                if not rows:
-                    return None
+            for rows in self._pages(conn):
                 keys = [(os.path.basename(str(r["relative_path"]).replace("\\", "/")).lower(),
                          int(r["size_bytes"])) for r in rows]
                 states = self._states(keys)
                 for r, k in zip(rows, keys, strict=True):
                     if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k), k):
                         return r
-                self._offset += BATCH
+                self._offset += len(rows)
+            # A later sweep must see retries and newly enabled libraries
+            # even if the highest file ID has not changed.
+            self._offset = 0
+            return None
 
     # ── one video ──
     def room(self) -> Optional[str]:

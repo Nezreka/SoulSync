@@ -422,3 +422,11 @@ def test_the_pick_is_saved_by_the_server_route(tmp_path):
         assert c.post("/api/video/server", json={"server": "emby"}).status_code == 400
     finally:
         videoapi._video_db = None
+
+
+@pytest.mark.parametrize("kind,unrelated", [("movie", "_show_dirs"), ("show", "_movie_entries")])
+def test_single_kind_scan_skips_unrelated_count(lib, monkeypatch, kind, unrelated):
+    db, _, _, _, make = lib
+    source = make()
+    monkeypatch.setattr(source, unrelated, lambda: pytest.fail("walked the other library"))
+    _scan(db, source, media_type=kind)

@@ -259,7 +259,6 @@ class DiskVideoSource:
         self.fs = walker or _Walker()
         self._scanner_status = scanner_status
         self._known: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        self._snap: Dict[str, Dict[str, frozenset]] = {}
         # every title this scan walked past, changed or not: {table: ids}
         self._walked: Dict[str, set] = {"movies": set(), "shows": set()}
         self._aliases: Optional[Dict[str, str]] = None
@@ -290,8 +289,11 @@ class DiskVideoSource:
         return list(self.movie_roots) + list(self.tv_roots)
 
     def counts(self, incremental=False) -> dict:
-        return {"movies": sum(1 for _ in self._movie_entries()),
-                "shows": sum(1 for _ in self._show_dirs())}
+        return self.counts_for_scan(movies=True, shows=True)
+
+    def counts_for_scan(self, *, movies: bool, shows: bool) -> dict:
+        return {"movies": sum(1 for _ in self._movie_entries()) if movies else 0,
+                "shows": sum(1 for _ in self._show_dirs()) if shows else 0}
 
     def is_scanning(self, media_type="all") -> bool:
         if self._scanner_status is not None:
@@ -341,25 +343,27 @@ class DiskVideoSource:
         unchanged: what is NOT here is gone from the folders"""
         return set(self._walked.get(table) or ())
 
-    def _snapshot(self, table: str) -> Dict[str, frozenset]:
+    def _snapshot(self, table: str) -> Dict[str, set]:
         """what the library holds for each of this source's titles: its files
         as {(path, size)}. a quick scan reads a title again only when the
         folder's own listing differs from this: a file added, replaced,
         renamed or removed, however deep, and whatever its dates say."""
-        if table not in self._snap:
-            join = ("JOIN movies t ON t.id=f.movie_id" if table == "movies" else
-                    "JOIN episodes e ON e.id=f.episode_id JOIN shows t ON t.id=e.show_id")
-            out: Dict[str, set] = {}
-            conn = self.db._get_connection()
-            try:
-                for sid, path, size in conn.execute(
-                        f"SELECT t.server_id, f.relative_path, f.size_bytes FROM media_files f {join} "
-                        "WHERE t.server_source=?", (SERVER_NAME,)):
-                    out.setdefault(sid, set()).add((path, size))
-            finally:
-                conn.close()
-            self._snap[table] = {k: frozenset(v) for k, v in out.items()}
-        return self._snap[table]
+        # Compare against one snapshot for this pass. Do not copy all
+        # the sets or retain a movie snapshot during the TV walk.
+        join = ("JOIN movies t ON t.id=f.movie_id" if table == "movies" else
+                "JOIN episodes e ON e.id=f.episode_id JOIN shows t ON t.id=e.show_id")
+        out: Dict[str, set] = {}
+        conn = self.db._get_connection()
+        try:
+            for sid, path, size in conn.execute(
+                    f"SELECT t.server_id, f.relative_path, f.size_bytes FROM media_files f {join} "
+                    "WHERE t.server_source=?", (SERVER_NAME,)):
+                if sid not in out:
+                    out[sid] = set()
+                out[sid].add((path, size))
+        finally:
+            conn.close()
+        return out
 
     @staticmethod
     def _listing(paths: Iterable[str]) -> frozenset:
@@ -718,10 +722,17 @@ class DiskVideoSource:
                     except Exception:   # noqa: BLE001
                         logger.exception("disk scan: skipping show %s", folder)
                         continue
-            g = groups.setdefault(key_of(who, folder), {"who": who, "folders": [], "files": []})
-            g["folders"].append(folder)
-            g["files"] += files
-        return list(groups.values())
+            key = key_of(who, folder)
+            if key not in groups:
+                groups[key] = {"who": who, "folders": [folder], "files": files}
+            else:
+                groups[key]["folders"].append(folder)
+                groups[key]["files"].extend(files)
+        # Identity resolution needs all titles. Once resolved, release each
+        # group's episode paths as the caller advances through the shows.
+        del found, firsts, by_title
+        for key in list(groups):
+            yield groups.pop(key)
 
     def _show(self, group: Dict[str, Any]) -> Dict[str, Any]:
         from core.video import owned_ids
