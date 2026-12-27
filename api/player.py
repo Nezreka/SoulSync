@@ -2453,6 +2453,44 @@ def change_eq_curve(curve_id):
         return _failed("equalizer curve save", "Couldn't save that curve.")
 
 
+@bp.route("/api/player/skins", methods=["GET"])
+@device_playback
+@self_only
+def list_shared_skins():
+    """looks for Now Playing that people here share, and who they're from"""
+    from api.player_social import _who
+    from core.player import skins
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        return jsonify({"success": True, "skins": [
+            {"skin": s["skin"], "yours": s["profile_id"] == pid, "profile": _who(s["profile_id"])}
+            for s in skins.shared(player_db())]})
+    except Exception:  # noqa: BLE001
+        return _failed("shared skins read", "Couldn't load the skins people share.")
+
+
+@bp.route("/api/player/skins/<skin_id>", methods=["PUT", "DELETE"])
+@device_playback
+@self_only
+def change_shared_skin(skin_id):
+    """share one of yours (the skin itself), or stop sharing it"""
+    from core.player import skins
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        if request.method == "DELETE":
+            return jsonify({"success": True, "deleted": skins.unshare(player_db(), pid, skin_id)})
+        return jsonify({"success": True,
+                        "skin": skins.share(player_db(), pid, skin_id, request.get_json(silent=True))})
+    except skins.SkinError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("skin share", "Couldn't share that skin.")
+
+
 @bp.route("/api/player/headphones", methods=["GET"])
 @device_playback
 @self_only
