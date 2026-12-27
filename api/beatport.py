@@ -2126,12 +2126,13 @@ def enrich_beatport_tracks():
         uncached_tracks = []
         uncached_indices = []
 
+        from core.beatport.fetch import cached_track_by_url
         mcache = get_metadata_cache()
 
         for i, track in enumerate(tracks):
             url = track.get('url') or track.get('track_url') or ''
             if url:
-                cached = mcache.get_entity('beatport', 'track', url)
+                cached = cached_track_by_url(url)
                 if cached:
                     cached_results[i] = cached
                     continue

@@ -114,12 +114,17 @@ def test_page_without_the_list_is_none():
     assert bp_fetch.fetch_list('hype-100', scraper) is None
 
 
-def test_fetched_tracks_are_remembered_by_url_and_id(_no_page_cache):
+def test_fetched_tracks_are_remembered_once_and_found_by_url_and_id(_no_page_cache):
     scraper = FakeScraper({'https://www.beatport.com/genre/trance-main-floor/7': 'genre'})
     bp_fetch.fetch_list('genre:trance-main-floor:7:top-10', scraper)
     keys = {(s, t, i) for s, t, i, _ in _no_page_cache}
-    assert ('beatport', 'track', 'https://www.beatport.com/track/nirvana/30700667') in keys
     assert ('beatport', 'track', 'id:30700667') in keys
+    # one row a track, not a second copy under the url
+    assert not [i for _, _, i in keys if i.startswith('http')]
+    url = 'https://www.beatport.com/track/nirvana/30700667'
+    assert bp_fetch.cached_track_by_url(url)['isrc'] == 'NLF712606025'
+    assert bp_fetch.cached_track_by_url('https://www.beatport.com/track/other/1') is None
+    assert bp_fetch.cached_track_by_url('') is None
     assert bp_fetch.cached_track('beatport_30700667')['isrc'] == 'NLF712606025'
     assert bp_fetch.cached_track('30700667')['title'] == 'Nirvana'
     assert bp_fetch.cached_track('beatport_chart_0') is None
@@ -131,3 +136,13 @@ def test_fetch_track_page():
     assert track['title'] == 'Nirvana'
     assert track['url'] == url
     assert track['isrc'] == 'NLF712606025'
+
+
+def test_a_url_entry_is_still_found_and_the_page_json_wins(_no_page_cache):
+    """what the enrichment files by url (and rows from before) keeps working,
+    until the same track is read from a page"""
+    url = 'https://www.beatport.com/track/nirvana/30700667'
+    _no_page_cache.append(('beatport', 'track', url, {'title': 'old'}))
+    assert bp_fetch.cached_track_by_url(url)['title'] == 'old'
+    bp_fetch.fetch_track(url, FakeScraper({url: 'track'}))
+    assert bp_fetch.cached_track_by_url(url)['title'] == 'Nirvana'

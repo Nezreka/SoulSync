@@ -5,10 +5,9 @@ flaresolverr fallback still applies. pages are kept for a few minutes because
 one page holds several lists (the homepage has both top 10s), and opening a
 list right after browsing it shouldn't pay for a second cloudflare solve.
 
-every track fetched here is also filed in the metadata cache under its url
-and its beatport id. the url entry is what /api/beatport/enrich-tracks reads,
-so a good fetch overwrites anything the old enrichment cached wrong; the id
-entry is how a mirrored beatport track finds its isrc later.
+every track fetched here is also filed in the metadata cache under its
+beatport id: that is how a mirrored beatport track finds its isrc later, and
+how /api/beatport/enrich-tracks finds it by url (a track url ends in the id).
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import time
 from typing import Any, Dict, List, Optional, Union
 
 from core.beatport.next_data import (
+    beatport_id_from_url,
     chart_meta,
     extract_next_data,
     list_tracks,
@@ -87,7 +87,8 @@ def fetch_next_data(url: str, scraper: Any = None, use_cache: bool = True) -> Op
 
 
 def remember_tracks(tracks: List[Dict[str, Any]]) -> None:
-    """file each track in the metadata cache by url and by beatport id."""
+    """file each track in the metadata cache, once: by beatport id, or by url
+    when it has none."""
     try:
         from core.metadata.cache import get_metadata_cache
         cache = get_metadata_cache()
@@ -96,12 +97,28 @@ def remember_tracks(tracks: List[Dict[str, Any]]) -> None:
         return
     for track in tracks or []:
         try:
-            if track.get('url'):
-                cache.store_entity('beatport', 'track', track['url'], track)
             if track.get('beatport_id'):
                 cache.store_entity('beatport', 'track', f"{CACHE_ID_PREFIX}{track['beatport_id']}", track)
+            elif track.get('url'):
+                cache.store_entity('beatport', 'track', track['url'], track)
         except Exception as e:  # noqa: BLE001
             logger.debug("beatport track cache write failed: %s", e)
+
+
+def cached_track_by_url(url: Any) -> Optional[Dict[str, Any]]:
+    """a remembered track by its page url. the id entry goes first: it comes
+    from the page json, a url entry can be the old enrichment's."""
+    if not url:
+        return None
+    track = cached_track(beatport_id_from_url(url))
+    if track:
+        return track
+    try:
+        from core.metadata.cache import get_metadata_cache
+        return get_metadata_cache().get_entity('beatport', 'track', str(url))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("beatport track cache read failed: %s", e)
+        return None
 
 
 def cached_track(beatport_id: Any) -> Optional[Dict[str, Any]]:
