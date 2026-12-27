@@ -297,6 +297,11 @@ def _backfill_liked_artist_images(database, profile_id: int, search_clients: dic
         placeholder_clause = " ".join(
             "OR image_url LIKE '%' || ? || '%'" for _ in PLACEHOLDER_IMAGE_MARKERS
         )
+        # only rows this pass can fill: an artist with neither id was picked
+        # again every run, and 100 of them kept every other artist waiting
+        fillable = ["(deezer_artist_id IS NOT NULL AND deezer_artist_id != '')"]
+        if 'spotify' in search_clients:
+            fillable.append("(spotify_artist_id IS NOT NULL AND spotify_artist_id != '')")
         cursor.execute(f"""
             SELECT id, artist_name, spotify_artist_id, itunes_artist_id, deezer_artist_id
             FROM liked_artists_pool
@@ -304,6 +309,7 @@ def _backfill_liked_artist_images(database, profile_id: int, search_clients: dic
               AND (image_url IS NULL OR image_url = ''
                    {placeholder_clause}
                    OR image_url NOT LIKE 'http%')
+              AND ({' OR '.join(fillable)})
             LIMIT 100
         """, (profile_id, *PLACEHOLDER_IMAGE_MARKERS))
         rows = cursor.fetchall()
