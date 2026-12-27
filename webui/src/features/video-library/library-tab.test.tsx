@@ -623,7 +623,7 @@ describe('the one-page show', () => {
     expect(screen.getByText('Fixed by you')).toBeTruthy();
     // the episode list is the page's own: it gets the data, and no season is
     // probed until one of its episodes is opened
-    expect(showData.get()).toMatchObject({ kind: 'show', id: 445 });
+    await waitFor(() => expect(showData.get()).toMatchObject({ kind: 'show', id: 445 }));
     expect(calls.some((c) => c.url.includes('season='))).toBe(false);
   });
 

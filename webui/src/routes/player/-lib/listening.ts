@@ -135,7 +135,9 @@ export function stepTo(here: Here, there: Place, length: number, seeked = false)
 // ── the room this player is in ────────────────────────────────────────
 
 let room: ListeningRoom | null = null;
-let calls: RoomCalls = watchPartyApi;
+/** a guest's calls; without one it's a member's own */
+let theirs: RoomCalls | null = null;
+const calls = () => theirs ?? watchPartyApi;
 /** out of the room, and why; without words they left by themselves */
 let out: (words?: string) => void = (words) => {
   if (words) notify(words);
@@ -336,7 +338,7 @@ async function poll() {
   const asked = done;
   const sent = Date.now();
   try {
-    const got = await calls.get(party.id, room.songs.length ? party.music?.rev : undefined);
+    const got = await calls().get(party.id, room.songs.length ? party.music?.rev : undefined);
     if (room?.party.id === party.id && asked === done) take(got, sent, Date.now());
   } catch (e) {
     // no answer: the clock knows the way. a room that's gone is another matter
@@ -376,7 +378,7 @@ async function ask<T>(
 type Change = Parameters<RoomCalls['state']>[1];
 export const tellRoom = (change: Change) =>
   ask(
-    (id) => calls.state(id, change),
+    (id) => calls().state(id, change),
     (p) => p,
   );
 
@@ -386,7 +388,7 @@ export const changeRoomSong = (
   before?: number | null,
 ) =>
   ask(
-    (id) => calls.changeSong(id, song, action, before),
+    (id) => calls().changeSong(id, song, action, before),
     (p) => p,
   );
 
@@ -398,7 +400,7 @@ export const putGuestOut = (guest: number) =>
   );
 
 export const sayInRoom = async (text: string) => {
-  if (room) await calls.chat(room.party.id, 'chat', text);
+  if (room) await calls().chat(room.party.id, 'chat', text);
 };
 
 /** the songs of these a room can play: ones in the library */
@@ -423,7 +425,7 @@ export async function addSongs(
     return false;
   }
   const answer = await ask(
-    (id) => calls.addSongs(id, tracks, how),
+    (id) => calls().addSongs(id, tracks, how),
     (a) => a.party,
   );
   if (!answer) return false;
@@ -560,16 +562,18 @@ export async function leaveListening() {
   leave();
   if (!id) return;
   out();
-  await calls.leave(id).catch(() => undefined);
+  await calls()
+    .leave(id)
+    .catch(() => undefined);
 }
 
 /** in by a link, with the few calls that has. ``gone``: out again, and why */
 export function enterAsGuest(
   { party, sent, got }: { party: WatchParty; sent: number; got: number },
-  theirs: RoomCalls,
+  few: RoomCalls,
   gone: (words?: string) => void,
 ) {
-  calls = theirs;
+  theirs = few;
   out = gone;
   enter(party, sent, got);
 }
