@@ -49,11 +49,13 @@ import sqlite3
 import subprocess
 import threading
 import time
+import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from core import child_processes
+from core.player import timings
 from utils.logging_config import get_logger
 
 logger = get_logger("player.song_convert")
@@ -493,6 +495,8 @@ def look(path: str, mp4: bool = False) -> Song:
 # what was just looked at, so a song's range requests don't each read the index
 _memo: Dict[str, tuple] = {}
 MEMO_SIZE = 2000
+_probe_locks = weakref.WeakValueDictionary()
+_probe_guard = threading.Lock()
 
 
 def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
@@ -502,6 +506,18 @@ def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
     hit = _memo.get(path)
     if hit and hit[0] == size and hit[1] == mtime_ns:
         return hit[2]
+    # A prefetch and a play can arrive before either has probed the file.
+    # Wait only for this path. The last caller releases the lock object.
+    with _probe_guard:
+        gate = _probe_locks.setdefault(path, threading.Lock())
+    with gate:
+        hit = _memo.get(path)
+        if hit and hit[0] == size and hit[1] == mtime_ns:
+            return hit[2]
+        return _load_facts(path, size, mtime_ns, key)
+
+
+def _load_facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
     facts, old_key = _remembered(path, size, mtime_ns)
     if facts is None:
         ffmpeg = _ffmpeg()
@@ -509,7 +525,9 @@ def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
             # ffmpeg may turn up later: nothing remembered
             return None
         from core.player.transcode import ffprobe_for
+        started = timings.perf_counter()
         facts = probe(ffprobe_for(ffmpeg), path) or Facts(codec="")
+        timings.record("song_probe", started)
         _remember(path, size, mtime_ns, facts, key)
         if old_key and old_key != key:
             # the file changed: its old copy is no use to anyone
@@ -549,11 +567,11 @@ _gate = None
 
 def _slots():
     global _gate
-    if _gate is None:
-        # the music apps' transcoder's gate: first come first served, waits its turn
-        from core.subsonic.transcode import _Slots
-        _gate = _Slots(JOBS)
-    return _gate
+    with _lock:
+        if _gate is None:
+            from core.subsonic.transcode import _Slots
+            _gate = _Slots(JOBS)
+        return _gate
 
 
 def _forget() -> None:
@@ -576,6 +594,8 @@ def start(song: Song) -> Optional[_Job]:
         job = _running.get(song.key)
         if job is not None:
             return job
+        if song.ready:  # the other converter finished before this lock
+            return None
         failed = _failed.get(song.key)
         if failed and time.monotonic() - failed[0] < RETRY_AFTER:
             raise Failed(failed[1])
@@ -635,13 +655,17 @@ def _run(ffmpeg: str, song: Song, job: _Job) -> None:
     took = time.monotonic()
     try:
         # a long wait is fine: songs are quick, and the listener is told it's being got ready
+        queued = timings.perf_counter()
         if not gate.acquire(timeout=WAIT_SECONDS):
             raise Failed("The server is busy converting other songs. Try again in a moment.")
         over = threading.Event()
         try:
+            timings.record("song_slot", queued)
             song.out.parent.mkdir(parents=True, exist_ok=True)
             threading.Thread(target=_read_ahead, args=(song.path, over), name="song-read-ahead", daemon=True).start()
+            started = timings.perf_counter()
             res = _run_nice(command(ffmpeg, song.path, str(tmp), song.plan), MAX_SECONDS)
+            timings.record("song_ffmpeg", started)
         finally:
             over.set()
             gate.release()
@@ -683,8 +707,10 @@ def _run(ffmpeg: str, song: Song, job: _Job) -> None:
 def ready_path(song: Song, wait: float = WAIT_SECONDS) -> Path:
     """the converted file, converting it first (or waiting for the one
     already converting). raises Failed"""
+    started = timings.perf_counter()
     if song.ready:
         touch(song.out)
+        timings.record("song_hit", started)
         return song.out
     job = start(song)
     if job is not None:
@@ -695,6 +721,7 @@ def ready_path(song: Song, wait: float = WAIT_SECONDS) -> Path:
     if not song.ready:
         raise Failed("SoulSync couldn't convert this song for the browser.")
     touch(song.out)
+    timings.record("song_wait", started)
     return song.out
 
 
@@ -779,6 +806,8 @@ def evict(cap: Optional[int] = None, keep: Optional[Path] = None) -> int:
         entries.append((mtime, size, f))
     total = sum(e[1] for e in entries)
     gone = 0
+    if total <= cap:
+        return 0
     for _mtime, size, f in sorted(entries, key=lambda e: e[0]):
         if total <= cap:
             break

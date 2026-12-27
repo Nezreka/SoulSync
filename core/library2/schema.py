@@ -1810,6 +1810,37 @@ def repair_object_labels(cursor: Any) -> int:
     return fixed
 
 
+def _ensure_live_file_index(cursor: Any) -> bool:
+    """Build and analyze the ownership index once, off the startup path."""
+    if cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name='idx_lib2_track_files_live_owner'").fetchone():
+        return False
+    # Match owned_sql exactly. SQLite removes IS NOT NULL for a NOT NULL
+    # path, and the older path <> '' index cannot answer TRIM(path) <> ''.
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_live_owner "
+        "ON lib2_track_files(track_id, owner_profile_id) "
+        "WHERE TRIM(path) <> '' AND COALESCE(file_state, 'active') = 'active'")
+    # the planner only picks it with numbers of its own, but numbers for this
+    # one index in a library that has none make the files look like a handful:
+    # then every lookup of one artist walks all of them, and still does when the
+    # library has grown. a library nobody analysed yet gets them all together
+    # later (the library scan and the housekeeping analyse everything)
+    if _files_are_analysed(cursor):
+        cursor.execute("ANALYZE idx_lib2_track_files_live_owner")
+    return True
+
+
+def _files_are_analysed(cursor: Any) -> bool:
+    """the planner has row counts for the library's files, from a full ANALYZE"""
+    if not cursor.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").fetchone():
+        return False
+    return cursor.execute(
+        "SELECT 1 FROM sqlite_stat1 WHERE tbl = 'lib2_track_files' "
+        "AND CAST(stat AS INTEGER) > 0").fetchone() is not None
+
+
 def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                              batch_size: int = 500,
                              progress: Optional[Callable[[str, int, int], None]] = None,
@@ -1846,6 +1877,13 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
     def _report(stage: str, done: int, total: int) -> None:
         if progress is not None:
             progress(stage, done, total)
+
+    if not _stopped():
+        try:
+            if _ensure_live_file_index(cursor):
+                _commit()
+        except Exception as exc:  # noqa: BLE001 - optional, as on an older schema
+            logger.warning("Could not prepare the library ownership index: %s", exc)
 
     if not _stopped():
         try:

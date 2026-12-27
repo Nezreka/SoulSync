@@ -1947,7 +1947,8 @@ def _log_slow_request(response):
             cpu_start = getattr(g, 'request_start_cpu', None)
             cpu_ms = (time.thread_time() - cpu_start) * 1000 if cpu_start is not None else -1
             logger.warning(
-                "Slow request: %s %s -> %s in %.1fms (cpu %.0fms)",
+                "Slow warmup: %s %s -> %s in %.1fms (cpu %.0fms)" if session.get("internal_warmup")
+                else "Slow request: %s %s -> %s in %.1fms (cpu %.0fms)",
                 request.method,
                 _path_for_log(request.full_path.rstrip('?')),
                 response.status_code,

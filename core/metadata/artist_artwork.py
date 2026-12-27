@@ -21,6 +21,9 @@ background must be landscape, and both must be big enough to be an upgrade.
 from __future__ import annotations
 
 import io
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import requests
@@ -140,13 +143,73 @@ def deezer_redirect_placeholder(url: str) -> Optional[bool]:
             and is_placeholder_image_url(response.headers.get('Location') or ''))
 
 
+_scan_api = ContextVar("artist_scan_api", default=None)
+
+
+@contextmanager
+def artist_scan():
+    """One Deezer pool per repair pass. Only the fixed API endpoints use it.
+
+    Reuse successful searches and album lists, never a final choice across
+    different album evidence. Failed requests leave no cache entry.
+    """
+    from core import deezer_throttle, outage
+    from core.api_call_tracker import api_call_tracker
+
+    with requests.Session() as session:
+        @lru_cache(maxsize=128)
+        def lookup(url, params):
+            if not outage.blocked("deezer"):
+                deezer_throttle.wait_for_slot()
+                api_call_tracker.record_call("deezer")
+            session.cookies.clear()
+            response = outage.call("deezer", session.get, url, params=dict(params), timeout=TIMEOUT)
+            if response.status_code == 429:
+                deezer_throttle.note_quota_exceeded(response.headers.get("Retry-After"))
+            response.raise_for_status()
+            data = response.json()
+            if deezer_throttle.is_quota_error(data):
+                deezer_throttle.note_quota_exceeded()
+            if not isinstance(data, dict) or data.get("error"):
+                raise ValueError("Deezer did not return a result")
+            if params:
+                items = data.get("data")
+                field = "name" if url == DEEZER_ARTIST_SEARCH else "title"
+                if not isinstance(items, list) or any(
+                        not isinstance(i, dict) or not isinstance(i.get(field), str)
+                        or (field == "name" and not i.get("id")) for i in items):
+                    raise ValueError("Invalid Deezer result list")
+            return data
+
+        token = _scan_api.set(lookup)
+        try:
+            yield
+        finally:
+            _scan_api.reset(token)
+            lookup.cache_clear()
+
+
+def _deezer_api(url, **params):
+    lookup = _scan_api.get()
+    if lookup is None:
+        kwargs = {"params": params} if params else {}
+        response = requests.get(url, timeout=TIMEOUT, **kwargs)
+        response.raise_for_status()
+        return response.json() or {}
+    try:
+        return lookup(url, tuple(params.items()))
+    except Exception:
+        # Includes 200 error payloads, throttled and malformed responses.
+        from core.lookup_failures import report_lookup_failure
+        report_lookup_failure()
+        raise
+
+
 def deezer_photo(deezer_id: str) -> List[str]:
     if not deezer_id:
         return []
     try:
-        response = requests.get(DEEZER_ARTIST.format(id=deezer_id), timeout=TIMEOUT)
-        response.raise_for_status()
-        data = response.json() or {}
+        data = _deezer_api(DEEZER_ARTIST.format(id=deezer_id))
     except Exception as e:  # noqa: BLE001
         logger.debug("Deezer artist lookup failed for %s: %s", deezer_id, e)
         return []
@@ -156,9 +219,7 @@ def deezer_photo(deezer_id: str) -> List[str]:
 
 def _deezer_artist_albums(deezer_id: Any) -> List[str]:
     try:
-        response = requests.get(DEEZER_ARTIST_ALBUMS.format(id=deezer_id), params={'limit': 50}, timeout=TIMEOUT)
-        response.raise_for_status()
-        data = response.json() or {}
+        data = _deezer_api(DEEZER_ARTIST_ALBUMS.format(id=deezer_id), limit=50)
         return [str(a.get('title') or '') for a in (data.get('data') or []) if isinstance(a, dict)]
     except Exception:  # noqa: BLE001
         return []
@@ -177,9 +238,7 @@ def deezer_photo_by_name(name: str, *, expected_albums: Sequence[str] = ()) -> L
     if not target:
         return []
     try:
-        response = requests.get(DEEZER_ARTIST_SEARCH, params={'q': name, 'limit': 10}, timeout=TIMEOUT)
-        response.raise_for_status()
-        data = response.json() or {}
+        data = _deezer_api(DEEZER_ARTIST_SEARCH, q=name, limit=10)
     except Exception as e:  # noqa: BLE001
         logger.debug("Deezer artist name search failed for %r: %s", name, e)
         return []
