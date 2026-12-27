@@ -1202,7 +1202,9 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
 @requires_any(*SECTIONS)
 @device_playback
 def stream(item_type, item_id):
+    from core.player import timings
     from core.player.playable import Refused, resolve
+    started = timings.perf_counter()
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
@@ -1213,6 +1215,8 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
+    if item_type == "track":
+        timings.record("track_resolve", started)
     # the limit is about video; a song is small and goes as it is
     over = _over_friend_cap(source) if item_type != "track" else None
     if over is not None:

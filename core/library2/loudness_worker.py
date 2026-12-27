@@ -86,13 +86,16 @@ def next_backlog_file(conn, after_id: int, now: Optional[float] = None) -> Optio
     """the next file past ``after_id`` with no loudness anywhere: not in its
     tag cache, not measured. walks the primary key, so it's cheap"""
     from core.loudness import TABLE
+    # Probe analysis before touching the track row or parsing tags.
+    # SQLite evaluates CASE lazily even when it reorders WHERE terms.
     row = conn.execute(
         f"""SELECT f.id, f.track_id, t.album_id FROM lib2_track_files f
-              JOIN lib2_tracks t ON t.id = f.track_id
               LEFT JOIN {TABLE} a ON a.file_id = f.id
-             WHERE f.id > :after AND {_live_file_sql('f')} AND {_needs_sql('a')}
-               AND json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END,
-                                '$.replaygain_track_gain') IS NULL
+              CROSS JOIN lib2_tracks t ON t.id = f.track_id
+             WHERE f.id > :after AND {_live_file_sql('f')}
+               AND CASE WHEN {_needs_sql('a')} THEN
+                   json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END,
+                                '$.replaygain_track_gain') IS NULL ELSE 0 END
              ORDER BY f.id LIMIT 1""",
         {"after": int(after_id), "retry_before": (now or time.time()) - RETRY_AFTER_S}).fetchone()
     return dict(row) if row else None
@@ -102,6 +105,8 @@ def next_album_without_gain(conn, after_album_id: int) -> Optional[int]:
     """the next album past ``after_album_id`` whose songs all have a track gain
     and at least one has no album gain, in its tags or worked out here"""
     from core.loudness import TABLE
+    # Only nullness matters here. A measurement answers that without
+    # validating and parsing a potentially large tag blob twice per file.
     tag = "json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END, '$.replaygain_{}_gain')"
     row = conn.execute(
         f"""SELECT t.album_id FROM lib2_tracks t
@@ -110,8 +115,8 @@ def next_album_without_gain(conn, after_album_id: int) -> Optional[int]:
              WHERE t.album_id > ? AND {_live_file_sql('f')}
              GROUP BY t.album_id
             HAVING COUNT(DISTINCT t.id) > 1
-               AND SUM(COALESCE({tag.format('track')}, a.track_gain) IS NULL) = 0
-               AND SUM(COALESCE({tag.format('album')}, a.album_gain) IS NULL) > 0
+               AND SUM(COALESCE(a.track_gain, {tag.format('track')}) IS NULL) = 0
+               AND SUM(COALESCE(a.album_gain, {tag.format('album')}) IS NULL) > 0
              ORDER BY t.album_id LIMIT 1""", (int(after_album_id),)).fetchone()
     return int(row[0]) if row else None
 

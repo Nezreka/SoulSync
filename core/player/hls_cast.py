@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import child_processes
-from core.player import volume
+from core.player import timings, volume
 from utils.logging_config import get_logger
 
 logger = get_logger("player.hls_cast")
@@ -1008,6 +1008,8 @@ _build_id_lock = threading.Lock()
 _store_lock = threading.Lock()
 _store_total_bytes: Optional[int] = None
 _store_root_tracked: Optional[Path] = None
+# The next oldest files from the last eviction. Protected by _store_lock.
+_store_oldest: List[Tuple[int, int, Path]] = []
 
 
 def segment_cache_dir() -> Path:
@@ -1136,6 +1138,7 @@ def _store_rebuild_total_locked(root: Path) -> int:
                 total += path.stat().st_size
             except OSError:
                 continue
+    _store_oldest.clear()
     _store_total_bytes = total
     _store_root_tracked = root
     return total
@@ -1145,6 +1148,7 @@ def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
     global _store_total_bytes, _store_root_tracked
     root = root or segment_cache_dir()
     if not root.exists():
+        _store_oldest.clear()
         _store_total_bytes = 0
         _store_root_tracked = root
         return
@@ -1152,7 +1156,27 @@ def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
         _store_rebuild_total_locked(root)
     if (_store_total_bytes or 0) <= cap:
         return
-    files: List[Tuple[float, int, Path]] = []
+    # A full cache used to walk and sort every .ts for every segment.
+    # Recheck each saved candidate before deleting it. Hits touch mtime,
+    # so a segment replayed since the scan is no longer an eviction target.
+    while _store_oldest and _store_total_bytes > cap:
+        mtime, size, path = _store_oldest.pop()
+        try:
+            stat = path.stat()
+            if stat.st_size != size:
+                _store_rebuild_total_locked(root)
+                break
+            if stat.st_mtime_ns != mtime:
+                continue
+            path.unlink()
+            _store_total_bytes -= size
+        except FileNotFoundError:
+            _store_rebuild_total_locked(root)
+        except OSError:
+            continue
+    if _store_total_bytes <= cap:
+        return
+    files: List[Tuple[int, int, Path]] = []
     total = 0
     for path in root.rglob("*.ts"):
         try:
@@ -1160,13 +1184,14 @@ def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
         except OSError:
             continue
         total += st.st_size
-        files.append((st.st_mtime, st.st_size, path))
+        files.append((st.st_mtime_ns, st.st_size, path))
     if total <= cap:
         _store_total_bytes = total
         return
     files.sort(key=lambda x: x[0])
-    for _mtime, sz, path in files:
+    for index, (_mtime, sz, path) in enumerate(files):
         if total <= cap:
+            _store_oldest.extend(reversed(files[index:index + 128]))
             break
         try:
             path.unlink()
@@ -1183,7 +1208,10 @@ def _store_put(sig: Optional[str], seg_idx: int, src: Path) -> Optional[Path]:
         return None
     root = segment_cache_dir()
     dest = root / sig[:2] / sig / f"{seg_idx}.ts"
+    tmp = None
     try:
+        if src.stat().st_size > cap:
+            return None
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         shutil.copyfile(src, tmp)
@@ -1196,11 +1224,19 @@ def _store_put(sig: Optional[str], seg_idx: int, src: Path) -> Optional[Path]:
             except OSError:
                 old_sz = 0
             os.replace(tmp, dest)
+            tmp = None
             _store_total_bytes = max(0, (_store_total_bytes or 0) - old_sz + new_sz)
             if _store_total_bytes > cap:
                 _store_evict_locked(cap, root)
+                if not dest.is_file():
+                    return None
         return dest
     except OSError:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return None
 
 
@@ -1235,6 +1271,7 @@ def clear_segment_cache() -> int:
                     gone += 1
                 except OSError:
                     pass
+        _store_oldest.clear()
         _store_total_bytes = 0
         _store_root_tracked = root
     return gone
@@ -1269,6 +1306,7 @@ def get_segment_path(
     the shared segment store first (for non-preview plays), then starting or
     reusing a throttled session. Serves directly from disk via send_file."""
     from core.player import hwaccel
+    started = timings.perf_counter()
     pending_mark = None
     if session_key in _slow:
         plan = plan.stepped_down()
@@ -1276,11 +1314,16 @@ def get_segment_path(
            else plan_signature(source_origin, plan, enc, can_tonemap, ffmpeg))
     hit = _store_get(sig, seg_idx)
     if hit is not None:
+        timings.record("hls_hit", started)
         return hit
+    timings.record("hls_miss", started)
     stuck = False
     for _attempt in range(4):
+        setup = timings.perf_counter()
         sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0,
                             preview_end_seg)
+        timings.record("hls_session", setup)
+        waiting = timings.perf_counter()
         if sig and getattr(sess, "cache_sig", None) is None and hasattr(sess, "cache_sig"):
             sess.cache_sig = sig
         # serve-path throttle check BEFORE waiting: a viewer seeking into a
@@ -1313,8 +1356,11 @@ def get_segment_path(
                         sess.sync_throttle(requested_seg=seg_idx)
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
+                    timings.record("hls_wait", waiting)
+                    storing = timings.perf_counter()
                     cached = _store_put(getattr(sess, "cache_sig", None), seg_idx, target)
                     if cached is not None:
+                        timings.record("hls_store", storing)
                         release_serving(session_key, seg_idx)
                         return cached
                     return target

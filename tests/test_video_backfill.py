@@ -801,3 +801,30 @@ def test_a_disabled_worker_sleeps_the_ttl_not_one_second(db):
     w._stop = _Stop()
     w._run()
     assert waits == [w.ENABLED_TTL] and w.ENABLED_TTL >= 5
+
+
+def test_wikidata_throttle_retries_the_claims_step_and_backs_off(monkeypatch):
+    from core.video.enrichment import backfill as bf
+    worker = bf.WikidataWorker(None)
+    item = {"id": 1, "imdb_id": "tt1", "kind": "movie"}
+    worker.next_item = lambda: item
+    recorded = []
+    worker.record_empty = recorded.append
+    calls = []
+
+    def request(url, params):
+        calls.append(params["action"])
+        if params["action"] == "query":
+            return {"query": {"search": [{"title": "Q1"}]}}
+        if len(calls) < 4:
+            raise bf._RateLimited(30)
+        return {}
+
+    monkeypatch.setattr(bf, "_http_get_json", request)
+    assert not worker.process_one()
+    assert worker._limit_delay == 30 and not recorded
+    assert not worker.process_one()
+    assert worker._limit_delay == 60 and not recorded
+    assert worker.process_one()
+    assert worker._limit_delay == 0 and recorded == [item]
+    assert calls == ["query", "wbgetentities", "wbgetentities", "wbgetentities"]
