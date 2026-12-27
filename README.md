@@ -334,6 +334,16 @@ Give someone with no account one film, show, season, episode, album or song. Ope
 
 It shows the playlist as it is now, so a song you add today is there today. In **Player Settings > Shared links**, **New link** swaps the address for a new one: the old address, and whatever was playing from it, stops. Sharing the same playlist again also ends the link before it.
 
+### Follow a playlist from another server
+
+Got a playlist link from someone who runs their own SoulSync? In the player, **Music > Playlists > Shared > Add by link** and paste it. SoulSync shows what it is before you follow it.
+
+- **List only** becomes a playlist here. It's matched to your library, refreshes every day with your other mirrored playlists, and can download what you don't have, like any of them.
+- **Play from here** keeps nothing on your server. The songs play from theirs, in your own player and queue, for as long as the link works. Your profile needs the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. The web player only for now.
+- **Only for this server** makes yours the only SoulSync that can follow the link. Whoever shared it sees that in **Shared links**, and can open it to everyone again. The link's own page keeps working for anyone who has it.
+- If the link ends or their server is off, the card says so. A playlist you copied stays with all its songs, and **Stop following** leaves it as one of your own.
+- An admin can also follow a server at home or on the same Tailscale network. Everyone else needs a public address.
+
 ## Downloads & offline
 
 - **A Download button on everything**: movie, episode, season, show, album, playlist, audiobook and podcast, saying where it already is (**Waiting**, **60%**, **On Pixel 8**, **Downloaded**).

@@ -33,6 +33,7 @@ import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
 import { roomLine, useListening } from '../../-lib/listening';
 import { itemLine } from '../../-lib/missing-songs';
+import { isFollowedSong } from '../../-lib/playlist-follows';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
@@ -362,7 +363,12 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 <span className={s.qualityChip}>
                   {state.source?.clip
                     ? '30 s clip'
-                    : ['Not in your library', state.source?.service].filter(Boolean).join(' · ')}
+                    : [
+                        isFollowedSong(item.id) ? 'Shared playlist' : 'Not in your library',
+                        state.source?.service,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                 </span>
               ) : null}
               {together ? <div className={s.loading}>{together}</div> : null}

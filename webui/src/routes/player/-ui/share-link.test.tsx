@@ -179,6 +179,26 @@ describe('Shared links', () => {
     await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/api/share-links/8', null]));
   });
 
+  it('says when only one server can follow a playlist, and opens it to all again', async () => {
+    links = [
+      {
+        ...LINK,
+        id: 7,
+        kind: 'playlist',
+        title: 'Admin Mix',
+        subtitle: '4 songs',
+        state: 'live',
+        mode: 'stream',
+        persistent: true,
+        claim: { fingerprint: 'abc123def456', at: NOW },
+      },
+    ];
+    wrap(<ShareLinksSection />);
+    expect(await screen.findByText(/only server abc123def456 can follow it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Let any server follow Admin Mix' }));
+    await waitFor(() => expect(sent).toEqual([['POST', '/api/share-links/7/clear-claim', null]]));
+  });
+
   it('copies the address of its own row when two were turned, on plain http too', async () => {
     const row = { ...LINK, kind: 'playlist', state: 'live', mode: 'mirror', persistent: true };
     links = [

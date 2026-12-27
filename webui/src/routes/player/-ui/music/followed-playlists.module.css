@@ -1,0 +1,67 @@
+/* playlists followed on another server: the card's extra line, and what a
+   pasted link turned out to be */
+
+.problem {
+  margin-top: calc(var(--u) * 0.15);
+  color: var(--warning);
+  font-size: calc(var(--u) * 0.82);
+  line-height: 1.3;
+}
+
+.trouble {
+  margin: calc(var(--u) * 0.5) 0 0;
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.add {
+  display: flex;
+  justify-content: center;
+  margin-top: calc(var(--u) * 1.2);
+}
+
+.found {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--u) * 1);
+  margin-top: calc(var(--u) * 1.2);
+  padding: calc(var(--u) * 1);
+  border-radius: var(--radius-md);
+  background: var(--elev-a05);
+}
+
+.foundText {
+  min-width: 0;
+}
+
+.foundName {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+
+.dim {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.88);
+  overflow-wrap: anywhere;
+}
+
+.does {
+  margin: calc(var(--u) * 0.7) 0 0;
+  line-height: 1.45;
+}
+
+.claim {
+  display: flex;
+  gap: calc(var(--u) * 0.7);
+  align-items: flex-start;
+  margin-top: calc(var(--u) * 0.9);
+  cursor: pointer;
+}
+
+.claim small {
+  display: block;
+  margin-top: calc(var(--u) * 0.15);
+  color: var(--pl-text-2);
+  line-height: 1.4;
+}

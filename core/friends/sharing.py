@@ -166,8 +166,11 @@ class Turned(Exception):
 
 def asks(headers: Mapping[str, str], path: str) -> bool:
     """is this a friend's server asking for a player route (its links and
-    hellos go to their own routes, core/friends/links.py)"""
-    return bool(headers.get("X-Server-Signature")) and not path.startswith(W.PEER)
+    hellos go to their own routes, core/friends/links.py). a server following
+    a share link signs the same way and is nobody's friend: its routes
+    (core/player/share_links.py) check it themselves"""
+    return bool(headers.get("X-Server-Signature")) and not path.startswith(W.PEER) \
+        and not path.startswith("/api/shared/")
 
 
 def signed_path(request) -> str:

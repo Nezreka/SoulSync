@@ -6539,6 +6539,8 @@ class MusicDatabase:
             friend_shelf.ensure_tables(cursor)
             from core.player import share_links
             share_links.ensure_tables(cursor)
+            from core.player import playlist_follows
+            playlist_follows.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:
@@ -30135,6 +30137,9 @@ class MusicDatabase:
                     # listenbrainz series placeholders came back after every
                     # refresh (#2590). mirroring it by hand forgets this
                     remember_dismissed_mirror(cursor, gone[0], str(gone[1]), gone[2])
+                    if gone[0] == 'shared':
+                        from core.player.playlist_follows import playlist_deleted
+                        playlist_deleted(cursor, playlist_id)
                 if deleted:
                     self._delete_auto_sync_automations_for_playlist(
                         cursor, int(playlist_id), profile_id=profile_id

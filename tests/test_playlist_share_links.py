@@ -174,6 +174,8 @@ def test_a_mirror_link_shows_the_list_and_plays_nothing(shelf):
     assert data["name"] == "Admin Mix" and data["count"] == 4 and data["mode"] == "mirror"
     assert data["tracks"][3] == {"title": "Missing Song", "artist": "Ghost Band", "album": "Nowhere",
                                  "duration_ms": 123000, "ids": {}}
+    # the page a person opens names the songs and says no more
+    assert set(_look(shared).get_json()["tracks"][0]) == {"title", "artist", "album", "duration_ms"}
     opened = _anyone(shared["path"].replace("/share/", "/api/shared/") + "/open", "POST")
     assert opened.status_code == 400 and opened.get_json()["error"] == "view_only"
     # nothing in either answer plays, or points anywhere a file lives
@@ -185,7 +187,7 @@ def test_a_mirror_link_shows_the_list_and_plays_nothing(shelf):
 def test_a_mirror_of_a_mirror_carries_the_sources_ids(shelf, member):
     shared = _share_playlist(_mirror(shelf, member), pid=member)
     data = _tracks(shared)
-    assert [t["ids"] for t in data["tracks"]] == [{"spotify": "spot-first"}, {"spotify": "spot-second"}]
+    assert [t["ids"] for t in data["tracks"]] == [{"spotify_id": "spot-first"}, {"spotify_id": "spot-second"}]
 
 
 # ── stream: opens every time, a day a visit ──────────────────────────────

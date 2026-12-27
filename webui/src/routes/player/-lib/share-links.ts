@@ -31,6 +31,15 @@ export interface ShareLinkAsk {
   artwork?: string | null;
 }
 
+/** the one server that may follow a playlist link. its page still opens for
+ * anyone who has it */
+export interface ShareLinkClaim {
+  /** that server's fingerprint, the short form people compare */
+  fingerprint: string;
+  /** seconds since 1970 */
+  at: number;
+}
+
 export interface ShareLink {
   id: number;
   kind: ShareLinkKind;
@@ -50,6 +59,8 @@ export interface ShareLink {
   mode: ShareLinkMode | null;
   /** a standing link: it stands until it's ended or turned */
   persistent: boolean;
+  /** null: any server may follow it */
+  claim?: ShareLinkClaim | null;
   /** whose it is: an admin sees everyone's */
   by?: string;
 }
@@ -90,6 +101,10 @@ export const endShareLink = async (id: number) => apiClient.delete(`share-links/
 /** a standing link's new address: the old one and its visits die */
 export const rotateShareLink = async (id: number) =>
   apiClient.post(`share-links/${id}/rotate`).json<NewShareLink>();
+
+/** any server may follow it again, until one asks to be the only one */
+export const clearShareClaim = async (id: number) =>
+  apiClient.post(`share-links/${id}/clear-claim`).json();
 
 const KINDS = new Set<string>(['movie', 'show', 'season', 'episode', 'album', 'track']);
 

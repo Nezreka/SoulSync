@@ -547,6 +547,7 @@ SOURCE_LABELS = {
     "soulsync_smart": "Smart playlist",
     "soulsync_mix": "SoulSync mix",
     "newpipe": "NewPipe playlist",
+    "shared": "Shared playlist",
 }
 
 

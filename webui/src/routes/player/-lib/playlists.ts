@@ -138,6 +138,7 @@ const SOURCES: Record<string, string> = {
   soundcloud: 'SoundCloud',
   soulsync_smart: 'your rules',
   soulsync_mix: 'your mix',
+  shared: 'a shared link',
   file: 'a file',
   m3u: 'a file',
 };

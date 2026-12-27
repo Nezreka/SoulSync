@@ -18,9 +18,10 @@ import type { DiscoverCard as Card, DiscoverSection, PlaylistSummary } from '../
 
 import { songCount, sourceName } from '../-lib/playlists';
 import { discoverPlaylistsQuery, playlistEdits, playlistsQuery } from '../-player.api';
-import { PlusIcon, SearchIcon } from '../-ui/icons';
+import { LinkIcon, PlusIcon, SearchIcon } from '../-ui/icons';
 import { CardPlay, Empty, PageTitle, PlayerLink, Rail, styles as s } from '../-ui/kit';
 import { DiscoverCard, discoverHref } from '../-ui/music/discover-card';
+import { AddByLink, FollowedPlaylists } from '../-ui/music/followed-playlists';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
@@ -175,6 +176,7 @@ function PlaylistsPage() {
   const lists = useQuery({ ...playlistsQuery(), enabled: sections.music });
   const discover = useQuery({ ...discoverPlaylistsQuery(), enabled: sections.music });
   const [making, setMaking] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [find, setFind] = useState('');
   // until one is picked, a list opens in your order if you made one
   const [picked, setSort] = useState<Sort | null>(null);
@@ -234,6 +236,7 @@ function PlaylistsPage() {
     { id: 'yours', label: 'Yours' },
     ...firstShelves,
     ...(mirrored.length ? [{ id: 'mirrored', label: 'Mirrored' }] : []),
+    { id: 'shared', label: 'Shared' },
     ...lastShelf,
   ];
   const discoverRails = (list: typeof shelves) =>
@@ -310,10 +313,17 @@ function PlaylistsPage() {
               }}
             />
           </label>
-          <button type="button" className={s.btnPrimary} onClick={() => setMaking(true)} data-nav>
-            <PlusIcon />
-            New playlist
-          </button>
+          {kind === 'shared' ? (
+            <button type="button" className={s.btnPrimary} onClick={() => setAdding(true)} data-nav>
+              <LinkIcon />
+              Add by link
+            </button>
+          ) : (
+            <button type="button" className={s.btnPrimary} onClick={() => setMaking(true)} data-nav>
+              <PlusIcon />
+              New playlist
+            </button>
+          )}
         </div>
       </div>
 
@@ -336,7 +346,11 @@ function PlaylistsPage() {
             </div>
           ) : null}
 
-          <div className={s.chips} role="tablist" aria-label="Kinds of playlist">
+          <div
+            className={kind === 'all' ? s.chips : `${s.chips} ${m.plKinds}`}
+            role="tablist"
+            aria-label="Kinds of playlist"
+          >
             {kinds.map((x) => (
               <button
                 key={x.id}
@@ -415,12 +429,15 @@ function PlaylistsPage() {
             ) : (
               <Empty title="Nothing by that name">Try part of its name.</Empty>
             )
+          ) : kind === 'shared' ? (
+            <FollowedPlaylists needle={needle} onAdd={() => setAdding(true)} />
           ) : (
             discoverGrid(kind)
           )}
         </>
       )}
       {making ? <NewPlaylist onClose={() => setMaking(false)} /> : null}
+      {adding ? <AddByLink onClose={() => setAdding(false)} /> : null}
     </>
   );
 }

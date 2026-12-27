@@ -59,7 +59,8 @@ function woke(state: PlayerState): string | undefined {
 
 export function describe(state: PlayerState, now: number): Description | null {
   const elapsed = Math.max(0, now - state.phaseSince);
-  const via = state.source?.via;
+  // 'online' says less than the service a song came from
+  const via = state.source?.service ?? state.source?.via;
   const fromServer = !!via && via !== 'disk';
   switch (state.phase) {
     case 'locating':

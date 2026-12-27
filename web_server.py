@@ -2761,6 +2761,13 @@ def _register_automation_handlers():
         from core.playlists.itunes_link import fetch_itunes_link
         return fetch_itunes_link(url, _get_itunes_client)
 
+    def _followed_playlist_for_registry(follow_key):
+        # a playlist followed on another soulsync server (core/player/playlist_follows.py)
+        from core.connect.server_key import server_identity
+        from core.player.playlist_follows import read_mirror
+        db = get_database()
+        return read_mirror(db, follow_key, lambda: server_identity(db, config_manager))
+
     # Discovery callable for the LB / Last.fm adapters' ``discover_tracks``.
     # Wraps the pure ``match_mb_tracks`` helper with the live matching
     # engine + Spotify / iTunes clients. Adapter calls it per refresh
@@ -2792,6 +2799,7 @@ def _register_automation_handlers():
         youtube_parser=parse_youtube_playlist,
         ytmusic_auth_getter=_ytmusic_auth_headers,
         itunes_link_parser=_itunes_link_parser_for_registry,
+        shared_reader=_followed_playlist_for_registry,
         listenbrainz_manager_getter=_lb_manager_for_registry,
         lastfm_manager_getter=_lb_manager_for_registry,
         personalized_manager_getter=_build_personalized_manager,
@@ -27574,6 +27582,12 @@ app.register_blueprint(_bp_copies())
 from api.share_links import configure as _cfg_share, create_blueprint as _bp_share
 _cfg_share(get_database=get_database, config_manager=config_manager, require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_share())
+
+# following another server's playlist links (api/playlist_follows.py)
+from api.playlist_follows import configure as _cfg_follows, create_blueprint as _bp_follows
+_cfg_follows(get_database=get_database, config_manager=config_manager, automation_engine=automation_engine,
+             get_automation_deps=lambda: _automation_deps)
+app.register_blueprint(_bp_follows())
 
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices

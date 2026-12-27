@@ -19,6 +19,7 @@ from core.playlists.sources.base import (
     SOURCE_LASTFM,
     SOURCE_LISTENBRAINZ,
     SOURCE_QOBUZ,
+    SOURCE_SHARED,
     SOURCE_SOULSYNC_DISCOVERY,
     SOURCE_SPOTIFY,
     SOURCE_SPOTIFY_PUBLIC,
@@ -33,6 +34,7 @@ from core.playlists.sources.lastfm import LastFMPlaylistSource
 from core.playlists.sources.listenbrainz import ListenBrainzPlaylistSource
 from core.playlists.sources.qobuz import QobuzPlaylistSource
 from core.playlists.sources.registry import PlaylistSourceRegistry
+from core.playlists.sources.shared import SharedPlaylistSource
 from core.playlists.sources.soulsync_discovery import (
     SoulSyncDiscoveryPlaylistSource,
 )
@@ -52,6 +54,7 @@ def build_playlist_source_registry(
     itunes_link_parser: Optional[Callable[[str], Optional[dict]]] = None,
     youtube_parser: Optional[Callable[[str], Optional[dict]]] = None,
     ytmusic_auth_getter: Optional[Callable[[], Optional[dict]]] = None,
+    shared_reader: Optional[Callable[[str], Optional[dict]]] = None,
     listenbrainz_manager_getter: Optional[Callable[[], Any]] = None,
     lastfm_manager_getter: Optional[Callable[[], Any]] = None,
     personalized_manager_getter: Optional[Callable[[], Any]] = None,
@@ -82,6 +85,11 @@ def build_playlist_source_registry(
     reg.register(
         SOURCE_ITUNES_LINK,
         lambda: ITunesLinkPlaylistSource(itunes_link_parser or _no_url_parser),
+    )
+
+    reg.register(
+        SOURCE_SHARED,
+        lambda: SharedPlaylistSource(shared_reader or _no_url_parser),
     )
 
     _no_auth = lambda: None

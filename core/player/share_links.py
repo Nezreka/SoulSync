@@ -20,6 +20,13 @@ recorded nowhere. it sees through the eyes of whoever made the link, narrowed to
 playing, and only the titles in the link. whatever that person loses (a library,
 a rating, the right to share), the link loses with it.
 
+another server can *claim* a playlist link: the first one to sign a claim with
+its connect identity (core/connect/identity.py) is the only one that may follow
+it. every other server that asks for the list is told so. it's about following
+only: the page a person opens works the same, and so does playing from it, so a
+link that got out is ended or turned, not claimed. the maker can clear a claim,
+and ending or turning the link clears it too.
+
 three things open anything, each only its own:
 * the visit key (a header, so it is in no address): the routes in VISIT_ROUTES
 * the picture key (in a picture's address): the pictures of the link's titles
@@ -98,10 +105,16 @@ def ensure_tables(cursor) -> None:
                    "id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, profile_id INTEGER NOT NULL, "
                    "kind TEXT NOT NULL, ref_id INTEGER NOT NULL, season INTEGER, about_json TEXT NOT NULL, "
                    "created_at REAL NOT NULL, open_by REAL NOT NULL, opened_at REAL, visit_hash TEXT UNIQUE, "
-                   "visit_until REAL, items_json TEXT, ended_at REAL, mode TEXT)")
+                   "visit_until REAL, items_json TEXT, ended_at REAL, mode TEXT, "
+                   "claimed_by TEXT, claimed_key TEXT, claimed_at REAL, claim_cleared_at REAL)")
     kept = {r[1] for r in cursor.execute("PRAGMA table_info(share_links)").fetchall()}
     if "mode" not in kept:
         cursor.execute("ALTER TABLE share_links ADD COLUMN mode TEXT")
+    # the server a playlist link is claimed by, and the key it signs with
+    for column in ("claimed_by", "claimed_key", "claimed_at", "claim_cleared_at"):
+        if column not in kept:
+            cursor.execute(f"ALTER TABLE share_links ADD COLUMN {column} "
+                           + ("REAL" if column.endswith("_at") else "TEXT"))
     # a standing link's visits: each opening is one, with its own day
     cursor.execute("CREATE TABLE IF NOT EXISTS share_link_visits ("
                    "id INTEGER PRIMARY KEY AUTOINCREMENT, link_id INTEGER NOT NULL, "
@@ -110,7 +123,8 @@ def ensure_tables(cursor) -> None:
 
 
 _COLUMNS = ("id", "token_hash", "profile_id", "kind", "ref_id", "season", "about_json", "created_at", "open_by",
-            "opened_at", "visit_hash", "visit_until", "items_json", "ended_at", "mode")
+            "opened_at", "visit_hash", "visit_until", "items_json", "ended_at", "mode",
+            "claimed_by", "claimed_key", "claimed_at", "claim_cleared_at")
 _SELECT = f"SELECT {', '.join(_COLUMNS)} FROM share_links"  # noqa: S608 - literals
 
 
@@ -214,10 +228,13 @@ def listed(db, profile_id: Optional[int] = None) -> List[Dict[str, Any]]:
 
 
 def end(db, link_id: int, *, now: Optional[float] = None) -> bool:
-    """ending a link ends it everywhere at once: its visits die with it"""
+    """ending a link ends it everywhere at once: its visits die with it,
+    and so does any server's claim on it"""
+    at = time.time() if now is None else now
     with db._get_connection() as conn:
-        done = conn.execute("UPDATE share_links SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
-                            (time.time() if now is None else now, int(link_id))).rowcount
+        done = conn.execute("UPDATE share_links SET ended_at = ?, claimed_by = NULL, claimed_key = NULL, "
+                            "claimed_at = NULL, claim_cleared_at = ? WHERE id = ? AND ended_at IS NULL",
+                            (at, float(int(at)), int(link_id))).rowcount
         conn.execute("DELETE FROM share_link_visits WHERE link_id = ?", (int(link_id),))
         conn.commit()
     with _seen_lock:
@@ -359,6 +376,11 @@ def playlist_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """the playlist's songs as its maker can play them: edits show up on the
     next ask, never frozen at the link's making. every picture and every play
     asks, so an unchanged playlist is only looked up again after LIST_FOR"""
+    return _playable(db, row)[0]
+
+
+def _playable(db, row: Mapping[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[int, str]]:
+    """(playlist_items, {place in the playlist, from 0: the id it plays by})"""
     from core.library_scope import library_scope_for_profile
     from core.player import playlists as PL
     perms, _admin = _sharer(db, row["profile_id"])
@@ -371,16 +393,18 @@ def playlist_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:
     with _lists_lock:
         kept = _lists.get(int(row["id"]))
     if kept and kept[0] == stamp and now - kept[1] < LIST_FOR:
-        return kept[2]
+        return kept[2], kept[3]
     found = PL.detail(db, int(row["profile_id"]), int(row["ref_id"]),
                       scope=library_scope_for_profile(int(row["profile_id"])), hide_explicit=hide)
     if not found:
-        return []
+        return [], {}
     out: List[Dict[str, Any]] = []
+    places: Dict[int, str] = {}
     for song in found["songs"]:
         if song.get("track_id") is None:
             continue
         album_id = song.get("album_id")
+        places[int(song["position"]) - 1] = str(song["track_id"])
         out.append({"type": "track", "id": str(song["track_id"]), "title": song["title"] or "",
                     "subtitle": song["artist"] or None,
                     "duration": round(song["duration_ms"] / 1000) if song.get("duration_ms") else None,
@@ -391,40 +415,53 @@ def playlist_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:
     with _lists_lock:
         for ident in [k for k, v in _lists.items() if now - v[1] >= LIST_FOR]:
             del _lists[ident]
-        _lists[int(row["id"])] = (stamp, now, out)
-    return out
+        _lists[int(row["id"])] = (stamp, now, out, places)
+    return out, places
 
 
 LIST_FOR = 20.0                 # a new file or a changed match shows up this late at most
-_lists: Dict[int, Tuple[tuple, float, List[Dict[str, Any]]]] = {}
+_lists: Dict[int, Tuple[tuple, float, List[Dict[str, Any]], Dict[int, str]]] = {}
 _lists_lock = threading.Lock()
 
-_ID_KEYS = ("spotify_id", "deezer_id", "tidal_id", "qobuz_id", "itunes_id", "musicbrainz_id", "isrc")
+# whose ids a playlist's songs carry, by its source or by who matched them
+_ID_OF = {"spotify": "spotify_id", "spotify_public": "spotify_id", "deezer": "deezer_id", "tidal": "tidal_id",
+          "qobuz": "qobuz_id", "itunes": "itunes_id", "itunes_link": "itunes_id", "musicbrainz": "musicbrainz_id"}
 
 
-def playlist_metadata(db, row: Mapping[str, Any]) -> Dict[str, Any]:
-    """the playlist as a list of songs and nothing more: their names, and
-    the ids other services know them by where the rows carry them, for a
-    server building its own copy. no addresses, nothing that plays"""
+def _song_ids(source: Any, r: Mapping[str, Any], extra: Mapping[str, Any]) -> Dict[str, str]:
+    """what the music services call this song: its own id when it came from one,
+    and the id of what it was matched to here. a guessed match isn't sent"""
+    ids: Dict[str, str] = {}
+    match = extra.get("matched_data")
+    if extra.get("discovered") and not extra.get("wing_it_fallback") and isinstance(match, dict):
+        ids[_ID_OF.get(str(extra.get("provider") or ""), "")] = str(match.get("id") or "")
+    native = str(r.get("source_track_id") or "").split("::", 1)[0]
+    if native and not native.startswith("file:"):
+        ids[_ID_OF.get(str(source or ""), "")] = native
+    return {k: v for k, v in ids.items() if k and v}
+
+
+def playlist_metadata(db, row: Mapping[str, Any], *, for_server: bool = False) -> Dict[str, Any]:
+    """the playlist as a list of songs: their names and nothing more.
+    ``for_server``: with what another server needs to follow it, the ids the
+    music services know them by, and on a link that plays, the id each song
+    plays by (none: the maker can't play it either)"""
     from core.playlists.naming import effective_mirrored_name
     from core.playlists.track_status import parse_extra
     playlist = playlist_row(db, row)
     if playlist is None:
         raise _gone()
     rows = db.get_mirrored_playlist_tracks(int(row["ref_id"]), profile_id=int(row["profile_id"])) or []
+    plays = _playable(db, row)[1] if for_server and row["mode"] == "stream" else {}
     tracks = []
-    for r in rows:
-        ids: Dict[str, str] = {}
-        if playlist.get("source") and r.get("source_track_id"):
-            ids[str(playlist["source"])] = str(r["source_track_id"]).split("::", 1)[0]
-        extra = parse_extra(r.get("extra_data"))
-        for key in _ID_KEYS:
-            value = extra.get(key)
-            if isinstance(value, (str, int)) and str(value):
-                ids[key] = str(value)
-        tracks.append({"title": r.get("track_name") or "", "artist": r.get("artist_name") or "",
-                       "album": r.get("album_name") or "", "duration_ms": int(r.get("duration_ms") or 0),
-                       "ids": ids})
+    for n, r in enumerate(rows):
+        song = {"title": r.get("track_name") or "", "artist": r.get("artist_name") or "",
+                "album": r.get("album_name") or "", "duration_ms": int(r.get("duration_ms") or 0)}
+        if for_server:
+            song["ids"] = _song_ids(playlist.get("source"), r, parse_extra(r.get("extra_data")))
+            if row["mode"] == "stream":
+                song["id"] = plays.get(n)
+        tracks.append(song)
     return {"name": effective_mirrored_name(playlist), "description": playlist.get("description") or "",
             "source": playlist.get("source"), "count": len(tracks), "tracks": tracks}
 
@@ -480,7 +517,9 @@ def rotate(db, link_id: int, *, now: Optional[float] = None) -> Tuple[Dict[str, 
 
     it's a new link in the old one's place, with a number of its own: a play
     address and the picture key name the link they were made for, and with the
-    same number they came back to life when somebody opened the new address"""
+    same number they came back to life when somebody opened the new address.
+    the new link starts unclaimed: a claim was made on the old address, and
+    the columns that carry it are not among the ones copied over"""
     row = by_id(db, link_id)
     if row is None or not is_playlist(row) or row["ended_at"] is not None:
         raise _gone()
@@ -498,6 +537,107 @@ def rotate(db, link_id: int, *, now: Optional[float] = None) -> Tuple[Dict[str, 
     with _seen_lock:
         _seen.pop(int(link_id), None)
     return by_id(db, turned), token
+
+
+# ── claims: one server holds the machine door ────────────────────────────
+
+CLAIM_WINDOW = 300              # a signed ask's clock may be this far off, in seconds
+
+
+def claimed(row: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """who holds this link's claim, as its maker may be told: the claimer's
+    fingerprint (the first 12 of its lookup id) and when it claimed"""
+    if not row.get("claimed_by"):
+        return None
+    return {"fingerprint": str(row["claimed_by"])[:12], "lookup_id": str(row["claimed_by"]),
+            "at": row.get("claimed_at")}
+
+
+def claim(db, link_id: int, lookup_id: str, public_key: str, *, now: Optional[float] = None,
+          signed_at: Optional[float] = None) -> bool:
+    """the first claim wins. the same server claiming again is told it
+    holds it; a different server is refused.
+
+    a claim signed before the maker last let a claim go is refused too:
+    a signed ask lives for its whole window, and a captured one replayed
+    after a clearing must not quietly take back what the maker just let
+    go. an honest claim is signed when it's made, so the fresh path is
+    untouched — only the stale signature dies. the letting-go is kept
+    in whole seconds, the grain signatures are stamped in, so a claim
+    signed in the very second of a clearing still counts as fresh"""
+    now = time.time() if now is None else now
+    args: List[Any] = [str(lookup_id), str(public_key), now, int(link_id), str(lookup_id)]
+    fresh = ""
+    if signed_at is not None:
+        fresh = " AND (claim_cleared_at IS NULL OR claim_cleared_at <= ?)"
+        args.append(float(signed_at))
+    with db._get_connection() as conn:
+        done = conn.execute(
+            "UPDATE share_links SET claimed_by = ?, claimed_key = ?, claimed_at = ? "
+            f"WHERE id = ? AND ended_at IS NULL AND (claimed_by IS NULL OR claimed_by = ?){fresh}",
+            tuple(args)).rowcount
+        conn.commit()
+    return bool(done)
+
+
+def clear_claim(db, link_id: int, *, now: Optional[float] = None) -> bool:
+    """the maker lets go of the claim: the machine door opens to any server
+    again, until another claims it. the letting-go is remembered
+    (claim_cleared_at), so an ask signed before it can't take the claim
+    back — see claim()"""
+    with db._get_connection() as conn:
+        done = conn.execute("UPDATE share_links SET claimed_by = NULL, claimed_key = NULL, claimed_at = NULL, "
+                            "claim_cleared_at = ? WHERE id = ? AND claimed_by IS NOT NULL",
+                            (float(int(time.time() if now is None else now)), int(link_id))).rowcount
+        conn.commit()
+    return bool(done)
+
+
+def signed_at(headers: Mapping[str, str]) -> Optional[int]:
+    try:
+        return int(str(headers.get("X-Server-Timestamp") or ""))
+    except ValueError:
+        return None
+
+
+def verify_server(headers: Mapping[str, str], public_key: str, method: str, path: str, body: bytes,
+                  *, now: Optional[float] = None) -> bool:
+    """this ask was signed by the key it names, over connect's canonical
+    string (core/connect/identity.py): the lookup id it carries is that
+    key's own hash, so a key can't be swapped for another server's name.
+    raises Shut when it was, and only its clock is wrong"""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from core.connect.identity import b64url_decode, canonical_request_string
+    try:
+        raw = b64url_decode(str(public_key or ""))
+        if len(raw) != 32 or hashlib.sha256(raw).hexdigest() != headers.get("X-Server-Id"):
+            return False
+        stamp = str(headers.get("X-Server-Timestamp") or "")
+        nonce = str(headers.get("X-Server-Nonce") or "")
+        off = abs((time.time() if now is None else now) - int(stamp))
+        if not nonce:
+            return False
+        Ed25519PublicKey.from_public_bytes(raw).verify(
+            b64url_decode(str(headers.get("X-Server-Signature") or "")),
+            canonical_request_string(method, path, stamp, nonce, body).encode("utf-8"))
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+    if off > CLAIM_WINDOW:
+        raise Shut(403, "clock", "Your server's clock and this one's are too far apart.")
+    return True
+
+
+def taken() -> Shut:
+    return Shut(403, "claimed", "Another server follows this link.")
+
+
+def server_may_read(row: Mapping[str, Any], headers: Mapping[str, str], path: str) -> None:
+    """the list for servers: open to any until the link is claimed, then only
+    to the one that claimed it. raises Shut"""
+    if row.get("claimed_by") and not verify_server(headers, str(row.get("claimed_key") or ""), "GET", path, b""):
+        raise taken()
 
 
 def _open_playlist(g, db, row: Mapping[str, Any], *, now: float) -> Tuple[Dict[str, Any], str]:
@@ -725,5 +865,7 @@ __all__ = ["HEADER", "PICTURE_ARG", "PERMISSION", "PLAYLIST_KIND", "MODES", "VIS
            "Shut", "ensure_tables", "by_id", "by_token", "by_visit", "state", "is_playlist", "create", "listed",
            "end", "about", "items", "live_items", "virtual_id", "link_id_of", "current", "become", "check_item",
            "play_as", "playlist_row", "standing", "playlist_items", "playlist_metadata", "create_playlist",
-           "rotate", "look", "open_link", "picture_key", "picture_url", "plain_picture", "asks", "enter", "tidy",
+           "rotate", "claimed", "claim", "clear_claim", "signed_at", "taken", "verify_server", "server_may_read",
+           "CLAIM_WINDOW",
+           "look", "open_link", "picture_key", "picture_url", "plain_picture", "asks", "enter", "tidy",
            "while_open", "note", "playing"]
