@@ -1,10 +1,15 @@
-"""one-time share links (core/player/share_links.py).
+"""share links (core/player/share_links.py): one-time ones, and standing
+playlist ones.
 
 * making them: /api/share-links, for people with "Share links" (an admin says
-  who). each sees and ends their own; an admin everyone's.
+  who). each sees and ends their own; an admin everyone's. a playlist link
+  also turns: POST /api/share-links/<id>/rotate gives it a new address and
+  kills the old one.
 * opening them, with no account: /share/<token> is the page, and
   /api/shared/<token> what it shows before Play. GETs never use a link up, so
-  a chat app's preview doesn't: only the POST to open does.
+  a chat app's preview doesn't: only the POST to open does. a playlist link
+  opens every time, each opening a visit of its own; its songs as plain data
+  are at /api/shared/<token>/tracks, for a server building its own copy.
 """
 
 from __future__ import annotations
@@ -99,13 +104,25 @@ def _view(row, names=None):
     out = {"id": row["id"], "kind": row["kind"], "title": about["title"], "subtitle": about["subtitle"],
            "count": about["count"], "state": SL.state(row, now), "created_at": row["created_at"],
            "open_by": row["open_by"], "opened_at": row["opened_at"], "watch_until": row["visit_until"],
-           "ref_id": row["ref_id"], "season": row["season"], "art": SL.plain_picture(about["art"]), "playing": None}
+           "ref_id": row["ref_id"], "season": row["season"], "art": SL.plain_picture(about["art"]), "playing": None,
+           "mode": row.get("mode"), "persistent": SL.is_playlist(row)}
+    if SL.is_playlist(row):
+        # a playlist is renamed and grows after its link is made: say it as
+        # it stands, not as it was
+        playlist = get_database().get_mirrored_playlist(int(row["ref_id"]))
+        if playlist:
+            from core.playlists.naming import effective_mirrored_name
+            out["title"] = effective_mirrored_name(playlist)
+            out["count"] = len(get_database().get_mirrored_playlist_tracks(
+                int(row["ref_id"]), profile_id=int(row["profile_id"])) or [])
+            out["subtitle"] = f"{out['count']} song" + ("s" if out["count"] != 1 else "")
     if names is not None:
         out["by"] = names.get(int(row["profile_id"]), "")
     if out["state"] == "open":
         at = SL.playing(row["id"])
         if at:
-            out["playing"] = next((i["title"] for i in SL.items(row) if (i["type"], i["id"]) == at), None)
+            out["playing"] = next((i["title"] for i in SL.live_items(get_database(), row)
+                                   if (i["type"], i["id"]) == at), None)
     return out
 
 
@@ -119,6 +136,16 @@ def list_links():
     return jsonify({"success": True, "links": [_view(r, names) for r in rows]})
 
 
+def _made(row, token, status=201):
+    reach = _reach()
+    # a way in from outside with nothing to sign in to: whoever has the link
+    # has the server's address too
+    open_door = reach["from"] != "home" and reach["url"] != "" and not _require_login_enabled() and \
+        not _is_connect_port(reach["url"])
+    return jsonify({"success": True, "link": _view(row), "url": f"{reach['url']}/share/{token}",
+                    "path": f"/share/{token}", "reach": reach["from"], "no_login": open_door}), status
+
+
 @bp.route("/api/share-links", methods=["POST"])
 @requires(SL.PERMISSION)
 @device_playback
@@ -127,17 +154,30 @@ def create_link():
     if not isinstance(body, dict):
         return jsonify({"success": False, "error": "bad_request", "message": "Say what to share."}), 400
     try:
-        row, token = SL.create(get_database(), int(g.profile_id), str(body.get("kind") or ""), body.get("id"),
-                               body.get("season"))
+        if str(body.get("kind") or "") == SL.PLAYLIST_KIND:
+            row, token = SL.create_playlist(get_database(), int(g.profile_id), body.get("id"),
+                                             str(body.get("mode") or "mirror"))
+        else:
+            row, token = SL.create(get_database(), int(g.profile_id), str(body.get("kind") or ""), body.get("id"),
+                                   body.get("season"))
     except SL.Shut as e:
         return _shut(e)
-    reach = _reach()
-    # a way in from outside with nothing to sign in to: whoever has the link
-    # has the server's address too
-    open_door = reach["from"] != "home" and reach["url"] != "" and not _require_login_enabled() and \
-        not _is_connect_port(reach["url"])
-    return jsonify({"success": True, "link": _view(row), "url": f"{reach['url']}/share/{token}",
-                    "path": f"/share/{token}", "reach": reach["from"], "no_login": open_door}), 201
+    return _made(row, token)
+
+
+@bp.route("/api/share-links/<int:link_id>/rotate", methods=["POST"])
+@requires(SL.PERMISSION)
+@device_playback
+def rotate_link(link_id):
+    """a standing link's new address: the old one dies where it stands"""
+    row = SL.by_id(get_database(), link_id)
+    if not _mine_or_admin(row) or not SL.is_playlist(row):
+        return jsonify({"success": False, "error": "not_found", "message": "There's no such link."}), 404
+    try:
+        row, token = SL.rotate(get_database(), link_id)
+    except SL.Shut as e:
+        return _shut(e)
+    return _made(row, token, status=200)
 
 
 def _is_connect_port(url: str) -> bool:
@@ -182,6 +222,19 @@ def _guarded(work):
 
 
 def _card(row):
+    if SL.is_playlist(row):
+        # said as the playlist stands now, with its songs named: the list is
+        # the public part of either kind of playlist link
+        meta = SL.playlist_metadata(get_database(), row)
+        key = SL.picture_key(_secret(), row["id"])
+        art = None
+        if row["mode"] == "stream":
+            live = SL.playlist_items(get_database(), row)
+            art = SL.picture_url(live[0]["art"], key) if live else None
+        return {"kind": "playlist", "mode": row["mode"], "title": meta["name"],
+                "subtitle": f"{meta['count']} song" + ("s" if meta["count"] != 1 else ""),
+                "overview": meta["description"], "count": meta["count"], "art": art, "wide": None,
+                "by": _names().get(int(row["profile_id"]), ""), "tracks": meta["tracks"]}
     about = SL.about(row)
     key = SL.picture_key(_secret(), row["id"])
     return {"kind": row["kind"], "title": about["title"], "subtitle": about["subtitle"],
@@ -212,19 +265,43 @@ def _visit(row):
     key = SL.picture_key(_secret(), row["id"])
     queue = [{**{k: v for k, v in i.items() if k not in ("art", "wide", "home") and v is not None},
               "artwork": SL.picture_url(i["art"], key), "backdrop": SL.picture_url(i["wide"], key, wide=True)}
-             for i in SL.items(row)]
+             for i in SL.live_items(get_database(), row)]
     return {**_card(row), "items": queue, "watch_until": row["visit_until"], "pictures": key}
+
+
+@bp.route("/api/shared/<token>/tracks", methods=["GET"])
+@public
+def link_tracks(token):
+    """a playlist link as plain data: the songs' names and the ids other
+    services know them by, so another server can build its own copy. the
+    list is all it gives: no addresses, nothing that plays"""
+    def work():
+        db = get_database()
+        row = SL.by_token(db, token)
+        if row is None or not SL.is_playlist(row) or row["ended_at"] is not None:
+            raise SL.Shut(404, "gone", "This link doesn't work. It may have ended, or it was never here.")
+        SL.standing(db, row)
+        return jsonify({"success": True, "kind": "playlist", "mode": row["mode"],
+                        **SL.playlist_metadata(db, row)})
+    return _guarded(work)
 
 
 @bp.route("/api/shared/visit", methods=["GET"])
 @public
 def visit():
     """the page was refreshed: the same titles, for the tab that opened them.
-    the gate has already checked the visit key"""
+    the gate has already checked the visit key. what it stands on can still
+    fall between the gate and here (the playlist deleted, the right to share
+    lost): that answers the same clean no as every other dead link, never a
+    bare failure"""
     here = SL.current()
-    if here is None:
+    row = SL.by_id(get_database(), here["id"]) if here else None
+    if row is None:
         return _shut(SL.Shut(404, "gone", "This link doesn't work."))
-    return jsonify({"success": True, **_visit(SL.by_id(get_database(), here["id"]))})
+    try:
+        return jsonify({"success": True, **_visit(row)})
+    except SL.Shut as e:
+        return _shut(e)
 
 
 @bp.route("/share/<token>", methods=["GET"])

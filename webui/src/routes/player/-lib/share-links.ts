@@ -1,4 +1,5 @@
-/** one-time share links: making, listing and ending them (api/share_links.py) */
+/** share links: making, listing and ending them (api/share_links.py).
+ * most are one-time; a playlist's is standing, and turns instead of ending */
 
 import { queryOptions } from '@tanstack/react-query';
 
@@ -6,13 +7,25 @@ import { apiClient } from '@/app/api-client';
 
 export const SHARE_LINKS_PERMISSION = 'share.links';
 
-export type ShareLinkKind = 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track';
+export type ShareLinkKind =
+  | 'movie'
+  | 'show'
+  | 'season'
+  | 'episode'
+  | 'album'
+  | 'track'
+  | 'playlist';
+
+/** a playlist link's kind: the list of songs only, or playing from here */
+export type ShareLinkMode = 'mirror' | 'stream';
 
 /** what a link is to: a season is its show's id and its number */
 export interface ShareLinkAsk {
   kind: ShareLinkKind;
   id: string;
   season?: number;
+  /** playlist links only; mirror unless said */
+  mode?: ShareLinkMode;
   title: string;
   subtitle?: string | null;
   artwork?: string | null;
@@ -24,7 +37,7 @@ export interface ShareLink {
   title: string;
   subtitle: string;
   count: number;
-  state: 'waiting' | 'open' | 'ended';
+  state: 'waiting' | 'open' | 'live' | 'ended';
   created_at: number;
   /** seconds since 1970, like every time here */
   open_by: number;
@@ -33,6 +46,10 @@ export interface ShareLink {
   art: string | null;
   /** what's on over there right now */
   playing: string | null;
+  /** a playlist link's kind; null for a one-time link */
+  mode: ShareLinkMode | null;
+  /** a standing link: it stands until it's ended or turned */
+  persistent: boolean;
   /** whose it is: an admin sees everyone's */
   by?: string;
 }
@@ -58,10 +75,21 @@ export const shareLinksQuery = () =>
 
 export const createShareLink = async (ask: ShareLinkAsk) =>
   apiClient
-    .post('share-links', { json: { kind: ask.kind, id: ask.id, season: ask.season } })
+    .post('share-links', {
+      json: {
+        kind: ask.kind,
+        id: ask.id,
+        season: ask.season,
+        mode: ask.kind === 'playlist' ? ask.mode : undefined,
+      },
+    })
     .json<NewShareLink>();
 
 export const endShareLink = async (id: number) => apiClient.delete(`share-links/${id}`).json();
+
+/** a standing link's new address: the old one and its visits die */
+export const rotateShareLink = async (id: number) =>
+  apiClient.post(`share-links/${id}/rotate`).json<NewShareLink>();
 
 const KINDS = new Set<string>(['movie', 'show', 'season', 'episode', 'album', 'track']);
 

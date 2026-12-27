@@ -225,6 +225,8 @@ OPTED_IN = {
     "share_links.list_links": A.PLAYBACK,
     "share_links.create_link": A.PLAYBACK,
     "share_links.end_link": A.PLAYBACK,
+    # a standing playlist link's turn: a new address, the old one dead
+    "share_links.rotate_link": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,

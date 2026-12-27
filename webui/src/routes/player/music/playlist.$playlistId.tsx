@@ -24,7 +24,7 @@ import {
   undoOrder,
 } from '@/features/playlists/user-playlists';
 import { currentPlace } from '@/platform/place';
-import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode, usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlaylistDetail, PlaylistSong } from '../-player.api';
 
@@ -41,9 +41,18 @@ import {
   type SongSort,
 } from '../-lib/playlists';
 import { sharePageLink } from '../-lib/share';
+import { SHARE_LINKS_PERMISSION } from '../-lib/share-links';
 import { playlistEdits, playlistQuery } from '../-player.api';
 import { DownloadButton } from '../-ui/download-button';
-import { CopyIcon, PencilIcon, PlusIcon, SearchIcon, ShuffleIcon, TrashIcon } from '../-ui/icons';
+import {
+  CopyIcon,
+  LinkIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  ShuffleIcon,
+  TrashIcon,
+} from '../-ui/icons';
 import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import { getSong } from '../-ui/music/get-song';
@@ -58,6 +67,7 @@ import { notify } from '../-ui/notice';
 import { QueueIcon } from '../-ui/playback/icons';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
+import { openShareLink } from '../-ui/share-link';
 import { ConfirmSheet, Sheet } from '../-ui/sheet';
 import sh from '../-ui/sheet.module.css';
 
@@ -225,6 +235,7 @@ function PlaylistPage() {
   const playing = !!usePlayer().item;
   const plays = usePlaysMissing();
   const mayGet = usePermMode('music') !== 'none' && currentPlace() === null;
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
 
   const p = detail.data;
   const songs = useMemo(() => {
@@ -480,6 +491,25 @@ function PlaylistPage() {
             >
               Share
             </button>
+            {canShareLinks && !visiting && (owned || !yours) ? (
+              <button
+                type="button"
+                className={k.btn}
+                onClick={() =>
+                  openShareLink({
+                    kind: 'playlist',
+                    id: String(p.id),
+                    title: p.name,
+                    subtitle: songCount(p.songs.length),
+                    artwork: p.image_url ?? null,
+                  })
+                }
+                data-nav
+              >
+                <LinkIcon />
+                Share a link
+              </button>
+            ) : null}
             {queue.length && playing ? (
               <>
                 <button
