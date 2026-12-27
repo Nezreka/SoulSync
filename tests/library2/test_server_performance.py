@@ -67,6 +67,19 @@ def test_a_library_without_numbers_gets_none_for_this_index_alone():
     assert analysed(before=True)[0] is True
 
 
+def test_artist_and_album_ownership_seek_files_even_before_the_first_library_analyze():
+    # Empty index statistics at startup used to make a scan look cheap.
+    with closing(sqlite3.connect(":memory:")) as db:
+        schema.ensure_library_v2_schema(db)
+        for entity, table in (("artist", "lib2_artists"), ("release_artist", "lib2_artists"),
+                              ("album", "lib2_albums")):
+            for scope in (ANY_OWNER, "shared", 2):
+                predicate = owned_sql(entity, "e", scope=scope)
+                sql = f"EXPLAIN QUERY PLAN SELECT 1 FROM {table} e WHERE e.id = ? AND {predicate}"
+                plan = [r[3] for r in db.execute(sql, (1,))]
+                assert not any("SCAN owned_f" in step for step in plan), (entity, plan)
+
+
 def test_complete_loudness_measurements_skip_tag_parsing():
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript("""
