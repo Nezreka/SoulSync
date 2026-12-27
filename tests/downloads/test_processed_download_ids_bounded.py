@@ -27,6 +27,9 @@ def test_bounded_id_set_evicts_oldest_and_supports_set_ops():
     assert (seen & {"d", "z"}) == {"d"}
     assert (seen ^ {"a", "z"}) == {"d", "z"}
 
+    seen.update(["f", "g", "h"])
+    assert set(seen) == {"f", "g", "h"}
+
     seen.clear()
     assert len(seen) == 0
 

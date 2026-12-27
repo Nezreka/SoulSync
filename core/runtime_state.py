@@ -67,6 +67,10 @@ class _BoundedIdSet(MutableSet):
             while len(self._items) > self._maxsize:
                 self._items.popitem(last=False)
 
+    def update(self, values) -> None:
+        for value in values:
+            self.add(value)
+
     def discard(self, value: Any) -> None:
         with self._lock:
             self._items.pop(value, None)

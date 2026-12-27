@@ -4721,8 +4721,8 @@ class MusicDatabase:
             liked_artist_columns = {column[1] for column in cursor.fetchall()}
             if 'musicbrainz_artist_id' not in liked_artist_columns:
                 cursor.execute("ALTER TABLE liked_artists_pool ADD COLUMN musicbrainz_artist_id TEXT")
-            # when the matcher last tried a still-pending artist; the pending
-            # queue reads least recently tried first so unmatchable names rotate
+            # when an artist was last looked up for nothing, a match while it's pending
+            # and a picture after that. the least recently tried go first
             if 'match_attempted_at' not in liked_artist_columns:
                 cursor.execute("ALTER TABLE liked_artists_pool ADD COLUMN match_attempted_at TIMESTAMP")
 
@@ -24788,7 +24788,7 @@ class MusicDatabase:
             return []
 
     def mark_liked_artist_match_attempted(self, pool_id: int) -> None:
-        """Stamp a match attempt that found nothing (see get_liked_artists_pending_match)."""
+        """Stamp a look-up that found nothing: no match, or no picture for a matched one."""
         try:
             conn = self._get_connection()
             try:
