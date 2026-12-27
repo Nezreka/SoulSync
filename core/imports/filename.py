@@ -7,11 +7,10 @@ import re
 from typing import Any, Dict
 
 
-_TRACK_PATTERNS = (
-    r"^(\d+)\s*[-\.]\s*(.+?)\s*[-–]\s*(.+)$",
-    r"^(.+?)\s*[-–]\s*(.+)$",
-    r"^(\d+)\s*[-\.]\s*(.+)$",
-)
+# "03 - ", "03. ", and the disc and track of "1-03 - " or "02-07 - "
+_NUMBER_PREFIX = re.compile(r"^(?:\d{1,2}-(?=\d{1,2}\s*[-–.]))?(\d+)\s*[-–.]\s*(?=\S)")
+_SPACED_DASH = re.compile(r"\s+[-–]\s*|[-–]\s+")
+_BARE_DASH = re.compile(r"[-–]")
 
 
 def extract_track_number_from_filename(filename: str, title: str = None) -> int:
@@ -73,31 +72,20 @@ def parse_filename_metadata(filename: str) -> Dict[str, Any]:
     if not base_name:
         return result
 
-    for pattern in _TRACK_PATTERNS:
-        match = re.match(pattern, base_name)
-        if not match:
-            continue
+    title = base_name
+    number = _NUMBER_PREFIX.match(base_name)
+    if number:
+        result["track_number"] = int(number.group(1))
+        title = base_name[number.end():]
 
-        groups = match.groups()
-        if len(groups) == 3:
-            try:
-                result["track_number"] = int(groups[0])
-                result["artist"] = result["artist"] or groups[1].strip()
-                result["title"] = result["title"] or groups[2].strip()
-            except ValueError:
-                result["artist"] = result["artist"] or groups[0].strip()
-                result["title"] = result["title"] or f"{groups[1]} - {groups[2]}".strip()
-        elif len(groups) == 2:
-            if groups[0].isdigit():
-                try:
-                    result["track_number"] = int(groups[0])
-                    result["title"] = result["title"] or groups[1].strip()
-                except ValueError:
-                    pass
-            else:
-                result["artist"] = result["artist"] or groups[0].strip()
-                result["title"] = result["title"] or groups[1].strip()
-        break
+    # A name that puts spaces around its dashes, or after its number ("03. "),
+    # keeps the ones inside words ("Jay-Z", "Anti-Hero").
+    spaced = _SPACED_DASH.search(base_name) or (number and number.group()[-1].isspace())
+    separator = _SPACED_DASH if spaced else _BARE_DASH
+    parts = [part.strip() for part in separator.split(title, maxsplit=1)]
+    if len(parts) == 2 and all(parts):
+        result["artist"], title = parts
+    result["title"] = title.strip()
 
     if not result["title"]:
         result["title"] = base_name

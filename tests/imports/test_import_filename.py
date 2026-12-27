@@ -22,6 +22,43 @@ from core.imports.filename import parse_filename_metadata
             "Loose Song.wav",
             {"artist": "", "title": "Loose Song", "album": "", "track_number": None},
         ),
+        (
+            "Jay-Z - 99 Problems.mp3",
+            {"artist": "Jay-Z", "title": "99 Problems", "album": "", "track_number": None},
+        ),
+        (
+            "03 - Anti-Hero.flac",
+            {"artist": "", "title": "Anti-Hero", "album": "", "track_number": 3},
+        ),
+        (
+            "03. Anti-Hero.flac",
+            {"artist": "", "title": "Anti-Hero", "album": "", "track_number": 3},
+        ),
+        (
+            "03. Taylor Swift - Anti-Hero.flac",
+            {"artist": "Taylor Swift", "title": "Anti-Hero", "album": "", "track_number": 3},
+        ),
+        (
+            "1-03 - Blink-182 – Dammit.flac",
+            {"artist": "Blink-182", "title": "Dammit", "album": "", "track_number": 3},
+        ),
+        (
+            "04 – Semi-Charmed Life.flac",
+            {"artist": "", "title": "Semi-Charmed Life", "album": "", "track_number": 4},
+        ),
+        (
+            "02-07 - Song.flac",
+            {"artist": "", "title": "Song", "album": "", "track_number": 7},
+        ),
+        # No spaced dash anywhere: the first one is the separator
+        (
+            "01-daft_punk-one_more_time.mp3",
+            {"artist": "daft_punk", "title": "one_more_time", "album": "", "track_number": 1},
+        ),
+        (
+            "Artist Four-Title Four.mp3",
+            {"artist": "Artist Four", "title": "Title Four", "album": "", "track_number": None},
+        ),
     ],
 )
 def test_parse_filename_metadata_handles_common_patterns(filename, expected):
