@@ -23,6 +23,8 @@ function setup(opts: {
   moreShuffled?: EngineDeps['moreShuffled'];
   prepare?: EngineDeps['prepare'];
   passedOver?: EngineDeps['passedOver'];
+  mediaSession?: MediaSession;
+  iosPlays?: () => void;
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -49,7 +51,8 @@ function setup(opts: {
     passedOver: opts.passedOver,
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
-    mediaSession: null,
+    mediaSession: opts.mediaSession ?? null,
+    iosPlays: opts.iosPlays,
     setInterval: (fn) => intervals.push(fn),
     clearInterval: () => undefined,
   };
@@ -1980,5 +1983,57 @@ describe("songs that aren't in the library", () => {
       t.media.audio!.tick(12);
     }
     expect(heard).toEqual(['a false']);
+  });
+});
+
+describe('iOS media controls', () => {
+  it('refreshes track actions and clears seek buttons when audio plays', async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const iosPlays = vi.fn();
+    const t = setup({ mediaSession, iosPlays });
+    t.engine.playItems([track('1'), track('2')]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.audio!.emit('playing');
+    expect(iosPlays).toHaveBeenCalled();
+    expect(setActionHandler).toHaveBeenCalledWith('nexttrack', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('previoustrack', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', null);
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', null);
+  });
+
+  it('keeps seek controls for video on iOS', async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession, iosPlays: vi.fn() });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.video!.emit('playing');
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
+  });
+
+  it("a podcast keeps its skip buttons on an iphone's lock screen", async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession, iosPlays: vi.fn() });
+    t.engine.playItems([{ type: 'podcast_episode', id: 'p1', title: 'An episode' }]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.audio!.emit('playing');
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
+  });
+
+  it('leaves seek controls enabled on other platforms', async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
   });
 });

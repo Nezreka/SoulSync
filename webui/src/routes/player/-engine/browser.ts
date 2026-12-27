@@ -7,6 +7,7 @@
 
 import { apiClient } from '@/app/api-client';
 import { onOutput, speakers } from '@/platform/audio-output';
+import { configureIOSAudioSession } from '@/platform/ios-audio';
 import { sharePicture, visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
@@ -669,7 +670,9 @@ export function browserDeps(): EngineDeps {
 }
 
 function everyoneDeps(): EngineDeps {
+  const ios = configureIOSAudioSession(navigator);
   return {
+    iosPlays: ios ? () => void configureIOSAudioSession(navigator) : undefined,
     createMedia,
     playable,
     prepare,
