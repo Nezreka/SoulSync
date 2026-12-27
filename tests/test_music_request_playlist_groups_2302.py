@@ -1,7 +1,7 @@
 """#2302: the songs a playlist sync asks for are one request, under the
 playlist's name, that can be answered whole or song by song."""
 
-from core.requests.music import describe, group_key, group_rows, narrow, playlist_of
+from core.requests.music import describe, group_key, group_rows, narrow, playlist_of, say
 
 
 def _row(tid, title, artist, album_id="al1", album="Album", source_type="album", info=None, when="2026-11-25 10:00:00"):
@@ -63,3 +63,14 @@ def test_part_of_a_playlist_can_be_answered_on_its_own():
     assert narrow(road, ["t1", "t2", "t3", "t4", "t5"]) is road        # all of it is the request itself
     assert narrow(road, ["nope"]) is None and narrow(road, []) is None
     assert road["track_count"] == 5, "the request itself is untouched"
+
+
+def test_a_request_read_back_from_the_db_still_counts_its_songs():
+    # it has its tracks but no track_ids: "0 songs from Daily Mix 3 is in your library now"
+    saved = {"kind": "playlist", "title": "Daily Mix 3", "tracks": [{"id": f"t{i}"} for i in range(3)]}
+    assert say(saved, "is in your library now") == "3 songs from Daily Mix 3 are in your library now"
+    assert say(saved, "was approved, ") == "3 songs from Daily Mix 3 were approved, "
+    one = {"kind": "playlist", "title": "Gym", "tracks": [{"id": "t1"}]}
+    assert say(one, "is on the way") == "1 song from Gym is on the way"
+    album = {"kind": "album", "title": "In Rainbows", "artist": "Radiohead", "tracks": [{"id": "t1"}, {"id": "t2"}]}
+    assert say(album, "is in your library now") == "In Rainbows by Radiohead is in your library now"
