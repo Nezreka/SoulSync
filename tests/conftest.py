@@ -1207,6 +1207,18 @@ def _fresh_usenet_shared_jobs():
 
 
 @pytest.fixture(autouse=True)
+def _repair_routes_get_their_worker_back():
+    """a test that hands the repair routes a worker of its own (configure) left
+    it there, and the next file in the process asked that one for its jobs"""
+    mod = sys.modules.get("api.repair")
+    names = ("_worker_getter", "fix_artist_image_url", "get_metadata_cache")
+    was = {n: getattr(mod, n) for n in names} if mod else {}
+    yield
+    for name, value in was.items():
+        setattr(mod, name, value)
+
+
+@pytest.fixture(autouse=True)
 def _quality_profile_refresh_inline(monkeypatch):
     """the Quality page's wishlist refresh runs on a thread in the app; in
     tests it runs inline, so nothing touches a test's db after it ends."""
