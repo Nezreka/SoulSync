@@ -1195,6 +1195,24 @@ def test_acoustid_mismatch_requeues_next_candidate(monkeypatch):
     assert context_key not in runtime_state.matched_downloads_context
 
 
+def test_a_file_acoustid_was_not_asked_about_burns_no_candidate(monkeypatch):
+    """the outage isn't the file's fault, and the next one could be asked about
+    just as little: it waits for the person, and nothing blocks it for later"""
+    submitted = _wire_retry_engine(monkeypatch)
+    blocked = []
+    monkeypatch.setattr(import_pipeline, "_record_failed_download_blocklist", lambda *a: blocked.append(a))
+
+    def _fake_inner(ck, ctx, fp, runtime, metadata_runtime=None):
+        ctx["_acoustid_quarantined"] = ctx["_acoustid_not_asked"] = True
+        ctx["_acoustid_failure_msg"] = "AcoustID could not be asked"
+        ctx["_quarantine_entry_id"] = "entry-1"
+
+    task, completion, _ = _run_wrapper_with_quarantine(monkeypatch, _fake_inner)
+    assert task["status"] == "failed" and task["quarantine_entry_id"] == "entry-1"
+    assert submitted == [] and blocked == []
+    assert completion == [("rbatch", "rtask", False)]
+
+
 def test_requeue_flags_quarantine_retry_for_cached_first(monkeypatch):
     _wire_retry_engine(monkeypatch)
 

@@ -1270,9 +1270,9 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
                 classical, remixes, live cuts, remasters and non-Latin titles. With this on, all of
                 those are quarantined, so expect to approve many by hand. Nothing is lost
                 (quarantined files can be approved). Leave it <strong>off</strong> to keep the safer
-                default: unconfirmed tracks import with the "unverified" badge. Lookup errors (a
-                rate limit, an outage) always import, so an AcoustID outage never stalls you. Needs
-                AcoustID switched on.
+                default: unconfirmed tracks import with the "unverified" badge. A track AcoustID
+                could not be asked about (a rate limit, an outage) is held in quarantine too, and no
+                other candidate is fetched for it. Needs AcoustID switched on.
               </>
             }
           >
