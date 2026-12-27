@@ -2,6 +2,7 @@ import { Menu } from '@base-ui/react/menu';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/form';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { AudiobookReleasesModal } from '@/routes/audiobooks/-ui/audiobook-releases-modal';
 import { openRequestPickSearch } from '@/routes/library/-ui/interactive-search-host';
 
@@ -46,32 +47,69 @@ export function pickKey(item: PickItem): string {
 }
 
 function kindWord(item: PickItem): string {
-  if (item.source === 'music') return item.group.kind === 'album' ? 'Album' : 'Track';
-  if (item.source === 'media') return 'Audiobook';
-  if (item.video.anime && item.video.kind !== 'movie') {
-    return item.video.kind === 'show' ? 'Anime' : 'Anime episode';
+  if (item.source === 'music') {
+    return item.group.kind === 'album'
+      ? i18nT('requests.pickQueue.kind.album', { defaultValue: 'Album' })
+      : i18nT('requests.pickQueue.kind.track', { defaultValue: 'Track' });
   }
-  return { movie: 'Movie', show: 'Show', episode: 'Episode' }[item.video.kind];
+  if (item.source === 'media') {
+    return i18nT('requests.pickQueue.kind.audiobook', { defaultValue: 'Audiobook' });
+  }
+  if (item.video.anime && item.video.kind !== 'movie') {
+    return item.video.kind === 'show'
+      ? i18nT('requests.pickQueue.kind.anime', { defaultValue: 'Anime' })
+      : i18nT('requests.pickQueue.kind.animeEpisode', { defaultValue: 'Anime episode' });
+  }
+  switch (item.video.kind) {
+    case 'movie':
+      return i18nT('requests.pickQueue.kind.movie', { defaultValue: 'Movie' });
+    case 'show':
+      return i18nT('requests.pickQueue.kind.show', { defaultValue: 'Show' });
+    case 'episode':
+      return i18nT('requests.pickQueue.kind.episode', { defaultValue: 'Episode' });
+  }
 }
 
 function titleOf(item: PickItem): string {
-  if (item.source === 'music') return item.group.title || 'Untitled';
-  if (item.source === 'media') return item.media.title || 'Untitled';
-  return item.video.title || 'Untitled';
+  if (item.source === 'music') {
+    return (
+      item.group.title || i18nT('requests.pickQueue.title.untitled', { defaultValue: 'Untitled' })
+    );
+  }
+  if (item.source === 'media') {
+    return (
+      item.media.title || i18nT('requests.pickQueue.title.untitled', { defaultValue: 'Untitled' })
+    );
+  }
+  return (
+    item.video.title || i18nT('requests.pickQueue.title.untitled', { defaultValue: 'Untitled' })
+  );
 }
 
 function subOf(item: PickItem): string {
   if (item.source === 'music') {
     const n = item.group.track_count || item.group.tracks.length;
     const bits = [item.group.artist || ''];
-    if (item.group.kind === 'album') bits.push(`${n} track${n === 1 ? '' : 's'} to pick`);
+    if (item.group.kind === 'album') {
+      bits.push(
+        i18nT('requests.pickQueue.row.tracksToPick', {
+          count: n,
+          defaultValue_one: '{{count}} track to pick',
+          defaultValue_other: '{{count}} tracks to pick',
+        }),
+      );
+    }
     return bits.filter(Boolean).join(' · ');
   }
   if (item.source === 'media') return item.media.subtitle || '';
   const v = item.video;
   if (v.kind === 'show') {
     const eps = v.seasons.reduce((n, s) => n + s.episodes.length, 0);
-    return `${eps} episode${eps === 1 ? '' : 's'} to pick`;
+    return i18nT('requests.pickQueue.row.episodesToPick', {
+      count: eps,
+      defaultValue_one: '{{count}} episode to pick',
+      defaultValue_other: '{{count}} episodes to pick',
+    });
   }
   return v.year ? String(v.year) : '';
 }
@@ -97,7 +135,14 @@ export function pickWho(item: PickItem, now = Date.now()): string {
         ? item.media.resolved_at
         : item.video.approved_at;
   const ago = relativeTime(when, now);
-  return `${who || 'Someone'} asked` + (ago ? ` · approved ${ago}` : '');
+  const name = who || i18nT('requests.pickQueue.who.someone', { defaultValue: 'Someone' });
+  if (!ago)
+    return i18nT('requests.pickQueue.who.asked', { who: name, defaultValue: '{{who}} asked' });
+  return i18nT('requests.pickQueue.who.askedApproved', {
+    who: name,
+    ago,
+    defaultValue: '{{who}} asked · approved {{ago}}',
+  });
 }
 
 /** what a video title's Pick buttons search for: the movie or episode, or
@@ -108,11 +153,17 @@ export function videoPickTargets(v: AwaitingVideoTitle): Array<{
   season?: number;
   episode?: number;
 }> {
-  if (v.kind === 'movie') return [{ label: 'Pick release', scope: 'movie' }];
+  if (v.kind === 'movie')
+    return [
+      {
+        label: i18nT('requests.pickQueue.pickRelease', { defaultValue: 'Pick release' }),
+        scope: 'movie',
+      },
+    ];
   if (v.kind === 'episode') {
     return [
       {
-        label: 'Pick release',
+        label: i18nT('requests.pickQueue.pickRelease', { defaultValue: 'Pick release' }),
         scope: 'episode',
         season: Number(v.season_number),
         episode: Number(v.episode_number),
@@ -127,7 +178,14 @@ export function videoPickTargets(v: AwaitingVideoTitle): Array<{
           season: s.season_number,
           episode: s.episodes[0],
         }
-      : { label: `Season ${s.season_number}`, scope: 'season' as const, season: s.season_number },
+      : {
+          label: i18nT('requests.pickQueue.season', {
+            number: s.season_number,
+            defaultValue: 'Season {{number}}',
+          }),
+          scope: 'season' as const,
+          season: s.season_number,
+        },
   );
 }
 
@@ -175,6 +233,7 @@ export function PickQueue({
   onBookGrabbed: (media: AwaitingMedia) => void;
   onAuto: (item: PickItem) => void;
 }) {
+  const { t } = useTranslation();
   const [book, setBook] = useState<AwaitingMedia | null>(null);
 
   // the video picker is the video side's modal: it says when it grabbed
@@ -187,22 +246,35 @@ export function PickQueue({
   if (failed) {
     return (
       <div className={styles.empty}>
-        Couldn’t load what’s waiting for a pick.{' '}
+        {t('requests.pickQueue.error.load', {
+          defaultValue: 'Couldn’t load what’s waiting for a pick.',
+        })}{' '}
         <button type="button" className={styles.linkButton} onClick={onRetry}>
-          Try again
+          {t('requests.pickQueue.error.tryAgain', { defaultValue: 'Try again' })}
         </button>
       </div>
     );
   }
-  if (loading) return <div className={styles.empty}>Loading…</div>;
+  if (loading)
+    return (
+      <div className={styles.empty}>
+        {t('requests.pickQueue.loading', { defaultValue: 'Loading…' })}
+      </div>
+    );
   if (items.length === 0) {
-    return <div className={styles.empty}>Nothing waiting for a release pick.</div>;
+    return (
+      <div className={styles.empty}>
+        {t('requests.pickQueue.empty', { defaultValue: 'Nothing waiting for a release pick.' })}
+      </div>
+    );
   }
   return (
     <>
       <p className={styles.pickIntro}>
-        Approved, waiting for you to choose the release. Nothing downloads these on its own. Pick
-        one and it downloads, imports and lands for whoever asked, like any other request.
+        {t('requests.pickQueue.intro', {
+          defaultValue:
+            'Approved, waiting for you to choose the release. Nothing downloads these on its own. Pick one and it downloads, imports and lands for whoever asked, like any other request.',
+        })}
       </p>
       <ul className={styles.list}>
         {items.map((item) => (
@@ -241,6 +313,7 @@ function PickRow({
   onBook: (media: AwaitingMedia) => void;
   onAuto: () => void;
 }) {
+  const { t } = useTranslation();
   const [showTracks, setShowTracks] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const image = imageOf(item);
@@ -258,7 +331,12 @@ function PickRow({
   const videoPick = (target: ReturnType<typeof videoPickTargets>[number]) => {
     if (item.source !== 'video') return;
     if (!openVideoPicker(item.video, target)) {
-      window.showToast?.('The video release picker isn’t loaded. Reload the page.', 'error');
+      window.showToast?.(
+        t('requests.pickQueue.toast.videoPickerMissing', {
+          defaultValue: 'The video release picker isn’t loaded. Reload the page.',
+        }),
+        'error',
+      );
     }
   };
 
@@ -273,7 +351,7 @@ function PickRow({
           disabled={busy}
           onClick={() => pickTrack(group, group.tracks[0])}
         >
-          Pick release
+          {t('requests.pickQueue.pickRelease', { defaultValue: 'Pick release' })}
         </Button>
       ) : (
         <Button
@@ -283,28 +361,30 @@ function PickRow({
           aria-expanded={showTracks}
           onClick={() => setShowTracks((v) => !v)}
         >
-          {showTracks ? 'Hide tracks' : 'Pick releases'}
+          {showTracks
+            ? t('requests.pickQueue.hideTracks', { defaultValue: 'Hide tracks' })
+            : t('requests.pickQueue.pickReleases', { defaultValue: 'Pick releases' })}
         </Button>
       );
   } else if (item.source === 'media') {
     actions = (
       <Button variant="primary" size="sm" disabled={busy} onClick={() => onBook(item.media)}>
-        Pick release
+        {t('requests.pickQueue.pickRelease', { defaultValue: 'Pick release' })}
       </Button>
     );
   } else {
     const targets = videoPickTargets(item.video);
     actions = (
       <div className={styles.pickTargets}>
-        {targets.map((t, i) => (
+        {targets.map((target, i) => (
           <Button
-            key={`${t.scope}:${t.season ?? ''}:${t.episode ?? ''}`}
+            key={`${target.scope}:${target.season ?? ''}:${target.episode ?? ''}`}
             variant={i === 0 ? 'primary' : 'secondary'}
             size="sm"
             disabled={busy}
-            onClick={() => videoPick(t)}
+            onClick={() => videoPick(target)}
           >
-            {t.label}
+            {target.label}
           </Button>
         ))}
       </div>
@@ -332,17 +412,20 @@ function PickRow({
         <div className={styles.who}>{pickWho(item)}</div>
         {item.source === 'music' && showTracks ? (
           <ol className={styles.pickTracks}>
-            {item.group.tracks.map((t) => (
-              <li key={t.id} className={styles.pickTrack}>
-                <span className={styles.pickTrackTitle}>{t.title}</span>
+            {item.group.tracks.map((track) => (
+              <li key={track.id} className={styles.pickTrack}>
+                <span className={styles.pickTrackTitle}>{track.title}</span>
                 <Button
                   variant="secondary"
                   size="sm"
                   disabled={busy}
-                  aria-label={`Pick a release for ${t.title}`}
-                  onClick={() => pickTrack(item.group, t)}
+                  aria-label={t('requests.pickQueue.aria.pickForTrack', {
+                    title: track.title,
+                    defaultValue: 'Pick a release for {{title}}',
+                  })}
+                  onClick={() => pickTrack(item.group, track)}
                 >
-                  Pick
+                  {t('requests.pickQueue.pick', { defaultValue: 'Pick' })}
                 </Button>
               </li>
             ))}
@@ -355,18 +438,30 @@ function PickRow({
           className={styles.status}
           data-status={downloading ? 'approved' : 'awaiting_selection'}
         >
-          {downloading ? 'Downloading' : 'Waiting for a pick'}
+          {downloading
+            ? t('requests.pickQueue.status.downloading', { defaultValue: 'Downloading' })
+            : t('requests.pickQueue.status.waitingForPick', {
+                defaultValue: 'Waiting for a pick',
+              })}
         </span>
         {actions}
         <Menu.Root>
-          <Menu.Trigger className={styles.more} aria-label={`More for ${titleOf(item)}`}>
+          <Menu.Trigger
+            className={styles.more}
+            aria-label={t('requests.pickQueue.moreFor', {
+              title: titleOf(item),
+              defaultValue: 'More for {{title}}',
+            })}
+          >
             ⋯
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner className={styles.menuPositioner} align="end" sideOffset={6}>
               <Menu.Popup className={styles.menu}>
                 <Menu.Item className={styles.menuItem} onClick={onAuto}>
-                  Download automatically instead
+                  {t('requests.pickQueue.menu.downloadAutoInstead', {
+                    defaultValue: 'Download automatically instead',
+                  })}
                 </Menu.Item>
               </Menu.Popup>
             </Menu.Positioner>

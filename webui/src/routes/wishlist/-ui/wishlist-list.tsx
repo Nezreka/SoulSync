@@ -1,7 +1,10 @@
+import type { TFunction } from 'i18next';
+
 import { useEffect, useMemo, useState } from 'react';
 
 import { AudiobookRouteBadge } from '@/features/audiobook-routes/audiobook-route-badge';
 import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.queries';
+import { useTranslation } from '@/i18n';
 
 import type {
   ParsedWishlistTrack,
@@ -13,7 +16,6 @@ import type {
 import {
   describeTrouble,
   shortStamp,
-  trackCountLabel,
   upgradeTitle,
   wishlistZones,
   type WishlistZone,
@@ -36,11 +38,25 @@ import { WishlistCover } from './wishlist-cover';
  */
 export type WishlistListSort = 'failing' | 'name' | 'size';
 
-const SORTS: { key: WishlistListSort; label: string; title: string }[] = [
-  { key: 'failing', label: 'Failing first', title: 'Most stuck artists at the top' },
-  { key: 'size', label: 'Most wanted', title: 'Largest artist groups first' },
-  { key: 'name', label: 'A–Z', title: 'Alphabetical by artist' },
-];
+function sortOptions(t: TFunction): { key: WishlistListSort; label: string; title: string }[] {
+  return [
+    {
+      key: 'failing',
+      label: t('wishlist.common.failingFirst', { defaultValue: 'Failing first' }),
+      title: t('wishlist.list.sortFailingTitle', { defaultValue: 'Most stuck artists at the top' }),
+    },
+    {
+      key: 'size',
+      label: t('wishlist.common.mostWanted', { defaultValue: 'Most wanted' }),
+      title: t('wishlist.list.sortSizeTitle', { defaultValue: 'Largest artist groups first' }),
+    },
+    {
+      key: 'name',
+      label: t('wishlist.common.sortAZ', { defaultValue: 'A–Z' }),
+      title: t('wishlist.list.sortNameTitle', { defaultValue: 'Alphabetical by artist' }),
+    },
+  ];
+}
 
 function sortGroups(groups: WishlistArtistGroup[], sort: WishlistListSort): WishlistArtistGroup[] {
   const copy = [...groups];
@@ -71,8 +87,15 @@ function TrackRow({
   /** Per-item outcome of the last bulk action — rendered in the status cell. */
   outcome?: { ok: boolean; message: string } | null;
 }) {
+  const { t } = useTranslation();
   const statusTitle =
-    outcome?.message ?? (track.failReason ? `Last error: ${track.failReason}` : undefined);
+    outcome?.message ??
+    (track.failReason
+      ? t('wishlist.list.lastError', {
+          defaultValue: 'Last error: {{reason}}',
+          reason: track.failReason,
+        })
+      : undefined);
   const statusClass = outcome
     ? `wl-list-tries${outcome.ok ? ' wl-list-tries--ok' : ' wl-list-tries--fail'}`
     : `wl-list-tries${track.failing ? ' wl-list-tries--failing' : ''}`;
@@ -92,7 +115,11 @@ function TrackRow({
           // first. Keyboard (Space) also fires click, with shiftKey false.
           onClick={(event) => selection.onToggle(event.shiftKey)}
           onChange={() => {}}
-          aria-label={`Select ${track.track} by ${track.artist}`}
+          aria-label={t('wishlist.list.selectTrackAria', {
+            defaultValue: 'Select {{track}} by {{artist}}',
+            track: track.track,
+            artist: track.artist,
+          })}
           data-testid={`wl-select-${track.id}`}
         />
       ) : null}
@@ -115,15 +142,25 @@ function TrackRow({
               "my quality profile is doing its job". */}
           {track.upgrade ? (
             <span className="wl-list-upgrade" title={upgradeTitle(track)}>
-              ⬆ upgrade{track.currentQuality ? ` · ${track.currentQuality}` : ''}
+              {track.currentQuality
+                ? t('wishlist.list.upgradeBadgeQuality', {
+                    defaultValue: '⬆ upgrade · {{quality}}',
+                    quality: track.currentQuality,
+                  })
+                : t('wishlist.list.upgradeBadge', { defaultValue: '⬆ upgrade' })}
             </span>
           ) : null}
-          {track.type === 'single' ? 'Single' : track.album}
+          {track.type === 'single'
+            ? t('wishlist.list.single', { defaultValue: 'Single' })
+            : track.album}
           {track.type !== 'single' && onRemoveAlbum ? (
             <button
               type="button"
               className="wl-list-album-x"
-              title={`Remove all tracks from "${track.album}"`}
+              title={t('wishlist.list.removeAlbumTitle', {
+                defaultValue: 'Remove all tracks from "{{album}}"',
+                album: track.album,
+              })}
               onClick={() => onRemoveAlbum(track.album, track.albumArtist || track.artist)}
             >
               ✕
@@ -135,8 +172,13 @@ function TrackRow({
         {outcome
           ? `${outcome.ok ? '✓ ' : '✗ '}${outcome.message}`
           : track.retry > 0
-            ? `${track.failing ? '⚠ ' : ''}${track.retry} tries`
-            : 'waiting'}
+            ? track.failing
+              ? t('wishlist.list.tries', { count: track.retry, defaultValue: '⚠ {{count}} tries' })
+              : t('wishlist.list.triesPlain', {
+                  count: track.retry,
+                  defaultValue: '{{count}} tries',
+                })
+            : t('wishlist.list.waiting', { defaultValue: 'waiting' })}
       </span>
       {/* why it's stuck, then when it was last tried. the raw reason and
           stamp stay on hover for anyone chasing a bug. */}
@@ -153,7 +195,7 @@ function TrackRow({
         <button
           type="button"
           className="wl-list-btn"
-          title="Interactive Search"
+          title={t('wishlist.list.interactiveSearch', { defaultValue: 'Interactive Search' })}
           onClick={() => void openWishlistSearch(track)}
         >
           🔍
@@ -163,8 +205,11 @@ function TrackRow({
           <button
             type="button"
             className="wl-list-btn"
-            title="Use a file I have"
-            aria-label={`Use a file I have for ${track.track}`}
+            title={t('wishlist.list.useAFile', { defaultValue: 'Use a file I have' })}
+            aria-label={t('wishlist.list.useAFileForTrack', {
+              defaultValue: 'Use a file I have for {{track}}',
+              track: track.track,
+            })}
             onClick={() => void openWishlistUseFile(track)}
           >
             📂
@@ -173,7 +218,7 @@ function TrackRow({
         <button
           type="button"
           className="wl-list-btn wl-list-btn--x"
-          title="Remove from wishlist"
+          title={t('wishlist.common.removeFromWishlist', { defaultValue: 'Remove from wishlist' })}
           onClick={() => onRemoveTrack(track.id)}
         >
           ✕
@@ -222,6 +267,7 @@ export function WishlistList({
    *  its own, the banner's does the same */
   failingTotal?: number;
 }) {
+  const { t } = useTranslation();
   const [sort, setSort] = useState<WishlistListSort>('failing');
   const zones = useMemo<WishlistZone[] | null>(
     () => (zoned ? wishlistZones(sortGroups(groups, sort)) : null),
@@ -333,8 +379,12 @@ export function WishlistList({
   return (
     <div className="wl-list" data-testid="wishlist-list">
       <div className="wl-list-sortbar">
-        <div role="tablist" aria-label="Sort wishlist" className="wl-list-sorts">
-          {SORTS.map((s) => (
+        <div
+          role="tablist"
+          aria-label={t('wishlist.common.sortWishlist', { defaultValue: 'Sort wishlist' })}
+          className="wl-list-sorts"
+        >
+          {sortOptions(t).map((s) => (
             <button
               key={s.key}
               type="button"
@@ -353,7 +403,9 @@ export function WishlistList({
           className="wl-chip wl-list-expand-all"
           onClick={() => setOpenArtists(allOpen ? new Set() : null)}
         >
-          {allOpen ? 'Collapse all' : 'Expand all'}
+          {allOpen
+            ? t('wishlist.list.collapseAll', { defaultValue: 'Collapse all' })
+            : t('wishlist.list.expandAll', { defaultValue: 'Expand all' })}
         </button>
       </div>
 
@@ -363,39 +415,49 @@ export function WishlistList({
           data-testid="wl-bulkbar"
         >
           <span className="wl-bulkbar-count" data-testid="wl-bulkbar-count">
-            {selected.size} selected
+            {t('wishlist.list.selectedCount', {
+              count: selected.size,
+              defaultValue: '{{count}} selected',
+            })}
           </span>
           <button
             type="button"
             className="wl-chip"
             disabled={selected.size === 0 || bulkBusy}
-            title="Queue the selected tracks for download"
+            title={t('wishlist.list.grabTitle', {
+              defaultValue: 'Queue the selected tracks for download',
+            })}
             onClick={() => void runBulk('grab')}
           >
-            Grab
+            {t('wishlist.common.grab', { defaultValue: 'Grab' })}
           </button>
           <button
             type="button"
             className="wl-chip"
             disabled={selected.size === 0 || bulkBusy}
-            title="Remove the selected tracks and skip them until the ignore expires"
+            title={t('wishlist.list.skipTitle', {
+              defaultValue: 'Remove the selected tracks and skip them until the ignore expires',
+            })}
             onClick={() => void runBulk('skip')}
           >
-            Skip
+            {t('wishlist.list.skip', { defaultValue: 'Skip' })}
           </button>
           <button
             type="button"
             className="wl-chip"
             disabled={selected.size === 0 || bulkBusy}
-            title="Clear the selection"
+            title={t('wishlist.list.clearSelectionTitle', { defaultValue: 'Clear the selection' })}
             onClick={() => setSelected(new Set())}
           >
-            Clear
+            {t('wishlist.list.clear', { defaultValue: 'Clear' })}
           </button>
           {lidarrWholeAlbum !== undefined ? (
             <label
               className="wl-chip wl-bulkbar-lidarr"
-              title="On: grabs go to Lidarr, which downloads whole albums. Off: they go to the next download source (e.g. Soulseek)."
+              title={t('wishlist.list.lidarrWholeAlbumTitle', {
+                defaultValue:
+                  'On: grabs go to Lidarr, which downloads whole albums. Off: they go to the next download source (e.g. Soulseek).',
+              })}
             >
               <input
                 type="checkbox"
@@ -403,7 +465,7 @@ export function WishlistList({
                 checked={lidarrWholeAlbum}
                 onChange={(event) => onLidarrWholeAlbumChange?.(event.target.checked)}
               />{' '}
-              Whole album via Lidarr
+              {t('wishlist.common.wholeAlbumLidarr', { defaultValue: 'Whole album via Lidarr' })}
             </label>
           ) : null}
         </div>
@@ -428,7 +490,11 @@ export function WishlistList({
             role="button"
             tabIndex={0}
             aria-expanded={isOpen(group.name)}
-            title={isOpen(group.name) ? 'Collapse' : 'Expand'}
+            title={
+              isOpen(group.name)
+                ? t('wishlist.list.collapse', { defaultValue: 'Collapse' })
+                : t('wishlist.list.expand', { defaultValue: 'Expand' })
+            }
             onClick={() => toggleArtist(group.name)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
@@ -451,7 +517,7 @@ export function WishlistList({
             <button
               type="button"
               className="wl-list-artist-name"
-              title="Open artist"
+              title={t('wishlist.common.openArtist', { defaultValue: 'Open artist' })}
               onClick={(event) => {
                 event.stopPropagation();
                 window._navigateToArtistFromWishlist?.(group.name);
@@ -461,23 +527,41 @@ export function WishlistList({
             </button>
             {audiobookArtists.has(group.name) ? <AudiobookRouteBadge /> : null}
             <span className="wl-list-artist-meta">
-              {group.total} track{group.total === 1 ? '' : 's'}
+              {t('wishlist.list.trackCount', {
+                count: group.total,
+                defaultValue_one: '{{count}} track',
+                defaultValue_other: '{{count}} tracks',
+              })}
             </span>
             {group.failingCount > 0 && (
-              <span className="wl-list-failing-badge">⚠ {group.failingCount} failing</span>
+              <span className="wl-list-failing-badge">
+                {t('wishlist.list.failingBadge', {
+                  count: group.failingCount,
+                  defaultValue: '⚠ {{count}} failing',
+                })}
+              </span>
             )}
             {onGrabArtist ? (
               <button
                 type="button"
                 className="wlp-sec-grab"
-                title={`Download all ${trackCountLabel(group.total)} by ${group.name} now`}
-                aria-label={`Download all tracks by ${group.name} now`}
+                title={t('wishlist.list.downloadAllTitle', {
+                  count: group.total,
+                  artist: group.name,
+                  defaultValue_one: 'Download all {{count}} track by {{artist}} now',
+                  defaultValue_other: 'Download all {{count}} tracks by {{artist}} now',
+                })}
+                aria-label={t('wishlist.list.downloadAllTracksAria', {
+                  defaultValue: 'Download all tracks by {{artist}} now',
+                  artist: group.name,
+                })}
                 onClick={(event) => {
                   event.stopPropagation();
                   onGrabArtist(group);
                 }}
               >
-                <span aria-hidden="true">⬇ </span>Grab all
+                <span aria-hidden="true">⬇ </span>
+                {t('wishlist.list.grabAll', { defaultValue: 'Grab all' })}
               </button>
             ) : null}
           </div>
@@ -522,6 +606,7 @@ function ListZoneHead({
   failingTotal?: number;
   busy: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <NebulaZoneHead
       kind={zone.kind}
@@ -531,8 +616,16 @@ function ListZoneHead({
       action={
         onRetryIds && zone.stuckIds.length > 0 && zone.stuckIds.length !== failingTotal
           ? {
-              label: zone.stuckIds.length === 1 ? 'Retry now' : `Retry all ${zone.stuckIds.length}`,
-              title: 'Search for these again now',
+              label:
+                zone.stuckIds.length === 1
+                  ? t('wishlist.common.retryNow', { defaultValue: 'Retry now' })
+                  : t('wishlist.list.retryAll', {
+                      count: zone.stuckIds.length,
+                      defaultValue: 'Retry all {{count}}',
+                    }),
+              title: t('wishlist.common.searchAgainNow', {
+                defaultValue: 'Search for these again now',
+              }),
               disabled: busy,
               onClick: () => onRetryIds(zone.stuckIds),
             }

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useShellBridge } from '@/platform/shell/route-controllers';
 import { removeWithUndo, useRemoved } from '@/platform/undo';
 
@@ -18,6 +19,7 @@ import styles from './watchlist-page.module.css';
 const WATCHED_LABELS = 'watchlist-labels';
 
 export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const bridge = useShellBridge();
   const navigate = useNavigate();
@@ -32,14 +34,23 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
     mutationFn: ({ mbid, backlog }: { mbid: string; backlog: boolean }) =>
       setWatchlistLabelBacklog(mbid, backlog),
     onSuccess: invalidate,
-    onError: () => window.showToast?.('Could not update label setting', 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('watchlist.labelsTab.toast.updateFailed', {
+          defaultValue: 'Could not update label setting',
+        }),
+        'error',
+      ),
   });
 
   const onUnfollow = (label: WatchlistLabel) =>
     removeWithUndo({
       scope: WATCHED_LABELS,
       ids: [label.musicbrainz_label_id],
-      message: `Unfollowed ${label.label_name || 'the label'}`,
+      message: t('watchlist.labelsTab.toast.unfollowed', {
+        defaultValue: 'Unfollowed {{name}}',
+        name: label.label_name || t('watchlist.labelsTab.theLabel', { defaultValue: 'the label' }),
+      }),
       commit: async () => {
         await removeWatchlistLabel(label.musicbrainz_label_id);
         await invalidate();
@@ -69,9 +80,14 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
             <line x1="7" y1="7" x2="7.01" y2="7" />
           </svg>
         </span>
-        <h3 className={home.emptyTitle}>No labels followed yet</h3>
+        <h3 className={home.emptyTitle}>
+          {t('watchlist.labelsTab.emptyTitle', { defaultValue: 'No labels followed yet' })}
+        </h3>
         <p className={home.emptyText}>
-          Search a record label, open it, and hit Follow to monitor its new releases here.
+          {t('watchlist.labelsTab.emptyHint', {
+            defaultValue:
+              'Search a record label, open it, and hit Follow to monitor its new releases here.',
+          })}
         </p>
         <div className={home.emptyActions}>
           <button
@@ -79,7 +95,7 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
             type="button"
             onClick={() => void navigate({ href: '/search' })}
           >
-            Open Search
+            {t('watchlist.labelsTab.openSearch', { defaultValue: 'Open Search' })}
           </button>
         </div>
       </div>
@@ -111,7 +127,9 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
               <circle cx="7" cy="7" r="1.5" />
             </svg>
           </div>
-          <div className={styles.labelName}>{label.label_name || 'Label'}</div>
+          <div className={styles.labelName}>
+            {label.label_name || t('watchlist.labelsTab.untitledLabel', { defaultValue: 'Label' })}
+          </div>
           <div className={styles.labelMeta}>{labelScanText(label)}</div>
           <div className={styles.labelFoot}>
             {/* what a scan watches: only what comes out next, or everything
@@ -121,8 +139,12 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
               className={`${styles.labelToggle}${label.backlog ? ` ${styles.labelToggleOn}` : ''}`}
               title={
                 label.backlog
-                  ? 'Monitoring full backlog — click for new-releases-only'
-                  : 'Monitoring new releases only — click for full backlog'
+                  ? t('watchlist.labelsTab.backlogOnTitle', {
+                      defaultValue: 'Monitoring full backlog — click for new-releases-only',
+                    })
+                  : t('watchlist.labelsTab.backlogOffTitle', {
+                      defaultValue: 'Monitoring new releases only — click for full backlog',
+                    })
               }
               onClick={(event) => {
                 event.stopPropagation();
@@ -132,13 +154,20 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
                 });
               }}
             >
-              {label.backlog ? 'Full backlog' : 'New releases'}
+              {label.backlog
+                ? t('watchlist.labelsTab.fullBacklog', { defaultValue: 'Full backlog' })
+                : t('watchlist.labelsTab.newReleases', { defaultValue: 'New releases' })}
             </button>
             <button
               type="button"
               className={styles.labelRemove}
-              title="Unfollow label"
-              aria-label={`Unfollow ${label.label_name || 'label'}`}
+              title={t('watchlist.labelsTab.unfollowTitle', { defaultValue: 'Unfollow label' })}
+              aria-label={t('watchlist.labelsTab.unfollowAria', {
+                defaultValue: 'Unfollow {{name}}',
+                name:
+                  label.label_name ||
+                  t('watchlist.labelsTab.labelFallback', { defaultValue: 'label' }),
+              })}
               onClick={(event) => {
                 event.stopPropagation();
                 void onUnfollow(label);
@@ -177,5 +206,5 @@ export function WatchlistLabelsTab({ profileId }: { profileId: number }) {
 export function labelScanText(label: Pick<WatchlistLabel, 'last_scan_timestamp'>): string {
   return label.last_scan_timestamp
     ? formatRelativeScanTime(label.last_scan_timestamp)
-    : 'Not scanned yet';
+    : i18nT('watchlist.labelsTab.notScanned', { defaultValue: 'Not scanned yet' });
 }

@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 /**
  * The video wishlist's server shapes, traced from api/video/wishlist.py
  * (query_wishlist, _annotate_live_state, _annotate_trouble) and
@@ -182,10 +184,30 @@ export interface VideoWishlistResponse<T> {
 export type VideoSort = 'added' | 'oldest' | 'wanted' | 'title';
 
 export const VIDEO_SORTS: { key: VideoSort; label: string }[] = [
-  { key: 'added', label: 'Recently added' },
-  { key: 'oldest', label: 'Oldest first' },
-  { key: 'wanted', label: 'Most wanted' },
-  { key: 'title', label: 'A–Z' },
+  {
+    key: 'added',
+    get label() {
+      return i18nT('wishlist.videoTypes.sortRecentlyAdded', { defaultValue: 'Recently added' });
+    },
+  },
+  {
+    key: 'oldest',
+    get label() {
+      return i18nT('wishlist.videoTypes.sortOldestFirst', { defaultValue: 'Oldest first' });
+    },
+  },
+  {
+    key: 'wanted',
+    get label() {
+      return i18nT('wishlist.common.mostWanted', { defaultValue: 'Most wanted' });
+    },
+  },
+  {
+    key: 'title',
+    get label() {
+      return i18nT('wishlist.common.sortAZ', { defaultValue: 'A–Z' });
+    },
+  },
 ];
 
 /** The diagnostics drawer payload (GET /wishlist/diagnostics). */

@@ -1,0 +1,848 @@
+{
+  "watchlist": {
+    "api": {
+      "addArtistFailed": "Не удалось добавить артиста в список просмотра",
+      "cancelScanFailed": "Не удалось отменить сканирование списка просмотра",
+      "clearFailed": "Не удалось очистить",
+      "linkFailed": "Не удалось привязать",
+      "loadArtistConfigFailed": "Не удалось загрузить настройки артиста",
+      "loadArtistsFailed": "Не удалось загрузить список просмотра",
+      "loadCountFailed": "Не удалось загрузить счётчик списка просмотра",
+      "loadFoundFailed": "Не удалось загрузить найденное списком просмотра",
+      "loadLastScanFailed": "Не удалось загрузить последнее сканирование",
+      "loadPodcastsFailed": "Не удалось загрузить подкасты списка просмотра",
+      "loadRecentReleasesFailed": "Не удалось загрузить недавние релизы списка просмотра",
+      "loadScanStatusFailed": "Не удалось загрузить состояние сканирования",
+      "removeArtistFailed": "Не удалось удалить артиста из списка просмотра",
+      "removeArtistsFailed": "Не удалось удалить артистов из списка просмотра",
+      "removePodcastFailed": "Не удалось удалить подкаст из списка просмотра",
+      "resetArtistsFailed": "Не удалось сбросить настройки артистов",
+      "saveArtistConfigFailed": "Не удалось сохранить настройки артиста",
+      "saveGlobalConfigFailed": "Не удалось сохранить общие настройки списка просмотра",
+      "searchFailed": "Поиск не удался",
+      "startScanFailed": "Не удалось запустить сканирование списка просмотра",
+      "unfollowLabelFailed": "Не удалось отписаться от лейбла",
+      "updateLabelBacklogFailed": "Не удалось изменить режим архива лейбла",
+      "updatePodcastSettingsFailed": "Не удалось обновить настройки подкаста",
+      "updateSimilarArtistsFailed": "Не удалось обновить похожих артистов"
+    },
+    "artistPanel": {
+      "about": {
+        "less": "Свернуть",
+        "more": "Ещё",
+        "title": "Об артисте"
+      },
+      "added": "добавлен {{when}}",
+      "button": {
+        "discographyDisabledTitle": "Этот артист сопоставлен только с отключёнными источниками метаданных. Сопоставьте его с активным источником во вкладке «Источники».",
+        "viewDiscography": "Дискография"
+      },
+      "dialog": {
+        "label": "{{name}} в вашем списке просмотра",
+        "labelFallback": "Артист из списка просмотра"
+      },
+      "errors": {
+        "load": "Не удалось загрузить настройки этого артиста."
+      },
+      "head": {
+        "loading": "Загрузка…",
+        "openInLibrary": "Открыть {{name}} в библиотеке"
+      },
+      "library": {
+        "albumCount_few": "{{count}} альбома",
+        "albumCount_many": "{{count}} альбомов",
+        "albumCount_one": "{{count}} альбом",
+        "albumCount_other": "{{count}} альбома",
+        "albumTracksFallback": "{{count}} трека",
+        "albumTracksFallback_few": "{{count}} трека",
+        "albumTracksFallback_many": "{{count}} треков",
+        "albumTracksFallback_one": "{{count}} трек",
+        "albumTracksFallback_other": "{{count}} трека",
+        "open": "Открыть",
+        "title": "В вашей библиотеке",
+        "trackCount_few": "{{count}} трека",
+        "trackCount_many": "{{count}} треков",
+        "trackCount_one": "{{count}} трек",
+        "trackCount_other": "{{count}} трека"
+      },
+      "listening": {
+        "last30Days": "{{plays}} за последние 30 дней",
+        "lastPlayed": "последнее прослушивание {{when}}",
+        "plays_few": "прослушивания",
+        "plays_many": "прослушиваний",
+        "plays_one": "прослушивание",
+        "plays_other": "прослушивания",
+        "title": "Ваши прослушивания"
+      },
+      "lookback": {
+        "entireDiscography": "Вся дискография",
+        "last2Years": "Последние 2 года",
+        "last30Days": "Последние 30 дней",
+        "last5Years": "Последние 5 лет",
+        "last6Months": "Последние 6 месяцев",
+        "last7Days": "Последние 7 дней",
+        "last90Days": "Последние 90 дней",
+        "lastYear": "Последний год",
+        "useGlobalSetting": "Использовать общую настройку"
+      },
+      "menu": {
+        "removeFromWatchlist": "Убрать из списка просмотра",
+        "trigger": "Действия с артистом"
+      },
+      "options": {
+        "acoustic": {
+          "description": "Акустические и упрощённые версии",
+          "title": "Акустика"
+        },
+        "albums": {
+          "description": "Полноформатные студийные альбомы",
+          "title": "Альбомы"
+        },
+        "compilations": {
+          "description": "Сборники хитов и коллекции",
+          "title": "Сборники"
+        },
+        "eps": {
+          "description": "Мини-альбомы (4–6 треков)",
+          "title": "EP"
+        },
+        "instrumentals": {
+          "description": "Инструментальные версии, караоке и минусовки",
+          "title": "Инструменталы"
+        },
+        "liveAlbums": {
+          "description": "Концертные записи и акустические сеты",
+          "title": "Концертные альбомы"
+        },
+        "liveTracks": {
+          "description": "Концертные версии в других релизах, например бонусный концертный трек",
+          "title": "Концертные треки"
+        },
+        "otherArtists": {
+          "description": "Треки других артистов в трибьютах, саундтреках и сборниках",
+          "title": "Другие артисты"
+        },
+        "remixes": {
+          "description": "Ремикс-версии и эдиты",
+          "title": "Ремиксы"
+        },
+        "singles": {
+          "description": "Отдельные треки и релизы из 2–3 треков",
+          "title": "Синглы"
+        }
+      },
+      "pill": {
+        "customRules": "Свои правила",
+        "defaults": "По умолчанию"
+      },
+      "playTitle": "Воспроизвести {{title}}",
+      "playsByMonth": {
+        "aria": "Прослушиваний по месяцам за последние 12 месяцев",
+        "tip_few": "{{month}}: {{plays}} прослушивания",
+        "tip_many": "{{month}}: {{plays}} прослушиваний",
+        "tip_one": "{{month}}: {{plays}} прослушивание",
+        "tip_other": "{{month}}: {{plays}} прослушивания"
+      },
+      "releases": {
+        "title": "Недавние релизы",
+        "tracks": " · {{count}} трека",
+        "tracks_few": " · {{count}} трека",
+        "tracks_many": " · {{count}} треков",
+        "tracks_one": " · {{count}} трек",
+        "tracks_other": " · {{count}} трека",
+        "unknownDate": "Дата неизвестна"
+      },
+      "rules": {
+        "advanced": "Дополнительно",
+        "alsoInclude": "Также включать",
+        "alwaysDownload": "Скачивать всегда",
+        "audiobooks": "Аудиокниги",
+        "audiobooksHint": "Помещать загрузки этого артиста в библиотеку аудиокниг — для речевых релизов вроде детских аудиоспектаклей. Применяется ко всем загрузкам.",
+        "followDefaults": "Следовать настройкам списка просмотра по умолчанию",
+        "followHintOff": "У этого артиста свои правила.",
+        "followHintOn": "Используются настройки по умолчанию, и они меняются вместе с ними. Измените правило ниже, чтобы задать артисту свои.",
+        "globalDefaultOption": "Использовать общую настройку (сейчас {{state}})",
+        "neverDownload": "Никогда не скачивать — только отслеживать",
+        "newReleasesForArtist": "Новые релизы этого артиста",
+        "pickForArtist": "Выбрать для этого артиста",
+        "profileIsDefault": " (по умолчанию)",
+        "profileNameFallback": "Профиль {{id}}",
+        "qualityProfile": "Профиль качества",
+        "qualityProfileHint": "Применяется ко всем релизам, которые ставит в очередь этот артист.",
+        "releaseStatus": "Статус релиза",
+        "scanLookback": "Глубина сканирования",
+        "scanLookbackHint": "Насколько глубоко смотрит первое сканирование этого артиста.",
+        "stateOff": "выключено",
+        "stateOn": "включено",
+        "statusesAria": "Статусы релизов",
+        "statusesHint": "Статусы берутся из MusicBrainz. Релиз из другого источника или без статуса всегда проходит.",
+        "useDefaultProfile": "По умолчанию",
+        "useDefaultStatuses": "По умолчанию ({{statuses}})",
+        "whatToGrab": "Что забирать"
+      },
+      "savebar": {
+        "discard": "Сбросить",
+        "save": "Сохранить изменения",
+        "saving": "Сохранение…",
+        "unsaved": "Несохранённые изменения"
+      },
+      "scan": {
+        "neverScanned": "Ещё не сканировался"
+      },
+      "sources": {
+        "defaultLabel": "По умолчанию ({{source}})",
+        "hint": "У какого провайдера запрашиваются новые релизы этого артиста.",
+        "title": "Источник сканирования",
+        "useGlobalDefaultTitle": "Использовать общий источник по умолчанию ({{source}})"
+      },
+      "stats": {
+        "followers": "Подписчики",
+        "popularity": "Популярность"
+      },
+      "tab": {
+        "overview": "Обзор",
+        "rules": "Правила",
+        "sources": "Источники"
+      },
+      "tabs": {
+        "aria": "Панель артиста"
+      },
+      "theArtist": "артист",
+      "toast": {
+        "couldNotPlay": "Не удалось воспроизвести {{album}}",
+        "noPlayableTracks": "Нет треков для воспроизведения: {{album}}",
+        "removed": "Удалено из списка просмотра: {{name}}",
+        "saveFailed": "Не удалось сохранить настройки: {{error}}",
+        "saved": "Настройки артиста сохранены",
+        "selectReleaseType": "Выберите хотя бы один тип релиза"
+      }
+    },
+    "audiobooksTab": {
+      "anyNarratorBadge": "🎙️ Любой чтец",
+      "anyNarratorHint": "Для новых релизов подходит любой чтец",
+      "authorOptions": "Действия с автором",
+      "autoWishlistBadge": "⚡ Авто-список желаний",
+      "autoWishlistHint": "Новые релизы автоматически добавляются в ваш список желаний",
+      "browseAudiobooks": "Перейти к аудиокнигам",
+      "checkNow": "Проверить сейчас",
+      "checking": "Проверяем…",
+      "emptyHint": "Вы пока не отслеживаете ни одного автора. Откройте автора на странице аудиокниг и нажмите кнопку отслеживания — его следующий релиз будет подхватываться автоматически.",
+      "error": {
+        "stillOnWatchlist": "{{name}} всё ещё в списке просмотра"
+      },
+      "everyVolume": "{{role}} · все тома",
+      "exactNarratorBadge": "🎙️ Указанный чтец",
+      "exactNarratorHint": "Только чтец, указанный в самой книге",
+      "foundCount": "Найдено: {{total}}",
+      "lastCheckFailed": "Последняя проверка не удалась: {{error}}",
+      "lastChecked": "Проверено: {{when}}",
+      "loading": "Загружаем отслеживаемых авторов…",
+      "monitoredBadge": "👁️ Под наблюдением",
+      "monitoredHint": "Новые релизы записываются, но не скачиваются",
+      "noMatch": "По запросу «{{query}}» авторов не найдено",
+      "notice": {
+        "noNewReleases": "С прошлой проверки новых релизов нет.",
+        "wishlisted_few": "В список желаний добавлено {{count}} новых релиза.",
+        "wishlisted_many": "В список желаний добавлено {{count}} новых релизов.",
+        "wishlisted_one": "В список желаний добавлен {{count}} новый релиз.",
+        "wishlisted_other": "В список желаний добавлено {{count}} новых релиза."
+      },
+      "roleAuthor": "Автор",
+      "roleNarrator": "Чтец",
+      "roleSeries": "Серия",
+      "scheduleHint": "Проверка раз в день. Авторы и чтецы: только книги, вышедшие после того, как вы начали отслеживать. Серии: все недостающие тома или только новые книги, если вы так выбрали.",
+      "time": {
+        "daysAgo": "{{count}} дн. назад",
+        "daysAgo_few": "{{count}} дн. назад",
+        "daysAgo_many": "{{count}} дн. назад",
+        "daysAgo_one": "{{count}} дн. назад",
+        "daysAgo_other": "{{count}} дн. назад",
+        "hoursAgo": "{{count}} ч назад",
+        "hoursAgo_few": "{{count}} ч назад",
+        "hoursAgo_many": "{{count}} ч назад",
+        "hoursAgo_one": "{{count}} ч назад",
+        "hoursAgo_other": "{{count}} ч назад",
+        "justNow": "только что",
+        "minutesAgo": "{{count}} мин назад",
+        "minutesAgo_few": "{{count}} мин назад",
+        "minutesAgo_many": "{{count}} мин назад",
+        "minutesAgo_one": "{{count}} мин назад",
+        "minutesAgo_other": "{{count}} мин назад",
+        "never": "никогда"
+      },
+      "toast": {
+        "unwatched": "Отслеживание остановлено: {{name}}"
+      },
+      "watchingSince": "Отслеживается с {{date}}",
+      "watchlistSettings": "Настройки отслеживания"
+    },
+    "authorSettings": {
+      "addNewReleasesDescription": "Если выключено, новые книги всё равно находятся и учитываются, но не ставятся в очередь на скачивание.",
+      "addNewReleasesTitle": "Добавлять новые релизы в список желаний",
+      "dialogAria": "Настройка списка просмотра для автора",
+      "narratorAny": "Любой чтец",
+      "narratorAnyHint": "Релиз с другим чтецом всё равно принимается, просто получает более низкий приоритет.",
+      "narratorExactHint": "Релиз с другим чтецом отклоняется. Релизы без указания чтеца разрешены всегда, потому что обычно чтеца не указывают.",
+      "narratorOnlyCredited": "Только указанный чтец",
+      "narratorSubtitle": "Спрашивается здесь, потому что никто не видит книгу, автоматически добавленную в список желаний, до постановки в очередь. У книги всегда один чтец, никогда не смесь.",
+      "narratorTitle": "Чтец",
+      "newReleasesSubtitle": "Что делать, когда этот автор публикует что-то, чего у вас ещё нет.",
+      "newReleasesTitle": "Новые релизы",
+      "preferencesSubtitle": "Настройки новых релизов",
+      "publishedAfterLabel": "Опубликовано после:",
+      "removeDescription": "Перестать отслеживать новые релизы ({{role}}). Всё, что уже скачано или добавлено в список желаний, не затрагивается.",
+      "roleAuthor": "автор",
+      "roleNarrator": "чтец",
+      "roleSeries": "серия",
+      "watchingSinceSubtitle": "Подхватываются только книги, опубликованные позже этой даты. Сдвиньте её назад, чтобы захватить пропущенное: отслеживание автора намеренно не ставит в очередь весь его старый каталог.",
+      "watchingSinceTitle": "Отслеживается с"
+    },
+    "common": {
+      "dangerZone": "Опасная зона",
+      "remove": "Убрать",
+      "removeFromWatchlist": "Убрать из списка просмотра",
+      "saveChanges": "Сохранить изменения",
+      "saving": "Сохранение…"
+    },
+    "globalSettings": {
+      "autoDownloadOptionDescription": "Выкл. — только отслеживание: сканирования всё так же находят новые релизы, но ничего не скачивается, пока вы не включите это для артиста",
+      "autoDownloadOptionTitle": "Скачивать новые релизы автоматически по умолчанию",
+      "autoDownloadSubtitle": "Значение по умолчанию для всех артистов, которым вы не задали отдельные правила. Артисты, которым вы явно включили или выключили автозагрузку, сохраняют собственную настройку.",
+      "autoDownloadTitle": "Автозагрузка",
+      "contentFiltersSubtitle": "Отметьте, чтобы ВКЛЮЧИТЬ, оставьте пустым, чтобы ИСКЛЮЧИТЬ (по умолчанию исключается всё)",
+      "contentFiltersTitle": "Фильтры содержимого",
+      "customNotice_few": "{{count}} артиста заданы отдельно и не используют эти значения.",
+      "customNotice_many": "{{count}} артистов заданы отдельно и не используют эти значения.",
+      "customNotice_one": "{{count}} артист задан отдельно и не использует эти значения.",
+      "customNotice_other": "{{count}} артиста заданы отдельно и не используют эти значения.",
+      "editionAll": "Все издания",
+      "editionOneComplete": "Одно на альбом · Самое полное",
+      "editionOneStandard": "Одно на альбом · Стандартное",
+      "editionPreferenceAria": "Предпочтение по изданиям",
+      "editionPreferenceSubtitle": "Если альбом существует в нескольких изданиях, искать и заранее отмечать одно издание на альбом вместо всех изданий",
+      "editionPreferenceTitle": "Предпочтение по изданиям",
+      "editionsLabel": "Издания",
+      "errorToast": "Ошибка: {{message}}",
+      "excludeTermsAria": "Свои слова-исключения",
+      "excludeTermsHint": "Применяется при каждом сканировании списка просмотра. Поиск подстрок без учёта регистра.",
+      "excludeTermsPlaceholder": "напр.: commentary, interlude, skit, demo, a cappella",
+      "excludeTermsSubtitle": "Слова через запятую: треки и альбомы, совпадающие с любым из них, будут пропущены при сканировании",
+      "excludeTermsTitle": "Свои слова-исключения",
+      "includeEverythingDescription": "Включить все типы релизов И фильтры содержимого (концертные записи, ремиксы, акустику, сборники, инструменталы)",
+      "includeEverythingTitle": "Включить всё",
+      "keepOneStatus": "Должен остаться хотя бы один статус",
+      "needReleaseType": "Выберите хотя бы один тип релиза",
+      "optionAcousticDescription": "Акустические и упрощённые версии",
+      "optionAcousticTitle": "Включать акустические версии",
+      "optionAlbumsDescription": "Полноформатные студийные альбомы",
+      "optionAlbumsTitle": "Альбомы",
+      "optionCompilationsDescription": "Сборники хитов и коллекции",
+      "optionCompilationsTitle": "Включать сборники",
+      "optionEpsDescription": "Мини-альбомы (4–6 треков)",
+      "optionEpsTitle": "EP",
+      "optionInstrumentalsDescription": "Инструментальные версии, караоке и минусовки",
+      "optionInstrumentalsTitle": "Включать инструменталы",
+      "optionLiveAlbumsDescription": "Концертные записи и акустические сеты",
+      "optionLiveAlbumsTitle": "Включать концертные альбомы",
+      "optionLiveTracksDescription": "Концертные версии на других релизах, например бонусный трек с концерта",
+      "optionLiveTracksTitle": "Включать концертные треки",
+      "optionOtherArtistsDescription": "Треки других артистов в трибьютах, саундтреках и сборниках",
+      "optionOtherArtistsTitle": "Включать других артистов",
+      "optionRemixesDescription": "Ремикс-версии и эдиты",
+      "optionRemixesTitle": "Включать ремиксы",
+      "optionSinglesDescription": "Отдельные треки и релизы из 2–3 треков",
+      "optionSinglesTitle": "Синглы",
+      "preferExplicitEdition": "Предпочитать издание с ненормативной лексикой",
+      "releaseStatusGroup": "Статусы релизов",
+      "releaseStatusSubtitle": "Какие статусы MusicBrainz забирать. Релиз из другого источника или вообще без статуса проходит всегда.",
+      "releaseStatusTitle": "Статус релиза",
+      "releaseTypesSubtitle": "Какие типы релизов забирать",
+      "releaseTypesTitle": "Типы релизов",
+      "resetAllButton": "Сбросить все к значениям по умолчанию",
+      "resetConfirmButton": "Сбросить",
+      "resetConfirm_few": "{{count}} артиста настроены отдельно. Вернуть их к значениям по умолчанию?",
+      "resetConfirm_many": "{{count}} артистов настроены отдельно. Вернуть их к значениям по умолчанию?",
+      "resetConfirm_one": "{{count}} артист настроен отдельно. Вернуть его к значениям по умолчанию?",
+      "resetConfirm_other": "{{count}} артиста настроены отдельно. Вернуть их к значениям по умолчанию?",
+      "resetDone_few": "Сброшено к значениям по умолчанию: {{count}} артиста",
+      "resetDone_many": "Сброшено к значениям по умолчанию: {{count}} артистов",
+      "resetDone_one": "Сброшено к значениям по умолчанию: {{count}} артист",
+      "resetDone_other": "Сброшено к значениям по умолчанию: {{count}} артиста",
+      "resetTitle": "Сбросить к значениям по умолчанию",
+      "resetting": "Сброс…",
+      "saveDefaults": "Сохранить значения по умолчанию",
+      "saved": "Значения по умолчанию списка просмотра сохранены",
+      "subtitle": "Все артисты используют эти значения, пока вы не зададите для них собственные правила.",
+      "tieBreakLabel": "При равенстве",
+      "title": "Значения по умолчанию списка просмотра"
+    },
+    "helpers": {
+      "artistCount_few": "{{count}} артиста",
+      "artistCount_many": "{{count}} артистов",
+      "artistCount_one": "{{count}} артист",
+      "artistCount_other": "{{count}} артиста",
+      "autoDownload": {
+        "always": "Задано для этого артиста — скачивается, даже если глобальное значение выключено.",
+        "inheritOff": "Действует глобальное значение, сейчас ВЫКЛЮЧЕНО — автоматически ничего не скачивается.",
+        "inheritOn": "Действует глобальное значение, сейчас ВКЛЮЧЕНО — новые релизы скачиваются.",
+        "never": "Задано для этого артиста — только отслеживание, даже если глобальное значение включено."
+      },
+      "countdown": {
+        "disabled": "Следующее автосканирование: --",
+        "hoursMinutes": "Следующее автосканирование: {{hours}} ч {{minutes}} мин",
+        "minutesSeconds": "Следующее автосканирование: {{minutes}} мин {{seconds}} с",
+        "seconds": "Следующее автосканирование: {{seconds}} с"
+      },
+      "pills": {
+        "acoustic": "Акустика",
+        "albums": "Альбомы",
+        "compilations": "Сборники",
+        "eps": "EP",
+        "live": "Концертные",
+        "remixes": "Ремиксы",
+        "singles": "Синглы"
+      },
+      "scanTime": {
+        "daysAgo": "Сканирован {{count}} дн. назад",
+        "daysAgo_few": "Сканирован {{count}} дн. назад",
+        "daysAgo_many": "Сканирован {{count}} дн. назад",
+        "daysAgo_one": "Сканирован {{count}} дн. назад",
+        "daysAgo_other": "Сканирован {{count}} дн. назад",
+        "hoursAgo": "Сканирован {{count}} ч назад",
+        "hoursAgo_few": "Сканирован {{count}} ч назад",
+        "hoursAgo_many": "Сканирован {{count}} ч назад",
+        "hoursAgo_one": "Сканирован {{count}} ч назад",
+        "hoursAgo_other": "Сканирован {{count}} ч назад",
+        "justNow": "Сканирован только что",
+        "minutesAgo": "Сканирован {{count}} мин назад",
+        "minutesAgo_few": "Сканирован {{count}} мин назад",
+        "minutesAgo_many": "Сканирован {{count}} мин назад",
+        "minutesAgo_one": "Сканирован {{count}} мин назад",
+        "minutesAgo_other": "Сканирован {{count}} мин назад",
+        "monthsAgo": "Сканирован {{count}} мес. назад",
+        "monthsAgo_few": "Сканирован {{count}} мес. назад",
+        "monthsAgo_many": "Сканирован {{count}} мес. назад",
+        "monthsAgo_one": "Сканирован {{count}} мес. назад",
+        "monthsAgo_other": "Сканирован {{count}} мес. назад",
+        "never": "Ещё не сканировался"
+      },
+      "since": {
+        "daysAgo": "{{count}} дня назад",
+        "daysAgo_few": "{{count}} дня назад",
+        "daysAgo_many": "{{count}} дней назад",
+        "daysAgo_one": "{{count}} день назад",
+        "daysAgo_other": "{{count}} дня назад",
+        "monthsAgo": "{{count}} месяца назад",
+        "monthsAgo_few": "{{count}} месяца назад",
+        "monthsAgo_many": "{{count}} месяцев назад",
+        "monthsAgo_one": "{{count}} месяц назад",
+        "monthsAgo_other": "{{count}} месяца назад",
+        "today": "сегодня",
+        "weeksAgo": "{{count}} недели назад",
+        "weeksAgo_few": "{{count}} недели назад",
+        "weeksAgo_many": "{{count}} недель назад",
+        "weeksAgo_one": "{{count}} неделю назад",
+        "weeksAgo_other": "{{count}} недели назад",
+        "yearAgo": "год назад",
+        "yearsAgo": "{{count}} года назад",
+        "yearsAgo_few": "{{count}} года назад",
+        "yearsAgo_many": "{{count}} лет назад",
+        "yearsAgo_one": "{{count}} год назад",
+        "yearsAgo_other": "{{count}} года назад",
+        "yesterday": "вчера"
+      },
+      "timeAgo": {
+        "daysAgo": "{{count}} дн. назад",
+        "daysAgo_few": "{{count}} дн. назад",
+        "daysAgo_many": "{{count}} дн. назад",
+        "daysAgo_one": "{{count}} дн. назад",
+        "daysAgo_other": "{{count}} дн. назад",
+        "hoursAgo": "{{count}} ч назад",
+        "hoursAgo_few": "{{count}} ч назад",
+        "hoursAgo_many": "{{count}} ч назад",
+        "hoursAgo_one": "{{count}} ч назад",
+        "hoursAgo_other": "{{count}} ч назад",
+        "justNow": "только что",
+        "minutesAgo": "{{count}} мин назад",
+        "minutesAgo_few": "{{count}} мин назад",
+        "minutesAgo_many": "{{count}} мин назад",
+        "minutesAgo_one": "{{count}} мин назад",
+        "minutesAgo_other": "{{count}} мин назад",
+        "yesterday": "вчера"
+      }
+    },
+    "labelsTab": {
+      "backlogOffTitle": "Отслеживаются только новые релизы — нажмите, чтобы включить весь архив",
+      "backlogOnTitle": "Отслеживается весь архив — нажмите, чтобы следить только за новыми релизами",
+      "emptyHint": "Найдите лейбл, откройте его и нажмите «Отслеживать», чтобы следить здесь за его новыми релизами.",
+      "emptyTitle": "Пока нет отслеживаемых лейблов",
+      "fullBacklog": "Весь архив",
+      "labelFallback": "лейбл",
+      "newReleases": "Новые релизы",
+      "notScanned": "Ещё не сканировался",
+      "openSearch": "Открыть поиск",
+      "theLabel": "лейбл",
+      "toast": {
+        "unfollowed": "Отслеживание остановлено: {{name}}",
+        "updateFailed": "Не удалось изменить настройку лейбла"
+      },
+      "unfollowAria": "Перестать отслеживать {{name}}",
+      "unfollowTitle": "Перестать отслеживать лейбл",
+      "untitledLabel": "Лейбл"
+    },
+    "linkedProviders": {
+      "clearMatchAria": "Убрать сопоставление с {{provider}}",
+      "clearMatchTitle": "Убрать это сопоставление",
+      "clearedToast": "Сопоставление с {{provider}} убрано",
+      "closeSearch": "Закрыть поиск",
+      "fix": "Исправить",
+      "linkedToast": "Связь установлена: {{provider}}",
+      "match": "Сопоставить",
+      "noArtistsFound": "Артисты не найдены",
+      "notMatched": "Не сопоставлено",
+      "searchError": "Ошибка поиска",
+      "searchPanelTitle": "Поиск: {{provider}}",
+      "searchPlaceholder": "Поиск…",
+      "searching": "Поиск…",
+      "select": "Выбрать",
+      "subtitle": "Артист у поставщика метаданных, связанный с этой записью списка просмотра",
+      "title": "Связанный артист"
+    },
+    "page": {
+      "add": {
+        "add": "Добавить",
+        "adding": "Добавление…",
+        "clearAria": "Очистить поиск артистов",
+        "closeAria": "Закрыть добавление артиста",
+        "found": "Найдено: {{count}} артиста",
+        "found_few": "Найдено: {{count}} артиста",
+        "found_many": "Найдено: {{count}} артистов",
+        "found_one": "Найдено: {{count}} артист",
+        "found_other": "Найдено: {{count}} артиста",
+        "hint": "Введите 2 или больше букв.",
+        "inputAria": "Артист для отслеживания",
+        "noResults": "Артисты по запросу «{{query}}» не найдены.",
+        "placeholder": "Найти артиста в {{provider}}",
+        "providerAria": "Провайдер",
+        "searchFailed": "Не удалось выполнить поиск в {{provider}}.",
+        "searching": "Ищем в {{provider}}…",
+        "title": "Добавить артиста"
+      },
+      "addArtist": "Добавить артиста",
+      "batch": {
+        "aria": "Выбранные артисты",
+        "clearVisible": "Снять выделение",
+        "done": "Готово",
+        "remove": "Удалить выбранных",
+        "selectAllVisible": "Выбрать все видимые",
+        "selected": "Выбрано: {{count}}"
+      },
+      "card": {
+        "actionsAria": "{{name}}: действия",
+        "added": "Добавлен {{date}}",
+        "addedUnknown": "Дата добавления неизвестна",
+        "clearSelection": "Снять выделение",
+        "editRules": "Изменить правила",
+        "matchedOn": "Найдено в: {{sources}}",
+        "moreAria": "{{name}}: другие действия",
+        "moreTitle": "Другие действия",
+        "newRelease": "Новинка: {{title}}",
+        "noReleaseTypes": "Нет типов релизов",
+        "notMatched": "Не найдено ни в одном источнике",
+        "open": "Открыть",
+        "removeFromWatchlist": "Убрать из списка просмотра",
+        "selectAria": "Выбрать {{name}}",
+        "selectForBatch": "Выбрать для пакета"
+      },
+      "confirm": {
+        "removeConfirm": "Удалить",
+        "removeMessage_few": "Удалить {{count}} артистов из списка просмотра?",
+        "removeMessage_many": "Удалить {{count}} артистов из списка просмотра?",
+        "removeMessage_one": "Удалить {{count}} артиста из списка просмотра?",
+        "removeMessage_other": "Удалить {{count}} артистов из списка просмотра?",
+        "removeTitle": "Удалить артистов"
+      },
+      "empty": {
+        "body": "Отслеживайте артиста, и SoulSync будет проверять его на новые релизы при каждом сканировании.",
+        "noMatch": "Ни один артист не найден по запросу «{{query}}».",
+        "nobody": "Здесь пока никого.",
+        "openSearch": "Открыть поиск",
+        "title": "Ваш список просмотра пуст"
+      },
+      "filter": {
+        "all": "Все",
+        "aria": "Показать",
+        "custom": "Свои правила",
+        "fresh": "Новые релизы",
+        "never": "Ещё не сканировались",
+        "stale": "Не сканировались 30 дней"
+      },
+      "found": {
+        "playAria": "Воспроизвести {{album}} — {{artist}}",
+        "showAll": "Показать все",
+        "sub": "Новая музыка, которую сканирование добавило в список желаний.",
+        "title": "Найдено вашим списком просмотра"
+      },
+      "header": {
+        "artistCount_few": "{{count}} артиста",
+        "artistCount_many": "{{count}} артистов",
+        "artistCount_one": "{{count}} артист",
+        "artistCount_other": "{{count}} артиста",
+        "booksFollowed": "Новые книги авторов и серий, за которыми вы следите",
+        "labelCount_few": "{{count}} лейбла",
+        "labelCount_many": "{{count}} лейблов",
+        "labelCount_one": "{{count}} лейбл",
+        "labelCount_other": "{{count}} лейбла",
+        "podcastCount_few": "{{count}} подкаста",
+        "podcastCount_many": "{{count}} подкастов",
+        "podcastCount_one": "{{count}} подкаст",
+        "podcastCount_other": "{{count}} подкаста"
+      },
+      "nextScan": {
+        "inHours": "через {{hours}} ч {{minutes}} мин",
+        "inMinutes": "через {{minutes}} мин {{seconds}} с",
+        "inSeconds": "через {{seconds}} с"
+      },
+      "play": {
+        "failed": "Не удалось воспроизвести: {{title}}",
+        "noTracks": "Нет треков для воспроизведения: {{title}}"
+      },
+      "provider": {
+        "fallback": "Список просмотра"
+      },
+      "recent": {
+        "loading": "Загрузка…",
+        "sub": "Последние релизы, которые увидел список просмотра.",
+        "thisArtist": "этого артиста",
+        "title": "Новые релизы ваших артистов",
+        "unknownArtist": "Неизвестный артист"
+      },
+      "release": {
+        "inLibrary": "В библиотеке",
+        "openAria": "Открыть {{name}}",
+        "trackCount_few": "{{count}} трека",
+        "trackCount_many": "{{count}} треков",
+        "trackCount_one": "{{count}} трек",
+        "trackCount_other": "{{count}} трека"
+      },
+      "scan": {
+        "button": "Сканировать сейчас",
+        "starting": "Запуск…",
+        "title": "Проверить всех отслеживаемых артистов на новые релизы"
+      },
+      "search": {
+        "aria": "Фильтр списка просмотра",
+        "placeholder": "Найти артиста"
+      },
+      "section": {
+        "ofCount": "{{visible}} из {{total}}",
+        "yourArtists": "Ваши артисты"
+      },
+      "select": {
+        "all": "Выбрать все",
+        "allVisibleAria": "Выбрать всех видимых артистов",
+        "artists": "Выбрать артистов",
+        "trigger": "Выбрать"
+      },
+      "sort": {
+        "addedNewest": "Сначала недавно добавленные",
+        "by": "Сортировка",
+        "closeMenu": "Закрыть меню",
+        "nameAsc": "По алфавиту (A–Z)",
+        "nameDesc": "По алфавиту (Z–A)",
+        "scanNewest": "Сначала недавние сканирования",
+        "scanOldest": "Сначала старые сканирования"
+      },
+      "stop": {
+        "button": "Остановить сканирование",
+        "stopping": "Остановка…"
+      },
+      "tabs": {
+        "aria": "Разделы списка просмотра",
+        "artists": "Артисты",
+        "audiobooks": "Аудиокниги",
+        "labels": "Лейблы",
+        "podcasts": "Подкасты"
+      },
+      "title": "Список просмотра",
+      "toast": {
+        "addError": "Не удалось добавить артиста: {{error}}",
+        "artistAdded": "Добавлено в список просмотра: «{{name}}»",
+        "batchRemoveDone_few": "Из списка просмотра удалено: {{count}} артиста",
+        "batchRemoveDone_many": "Из списка просмотра удалено: {{count}} артистов",
+        "batchRemoveDone_one": "Из списка просмотра удалено: {{count}} артист",
+        "batchRemoveDone_other": "Из списка просмотра удалено: {{count}} артиста",
+        "batchRemovePending_few": "Из списка просмотра удалено: {{count}} артиста, ещё {{pending}} в процессе. Обновите через минуту.",
+        "batchRemovePending_many": "Из списка просмотра удалено: {{count}} артистов, ещё {{pending}} в процессе. Обновите через минуту.",
+        "batchRemovePending_one": "Из списка просмотра удалено: {{count}} артист, ещё {{pending}} в процессе. Обновите через минуту.",
+        "batchRemovePending_other": "Из списка просмотра удалено: {{count}} артиста, ещё {{pending}} в процессе. Обновите через минуту.",
+        "error": "Ошибка: {{error}}",
+        "removeError": "Не удалось удалить артистов: {{error}}",
+        "removedOne": "Удалено из списка просмотра: «{{name}}»",
+        "scanCancelError": "Не удалось отменить сканирование: {{error}}",
+        "scanCancelSent": "Запрос на отмену отправлен — сканирование остановится после текущего артиста",
+        "scanStartError": "Не удалось запустить сканирование: {{error}}",
+        "similarDone": "Похожие артисты обновлены для {{count}} артистов!",
+        "similarDone_few": "Похожие артисты обновлены для {{count}} артистов!",
+        "similarDone_many": "Похожие артисты обновлены для {{count}} артистов!",
+        "similarDone_one": "Похожие артисты обновлены для {{count}} артиста!",
+        "similarDone_other": "Похожие артисты обновлены для {{count}} артистов!",
+        "similarError": "Не удалось обновить похожих артистов",
+        "similarStarted": "Похожие артисты обновляются в фоне…"
+      },
+      "tools": {
+        "blocklist": "Чёрный список",
+        "blocklistDesc": "Артисты, альбомы или треки, которые никогда не скачивать.",
+        "blocklistTitle": "Запретить скачивание артистов, альбомов или треков",
+        "button": "Инструменты",
+        "defaults": "Значения по умолчанию для списка просмотра",
+        "defaultsDesc": "Правила, которым каждый артист следует по умолчанию.",
+        "history": "История сканирований",
+        "historyDesc": "Прошлые сканирования и что каждое добавило в список желаний.",
+        "historyTitle": "Все прошлые сканирования и треки, которые они добавили в список желаний",
+        "origins": "Источники загрузок",
+        "originsDesc": "Каждый трек, который скачал ваш список просмотра.",
+        "originsTitle": "Посмотреть все треки, которые скачал ваш список просмотра",
+        "similarDesc": "Обновить список артистов, похожих на тех, за кем вы следите.",
+        "similarUpdate": "Обновить похожих артистов",
+        "similarUpdating": "Обновление похожих артистов…",
+        "triggerTitle": "Похожие артисты, значения по умолчанию, источники загрузок, история, чёрный список"
+      }
+    },
+    "podcastSettings": {
+      "autoDownloadOptionDescription": "Автоматически забирать свежие выпуски, когда в ленте обнаруживаются новые.",
+      "autoDownloadOptionTitle": "Автоматически скачивать новые выпуски",
+      "autoDownloadSubtitle": "Настройте автоматическое скачивание новых выпусков.",
+      "autoDownloadTitle": "Автозагрузка",
+      "customRetentionLabel": "Своё значение (дней):",
+      "daysSuffix": "дн.",
+      "dialogAria": "Настройки подкаста",
+      "preferencesSubtitle": "Настройки скачивания и хранения",
+      "preset14days": "14 дней (по умолчанию)",
+      "preset30days": "30 дней",
+      "preset60days": "60 дней",
+      "preset7days": "7 дней",
+      "presetKeepForever": "Хранить всегда (0)",
+      "removeDescription": "Перестать отслеживать новые релизы этого шоу. Уже скачанные файлы не затрагиваются.",
+      "retentionHintDays": "Выпуски старше {{count}} дней станут доступны для очистки.",
+      "retentionHintDays_few": "Выпуски старше {{count}} дней станут доступны для очистки.",
+      "retentionHintDays_many": "Выпуски старше {{count}} дней станут доступны для очистки.",
+      "retentionHintDays_one": "Выпуски старше {{count}} дня станут доступны для очистки.",
+      "retentionHintDays_other": "Выпуски старше {{count}} дней станут доступны для очистки.",
+      "retentionHintForever": "Выпуски будут храниться бессрочно (никогда не удаляются).",
+      "retentionSubtitle": "Подкасты выпускаются сериями и быстро накапливаются. Сколько хранить скачанные выпуски до автоматической очистки?",
+      "retentionTitle": "Срок хранения выпусков",
+      "settingsUpdated": "Настройки подкаста обновлены",
+      "updateFailed": "Не удалось обновить настройки"
+    },
+    "podcastsTab": {
+      "autoDownloadBadge": "⚡ Автозагрузка",
+      "autoDownloadHint": "Новые выпуски скачиваются автоматически",
+      "downloadSettings": "Настройки загрузки",
+      "emptyHint": "Найдите подкаст или откройте его и нажмите «Добавить в список просмотра», чтобы следить за новыми выпусками и управлять загрузками.",
+      "emptyTitle": "В списке просмотра нет подкастов",
+      "episodeCount_few": "{{count}} эп.",
+      "episodeCount_many": "{{count}} эп.",
+      "episodeCount_one": "{{count}} эп.",
+      "episodeCount_other": "{{count}} эп.",
+      "explore": "Открыть подкасты",
+      "keepForever": "Хранить всегда",
+      "monitoredBadge": "👁️ Под наблюдением",
+      "monitoredHint": "Обновления отслеживаются без автозагрузки",
+      "noMatch": "По запросу «{{query}}» подкастов не найдено",
+      "notScanned": "Ещё не сканировался",
+      "podcastOptions": "Действия с подкастом",
+      "retentionDaysBadge": "⏳ {{days}} дн.",
+      "retentionTitleDays": "Выпуски хранятся {{days}} дн.",
+      "retentionTitleForever": "Выпуски хранятся бессрочно",
+      "thePodcast": "подкаст",
+      "toast": {
+        "removed": "Удалено из списка просмотра: {{title}}"
+      },
+      "unknownHost": "Ведущий неизвестен"
+    },
+    "scan": {
+      "albumLine": {
+        "looking": "Поиск новых релизов…"
+      },
+      "completion": {
+        "added": ", в список желаний добавлено {{added}}",
+        "foundTracks_few": ", найдено {{count}} новых трека",
+        "foundTracks_many": ", найдено {{count}} новых треков",
+        "foundTracks_one": ", найден {{count}} новый трек",
+        "foundTracks_other": ", найдено {{count}} новых трека",
+        "noNewTracks": ", новых треков не найдено",
+        "scanned": "Сканирование завершено: просканировано артистов {{successful}}/{{total}}"
+      },
+      "phase": {
+        "checkingAlbum": "Проверка альбома {{current}} из {{total}}",
+        "fetchingDiscography": "Получение релизов…",
+        "matchingSources": "Сопоставление артистов с источниками…",
+        "populatingDiscovery": "Наполнение подборки…",
+        "scanningLabels": "Сканирование лейблов…",
+        "starting": "Запуск…",
+        "updatingListenbrainz": "Обновление ListenBrainz…",
+        "working": "Выполняется…"
+      },
+      "progress": {
+        "artists": "{{index}} / {{total}} артистов",
+        "matching": "Сопоставление: {{done}} / {{matched}} артистов",
+        "matchingToSource": "Сопоставление: {{done}} / {{matched}} артистов с источником {{source}}"
+      }
+    },
+    "scanDeck": {
+      "addedWord": "добавлено",
+      "artistCountOf_few": "{{count}} артистов",
+      "artistCountOf_many": "{{count}} артистов",
+      "artistCountOf_one": "{{count}} артиста",
+      "artistCountOf_other": "{{count}} артистов",
+      "artistCount_few": "{{count}} артиста",
+      "artistCount_many": "{{count}} артистов",
+      "artistCount_one": "{{count}} артист",
+      "artistCount_other": "{{count}} артиста",
+      "badgeAdded": "добавлено",
+      "badgeSkipped": "пропущено",
+      "feedEmpty": "Пока ничего не добавлено…",
+      "feedLabel": "Добавлено в список желаний за этот запуск",
+      "foundWord": "найдено",
+      "headline": {
+        "noScans": "Сканирований ещё не было",
+        "stopped": "Последнее сканирование остановлено",
+        "tracksAdded_few": "Добавлено {{count}} новых трека",
+        "tracksAdded_many": "Добавлено {{count}} новых треков",
+        "tracksAdded_one": "Добавлен {{count}} новый трек",
+        "tracksAdded_other": "Добавлено {{count}} новых трека",
+        "upToDate": "Всё актуально"
+      },
+      "hideTracks": "Скрыть треки",
+      "ledger": {
+        "addedLabel": "Добавлено в список желаний",
+        "skippedLabel": "Найдено, но пропущено: уже в очереди или в чёрном списке"
+      },
+      "line": {
+        "allAdded": "{{when}}: проверено {{scanned}} из {{total}}, найдено: {{found}}; добавлено в список желаний: {{added}}.",
+        "allQueued": "{{when}}: проверено {{scanned}} из {{total}}, найдено: {{found}} — всё это уже в очереди или в чёрном списке.",
+        "noScans": "«Сканировать сейчас» проверяет у каждого артиста новые релизы.",
+        "nothingAll": "{{when}}: проверены все артисты ({{total}}), нового ничего не найдено.",
+        "nothingSome": "{{when}}: проверено {{scanned}} из {{total}}, нового ничего не найдено.",
+        "stopped_few": "Сканирование остановлено после {{count}} артистов, в список желаний добавлено: {{added}}.",
+        "stopped_many": "Сканирование остановлено после {{count}} артистов, в список желаний добавлено: {{added}}.",
+        "stopped_one": "Сканирование остановлено после {{count}} артиста, в список желаний добавлено: {{added}}.",
+        "stopped_other": "Сканирование остановлено после {{count}} артистов, в список желаний добавлено: {{added}}."
+      },
+      "newTrackCount_few": "{{count}} новых трека",
+      "newTrackCount_many": "{{count}} новых треков",
+      "newTrackCount_one": "{{count}} новый трек",
+      "newTrackCount_other": "{{count}} новых трека",
+      "nextScan": "Следующее сканирование",
+      "scanAria": "Сканирование списка просмотра",
+      "scanHistory": "История сканирований",
+      "scanning": "Сканирование",
+      "showTracks": "Показать треки",
+      "starting": "Запуск…",
+      "statusAria": "Последнее сканирование списка просмотра",
+      "theLastScan": "Последнее сканирование",
+      "theLastScanAt": "Последнее сканирование {{when}}"
+    }
+  }
+}

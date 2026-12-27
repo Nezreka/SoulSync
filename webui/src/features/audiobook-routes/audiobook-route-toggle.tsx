@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { useTranslation } from '@/i18n';
 import { useSideOff } from '@/platform/features';
 
 import {
@@ -20,6 +21,7 @@ type Props = {
  * audio plays and the like) that the music search finds but Audible does not list.
  */
 export function AudiobookRouteToggle({ name, className }: Props) {
+  const { t } = useTranslation();
   const query = useQuery(routedNamesQueryOptions([name]));
   const toggle = useSetAudiobookRoute(name);
   const routed = (query.data ?? []).includes(name);
@@ -40,16 +42,28 @@ export function AudiobookRouteToggle({ name, className }: Props) {
       disabled={unknown || noFolder || toggle.isPending}
       title={
         noFolder
-          ? 'Set the audiobook folder first (Settings > Library > Folders).'
+          ? t('common.audiobookRoute.setFolderFirst', {
+              defaultValue: 'Set the audiobook folder first (Settings > Library > Folders).',
+            })
           : routed
-            ? 'Downloads by this artist are filed in your audiobook library. Click to file them as music again.'
-            : 'File downloads by this artist in your audiobook library instead of the music library.'
+            ? t('common.audiobookRoute.filedTitle', {
+                defaultValue:
+                  'Downloads by this artist are filed in your audiobook library. Click to file them as music again.',
+              })
+            : t('common.audiobookRoute.fileTitle', {
+                defaultValue:
+                  'File downloads by this artist in your audiobook library instead of the music library.',
+              })
       }
       onClick={() => toggle.mutate(!routed)}
     >
       <span className="watchlist-icon">📖</span>
       <span className="watchlist-text">
-        {toggle.isPending ? 'Saving...' : routed ? 'Audiobook' : 'Treat as audiobook'}
+        {toggle.isPending
+          ? t('common.audiobookRoute.saving', { defaultValue: 'Saving...' })
+          : routed
+            ? t('common.audiobookRoute.label', { defaultValue: 'Audiobook' })
+            : t('common.audiobookRoute.treat', { defaultValue: 'Treat as audiobook' })}
       </span>
     </button>
   );

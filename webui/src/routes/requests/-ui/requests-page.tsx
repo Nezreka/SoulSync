@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button, FormField, TextArea } from '@/components/form';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { refusalMessage, useRequestRights } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 
@@ -132,13 +133,24 @@ export function alternateApproval(
   const kind = pickKind(item);
   if (!kind) return null;
   return modes[kind] === 'manual'
-    ? { mode: 'auto', label: 'Approve & auto-download' }
-    : { mode: 'manual', label: 'Approve & pick release' };
+    ? {
+        mode: 'auto',
+        label: i18nT('requests.page.row.approveAutoDownload', {
+          defaultValue: 'Approve & auto-download',
+        }),
+      }
+    : {
+        mode: 'manual',
+        label: i18nT('requests.page.row.approvePickRelease', {
+          defaultValue: 'Approve & pick release',
+        }),
+      };
 }
 
 /** every request (/requests), or one kind's on its own side's page: the
  *  games side's at /games/requests shows its game requests */
 export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
+  const { t, i18n } = useTranslation();
   // the games side's pages sit under its own chrome (the /games route)
   useReactPageShell(only === 'game' ? 'games' : 'requests');
   const { isAdmin: shellAdmin, profileId } = useProfile();
@@ -181,7 +193,7 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
   const pickCount = awaitingQuery.data ? picks.length : (listQuery.data?.awaiting ?? 0);
   const anyManual = Object.values(modes).includes('manual');
   const pickTab = showPickTab(decider, pickCount, anyManual);
-  const tabs = REQUEST_TABS.filter((t) => t.id !== 'pick' || pickTab);
+  const tabs = REQUEST_TABS.filter((tabDef) => tabDef.id !== 'pick' || pickTab);
 
   // a member opening the page has read their news
   useEffect(() => {
@@ -224,7 +236,7 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       libraries: uniq(items.map((it) => itemTargetLibrary(it))),
       qualities: uniq(items.map((it) => itemQualityProfile(it))),
     };
-  }, [items]);
+  }, [items, i18n.language]);
 
   const afterChange = () => {
     void invalidateMusicRequests(queryClient);
@@ -234,7 +246,13 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
   // one song of a playlist's request, answered on its own (#2302)
   const answerSong = useMutation({
     mutationFn: ({ item, trackId, yes }: { item: RequestItem; trackId: string; yes: boolean }) => {
-      if (item.source !== 'pending') throw new Error('That request isn’t waiting any more');
+      if (item.source !== 'pending') {
+        throw new Error(
+          i18nT('requests.page.error.notWaiting', {
+            defaultValue: 'That request isn’t waiting any more',
+          }),
+        );
+      }
       const body = {
         profile_id: item.group.profile_id,
         key: item.group.key,
@@ -243,11 +261,19 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       return yes ? approveMusicRequest(profileId, body) : declineMusicRequest(profileId, body);
     },
     onSuccess: (_data, { yes }) => {
-      toast(yes ? 'Approved that song' : 'Declined that song', yes ? 'success' : 'info');
+      toast(
+        yes
+          ? i18nT('requests.page.toast.songApproved', { defaultValue: 'Approved that song' })
+          : i18nT('requests.page.toast.songDeclined', { defaultValue: 'Declined that song' }),
+        yes ? 'success' : 'info',
+      );
       afterChange();
     },
     onError: (error) => {
-      failToast(error, 'Could not answer that song');
+      failToast(
+        error,
+        i18nT('requests.page.toast.answerFailed', { defaultValue: 'Could not answer that song' }),
+      );
       afterChange();
     },
   });
@@ -262,7 +288,13 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       if (item.source === 'media-pending') {
         return approveMediaRequest(profileId, item.media.id, acquisition);
       }
-      if (item.source !== 'pending') throw new Error('That request isn’t waiting any more');
+      if (item.source !== 'pending') {
+        throw new Error(
+          i18nT('requests.page.error.notWaiting', {
+            defaultValue: 'That request isn’t waiting any more',
+          }),
+        );
+      }
       return approveMusicRequest(profileId, {
         profile_id: item.group.profile_id,
         key: item.group.key,
@@ -280,12 +312,31 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
               : '';
       const kind = pickKind(item);
       const held = kind != null && (acquisition ?? modes[kind]) === 'manual';
-      if (held) toast('Approved. Pick its release on the Pick a release tab');
-      else toast(name ? `Approved. ${name} will hear when it lands` : 'Approved');
+      if (held) {
+        toast(
+          i18nT('requests.page.toast.approveHeld', {
+            defaultValue: 'Approved. Pick its release on the Pick a release tab',
+          }),
+        );
+      } else {
+        toast(
+          name
+            ? i18nT('requests.page.toast.approveNamed', {
+                defaultValue: 'Approved. {{name}} will hear when it lands',
+                name,
+              })
+            : i18nT('requests.page.toast.approved', { defaultValue: 'Approved' }),
+        );
+      }
       afterChange();
     },
     onError: (error) => {
-      failToast(error, 'Could not approve that request');
+      failToast(
+        error,
+        i18nT('requests.page.toast.approveFailed', {
+          defaultValue: 'Could not approve that request',
+        }),
+      );
       afterChange();
     },
   });
@@ -298,7 +349,13 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       if (item.source === 'media-pending') {
         return declineMediaRequest(profileId, item.media.id, response || undefined);
       }
-      if (item.source !== 'pending') throw new Error('That request isn’t waiting any more');
+      if (item.source !== 'pending') {
+        throw new Error(
+          i18nT('requests.page.error.notWaiting', {
+            defaultValue: 'That request isn’t waiting any more',
+          }),
+        );
+      }
       return declineMusicRequest(profileId, {
         profile_id: item.group.profile_id,
         key: item.group.key,
@@ -306,12 +363,17 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       });
     },
     onSuccess: () => {
-      toast('Declined', 'info');
+      toast(i18nT('requests.page.toast.declined', { defaultValue: 'Declined' }), 'info');
       setDeclining(null);
       afterChange();
     },
     onError: (error) => {
-      failToast(error, 'Could not decline that request');
+      failToast(
+        error,
+        i18nT('requests.page.toast.declineFailed', {
+          defaultValue: 'Could not decline that request',
+        }),
+      );
     },
   });
 
@@ -323,15 +385,26 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       if (item.source === 'media-pending') {
         return withdrawMediaRequest(profileId, item.media.id);
       }
-      if (item.source !== 'pending') throw new Error('That request isn’t waiting any more');
+      if (item.source !== 'pending') {
+        throw new Error(
+          i18nT('requests.page.error.notWaiting', {
+            defaultValue: 'That request isn’t waiting any more',
+          }),
+        );
+      }
       return withdrawMusicRequest(profileId, item.group.key);
     },
     onSuccess: () => {
-      toast('Request withdrawn', 'info');
+      toast(i18nT('requests.page.toast.withdrawn', { defaultValue: 'Request withdrawn' }), 'info');
       afterChange();
     },
     onError: (error) => {
-      failToast(error, 'Could not withdraw that request');
+      failToast(
+        error,
+        i18nT('requests.page.toast.withdrawFailed', {
+          defaultValue: 'Could not withdraw that request',
+        }),
+      );
     },
   });
 
@@ -343,23 +416,40 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       if (item.source === 'media-history') {
         return deleteMediaRequest(profileId, item.media.id);
       }
-      if (item.source !== 'history') throw new Error('Only finished requests can be removed');
+      if (item.source !== 'history') {
+        throw new Error(
+          i18nT('requests.page.error.onlyFinishedRemovable', {
+            defaultValue: 'Only finished requests can be removed',
+          }),
+        );
+      }
       return deleteMusicRequest(profileId, item.row.id);
     },
     onSuccess: afterChange,
     onError: (error) => {
-      failToast(error, 'Could not remove that request');
+      failToast(
+        error,
+        i18nT('requests.page.toast.removeFailed', {
+          defaultValue: 'Could not remove that request',
+        }),
+      );
     },
   });
 
   const saveModes = useMutation({
     mutationFn: (changed: Partial<AcquisitionModes>) => saveAcquisitionModes(profileId, changed),
     onSuccess: () => {
-      toast('Saved');
+      toast(i18nT('requests.page.toast.saved', { defaultValue: 'Saved' }));
       setSettingsOpen(false);
       afterChange();
     },
-    onError: (error) => failToast(error, 'Could not save the approval settings'),
+    onError: (error) =>
+      failToast(
+        error,
+        i18nT('requests.page.toast.saveSettingsFailed', {
+          defaultValue: 'Could not save the approval settings',
+        }),
+      ),
   });
 
   const handBack = useMutation({
@@ -374,10 +464,20 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       return releaseVideoRequestToAuto(profileId, item.video.id);
     },
     onSuccess: () => {
-      toast('It downloads automatically now');
+      toast(
+        i18nT('requests.page.toast.handBackDone', {
+          defaultValue: 'It downloads automatically now',
+        }),
+      );
       afterChange();
     },
-    onError: (error) => failToast(error, 'Could not hand that request to the automatic download'),
+    onError: (error) =>
+      failToast(
+        error,
+        i18nT('requests.page.toast.handBackFailed', {
+          defaultValue: 'Could not hand that request to the automatic download',
+        }),
+      ),
   });
 
   const bookPicked = useMutation({
@@ -385,13 +485,21 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
     onSuccess: (_d, media) => {
       toast(
         media.requester_name
-          ? `On its way. ${media.requester_name} will hear when it lands`
-          : 'On its way',
+          ? i18nT('requests.page.toast.onItsWayNamed', {
+              defaultValue: 'On its way. {{name}} will hear when it lands',
+              name: media.requester_name,
+            })
+          : i18nT('requests.page.toast.onItsWay', { defaultValue: 'On its way' }),
       );
       afterChange();
     },
     onError: (error) =>
-      failToast(error, 'The release is on its way, but the request didn’t update'),
+      failToast(
+        error,
+        i18nT('requests.page.toast.bookPickedFailed', {
+          defaultValue: 'The release is on its way, but the request didn’t update',
+        }),
+      ),
   });
 
   const approveAll = useMutation({
@@ -399,13 +507,22 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
     onSuccess: (approved) => {
       toast(
         approved === 0
-          ? 'Nothing was waiting'
-          : `Approved ${approved} request${approved === 1 ? '' : 's'}. Everyone who asked will hear`,
+          ? i18nT('requests.page.toast.approveAllNone', { defaultValue: 'Nothing was waiting' })
+          : i18nT('requests.page.toast.approveAllDone', {
+              count: approved,
+              defaultValue_one: 'Approved {{count}} request. Everyone who asked will hear',
+              defaultValue_other: 'Approved {{count}} requests. Everyone who asked will hear',
+            }),
       );
       afterChange();
     },
     onError: (error) => {
-      failToast(error, 'Could not approve those requests');
+      failToast(
+        error,
+        i18nT('requests.page.toast.approveAllFailed', {
+          defaultValue: 'Could not approve those requests',
+        }),
+      );
       afterChange();
     },
   });
@@ -416,13 +533,18 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
     (listQuery.data?.pendingMedia?.length ?? 0);
 
   const confirmApproveAll = async () => {
-    const noun = waitingCount === 1 ? 'request' : 'requests';
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: `Approve all ${waitingCount} ${noun}?`,
-          message:
-            'Everything waiting starts downloading, and everyone who asked hears it’s on the way.',
-          confirmText: 'Approve all',
+          title: i18nT('requests.page.confirm.approveAllTitle', {
+            count: waitingCount,
+            defaultValue_one: 'Approve all {{count}} request?',
+            defaultValue_other: 'Approve all {{count}} requests?',
+          }),
+          message: i18nT('requests.page.confirm.approveAllMessage', {
+            defaultValue:
+              'Everything waiting starts downloading, and everyone who asked hears it’s on the way.',
+          }),
+          confirmText: i18nT('requests.page.header.approveAll', { defaultValue: 'Approve all' }),
         })
       : true;
     if (ok) approveAll.mutate();
@@ -432,11 +554,18 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
     const stored = item.source === 'video-pending' || item.source === 'media-pending';
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: 'Withdraw request',
+          title: i18nT('requests.page.confirm.withdrawTitle', { defaultValue: 'Withdraw request' }),
           message: stored
-            ? `Take back your request for ${itemTitle(item)}?`
-            : `Take back your request for ${itemTitle(item)}? It comes off your wishlist too.`,
-          confirmText: 'Withdraw',
+            ? i18nT('requests.page.confirm.withdrawMessage', {
+                defaultValue: 'Take back your request for {{title}}?',
+                title: itemTitle(item),
+              })
+            : i18nT('requests.page.confirm.withdrawMessageWishlist', {
+                defaultValue:
+                  'Take back your request for {{title}}? It comes off your wishlist too.',
+                title: itemTitle(item),
+              }),
+          confirmText: i18nT('requests.page.confirm.withdrawConfirm', { defaultValue: 'Withdraw' }),
           destructive: true,
         })
       : true;
@@ -460,22 +589,36 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
       <div className="pgf-page pgf-page--plain">
         <header className={styles.head}>
           <div className={styles.headText}>
-            <h1 className="pgf-title">{only === 'game' ? 'Game Requests' : 'Requests'}</h1>
+            <h1 className="pgf-title">
+              {only === 'game'
+                ? t('requests.page.header.titleGame', { defaultValue: 'Game Requests' })
+                : t('requests.page.header.title', { defaultValue: 'Requests' })}
+            </h1>
             <p className="pgf-status">
               {isAdmin
-                ? 'What your household asked for. Approve once, everyone who asked hears about it.'
+                ? t('requests.page.header.ledeAdmin', {
+                    defaultValue:
+                      'What your household asked for. Approve once, everyone who asked hears about it.',
+                  })
                 : rights.moderate
-                  ? 'What your household asked for. You answer everyone’s asks but your own.'
+                  ? t('requests.page.header.ledeModerator', {
+                      defaultValue:
+                        'What your household asked for. You answer everyone’s asks but your own.',
+                    })
                   : rights.seeAll
-                    ? 'What your household asked for, and where it’s at.'
-                    : 'What you asked for, and where it’s at.'}
+                    ? t('requests.page.header.ledeSeeAll', {
+                        defaultValue: 'What your household asked for, and where it’s at.',
+                      })
+                    : t('requests.page.header.ledeOwn', {
+                        defaultValue: 'What you asked for, and where it’s at.',
+                      })}
             </p>
             {quotaText ? <p className={styles.quota}>{quotaText}</p> : null}
           </div>
           <div className={styles.headActions}>
             {isAdmin ? (
               <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>
-                Approval settings
+                {t('requests.page.header.approvalSettings', { defaultValue: 'Approval settings' })}
               </Button>
             ) : null}
             {isAdmin && waitingCount > 1 ? (
@@ -485,42 +628,62 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
                 disabled={busy}
                 onClick={() => void confirmApproveAll()}
               >
-                {approveAll.isPending ? 'Approving…' : 'Approve all'}
+                {approveAll.isPending
+                  ? t('requests.page.header.approving', { defaultValue: 'Approving…' })
+                  : t('requests.page.header.approveAll', { defaultValue: 'Approve all' })}
               </Button>
             ) : null}
           </div>
         </header>
 
-        <div className={`pgf-pills ${styles.tabs}`} role="tablist" aria-label="Request status">
-          {tabs.map((t) => (
+        <div
+          className={`pgf-pills ${styles.tabs}`}
+          role="tablist"
+          aria-label={t('requests.page.tabs.aria', { defaultValue: 'Request status' })}
+        >
+          {tabs.map((tabDef) => (
             <button
-              key={t.id}
+              key={tabDef.id}
               type="button"
               role="tab"
-              aria-selected={tab === t.id}
+              aria-selected={tab === tabDef.id}
               className="pgf-pill"
-              onClick={() => setTab(t.id)}
+              onClick={() => setTab(tabDef.id)}
             >
               {tabLabel(
-                t,
-                t.id === 'pick' ? pickCount : countForTab(items, t.id) + copyCount(t.id, copies),
+                tabDef,
+                tabDef.id === 'pick'
+                  ? pickCount
+                  : countForTab(items, tabDef.id) + copyCount(tabDef.id, copies),
               )}
             </button>
           ))}
         </div>
 
         {tab !== 'pick' && items.length > 0 ? (
-          <div className={styles.controls} role="region" aria-label="Filter and sort requests">
+          <div
+            className={styles.controls}
+            role="region"
+            aria-label={t('requests.page.filters.regionAria', {
+              defaultValue: 'Filter and sort requests',
+            })}
+          >
             {showNames && filterOptions.requesters.length > 0 ? (
               <label className={styles.control}>
-                <span className={styles.controlLabel}>Requester</span>
+                <span className={styles.controlLabel}>
+                  {t('requests.page.filters.requester', { defaultValue: 'Requester' })}
+                </span>
                 <select
                   className={styles.controlSelect}
-                  aria-label="Filter by requester"
+                  aria-label={t('requests.page.filters.requesterAria', {
+                    defaultValue: 'Filter by requester',
+                  })}
                   value={filters.requester}
                   onChange={(e) => setFilters((f) => ({ ...f, requester: e.target.value }))}
                 >
-                  <option value="">All requesters</option>
+                  <option value="">
+                    {t('requests.page.filters.allRequesters', { defaultValue: 'All requesters' })}
+                  </option>
                   {filterOptions.requesters.map((name) => (
                     <option key={name} value={name}>
                       {name}
@@ -531,14 +694,20 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
             ) : null}
             {filterOptions.kinds.length > 1 || filters.kind ? (
               <label className={styles.control}>
-                <span className={styles.controlLabel}>Media type</span>
+                <span className={styles.controlLabel}>
+                  {t('requests.page.filters.mediaType', { defaultValue: 'Media type' })}
+                </span>
                 <select
                   className={styles.controlSelect}
-                  aria-label="Filter by media type"
+                  aria-label={t('requests.page.filters.mediaTypeAria', {
+                    defaultValue: 'Filter by media type',
+                  })}
                   value={filters.kind}
                   onChange={(e) => setFilters((f) => ({ ...f, kind: e.target.value }))}
                 >
-                  <option value="">All types</option>
+                  <option value="">
+                    {t('requests.page.filters.allTypes', { defaultValue: 'All types' })}
+                  </option>
                   {filterOptions.kinds.map((k) => (
                     <option key={k} value={k}>
                       {kindLabel(k as ReturnType<typeof itemKind>)}
@@ -549,14 +718,20 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
             ) : null}
             {filterOptions.libraries.length > 0 ? (
               <label className={styles.control}>
-                <span className={styles.controlLabel}>Library</span>
+                <span className={styles.controlLabel}>
+                  {t('requests.page.filters.library', { defaultValue: 'Library' })}
+                </span>
                 <select
                   className={styles.controlSelect}
-                  aria-label="Filter by library"
+                  aria-label={t('requests.page.filters.libraryAria', {
+                    defaultValue: 'Filter by library',
+                  })}
                   value={filters.library}
                   onChange={(e) => setFilters((f) => ({ ...f, library: e.target.value }))}
                 >
-                  <option value="">All libraries</option>
+                  <option value="">
+                    {t('requests.page.filters.allLibraries', { defaultValue: 'All libraries' })}
+                  </option>
                   {filterOptions.libraries.map((lib) => (
                     <option key={lib} value={lib}>
                       {lib}
@@ -567,14 +742,20 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
             ) : null}
             {filterOptions.qualities.length > 0 ? (
               <label className={styles.control}>
-                <span className={styles.controlLabel}>Quality</span>
+                <span className={styles.controlLabel}>
+                  {t('requests.page.filters.quality', { defaultValue: 'Quality' })}
+                </span>
                 <select
                   className={styles.controlSelect}
-                  aria-label="Filter by quality profile"
+                  aria-label={t('requests.page.filters.qualityAria', {
+                    defaultValue: 'Filter by quality profile',
+                  })}
                   value={filters.quality}
                   onChange={(e) => setFilters((f) => ({ ...f, quality: e.target.value }))}
                 >
-                  <option value="">All qualities</option>
+                  <option value="">
+                    {t('requests.page.filters.allQualities', { defaultValue: 'All qualities' })}
+                  </option>
                   {filterOptions.qualities.map((q) => (
                     <option key={q} value={q}>
                       {q}
@@ -584,18 +765,36 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
               </label>
             ) : null}
             <label className={styles.control}>
-              <span className={styles.controlLabel}>Sort</span>
+              <span className={styles.controlLabel}>
+                {t('requests.page.filters.sort', { defaultValue: 'Sort' })}
+              </span>
               <select
                 className={styles.controlSelect}
-                aria-label="Sort requests"
+                aria-label={t('requests.page.filters.sortAria', {
+                  defaultValue: 'Sort requests',
+                })}
                 value={sort}
                 onChange={(e) => setSort(e.target.value as RequestSortKey)}
               >
-                <option value="requested_desc">Request date (newest)</option>
-                <option value="requested_asc">Request date (oldest)</option>
-                <option value="modified_desc">Last modified</option>
-                <option value="requester_asc">Requester (A–Z)</option>
-                <option value="status_asc">Status</option>
+                <option value="requested_desc">
+                  {t('requests.page.filters.sortRequestedDesc', {
+                    defaultValue: 'Request date (newest)',
+                  })}
+                </option>
+                <option value="requested_asc">
+                  {t('requests.page.filters.sortRequestedAsc', {
+                    defaultValue: 'Request date (oldest)',
+                  })}
+                </option>
+                <option value="modified_desc">
+                  {t('requests.page.filters.sortLastModified', { defaultValue: 'Last modified' })}
+                </option>
+                <option value="requester_asc">
+                  {t('requests.page.filters.sortRequesterAZ', { defaultValue: 'Requester (A–Z)' })}
+                </option>
+                <option value="status_asc">
+                  {t('requests.page.filters.sortStatus', { defaultValue: 'Status' })}
+                </option>
               </select>
             </label>
             {hasFilters ? (
@@ -604,7 +803,11 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
                 className={styles.controlReset}
                 onClick={() => setFilters({ requester: '', kind: '', library: '', quality: '' })}
               >
-                Reset ({visible.length}/{tabVisible.length})
+                {t('requests.page.filters.reset', {
+                  defaultValue: 'Reset ({{shown}}/{{total}})',
+                  shown: visible.length,
+                  total: tabVisible.length,
+                })}
               </button>
             ) : null}
           </div>
@@ -625,23 +828,27 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
           />
         ) : listQuery.isError ? (
           <div className={styles.empty}>
-            Couldn’t load requests.{' '}
+            {t('requests.page.list.loadFailed', { defaultValue: 'Couldn’t load requests.' })}{' '}
             <button
               type="button"
               className={styles.linkButton}
               onClick={() => void listQuery.refetch()}
             >
-              Try again
+              {t('requests.page.list.tryAgain', { defaultValue: 'Try again' })}
             </button>
           </div>
         ) : listQuery.isPending ? (
-          <div className={styles.empty}>Loading…</div>
+          <div className={styles.empty}>
+            {t('requests.page.list.loading', { defaultValue: 'Loading…' })}
+          </div>
         ) : visible.length === 0 &&
           !hasFilters &&
           copyCount(tab, copies) > 0 ? null : visible.length === 0 ? (
           <div className={styles.empty}>
             {hasFilters
-              ? 'No requests match the current filters.'
+              ? t('requests.page.list.noFilterMatch', {
+                  defaultValue: 'No requests match the current filters.',
+                })
               : emptyText(tab, isAdmin, listQuery.data?.asksFirst ?? false)}
           </div>
         ) : (
@@ -748,14 +955,24 @@ function RelativeTime({ value, fallback = '—' }: { value?: string | null; fall
   );
 }
 
-const EVENT_LABELS: Record<string, string> = {
-  submitted: 'Request submitted',
-  approved: 'Request approved',
-  declined: 'Request declined',
-  modified: 'Request updated',
-  download_started: 'Download initiated',
-  available: 'Available in library',
-};
+function eventLabel(eventType: string): string {
+  switch (eventType) {
+    case 'submitted':
+      return i18nT('requests.page.event.submitted', { defaultValue: 'Request submitted' });
+    case 'approved':
+      return i18nT('requests.page.event.approved', { defaultValue: 'Request approved' });
+    case 'declined':
+      return i18nT('requests.page.event.declined', { defaultValue: 'Request declined' });
+    case 'modified':
+      return i18nT('requests.page.event.modified', { defaultValue: 'Request updated' });
+    case 'download_started':
+      return i18nT('requests.page.event.downloadStarted', { defaultValue: 'Download initiated' });
+    case 'available':
+      return i18nT('requests.page.event.available', { defaultValue: 'Available in library' });
+    default:
+      return i18nT('requests.page.event.unknown', { defaultValue: 'Event' });
+  }
+}
 
 function RequestRow({
   busy,
@@ -788,6 +1005,7 @@ function RequestRow({
   onRemove: () => void;
   onWithdraw: () => void;
 }) {
+  const { t } = useTranslation();
   const [showTracks, setShowTracks] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
@@ -816,11 +1034,14 @@ function RequestRow({
         : item.source === 'media-history'
           ? item.media.admin_response
           : null;
-  const requesterDisplay = showNames && !mine ? itemRequesterName(item) : 'You';
+  const requesterDisplay =
+    showNames && !mine
+      ? itemRequesterName(item)
+      : t('requests.page.row.you', { defaultValue: 'You' });
   const requestedAt = itemRequestedAt(item);
   const lastModAt = itemLastModifiedAt(item);
   const historyEvents = itemHistoryEvents(item);
-  const decisionVerb = item.status === 'declined' ? 'Declined' : 'Approved';
+  const declined = item.status === 'declined';
   const sourceLabel = itemSourceLabel(item);
 
   return (
@@ -865,10 +1086,10 @@ function RequestRow({
           {reason ? <div className={styles.reason}>“{reason}”</div> : null}
           {showTracks && tracks.length > 0 ? (
             <ol className={styles.tracks}>
-              {tracks.map((t) => (
-                <li key={t.id}>
-                  {t.title}
-                  {t.artist && kind === 'playlist' ? ` · ${t.artist}` : ''}
+              {tracks.map((track) => (
+                <li key={track.id}>
+                  {track.title}
+                  {track.artist && kind === 'playlist' ? ` · ${track.artist}` : ''}
                   {/* a playlist's songs can each be answered on their own */}
                   {kind === 'playlist' && pending && answer && tracks.length > 1 ? (
                     <>
@@ -877,19 +1098,25 @@ function RequestRow({
                         variant="ghost"
                         size="sm"
                         disabled={busy}
-                        aria-label={`Approve ${t.title}`}
-                        onClick={() => onSong(t.id, true)}
+                        aria-label={t('requests.page.row.approveSongAria', {
+                          defaultValue: 'Approve {{title}}',
+                          title: track.title,
+                        })}
+                        onClick={() => onSong(track.id, true)}
                       >
-                        Approve
+                        {t('requests.page.row.approve', { defaultValue: 'Approve' })}
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
                         disabled={busy}
-                        aria-label={`Decline ${t.title}`}
-                        onClick={() => onSong(t.id, false)}
+                        aria-label={t('requests.page.row.declineSongAria', {
+                          defaultValue: 'Decline {{title}}',
+                          title: track.title,
+                        })}
+                        onClick={() => onSong(track.id, false)}
                       >
-                        Decline
+                        {t('requests.page.row.decline', { defaultValue: 'Decline' })}
                       </Button>
                     </>
                   ) : null}
@@ -908,20 +1135,32 @@ function RequestRow({
               variant="primary"
               size="sm"
               disabled={busy}
-              title={holdsByDefault ? 'Approve, then pick its release' : undefined}
+              title={
+                holdsByDefault
+                  ? t('requests.page.row.approveThenPickTitle', {
+                      defaultValue: 'Approve, then pick its release',
+                    })
+                  : undefined
+              }
               onClick={() => onApprove()}
             >
-              Approve
+              {t('requests.page.row.approve', { defaultValue: 'Approve' })}
             </Button>
           ) : null}
           {/* held for a pick: the way there is on the card, not only in the menu (#2634, #2635) */}
           {item.status === 'awaiting_selection' && onGoPick ? (
             <Button variant="primary" size="sm" disabled={busy} onClick={onGoPick}>
-              Pick a release
+              {t('requests.page.row.pickARelease', { defaultValue: 'Pick a release' })}
             </Button>
           ) : null}
           <Menu.Root>
-            <Menu.Trigger className={styles.more} aria-label={`More for ${itemTitle(item)}`}>
+            <Menu.Trigger
+              className={styles.more}
+              aria-label={t('requests.page.row.moreAria', {
+                defaultValue: 'More for {{title}}',
+                title: itemTitle(item),
+              })}
+            >
               ⋯
             </Menu.Trigger>
             <Menu.Portal>
@@ -929,7 +1168,13 @@ function RequestRow({
                 <Menu.Popup className={styles.menu}>
                   {tracks.length > 1 ? (
                     <Menu.Item className={styles.menuItem} onClick={() => setShowTracks((v) => !v)}>
-                      {showTracks ? 'Hide tracks' : `Show ${tracks.length} tracks`}
+                      {showTracks
+                        ? t('requests.page.row.hideTracks', { defaultValue: 'Hide tracks' })
+                        : t('requests.page.row.showTracks', {
+                            count: tracks.length,
+                            defaultValue_one: 'Show {{count}} track',
+                            defaultValue_other: 'Show {{count}} tracks',
+                          })}
                     </Menu.Item>
                   ) : null}
                   {alternate ? (
@@ -947,7 +1192,7 @@ function RequestRow({
                         void go({ to: '/audiobooks/$asin', params: { asin: bookAsin } })
                       }
                     >
-                      View audiobook
+                      {t('requests.page.row.viewAudiobook', { defaultValue: 'View audiobook' })}
                     </Menu.Item>
                   ) : null}
                   {answer ? (
@@ -955,7 +1200,7 @@ function RequestRow({
                       className={clsx(styles.menuItem, styles.menuDanger)}
                       onClick={onDecline}
                     >
-                      Decline…
+                      {t('requests.page.row.declineEllipsis', { defaultValue: 'Decline…' })}
                     </Menu.Item>
                   ) : null}
                   {pending && mine ? (
@@ -963,7 +1208,7 @@ function RequestRow({
                       className={clsx(styles.menuItem, styles.menuDanger)}
                       onClick={onWithdraw}
                     >
-                      Withdraw
+                      {t('requests.page.row.withdraw', { defaultValue: 'Withdraw' })}
                     </Menu.Item>
                   ) : null}
                   {!pending &&
@@ -971,7 +1216,9 @@ function RequestRow({
                     item.source === 'video-history' ||
                     item.source === 'media-history') ? (
                     <Menu.Item className={styles.menuItem} onClick={onRemove}>
-                      Remove from history
+                      {t('requests.page.row.removeFromHistory', {
+                        defaultValue: 'Remove from history',
+                      })}
                     </Menu.Item>
                   ) : null}
                 </Menu.Popup>
@@ -983,34 +1230,52 @@ function RequestRow({
 
       <div className={styles.metaGrid}>
         <div className={styles.metaField}>
-          <span className={styles.metaLabel}>Requested on</span>
+          <span className={styles.metaLabel}>
+            {t('requests.page.row.requestedOn', { defaultValue: 'Requested on' })}
+          </span>
           <span className={styles.metaValue}>
             <RelativeTime value={requestedAt} />
           </span>
         </div>
         <div className={styles.metaField}>
-          <span className={styles.metaLabel}>Target library</span>
+          <span className={styles.metaLabel}>
+            {t('requests.page.row.targetLibrary', { defaultValue: 'Target library' })}
+          </span>
           <span className={styles.metaValue}>{itemTargetLibrary(item)}</span>
         </div>
         <div className={styles.metaField}>
-          <span className={styles.metaLabel}>Quality profile</span>
+          <span className={styles.metaLabel}>
+            {t('requests.page.row.qualityProfile', { defaultValue: 'Quality profile' })}
+          </span>
           <span className={styles.metaValue}>{itemQualityProfile(item)}</span>
         </div>
         {!pending && (meta.approved_by_name || meta.resolved_at) ? (
           <>
             <div className={styles.metaField}>
-              <span className={styles.metaLabel}>{decisionVerb} by</span>
+              <span className={styles.metaLabel}>
+                {declined
+                  ? t('requests.page.row.declinedBy', { defaultValue: 'Declined by' })
+                  : t('requests.page.row.approvedBy', { defaultValue: 'Approved by' })}
+              </span>
               <span className={styles.metaValue}>
                 <UserAvatar
-                  name={meta.approved_by_name || 'Admin'}
+                  name={
+                    meta.approved_by_name || t('requests.page.row.admin', { defaultValue: 'Admin' })
+                  }
                   avatarUrl={meta.approved_by_avatar_url}
                   avatarColor={meta.approved_by_avatar_color}
                 />
-                <span>{meta.approved_by_name || 'Admin'}</span>
+                <span>
+                  {meta.approved_by_name || t('requests.page.row.admin', { defaultValue: 'Admin' })}
+                </span>
               </span>
             </div>
             <div className={styles.metaField}>
-              <span className={styles.metaLabel}>{decisionVerb} on</span>
+              <span className={styles.metaLabel}>
+                {declined
+                  ? t('requests.page.row.declinedOn', { defaultValue: 'Declined on' })
+                  : t('requests.page.row.approvedOn', { defaultValue: 'Approved on' })}
+              </span>
               <span className={styles.metaValue}>
                 <RelativeTime value={meta.resolved_at} />
               </span>
@@ -1018,21 +1283,33 @@ function RequestRow({
           </>
         ) : null}
         <div className={styles.metaField}>
-          <span className={styles.metaLabel}>Request source</span>
+          <span className={styles.metaLabel}>
+            {t('requests.page.row.requestSource', { defaultValue: 'Request source' })}
+          </span>
           <span className={styles.metaValue}>{sourceLabel}</span>
         </div>
         <div className={styles.metaField}>
-          <span className={styles.metaLabel}>Last modified</span>
+          <span className={styles.metaLabel}>
+            {t('requests.page.row.lastModified', { defaultValue: 'Last modified' })}
+          </span>
           <span className={styles.metaValue}>
             {lastModAt ? (
               <>
                 <RelativeTime value={lastModAt} />
                 {meta.last_modified_by_name ? (
-                  <span className={styles.muted}> by {meta.last_modified_by_name}</span>
+                  <span className={styles.muted}>
+                    {' '}
+                    {t('requests.page.row.modifiedBy', {
+                      defaultValue: 'by {{name}}',
+                      name: meta.last_modified_by_name,
+                    })}
+                  </span>
                 ) : null}
               </>
             ) : (
-              <span className={styles.muted}>Not modified</span>
+              <span className={styles.muted}>
+                {t('requests.page.row.notModified', { defaultValue: 'Not modified' })}
+              </span>
             )}
           </span>
         </div>
@@ -1047,7 +1324,13 @@ function RequestRow({
             onClick={() => setShowHistory((v) => !v)}
           >
             <span>
-              {showHistory ? 'Hide request history' : 'View request history'}{' '}
+              {showHistory
+                ? t('requests.page.row.hideRequestHistory', {
+                    defaultValue: 'Hide request history',
+                  })
+                : t('requests.page.row.viewRequestHistory', {
+                    defaultValue: 'View request history',
+                  })}{' '}
               <span className={styles.historyCount}>{historyEvents.length}</span>
             </span>
             <span className={styles.historyChevron} aria-hidden="true">
@@ -1065,9 +1348,7 @@ function RequestRow({
                   <span className={styles.timelineDot} aria-hidden="true" />
                   <div className={styles.timelineBody}>
                     <div className={styles.timelineTop}>
-                      <span className={styles.timelineTitle}>
-                        {EVENT_LABELS[ev.event_type] || 'Event'}
-                      </span>
+                      <span className={styles.timelineTitle}>{eventLabel(ev.event_type)}</span>
                       <span className={styles.timelineWhen}>
                         <RelativeTime value={ev.created_at} />
                       </span>
@@ -1106,6 +1387,7 @@ function DeclineDialog({
   onConfirm: (response: string) => void;
   pending: boolean;
 }) {
+  const { t } = useTranslation();
   const [reason, setReason] = useState('');
 
   useEffect(() => {
@@ -1123,27 +1405,45 @@ function DeclineDialog({
 
   return (
     <DialogFrame open={item != null} onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogHeader title="Decline request">
+      <DialogHeader
+        title={t('requests.page.declineDialog.title', { defaultValue: 'Decline request' })}
+      >
         {item ? <span>{itemTitle(item)}</span> : null}
       </DialogHeader>
       <DialogBody>
-        <FormField label="Reason (optional)" htmlFor="request-decline-reason">
+        <FormField
+          label={t('requests.page.declineDialog.reasonLabel', {
+            defaultValue: 'Reason (optional)',
+          })}
+          htmlFor="request-decline-reason"
+        >
           <TextArea
             id="request-decline-reason"
             rows={3}
             maxLength={500}
             value={reason}
-            placeholder={who ? `${who} sees this` : 'They see this'}
+            placeholder={
+              who
+                ? t('requests.page.declineDialog.placeholderNamed', {
+                    defaultValue: '{{name}} sees this',
+                    name: who,
+                  })
+                : t('requests.page.declineDialog.placeholderAnonymous', {
+                    defaultValue: 'They see this',
+                  })
+            }
             onChange={(event) => setReason(event.target.value)}
           />
         </FormField>
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose} disabled={pending}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </Button>
         <Button variant="primary" onClick={() => onConfirm(reason.trim())} disabled={pending}>
-          {pending ? 'Declining…' : 'Decline'}
+          {pending
+            ? t('requests.page.declineDialog.declining', { defaultValue: 'Declining…' })
+            : t('requests.page.declineDialog.confirm', { defaultValue: 'Decline' })}
         </Button>
       </DialogFooter>
     </DialogFrame>

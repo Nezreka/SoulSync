@@ -1,0 +1,462 @@
+{
+  "requests": {
+    "access": {
+      "approve": "Одобрить",
+      "askedLine": "{{name}} просит включить это для себя",
+      "decline": "Отклонить",
+      "declineAria": "Отклонить «{{label}}»: {{name}}",
+      "error": {
+        "answerFailed": "Не удалось ответить на этот запрос"
+      },
+      "kind": "Доступ",
+      "sectionLabel": "Запросы на доступ",
+      "someone": "Кто-то",
+      "switchOnAria": "Включить «{{label}}»: {{name}}",
+      "them": "этому пользователю",
+      "toast": {
+        "declined": "Отклонено",
+        "switchedOn": "Включено для этого пользователя"
+      }
+    },
+    "api": {
+      "approveAllFailed": "Не удалось одобрить эти запросы",
+      "approveFailed": "Не удалось одобрить этот запрос",
+      "declineFailed": "Не удалось отклонить этот запрос",
+      "handToAutoFailed": "Не удалось передать этот запрос на автоматическое скачивание",
+      "loadApprovalSettingsFailed": "Не удалось загрузить настройки одобрения",
+      "loadCountsFailed": "Не удалось загрузить счётчики запросов",
+      "loadQuotaFailed": "Не удалось загрузить ваш лимит запросов",
+      "loadRequestsFailed": "Не удалось загрузить запросы",
+      "markSeenFailed": "Не удалось отметить запросы просмотренными",
+      "releaseOnItsWay": "Релиз уже в пути, но запрос не обновился",
+      "removeFailed": "Не удалось удалить этот запрос",
+      "requestVideoFailed": "Не удалось запросить это видео",
+      "saveApprovalSettingsFailed": "Не удалось сохранить настройки одобрения",
+      "withdrawFailed": "Не удалось отозвать этот запрос"
+    },
+    "approval": {
+      "dialog": {
+        "note": "Если выбираете вы: одобренный запрос ждёт на вкладке «Выбрать раздачу», и ничего не скачивается автоматически, пока вы не выберете раздачу. Для одного запроса можно поступить иначе из его меню при одобрении. Музыкальные клипы и эпизоды подкастов всегда скачиваются сразу.",
+        "saving": "Сохранение…",
+        "subtitle": "Что произойдёт дальше, для каждого типа запросов",
+        "title": "Когда вы одобряете запрос"
+      },
+      "row": {
+        "anime": {
+          "hint": "Аниме-сериалы и отдельные эпизоды",
+          "label": "Аниме"
+        },
+        "audiobook": {
+          "hint": "Книги, а не эпизоды подкастов",
+          "label": "Аудиокниги"
+        },
+        "downloadAuto": "Скачивать автоматически",
+        "downloadAutoAria": "{{kind}}: скачивать автоматически",
+        "movie": {
+          "hint": "Все запросы на фильмы",
+          "label": "Фильмы"
+        },
+        "music": {
+          "hint": "Альбомы и треки",
+          "label": "Музыка"
+        },
+        "pickRelease": "Я выбираю раздачу",
+        "pickReleaseAria": "{{kind}}: я выбираю раздачу",
+        "tv": {
+          "hint": "Сериалы и отдельные эпизоды",
+          "label": "ТВ"
+        }
+      }
+    },
+    "friendCopies": {
+      "approve": "Одобрить",
+      "aria": {
+        "cancelCopy": "Отменить копирование «{{title}}»",
+        "decline": "Отклонить «{{title}}»: {{name}}",
+        "send": "Отправить «{{title}}»: {{name}}",
+        "stopSending": "Остановить отправку «{{title}}»"
+      },
+      "decline": "Отклонить",
+      "error": {
+        "tryAgain": "Не получилось. Попробуйте ещё раз."
+      },
+      "group": {
+        "episodes": "{{count}} эпизода",
+        "episodes_few": "{{count}} эпизода",
+        "episodes_many": "{{count}} эпизодов",
+        "episodes_one": "{{count}} эпизод",
+        "episodes_other": "{{count}} эпизода",
+        "movies": "{{count}} фильма",
+        "movies_few": "{{count}} фильма",
+        "movies_many": "{{count}} фильмов",
+        "movies_one": "{{count}} фильм",
+        "movies_other": "{{count}} фильма",
+        "songs": "{{count}} песни",
+        "songs_few": "{{count}} песни",
+        "songs_many": "{{count}} песен",
+        "songs_one": "{{count}} песня",
+        "songs_other": "{{count}} песни"
+      },
+      "in": {
+        "asked": "Ждём: {{name}}",
+        "cancelled": "Отменено",
+        "copying": "Копирование",
+        "copyingAt": "Копирование {{percent}}% со скоростью {{rate}}",
+        "copyingPercent": "Копирование {{percent}}%",
+        "copyingRate": "Копирование со скоростью {{rate}}",
+        "done": "Скопировано сюда",
+        "notArrived": "Не дошло",
+        "waitingTurn": "Ждёт своей очереди"
+      },
+      "kind": "Копия",
+      "out": {
+        "done": "У них уже есть",
+        "refused": "Вы отказали",
+        "sending": "Отправка",
+        "sendingAt": "Отправка {{percent}}% со скоростью {{rate}}",
+        "sendingPercent": "Отправка {{percent}}%",
+        "sendingRate": "Отправка со скоростью {{rate}}",
+        "waitingServer": "Ждём ответа их сервера"
+      },
+      "rate": "{{rate}} Мбит/с",
+      "sectionLabel": "Серверы друзей",
+      "stop": "Остановить",
+      "toast": {
+        "allowed": "{{name}} может скопировать «{{title}}».",
+        "cancelled": "Копирование «{{title}}» отменено.",
+        "refused": "Отказано: {{name}}",
+        "stopped": "Отправка «{{title}}» остановлена."
+      },
+      "who": {
+        "from": "От: {{name}}",
+        "goingTo": "Получатель: {{name}}",
+        "wouldLike": "{{name}} хочет сохранить копию"
+      }
+    },
+    "helpers": {
+      "empty": {
+        "all": "Вы пока ничего не запрашивали.",
+        "allAdmin": "Запросов пока нет.",
+        "available": "Пока ничего не поступило.",
+        "declined": "Отклонённых запросов нет.",
+        "onTheWay": "Сейчас ничего не в пути.",
+        "pick": "Ничего не ожидает выбора раздачи.",
+        "waiting": "Пока ничего не ожидает.",
+        "waitingAdmin": "Пока ничего не ожидает. Когда кто-то что-то запросит, это появится здесь.",
+        "waitingAsksFirst": "Пока ничего не ожидает. Добавьте альбом или трек в список желаний — и он появится здесь как запрос."
+      },
+      "history": {
+        "admin": "Админ",
+        "availableIn": "Доступно: {{library}}",
+        "heldForPick": "Ожидает выбора раздачи",
+        "system": "Система"
+      },
+      "kind": {
+        "album": "Альбом",
+        "audiobook": "Аудиокнига",
+        "game": "Игра",
+        "playlist": "Плейлист",
+        "podcast": "Эпизод подкаста",
+        "track": "Трек",
+        "video": "Клип"
+      },
+      "quality": {
+        "audio": "Аудио",
+        "default": "По умолчанию",
+        "verifiedRom": "Проверенный ROM",
+        "video": "Видео"
+      },
+      "quota": {
+        "left_few": "Можно запросить ещё {{remaining}} из {{limit}} музыкальных запросов {{span}}",
+        "left_many": "Можно запросить ещё {{remaining}} из {{limit}} музыкальных запросов {{span}}",
+        "left_one": "Можно запросить ещё {{remaining}} из {{limit}} музыкального запроса {{span}}",
+        "left_other": "Можно запросить ещё {{remaining}} из {{limit}} музыкальных запросов {{span}}",
+        "span": {
+          "lastDays": "за последние {{count}} дня",
+          "lastDays_few": "за последние {{count}} дня",
+          "lastDays_many": "за последние {{count}} дней",
+          "lastDays_one": "за последний {{count}} день",
+          "lastDays_other": "за последние {{count}} дня",
+          "thisMonth": "в этом месяце",
+          "thisWeek": "на этой неделе",
+          "today": "сегодня"
+        },
+        "usedAll_few": "Вы использовали все {{count}} музыкальных запроса {{span}}",
+        "usedAll_many": "Вы использовали все {{count}} музыкальных запросов {{span}}",
+        "usedAll_one": "Вы использовали весь лимит: {{count}} музыкальный запрос {{span}}",
+        "usedAll_other": "Вы использовали все {{count}} музыкальных запросов {{span}}",
+        "usedOne": "Вы использовали свой музыкальный запрос {{span}}"
+      },
+      "requester": {
+        "someone": "Кто-то"
+      },
+      "status": {
+        "available": "В вашей библиотеке",
+        "awaitingPick": "Одобрен, ожидает выбора раздачи",
+        "declined": "Отклонён",
+        "onTheWay": "В пути",
+        "removed": "Удалён до поступления",
+        "waiting": "Ожидает"
+      },
+      "subLine": {
+        "channelVideo": "{{channel}} · Клип",
+        "musicVideo": "Клип",
+        "playlistSongs_few": "{{count}} песни из этого плейлиста",
+        "playlistSongs_many": "{{count}} песен из этого плейлиста",
+        "playlistSongs_one": "{{count}} песня из этого плейлиста",
+        "playlistSongs_other": "{{count}} песни из этого плейлиста",
+        "tracks_few": "{{count}} трека",
+        "tracks_many": "{{count}} треков",
+        "tracks_one": "{{count}} трек",
+        "tracks_other": "{{count}} трека"
+      },
+      "tabLabel": {
+        "withCount": "{{label}} · {{n}}"
+      },
+      "tabs": {
+        "all": "Все",
+        "available": "Доступно",
+        "declined": "Отклонённые",
+        "onTheWay": "В пути",
+        "pick": "Выбрать раздачу",
+        "waiting": "Ожидает"
+      },
+      "targetLibrary": {
+        "audiobooks": "Аудиокниги",
+        "games": "Игры",
+        "music": "Музыка",
+        "musicVideos": "Клипы",
+        "podcasts": "Подкасты"
+      },
+      "time": {
+        "daysAgo_few": "{{count}} дня назад",
+        "daysAgo_many": "{{count}} дней назад",
+        "daysAgo_one": "{{count}} день назад",
+        "daysAgo_other": "{{count}} дня назад",
+        "hoursAgo_few": "{{count}} часа назад",
+        "hoursAgo_many": "{{count}} часов назад",
+        "hoursAgo_one": "{{count}} час назад",
+        "hoursAgo_other": "{{count}} часа назад",
+        "justNow": "только что",
+        "minutesAgo": "{{count}} минуты назад",
+        "minutesAgo_few": "{{count}} минуты назад",
+        "minutesAgo_many": "{{count}} минут назад",
+        "minutesAgo_one": "{{count}} минуту назад",
+        "minutesAgo_other": "{{count}} минуты назад",
+        "monthsAgo_few": "{{count}} месяца назад",
+        "monthsAgo_many": "{{count}} месяцев назад",
+        "monthsAgo_one": "{{count}} месяц назад",
+        "monthsAgo_other": "{{count}} месяца назад",
+        "yearsAgo_few": "{{count}} года назад",
+        "yearsAgo_many": "{{count}} лет назад",
+        "yearsAgo_one": "{{count}} год назад",
+        "yearsAgo_other": "{{count}} года назад"
+      },
+      "untitled": "Без названия",
+      "whoAsked": {
+        "asked": "Запрос: {{name}}",
+        "askedAgo": "Запрос: {{name}} · {{ago}}",
+        "askedDecided": "Запрос: {{name}} · решено {{ago}}",
+        "someone": "Кто-то",
+        "youAsked": "Вы запросили",
+        "youAskedAgo": "Вы запросили · {{ago}}",
+        "youAskedDecided": "Вы запросили · решено {{ago}}"
+      }
+    },
+    "page": {
+      "confirm": {
+        "approveAllMessage": "Всё ожидающее начнёт скачиваться, а все, кто просил, узнают, что запрос уже в пути.",
+        "approveAllTitle_few": "Одобрить все {{count}} запроса?",
+        "approveAllTitle_many": "Одобрить все {{count}} запросов?",
+        "approveAllTitle_one": "Одобрить {{count}} запрос?",
+        "approveAllTitle_other": "Одобрить все {{count}} запроса?",
+        "withdrawConfirm": "Отозвать",
+        "withdrawMessage": "Отозвать запрос: «{{title}}»?",
+        "withdrawMessageWishlist": "Отозвать запрос: «{{title}}»? Он также исчезнет из списка желаний.",
+        "withdrawTitle": "Отозвать запрос"
+      },
+      "declineDialog": {
+        "confirm": "Отклонить",
+        "declining": "Отклонение…",
+        "placeholderAnonymous": "Они увидят этот текст",
+        "placeholderNamed": "{{name}} увидит этот текст",
+        "reasonLabel": "Причина (необязательно)",
+        "title": "Отклонить запрос"
+      },
+      "error": {
+        "notWaiting": "Этот запрос уже не ждёт ответа",
+        "onlyFinishedRemovable": "Удалить можно только завершённые запросы"
+      },
+      "event": {
+        "approved": "Запрос одобрен",
+        "available": "Доступно в библиотеке",
+        "declined": "Запрос отклонён",
+        "downloadStarted": "Загрузка запущена",
+        "modified": "Запрос обновлён",
+        "submitted": "Запрос отправлен",
+        "unknown": "Событие"
+      },
+      "filters": {
+        "allLibraries": "Все библиотеки",
+        "allQualities": "Все качества",
+        "allRequesters": "Все запросившие",
+        "allTypes": "Все типы",
+        "library": "Библиотека",
+        "libraryAria": "Фильтр по библиотеке",
+        "mediaType": "Тип медиа",
+        "mediaTypeAria": "Фильтр по типу медиа",
+        "quality": "Качество",
+        "qualityAria": "Фильтр по профилю качества",
+        "regionAria": "Фильтр и сортировка запросов",
+        "requester": "Запросивший",
+        "requesterAria": "Фильтр по запросившему",
+        "reset": "Сбросить ({{shown}}/{{total}})",
+        "sort": "Сортировка",
+        "sortAria": "Сортировка запросов",
+        "sortLastModified": "Последнее изменение",
+        "sortRequestedAsc": "Дата запроса (сначала старые)",
+        "sortRequestedDesc": "Дата запроса (сначала новые)",
+        "sortRequesterAZ": "Запросивший (по алфавиту)",
+        "sortStatus": "Статус"
+      },
+      "header": {
+        "approvalSettings": "Настройки одобрения",
+        "approveAll": "Одобрить все",
+        "approving": "Одобрение…",
+        "ledeAdmin": "Что просили в вашем доме. Одобрите — и все, кто просил, об этом узнают.",
+        "ledeModerator": "Что просили в вашем доме. Вы отвечаете на чужие запросы, но не на свои.",
+        "ledeOwn": "Что вы просили и на каком этапе это сейчас.",
+        "ledeSeeAll": "Что просили в вашем доме и на каком этапе это сейчас.",
+        "title": "Запросы",
+        "titleGame": "Запросы игр"
+      },
+      "list": {
+        "loadFailed": "Не удалось загрузить запросы.",
+        "loading": "Загрузка…",
+        "noFilterMatch": "Ни один запрос не подходит под текущие фильтры.",
+        "tryAgain": "Попробовать снова"
+      },
+      "row": {
+        "admin": "Админ",
+        "approve": "Одобрить",
+        "approveAutoDownload": "Одобрить и скачать автоматически",
+        "approvePickRelease": "Одобрить и выбрать раздачу",
+        "approveSongAria": "Одобрить {{title}}",
+        "approveThenPickTitle": "Одобрить, затем выбрать раздачу",
+        "approvedBy": "Одобрил(а)",
+        "approvedOn": "Одобрено",
+        "decline": "Отклонить",
+        "declineEllipsis": "Отклонить…",
+        "declineSongAria": "Отклонить {{title}}",
+        "declinedBy": "Отклонил(а)",
+        "declinedOn": "Отклонено",
+        "hideRequestHistory": "Скрыть историю запроса",
+        "hideTracks": "Скрыть треки",
+        "lastModified": "Последнее изменение",
+        "modifiedBy": "изменил(а): {{name}}",
+        "moreAria": "Другие действия: {{title}}",
+        "notModified": "Не изменялся",
+        "pickARelease": "Выбрать раздачу",
+        "qualityProfile": "Профиль качества",
+        "removeFromHistory": "Удалить из истории",
+        "requestSource": "Источник запроса",
+        "requestedOn": "Запрошено",
+        "showTracks_few": "Показать {{count}} трека",
+        "showTracks_many": "Показать {{count}} треков",
+        "showTracks_one": "Показать {{count}} трек",
+        "showTracks_other": "Показать {{count}} трека",
+        "targetLibrary": "Целевая библиотека",
+        "viewAudiobook": "Открыть аудиокнигу",
+        "viewRequestHistory": "Показать историю запроса",
+        "withdraw": "Отозвать",
+        "you": "Вы"
+      },
+      "tabs": {
+        "aria": "Статус запросов"
+      },
+      "toast": {
+        "answerFailed": "Не удалось ответить на эту песню",
+        "approveAllDone_few": "Одобрено {{count}} запроса. Все, кто запросил, узнают, когда они будут готовы",
+        "approveAllDone_many": "Одобрено {{count}} запросов. Все, кто запросил, узнают, когда они будут готовы",
+        "approveAllDone_one": "Одобрен {{count}} запрос. Все, кто запросил, узнают, когда он будет готов",
+        "approveAllDone_other": "Одобрено {{count}} запроса. Все, кто запросил, узнают, когда они будут готовы",
+        "approveAllFailed": "Не удалось одобрить эти запросы",
+        "approveAllNone": "Ожидающих запросов не было",
+        "approveFailed": "Не удалось одобрить этот запрос",
+        "approveHeld": "Одобрено. Выберите раздачу на вкладке «Выбрать раздачу»",
+        "approveNamed": "Одобрено. {{name}} узнает, когда запрос будет готов",
+        "approved": "Одобрено",
+        "bookPickedFailed": "Раздача уже в пути, но запрос не обновился",
+        "declineFailed": "Не удалось отклонить этот запрос",
+        "declined": "Отклонено",
+        "handBackDone": "Теперь он скачивается автоматически",
+        "handBackFailed": "Не удалось передать этот запрос в автоматическую загрузку",
+        "onItsWay": "В пути",
+        "onItsWayNamed": "В пути. {{name}} узнает, когда запрос будет готов",
+        "removeFailed": "Не удалось удалить этот запрос",
+        "saveSettingsFailed": "Не удалось сохранить настройки одобрения",
+        "saved": "Сохранено",
+        "songApproved": "Песня одобрена",
+        "songDeclined": "Песня отклонена",
+        "withdrawFailed": "Не удалось отозвать этот запрос",
+        "withdrawn": "Запрос отозван"
+      }
+    },
+    "pickQueue": {
+      "aria": {
+        "pickForTrack": "Выбрать раздачу: {{title}}"
+      },
+      "empty": "Ничего не ждёт выбора раздачи.",
+      "error": {
+        "load": "Не удалось загрузить то, что ждёт выбора раздачи.",
+        "tryAgain": "Попробовать снова"
+      },
+      "hideTracks": "Скрыть треки",
+      "intro": "Одобрено, ждёт, когда вы выберете раздачу. Само ничего из этого не скачивается. Выберите раздачу — и она скачается, импортируется и появится у того, кто просил, как любой другой запрос.",
+      "kind": {
+        "album": "Альбом",
+        "anime": "Аниме",
+        "animeEpisode": "Эпизод аниме",
+        "audiobook": "Аудиокнига",
+        "episode": "Эпизод",
+        "movie": "Фильм",
+        "show": "Сериал",
+        "track": "Трек"
+      },
+      "loading": "Загрузка…",
+      "menu": {
+        "downloadAutoInstead": "Вместо этого скачивать автоматически"
+      },
+      "moreFor": "Другие действия: {{title}}",
+      "pick": "Выбрать",
+      "pickRelease": "Выбрать раздачу",
+      "pickReleases": "Выбрать раздачи",
+      "row": {
+        "episodesToPick_few": "{{count}} эпизода на выбор",
+        "episodesToPick_many": "{{count}} эпизодов на выбор",
+        "episodesToPick_one": "{{count}} эпизод на выбор",
+        "episodesToPick_other": "{{count}} эпизода на выбор",
+        "tracksToPick_few": "{{count}} трека на выбор",
+        "tracksToPick_many": "{{count}} треков на выбор",
+        "tracksToPick_one": "{{count}} трек на выбор",
+        "tracksToPick_other": "{{count}} трека на выбор"
+      },
+      "season": "Сезон {{number}}",
+      "status": {
+        "downloading": "Скачивание",
+        "waitingForPick": "Ждёт выбора"
+      },
+      "title": {
+        "untitled": "Без названия"
+      },
+      "toast": {
+        "videoPickerMissing": "Выбор раздач для видео не загружен. Перезагрузите страницу."
+      },
+      "who": {
+        "asked": "Запрос: {{who}}",
+        "askedApproved": "Запрос: {{who}} · одобрено {{ago}}",
+        "someone": "Кто-то"
+      }
+    }
+  }
+}

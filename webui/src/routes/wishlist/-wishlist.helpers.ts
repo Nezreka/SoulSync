@@ -1,3 +1,4 @@
+import { dateLocale, t as i18nT } from '@/i18n';
 import { parseStamp } from '@/routes/active-downloads/-dl.format';
 
 import {
@@ -128,8 +129,13 @@ function parseSourceInfo(raw: unknown): Record<string, unknown> {
  */
 export function upgradeTitle(track: ParsedWishlistTrack): string {
   return track.currentQuality
-    ? `Quality upgrade — you already have this as ${track.currentQuality}`
-    : 'Quality upgrade — you already have this file';
+    ? i18nT('wishlist.helpers.upgradeTitleQuality', {
+        defaultValue: 'Quality upgrade — you already have this as {{quality}}',
+        quality: track.currentQuality,
+      })
+    : i18nT('wishlist.helpers.upgradeTitle', {
+        defaultValue: 'Quality upgrade — you already have this file',
+      });
 }
 
 /**
@@ -316,15 +322,29 @@ export function orbAnimationDelay(index: number): number {
 
 /** Tooltip text for a failing badge. */
 export function failingTitle(track: ParsedWishlistTrack): string {
-  let text = `${track.retry} failed attempt${track.retry !== 1 ? 's' : ''}`;
-  if (track.lastTried) text += ` · last tried ${track.lastTried}`;
+  let text = i18nT('wishlist.helpers.failedAttempts', {
+    count: track.retry,
+    defaultValue_one: '{{count}} failed attempt',
+    defaultValue_other: '{{count}} failed attempts',
+  });
+  if (track.lastTried) {
+    text += i18nT('wishlist.helpers.lastTriedSuffix', {
+      defaultValue: ' · last tried {{when}}',
+      when: track.lastTried,
+    });
+  }
   if (track.failReason) text += `\n${track.failReason}`;
   return text;
 }
 
 /** "12 tracks" / "1 track". */
 export function trackCountLabel(count: number): string {
-  return `${count} track${count !== 1 ? 's' : ''}`;
+  return i18nT('wishlist.helpers.trackCount', {
+    count,
+    defaultValue: '{{count}} tracks',
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
 }
 
 /**
@@ -396,12 +416,45 @@ export interface WishlistZone {
   stuckIds: string[];
 }
 
-const ZONE_COPY: Record<WishlistTrouble, { title: string; sub: string }> = {
-  rejected: { title: 'Downloaded, then rejected', sub: 'the file came in bad' },
-  notfound: { title: 'No match found', sub: 'nothing on your sources yet' },
-  failed: { title: 'Download keeps failing', sub: 'still retrying on the backoff' },
-  hunting: { title: 'Still hunting', sub: 'in line for the next pass' },
-};
+/** a zone's heading. a switch of literal calls so the words follow the language. */
+function zoneTitle(kind: WishlistTrouble): string {
+  switch (kind) {
+    case 'rejected':
+      return i18nT('wishlist.helpers.zoneRejectedTitle', {
+        defaultValue: 'Downloaded, then rejected',
+      });
+    case 'notfound':
+      return i18nT('wishlist.helpers.zoneNotFoundTitle', { defaultValue: 'No match found' });
+    case 'failed':
+      return i18nT('wishlist.helpers.zoneFailedTitle', {
+        defaultValue: 'Download keeps failing',
+      });
+    default:
+      return i18nT('wishlist.common.stillHunting', { defaultValue: 'Still hunting' });
+  }
+}
+
+/** what the zone's sub line says after the artist count. */
+function zoneSub(kind: WishlistTrouble): string {
+  switch (kind) {
+    case 'rejected':
+      return i18nT('wishlist.helpers.zoneRejectedSub', {
+        defaultValue: 'the file came in bad',
+      });
+    case 'notfound':
+      return i18nT('wishlist.helpers.zoneNotFoundSub', {
+        defaultValue: 'nothing on your sources yet',
+      });
+    case 'failed':
+      return i18nT('wishlist.helpers.zoneFailedSub', {
+        defaultValue: 'still retrying on the backoff',
+      });
+    default:
+      return i18nT('wishlist.helpers.zoneHuntingSub', {
+        defaultValue: 'in line for the next pass',
+      });
+  }
+}
 
 /**
  * split artists into zones by what's wrong. keeps the incoming order inside
@@ -421,8 +474,13 @@ export function wishlistZones(groups: WishlistArtistGroup[]): WishlistZone[] {
     const count = zoneGroups.length;
     return {
       kind,
-      title: ZONE_COPY[kind].title,
-      sub: `${count} artist${count === 1 ? '' : 's'} · ${ZONE_COPY[kind].sub}`,
+      title: zoneTitle(kind),
+      sub: i18nT('wishlist.helpers.zoneSub', {
+        count,
+        detail: zoneSub(kind),
+        defaultValue_one: '{{count}} artist · {{detail}}',
+        defaultValue_other: '{{count}} artists · {{detail}}',
+      }),
       groups: zoneGroups,
       stuckIds: zoneGroups.flatMap((g) =>
         groupTracks(g)
@@ -438,10 +496,14 @@ export function shortStamp(value: string, now: number = Date.now()): string {
   const ms = parseStamp(value);
   if (ms === null) return '';
   const day = (t: number) => new Date(t).toDateString();
-  if (day(ms) === day(now)) return 'today';
-  if (day(ms) === day(now - 86_400_000)) return 'yesterday';
+  if (day(ms) === day(now)) {
+    return i18nT('wishlist.helpers.today', { defaultValue: 'today' });
+  }
+  if (day(ms) === day(now - 86_400_000)) {
+    return i18nT('wishlist.helpers.yesterday', { defaultValue: 'yesterday' });
+  }
   const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
-  return new Date(ms).toLocaleDateString([], {
+  return new Date(ms).toLocaleDateString(dateLocale(), {
     month: 'short',
     day: 'numeric',
     ...(sameYear ? {} : { year: 'numeric' }),
@@ -470,19 +532,45 @@ export function describeTrouble(track: ParsedWishlistTrack): {
     const last = shortStamp(track.lastTried);
     return {
       kind,
-      headline: 'Waiting',
+      headline: i18nT('wishlist.common.waiting', { defaultValue: 'Waiting' }),
       detail:
-        track.retry > 0 ? `Tried ${track.retry}×${last ? `, last ${last}` : ''}` : 'Not tried yet',
+        track.retry > 0
+          ? last
+            ? i18nT('wishlist.helpers.triedCountLast', {
+                count: track.retry,
+                when: last,
+                defaultValue: 'Tried {{count}}×, last {{when}}',
+              })
+            : i18nT('wishlist.helpers.triedCount', {
+                count: track.retry,
+                defaultValue: 'Tried {{count}}×',
+              })
+          : i18nT('wishlist.helpers.notTriedYet', { defaultValue: 'Not tried yet' }),
     };
   }
   if (kind === 'notfound') {
-    return { kind, headline: 'No match found', detail: 'None of your sources had a match yet.' };
+    return {
+      kind,
+      headline: zoneTitle(kind),
+      detail: i18nT('wishlist.helpers.notFoundDetail', {
+        defaultValue: 'None of your sources had a match yet.',
+      }),
+    };
   }
   if (kind === 'failed') {
     return {
       kind,
-      headline: 'Download keeps failing',
-      detail: reason ? clip(`Last note: ${reason}`) : 'No reason was recorded.',
+      headline: zoneTitle(kind),
+      detail: reason
+        ? clip(
+            i18nT('wishlist.helpers.lastNote', {
+              defaultValue: 'Last note: {{reason}}',
+              reason,
+            }),
+          )
+        : i18nT('wishlist.helpers.noReasonRecorded', {
+            defaultValue: 'No reason was recorded.',
+          }),
     };
   }
 
@@ -490,32 +578,70 @@ export function describeTrouble(track: ParsedWishlistTrack): {
     const partial = /only ~?(\d+)s actually decodes of a (\d+)s/i.exec(reason);
     return {
       kind,
-      headline: 'Downloaded, then thrown out',
+      headline: i18nT('wishlist.helpers.integrityHeadline', {
+        defaultValue: 'Downloaded, then thrown out',
+      }),
       detail: partial
-        ? `Only ~${partial[1]}s of ${clock(Number(partial[2]))} actually played. A preview clip or a broken download, so the integrity check threw it out.`
-        : clip(`The file failed the integrity check: ${after}`),
+        ? i18nT('wishlist.helpers.integrityPartial', {
+            defaultValue:
+              'Only ~{{seconds}}s of {{length}} actually played. A preview clip or a broken download, so the integrity check threw it out.',
+            seconds: partial[1],
+            length: clock(Number(partial[2])),
+          })
+        : clip(
+            i18nT('wishlist.helpers.integrityFailed', {
+              defaultValue: 'The file failed the integrity check: {{error}}',
+              error: after,
+            }),
+          ),
     };
   }
   if (/^acoustid/i.test(reason)) {
     const heard = /mismatch:\s*'(.+?)' by '(.+?)'/i.exec(reason);
     return {
       kind,
-      headline: 'The wrong song came back',
+      headline: i18nT('wishlist.helpers.acoustidHeadline', {
+        defaultValue: 'The wrong song came back',
+      }),
       detail: heard
-        ? clip(`The audio fingerprint says it was "${heard[1]}" by ${heard[2]}, not this track.`)
-        : "The audio fingerprint didn't match this track.",
+        ? clip(
+            i18nT('wishlist.helpers.acoustidHeard', {
+              defaultValue:
+                'The audio fingerprint says it was "{{heard}}" by {{artist}}, not this track.',
+              heard: heard[1],
+              artist: heard[2],
+            }),
+          )
+        : i18nT('wishlist.helpers.acoustidNoMatch', {
+            defaultValue: "The audio fingerprint didn't match this track.",
+          }),
     };
   }
   if (/^post-processing/i.test(reason)) {
     return {
       kind,
-      headline: 'Downloaded, then failed to save',
+      headline: i18nT('wishlist.helpers.saveHeadline', {
+        defaultValue: 'Downloaded, then failed to save',
+      }),
       detail: /winerror 3|cannot find the path/i.test(reason)
-        ? 'The file came in, but its folder could not be created on disk.'
-        : clip(`The file came in, but saving it failed: ${after}`),
+        ? i18nT('wishlist.helpers.saveNoFolder', {
+            defaultValue: 'The file came in, but its folder could not be created on disk.',
+          })
+        : clip(
+            i18nT('wishlist.helpers.saveFailed', {
+              defaultValue: 'The file came in, but saving it failed: {{error}}',
+              error: after,
+            }),
+          ),
     };
   }
-  return { kind, headline: 'Downloaded, then quarantined', detail: clip(reason) };
+  return {
+    kind,
+    headline: i18nT('wishlist.helpers.quarantineHeadline', {
+      defaultValue: 'Downloaded, then quarantined',
+    }),
+    detail: clip(reason),
+  };
 }
 
 /** the quiet line under an orb. */
@@ -528,6 +654,16 @@ export function orbMeta(group: WishlistArtistGroup): string {
   );
   const when = shortStamp(latest.lastTried);
   const head =
-    group.total === 1 ? `${stuck[0].retry} tries` : `${stuck.length} of ${group.total} stuck`;
+    group.total === 1
+      ? i18nT('wishlist.helpers.orbMetaTries', {
+          count: stuck[0].retry,
+          defaultValue: '{{count}} tries',
+        })
+      : i18nT('wishlist.helpers.orbMetaStuck', {
+          count: stuck.length,
+          stuck: stuck.length,
+          total: group.total,
+          defaultValue: '{{stuck}} of {{total}} stuck',
+        });
   return when ? `${head} · ${when}` : head;
 }

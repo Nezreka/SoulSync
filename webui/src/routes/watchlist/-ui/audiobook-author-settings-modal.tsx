@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { AudiobookFollowedAuthor } from '@/routes/audiobooks/-audiobooks.types';
 
+import { useTranslation } from '@/i18n';
 import { followRole, updateFollowedAuthor } from '@/routes/audiobooks/-audiobooks.api';
 
 import styles from './watchlist-page.module.css';
@@ -31,6 +32,7 @@ export function AudiobookAuthorSettingsModal({
   onSaved,
   onRemove,
 }: AudiobookAuthorSettingsModalProps) {
+  const { t } = useTranslation();
   const [autoWishlist, setAutoWishlist] = useState(author.auto_wishlist !== 0);
   const [narratorMode, setNarratorMode] = useState(author.narrator_mode || 'exact');
   const [sinceDate, setSinceDate] = useState(author.since_date || '');
@@ -60,13 +62,23 @@ export function AudiobookAuthorSettingsModal({
 
   if (!isOpen) return null;
 
+  const role = followRole(author);
+  const roleLabel =
+    role === 'narrator'
+      ? t('watchlist.authorSettings.roleNarrator', { defaultValue: 'narrator' })
+      : role === 'series'
+        ? t('watchlist.authorSettings.roleSeries', { defaultValue: 'series' })
+        : t('watchlist.authorSettings.roleAuthor', { defaultValue: 'author' });
+
   return (
     <div
       className="modal-overlay"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Author Watchlist Settings"
+      aria-label={t('watchlist.authorSettings.dialogAria', {
+        defaultValue: 'Author Watchlist Settings',
+      })}
     >
       <div
         className={`watchlist-artist-config-modal ${styles.podcastModal}`}
@@ -81,10 +93,18 @@ export function AudiobookAuthorSettingsModal({
             )}
             <div>
               <h2 className="wl-global-modal-title">{author.name}</h2>
-              <p className="wl-global-modal-sub">New Release Preferences</p>
+              <p className="wl-global-modal-sub">
+                {t('watchlist.authorSettings.preferencesSubtitle', {
+                  defaultValue: 'New Release Preferences',
+                })}
+              </p>
             </div>
           </div>
-          <button className="wl-global-modal-close" onClick={onClose} aria-label="Close">
+          <button
+            className="wl-global-modal-close"
+            onClick={onClose}
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
+          >
             ✕
           </button>
         </div>
@@ -92,9 +112,14 @@ export function AudiobookAuthorSettingsModal({
         <div className="watchlist-artist-config-content">
           <div className="watchlist-artist-config-body">
             <div className="config-section">
-              <h3 className="config-section-title">New Releases</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.authorSettings.newReleasesTitle', { defaultValue: 'New Releases' })}
+              </h3>
               <p className="config-section-subtitle">
-                What to do when this author publishes something you do not already have.
+                {t('watchlist.authorSettings.newReleasesSubtitle', {
+                  defaultValue:
+                    'What to do when this author publishes something you do not already have.',
+                })}
               </p>
               <label className="config-option">
                 <input
@@ -105,10 +130,16 @@ export function AudiobookAuthorSettingsModal({
                 <div className="config-option-content">
                   <div className="config-option-icon">⚡</div>
                   <div className="config-option-text">
-                    <span className="config-option-title">Add new releases to the wishlist</span>
+                    <span className="config-option-title">
+                      {t('watchlist.authorSettings.addNewReleasesTitle', {
+                        defaultValue: 'Add new releases to the wishlist',
+                      })}
+                    </span>
                     <span className="config-option-description">
-                      Off, their new books are still found and counted, just not queued for
-                      download.
+                      {t('watchlist.authorSettings.addNewReleasesDescription', {
+                        defaultValue:
+                          'Off, their new books are still found and counted, just not queued for download.',
+                      })}
                     </span>
                   </div>
                 </div>
@@ -116,10 +147,14 @@ export function AudiobookAuthorSettingsModal({
             </div>
 
             <div className="config-section">
-              <h3 className="config-section-title">Narrator</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.authorSettings.narratorTitle', { defaultValue: 'Narrator' })}
+              </h3>
               <p className="config-section-subtitle">
-                Answered here because nobody sees an auto-wishlisted book before it is queued. A
-                book is always one narrator, never a mixture.
+                {t('watchlist.authorSettings.narratorSubtitle', {
+                  defaultValue:
+                    'Answered here because nobody sees an auto-wishlisted book before it is queued. A book is always one narrator, never a mixture.',
+                })}
               </p>
               <div className={styles.retentionPresetList}>
                 <button
@@ -127,33 +162,48 @@ export function AudiobookAuthorSettingsModal({
                   className={`${styles.retentionPresetBtn} ${narratorMode === 'exact' ? styles.retentionPresetBtnActive : ''}`}
                   onClick={() => setNarratorMode('exact')}
                 >
-                  Only the credited narrator
+                  {t('watchlist.authorSettings.narratorOnlyCredited', {
+                    defaultValue: 'Only the credited narrator',
+                  })}
                 </button>
                 <button
                   type="button"
                   className={`${styles.retentionPresetBtn} ${narratorMode === 'any' ? styles.retentionPresetBtnActive : ''}`}
                   onClick={() => setNarratorMode('any')}
                 >
-                  Any narrator
+                  {t('watchlist.authorSettings.narratorAny', { defaultValue: 'Any narrator' })}
                 </button>
               </div>
               <span className={styles.retentionHint}>
                 {narratorMode === 'any'
-                  ? 'A release naming a different narrator is still accepted, just ranked lower.'
-                  : 'A release naming a different narrator is rejected. Releases that name nobody are always allowed, because most do not say.'}
+                  ? t('watchlist.authorSettings.narratorAnyHint', {
+                      defaultValue:
+                        'A release naming a different narrator is still accepted, just ranked lower.',
+                    })
+                  : t('watchlist.authorSettings.narratorExactHint', {
+                      defaultValue:
+                        'A release naming a different narrator is rejected. Releases that name nobody are always allowed, because most do not say.',
+                    })}
               </span>
             </div>
 
             <div className="config-section">
-              <h3 className="config-section-title">Watching Since</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.authorSettings.watchingSinceTitle', {
+                  defaultValue: 'Watching Since',
+                })}
+              </h3>
               <p className="config-section-subtitle">
-                Only books published after this date are picked up. Move it back to pull in titles
-                you missed; following an author deliberately does not queue their whole back
-                catalogue.
+                {t('watchlist.authorSettings.watchingSinceSubtitle', {
+                  defaultValue:
+                    'Only books published after this date are picked up. Move it back to pull in titles you missed; following an author deliberately does not queue their whole back catalogue.',
+                })}
               </p>
               <div className={styles.retentionInputRow}>
                 <label htmlFor="author-since-date" className={styles.retentionInputLabel}>
-                  Published after:
+                  {t('watchlist.authorSettings.publishedAfterLabel', {
+                    defaultValue: 'Published after:',
+                  })}
                 </label>
                 <input
                   id="author-since-date"
@@ -166,17 +216,26 @@ export function AudiobookAuthorSettingsModal({
             </div>
 
             <div className="config-section">
-              <h3 className="config-section-title">Danger Zone</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.common.dangerZone', { defaultValue: 'Danger Zone' })}
+              </h3>
               <div className={styles.dangerZoneRow}>
                 <div>
-                  <div className={styles.dangerTitle}>Remove from Watchlist</div>
+                  <div className={styles.dangerTitle}>
+                    {t('watchlist.common.removeFromWatchlist', {
+                      defaultValue: 'Remove from Watchlist',
+                    })}
+                  </div>
                   <div className={styles.dangerSub}>
-                    Stop watching this {followRole(author)} for new releases. Anything already
-                    downloaded or wishlisted is untouched.
+                    {t('watchlist.authorSettings.removeDescription', {
+                      role: roleLabel,
+                      defaultValue:
+                        'Stop watching this {{role}} for new releases. Anything already downloaded or wishlisted is untouched.',
+                    })}
                   </div>
                 </div>
                 <button type="button" className="btn btn--danger" onClick={onRemove}>
-                  Remove
+                  {t('watchlist.common.remove', { defaultValue: 'Remove' })}
                 </button>
               </div>
             </div>
@@ -189,7 +248,7 @@ export function AudiobookAuthorSettingsModal({
               onClick={onClose}
               disabled={saving}
             >
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               type="button"
@@ -197,7 +256,9 @@ export function AudiobookAuthorSettingsModal({
               onClick={() => void save()}
               disabled={saving}
             >
-              {saving ? 'Saving...' : 'Save Changes'}
+              {saving
+                ? t('watchlist.common.saving', { defaultValue: 'Saving...' })
+                : t('watchlist.common.saveChanges', { defaultValue: 'Save Changes' })}
             </button>
           </div>
         </div>

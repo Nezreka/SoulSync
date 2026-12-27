@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { WishlistArtistGroup } from '../-wishlist.types';
 
 import {
@@ -39,6 +41,7 @@ export function WishlistOrb({
   expanded,
   onToggleExpand,
 }: Props) {
+  const { t } = useTranslation();
   return (
     <NebulaOrb
       name={group.name}
@@ -59,7 +62,7 @@ export function WishlistOrb({
       tooltipSub={trackCountLabel(group.total)}
       onToggle={onToggleExpand}
       onOpen={() => window._navigateToArtistFromWishlist?.(group.name)}
-      openTitle="View artist"
+      openTitle={t('wishlist.orb.viewArtist', { defaultValue: 'View artist' })}
     />
   );
 }

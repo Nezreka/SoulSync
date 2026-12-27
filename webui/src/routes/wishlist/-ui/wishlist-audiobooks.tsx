@@ -12,6 +12,7 @@ import type {
 } from '@/routes/audiobooks/-audiobooks.types';
 
 import { Skeleton, Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { usePermMode } from '@/platform/shell/my-permissions';
 import {
   fetchWishlist,
@@ -26,32 +27,115 @@ import { AudiobookReleasesModal } from '@/routes/audiobooks/-ui/audiobook-releas
 import styles from './wishlist-audiobooks.module.css';
 
 const FILTERS: { key: AudiobookWishlistStatus | 'all'; label: string; dotClass?: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'wanted', label: 'Looking', dotClass: styles.dotLooking },
-  { key: 'grabbed', label: 'In progress', dotClass: styles.dotActive },
-  { key: 'done', label: 'In library', dotClass: styles.dotDone },
-  { key: 'failed', label: 'Not found yet', dotClass: styles.dotFailed },
-  { key: 'cancelled', label: 'Cancelled', dotClass: styles.dotCancelled },
+  {
+    key: 'all',
+    get label() {
+      return i18nT('wishlist.common.all', { defaultValue: 'All' });
+    },
+  },
+  {
+    key: 'wanted',
+    get label() {
+      return i18nT('wishlist.audiobooks.statusLooking', { defaultValue: 'Looking' });
+    },
+    dotClass: styles.dotLooking,
+  },
+  {
+    key: 'grabbed',
+    get label() {
+      return i18nT('wishlist.audiobooks.filterInProgress', { defaultValue: 'In progress' });
+    },
+    dotClass: styles.dotActive,
+  },
+  {
+    key: 'done',
+    get label() {
+      return i18nT('wishlist.common.inLibrary', { defaultValue: 'In library' });
+    },
+    dotClass: styles.dotDone,
+  },
+  {
+    key: 'failed',
+    get label() {
+      return i18nT('wishlist.audiobooks.statusNotFoundYet', { defaultValue: 'Not found yet' });
+    },
+    dotClass: styles.dotFailed,
+  },
+  {
+    key: 'cancelled',
+    get label() {
+      return i18nT('wishlist.audiobooks.statusCancelled', { defaultValue: 'Cancelled' });
+    },
+    dotClass: styles.dotCancelled,
+  },
 ];
 
 const STATUS_LABELS: Record<AudiobookWishlistStatus, string> = {
-  wanted: 'Looking',
-  searching: 'Searching now',
-  grabbed: 'Queued',
-  cancelled: 'Cancelled',
-  done: 'In your library',
-  failed: 'Not found yet',
+  get wanted() {
+    return i18nT('wishlist.audiobooks.statusLooking', { defaultValue: 'Looking' });
+  },
+  get searching() {
+    return i18nT('wishlist.audiobooks.statusSearchingNow', { defaultValue: 'Searching now' });
+  },
+  get grabbed() {
+    return i18nT('wishlist.audiobooks.statusQueued', { defaultValue: 'Queued' });
+  },
+  get cancelled() {
+    return i18nT('wishlist.audiobooks.statusCancelled', { defaultValue: 'Cancelled' });
+  },
+  get done() {
+    return i18nT('wishlist.audiobooks.statusInYourLibrary', { defaultValue: 'In your library' });
+  },
+  get failed() {
+    return i18nT('wishlist.audiobooks.statusNotFoundYet', { defaultValue: 'Not found yet' });
+  },
 };
 
 function relativeTime(seconds: number): string {
-  if (!seconds) return 'never';
+  if (!seconds) return i18nT('wishlist.audiobooks.time.never', { defaultValue: 'never' });
   const delta = Date.now() / 1000 - seconds;
-  if (delta < 90) return 'just now';
+  if (delta < 90) return i18nT('wishlist.audiobooks.time.justNow', { defaultValue: 'just now' });
   const minutes = Math.round(delta / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60)
+    return i18nT('wishlist.audiobooks.time.minutesAgo', {
+      count: minutes,
+      defaultValue: '{{count}}m ago',
+    });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
+  if (hours < 24)
+    return i18nT('wishlist.audiobooks.time.hoursAgo', {
+      count: hours,
+      defaultValue: '{{count}}h ago',
+    });
+  return i18nT('wishlist.audiobooks.time.daysAgo', {
+    count: Math.round(hours / 24),
+    defaultValue: '{{count}}d ago',
+  });
+}
+
+function downloadStatusLabel(status?: string): string {
+  switch (status) {
+    case 'downloading':
+      return i18nT('wishlist.audiobooks.statusDownloading', { defaultValue: 'Downloading' });
+    case 'queued':
+      return i18nT('wishlist.audiobooks.statusQueued', { defaultValue: 'Queued' });
+    case 'paused':
+      return i18nT('wishlist.audiobooks.statusPaused', { defaultValue: 'Paused' });
+    case 'unavailable':
+      return i18nT('wishlist.audiobooks.statusWaitingForClient', {
+        defaultValue: 'Waiting for client',
+      });
+    case 'staged':
+      return i18nT('wishlist.audiobooks.statusCheckingFiles', { defaultValue: 'Checking files' });
+    case 'importing':
+      return i18nT('wishlist.audiobooks.statusImporting', { defaultValue: 'Importing' });
+    case 'cancelled':
+      return i18nT('wishlist.audiobooks.statusCancelled', { defaultValue: 'Cancelled' });
+    default:
+      return i18nT('wishlist.audiobooks.statusWaitingForClient', {
+        defaultValue: 'Waiting for client',
+      });
+  }
 }
 
 function getStatusBadgeClass(status: AudiobookWishlistStatus): string {
@@ -103,6 +187,7 @@ export function WishlistAudiobooks({
    */
   onSearchAlso?: () => Promise<string>;
 } = {}) {
+  const { t } = useTranslation();
   const [items, setItems] = useState<AudiobookWishlistEntry[]>([]);
   const [counts, setCounts] = useState<AudiobookWishlistCounts | null>(null);
   const [worker, setWorker] = useState<AudiobookWishlistSummary | null>(null);
@@ -204,13 +289,21 @@ export function WishlistAudiobooks({
     setSearching(false);
     let books: string;
     if (!summary) {
-      books = 'Could not run a search pass.';
+      books = t('wishlist.audiobooks.noticePassFailed', {
+        defaultValue: 'Could not run a search pass.',
+      });
     } else {
       const checked = summary.checked ?? 0;
       books =
         checked === 0
-          ? 'Nothing was due for another look yet.'
-          : `Checked ${checked}, sent ${summary.grabbed ?? 0} to downloads.`;
+          ? t('wishlist.audiobooks.noticeNothingDue', {
+              defaultValue: 'Nothing was due for another look yet.',
+            })
+          : t('wishlist.audiobooks.noticeCheckedSent', {
+              defaultValue: 'Checked {{checked}}, sent {{sent}} to downloads.',
+              checked,
+              sent: summary.grabbed ?? 0,
+            });
     }
     setNotice([books, also].filter(Boolean).join(' '));
     await load();
@@ -222,13 +315,33 @@ export function WishlistAudiobooks({
     const res = await searchWishlistBook(asin, profileId);
     setSearchingAsin(null);
     if (!res.success) {
-      setNotice(`Search failed for ${asin}: ${res.error || 'Unknown error'}`);
+      setNotice(
+        t('wishlist.audiobooks.noticeSearchFailed', {
+          defaultValue: 'Search failed for {{asin}}: {{error}}',
+          asin,
+          error:
+            res.error || t('wishlist.audiobooks.unknownError', { defaultValue: 'Unknown error' }),
+        }),
+      );
     } else if (res.outcome?.grabbed) {
-      setNotice('Found and sent to downloads!');
+      setNotice(
+        t('wishlist.audiobooks.noticeFoundGrabbed', {
+          defaultValue: 'Found and sent to downloads!',
+        }),
+      );
     } else if (res.outcome?.found && res.outcome.found > 0) {
-      setNotice(`Found ${res.outcome.found} releases (not grabbed).`);
+      setNotice(
+        t('wishlist.audiobooks.noticeFoundReleases', {
+          count: res.outcome.found,
+          defaultValue: 'Found {{count}} releases (not grabbed).',
+        }),
+      );
     } else {
-      setNotice('No releases found for this title yet.');
+      setNotice(
+        t('wishlist.audiobooks.noticeNoReleases', {
+          defaultValue: 'No releases found for this title yet.',
+        }),
+      );
     }
     await load();
   };
@@ -278,8 +391,15 @@ export function WishlistAudiobooks({
             className="wlp-nextrun"
             title={
               backoffHours > 0
-                ? `The automation searches your indexers on a schedule. Each title waits ${backoffHours} hours between attempts so indexers don't rate-limit you. Customise frequency anytime on the Automations page.`
-                : 'The automation searches your indexers on a schedule, around the clock. Customise frequency anytime on the Automations page.'
+                ? t('wishlist.audiobooks.scheduleTooltipBackoff', {
+                    count: backoffHours,
+                    defaultValue:
+                      "The automation searches your indexers on a schedule. Each title waits {{count}} hours between attempts so indexers don't rate-limit you. Customise frequency anytime on the Automations page.",
+                  })
+                : t('wishlist.audiobooks.scheduleTooltip', {
+                    defaultValue:
+                      'The automation searches your indexers on a schedule, around the clock. Customise frequency anytime on the Automations page.',
+                  })
             }
           >
             <div className="wlp-ring" aria-hidden="true">
@@ -298,46 +418,74 @@ export function WishlistAudiobooks({
             </div>
             <div className="wlp-nextrun-meta">
               <span className="wlp-nextrun-label">
-                {worker?.automation_name ?? 'Auto-Process Audiobook Wishlist'}
+                {worker?.automation_name ??
+                  t('wishlist.audiobooks.defaultAutomationName', {
+                    defaultValue: 'Auto-Process Audiobook Wishlist',
+                  })}
               </span>
-              <span className="wlp-nextrun-time">{searching ? 'Searching…' : 'Active'}</span>
+              <span className="wlp-nextrun-time">
+                {searching
+                  ? t('wishlist.audiobooks.searching', { defaultValue: 'Searching…' })
+                  : t('wishlist.audiobooks.workerActive', { defaultValue: 'Active' })}
+              </span>
               <span className="wlp-cycle-badge">
-                {worker ? `Batch of ${worker.batch_size} per pass` : 'On a schedule'}
+                {worker
+                  ? t('wishlist.audiobooks.batchPerPass', {
+                      count: worker.batch_size,
+                      defaultValue: 'Batch of {{count}} per pass',
+                    })
+                  : t('wishlist.audiobooks.onSchedule', { defaultValue: 'On a schedule' })}
               </span>
             </div>
           </div>
         </div>
         <div className="pgf-head-main">
-          <h1 className="pgf-title">Wishlist</h1>
+          <h1 className="pgf-title">
+            {t('wishlist.common.wishlist', { defaultValue: 'Wishlist' })}
+          </h1>
           {counts && counts.total > 0 ? (
             <div className="pgf-status wlp-stats">
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{counts.total}</span>
-                <span className="wlp-stat-label">Wanted</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.common.wanted', { defaultValue: 'Wanted' })}
+                </span>
               </div>
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{counts.wanted ?? 0}</span>
-                <span className="wlp-stat-label">Looking</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.audiobooks.statusLooking', { defaultValue: 'Looking' })}
+                </span>
               </div>
               <div className="wlp-stat">
                 <span className="wlp-stat-value">
                   {(counts.searching ?? 0) + (counts.grabbed ?? 0)}
                 </span>
-                <span className="wlp-stat-label">In Flight</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.audiobooks.statInFlight', { defaultValue: 'In Flight' })}
+                </span>
               </div>
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{counts.done ?? 0}</span>
-                <span className="wlp-stat-label">In Library</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.audiobooks.statInLibrary', { defaultValue: 'In Library' })}
+                </span>
               </div>
               {failedCount > 0 && (
                 <div className="wlp-stat">
                   <span className="wlp-stat-value wlp-stat-value--warn">{failedCount}</span>
-                  <span className="wlp-stat-label">Not Found Yet</span>
+                  <span className="wlp-stat-label">
+                    {t('wishlist.audiobooks.statNotFoundYet', { defaultValue: 'Not Found Yet' })}
+                  </span>
                 </div>
               )}
             </div>
           ) : (
-            <p className="pgf-status">Every book you&apos;re hunting down.</p>
+            <p className="pgf-status">
+              {t('wishlist.audiobooks.subtitleEmpty', {
+                defaultValue: "Every book you're hunting down.",
+              })}
+            </p>
           )}
         </div>
       </header>
@@ -349,10 +497,25 @@ export function WishlistAudiobooks({
           </span>
           <span className="wlp-triage-text">
             <strong>
-              {failedCount} {failedCount === 1 ? 'title' : 'titles'} not found yet.
+              {t('wishlist.audiobooks.triageNotFound', {
+                count: failedCount,
+                defaultValue_one: '{{count}} title not found yet.',
+                defaultValue_other: '{{count}} titles not found yet.',
+              })}
             </strong>{' '}
-            The automation keeps looking on its schedule
-            {canGet ? <> — run a pass now, or review what&apos;s stuck.</> : '.'}
+            {t('wishlist.audiobooks.triageKeepsLooking', {
+              defaultValue: 'The automation keeps looking on its schedule',
+            })}
+            {canGet ? (
+              <>
+                {' '}
+                {t('wishlist.audiobooks.triageRunPassHint', {
+                  defaultValue: "— run a pass now, or review what's stuck.",
+                })}
+              </>
+            ) : (
+              '.'
+            )}
           </span>
           <div className="wlp-triage-actions">
             {canGet && (
@@ -365,10 +528,10 @@ export function WishlistAudiobooks({
                 {searching ? (
                   <>
                     <Spinner size={14} tone="light" />
-                    Searching…
+                    {t('wishlist.audiobooks.searching', { defaultValue: 'Searching…' })}
                   </>
                 ) : (
-                  <>⚡ Search now</>
+                  <>⚡ {t('wishlist.common.searchNow', { defaultValue: 'Search now' })}</>
                 )}
               </button>
             )}
@@ -377,7 +540,7 @@ export function WishlistAudiobooks({
               className="wlp-btn wlp-btn--sm"
               onClick={() => setFilter('failed')}
             >
-              Review
+              {t('wishlist.audiobooks.review', { defaultValue: 'Review' })}
             </button>
           </div>
         </div>
@@ -387,16 +550,22 @@ export function WishlistAudiobooks({
 
       {/* ── Command bar — same wlp markup as the music tab ──────────────── */}
       <div className="pgf-bar wlp-cmdbar">
-        <div className="pgf-pills wlp-segmented" role="tablist" aria-label="View mode">
+        <div
+          className="pgf-pills wlp-segmented"
+          role="tablist"
+          aria-label={t('wishlist.audiobooks.viewMode', { defaultValue: 'View mode' })}
+        >
           <button
             type="button"
             className="pgf-pill"
             role="tab"
             aria-selected={viewMode === 'grid'}
             onClick={() => handleSetViewMode('grid')}
-            title="Poster Gallery View"
+            title={t('wishlist.audiobooks.posterGalleryViewTitle', {
+              defaultValue: 'Poster Gallery View',
+            })}
           >
-            ⊞ Grid
+            ⊞ {t('wishlist.audiobooks.viewGrid', { defaultValue: 'Grid' })}
           </button>
           <button
             type="button"
@@ -404,9 +573,11 @@ export function WishlistAudiobooks({
             role="tab"
             aria-selected={viewMode === 'shelf'}
             onClick={() => handleSetViewMode('shelf')}
-            title="Detailed Shelf View"
+            title={t('wishlist.audiobooks.detailedShelfViewTitle', {
+              defaultValue: 'Detailed Shelf View',
+            })}
           >
-            ☰ Shelf
+            ☰ {t('wishlist.audiobooks.viewShelf', { defaultValue: 'Shelf' })}
           </button>
         </div>
 
@@ -415,17 +586,24 @@ export function WishlistAudiobooks({
             type="button"
             className={`pgf-pill wlp-chip${everyone ? ' active' : ''}`}
             aria-pressed={everyone}
-            title="Every profile's wanted audiobooks, with whose each one is"
+            title={t('wishlist.audiobooks.everyoneBooksTitle', {
+              defaultValue: "Every profile's wanted audiobooks, with whose each one is",
+            })}
             onClick={() => {
               setEveryone((v) => !v);
               setLoading(true);
             }}
           >
-            Everyone&apos;s books
+            {t('wishlist.audiobooks.everyoneBooks', { defaultValue: "Everyone's books" })}
           </button>
         ) : null}
         {counts && counts.total > 0 && (
-          <nav aria-label="Filter by status" className={styles.chipNav}>
+          <nav
+            aria-label={t('wishlist.audiobooks.filterByStatus', {
+              defaultValue: 'Filter by status',
+            })}
+            className={styles.chipNav}
+          >
             {FILTERS.map((entry) => {
               const total = entry.key === 'all' ? counts.total : (counts[entry.key] ?? 0);
               if (entry.key !== 'all' && total === 0) return null;
@@ -450,8 +628,12 @@ export function WishlistAudiobooks({
           <input
             type="text"
             className={styles.cmdInput}
-            placeholder="Filter by title, author, narrator, or series…"
-            aria-label="Filter audiobook wishlist"
+            placeholder={t('wishlist.audiobooks.filterPlaceholder', {
+              defaultValue: 'Filter by title, author, narrator, or series…',
+            })}
+            aria-label={t('wishlist.audiobooks.filterAria', {
+              defaultValue: 'Filter audiobook wishlist',
+            })}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -460,8 +642,8 @@ export function WishlistAudiobooks({
               type="button"
               className={styles.searchClear}
               onClick={() => setQuery('')}
-              title="Clear filter"
-              aria-label="Clear filter"
+              title={t('wishlist.audiobooks.clearFilter', { defaultValue: 'Clear filter' })}
+              aria-label={t('wishlist.audiobooks.clearFilter', { defaultValue: 'Clear filter' })}
             >
               ✕
             </button>
@@ -469,7 +651,7 @@ export function WishlistAudiobooks({
         </div>
         {onClearAll && (
           <button type="button" className="wlp-btn wlp-btn--danger" onClick={onClearAll}>
-            Clear All
+            {t('wishlist.common.clearAllButton', { defaultValue: 'Clear All' })}
           </button>
         )}
 
@@ -477,17 +659,17 @@ export function WishlistAudiobooks({
           <button
             type="button"
             className="wlp-btn wlp-btn--primary"
-            aria-label="Search now"
+            aria-label={t('wishlist.common.searchNow', { defaultValue: 'Search now' })}
             disabled={searching}
             onClick={() => void searchNow()}
           >
             {searching ? (
               <>
                 <Spinner size={14} tone="light" />
-                Searching…
+                {t('wishlist.audiobooks.searching', { defaultValue: 'Searching…' })}
               </>
             ) : (
-              <>⚡ Search now</>
+              <>⚡ {t('wishlist.common.searchNow', { defaultValue: 'Search now' })}</>
             )}
           </button>
         )}
@@ -498,10 +680,18 @@ export function WishlistAudiobooks({
         <Skeleton className={styles.skeleton} />
       ) : loadFailed && items.length === 0 ? (
         <div className="wlp-empty" role="alert">
-          <h3>Couldn&apos;t load your audiobook wishlist</h3>
-          <p>The server didn&apos;t answer in time. Your books are still there.</p>
+          <h3>
+            {t('wishlist.audiobooks.loadFailedTitle', {
+              defaultValue: "Couldn't load your audiobook wishlist",
+            })}
+          </h3>
+          <p>
+            {t('wishlist.audiobooks.loadFailedBody', {
+              defaultValue: "The server didn't answer in time. Your books are still there.",
+            })}
+          </p>
           <button type="button" className="wlp-btn wlp-btn--primary" onClick={() => void load()}>
-            Try again
+            {t('wishlist.common.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : shown.length === 0 ? (
@@ -511,25 +701,37 @@ export function WishlistAudiobooks({
           </div>
           <h3>
             {items.length === 0
-              ? 'No audiobooks wanted yet'
+              ? t('wishlist.audiobooks.emptyTitle', { defaultValue: 'No audiobooks wanted yet' })
               : query
-                ? `No audiobooks matching "${query}"`
-                : 'Nothing in this state'}
+                ? t('wishlist.audiobooks.emptySearchTitle', {
+                    defaultValue: 'No audiobooks matching "{{query}}"',
+                    query,
+                  })
+                : t('wishlist.audiobooks.emptyFilterTitle', {
+                    defaultValue: 'Nothing in this state',
+                  })}
           </h3>
           <p>
             {items.length === 0
-              ? 'Add an audiobook from the catalogue and SoulSync will continually look across your indexers.'
+              ? t('wishlist.audiobooks.emptyBody', {
+                  defaultValue:
+                    'Add an audiobook from the catalogue and SoulSync will continually look across your indexers.',
+                })
               : query
-                ? 'Try adjusting your search query or clear the filter.'
-                : 'Try selecting a different status filter above.'}
+                ? t('wishlist.audiobooks.emptySearchBody', {
+                    defaultValue: 'Try adjusting your search query or clear the filter.',
+                  })
+                : t('wishlist.audiobooks.emptyFilterBody', {
+                    defaultValue: 'Try selecting a different status filter above.',
+                  })}
           </p>
           {items.length === 0 ? (
             <Link to="/audiobooks" className="wlp-btn wlp-btn--primary">
-              Browse audiobooks
+              {t('wishlist.audiobooks.browseAudiobooks', { defaultValue: 'Browse audiobooks' })}
             </Link>
           ) : query ? (
             <button type="button" className="wlp-btn wlp-btn--primary" onClick={() => setQuery('')}>
-              Clear filter
+              {t('wishlist.audiobooks.clearFilter', { defaultValue: 'Clear filter' })}
             </button>
           ) : null}
         </div>
@@ -560,7 +762,14 @@ export function WishlistAudiobooks({
                 </Link>
                 <div className={styles.shelfMeta}>
                   <span>{item.authors.join(', ')}</span>
-                  {everyone && item.profile_name ? <span>For {item.profile_name}</span> : null}
+                  {everyone && item.profile_name ? (
+                    <span>
+                      {t('wishlist.audiobooks.forProfile', {
+                        defaultValue: 'For {{profile}}',
+                        profile: item.profile_name,
+                      })}
+                    </span>
+                  ) : null}
                   {item.narrators.length > 0 && (
                     <button
                       type="button"
@@ -576,8 +785,13 @@ export function WishlistAudiobooks({
                       }
                       title={
                         item.narrator_mode === 'exact'
-                          ? `Narrator locked to ${item.narrators[0]} — click to accept any`
-                          : 'Any narrator accepted — click to lock'
+                          ? t('wishlist.audiobooks.narratorLockedTitleShelf', {
+                              defaultValue: 'Narrator locked to {{narrator}} — click to accept any',
+                              narrator: item.narrators[0],
+                            })
+                          : t('wishlist.audiobooks.anyNarratorAcceptedTitle', {
+                              defaultValue: 'Any narrator accepted — click to lock',
+                            })
                       }
                     >
                       🎙️ {item.narrators[0]} {item.narrator_mode === 'exact' ? '🔒' : ''}
@@ -586,15 +800,26 @@ export function WishlistAudiobooks({
                   {item.series_title && (
                     <span className={styles.series}>
                       <span className={styles.seriesBadge}>
-                        {item.series_sequence ? `Book ${item.series_sequence} of ` : ''}
+                        {item.series_sequence
+                          ? t('wishlist.audiobooks.bookOfSeries', {
+                              sequence: item.series_sequence,
+                              defaultValue: 'Book {{sequence}} of ',
+                            })
+                          : ''}
                       </span>
                       {item.series_title}
                     </span>
                   )}
                   <span className={styles.trail} title={item.last_error || undefined}>
                     {item.attempt_count === 0
-                      ? 'Not looked for yet'
-                      : `Looked ${item.attempt_count}\u00d7 \u00b7 last ${relativeTime(item.last_attempt_at)}`}
+                      ? t('wishlist.audiobooks.notLookedYet', {
+                          defaultValue: 'Not looked for yet',
+                        })
+                      : t('wishlist.audiobooks.lookedTrail', {
+                          defaultValue: 'Looked {{attempts}}× · last {{when}}',
+                          attempts: item.attempt_count,
+                          when: relativeTime(item.last_attempt_at),
+                        })}
                     {item.last_error && (
                       <span className={styles.trailError}> · {item.last_error}</span>
                     )}
@@ -607,15 +832,7 @@ export function WishlistAudiobooks({
                   <span className={`${styles.badge} ${getStatusBadgeClass(item.status)}`}>
                     <span className={styles.badgePulse} />
                     {item.status === 'grabbed'
-                      ? {
-                          downloading: 'Downloading',
-                          queued: 'Queued',
-                          paused: 'Paused',
-                          unavailable: 'Waiting for client',
-                          staged: 'Checking files',
-                          importing: 'Importing',
-                          cancelled: 'Cancelled',
-                        }[item.download_status || ''] || 'Waiting for client'
+                      ? downloadStatusLabel(item.download_status)
                       : (STATUS_LABELS[item.status] ?? item.status)}
                   </span>
                 </div>
@@ -625,22 +842,31 @@ export function WishlistAudiobooks({
                     <button
                       type="button"
                       className={`${styles.action} ${styles.actionPrimary}`}
-                      title="Search indexers and grab now"
-                      aria-label={`Search for ${item.title} now`}
+                      title={t('wishlist.audiobooks.searchIndexersGrabNow', {
+                        defaultValue: 'Search indexers and grab now',
+                      })}
+                      aria-label={t('wishlist.audiobooks.searchForTitleNow', {
+                        defaultValue: 'Search for {{title}} now',
+                        title: item.title,
+                      })}
                       disabled={searchingAsin === item.asin}
                       onClick={() => void searchBook(item.asin, owner(item))}
                     >
-                      {searchingAsin === item.asin ? 'Searching…' : 'Search'}
+                      {searchingAsin === item.asin
+                        ? t('wishlist.audiobooks.searching', { defaultValue: 'Searching…' })
+                        : t('common.action.search', { defaultValue: 'Search' })}
                     </button>
                   )}
                   {(item.status === 'failed' || item.status === 'cancelled') && (
                     <button
                       type="button"
                       className={styles.action}
-                      title="Look again on next pass"
+                      title={t('wishlist.audiobooks.lookAgainNextPassTitle', {
+                        defaultValue: 'Look again on next pass',
+                      })}
                       onClick={() => void lookAgain(item.asin, owner(item))}
                     >
-                      Look again
+                      {t('wishlist.audiobooks.lookAgain', { defaultValue: 'Look again' })}
                     </button>
                   )}
                   {canGet && (
@@ -649,7 +875,7 @@ export function WishlistAudiobooks({
                       className={styles.action}
                       onClick={() => setReleasesFor(item)}
                     >
-                      Find releases
+                      {t('wishlist.audiobooks.findReleases', { defaultValue: 'Find releases' })}
                     </button>
                   )}
                   <button
@@ -657,7 +883,7 @@ export function WishlistAudiobooks({
                     className={`${styles.action} ${styles.actionDanger}`}
                     onClick={() => void remove(item.asin, owner(item))}
                   >
-                    Remove
+                    {t('wishlist.common.remove', { defaultValue: 'Remove' })}
                   </button>
                 </div>
               </div>
@@ -690,15 +916,7 @@ export function WishlistAudiobooks({
                     <span className={`${styles.badge} ${getStatusBadgeClass(item.status)}`}>
                       <span className={styles.badgePulse} />
                       {item.status === 'grabbed'
-                        ? {
-                            downloading: 'Downloading',
-                            queued: 'Queued',
-                            paused: 'Paused',
-                            unavailable: 'Waiting for client',
-                            staged: 'Checking files',
-                            importing: 'Importing',
-                            cancelled: 'Cancelled',
-                          }[item.download_status || ''] || 'Waiting for client'
+                        ? downloadStatusLabel(item.download_status)
                         : (STATUS_LABELS[item.status] ?? item.status)}
                     </span>
                   </div>
@@ -706,8 +924,13 @@ export function WishlistAudiobooks({
                 <button
                   type="button"
                   className={styles.quickRemove}
-                  title="Remove from wishlist"
-                  aria-label={`Remove ${item.title} from wishlist`}
+                  title={t('wishlist.common.removeFromWishlist', {
+                    defaultValue: 'Remove from wishlist',
+                  })}
+                  aria-label={t('wishlist.audiobooks.removeTitleAria', {
+                    defaultValue: 'Remove {{title}} from wishlist',
+                    title: item.title,
+                  })}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -724,7 +947,12 @@ export function WishlistAudiobooks({
                 </Link>
                 <span className={styles.byline}>{item.authors.join(', ')}</span>
                 {everyone && item.profile_name ? (
-                  <span className={styles.byline}>For {item.profile_name}</span>
+                  <span className={styles.byline}>
+                    {t('wishlist.audiobooks.forProfile', {
+                      defaultValue: 'For {{profile}}',
+                      profile: item.profile_name,
+                    })}
+                  </span>
                 ) : null}
 
                 {item.narrators.length > 0 && (
@@ -744,8 +972,14 @@ export function WishlistAudiobooks({
                     }}
                     title={
                       item.narrator_mode === 'exact'
-                        ? `Narrator locked to ${item.narrators[0]} — click to accept any narrator`
-                        : 'Any narrator accepted — click to lock'
+                        ? t('wishlist.audiobooks.narratorLockedTitle', {
+                            defaultValue:
+                              'Narrator locked to {{narrator}} — click to accept any narrator',
+                            narrator: item.narrators[0],
+                          })
+                        : t('wishlist.audiobooks.anyNarratorAcceptedTitle', {
+                            defaultValue: 'Any narrator accepted — click to lock',
+                          })
                     }
                   >
                     🎙️ {item.narrators[0]} {item.narrator_mode === 'exact' ? '🔒' : ''}
@@ -755,7 +989,12 @@ export function WishlistAudiobooks({
                 {item.series_title && (
                   <span className={styles.series}>
                     <span className={styles.seriesBadge}>
-                      {item.series_sequence ? `Book ${item.series_sequence} of ` : ''}
+                      {item.series_sequence
+                        ? t('wishlist.audiobooks.bookOfSeries', {
+                            sequence: item.series_sequence,
+                            defaultValue: 'Book {{sequence}} of ',
+                          })
+                        : ''}
                     </span>
                     {item.series_title}
                   </span>
@@ -763,8 +1002,14 @@ export function WishlistAudiobooks({
 
                 <span className={styles.trail} title={item.last_error || undefined}>
                   {item.attempt_count === 0
-                    ? 'Not looked for yet'
-                    : `Looked ${item.attempt_count}\u00d7 \u00b7 last ${relativeTime(item.last_attempt_at)}`}
+                    ? t('wishlist.audiobooks.notLookedYet', {
+                        defaultValue: 'Not looked for yet',
+                      })
+                    : t('wishlist.audiobooks.lookedTrail', {
+                        defaultValue: 'Looked {{attempts}}× · last {{when}}',
+                        attempts: item.attempt_count,
+                        when: relativeTime(item.last_attempt_at),
+                      })}
                   {item.last_error && (
                     <span className={styles.trailError}> · {item.last_error}</span>
                   )}
@@ -776,8 +1021,13 @@ export function WishlistAudiobooks({
                   <button
                     type="button"
                     className={`${styles.action} ${styles.actionPrimary}`}
-                    title="Search indexers and grab now"
-                    aria-label={`Search for ${item.title} now`}
+                    title={t('wishlist.audiobooks.searchIndexersGrabNow', {
+                      defaultValue: 'Search indexers and grab now',
+                    })}
+                    aria-label={t('wishlist.audiobooks.searchForTitleNow', {
+                      defaultValue: 'Search for {{title}} now',
+                      title: item.title,
+                    })}
                     disabled={searchingAsin === item.asin}
                     onClick={(e) => {
                       e.preventDefault();
@@ -785,7 +1035,9 @@ export function WishlistAudiobooks({
                       void searchBook(item.asin, owner(item));
                     }}
                   >
-                    {searchingAsin === item.asin ? 'Searching…' : 'Search'}
+                    {searchingAsin === item.asin
+                      ? t('wishlist.audiobooks.searching', { defaultValue: 'Searching…' })
+                      : t('common.action.search', { defaultValue: 'Search' })}
                   </button>
                 )}
                 {item.narrators.length > 0 && (
@@ -794,8 +1046,15 @@ export function WishlistAudiobooks({
                     className={styles.action}
                     title={
                       item.narrator_mode === 'exact'
-                        ? `Only ${item.narrators[0]}'s reading will do \u2014 click to accept any narrator`
-                        : 'Any narrator will do \u2014 click to hold out for the one you picked'
+                        ? t('wishlist.audiobooks.onlyNarratorTitle', {
+                            defaultValue:
+                              "Only {{narrator}}'s reading will do — click to accept any narrator",
+                            narrator: item.narrators[0],
+                          })
+                        : t('wishlist.audiobooks.anyNarratorTitle', {
+                            defaultValue:
+                              'Any narrator will do — click to hold out for the one you picked',
+                          })
                     }
                     onClick={(e) => {
                       e.preventDefault();
@@ -807,7 +1066,9 @@ export function WishlistAudiobooks({
                       );
                     }}
                   >
-                    {item.narrator_mode === 'exact' ? 'Narrator locked' : 'Any narrator'}
+                    {item.narrator_mode === 'exact'
+                      ? t('wishlist.audiobooks.narratorLocked', { defaultValue: 'Narrator locked' })
+                      : t('wishlist.audiobooks.anyNarrator', { defaultValue: 'Any narrator' })}
                   </button>
                 )}
                 {(item.status === 'failed' || item.status === 'cancelled') && (
@@ -816,8 +1077,13 @@ export function WishlistAudiobooks({
                     className={styles.action}
                     title={
                       item.status === 'cancelled'
-                        ? 'Cancelled downloads are never retried on their own \u2014 want it again'
-                        : 'Skip the wait and look on the next pass'
+                        ? t('wishlist.audiobooks.cancelledRetryTitle', {
+                            defaultValue:
+                              'Cancelled downloads are never retried on their own — want it again',
+                          })
+                        : t('wishlist.audiobooks.skipWaitTitle', {
+                            defaultValue: 'Skip the wait and look on the next pass',
+                          })
                     }
                     onClick={(e) => {
                       e.preventDefault();
@@ -825,7 +1091,7 @@ export function WishlistAudiobooks({
                       void lookAgain(item.asin, owner(item));
                     }}
                   >
-                    Look again
+                    {t('wishlist.audiobooks.lookAgain', { defaultValue: 'Look again' })}
                   </button>
                 )}
                 {canGet && (
@@ -838,7 +1104,7 @@ export function WishlistAudiobooks({
                       setReleasesFor(item);
                     }}
                   >
-                    Find releases
+                    {t('wishlist.audiobooks.findReleases', { defaultValue: 'Find releases' })}
                   </button>
                 )}
                 <button
@@ -850,7 +1116,7 @@ export function WishlistAudiobooks({
                     void remove(item.asin, owner(item));
                   }}
                 >
-                  Remove
+                  {t('wishlist.common.remove', { defaultValue: 'Remove' })}
                 </button>
               </div>
             </li>
