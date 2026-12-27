@@ -36,7 +36,7 @@ The \`Authorization: Bearer <key>\` header is preferred — a key in the query s
 
 **Key anatomy.** A raw key is \`sk_\` followed by 43 URL-safe random characters (generated with \`secrets.token_urlsafe(32)\`). The raw key is shown **exactly once**, in the response that creates it. Only the SHA-256 hash of the key is stored — a leaked database cannot be turned back into working keys.
 
-**What a key can do.** A key has a \`scope\`. An **admin** key (the default) acts with **admin rights** on every key-authenticated request. A **read** key can only \`GET\` (and \`HEAD\`/\`OPTIONS\`) under \`/api/v1\`, and not the sensitive routes: \`/api/v1/settings\`, \`/api/v1/api-keys\`, \`/api/v1/api-keys-internal\`, \`/api/v1/profiles\` and \`/api/v1/video/calendar\`. Every other request with a read key, on any path, gets \`403 INSUFFICIENT_SCOPE\`. Use a read key for dashboards and widgets, for example a Homepage stats widget on \`/api/v1/library/stats\`. Keys created before scopes existed have no \`scope\` and stay admin; a scope the server does not recognise is treated as read. A read key acts as the first profile, so it sees that profile's wishlist and watchlist. Treat keys like passwords: store them in a secrets manager, never commit them to git, and rotate immediately if one leaks. An older SoulSync build run against the same config ignores \`scope\` and treats every key as admin, so revoke read keys before going back.
+**What a key can do.** A key has a \`scope\`. An **admin** key (the default) acts with **admin rights** on every key-authenticated request. A **read** key can only \`GET\` (and \`HEAD\`/\`OPTIONS\`) under \`/api/v1\`, and not the sensitive routes: \`/api/v1/settings\`, \`/api/v1/api-keys\`, \`/api/v1/api-keys-internal\`, \`/api/v1/profiles\`, \`/api/v1/video/calendar\`, \`/api/v1/maintenance\`, \`/api/v1/metadata-history\` and \`/api/v1/system/logs\`. Every other request with a read key, on any path, gets \`403 INSUFFICIENT_SCOPE\`. Use a read key for dashboards and widgets, for example a Homepage stats widget on \`/api/v1/library/stats\`. Keys created before scopes existed have no \`scope\` and stay admin; a scope the server does not recognise is treated as read. A read key acts as the first profile, so it sees that profile's wishlist and watchlist. Treat keys like passwords: store them in a secrets manager, never commit them to git, and rotate immediately if one leaks. An older SoulSync build run against the same config ignores \`scope\` and treats every key as admin, so revoke read keys before going back.
 
 **Your own keys.** Any profile can also have keys that act as that profile, from My Account (members once the admin allows it). They start with \`spk_\`, only work in a header, and are never more than the profile: **read**, **playback**, **requests**, or **admin** for an admin. A member's key reaches the routes the paired apps use. Of \`/api/v1\` it gets their own wishlist and watchlist and the search, nothing else: **read** looks and searches, **requests** also adds, changes and removes. Making any key asks you to confirm it's you first. See Support/API.md for the details.
 
@@ -3372,6 +3372,40 @@ curl -H "Authorization: Bearer $API_KEY" \\
 `
         },
         {
+            id: 'api-maintenance',
+            title: 'Library Maintenance',
+            lede: 'Maintenance jobs, their findings, and who changed what in the library.',
+            body: `
+# Library maintenance and the metadata history
+
+See what the maintenance jobs found, fix findings one by one or a few at a time, and see who changed what in the library, with the way back. For a script or an AI client that looks after a library.
+
+Admin keys only, reading too: findings, the history and the logs name files on disk. No route fixes or dismisses "all". What is locked as reviewed stays as it is in a group fix and when changes are taken back.
+
+| Route | What it does |
+|-------|--------------|
+| \`GET /api/v1/maintenance/jobs\` | Every maintenance job: on or off, last and next run, open findings |
+| \`GET /api/v1/maintenance/jobs/<job_id>\` | One job with its help, settings, last ten runs and progress. \`changes_without_asking\` says what a run changes without filing findings first, as the job is set now |
+| \`POST /api/v1/maintenance/jobs/<job_id>/run\` | Run it now. Body \`{artist_id?, confirmed?}\`. A job that changes something by itself answers \`needs_confirmation\` with \`would_change\` until \`confirmed\` is true |
+| \`POST /api/v1/maintenance/jobs/<job_id>/stop\` | Stop it, or take it out of the queue |
+| \`GET /api/v1/maintenance/runs\` | The last runs. \`?job_id\`, \`?limit\` (at most 100) |
+| \`GET /api/v1/maintenance/finding-groups\` | The open findings counted by type, with what a fix of the type does. \`?job_id\`, \`?severity\` |
+| \`GET /api/v1/maintenance/findings\` | Findings in pages. \`?status\` (\`pending\` unless said, or \`all\`), \`?finding_type\`, \`?job_id\`, \`?severity\`, \`?search\`, \`?page\`, \`?limit\` (at most 100) |
+| \`GET /api/v1/maintenance/findings/<id>\` | One finding with all its details, what a fix does and which \`fix_action\` it takes |
+| \`POST /api/v1/maintenance/findings/fix\` | Fix up to 20 findings. Body \`{ids}\`. Only types that write SoulSync's own data or tags; each of the others comes back \`refused\` with \`why\`. \`history_run_id\` is the run to look up or take back in the metadata history, null when nothing in there changed |
+| \`POST /api/v1/maintenance/findings/<id>/fix\` | Fix one finding of any type. Body \`{confirmed, fix_action?}\`. Without \`confirmed\` nothing changes and the answer says what the fix would do |
+| \`POST /api/v1/maintenance/findings/<id>/undo\` | Put the file tags a fix changed back and open the finding again |
+| \`POST /api/v1/maintenance/findings/dismiss\`, \`.../reopen\` | Dismiss or reopen up to 100 findings. Body \`{ids}\` |
+| \`GET /api/v1/metadata-history\` | Who changed which artist, album or track field. Alone the runs, with \`?run_id\` or \`?entity_type\` + \`?entity_id\` the changes, \`?fields=title,genres\`, \`?page\`, \`?limit\` |
+| \`POST /api/v1/metadata-history/revert\` | Take changes back. Body \`{run_id | change_ids | entity_type + entity_id, fields?, dry_run?}\`. A dry run unless \`dry_run\` is false |
+| \`GET /api/v1/metadata-history/backups\` | SoulSync's own database backups |
+| \`POST /api/v1/metadata-history/adopt-backup\` | Read what changed since a backup into the history. Body \`{filename}\`. Changes no metadata |
+| \`GET /api/v1/metadata-history/tag-writes\` | What was written into file tags, newest first |
+| \`POST /api/v1/metadata-history/tag-writes/<batch_id>/undo\` | Put those tags back |
+| \`GET /api/v1/system/logs\` | The end of a server log. \`?source\` (\`app\`, \`acoustid\`, \`post_processing\`, \`source_reuse\`), \`?level\`, \`?search\`, \`?lines\` (at most 500) |
+`
+        },
+        {
             id: 'api-cache',
             title: 'Cache',
             lede: 'Peek at the metadata caches SoulSync keeps warm.',
@@ -4830,11 +4864,11 @@ Both answer \`{"success": true, "updated": <n>}\`.
         {
             id: 'api-mcp',
             title: 'MCP for AI Clients',
-            lede: 'Let Claude and other AI apps search, check your library and download through SoulSync.',
+            lede: 'Let Claude and other AI apps search, download and look after your library through SoulSync.',
             body: `
 # MCP for AI clients
 
-SoulSync can act as an MCP server, so an AI app like Claude can search for music, check what you already own, and download things for you.
+SoulSync can act as an MCP server, so an AI app like Claude can search for music, check what you already own, download things for you, and help you look after the library.
 
 ![The MCP for AI Clients controls sit in the same SoulSync API section as the REST API keys](api-keys.jpg)
 
@@ -4856,23 +4890,29 @@ Both protocol styles work: \`2026-07-28\` (no handshake) and \`2025-03-26\` thro
 
 Every tool call runs as the matching \`/api/v1\` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 35 tools.
-- A **read** key only gets the tools that look things up. A write tool still answers \`403\` if one is ever called with a read key.
-- Settings, API keys, profiles, cancel-all and blocklist clears are never tools, whatever the key.
+- An **admin** key gets all 56 tools.
+- A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers \`403\` if one is ever called with a read key.
+- Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
 
 ## Tools
 
 | Group | Tools |
 |-------|-------|
-| Status | \`get_server_status\`, \`get_recent_activity\`, \`get_library_stats\` |
+| Status | \`get_server_status\`, \`get_library_stats\` |
 | Your library | \`search_library_artists\`, \`get_library_artist\`, \`list_artist_albums\`, \`search_library_albums\`, \`get_album_tracks\`, \`search_library_tracks\`, \`recently_added\`, \`recently_played\` |
 | Queues | \`list_wishlist\`, \`list_watchlist\`, \`list_downloads\`, \`list_playlists\`, \`get_request_status\` |
 | Discovery | \`recent_releases\`, \`similar_artists\` |
 | Video | \`video_search\`, \`video_library\`, \`video_wishlist\`, \`video_downloads\`, \`video_calendar\` |
 | Getting music | \`search_music\`, \`find_album\`, \`request_album\`, \`request_track\`, \`process_wishlist\`, \`remove_from_wishlist\`, \`watch_artist\`, \`unwatch_artist\`, \`scan_watchlist\`, \`cancel_download\` |
 | Getting video | \`video_wishlist_add\`, \`video_follow\` |
+| What happened | \`get_recent_activity\`, \`download_history\`, \`metadata_history\`, \`list_tag_writes\`, \`list_backups\`, \`read_log\` |
+| Taking it back | \`revert_metadata\`, \`undo_tag_write\`, \`adopt_backup\` |
+| Library maintenance | \`list_maintenance_jobs\`, \`get_maintenance_job\`, \`list_maintenance_runs\`, \`run_maintenance_job\`, \`stop_maintenance_job\` |
+| Findings | \`list_finding_groups\`, \`list_findings\`, \`get_finding\`, \`fix_findings\`, \`fix_finding\`, \`undo_finding_fix\`, \`dismiss_findings\`, \`reopen_findings\` |
 
 To get a whole album, the client calls \`find_album\` with "Artist - Album" and then \`request_album\` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, \`request_track\` takes "Artist - Title".
+
+To look after the library, ask the client what the maintenance jobs found. \`fix_findings\` fixes up to 20 findings at a time, only of the types that write SoulSync's own data or tags. What moves or deletes files, starts downloads or needs a decision goes one at a time through \`fix_finding\`, which says what it would do until it is called with \`confirmed\`. The same holds for running a job that is set to change things by itself. \`metadata_history\` shows who changed what, and \`revert_metadata\` takes it back after a preview. There is no tool that fixes or dismisses everything at once.
 `
         },
         {

@@ -1,8 +1,10 @@
 """the tools an ai gets. each is a /api/v1 call, or a small custom handler.
 
 left out on purpose: settings, api keys, profiles, cancel-all, clearing the
-blocklist, retag deletes. an ai that gets those wrong costs a library, an
-ai that gets a search wrong costs nothing.
+blocklist, retag deletes, and fixing or clearing findings by "all". an ai that
+gets those wrong costs a library, an ai that gets a search wrong costs nothing.
+what can move or delete files (one finding's fix, a job that acts by itself)
+only says what it would do until it is told that a person agreed.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 STR = {"type": "string"}
 INT = {"type": "integer", "minimum": 1}
+BOOL = {"type": "boolean"}
 
 
 def _obj(props: Dict[str, Any], required: Tuple[str, ...] = ()) -> Dict[str, Any]:
@@ -25,8 +28,15 @@ def _desc(schema, text):
     return {**schema, "description": text}
 
 
+def _ids(text, most):
+    return _desc({"type": "array", "items": INT, "minItems": 1, "maxItems": most}, text)
+
+
 PAGE = _desc(INT, "page number, starts at 1")
 LIMIT = _desc({**INT, "maximum": 200}, "how many to return")
+CONFIRMED = _desc(BOOL, "true only after the person said yes to exactly this")
+ENTITY = {"type": "string", "enum": ["artist", "album", "track"]}
+FIELDS = _desc({"type": "array", "items": STR}, "only these fields, e.g. title, genres, image_url")
 
 
 @dataclass(frozen=True)
@@ -60,7 +70,8 @@ class Tool:
         """the path with placeholders filled, for the read-key check."""
         path = self.path
         for arg in self.path_args:
-            path = path.replace("{" + arg + "}", "x")
+            number = self.schema["properties"][arg].get("type") == "integer"
+            path = path.replace("{" + arg + "}", "1" if number else "x")
         return "/api/v1" + path
 
 
@@ -174,6 +185,87 @@ API_TOOLS: List[Tool] = [
          "POST", "/video/watchlist", {"kind": {"type": "string", "enum": ["show", "anime", "person", "studio"]},
                                       "tmdb_id": {"type": "integer"}, "title": STR},
          ("kind", "tmdb_id", "title")),
+
+    # what happened
+    _api("download_history", "Download history",
+         "What was downloaded and imported, newest first, with its source, quality and how sure the match is.",
+         "GET", "/downloads/history", {"type": {"type": "string", "enum": ["download", "import", "podcast"]},
+                                       "page": PAGE, "limit": LIMIT}),
+    _api("read_log", "Server log", "The last lines of a server log, for finding out why something failed.",
+         "GET", "/system/logs",
+         {"source": {"type": "string", "enum": ["app", "acoustid", "post_processing", "source_reuse"]},
+          "level": {"type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR"]}, "search": STR,
+          "lines": _desc({**INT, "maximum": 500}, "how many, 100 unless said")}),
+    _api("metadata_history", "Metadata history",
+         "Who changed which artist, album or track field, when, from what to what. Alone it lists the runs "
+         "(a job's, a fix's, a person's). With run_id: the changes of that run. With entity_type and entity_id: "
+         "everything about that artist, album or track.",
+         "GET", "/metadata-history",
+         {"run_id": STR, "entity_type": ENTITY, "entity_id": _desc(STR, "an id from the library, a finding or here"),
+          "fields": _desc(STR, "comma separated, e.g. title,genres"), "page": PAGE, "limit": LIMIT}),
+    _api("list_tag_writes", "Tag writes", "What was written into the tags of music files, newest first.",
+         "GET", "/metadata-history/tag-writes", {"limit": LIMIT}),
+    _api("list_backups", "Database backups", "SoulSync's own database backups, for adopt_backup.",
+         "GET", "/metadata-history/backups"),
+    _api("revert_metadata", "Take metadata changes back",
+         "Put back what metadata changes replaced: of a run (run_id), of some changes (change_ids) or all about one "
+         "artist, album or track. Without dry_run false it only says what would happen: show that first. Locked "
+         "albums and values that changed again since stay as they are.",
+         "POST", "/metadata-history/revert",
+         {"run_id": STR, "change_ids": _ids("ids from metadata_history", 500), "entity_type": ENTITY,
+          "entity_id": STR, "fields": FIELDS, "dry_run": _desc(BOOL, "true unless said")}, destructive=True),
+    _api("undo_tag_write", "Undo a tag write", "Put the tags of one write from list_tag_writes back into the files.",
+         "POST", "/metadata-history/tag-writes/{batch_id}/undo", {"batch_id": STR}, ("batch_id",), destructive=True),
+    _api("adopt_backup", "Read a backup into the history",
+         "Write what changed since one of list_backups into the metadata history, so it can be read and taken back. "
+         "Changes no metadata.",
+         "POST", "/metadata-history/adopt-backup", {"filename": STR}, ("filename",)),
+
+    # library maintenance: jobs, and the findings they file
+    _api("list_maintenance_jobs", "Maintenance jobs",
+         "The jobs that look after the library: on or off, last and next run, and how much they found.",
+         "GET", "/maintenance/jobs"),
+    _api("get_maintenance_job", "Maintenance job",
+         "One job: what it does, its settings, its last runs, and how far it is if it's running.",
+         "GET", "/maintenance/jobs/{job_id}", {"job_id": STR}, ("job_id",)),
+    _api("list_maintenance_runs", "Maintenance runs", "The last job runs with what they scanned, found and changed.",
+         "GET", "/maintenance/runs", {"job_id": STR, "limit": LIMIT}),
+    _api("list_finding_groups", "Findings by type",
+         "The open findings counted by type, with what fixing each type does and whether fix_findings takes it. "
+         "Start here.",
+         "GET", "/maintenance/finding-groups", {"job_id": STR, "severity": STR}),
+    _api("list_findings", "Findings", "Findings of the maintenance jobs, newest first. Open ones unless said.",
+         "GET", "/maintenance/findings",
+         {"finding_type": STR, "job_id": STR, "severity": STR, "search": STR, "page": PAGE, "limit": LIMIT,
+          "status": {"type": "string", "enum": ["pending", "resolved", "dismissed", "auto_fixed", "all"]}}),
+    _api("get_finding", "Finding", "One finding with everything known about it, and what a fix would do.",
+         "GET", "/maintenance/findings/{finding_id}", {"finding_id": INT}, ("finding_id",)),
+    _api("run_maintenance_job", "Run a maintenance job",
+         "Start a job now, for one artist if it can. A job that would change files, tags or the wishlist by itself "
+         "says so first and needs confirmed.",
+         "POST", "/maintenance/jobs/{job_id}/run",
+         {"job_id": STR, "artist_id": _desc(STR, "only this library artist"), "confirmed": CONFIRMED}, ("job_id",),
+         destructive=True),
+    _api("stop_maintenance_job", "Stop a maintenance job", "Stop a running job, or take a waiting one off the queue.",
+         "POST", "/maintenance/jobs/{job_id}/stop", {"job_id": STR}, ("job_id",)),
+    _api("fix_findings", "Fix findings",
+         "Fix up to 20 findings by id. Only types that write SoulSync's own data or tags into files; one that moves "
+         "or deletes files, starts downloads or needs a decision comes back refused with why.",
+         "POST", "/maintenance/findings/fix", {"ids": _ids("finding ids", 20)}, ("ids",), destructive=True),
+    _api("fix_finding", "Fix one finding of any type",
+         "For what fix_findings refuses: it can move or delete files or start downloads. Without confirmed it "
+         "changes nothing and says what the fix does and which fix_action it can take. Show that first.",
+         "POST", "/maintenance/findings/{finding_id}/fix",
+         {"finding_id": INT, "fix_action": _desc(STR, "one of the finding's choices"), "confirmed": CONFIRMED},
+         ("finding_id",), destructive=True),
+    _api("undo_finding_fix", "Undo a fix",
+         "Put the file tags a fix changed back and open the finding again. What a fix changed in the library's own "
+         "data goes back with revert_metadata and the history_run_id.",
+         "POST", "/maintenance/findings/{finding_id}/undo", {"finding_id": INT}, ("finding_id",), destructive=True),
+    _api("dismiss_findings", "Dismiss findings", "Close findings nobody wants fixed. They aren't raised again.",
+         "POST", "/maintenance/findings/dismiss", {"ids": _ids("finding ids", 100)}, ("ids",)),
+    _api("reopen_findings", "Reopen findings", "Open dismissed or fixed findings again.",
+         "POST", "/maintenance/findings/reopen", {"ids": _ids("finding ids", 100)}, ("ids",)),
 ]
 
 
@@ -226,11 +318,33 @@ def check_args(tool: Tool, args: Dict[str, Any]) -> Optional[str]:
         if key not in props:
             return f"unknown argument {key}"
         spec = props[key]
-        if "enum" in spec and value not in spec["enum"]:
-            return f"{key} must be one of {', '.join(spec['enum'])}"
-        kind = spec.get("type")
-        if kind == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
-            return f"{key} must be a whole number"
-        if kind == "string" and not isinstance(value, (str, int)):
-            return f"{key} must be text"
+        problem = _wrong(spec, value)
+        if problem:
+            return f"{key} {problem}"
+    return None
+
+
+def _wrong(spec: Dict[str, Any], value: Any) -> Optional[str]:
+    """what this value isn't, None when it fits"""
+    if "enum" in spec and value not in spec["enum"]:
+        return f"must be one of {', '.join(spec['enum'])}"
+    kind = spec.get("type")
+    if kind == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+        return "must be a whole number"
+    if kind == "string" and not isinstance(value, (str, int)):
+        return "must be text"
+    if kind == "boolean" and not isinstance(value, bool):
+        return "must be true or false"
+    if kind == "object" and not isinstance(value, dict):
+        return "must be an object"
+    if kind == "array":
+        if not isinstance(value, list):
+            return "must be a list"
+        if not spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", len(value)):
+            return f"takes {spec.get('minItems', 0)} to {spec['maxItems']} at a time" if "maxItems" in spec \
+                else f"needs at least {spec['minItems']}"
+        for item in value:
+            problem = _wrong(spec["items"], item)
+            if problem:
+                return f"has an entry that {problem}"
     return None

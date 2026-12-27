@@ -14,7 +14,7 @@ import pytest
 
 from api import auth
 from core.mcp import protocol
-from core.mcp.tools import API_TOOLS, build_request, check_args
+from core.mcp.tools import API_TOOLS, build_request, check_args, custom_tools
 
 
 class Headers(dict):
@@ -176,12 +176,31 @@ def test_check_args_catches_the_obvious():
     assert check_args(_tool("recently_added"), {"type": "albums", "limit": 5}) is None
 
 
+@pytest.mark.parametrize("page", ["Support/API.md", "webui/static/docs-content/16-api.js"])
+def test_the_docs_name_every_tool(page):
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / page).read_text(encoding="utf-8").replace("\\`", "`")
+    text = text.split("claude mcp add", 1)[1].split("# Lidarr compatible API", 1)[0]
+    tools = custom_tools(None, None) + API_TOOLS
+    assert re.search(r"gets all (\d+) tools", text).group(1) == str(len(tools))
+    assert [t.name for t in tools if f"`{t.name}`" not in text] == []
+
+
 def test_nothing_that_can_wreck_a_library_is_a_tool():
     paths = {(t.method, t.path) for t in API_TOOLS}
     for method, prefix in [("PATCH", "/settings"), ("POST", "/api-keys"), ("DELETE", "/profiles"),
                            ("POST", "/downloads/cancel-all"), ("DELETE", "/downloads/failed-blocklist"),
                            ("DELETE", "/retag/groups")]:
         assert not any(m == method and p.startswith(prefix) for m, p in paths), prefix
+    # what can move or delete files says so, and nothing is done "for all"
+    tools = {t.name: t for t in API_TOOLS}
+    for name in ("fix_findings", "fix_finding", "run_maintenance_job", "revert_metadata", "undo_tag_write"):
+        assert tools[name].destructive and not tools[name].read_only, name
+    for name in ("fix_findings", "dismiss_findings", "reopen_findings"):
+        ids = tools[name].schema["properties"]["ids"]
+        assert set(tools[name].schema["properties"]) == {"ids"} and ids["minItems"] == 1 and ids["maxItems"] <= 100
+    assert not any(p.endswith(("/bulk-fix", "/bulk", "/clear")) for _, p in paths)
 
 
 # ---- through the real app ----------------------------------------------------------
@@ -381,3 +400,187 @@ def test_v1_routes_a_tool_names_all_exist(app_state):
             endpoint = None
         # the spa catch-all matches any path, so it has to be a v1 route
         assert endpoint and endpoint.startswith("api_v1."), f"{tool.name}: no {tool.method} {path}"
+
+
+# ---- looking after the library -------------------------------------------------
+
+SAFE, DANGEROUS = "genre_cleanup", "dead_file"
+ACTING = ("run_maintenance_job", "stop_maintenance_job", "fix_findings", "fix_finding", "undo_finding_fix",
+          "dismiss_findings", "reopen_findings", "revert_metadata", "undo_tag_write", "adopt_backup")
+LOOKING = ("list_maintenance_jobs", "get_maintenance_job", "list_maintenance_runs", "list_finding_groups",
+           "list_findings", "get_finding", "metadata_history", "list_tag_writes", "list_backups", "read_log")
+
+
+@pytest.fixture
+def library(app_state, monkeypatch):
+    """an artist with a genre too many, and a few findings about them"""
+    import api.repair
+    client, state = app_state
+    worker = web_server.repair_worker
+    db = worker.db
+    # another test file may have left its own worker, or moved the database
+    monkeypatch.setattr(api.repair, "_worker_getter", lambda: worker)
+    monkeypatch.setenv("DATABASE_PATH", str(db.database_path))
+    lib = type("Lib", (), {"client": client, "state": state, "worker": worker})()
+
+    def sql(text, *params):
+        conn = db._get_connection()
+        try:
+            rows = conn.execute(text, params)
+            out = rows.lastrowid if text.startswith("INSERT") else [tuple(r) for r in rows.fetchall()]
+            conn.commit()
+            return out
+        finally:
+            conn.close()
+
+    def finding(kind, title="Oda Finch", **details):
+        return sql("INSERT INTO repair_findings(job_id, finding_type, severity, status, entity_type, entity_id, title,"
+                   " details_json) VALUES('genre_cleanup', ?, 'info', 'pending', 'artist', ?, ?, ?)",
+                   kind, f"lib2:{lib.artist}", title, json.dumps(details))
+
+    def ask(name, headers=ADMIN, **args):
+        _, body = _call(client, name, args, headers)
+        assert body.get("result"), body
+        result = body["result"]
+        return result["content"][0]["text"] if result["isError"] else result["structuredContent"]
+
+    lib.sql, lib.finding, lib.ask = sql, finding, ask
+    lib.artist = sql("INSERT INTO lib2_artists(name, name_key, genres) VALUES('Oda Finch', 'oda finch', ?)",
+                     json.dumps(["folk", "seen live"]))
+    lib.genres = lambda: json.loads(sql("SELECT genres FROM lib2_artists WHERE id=?", lib.artist)[0][0])
+    lib.status = lambda fid: sql("SELECT status FROM repair_findings WHERE id=?", fid)[0][0]
+    yield lib
+    sql("DELETE FROM repair_findings")
+    sql("DELETE FROM lib2_artists WHERE id=?", lib.artist)
+
+
+def test_a_read_key_sees_nothing_of_the_maintenance(app_state):
+    client, _ = app_state
+    shown = {t["name"] for t in _rpc(client, "tools/list", headers=READ).get_json()["result"]["tools"]}
+    assert not shown & {*ACTING, *LOOKING}
+    everything = {t["name"]: t["annotations"] for t in _rpc(client, "tools/list").get_json()["result"]["tools"]}
+    assert all(everything[name]["readOnlyHint"] for name in LOOKING)
+    assert not any(everything[name]["readOnlyHint"] for name in ACTING)
+    for path in ("/api/v1/maintenance/findings", "/api/v1/metadata-history", "/api/v1/system/logs"):
+        assert client.get(path, headers=READ).status_code == 403, path
+
+
+@pytest.mark.parametrize("login", [False, True])
+def test_a_finding_is_found_fixed_seen_in_the_history_and_taken_back(library, login):
+    library.state["security.require_login"] = login
+    fid = library.finding(SAFE, kept_genres=["folk"], removed_genres=["seen live"])
+    group, = library.ask("list_finding_groups")["data"]["groups"]
+    assert (group["finding_type"], group["count"], group["fix"]["in_a_group"]) == (SAFE, 1, True)
+    assert library.ask("list_findings")["data"]["findings"][0]["id"] == fid
+    assert library.ask("get_finding", finding_id=fid)["data"]["details"]["removed_genres"] == ["seen live"]
+
+    done = library.ask("fix_findings", ids=[fid])["data"]
+    assert done["results"] == [{"id": fid, "finding_type": SAFE, "title": "Oda Finch", "result": "fixed"}]
+    assert library.genres() == ["folk"] and library.status(fid) == "resolved"
+
+    run = done["history_run_id"]
+    assert run in [r["run_id"] for r in library.ask("metadata_history")["data"]["runs"]]
+    change = next(c for c in library.ask("metadata_history", run_id=run)["data"]["changes"] if c["field"] == "genres")
+    assert change["name"] == "Oda Finch" and "seen live" in change["old_value"]
+    of_artist = library.ask("metadata_history", entity_type="artist", entity_id=change["entity_id"], fields="genres")
+    assert [c["run_id"] for c in of_artist["data"]["changes"]] == [run]
+
+    preview = library.ask("revert_metadata", run_id=run)["data"]
+    assert preview["dry_run"] and preview["counts"]["reverted"] and library.genres() == ["folk"]
+    assert not library.ask("revert_metadata", run_id=run, dry_run=False)["data"]["dry_run"]
+    assert library.genres() == ["folk", "seen live"]
+
+
+def test_what_deletes_or_downloads_is_refused_in_a_group_and_asks_first_alone(library, monkeypatch):
+    bad, good = library.finding(DANGEROUS), library.finding(SAFE, kept_genres=["folk"])
+    fixed = []
+    real = library.worker.fix_finding
+    monkeypatch.setattr(library.worker, "fix_finding", lambda fid, **kw: fixed.append((fid, kw)) or real(fid, **kw))
+    done = library.ask("fix_findings", ids=[bad, good, 987654])["data"]
+    assert [r["result"] for r in done["results"]] == ["refused", "fixed", "refused"]
+    assert "removes files" in done["results"][0]["why"]
+    assert [(fid, kw["unattended"]) for fid, kw in fixed] == [(good, True)]
+    assert library.status(bad) == "pending"
+
+    says = library.ask("fix_finding", finding_id=bad)["data"]
+    assert says["needs_confirmation"] and says["fix"]["nature"] == "destructive" and "remove" in says["fix"]["choices"]
+    assert len(fixed) == 1 and library.status(bad) == "pending"
+    monkeypatch.setattr(library.worker, "fix_finding",
+                        lambda fid, **kw: fixed.append((fid, kw)) or {"success": True, "action": "removed"})
+    assert library.ask("fix_finding", finding_id=bad, confirmed=True, fix_action="remove")["data"]["fixed"]
+    assert fixed[-1] == (bad, {"fix_action": "remove", "explicit": True})
+
+
+def test_every_type_that_is_not_safe_is_refused_in_a_group(library):
+    """by the finding catalogue, so a type added later is held to it too"""
+    kinds = {k["type"]: k for k in library.worker.get_finding_type_catalog()}
+    unsafe = [k for k, row in kinds.items() if not row["safe"]]
+    assert {"orphan_file", "incomplete_album", "path_mismatch", "artist_merge_doubt"} <= set(unsafe)
+    ids = [library.finding(kind) for kind in unsafe]
+    for i in range(0, len(ids), 20):
+        done = library.ask("fix_findings", ids=ids[i:i + 20])["data"]
+        assert {r["result"] for r in done["results"]} == {"refused"} and all(r["why"] for r in done["results"])
+    assert {library.status(i) for i in ids} == {"pending"}
+
+
+def test_there_is_no_way_to_fix_or_dismiss_all(library):
+    fid = library.finding(SAFE, kept_genres=[])
+    for name in ("fix_findings", "dismiss_findings", "reopen_findings"):
+        assert "required" in library.ask(name)
+        assert "at a time" in library.ask(name, ids=[])
+        assert "at a time" in library.ask(name, ids=list(range(1, 200)))
+        assert "whole number" in library.ask(name, ids=["all"])
+    assert library.client.post("/api/v1/maintenance/findings/fix", json={}, headers=ADMIN).status_code == 400
+    assert library.client.post("/api/v1/maintenance/findings/fix", json={"ids": list(range(1, 22))},
+                               headers=ADMIN).status_code == 400
+    assert library.status(fid) == "pending" and library.genres() == ["folk", "seen live"]
+
+
+def test_findings_come_in_pages_and_can_be_narrowed(library):
+    ids = [library.finding(SAFE, title=f"Song {n}") for n in range(5)] + [library.finding(DANGEROUS, title="Gone")]
+    seen = []
+    for page in (1, 2, 3):
+        got = library.ask("list_findings", page=page, limit=2)
+        seen += [f["id"] for f in got["data"]["findings"]]
+        assert got["pagination"]["total"] == 6 and got["pagination"]["has_next"] is (page < 3)
+    assert sorted(seen) == ids
+    assert [f["id"] for f in library.ask("list_findings", finding_type=DANGEROUS)["data"]["findings"]] == [ids[-1]]
+    assert [f["id"] for f in library.ask("list_findings", search="Song 3")["data"]["findings"]] == [ids[3]]
+
+
+def test_findings_are_dismissed_and_opened_again_by_id(library):
+    a, b = library.finding(SAFE), library.finding(DANGEROUS)
+    assert library.ask("dismiss_findings", ids=[a, b])["data"] == {"dismissed": 2, "not_open": []}
+    assert library.ask("dismiss_findings", ids=[a])["data"] == {"dismissed": 0, "not_open": [a]}
+    assert library.ask("reopen_findings", ids=[a])["data"]["reopened"] == 1
+    assert (library.status(a), library.status(b)) == ("pending", "dismissed")
+    assert [f["id"] for f in library.ask("list_findings", status="dismissed")["data"]["findings"]] == [b]
+
+
+def test_a_job_that_acts_by_itself_says_so_before_it_runs(library, monkeypatch):
+    queued = []
+    monkeypatch.setattr(library.worker, "run_job_now", lambda job_id, scope=None: queued.append(job_id) or True)
+    assert library.ask("run_maintenance_job", job_id="genre_cleanup")["data"]["started"] and queued == ["genre_cleanup"]
+    held = library.ask("run_maintenance_job", job_id="expired_download_cleaner")["data"]
+    assert held.get("started") is True, "it only files findings while its dry run is on"
+    real = library.worker.get_job_config
+    monkeypatch.setattr(library.worker, "get_job_config", lambda job_id: {
+        **real(job_id), "settings": {**real(job_id)["settings"], "dry_run": False}})
+    held = library.ask("run_maintenance_job", job_id="expired_download_cleaner")["data"]
+    assert held["needs_confirmation"] and not held["started"] and "removes files" in held["would_change"]
+    assert len(queued) == 2
+    assert library.ask("run_maintenance_job", job_id="expired_download_cleaner", confirmed=True)["data"]["started"]
+    assert "No such" in library.ask("run_maintenance_job", job_id="nope")
+
+
+def test_jobs_runs_backups_and_logs_can_be_read(library):
+    jobs = library.ask("list_maintenance_jobs")["data"]["jobs"]
+    assert {"job_id", "enabled", "running", "pending_findings"} <= set(jobs[0])
+    job = library.ask("get_maintenance_job", job_id="library_retag")["data"]
+    assert job["settings"].keys() >= {"auto_apply"} and "runs" in job and job["changes_without_asking"] == []
+    assert isinstance(library.ask("list_maintenance_runs", limit=5)["data"]["runs"], list)
+    assert isinstance(library.ask("list_backups")["data"]["backups"], list)
+    assert isinstance(library.ask("list_tag_writes")["data"]["batches"], list)
+    assert isinstance(library.ask("read_log", lines=20)["data"]["lines"], list)
+    assert isinstance(library.ask("download_history", limit=5)["data"]["history"], list)
+    assert "no such backup" in library.ask("adopt_backup", filename="nope.db")

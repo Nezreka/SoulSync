@@ -526,7 +526,7 @@ export function ApiView({ store }: { store: SettingsStore }) {
           <Row
             label="Answer MCP requests at /mcp"
             htmlFor="mcp-enabled"
-            help="Lets Claude and other AI apps search, check your library and download through SoulSync."
+            help="Lets Claude and other AI apps search, download and look after your library through SoulSync."
             more={
               <>
                 Add <code>http://&lt;host&gt;:8008/mcp</code> as an MCP server and send an API key

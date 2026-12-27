@@ -844,7 +844,7 @@ Admin (Settings > Devices > Set up a music app):
 
 ## MCP for AI clients
 
-SoulSync can act as an MCP server, so an AI app like Claude can search for music, check what you already own, and download things for you.
+SoulSync can act as an MCP server, so an AI app like Claude can search for music, check what you already own, download things for you, and help you look after the library.
 
 ### Turn it on
 
@@ -864,23 +864,29 @@ Both protocol styles work: `2026-07-28` (no handshake) and `2025-03-26` through 
 
 Every tool call runs as the matching `/api/v1` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 35 tools.
-- A **read** key only gets the tools that look things up. A write tool still answers `403` if one is ever called with a read key.
-- Settings, API keys, profiles, cancel-all and blocklist clears are never tools, whatever the key.
+- An **admin** key gets all 56 tools.
+- A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers `403` if one is ever called with a read key.
+- Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
 
 ### Tools
 
 | Group | Tools |
 |-------|-------|
-| Status | `get_server_status`, `get_recent_activity`, `get_library_stats` |
+| Status | `get_server_status`, `get_library_stats` |
 | Your library | `search_library_artists`, `get_library_artist`, `list_artist_albums`, `search_library_albums`, `get_album_tracks`, `search_library_tracks`, `recently_added`, `recently_played` |
 | Queues | `list_wishlist`, `list_watchlist`, `list_downloads`, `list_playlists`, `get_request_status` |
 | Discovery | `recent_releases`, `similar_artists` |
 | Video | `video_search`, `video_library`, `video_wishlist`, `video_downloads`, `video_calendar` |
 | Getting music | `search_music`, `find_album`, `request_album`, `request_track`, `process_wishlist`, `remove_from_wishlist`, `watch_artist`, `unwatch_artist`, `scan_watchlist`, `cancel_download` |
 | Getting video | `video_wishlist_add`, `video_follow` |
+| What happened | `get_recent_activity`, `download_history`, `metadata_history`, `list_tag_writes`, `list_backups`, `read_log` |
+| Taking it back | `revert_metadata`, `undo_tag_write`, `adopt_backup` |
+| Library maintenance | `list_maintenance_jobs`, `get_maintenance_job`, `list_maintenance_runs`, `run_maintenance_job`, `stop_maintenance_job` |
+| Findings | `list_finding_groups`, `list_findings`, `get_finding`, `fix_findings`, `fix_finding`, `undo_finding_fix`, `dismiss_findings`, `reopen_findings` |
 
 To get a whole album, the client calls `find_album` with "Artist - Album" and then `request_album` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, `request_track` takes "Artist - Title".
+
+To look after the library, ask the client what the maintenance jobs found. `fix_findings` fixes up to 20 findings at a time, only of the types that write SoulSync's own data or tags. What moves or deletes files, starts downloads or needs a decision goes one at a time through `fix_finding`, which says what it would do until it is called with `confirmed`. The same holds for running a job that is set to change things by itself. `metadata_history` shows who changed what, and `revert_metadata` takes it back after a preview. There is no tool that fixes or dismisses everything at once.
 
 ---
 
@@ -2354,6 +2360,10 @@ List active and recent download tasks.
 | `metadata_enhanced` | bool | Whether metadata was enhanced post-download |
 | `status_change_time` | float? | Unix timestamp of last status change |
 
+#### `GET /api/v1/downloads/history`
+
+What was downloaded and imported, newest first, in pages: `event_type`, `title`, `artist_name`, `album_name`, `quality`, `download_source`, what the source called it, `acoustid_result`, `verification_status`, `file_path`, `created_at`. Empty fields are left out. `?type` is `download`, `import` or `podcast`.
+
 #### `POST /api/v1/downloads/<download_id>/cancel`
 
 Cancel a specific download.
@@ -3268,6 +3278,34 @@ Get retag queue statistics.
 
 ---
 
+
+### Library maintenance and the metadata history
+
+See what the maintenance jobs found, fix findings one by one or a few at a time, and see who changed what in the library, with the way back. For a script or an AI client that looks after a library.
+
+Admin keys only, reading too: findings, the history and the logs name files on disk. No route fixes or dismisses "all". What is locked as reviewed stays as it is in a group fix and when changes are taken back.
+
+| Route | What it does |
+|-------|--------------|
+| `GET /api/v1/maintenance/jobs` | Every maintenance job: on or off, last and next run, open findings |
+| `GET /api/v1/maintenance/jobs/<job_id>` | One job with its help, settings, last ten runs and progress. `changes_without_asking` says what a run changes without filing findings first, as the job is set now |
+| `POST /api/v1/maintenance/jobs/<job_id>/run` | Run it now. Body `{artist_id?, confirmed?}`. A job that changes something by itself answers `needs_confirmation` with `would_change` until `confirmed` is true |
+| `POST /api/v1/maintenance/jobs/<job_id>/stop` | Stop it, or take it out of the queue |
+| `GET /api/v1/maintenance/runs` | The last runs. `?job_id`, `?limit` (at most 100) |
+| `GET /api/v1/maintenance/finding-groups` | The open findings counted by type, with what a fix of the type does. `?job_id`, `?severity` |
+| `GET /api/v1/maintenance/findings` | Findings in pages. `?status` (`pending` unless said, or `all`), `?finding_type`, `?job_id`, `?severity`, `?search`, `?page`, `?limit` (at most 100) |
+| `GET /api/v1/maintenance/findings/<id>` | One finding with all its details, what a fix does and which `fix_action` it takes |
+| `POST /api/v1/maintenance/findings/fix` | Fix up to 20 findings. Body `{ids}`. Only types that write SoulSync's own data or tags; each of the others comes back `refused` with `why`. `history_run_id` is the run to look up or take back in the metadata history, null when nothing in there changed |
+| `POST /api/v1/maintenance/findings/<id>/fix` | Fix one finding of any type. Body `{confirmed, fix_action?}`. Without `confirmed` nothing changes and the answer says what the fix would do |
+| `POST /api/v1/maintenance/findings/<id>/undo` | Put the file tags a fix changed back and open the finding again |
+| `POST /api/v1/maintenance/findings/dismiss`, `.../reopen` | Dismiss or reopen up to 100 findings. Body `{ids}` |
+| `GET /api/v1/metadata-history` | Who changed which artist, album or track field. Alone the runs, with `?run_id` or `?entity_type` + `?entity_id` the changes, `?fields=title,genres`, `?page`, `?limit` |
+| `POST /api/v1/metadata-history/revert` | Take changes back. Body `{run_id | change_ids | entity_type + entity_id, fields?, dry_run?}`. A dry run unless `dry_run` is false |
+| `GET /api/v1/metadata-history/backups` | SoulSync's own database backups |
+| `POST /api/v1/metadata-history/adopt-backup` | Read what changed since a backup into the history. Body `{filename}`. Changes no metadata |
+| `GET /api/v1/metadata-history/tag-writes` | What was written into file tags, newest first |
+| `POST /api/v1/metadata-history/tag-writes/<batch_id>/undo` | Put those tags back |
+| `GET /api/v1/system/logs` | The end of a server log. `?source` (`app`, `acoustid`, `post_processing`, `source_reuse`), `?level`, `?search`, `?lines` (at most 500) |
 
 ### Filled tags (web UI routes)
 
@@ -4226,6 +4264,7 @@ curl -H "Authorization: Bearer sk_..." \
 | GET | `/system/status` | Server status and service connectivity |
 | GET | `/system/activity` | Recent activity feed |
 | GET | `/system/stats` | Combined library + download stats |
+| GET | `/system/logs` | End of a server log (admin key) |
 | **Library — Artists** | | |
 | GET | `/library/artists` | List/search artists (paginated) |
 | GET | `/library/artists/<id>` | Artist detail + albums |
@@ -4249,6 +4288,7 @@ curl -H "Authorization: Bearer sk_..." \
 | POST | `/links/resolve` | Resolve any music URL (Spotify, Apple, Tidal, Qobuz, Deezer, YouTube, SoundCloud, Bandcamp, song.link) |
 | **Downloads** | | |
 | GET | `/downloads` | List download tasks |
+| GET | `/downloads/history` | What was downloaded and imported |
 | POST | `/downloads/<id>/cancel` | Cancel a download |
 | POST | `/downloads/cancel-all` | Cancel all downloads |
 | **Wishlist** | | |
@@ -4281,6 +4321,27 @@ curl -H "Authorization: Bearer sk_..." \
 | DELETE | `/retag/groups/<id>` | Delete retag group |
 | DELETE | `/retag/groups` | Clear all retag groups |
 | GET | `/retag/stats` | Retag queue statistics |
+| **Library maintenance** (admin key) | | |
+| GET | `/maintenance/jobs` | Maintenance jobs |
+| GET | `/maintenance/jobs/<id>` | One job, its settings and runs |
+| POST | `/maintenance/jobs/<id>/run` | Run a job now |
+| POST | `/maintenance/jobs/<id>/stop` | Stop a job |
+| GET | `/maintenance/runs` | Last job runs |
+| GET | `/maintenance/finding-groups` | Open findings by type |
+| GET | `/maintenance/findings` | Findings (paginated) |
+| GET | `/maintenance/findings/<id>` | One finding |
+| POST | `/maintenance/findings/fix` | Fix a few harmless findings by id |
+| POST | `/maintenance/findings/<id>/fix` | Fix one finding of any type |
+| POST | `/maintenance/findings/<id>/undo` | Undo a fix's tag changes |
+| POST | `/maintenance/findings/dismiss` | Dismiss findings by id |
+| POST | `/maintenance/findings/reopen` | Reopen findings by id |
+| **Metadata history** (admin key) | | |
+| GET | `/metadata-history` | Runs, or the changes of a run, artist, album or track |
+| POST | `/metadata-history/revert` | Take changes back (dry run first) |
+| GET | `/metadata-history/backups` | Database backups |
+| POST | `/metadata-history/adopt-backup` | Read a backup into the history |
+| GET | `/metadata-history/tag-writes` | Writes into file tags |
+| POST | `/metadata-history/tag-writes/<id>/undo` | Undo a tag write |
 | **ListenBrainz** | | |
 | GET | `/listenbrainz/playlists` | List cached playlists |
 | GET | `/listenbrainz/playlists/<id>` | Playlist detail + tracks |
