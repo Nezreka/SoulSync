@@ -267,7 +267,9 @@ def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include
         "host_profile_id": int(host_id),
         "is_host": is_host,
         "is_member": is_member,
-        "can_control": is_host or control_mode == "everyone" or (effective_status in ("lobby", "scheduled") and majority_ready),
+        # a guest by link is a number below zero (party_links.py): they never steer
+        "can_control": int(viewer_id) > 0 and (is_host or control_mode == "everyone" or (
+            effective_status in ("lobby", "scheduled") and majority_ready)),
         "majority_ready": majority_ready,
         "title": title,
         "item_type": item_type,
@@ -533,8 +535,9 @@ def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float]
                 "VALUES (?, ?, 'system', 'Left the room', ?)",
                 (str(party_id), int(profile_id), t),
             )
+            # guests by link don't hold a room, and never host one
             remaining = conn.execute(
-                f"SELECT profile_id FROM {MEMBERS_TABLE} WHERE party_id = ? ORDER BY joined_at ASC",
+                f"SELECT profile_id FROM {MEMBERS_TABLE} WHERE party_id = ? AND profile_id > 0 ORDER BY joined_at ASC",
                 (str(party_id),),
             ).fetchall()
             if not remaining:

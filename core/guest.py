@@ -194,6 +194,8 @@ _PLAY_WRITES = (
     "/api/devices/reachability", "/api/profiles/select", "/api/profiles/logout",
     "/api/profiles/verify-launch-pin", "/api/auth/",
     "/api/library/log-play",
+    # in a listening party by link: that link's own gate has the short list
+    "/api/shared/party/",
 )
 # kept for nobody: said yes to, saved nowhere, so a player doesn't show an error
 _DROPPED = (

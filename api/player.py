@@ -3457,6 +3457,16 @@ def remove_guide_reminder():
 # ── watch parties (watch together + theater waiting rooms) ──────────────
 
 def _hydrate_party_profiles(party: dict, who: dict) -> dict:
+    if party.get("music"):
+        from core.player import party_links
+        party["members"] = party_links.still_here(party)
+        who = party_links.with_guests(get_database(), who, party)
+        if party["is_host"] and party["status"] != "ended":
+            from core.permissions import can, context_from_g
+            # someone without an account can be let in by link: no (not allowed
+            # to share), off, or on (there is a link)
+            party["guest_link"] = "no" if not can(context_from_g(), "share.links") else \
+                "on" if party_links.link_for(get_database(), party["host_profile_id"], party["id"]) else "off"
     party["host_profile"] = who.get(party["host_profile_id"], {"name": "Host"})
     for m in party.get("members", []):
         m["profile"] = who.get(m["profile_id"], {"name": "Someone"})

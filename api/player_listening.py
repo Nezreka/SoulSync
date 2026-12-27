@@ -7,6 +7,8 @@ the party routes (api/player.py). here is what only music has:
   end, next, now), or up as suggestions, by what the host allows
 - ``POST /api/player/parties/<id>/songs/<song_id>``: move, remove, accept,
   dismiss one
+- ``DELETE /api/player/parties/<id>/guests/<guest_id>``: someone who came by
+  the host's link (core/player/party_links.py) has to go
 
 every song is checked for whoever is asking, going in and coming out: one a
 profile may not play (another library, hidden as explicit) keeps its turn
@@ -155,5 +157,26 @@ def change_party_song(party_id, song_id):
     try:
         return _answer(listening.change_song(player_db(), party_id, pid, song_id, str(body.get("action") or ""),
                                              before=before, is_admin=_is_player_admin()))
+    except parties.PartyError as e:
+        return _bad(e)
+
+
+@bp.route("/api/player/parties/<party_id>/guests/<int:guest>", methods=["DELETE"])
+@device_playback
+@self_only
+def put_party_guest_out(party_id, guest):
+    from api.player import _bad, _is_player_admin, _profile, _signed_out, player_db
+    from core.player import parties, party_links
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        party = parties.get_party(player_db(), party_id, pid)
+        if not party:
+            raise parties.PartyError("That party is over")
+        if not party["is_host"] and not _is_player_admin():
+            raise parties.PartyError("Only the host can ask someone to leave")
+        party_links.put_out(_db(), party_id, guest)
+        return _answer(parties.get_party(player_db(), party_id, pid))
     except parties.PartyError as e:
         return _bad(e)

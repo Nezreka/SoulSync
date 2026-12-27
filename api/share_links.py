@@ -9,6 +9,9 @@ playlist ones.
   /api/shared/<token> what it shows before Play. GETs never use a link up, so
   a chat app's preview doesn't: only the POST to open does. a playlist link
   opens every time, each opening a visit of its own.
+* a listening party's link (core/player/party_links.py) lets someone into the
+  room by name: POST {"name"} to open it, then /api/shared/party and what's
+  below it, with the visit key.
 * following one, as a server (core/player/playlist_follows.py): its songs as
   plain data are at /api/shared/<token>/tracks. POST /api/shared/<token>/claim,
   signed with that server's connect identity, makes it the only one that may
@@ -27,6 +30,7 @@ from flask import Blueprint, g, jsonify, make_response, request
 
 from core.connect.device_access import device_playback
 from core.permissions import public, requires
+from core.player import party_links as PL
 from core.player import share_links as SL
 from core.security.rate_limit import AttemptLimiter
 from utils.logging_config import get_logger
@@ -111,7 +115,7 @@ def _view(row, names=None):
            "count": about["count"], "state": SL.state(row, now), "created_at": row["created_at"],
            "open_by": row["open_by"], "opened_at": row["opened_at"], "watch_until": row["visit_until"],
            "ref_id": row["ref_id"], "season": row["season"], "art": SL.plain_picture(about["art"]), "playing": None,
-           "mode": row.get("mode"), "persistent": SL.is_playlist(row), "claim": SL.claimed(row)}
+           "mode": row.get("mode"), "persistent": SL.is_standing(row), "claim": SL.claimed(row)}
     if SL.is_playlist(row):
         # a playlist is renamed and grows after its link is made: say it as
         # it stands, not as it was
@@ -138,6 +142,8 @@ def _view(row, names=None):
 def list_links():
     everyone = bool(g.get("is_admin"))
     rows = SL.listed(get_database(), None if everyone else int(g.profile_id))
+    if PL.forget_over(get_database(), rows):
+        rows = SL.listed(get_database(), None if everyone else int(g.profile_id))
     names = _names() if everyone else None
     return jsonify({"success": True, "links": [_view(r, names) for r in rows]})
 
@@ -163,6 +169,8 @@ def create_link():
         if str(body.get("kind") or "") == SL.PLAYLIST_KIND:
             row, token = SL.create_playlist(get_database(), int(g.profile_id), body.get("id"),
                                              str(body.get("mode") or "mirror"))
+        elif str(body.get("kind") or "") == SL.PARTY_KIND:
+            row, token = PL.create(get_database(), int(g.profile_id), body.get("id"), _secret())
         else:
             row, token = SL.create(get_database(), int(g.profile_id), str(body.get("kind") or ""), body.get("id"),
                                    body.get("season"))
@@ -252,6 +260,10 @@ def _card(row):
                 "subtitle": f"{meta['count']} song" + ("s" if meta["count"] != 1 else ""),
                 "overview": meta["description"], "count": meta["count"], "art": art, "wide": None,
                 "by": _names().get(int(row["profile_id"]), ""), "tracks": meta["tracks"]}
+    if SL.is_party(row):
+        # who's in there and what's on is for who comes in
+        return {"kind": SL.PARTY_KIND, "title": SL.about(row)["title"], "subtitle": "Listening party", "overview": "",
+                "count": 0, "art": None, "wide": None, "by": _names().get(int(row["profile_id"]), "")}
     about = SL.about(row)
     key = SL.picture_key(_secret(), row["id"])
     return {"kind": row["kind"], "title": about["title"], "subtitle": about["subtitle"],
@@ -272,7 +284,8 @@ def look_at_link(token):
 @public
 def open_link(token):
     def work():
-        row, key = SL.open_link(g, get_database(), token)
+        body = request.get_json(silent=True) if (request.content_length or 0) <= SL.SAID_LONG else None
+        row, key = SL.open_link(g, get_database(), token, name=body.get("name") if isinstance(body, dict) else None)
         logger.info("share link %s opened", row["id"])
         return jsonify({"success": True, "key": key, **_visit(row)})
     return _guarded(work)
@@ -280,6 +293,8 @@ def open_link(token):
 
 def _visit(row):
     key = SL.picture_key(_secret(), row["id"])
+    if SL.is_party(row):
+        return {**_card(row), "items": [], "watch_until": row["visit_until"], "pictures": key, "party": _room(row)}
     queue = [{**{k: v for k, v in i.items() if k not in ("art", "wide", "home") and v is not None},
               "artwork": SL.picture_url(i["art"], key), "backdrop": SL.picture_url(i["wide"], key, wide=True)}
              for i in SL.live_items(get_database(), row)]
@@ -360,10 +375,167 @@ def visit():
     row = SL.by_id(get_database(), here["id"]) if here else None
     if row is None:
         return _shut(SL.Shut(404, "gone", "This link doesn't work."))
+    row = {**row, "visit_until": here["visit_until"], "visit_id": here["visit_id"]} if SL.is_party(row) else row
     try:
         return jsonify({"success": True, **_visit(row)})
     except SL.Shut as e:
         return _shut(e)
+
+
+# ── in the room, as a guest ──────────────────────────────────────────────
+
+def _here():
+    """(the link, the guest's number, the party's id) of this request. the gate
+    let only a party link's visitor through to here"""
+    at = SL.current()
+    row = SL.by_id(get_database(), at["id"]) if at else None
+    if row is None or not SL.is_party(row) or at.get("visit_id") is None:
+        raise SL.Shut(404, "gone", "This link doesn't work.")
+    PL.standing(get_database(), row)
+    return row, PL.guest_id(at["visit_id"]), PL.party_id(row)
+
+
+_ROOM = ("id", "title", "status", "position", "position_at", "resume_at", "server_now", "control_mode", "can_control",
+         "is_host", "is_member", "created_at", "item_type", "item_id")
+_SONG = ("id", "track_id", "title", "artist", "album", "album_id", "artwork", "duration_ms", "may_play")
+
+
+def _as_guest(party, key):
+    """the room as a guest gets it: names, no numbers of anyone here"""
+    def who(p):
+        return {k: p[k] for k in ("name", "avatar_color", "guest") if p and p.get(k)}
+
+    def song(s):
+        out = {k: s.get(k) for k in _SONG}
+        out.update(profile=who(s.get("profile")), added_by=0, yours=bool(s.get("yours")),
+                   artwork=SL.picture_url(["album", "album", s["album_id"]], key) if s.get("album_id") else None)
+        return out
+
+    music = party["music"]
+    out = {k: party.get(k) for k in _ROOM}
+    out.update(
+        host_profile=who(party.get("host_profile")), host_profile_id=0,
+        members=[{"profile_id": n, "is_host": m["is_host"], "you": m["you"], "ready": True, "status": m["status"],
+                  "joined_at": m["joined_at"], "seen_at": m["seen_at"], "profile": who(m.get("profile"))}
+                 for n, m in enumerate(party["members"])],
+        messages=[{"id": m["id"], "profile_id": 0, "kind": m["kind"], "body": m["body"], "created_at": m["created_at"],
+                   "you": m["you"], "profile": who(m.get("profile"))} for m in party["messages"]],
+        music={**{k: music[k] for k in ("song_id", "adds", "finished", "rev", "can_add") if k in music},
+               **{k: [song(s) for s in music[k]] for k in ("songs", "suggestions") if k in music}})
+    return out
+
+
+def _shown(party, row, guest):
+    from api.player import _hydrate_party_profiles, _profiles_by_id
+    for s in [*party["music"].get("songs", []), *party["music"].get("suggestions", [])]:
+        s["yours"] = s["added_by"] == guest
+    return _as_guest(_hydrate_party_profiles(party, _profiles_by_id()), SL.picture_key(_secret(), row["id"]))
+
+
+def _room(row, rev=None):
+    from api.player import player_db
+    from core.player import parties
+    guest = PL.guest_id(row["visit_id"])
+    party = parties.get_party(player_db(), PL.party_id(row), guest, music_rev=rev)
+    if not party or party["status"] == "ended" or not party.get("music"):
+        raise SL.Shut(404, "gone", "This listening party is over.")
+    if not party["is_member"]:
+        party = parties.join_party(player_db(), PL.party_id(row), guest, ready=True)
+    return _shown(party, row, guest)
+
+
+def _in_room(work):
+    from core.player.parties import PartyError
+    try:
+        return work(*_here())
+    except SL.Shut as e:
+        return _shut(e)
+    except PartyError as e:
+        return jsonify({"success": False, "error": "not_now", "message": str(e)}), 400
+
+
+@bp.route("/api/shared/party", methods=["GET"])
+@public
+def party_room():
+    """the room as it is now. ``rev``: the queue they already have"""
+    return _in_room(lambda row, guest, party: jsonify({"success": True, "party": _room(
+        {**row, "visit_id": PL.visit_of(guest)}, request.args.get("rev", type=int))}))
+
+
+@bp.route("/api/shared/party/chat", methods=["POST"])
+@public
+def party_say():
+    def work(row, guest, party):
+        from api.player import player_db
+        from core.player import parties
+        if not PL.may_say(guest):
+            raise parties.PartyError("Slow down a little")
+        said = parties.post_message(player_db(), party, guest, request.get_json(silent=True))
+        return jsonify({"success": True, "message": {**said, "profile_id": 0, "profile": {"name": "You"}}})
+    return _in_room(work)
+
+
+@bp.route("/api/shared/party/find", methods=["GET"])
+@public
+def party_find():
+    """songs a guest could ask for, where the host lets others add"""
+    def work(row, guest, party):
+        from contextlib import closing
+
+        from api.player_listening import songs_of
+        from core.library2.quick_search import quick_search
+        if not PL.may_look(get_database(), row):
+            raise SL.Shut(403, "host_only", "Only the host adds songs here.")
+        q = str(request.args.get("q") or "").strip()[:100]
+        if len(q) < 2:
+            return jsonify({"success": True, "songs": []})
+        with closing(get_database()._get_connection()) as conn:
+            found = quick_search(conn, q, artists=0, albums=0, songs=60)["songs"]
+        key = SL.picture_key(_secret(), row["id"])
+        songs = [{**{k: s.get(k) for k in ("track_id", "title", "artist", "album", "duration_ms")},
+                  "artwork": SL.picture_url(["album", "album", s["album_id"]], key) if s.get("album_id") else None}
+                 for s in songs_of([s["id"] for s in found])[:25]]
+        return jsonify({"success": True, "songs": songs})
+    return _in_room(work)
+
+
+@bp.route("/api/shared/party/songs", methods=["POST"])
+@public
+def party_add():
+    """one song into the queue, or up as a suggestion, by what the host allows"""
+    def work(row, guest, party):
+        from api.player import player_db
+        from api.player_listening import songs_of
+        from core.player import listening
+        body = request.get_json(silent=True)
+        wanted = body.get("tracks") if isinstance(body, dict) else None
+        got = listening.add(player_db(), party, guest, songs_of((wanted if isinstance(wanted, list) else [])[:1]))
+        added = got.pop("added", None)
+        return jsonify({"success": True, "added": added, "party": _shown(got, row, guest)})
+    return _in_room(work)
+
+
+@bp.route("/api/shared/party/songs/<int:song_id>", methods=["POST"])
+@public
+def party_take_back(song_id):
+    """a song of their own that hasn't played yet"""
+    def work(row, guest, party):
+        from api.player import player_db
+        from core.player import listening
+        body = request.get_json(silent=True)
+        action = "remove" if not isinstance(body, dict) or body.get("action") != "dismiss" else "dismiss"
+        return jsonify({"success": True, "party": _shown(
+            listening.change_song(player_db(), party, guest, song_id, action), row, guest)})
+    return _in_room(work)
+
+
+@bp.route("/api/shared/party/leave", methods=["POST"])
+@public
+def party_leave():
+    def work(row, guest, party):
+        PL.put_out(get_database(), party, PL.visit_of(guest))
+        return jsonify({"success": True})
+    return _in_room(work)
 
 
 @bp.route("/share/<token>", methods=["GET"])

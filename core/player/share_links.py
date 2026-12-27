@@ -20,6 +20,10 @@ recorded nowhere. it sees through the eyes of whoever made the link, narrowed to
 playing, and only the titles in the link. whatever that person loses (a library,
 a rating, the right to share), the link loses with it.
 
+a listening party's link stands too, for as long as the party does: whoever
+opens it is a guest in the room (core/player/party_links.py). it plays the
+songs in the room's queue.
+
 another server can *claim* a playlist link: the first one to sign a claim with
 its connect identity (core/connect/identity.py) is the only one that may follow
 it. every other server that asks for the list is told so. it's about following
@@ -55,12 +59,14 @@ HEADER = "X-Share-Key"
 PICTURE_ARG = "share_pic"
 PERMISSION = "share.links"
 PLAYLIST_KIND = "playlist"
+PARTY_KIND = "party"            # its mode too
 # a playlist link's two kinds: the list of songs only, or playing from here.
 # a row with no mode is a one-time link
 MODES = ("mirror", "stream")
 OPEN_FOR = 24 * 3600
 WATCH_FOR = 24 * 3600
 KEPT_FOR = 7 * 24 * 3600        # an ended link stays in the list this long
+SAID_LONG = 4096                # what a party's guest may send at once
 MAX_WAITING = 100               # links one person can have open at once
 CHECK_EVERY = 10.0              # a long download asks if its link still stands
 _FIRST_ID = 1_000_000           # friends' servers have the ids above this
@@ -73,6 +79,15 @@ VISIT_ROUTES: Dict[str, Any] = {
     "/api/player/tracks/<item_type>/<path:item_id>": lambda a: (a["item_type"], str(a["item_id"])),
     "/api/player/subtitle/<item_type>/<path:item_id>": lambda a: (a["item_type"], str(a["item_id"])),
     "/api/player/lyrics/track/<int:track_id>": lambda a: ("track", str(a["track_id"])),
+}
+# and what a party link's visitor may ask of the room they're in
+PARTY_ROUTES: Dict[str, Tuple[str, ...]] = {
+    "/api/shared/party": ("GET", "HEAD"),
+    "/api/shared/party/find": ("GET", "HEAD"),
+    "/api/shared/party/chat": ("POST",),
+    "/api/shared/party/songs": ("POST",),
+    "/api/shared/party/songs/<int:song_id>": ("POST",),
+    "/api/shared/party/leave": ("POST",),
 }
 PICTURE_ROUTES: Dict[str, Any] = {
     "/api/video/poster/<kind>/<int:item_id>": lambda a: (a["kind"], int(a["item_id"])),
@@ -118,7 +133,9 @@ def ensure_tables(cursor) -> None:
     # a standing link's visits: each opening is one, with its own day
     cursor.execute("CREATE TABLE IF NOT EXISTS share_link_visits ("
                    "id INTEGER PRIMARY KEY AUTOINCREMENT, link_id INTEGER NOT NULL, "
-                   "visit_hash TEXT NOT NULL UNIQUE, created_at REAL NOT NULL, visit_until REAL NOT NULL)")
+                   "visit_hash TEXT NOT NULL UNIQUE, created_at REAL NOT NULL, visit_until REAL NOT NULL, name TEXT)")
+    if "name" not in {r[1] for r in cursor.execute("PRAGMA table_info(share_link_visits)").fetchall()}:
+        cursor.execute("ALTER TABLE share_link_visits ADD COLUMN name TEXT")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_share_link_visits_link ON share_link_visits (link_id)")
 
 
@@ -159,17 +176,25 @@ def by_visit(db, key: Any) -> Optional[Dict[str, Any]]:
     # a standing link's visits live in their own table, one per opening; the
     # link wears this visit's hours, so state() judges the visit, not the link
     with db._get_connection() as conn:
-        hit = conn.execute("SELECT link_id, created_at, visit_until FROM share_link_visits WHERE visit_hash = ?",
+        hit = conn.execute("SELECT link_id, created_at, visit_until, id FROM share_link_visits WHERE visit_hash = ?",
                            (_hash(key),)).fetchone()
     if hit is None:
         return None
     row = by_id(db, hit[0])
-    return {**row, "opened_at": hit[1], "visit_until": hit[2]} if row is not None else None
+    return {**row, "opened_at": hit[1], "visit_until": hit[2], "visit_id": hit[3]} if row is not None else None
+
+
+def is_standing(row: Mapping[str, Any]) -> bool:
+    """a link that opens as often as it's asked: a playlist's or a party's"""
+    return row.get("mode") is not None
 
 
 def is_playlist(row: Mapping[str, Any]) -> bool:
-    """a standing playlist link, not a one-time one"""
-    return row.get("mode") is not None
+    return row.get("mode") in MODES
+
+
+def is_party(row: Mapping[str, Any]) -> bool:
+    return row.get("mode") == PARTY_KIND
 
 
 def state(row: Mapping[str, Any], now: Optional[float] = None) -> str:
@@ -178,7 +203,7 @@ def state(row: Mapping[str, Any], now: Optional[float] = None) -> str:
     now = time.time() if now is None else now
     if row["ended_at"] is not None:
         return "ended"
-    if is_playlist(row):
+    if is_standing(row):
         if row["opened_at"] is not None and row["visit_until"] is not None and now < row["visit_until"]:
             return "open"
         return "live"
@@ -197,7 +222,7 @@ def create(db, profile_id: int, kind: str, ref_id: Any, season: Any = None, *,
     if found is None:
         raise Shut(404, "nothing_to_play", "There's nothing there to play yet, so there's nothing to share.")
     mine = [r for r in _rows(db, "WHERE profile_id = ? AND ended_at IS NULL", (int(profile_id),))
-            if not is_playlist(r) and state(r, now) != "ended"]
+            if not is_standing(r) and state(r, now) != "ended"]
     if len(mine) >= MAX_WAITING:
         raise Shut(429, "too_many", f"You have {MAX_WAITING} links going. End some first.")
     token = secrets.token_urlsafe(24)
@@ -231,6 +256,7 @@ def end(db, link_id: int, *, now: Optional[float] = None) -> bool:
     """ending a link ends it everywhere at once: its visits die with it,
     and so does any server's claim on it"""
     at = time.time() if now is None else now
+    row = by_id(db, link_id)
     with db._get_connection() as conn:
         done = conn.execute("UPDATE share_links SET ended_at = ?, claimed_by = NULL, claimed_key = NULL, "
                             "claimed_at = NULL, claim_cleared_at = ? WHERE id = ? AND ended_at IS NULL",
@@ -239,6 +265,9 @@ def end(db, link_id: int, *, now: Optional[float] = None) -> bool:
         conn.commit()
     with _seen_lock:
         _seen.pop(int(link_id), None)
+    if done and row is not None and is_party(row):
+        from core.player import party_links
+        party_links.everyone_out(row)
     return bool(done)
 
 
@@ -298,6 +327,7 @@ def become(g, db, row: Mapping[str, Any]) -> None:
     # minted under it can be held to that visit's day, not the link's last
     g.share_visit = {"id": int(row["id"]), "profile_id": int(row["profile_id"]), "hidden": hidden,
                      "kind": row["kind"], "mode": row.get("mode"), "visit_until": row.get("visit_until"),
+                     "visit_id": row.get("visit_id"),
                      "items": {(i["type"], i["id"]): i for i in live_items(db, row)}}
     g.device_auth = True
     g.device = {"id": None, "name": "Shared link", "platform": "", "app": "Shared link", "kind": "player",
@@ -331,10 +361,10 @@ def play_as(g, db, profile_id: int, item_type: str, item_id: str) -> bool:
     row = by_id(db, link_id) if link_id is not None else None
     if row is None:
         return False
-    if is_playlist(row):
+    if is_standing(row):
         # a standing link has no single visit to be open: the address is good
         # while the link stands and some visit it made is still in its day
-        if row["ended_at"] is not None or row["mode"] != "stream":
+        if row["ended_at"] is not None or row["mode"] not in ("stream", PARTY_KIND):
             return False
         with db._get_connection() as conn:
             live = conn.execute("SELECT 1 FROM share_link_visits WHERE link_id = ? AND visit_until > ? LIMIT 1",
@@ -366,7 +396,11 @@ def playlist_row(db, row: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
 
 def standing(db, row: Mapping[str, Any]) -> None:
     """a playlist link stands while its maker may still share and the
-    playlist is still there. raises Shut when it has fallen"""
+    playlist is still there, a party's while the party goes on. raises Shut
+    when it has fallen"""
+    if is_party(row):
+        from core.player import party_links
+        return party_links.standing(db, row)
     _sharer(db, row["profile_id"])
     if playlist_row(db, row) is None:
         raise _gone()
@@ -470,6 +504,9 @@ def live_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """what a link plays, settled now: a one-time link's were frozen when it
     opened; a playlist link's are the playlist as it stands. a mirror link
     plays nothing at all"""
+    if is_party(row):
+        from core.player import party_links
+        return party_links.items(db, row)
     if not is_playlist(row):
         return items(row)
     return playlist_items(db, row) if row["mode"] == "stream" else []
@@ -674,7 +711,7 @@ def look(g, db, token: Any) -> Dict[str, Any]:
     row = by_token(db, token)
     if row is None or row["ended_at"] is not None:
         raise _gone()
-    if is_playlist(row):
+    if is_standing(row):
         # a standing link is never used up and never runs out: it looks the
         # same the hundredth time as the first
         standing(db, row)
@@ -688,13 +725,17 @@ def look(g, db, token: Any) -> Dict[str, Any]:
     return row
 
 
-def open_link(g, db, token: Any, *, now: Optional[float] = None) -> Tuple[Dict[str, Any], str]:
+def open_link(g, db, token: Any, *, now: Optional[float] = None, name: Any = None) -> Tuple[Dict[str, Any], str]:
     """(the link, the visit key). a one-time link opens once, and what it
-    plays is settled here; a standing playlist link opens every time"""
+    plays is settled here; a standing one opens every time. ``name``: who's
+    coming, for a party"""
     now = time.time() if now is None else now
     found = by_token(db, token)
     if found is not None and is_playlist(found):
         return _open_playlist(g, db, found, now=now)
+    if found is not None and is_party(found):
+        from core.player import party_links
+        return party_links.open_link(g, db, found, name, now=now)
     row = look(g, db, token)
     found = I.build(row["kind"], row["ref_id"], row["season"])
     if found is None:
@@ -767,9 +808,22 @@ def enter(g, request, db, secret: bytes) -> None:
     raises Shut for every route and every title that isn't the link's"""
     rule = request.url_rule.rule if request.url_rule else None
     args = request.view_args or {}
+    key = request.headers.get(HEADER)
+    if key is not None and rule in PARTY_ROUTES:
+        # the room takes a few words from its guests, never a big body
+        long = request.content_length
+        if request.method not in PARTY_ROUTES[rule] or \
+                (request.method == "POST" and (long is None or long > SAID_LONG)):
+            raise _gone("not_shared")
+        row = by_visit(db, key)
+        if row is None or state(row) != "open":
+            raise Shut(410, "over", "You're not in this listening party any more.")
+        if not is_party(row):
+            raise _gone("not_shared")
+        become(g, db, row)
+        return
     if request.method not in ("GET", "HEAD"):
         raise _gone("not_shared")
-    key = request.headers.get(HEADER)
     if key is not None:
         if rule not in VISIT_ROUTES:
             raise _gone("not_shared")
@@ -792,6 +846,10 @@ def enter(g, request, db, secret: bytes) -> None:
     if "index" in args:                        # a frame of the title itself
         check_item(g.share_visit, kind, ident)
     elif (kind, ident) not in _pictures(row, g.share_visit["items"].values()):
+        if is_party(row) and kind == "album":
+            from core.player import party_links
+            if party_links.album_shows(db, row, ident):
+                return
         raise _gone("not_shared")
 
 
@@ -861,8 +919,9 @@ def playing(link_id: int) -> Optional[Tuple[str, str]]:
     return (at[1], at[2]) if at and time.monotonic() - at[0] < SEEN_FOR else None
 
 
-__all__ = ["HEADER", "PICTURE_ARG", "PERMISSION", "PLAYLIST_KIND", "MODES", "VISIT_ROUTES", "PICTURE_ROUTES",
-           "Shut", "ensure_tables", "by_id", "by_token", "by_visit", "state", "is_playlist", "create", "listed",
+__all__ = ["HEADER", "PICTURE_ARG", "PERMISSION", "PLAYLIST_KIND", "PARTY_KIND", "MODES", "VISIT_ROUTES",
+           "PARTY_ROUTES", "PICTURE_ROUTES", "Shut", "ensure_tables", "by_id", "by_token", "by_visit", "state",
+           "is_standing", "is_playlist", "is_party", "create", "listed",
            "end", "about", "items", "live_items", "virtual_id", "link_id_of", "current", "become", "check_item",
            "play_as", "playlist_row", "standing", "playlist_items", "playlist_metadata", "create_playlist",
            "rotate", "claimed", "claim", "clear_claim", "signed_at", "taken", "verify_server", "server_may_read",

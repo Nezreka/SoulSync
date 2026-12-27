@@ -29,6 +29,7 @@ ADDS = ("host", "suggest", "everyone")
 MAX_SONGS = 500
 KEEP_PLAYED = 20            # what stays before the song that's on, once the queue is full
 MAX_SUGGESTIONS = 20        # waiting, per person
+MAX_GUEST_AHEAD = 10        # songs of one guest by link that are still to come
 
 EMPTY_AFTER_SEC = 10 * 60.0  # nobody's player asked for this long: over
 HOST_GONE_SEC = 5 * 60.0     # the host's player went quiet: someone who's here steers
@@ -101,7 +102,7 @@ def about(conn: Any, party: Dict[str, Any], *, rev: Optional[int] = None, full: 
     music = _music(conn, party["id"])
     if not music:
         return None
-    mine = party["is_host"] or party["control_mode"] == "everyone" or music["adds"] == "everyone"
+    mine = party["can_control"] or music["adds"] == "everyone"
     out = {**music, "can_add": "yes" if mine else ("suggest" if music["adds"] == "suggest" else "no")}
     if not full:
         song = conn.execute(f"SELECT {_SONG} FROM {SONGS_TABLE} WHERE id = ?", (music["song_id"],)).fetchone()
@@ -149,7 +150,9 @@ def catch_up(conn: Any, row: Any, now: float) -> Any:
         return row
     party_id, host_id, status = row[0], int(row[1]), row[7]
     position, position_at = float(row[10]), float(row[11])
-    seen = conn.execute(f"SELECT profile_id, seen_at FROM {P.MEMBERS_TABLE} WHERE party_id = ? ORDER BY joined_at",
+    # a guest by link (below zero) doesn't keep a room going, or take it over
+    seen = conn.execute(f"SELECT profile_id, seen_at FROM {P.MEMBERS_TABLE} WHERE party_id = ? AND profile_id > 0 "
+                        "ORDER BY joined_at",
                         (party_id,)).fetchall()
     if not seen or now - max(float(s[1]) for s in seen) > EMPTY_AFTER_SEC:
         conn.execute(f"UPDATE {P.PARTIES_TABLE} SET status = 'ended', updated_at = ? WHERE id = ?", (now, party_id))
@@ -263,7 +266,7 @@ class _Room:
                             (self.id, self.me)).fetchone()
         if not here and not self.host:
             raise PartyError("Join the listening party first")
-        self.steers = self.host or row[9] == "everyone"
+        self.steers = self.host or (row[9] == "everyone" and self.me > 0)
         self.status, self.position_at = row[7], float(row[11])
         self.position = P._compute_live_position(row[7], float(row[10]), self.position_at, now)
         self.music = _music(conn, self.id) or {"song_id": None, "adds": "host", "finished": True, "rev": 0}
@@ -383,6 +386,11 @@ def add(db: Any, party_id: str, profile_id: int, songs: List[Dict[str, Any]], *,
             _say(conn, room.id, room.me, f"Suggested {_count(len(songs[:space]))}", t)
             room.changed()
             return {**room.done(), "added": "suggested"}
+        if room.me < 0:
+            ahead = sum(1 for s in room.songs[room.at + 1:] if s["added_by"] == room.me)
+            songs, where = songs[:max(0, MAX_GUEST_AHEAD - ahead)], "end"
+            if not songs:
+                raise PartyError("You have enough songs coming up for now")
         first = _into_queue(room, songs, by=room.me, play_next=where in ("next", "now"))
         if where == "now" and room.steers:
             room.songs = _songs(conn, room.id)
