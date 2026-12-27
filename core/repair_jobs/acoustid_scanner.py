@@ -303,6 +303,10 @@ class AcoustIDScannerJob(RepairJob):
     }
     auto_fix = False  # User chooses fix action per finding
     supports_file_scope = True
+    # a first pass over a big library fingerprints every file (days): it works
+    # a turn at a time and lets the other jobs in, and the next turn carries on
+    # from the checkpoint. A scoped run (artist, listed files) is never sliced
+    resumes_by_itself = True
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -510,6 +514,12 @@ class AcoustIDScannerJob(RepairJob):
             for i, (track_id, track_info) in enumerate(track_iter):
                 if context.check_stop():
                     save_progress(last_completed_id)
+                    return result
+                if whole_pass and i and callable(turn_over := getattr(context, 'slice_over', None)) and turn_over():
+                    # turn over: saved where it is, the worker gives it the next
+                    # turn once the queued jobs have run
+                    save_progress(last_completed_id)
+                    result.end_slice()
                     return result
                 if i % 10 == 0 and context.wait_if_paused():
                     save_progress(last_completed_id)
