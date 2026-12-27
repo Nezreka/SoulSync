@@ -1111,7 +1111,7 @@
     "type": "string"
   },
   "mcp.allow_delete": {
-    "label": "Let them delete music files",
+    "label": "Let them delete files",
     "help": "Off, no MCP tool can remove a file from your library.",
     "type": "boolean"
   },

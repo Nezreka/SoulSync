@@ -10251,10 +10251,11 @@ class MusicDatabase:
                 # Why a RUN failed. Runs were hardcoded 'completed', so the
                 # history tab could not distinguish a clean scan from a crash.
                 cursor.execute("ALTER TABLE repair_job_runs ADD COLUMN error_text TEXT")
+                logger.info("Added error_text column to repair_job_runs")
             if 'log_json' not in run_cols:
                 # what the run said while it ran: gone with the process before
                 cursor.execute("ALTER TABLE repair_job_runs ADD COLUMN log_json TEXT")
-                logger.info("Added error_text column to repair_job_runs")
+                logger.info("Added log_json column to repair_job_runs")
 
             # The dedup lookup filters on (entity_type, entity_id) and on
             # file_path once per candidate item of every scan; both were full

@@ -236,6 +236,34 @@ def test_an_automation_keeps_its_webhook_when_the_rest_of_it_changes(ask):
         db.delete_automation(rid)
 
 
+def test_a_webhook_of_any_kind_keeps_its_login_to_itself(ask):
+    # its key can be in the address, in a header or in the body, not only in
+    # a field that says so
+    db = web_server.get_database()
+    rid = db.create_automation(name='post it', trigger_type='schedule', trigger_config='{"interval": 6, "unit": "hours"}',
+                               action_type='notify_only', action_config='{}', profile_id=1)
+    sent = {'url': 'https://hooks.example.com/services/CANARY-1', 'headers': 'Authorization: Bearer CANARY-2',
+            'payload_template': '{"token": "CANARY-3", "title": "{name}"}', 'message': 'done'}
+    try:
+        assert web_server.app.test_client().put(f'/api/automations/{rid}', json={
+            'then_actions': [{'type': 'webhook', 'config': sent}]}).status_code == 200
+        status, data = ask('GET', 'automations', query={'item': rid})
+        steps = data['settings']['then_actions']
+        assert status == 200 and 'CANARY' not in json.dumps(data)
+        steps[0]['config']['message'] = 'all done'
+        out = _change(ask, 'automations', item=rid, changes={'then_actions': steps})
+        assert out['changed'] and 'CANARY' not in json.dumps(out)
+        from core.notify import vault
+        kept = vault.decrypt_steps(db.get_automation(rid)['then_actions'])[0]['config']
+        assert kept == {**sent, 'message': 'all done'}
+        other = [{'type': 'webhook', 'config': {**steps[0]['config'], 'payload_template': '{"token": "theirs"}'}}]
+        assert 'settings page' in _why(ask('PATCH', 'automations', item=rid, changes={'then_actions': other}))
+        # a body with nothing but variables is no secret
+        assert SA._shown('payload_template', '{"message": "{status}", "user": "{name}"}').startswith('{')
+    finally:
+        db.delete_automation(rid)
+
+
 # ---- items --------------------------------------------------------------------
 
 def test_an_item_is_added_changed_and_only_removed_after_a_yes(ask):
@@ -359,6 +387,13 @@ def test_an_ai_gets_no_way_around_the_delete_switch(ask):
         ('PATCH', 'automations', {'item': rid, 'changes': {'enabled': True}}),
         ('PATCH', 'automations', {'item': rid, 'changes': {'action_config': {'quarantine': True}}}),
         ('POST', 'automations', {'values': {**sweep, 'action_type': 'run_duplicate_cleaner'}}),
+        # movies and shows too
+        ('POST', 'automations', {'values': {**sweep, 'action_type': 'video_purge_recycle_bin'}}),
+        ('POST', 'automations', {'values': {**sweep, 'action_type': 'video_run_repair_job',
+                                            'action_config': {'job_id': 'orphaned_downloads'}}}),
+        ('PATCH', 'video_maintenance_jobs', {'item': 'orphaned_downloads', 'changes': {'enabled': True}}),
+        ('PATCH', 'video_organization', {'changes': {'recycle_deletes': False}}),
+        ('PATCH', 'video_organization', {'changes': {'recycle_keep_days': 1}}),
         ('PATCH', 'quality_profiles', {'item': 1, 'changes': {'lossy_copy_delete_original': True}}),
         ('POST', 'quality_profiles', {'values': {**base, 'name': 'x', 'lossy_copy_delete_original': True}}),
     ]
@@ -377,6 +412,11 @@ def test_an_ai_gets_no_way_around_the_delete_switch(ask):
         config.set('mcp.allow_delete', True)
         status, out = ai('PATCH', 'maintenance_jobs', item='expired_download_cleaner', changes={'dry_run': False})
         assert status == 200 and out['would_change'] and not out['changed']
+        sweeps = {'values': {**sweep, 'action_type': 'run_duplicate_cleaner'}}
+        had = len(db.get_automations())
+        status, out = ai('POST', 'automations', **sweeps)
+        assert status == 200 and out['would_add'] and not out['added'] and len(db.get_automations()) == had
+        assert ai('PATCH', 'automations', item=rid, changes={'enabled': True})[1]['would_change']
     finally:
         db.delete_automation(rid)
 

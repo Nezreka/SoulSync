@@ -283,6 +283,9 @@ HISTORIES: Dict[str, str] = {
            " writer, run_id, trail, by_profile, occurred_at FROM lib2_external_id_history)",
 }
 _ID_KINDS = {"album": "release_group"}
+# a backup's changes are written later than they happened. ids are always
+# written as they happen, and there are millions of them without an index by time
+_NEWEST = {"values": "h.occurred_at DESC, h.id DESC", "ids": "h.id DESC"}
 _TAKEN_BACK = {"values": "EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id)", "ids": "0"}
 
 
@@ -316,7 +319,7 @@ def changes(conn: Any, *, limit: int = 200, offset: int = 0, history: str = "val
     where, params = _asked(history, **asked)
     found = _dicts(conn.execute(
         f"SELECT h.*, {_TAKEN_BACK[history]} AS reverted FROM {HISTORIES[history]} h WHERE {where}"
-        " ORDER BY h.occurred_at DESC, h.id DESC LIMIT ? OFFSET ?", (*params, int(limit), int(offset))))
+        f" ORDER BY {_NEWEST[history]} LIMIT ? OFFSET ?", (*params, int(limit), int(offset))))
     kinds = {theirs: ours for ours, theirs in _ID_KINDS.items()}
     return [{**row, "entity_type": kinds.get(row["entity_type"], row["entity_type"])} for row in found]
 

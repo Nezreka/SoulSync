@@ -540,10 +540,10 @@ export function ApiView({ store }: { store: SettingsStore }) {
           <Row
             sub
             off={!enabled('mcp')}
-            label="Let them delete music files"
+            label="Let them delete files"
             htmlFor="mcp-allow-delete"
             help="Off, no MCP tool can remove a file from your library."
-            more="On, an admin key can delete one wrong file at a time, and run the fixes and jobs that remove files. The app is told to show you the file and ask first. Deleted files go to the deleted-files folder and can be put back. Only this page can change it, an AI can't."
+            more="On, an admin key can delete one wrong file at a time, and let fixes, jobs and automations remove files. The app is told to show you the file and ask first. Deleted files go to the deleted-files folder and can be put back. Only this page can change it, an AI can't."
           >
             <Switch
               id="mcp-allow-delete"

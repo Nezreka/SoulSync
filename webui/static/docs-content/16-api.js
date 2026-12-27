@@ -4931,7 +4931,7 @@ Every tool call runs as the matching \`/api/v1\` request with your key, so the u
 - An **admin** key gets all 70 tools.
 - A **read** key only gets the tools that look things up. Maintenance, the metadata history, the logs and the settings are not among them, they name files on disk. A write tool still answers \`403\` if one is ever called with a read key.
 - API keys and passwords can't be read or set, whatever the key: a client only sees whether one is stored. Making or deleting profiles, cancel-all, blocklist clears and fixing all findings are never tools.
-- **No tool removes a music file** until a person turns on **Let them delete music files** next to the MCP switch in the settings. That holds for \`delete_song_file\`, for the answers of \`fix_finding\` that remove a file, and for running a job that is set to remove files by itself. While it is off, no setting that makes SoulSync delete music files by itself can be turned on over MCP either. No tool and no API key can turn it on, \`PATCH /api/v1/settings\` refuses it too.
+- **No tool removes a file** until a person turns on **Let them delete files** next to the MCP switch in the settings. That holds for \`delete_song_file\`, for the answers of \`fix_finding\` that remove a file, and for running a job that is set to remove files by itself. While it is off, no setting that makes SoulSync delete files by itself can be turned on over MCP either, for music or for movies and shows. No tool and no API key can turn it on, \`PATCH /api/v1/settings\` refuses it too.
 
 ## Tools
 

@@ -466,9 +466,14 @@ def _config() -> Settings:
 # ── what isn't shown, and what isn't taken ───────────────────────────────────
 
 _SIGN_IN = re.compile(r"(://)[^/@\s]+@")        # http://name:password@host
+# "token": "abc" in the body a webhook sends: its address and headers come
+# hidden from the route, the body doesn't. "{name}" is only a variable
+_KEY_IN_BODY = re.compile(r'"[^"]*(token|key|user|secret|password|auth)[^"]*"\s*:\s*"[^"{]', re.IGNORECASE)
 
 
 def _secret(name: str, value: Any) -> bool:
+    if name == "payload_template":
+        return isinstance(value, str) and bool(_KEY_IN_BODY.search(value))
     return is_secret(name) and not isinstance(value, bool)
 
 
@@ -486,9 +491,9 @@ def _shown(name: str, value: Any) -> Any:
 def _taken(name: str, value: Any, now: Any) -> Any:
     """a value somebody sent, with the secrets it only says "stored" for put
     back from how it stands. any other secret is refused"""
+    if isinstance(value, str) and value == _shown(name, now):
+        return now
     if _secret(name, value):
-        if value == _shown(name, now):
-            return now
         raise Refused(f"{name} is a key, a password or a sign-in. Those aren't set here: open the settings page and "
                       "type it in there.")
     if isinstance(value, dict):
@@ -501,8 +506,6 @@ def _taken(name: str, value: Any, now: Any) -> Any:
         return [was[seen.index(entry)] if entry in seen
                 else _taken("", entry, was[i] if len(was) == len(value) else None) for i, entry in enumerate(value)]
     if isinstance(value, str) and _SIGN_IN.search(value):
-        if value == _shown(name, now):
-            return now
         raise Refused(f"{name} has a password in the address. Type it in on the settings page.")
     return value
 
@@ -539,15 +542,26 @@ def _careful(key: str, value: Any) -> bool:
         key.startswith(("security.", "mcp.")) or not isinstance(value, bool))
 
 
-# ── what would remove music files ────────────────────────────────────────────
+# ── what would remove files ──────────────────────────────────────────────────
 
-_CLEANING = ("run_duplicate_cleaner", "clear_quarantine", "library_cleanup", "full_cleanup")
+_CLEANING = ("run_duplicate_cleaner", "clear_quarantine", "library_cleanup", "full_cleanup",
+             "video_full_cleanup", "video_purge_recycle_bin", "video_clean_youtube_episodes")
+# the video jobs that take files away instead of filing findings
+_VIDEO_CLEANERS = ("orphaned_downloads", "leaving_soon")
 # after converting, and what empties the deleted files
-_CLEANS = re.compile(r"(delete_original|deleted_keep_days)$")
+_CLEANS = re.compile(r"(delete_original|deleted_keep_days|recycle_keep_days)$")
+
+
+def _cleans(name: str, value: Any, was: Any) -> bool:
+    if name.endswith("recycle_deletes"):
+        return value is False and was is not False      # what is deleted is gone at once
+    if not value or value == was or not _CLEANS.search(name):
+        return False
+    return value is True or not (was and value > was)   # kept longer is fine
 
 
 def _removes_files(area_id: str, item: Any, now: Settings, changes: Settings) -> bool:
-    """whether a change lets soulsync remove music files without a person"""
+    """whether a change lets soulsync remove files without a person"""
     from core.repair_fix_kinds import takes_a_file
 
     from .repair import _repair_worker
@@ -556,22 +570,27 @@ def _removes_files(area_id: str, item: Any, now: Settings, changes: Settings) ->
         return "delete" in job.get("library_v2_effects", ()) and _job_acts(item, now, changes)
     if area_id == "maintenance_auto_fix":
         return changes.get("auto_fix") is True and takes_a_file(str(item))
+    if area_id == "video_maintenance_jobs":
+        return item in _VIDEO_CLEANERS and (changes.get("enabled") is True or "older_than_days" in changes)
     if area_id == "automations":
         does = {**now, **changes}
         if changes.get("enabled") is False or not {"enabled", "action_type", "action_config"} & changes.keys():
             return False
+        one = (does.get("action_config") or {}).get("job_id")
+        if does.get("action_type") == "video_run_repair_job":
+            return one in _VIDEO_CLEANERS       # "all" runs the ones that are on anyway
         if does.get("action_type") != "run_repair_job":
             return does.get("action_type") in _CLEANING
-        worker, one = _repair_worker(), (does.get("action_config") or {}).get("job_id")
+        worker = _repair_worker()
         return any("delete" in worker.changes_without_asking(job)
                    for job in ([one] if one else [j["job_id"] for j in worker.get_all_job_info()]))
-    return any(value and value != now.get(name) and _CLEANS.search(name) for name, value in changes.items())
+    return any(_cleans(name, value, now.get(name)) for name, value in changes.items())
 
 
 def _files_stay(area_id: str, item: Any, now: Settings, changes: Settings) -> None:
     off = files_must_stay()
     if off and _removes_files(area_id, item, now, changes):
-        raise Refused(f"That would let SoulSync remove music files by itself. {off}", 403)
+        raise Refused(f"That would let SoulSync remove files by itself. {off}", 403)
 
 
 # ── a change ─────────────────────────────────────────────────────────────────
@@ -742,7 +761,8 @@ def register_routes(bp):
                 changes = _checked(asked, before, says)
                 ask_first = area.careful(item, before, changes) if callable(area.careful) else area.careful
             _files_stay(area_id, item, before, changes)
-            ask_first = ask_first or any(_careful(k, v) for k, v in changes.items())
+            ask_first = ask_first or any(_careful(k, v) for k, v in changes.items()) \
+                or _removes_files(area_id, item, before, changes)
             if ask_first and body.get("confirmed") is not True:
                 return {"changed": [], "would_change": _steps(before, {**before, **changes}, sorted(changes)),
                         "note": "Nothing was changed. This is about who gets in, where SoulSync finds its files and "
@@ -760,8 +780,9 @@ def register_routes(bp):
     @bp.route("/settings/areas/<area_id>", methods=["POST"])
     @require_api_key
     def add_settings_item(area_id):
-        """{values: {...}}: a new item for an area that has items"""
-        values = _body().get("values")
+        """{values: {...}, confirmed?}: a new item for an area that has items"""
+        body = _body()
+        values = body.get("values")
 
         def work():
             area = _area(area_id)
@@ -770,6 +791,10 @@ def register_routes(bp):
             if not isinstance(values, dict) or not values:
                 raise Refused("values is an object: {setting: value}. An item that is there shows which it can have.")
             _files_stay(area_id, None, {}, values)
+            if body.get("confirmed") is not True and _removes_files(area_id, None, {}, values):
+                return {"added": [], "would_add": _shown("", values),
+                        "note": "Nothing was added. This removes files by itself: show it to the person and send it "
+                                "again with confirmed once they agreed."}
             had = {str(row.get(area.key)) for row in _rows(area)}
             _ask(area.add, _taken("", values, None))
             new = [row for row in _rows(area) if str(row.get(area.key)) not in had]

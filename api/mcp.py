@@ -68,7 +68,7 @@ def enabled() -> bool:
 
 
 def files_must_stay() -> Optional[str]:
-    """why the request that is running may not remove a music file, or None.
+    """why the request that is running may not remove a file, or None.
     an ai may only with the switch in settings, which no tool and no key can
     turn; everything else that asks was allowed to before"""
     from api.relay import FROM_MCP

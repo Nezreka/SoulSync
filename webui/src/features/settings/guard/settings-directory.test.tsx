@@ -124,7 +124,8 @@ it('core/settings_directory.json says what the page says', async () => {
   const next = `${JSON.stringify(Object.fromEntries([...found].sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`;
   if (WRITE) writeFileSync(PATH, next);
   expect(
-    existsSync(PATH) && readFileSync(PATH, 'utf8') === next,
+    // git writes it with \r\n on windows
+    existsSync(PATH) && readFileSync(PATH, 'utf8').replaceAll('\r\n', '\n') === next,
     'the page has a setting that core/settings_directory.json has not, or names one differently: record it again (see the head of this file)',
   ).toBe(true);
 }, 300_000);

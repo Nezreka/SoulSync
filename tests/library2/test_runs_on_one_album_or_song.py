@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -114,7 +115,7 @@ def test_fake_lossless_measures_only_the_asked_files(lib, monkeypatch):
     from core.repair_jobs import fake_lossless_detector as job
     measured, retired = [], []
     monkeypatch.setattr(job, "_is_ffprobe_available", lambda: True)
-    monkeypatch.setattr(job, "_analyze_file", lambda path: measured.append(path.rsplit("/", 1)[1]))
+    monkeypatch.setattr(job, "_analyze_file", lambda path: measured.append(Path(path).name))
     monkeypatch.setattr(job, "retire_unmeasured_findings", lambda _db: retired.append(1))
     lib.run("fake_lossless_detector", SONG)
     assert measured == ["1.flac"] and not retired
@@ -132,15 +133,15 @@ def test_a_scoped_run_walks_only_the_folders_of_its_files(lib, monkeypatch):
 
     def walk(root):
         for folder, dirs, files in real(root):
-            walked.append(folder.removeprefix(str(lib.root)))
+            walked.append(Path(folder).relative_to(lib.root).as_posix())
             yield folder, dirs, files
 
     monkeypatch.setattr(filesystem_subjects, "walk_library", walk)
-    wanted = str(lib.root / "a/one/new.flac")
+    wanted = lib.root / "a/one/new.flac"
     context = SimpleNamespace(db=lib.db, config_manager=lib.config, transfer_folder=str(lib.root),
-                              scope={"file_paths": [wanted]}, check_stop=lambda: False)
-    assert filesystem_subjects.filesystem_audio_files(context) == [wanted]
-    assert walked == ["", "/a", "/a/one"]
+                              scope={"file_paths": [str(wanted)]}, check_stop=lambda: False)
+    assert [Path(p) for p in filesystem_subjects.filesystem_audio_files(context)] == [wanted]
+    assert walked == [".", "a", "a/one"]
 
 
 def test_quality_info_is_read_for_the_asked_files(lib, monkeypatch):

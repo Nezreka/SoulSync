@@ -374,9 +374,11 @@ API_TOOLS: List[Tool] = [
           "item": ITEM, "confirmed": CONFIRMED}, ("area", "changes"), destructive=True),
     _api("add_settings_item", "Add to the settings",
          "Add an automation, a quality profile, a news feed, a video library or another item to an area that has them. "
-         "get_settings on an item that is there shows what one looks like.",
+         "get_settings on an item that is there shows what one looks like. One that removes files by itself says so "
+         "first and needs confirmed.",
          "POST", "/settings/areas/{area}",
-         {"area": AREA, "values": _desc({"type": "object"}, "{setting: value} of the new item")}, ("area", "values")),
+         {"area": AREA, "values": _desc({"type": "object"}, "{setting: value} of the new item"),
+          "confirmed": CONFIRMED}, ("area", "values")),
     _api("remove_settings_item", "Remove from the settings",
          "Take an item out of an area. Without confirmed it only shows what would go. It doesn't come back.",
          "DELETE", "/settings/areas/{area}", {"area": AREA, "item": ITEM, "confirmed": CONFIRMED}, ("area", "item"),

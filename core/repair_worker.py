@@ -356,16 +356,27 @@ def _findings_library_clause() -> str:
 
 def _findings_about_clause(kind: str, entity_id: int) -> tuple:
     """The findings about one artist, album or song (its catalogue id): its
-    own, those that name it in their details, and those on its songs or albums."""
-    albums = "SELECT album_id FROM lib2_album_artists WHERE artist_id = ?" if kind == "artist" else "SELECT ?"
+    own, those on its songs or albums, and those that name it in their details.
+
+    A list of ids instead of one OR: a big library has 260,000 findings with
+    half a GB of details, and an OR reads every one of them. A song's finding
+    only names its own song, so of the closed ones just the others are read."""
+    i = int(entity_id)
+    each = "SELECT id FROM repair_findings WHERE"
+    albums = "SELECT album_id FROM lib2_album_artists WHERE artist_id=?" if kind == "artist" else "SELECT ?"
     songs = "SELECT ?" if kind == "track" else f"SELECT id FROM lib2_tracks WHERE album_id IN ({albums})"
-    on = "CAST(substr(entity_id, 6) AS INTEGER) IN"
-    of_albums = f" OR (entity_type = 'album' AND {on} ({albums}))" if kind == "artist" else ""
-    return ("((entity_type = ? AND entity_id = ?)"
-            " OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(details_json) THEN details_json ELSE '{}' END,"
-            f" '$.library_v2.{kind}_ids') WHERE value = ?)"
-            f" OR (entity_type = 'track' AND {on} ({songs})){of_albums})",
-            [kind, f"lib2:{int(entity_id)}", *[int(entity_id)] * (3 if of_albums else 2)])
+    if kind == "artist":
+        songs += " UNION SELECT track_id FROM lib2_track_artists WHERE artist_id=?"
+    parts = [(f"{each} entity_type=? AND entity_id=?", [kind, f"lib2:{i}"]),
+             (f"{each} entity_type='track' AND entity_id IN (SELECT 'lib2:' || id FROM lib2_tracks WHERE id IN ({songs}))",
+              [i, i] if kind == "artist" else [i])]
+    if kind == "artist":
+        parts.append((f"{each} entity_type='album' AND entity_id IN (SELECT 'lib2:' || album_id FROM ({albums}))", [i]))
+    parts += [(f"{each} {which} AND instr(details_json, ?) AND EXISTS (SELECT 1 FROM json_each("
+               "CASE WHEN json_valid(details_json) THEN details_json ELSE '{}' END,"
+               f" '$.library_v2.{kind}_ids') WHERE value=?)", [str(i), i])
+              for which in ("status='pending'", "entity_type IN ('artist', 'album', 'file')")]
+    return f"id IN ({' UNION '.join(sql for sql, _ in parts)})", [value for _, given in parts for value in given]
 
 
 def job_category(job_id: str) -> str:
