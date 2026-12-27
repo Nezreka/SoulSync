@@ -167,6 +167,12 @@ def test_only_new_episodes_always_come_with_new_episodes(client):
     assert db.get_video_request(rid)["follow"] is None
 
 
+def test_the_apps_are_told_they_can_offer_it(client):
+    c, _db = client
+    for q in ("", "?kind=show&tmdb_id=%d" % SHOW):
+        assert c.get("/api/video/requests/options" + q).get_json()["follow"] is True
+
+
 def test_a_show_that_ends_leaves_the_watchlist_not_the_search(client, monkeypatch):
     """its last season may not be found yet. the clean-up muted the show, and a
     muted show's wished episodes are never searched for"""

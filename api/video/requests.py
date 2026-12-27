@@ -860,7 +860,9 @@ def register_routes(bp):
         youtube = "none"
         if access.can("video.youtube"):
             youtube = access.mode(None)
-        out = {"success": True, "modes": dict(modes, youtube=youtube),
+        # follow: an ask can leave new episodes out here (#3082), so the apps
+        # know to offer it
+        out = {"success": True, "modes": dict(modes, youtube=youtube), "follow": True,
                "admin": _is_admin(), "moderator": access.is_moderator()}
         raw = request.args.get("kind")
         kind = "anime" if raw == "anime" and "anime" in modes else access.title_kind(raw)
