@@ -5,7 +5,7 @@ from contextlib import closing
 
 from core.library2.track_slot_move import SlotMoveError, _validate, apply_slot_move
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobResult, RepairJob
+from core.repair_jobs.base import JobResult, RepairJob, get_scope_entities
 
 
 def candidates(conn, source_id=None):
@@ -69,11 +69,18 @@ class MisfiledSongRepairJob(RepairJob):
     )
     default_enabled = False
     auto_fix = False
+    supports_file_scope = True
 
     def scan(self, context):
         result = JobResult()
         with closing(context.db._get_connection()) as conn:
             matches = candidates(conn)
+            about = get_scope_entities(context, conn)
+            if about is not None:
+                # one of the songs the run is about, or a gap in one of its albums
+                album_of = dict(conn.execute("SELECT id, album_id FROM lib2_tracks").fetchall()) if matches else {}
+                matches = [m for m in matches
+                           if ("track", m["source_id"]) in about or ("album", album_of.get(m["target_id"])) in about]
         for match in matches:
             if context.check_stop() or context.wait_if_paused():
                 break

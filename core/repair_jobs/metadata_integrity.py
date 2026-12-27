@@ -75,6 +75,7 @@ class MetadataIntegrityJob(RepairJob):
     default_enabled = True
     default_interval_hours = 24
     auto_fix = False
+    supports_file_scope = True
 
     def estimate_scope(self, context: JobContext) -> int:
         from core.library2.integrity import songs

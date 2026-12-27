@@ -183,6 +183,19 @@ def test_lines_filter_by_fp_req_job_level_and_text(logs):
     assert "SECRETKEY1234567890ABC" not in json.dumps(problems.lines(files))
 
 
+def test_lines_of_a_logger_of_every_run_of_a_job_and_of_a_time(logs):
+    _write(logs / "app.jsonl",
+           _line("one", ago=30, logger="soulsync.repair_worker", job="repair-tag_fill-aaaaaa"),
+           _line("two", ago=20, logger="soulsync.spotify", job="repair-tag_fill-bbbbbb"),
+           _line("three", ago=10, logger="soulsync.repair_worker", job="repair-tag-cccccc"))
+
+    def told(**asked):
+        return [line["msg"] for line in problems.lines(_files(logs), **asked)]
+    assert told(logger="Repair_Worker") == ["three", "one"]
+    assert told(job_prefix="repair-tag-") == ["three"] and told(job_prefix="repair-tag_fill-") == ["two", "one"]
+    assert told(until=_ts(15)) == ["two", "one"] and told(since=_ts(25), until=_ts(15)) == ["two"]
+
+
 # ---------------------------------------------------------------- the routes
 @pytest.fixture
 def client(logs, monkeypatch):

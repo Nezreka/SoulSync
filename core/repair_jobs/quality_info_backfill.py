@@ -29,7 +29,7 @@ from __future__ import annotations
 from contextlib import closing
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, file_path_in_scope, get_scope_file_paths
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.quality_info_backfill")
@@ -119,6 +119,7 @@ class QualityInfoBackfillJob(RepairJob):
     default_enabled = True
     default_interval_hours = 24
     default_settings = {}
+    supports_file_scope = True
     auto_fix = True  # queueing IS the fix; only real measured facts get written
     # a first run on a big library probes most of it (days). it works a turn
     # at a time and lets the other jobs in; the next turn's query picks only
@@ -140,6 +141,10 @@ class QualityInfoBackfillJob(RepairJob):
         conn = context.db._get_connection()
         try:
             file_ids = _candidate_file_ids(conn)
+            allowed = get_scope_file_paths(context)
+            if allowed is not None:
+                paths = dict(conn.execute("SELECT id, path FROM lib2_track_files").fetchall())
+                file_ids = [i for i in file_ids if file_path_in_scope(paths.get(i), allowed)]
         except Exception as e:  # noqa: BLE001
             logger.error("Quality info backfill: candidate query failed: %s", e, exc_info=True)
             result.errors += 1

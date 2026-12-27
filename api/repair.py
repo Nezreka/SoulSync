@@ -205,9 +205,9 @@ def repair_job_run(job_id):
     """Trigger immediate run of a specific job.
 
     Optional JSON body ``{"artist_id": 1, "artist_name": "..."}`` resolves a
-    Library-v2 artist to an exact file allowlist. Jobs that move/delete files
-    enforce that path scope; metadata-only jobs use the accompanying name.
-    Other jobs ignore the scope and run library-wide."""
+    Library-v2 artist to an exact file allowlist, ``{"album_id": 1}`` and
+    ``{"track_id": 1}`` one album or one song. A job that can't keep to it is
+    refused, it would run library-wide."""
     try:
         worker = _repair_worker()
         from core.repair_jobs.cache_evictor import worker_cannot_take_it
@@ -230,8 +230,12 @@ def repair_job_run(job_id):
         body = request.get_json(silent=True) or {}
         artist_name = str(body.get('artist_name') or '').strip()
         artist_id = body.get('artist_id')
-        scope = None
-        if artist_id is not None:
+        scope, title = None, None
+        release = next((kind for kind in ('track', 'album') if body.get(f'{kind}_id') is not None), None)
+        if release:
+            from core.repair_jobs.base import build_release_file_scope
+            title, scope = build_release_file_scope(_repair_worker().db, release, body[f'{release}_id'])
+        elif artist_id is not None:
             from core.repair_jobs.base import build_artist_file_scope
             scope = build_artist_file_scope(_repair_worker().db, artist_id, artist_name)
             artist_name = scope['artist_name']
@@ -245,11 +249,11 @@ def repair_job_run(job_id):
             scope['library'] = current_library_scope()
         _repair_worker().run_job_now(job_id, scope=scope)
         logger.info("Repair job %s triggered manually via UI%s", job_id,
-                    f" (artist scope: {artist_name})" if artist_name else "")
+                    f" (scope: {title or artist_name})" if title or artist_name else "")
         return jsonify({
             'success': True,
             'job_id': job_id,
-            'scoped_to': artist_name or None,
+            'scoped_to': title or artist_name or None,
             'scope_files': len(scope.get('file_paths', [])) if scope else None,
         }), 200
     except ValueError as e:

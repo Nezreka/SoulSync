@@ -77,3 +77,24 @@ def test_an_artist_run_reaches_its_guest_spots_and_alias_tracks(monkeypatch):
 
     assert result.scanned == 3
 
+
+
+def test_a_run_on_one_album_starts_at_its_first_song_and_leaves_the_librarys_walk_alone(monkeypatch):
+    subjects = [{"track_id": n, "title": f"Track {n}", "artist_name": "Artist", "path": f"/m/{n}.flac",
+                 "isrc": None, "track_source_ids": {}} for n in range(1, 20)]
+    monkeypatch.setattr("core.repair_jobs.metadata_gap_filler.active_file_subjects", lambda _db, _config: subjects)
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT, "
+                 "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+
+    def scan(scope=None):
+        return MetadataGapFillerJob().scan(JobContext(
+            db=SimpleNamespace(_get_connection=lambda: conn), transfer_folder="", scope=scope,
+            config_manager=SimpleNamespace(get=lambda _key, default=None: default)))
+
+    scan()
+    cursors = conn.execute("SELECT key, value FROM metadata ORDER BY key").fetchall()
+    assert [value for _, value in cursors] == ["19"]
+    for _ in range(2):
+        assert scan({"file_paths": ["/m/3.flac", "/m/4.flac"]}).scanned == 2
+    assert conn.execute("SELECT key, value FROM metadata ORDER BY key").fetchall() == cursors

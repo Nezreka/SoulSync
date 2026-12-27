@@ -62,11 +62,14 @@ class MetadataGapFillerJob(RepairJob):
             f"repair.metadata_gap.cursor:{int(bool(fill_isrc))}:"
             f"{int(bool(fill_mb_id))}:{scope_key or '*'}"
         )
-        cursor = _gap_cursor(context, cursor_key)
+        # a run on single files (one album, one song) starts at the first of
+        # them and leaves the library's own walk where it was
+        single = scope_key is None and get_scope_file_paths(context) is not None
+        cursor = 0 if single else _gap_cursor(context, cursor_key)
         # a run works one page past the cursor (or from the start once it
         # wrapped). a library-wide run reads only the albums of that page
         page = None
-        if scope_key is None and get_scope_file_paths(context) is None:
+        if scope_key is None and not single:
             page = _next_gap_page(context, cursor, fill_isrc, fill_mb_id)
             if page == [] and cursor:
                 page = _next_gap_page(context, 0, fill_isrc, fill_mb_id)
@@ -166,7 +169,7 @@ class MetadataGapFillerJob(RepairJob):
                     result.findings_skipped_dedup += 1
         if context.update_progress:
             context.update_progress(total, total)
-        if work:
+        if work and not single:
             _gap_cursor(context, cursor_key, int(work[-1]["track_id"]))
         return result
 

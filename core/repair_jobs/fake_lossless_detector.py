@@ -5,7 +5,9 @@ import os
 import subprocess
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles
+from core.repair_jobs.base import (
+    JobContext, JobResult, RepairJob, RunFiles, get_scope_file_paths, scoped_file_subjects,
+)
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.fake_lossless")
@@ -35,6 +37,7 @@ class FakeLosslessDetectorJob(RepairJob):
     # a stored value is ignored
     default_settings: dict = {}
     auto_fix = False
+    supports_file_scope = True
 
     def scan(self, context: JobContext) -> JobResult:
         global _ffprobe_warned
@@ -48,8 +51,9 @@ class FakeLosslessDetectorJob(RepairJob):
             return result
 
         # old findings close only on a scan that can measure their files again
-        retire_unmeasured_findings(context.db)
-
+        # (a scoped run measures a few only)
+        if get_scope_file_paths(context) is None:
+            retire_unmeasured_findings(context.db)
 
         # Indexed subjects carry stable catalogue identity. Filesystem-only
         # subjects remain eligible too: spectral analysis does not require an
@@ -188,7 +192,8 @@ class FakeLosslessDetectorJob(RepairJob):
         count = 0
         try:
             from core.library2.maintenance_subjects import active_file_subjects
-            for subject in active_file_subjects(context.db, context.config_manager):
+            for subject in scoped_file_subjects(context, active_file_subjects(
+                    context.db, context.config_manager)):
                 raw = str(subject.get("path") or "")
                 if os.path.splitext(raw)[1].lower() in LOSSLESS_EXTENSIONS:
                     count += 1

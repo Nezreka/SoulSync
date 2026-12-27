@@ -21,9 +21,10 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 def _persisted_sections() -> set:
     """The section names web_server actually writes on a settings POST."""
+    from core.settings_directory import SECTIONS
     source = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="ignore")
-    line = next(ln for ln in source.splitlines() if "for service in [" in ln)
-    return set(re.findall(r"'([a-z0-9_]+)'", line))
+    assert "for service in SETTINGS_SECTIONS:" in source
+    return set(SECTIONS)
 
 
 def _sent_sections() -> set:

@@ -88,6 +88,30 @@ def test_split_scan_obeys_file_scope(split):
     assert _scan(split, {'file_ids': [split.files[0]], 'file_paths': [str(split.paths[0])]})[1] == []
 
 
+@pytest.mark.parametrize('kind', ['album', 'track'])
+def test_a_run_on_one_half_of_a_split_album_finds_the_other_half(split, tmp_path, kind):
+    """a run somebody asked for on one album is about that album; its other
+    half is on another one"""
+    from core.repair_jobs.base import build_release_file_scope
+    s = split
+    other = s.conn.execute("INSERT INTO lib2_albums(primary_artist_id,title,year) VALUES(?,'Elsewhere',2020)",
+                           (s.artist,)).lastrowid
+    track = s.conn.execute('INSERT INTO lib2_tracks(album_id,title) VALUES(?,?)', (other, 'Apart')).lastrowid
+    _make_flac(tmp_path / 'apart.flac', {'album': 'Elsewhere', 'title': 'Apart', 'albumartist': 'Split Artist'})
+    s.conn.execute('INSERT INTO lib2_track_files(track_id,path) VALUES(?,?)', (track, str(tmp_path / 'apart.flac')))
+    s.conn.commit()
+
+    def asked(album):
+        entity = {'album': album, 'track': s.conn.execute('SELECT id FROM lib2_tracks WHERE album_id=?',
+                                                          (album,)).fetchone()[0]}[kind]
+        return _scan(s, build_release_file_scope(s.db, kind, entity)[1])[1]
+
+    for album in s.albums:
+        finding, = (f for f in asked(album) if f['details'].get('server_split'))
+        assert finding['details']['library_v2']['file_ids'] == s.files
+    assert asked(other) == []
+
+
 @pytest.mark.parametrize('changed', ['handtag', 'file_rehomed', 'pin', 'manual'])
 def test_split_apply_revalidates_new_protection(split, changed):
     from database.music_database import MusicDatabase

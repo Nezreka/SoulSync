@@ -371,9 +371,8 @@ def help_problem_review(fp):
 @admin_only
 def help_events():
     args = request.args
-    fp, req, job = args.get("fp", ""), args.get("req", ""), args.get("job", "")
-    if (fp and not help_problems.is_fp(fp)) or (req and not help_problems.is_id(req)) \
-            or (job and not help_problems.is_id(job)):
+    fp, req, job, job_prefix = (args.get(key, "") for key in ("fp", "req", "job", "job_prefix"))
+    if (fp and not help_problems.is_fp(fp)) or any(i and not help_problems.is_id(i) for i in (req, job, job_prefix)):
         return jsonify({"success": False, "error": "That filter isn't one the log has"}), 400
     src = args.get("src", "")
     if src not in ("", "browser", "server"):
@@ -384,7 +383,8 @@ def help_events():
         limit = 200
     rows = help_problems.lines(_structured_files(), fp=fp, req=req, job=job,
                                level=args.get("level", ""), src="" if src == "server" else src,
-                               q=args.get("q", ""), limit=limit)
+                               q=args.get("q", ""), limit=limit, job_prefix=job_prefix,
+                               **{key: args.get(key, "") for key in ("logger", "since", "until")})
     if src == "server":
         rows = [r for r in rows if r.get("src") != "browser"]
     return jsonify({"lines": rows, "count": len(rows)})

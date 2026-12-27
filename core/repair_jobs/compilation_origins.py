@@ -338,6 +338,7 @@ class CompilationOriginsJob(RepairJob):
     default_interval_hours = 720
     auto_fix = False
     supports_artist_scope = True
+    supports_file_scope = True
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
@@ -364,7 +365,7 @@ class CompilationOriginsJob(RepairJob):
         for album_id, subjects in files.albums():
             if context.check_stop() or context.wait_if_paused():
                 break
-            done += len(subjects)
+            done = min(done + len(subjects), total)     # a run on one song reads its album
             if context.update_progress:
                 context.update_progress(done, total)
             subjects = [s for s in subjects if s.get('album_musicbrainz_id')

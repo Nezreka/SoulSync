@@ -33,7 +33,10 @@ from core.library2.original_dates import (  # noqa: F401
     song_title, stored_answer, stored_release_is_refuted,
 )
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, drop_hand_tagged
+from core.repair_jobs.base import (
+    JobContext, JobResult, RepairJob, drop_hand_tagged, file_path_in_scope, get_scope_entities,
+    get_scope_file_paths,
+)
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.album_release_year_repair")
@@ -110,6 +113,7 @@ class AlbumReleaseYearRepairJob(RepairJob):
     # decides; this job no longer sets it, renames folders, or picks the date
     retired_settings = ('update_date_tag', 'prefer_original_year', 'rename_folders')
     auto_fix = True
+    supports_file_scope = True
     writes_library_files = True
 
     def _get_setting(self, context: JobContext, key: str, default: Any) -> Any:
@@ -143,12 +147,17 @@ class AlbumReleaseYearRepairJob(RepairJob):
         # go in album order, a chunk at a time, each chunk by artist and title
         plan = {'total': 0}
         try:
+            allowed, only = get_scope_file_paths(context), {}
+            if allowed is not None:
+                with closing(context.db._get_connection()) as conn:
+                    only['only'] = {i for kind, i in get_scope_entities(context, conn) if kind == 'album'}
             counter = active_album_subject_chunks(context.db, context.config_manager, chunk_albums=1,
-                                                  on_plan=lambda n: plan.update(total=n))
+                                                  on_plan=lambda n: plan.update(total=n), **only)
             next(counter, None)
             counter.close()
-            file_chunks = active_file_subject_chunks(context.db, context.config_manager,
-                                                     read=active_file_subjects)
+            file_chunks = active_file_subject_chunks(
+                context.db, context.config_manager, read=active_file_subjects,
+                **({} if allowed is None else {'allowed_paths': allowed}))
         except Exception as e:  # noqa: BLE001
             logger.error("Release year subjects not read: %s", e, exc_info=True)
             result.errors += 1
@@ -195,7 +204,9 @@ class AlbumReleaseYearRepairJob(RepairJob):
                                 result.stopped_early = 'MusicBrainz is not available; retry this scan.'
                                 break
                         ensure_original_dates(conn, album, tracks, client, per_track=per_track, memo=memo)
-                    behind = files_behind(conn, tracks, reads)
+                    # the album is looked up whole, a run on one song writes that song
+                    behind = files_behind(conn, [t for t in tracks if file_path_in_scope(t['file_path'], allowed)],
+                                          reads)
                     conn.commit()
             except Exception as e:  # noqa: BLE001
                 logger.warning("Original release date of album %s not checked: %s", album_id, e)

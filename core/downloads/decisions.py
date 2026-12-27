@@ -45,6 +45,16 @@ STAGES = frozenset(REASON_CODES.values())
 IDENTITY_STAGES = frozenset({'identity', 'version', 'duration', 'preview'})
 
 
+# rejections nobody can pick past by hand: the check after the download refuses
+# the file again, or somebody already said no to it (the web's
+# overrideBlockedReason, webui/src/features/downloads/inspector.ts)
+NEVER_BY_HAND = {
+    'preview': 'The file check after download rejects preview clips.',
+    'duration_mismatch': 'The file check after download rejects a file this far off the expected length.',
+    'blacklisted': 'You blacklisted this file. Remove it from the blacklist to use it.',
+}
+
+
 @dataclass(frozen=True)
 class Decision:
     accepted: bool
