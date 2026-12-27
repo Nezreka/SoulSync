@@ -37,7 +37,10 @@ describe('the dock’s equalizer', () => {
     start();
     button().click();
     await screen.findByRole('region', { name: 'Equalizer' });
-    expect(document.activeElement?.closest('[data-popover-layer]')).not.toBeNull();
+    // it takes the focus a moment after it shows
+    await waitFor(() =>
+      expect(document.activeElement?.closest('[data-popover-layer]')).not.toBeNull(),
+    );
     act(() => button().click());
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Equalizer' })).toBeNull());
     expect(dockEqualizer.isOpen()).toBe(false);
