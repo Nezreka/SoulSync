@@ -14,7 +14,7 @@ import { visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 import type { PlayItem } from '../../-engine/types';
-import type { PartyAdds, PartySong } from '../../-player.api';
+import type { PartyAdds, PartySong, PartySound } from '../../-player.api';
 import type { SocialPerson } from '../../-player.types';
 
 import { remoteImage } from '../../-lib/images';
@@ -25,10 +25,13 @@ import {
   joinListening,
   leaveListening,
   type ListeningRoom,
+  playItHere,
+  playsElsewhere,
   putGuestOut,
   roomBefore,
   roomNow,
   sayInRoom,
+  setSound as setRoomSound,
   showListeningRoom,
   startListening,
   steers,
@@ -48,6 +51,7 @@ import c from '../share-link.module.css';
 import { Sheet } from '../sheet';
 import f from '../sheet.module.css';
 import { Avatar } from './avatar';
+import { JukeboxControls } from './jukebox-controls';
 import s from './listen-together.module.css';
 import { useSocial } from './reactions';
 import e from './social.module.css';
@@ -88,6 +92,14 @@ const ADDS: { value: PartyAdds; label: string }[] = [
   { value: 'suggest', label: 'Others suggest' },
   { value: 'everyone', label: 'Everyone' },
 ];
+const SOUND: { value: PartySound; label: string }[] = [
+  { value: 'all', label: 'Everyone' },
+  { value: 'host', label: 'One device' },
+];
+const HEARD: Record<PartySound, string> = {
+  all: 'Everyone hears the same song at the same time, each on their own device.',
+  host: 'A jukebox: only this device plays. Everyone else picks songs on theirs, and they take turns.',
+};
 const CONTROL: { value: 'host' | 'everyone'; label: string }[] = [
   { value: 'host', label: 'Host' },
   { value: 'everyone', label: 'Everyone' },
@@ -144,6 +156,7 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
   const people = useQuery({ ...socialPeopleQuery(), enabled: !!social });
   const [title, setTitle] = useState(from.title ?? '');
   const [adds, setAdds] = useState<PartyAdds>('suggest');
+  const [sound, setSound] = useState<PartySound>('all');
   const [control, setControl] = useState<'host' | 'everyone'>('host');
   const [invite, setInvite] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
@@ -157,6 +170,7 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
       const left = await startListening(from.items, from.index, {
         title: title.trim() || undefined,
         adds,
+        sound,
         control,
         invite,
         position: from.position,
@@ -173,7 +187,7 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
   return (
     <Sheet
       title="Listen together"
-      subtitle="Everyone hears the same song at the same time, each on their own device."
+      subtitle={HEARD[sound]}
       onClose={onClose}
       wide
       footer={
@@ -193,7 +207,7 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
             onClick={() => void start()}
             data-nav
           >
-            {busy ? 'Starting…' : 'Start listening'}
+            {busy ? 'Starting…' : sound === 'host' ? 'Start the jukebox' : 'Start listening'}
           </button>
         </>
       }
@@ -208,6 +222,18 @@ function StartSheet({ from, onClose }: { from: ListenAsk; onClose: () => void })
           onChange={(ev) => setTitle(ev.target.value)}
         />
       </label>
+      <Row label="Who hears it" stacked>
+        <Choices
+          label="Who hears it"
+          options={SOUND}
+          value={sound}
+          onPick={(v) => {
+            setSound(v);
+            // everyone picking is what a jukebox is for
+            setAdds(v === 'host' ? 'everyone' : 'suggest');
+          }}
+        />
+      </Row>
       <Row label="Who adds songs" stacked>
         <Choices label="Who adds songs" options={ADDS} value={adds} onPick={setAdds} />
       </Row>
@@ -345,7 +371,9 @@ export function Listeners({ room }: { room: ListeningRoom }) {
   return (
     <>
       <h3 className={s.label}>
-        {here.length === 1 ? 'Only you so far' : `${here.length} listening`}
+        {here.length === 1
+          ? 'Only you so far'
+          : `${here.length} ${room.party.music?.sound === 'host' ? 'here' : 'listening'}`}
       </h3>
       <ul className={s.people}>
         {here.map((m) => {
@@ -425,6 +453,51 @@ export function Suggestions({ room }: { room: ListeningRoom }) {
   );
 }
 
+const COMING = 40;
+
+/** what comes next in a jukebox that plays elsewhere: it's not this player's queue */
+export function ComingUp({ room }: { room: ListeningRoom }) {
+  const { party, songs } = room;
+  const coming = songs.slice(roomNow(room).index + 1);
+  const mine = steers(party);
+  return (
+    <>
+      <h3 className={s.label}>
+        {coming.length ? `Next up · ${coming.length.toLocaleString()}` : 'Next up'}
+      </h3>
+      {coming.length ? (
+        <ol className={s.suggestions} aria-label="Next up">
+          {coming.slice(0, COMING).map((x) => {
+            const own = x.yours ?? party.members.some((m) => m.you && m.profile_id === x.added_by);
+            const name = x.title ?? 'this song';
+            // the songs it began with are nobody's wish
+            const from = x.asked ? (own ? 'you picked it' : `${x.profile.name} picked it`) : null;
+            return (
+              <li key={x.id}>
+                <SongLine song={x} line={[x.artist, from].filter(Boolean).join(' · ')}>
+                  {mine || (own && x.asked) ? (
+                    <button
+                      type="button"
+                      className={s.no}
+                      aria-label={own ? `Take back ${name}` : `Remove ${name}`}
+                      onClick={() => void changeRoomSong(x.id, 'remove')}
+                      data-nav
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </SongLine>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className={s.how}>Nothing yet. Pick something.</p>
+      )}
+    </>
+  );
+}
+
 /** a link for someone with no account here: a browser is all they need */
 function GuestLink({ room }: { room: ListeningRoom }) {
   const { id, title, guest_link: link } = room.party;
@@ -449,8 +522,9 @@ function GuestLink({ room }: { room: ListeningRoom }) {
     <>
       <h3 className={s.label}>People without an account</h3>
       <p className={s.how}>
-        A link lets anyone in by name, in their browser. They hear the songs of this party and
-        nothing else, and it ends with the party.
+        {room.party.music?.sound === 'host'
+          ? 'Anyone who scans this picks songs in their browser, by name. It ends with the party.'
+          : 'A link lets anyone in by name, in their browser. They hear the songs of this party and nothing else, and it ends with the party.'}
       </p>
       {made ? (
         <>
@@ -525,6 +599,7 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
   const { party } = room;
   const music = party.music;
   const { song } = roomNow(room);
+  const away = playsElsewhere(party);
   const added = song && !party.members.find((m) => m.profile_id === song.added_by)?.is_host;
   return (
     <Sheet
@@ -543,7 +618,7 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
             className={f.btn}
             onClick={() => {
               void leaveListening();
-              notify('You left. Your queue is yours again');
+              notify(away ? 'You left the jukebox' : 'You left. Your queue is yours again');
             }}
             data-nav
           >
@@ -573,10 +648,32 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
         }
       />
 
+      {away && party.is_host ? (
+        <div className={s.guestActs}>
+          <button type="button" className={f.btn} onClick={() => void playItHere()} data-nav>
+            Play it here
+          </button>
+          <span className={s.how}>It plays on another device of yours.</span>
+        </div>
+      ) : null}
+
       <Listeners room={room} />
+
+      {away && steers(party) ? <JukeboxControls room={room} /> : null}
+      {away ? <ComingUp room={room} /> : null}
 
       {party.is_host ? (
         <>
+          {music?.sound ? (
+            <Row label="Who hears it" stacked>
+              <Choices
+                label="Who hears it"
+                options={SOUND}
+                value={music.sound}
+                onPick={(v) => void setRoomSound(v)}
+              />
+            </Row>
+          ) : null}
           <Row label="Who adds songs" stacked>
             <Choices
               label="Who adds songs"
@@ -599,8 +696,12 @@ function RoomSheet({ room, onClose }: { room: ListeningRoom; onClose: () => void
           {music?.can_add === 'no'
             ? 'The host picks the songs.'
             : music?.can_add === 'suggest'
-              ? 'Add a song to the queue anywhere in the player, and the host decides.'
-              : 'Add a song to the queue anywhere in the player, and everyone hears it.'}
+              ? away
+                ? "Pick a song's More menu anywhere in the player to suggest it, and the host decides."
+                : 'Add a song to the queue anywhere in the player, and the host decides.'
+              : away
+                ? "Pick a song's More menu anywhere in the player to add it. Everyone takes turns."
+                : 'Add a song to the queue anywhere in the player, and everyone hears it.'}
         </p>
       )}
 
@@ -668,7 +769,8 @@ export function ListenTogetherButton({
         onClick={() => showListeningRoom()}
         data-nav
       >
-        {n > 1 ? `Together · ${n}` : 'Together'}
+        {room.party.music?.sound === 'host' ? 'Jukebox' : 'Together'}
+        {n > 1 ? ` · ${n}` : ''}
       </button>
     );
   }

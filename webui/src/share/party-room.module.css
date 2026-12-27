@@ -31,6 +31,10 @@
   cursor: pointer;
 }
 
+.cover[data-still] {
+  cursor: default;
+}
+
 .cover img {
   display: block;
   width: 100%;

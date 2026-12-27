@@ -9,11 +9,19 @@ everybody lands on the same song at the same place.
 the host steers (or everyone, ``control_mode``), and says who may add songs
 (``adds``): only the host, others by suggestion, or anyone. who may play a
 song is not known here: the api asks that for each viewer (player_listening).
+
+a jukebox (``sound`` "host") is a room in one place: only the host's player
+makes a sound, everybody else picks. what people ask for comes before the
+songs it was started with, and they take turns: five songs from one person
+don't push back everybody else's. nobody takes it over when the host goes, a
+phone in somebody's pocket would start to play. ``player`` is the one device
+that does: the tv plays while the same person picks songs on their phone.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from typing import Any, Dict, Iterable, List, Optional
@@ -26,6 +34,8 @@ MUSIC_TABLE = "player_listening"
 SONGS_TABLE = "player_listening_songs"
 
 ADDS = ("host", "suggest", "everyone")
+SOUND = ("all", "host")
+PLAYER_KEY = re.compile(r"[A-Za-z0-9_-]{8,64}")
 MAX_SONGS = 500
 KEEP_PLAYED = 20            # what stays before the song that's on, once the queue is full
 MAX_SUGGESTIONS = 20        # waiting, per person
@@ -38,7 +48,7 @@ START_IN_SEC = 2.0           # play again: long enough for every player to hear 
 
 _PARTY = ("id, host_profile_id, title, item_type, item_id, meta_json, show_id, status, scheduled_for, "
           "control_mode, position, position_at, lobby_track_json, created_at, updated_at")
-_SONG = "id, track_id, title, artist, album, album_id, artwork, duration_ms, added_by"
+_SONG = "id, track_id, title, artist, album, album_id, artwork, duration_ms, added_by, asked"
 _SONG_KEYS = tuple(_SONG.split(", "))
 
 _ready: set = set()
@@ -56,7 +66,9 @@ def ensure_schema(db: Any) -> None:
                 song_id INTEGER,
                 adds TEXT NOT NULL DEFAULT 'suggest',
                 finished INTEGER NOT NULL DEFAULT 0,
-                rev INTEGER NOT NULL DEFAULT 1
+                rev INTEGER NOT NULL DEFAULT 1,
+                sound TEXT NOT NULL DEFAULT 'all',
+                player TEXT
             )""")
         conn.execute(f"""
             CREATE TABLE IF NOT EXISTS {SONGS_TABLE} (
@@ -71,8 +83,13 @@ def ensure_schema(db: Any) -> None:
                 album_id INTEGER,
                 artwork TEXT,
                 duration_ms INTEGER NOT NULL DEFAULT 0,
-                added_by INTEGER NOT NULL
+                added_by INTEGER NOT NULL,
+                asked INTEGER NOT NULL DEFAULT 0
             )""")
+        for table, column, kind in ((MUSIC_TABLE, "sound", "TEXT NOT NULL DEFAULT 'all'"), (MUSIC_TABLE, "player", "TEXT"),
+                                    (SONGS_TABLE, "asked", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {SONGS_TABLE}_party ON {SONGS_TABLE} (party_id, suggested, place)")
         conn.commit()
     _ready.add(key)
@@ -91,9 +108,29 @@ def _songs(conn: Any, party_id: str, *, suggested: bool = False) -> List[Dict[st
 
 
 def _music(conn: Any, party_id: str) -> Optional[Dict[str, Any]]:
-    r = conn.execute(f"SELECT song_id, adds, finished, rev FROM {MUSIC_TABLE} WHERE party_id = ?",
+    r = conn.execute(f"SELECT song_id, adds, finished, rev, sound, player FROM {MUSIC_TABLE} WHERE party_id = ?",
                      (str(party_id),)).fetchone()
-    return {"song_id": r[0], "adds": r[1], "finished": bool(r[2]), "rev": int(r[3])} if r else None
+    return {"song_id": r[0], "adds": r[1], "finished": bool(r[2]), "rev": int(r[3]), "sound": r[4],
+            "player": r[5]} if r else None
+
+
+def is_jukebox(conn: Any, party_id: str) -> bool:
+    return bool(conn.execute(f"SELECT 1 FROM {MUSIC_TABLE} WHERE party_id = ? AND sound = 'host'",
+                             (str(party_id),)).fetchone())
+
+
+def device_key(raw: Any) -> Optional[str]:
+    """what a player calls itself, a number it made up"""
+    return raw if isinstance(raw, str) and PLAYER_KEY.fullmatch(raw) else None
+
+
+def elsewhere(db: Any, party_id: str, profile_id: int, player: Optional[str]) -> bool:
+    """the host's own second screen on a jukebox: another device of theirs plays"""
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        row, music = _row(conn, party_id), _music(conn, party_id)
+    return bool(row and music and music["sound"] == "host" and int(row[1]) == int(profile_id)
+                and music["player"] and music["player"] != player)
 
 
 def about(conn: Any, party: Dict[str, Any], *, rev: Optional[int] = None, full: bool = True) -> Optional[Dict[str, Any]]:
@@ -103,7 +140,8 @@ def about(conn: Any, party: Dict[str, Any], *, rev: Optional[int] = None, full: 
     if not music:
         return None
     mine = party["can_control"] or music["adds"] == "everyone"
-    out = {**music, "can_add": "yes" if mine else ("suggest" if music["adds"] == "suggest" else "no")}
+    out = {**music, "can_add": "yes" if mine else ("suggest" if music["adds"] == "suggest" else "no"),
+           "plays": music["sound"] == "all" or party["is_host"]}
     if not full:
         song = conn.execute(f"SELECT {_SONG} FROM {SONGS_TABLE} WHERE id = ?", (music["song_id"],)).fetchone()
         return {**out, "song": dict(zip(_SONG_KEYS, song, strict=True)) if song else None}
@@ -154,6 +192,9 @@ def catch_up(conn: Any, row: Any, now: float) -> Any:
     seen = conn.execute(f"SELECT profile_id, seen_at FROM {P.MEMBERS_TABLE} WHERE party_id = ? AND profile_id > 0 "
                         "ORDER BY joined_at",
                         (party_id,)).fetchall()
+    if is_jukebox(conn, party_id):
+        # only the host's player is the music. the rest can wait for it, not go on without
+        seen = [s for s in seen if int(s[0]) == host_id]
     if not seen or now - max(float(s[1]) for s in seen) > EMPTY_AFTER_SEC:
         conn.execute(f"UPDATE {P.PARTIES_TABLE} SET status = 'ended', updated_at = ? WHERE id = ?", (now, party_id))
         conn.commit()
@@ -192,15 +233,15 @@ def catch_up(conn: Any, row: Any, now: float) -> Any:
 # ── starting, steering ────────────────────────────────────────────────────
 
 def _insert(conn: Any, party_id: str, songs: Iterable[Dict[str, Any]], *, by: int, place: int,
-            suggested: bool = False) -> List[int]:
+            suggested: bool = False, asked: bool = True) -> List[int]:
     ids = []
     for n, s in enumerate(songs):
         cur = conn.execute(
             f"INSERT INTO {SONGS_TABLE} (party_id, place, suggested, track_id, title, artist, album, album_id, "
-            "artwork, duration_ms, added_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "artwork, duration_ms, added_by, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (party_id, place + n, int(suggested), int(s["track_id"]), str(s["title"] or "Untitled")[:300],
              s.get("artist"), s.get("album"), s.get("album_id"), s.get("artwork"),
-             max(0, int(s.get("duration_ms") or 0)), int(by)))
+             max(0, int(s.get("duration_ms") or 0)), int(by), int(asked)))
         ids.append(int(cur.lastrowid))
     return ids
 
@@ -230,25 +271,26 @@ def start(db: Any, host_profile_id: int, body: Dict[str, Any], songs: List[Dict[
         at = min(at, max(0.0, _seconds(first) - 1.0))
     title = str(body.get("title") or "").strip()[:120] or "Listening together"
     mode = body.get("control_mode") if body.get("control_mode") in P.ALLOWED_CONTROL_MODES else "host"
-    adds = body.get("adds") if body.get("adds") in ADDS else "suggest"
+    sound = body.get("sound") if body.get("sound") in SOUND else "all"
+    adds = body.get("adds") if body.get("adds") in ADDS else ("everyone" if sound == "host" else "suggest")
     party_id = secrets.token_hex(4)
     with db._get_connection() as conn:
         P._sweep_stale(conn, t)
         gone = f"(SELECT id FROM {P.PARTIES_TABLE} WHERE status = 'ended' AND item_type = '{KIND}')"
         for table in (SONGS_TABLE, MUSIC_TABLE):
             conn.execute(f"DELETE FROM {table} WHERE party_id IN {gone}")
-        ids = _insert(conn, party_id, songs, by=host_profile_id, place=0)
+        ids = _insert(conn, party_id, songs, by=host_profile_id, place=0, asked=False)
         on = {**first, "id": ids[index]}
         conn.execute(
             f"INSERT INTO {P.PARTIES_TABLE} ({_PARTY}) VALUES (?, ?, ?, ?, ?, '{{}}', NULL, 'playing', NULL, ?, 0, ?, "
             "NULL, ?, ?)",
             (party_id, int(host_profile_id), title, KIND, str(first["track_id"]), mode, t, t, t))
-        conn.execute(f"INSERT INTO {MUSIC_TABLE} (party_id, song_id, adds) VALUES (?, ?, ?)",
-                     (party_id, on["id"], adds))
+        conn.execute(f"INSERT INTO {MUSIC_TABLE} (party_id, song_id, adds, sound, player) VALUES (?, ?, ?, ?, ?)",
+                     (party_id, on["id"], adds, sound, device_key(body.get("player"))))
         _put_on(conn, party_id, on, status="playing", position=at, at=t, now=t)
         conn.execute(f"INSERT INTO {P.MEMBERS_TABLE} (party_id, profile_id, status, ready, joined_at, seen_at) "
                      "VALUES (?, ?, 'joined', 1, ?, ?)", (party_id, int(host_profile_id), t, t))
-        _say(conn, party_id, host_profile_id, "Started listening together", t)
+        _say(conn, party_id, host_profile_id, "Started the jukebox" if sound == "host" else "Started listening together", t)
         conn.commit()
         return P._hydrate_party(conn, _row(conn, party_id), int(host_profile_id), t, include_messages=True)
 
@@ -269,7 +311,7 @@ class _Room:
         self.steers = self.host or (row[9] == "everyone" and self.me > 0)
         self.status, self.position_at = row[7], float(row[11])
         self.position = P._compute_live_position(row[7], float(row[10]), self.position_at, now)
-        self.music = _music(conn, self.id) or {"song_id": None, "adds": "host", "finished": True, "rev": 0}
+        self.music = _music(conn, self.id) or {"song_id": None, "adds": "host", "finished": True, "rev": 0, "sound": "all"}
         self.songs = _songs(conn, self.id)
         self.at = next((i for i, s in enumerate(self.songs) if s["id"] == self.music["song_id"]), 0)
 
@@ -310,7 +352,8 @@ def _at(body: Dict[str, Any], room: _Room) -> float:
 def steer(db: Any, party_id: str, profile_id: int, body: Any, *, is_admin: bool = False,
           now: Optional[float] = None) -> Dict[str, Any]:
     """play, resume, pause, seek, next, previous, song (``song_id``), end;
-    and the room's settings (``control_mode``, ``adds``)"""
+    and the room's settings (``control_mode``, ``adds``, ``sound``, and the
+    ``player`` a jukebox plays on)"""
     ensure_schema(db)
     if not isinstance(body, dict):
         raise PartyError("invalid state update")
@@ -356,6 +399,11 @@ def steer(db: Any, party_id: str, profile_id: int, body: Any, *, is_admin: bool 
                              (body["control_mode"], room.id))
             if body.get("adds") in ADDS:
                 conn.execute(f"UPDATE {MUSIC_TABLE} SET adds = ? WHERE party_id = ?", (body["adds"], room.id))
+            if body.get("sound") in SOUND:
+                conn.execute(f"UPDATE {MUSIC_TABLE} SET sound = ? WHERE party_id = ?", (body["sound"], room.id))
+            # an admin steers other people's rooms too, and never plays them
+            if device_key(body.get("player")) and int(_row(conn, room.id)[1]) == room.me:
+                conn.execute(f"UPDATE {MUSIC_TABLE} SET player = ? WHERE party_id = ?", (body["player"], room.id))
         return room.done()
 
 
@@ -399,6 +447,23 @@ def add(db: Any, party_id: str, profile_id: int, songs: List[Dict[str, Any]], *,
         return {**room.done(), "added": "queue"}
 
 
+def _in_turn(coming: List[Dict[str, Any]], by: int) -> int:
+    """where this person's next song goes among the ones to come: their second
+    after everybody's first, and all that was asked for before the rest"""
+    asked = [i for i, s in enumerate(coming) if s["asked"]]
+    if not asked:
+        return 0
+    turns: Dict[int, int] = {}
+    mine = sum(1 for i in asked if coming[i]["added_by"] == by)
+    own = max((i for i in asked if coming[i]["added_by"] == by), default=-1)
+    for i in asked:
+        who = coming[i]["added_by"]
+        if i > own and turns.get(who, 0) > mine:
+            return i
+        turns[who] = turns.get(who, 0) + 1
+    return asked[-1] + 1
+
+
 def _into_queue(room: _Room, songs: List[Dict[str, Any]], *, by: int, play_next: bool = False) -> int:
     """the first new one's id"""
     have = [s["id"] for s in room.songs]
@@ -413,8 +478,14 @@ def _into_queue(room: _Room, songs: List[Dict[str, Any]], *, by: int, play_next:
         have = have[len(gone):]
         room.songs, room.at = room.songs[len(gone):], room.at - len(gone)
     new = _insert(room.conn, room.id, songs, by=by, place=len(have))
-    to = room.at + 1 if play_next else len(have)
-    room.order([*have[:to], *new, *have[to:]])
+    if room.music["sound"] == "host" and not play_next:
+        coming = room.songs[room.at + 1:]
+        for i in new:
+            coming.insert(_in_turn(coming, int(by)), {"id": i, "added_by": int(by), "asked": 1})
+        room.order([*have[:room.at + 1], *(s["id"] for s in coming)])
+    else:
+        to = room.at + 1 if play_next else len(have)
+        room.order([*have[:to], *new, *have[to:]])
     room.changed()
     if room.music["finished"]:
         # the music had run out: on with the first of these
@@ -464,4 +535,4 @@ def change_song(db: Any, party_id: str, profile_id: int, song_id: int, action: s
         return room.done()
 
 
-__all__ = ["ADDS", "KIND", "about", "add", "catch_up", "change_song", "ensure_schema", "start", "steer"]
+__all__ = ["ADDS", "KIND", "about", "add", "catch_up", "change_song", "device_key", "elsewhere", "ensure_schema", "is_jukebox", "start", "steer"]

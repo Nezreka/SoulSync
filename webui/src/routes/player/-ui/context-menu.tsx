@@ -19,7 +19,7 @@ import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
 
 import { resumeFrom } from '../-engine/resume';
-import { listeningRoom } from '../-lib/listening';
+import { addSongs, listeningRoom, playsElsewhere } from '../-lib/listening';
 import { usePlaysMissing } from '../-lib/missing-songs';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
@@ -636,6 +636,31 @@ export function ContextMenuHost() {
     }
   };
 
+  /** for the jukebox: the song, or everything in an album or a playlist */
+  const runJukebox = async () => {
+    if (target.kind === 'track' && target.id) {
+      closeAndReturn();
+      void addSongs([{ type: 'track', id: target.id, title: target.title }], 'end');
+      return;
+    }
+    if (target.kind !== 'album') {
+      void playInto(
+        (songs) => void addSongs(songs, 'end'),
+        () => runPlay(false),
+      );
+      return;
+    }
+    setBusyMsg('Adding to the jukebox…');
+    try {
+      const { items: songs } = await fetchAlbumQueue(qc, Number(target.id));
+      closeAndReturn();
+      void addSongs(songs, 'end');
+    } catch {
+      setBusyMsg(null);
+      setStatusNote("Couldn't load the album");
+    }
+  };
+
   const runQueue = async () => {
     if (target.onQueue) {
       closeAndReturn();
@@ -837,6 +862,22 @@ export function ContextMenuHost() {
           ),
         keepOpen: true,
       });
+  }
+  // a jukebox on somebody else's device: this player's own queue is another list
+  const jukebox = listeningRoom()?.party;
+  const adds = jukebox && playsElsewhere(jukebox) ? jukebox.music?.can_add : 'no';
+  const picks =
+    isOwned &&
+    !target.page &&
+    ((target.kind === 'track' && !!target.id) || target.kind === 'album' || !!radioFrom);
+  if (picks && (adds === 'yes' || adds === 'suggest')) {
+    items.push({
+      key: 'jukebox',
+      label: adds === 'yes' ? 'Add to the jukebox' : 'Suggest for the jukebox',
+      icon: <PeopleIcon />,
+      run: () => runJukebox(),
+      keepOpen: true,
+    });
   }
   if (canQueue) {
     items.push({

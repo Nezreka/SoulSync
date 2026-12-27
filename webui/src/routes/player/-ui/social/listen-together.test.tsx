@@ -51,6 +51,7 @@ import {
   showListeningRoom,
 } from '../../-lib/listening';
 import { QueuePanel } from '../playback/queue-panel';
+import { JukeboxBar, useJukebox } from './jukebox-bar';
 import { ListenTogetherButton, ListenTogetherHost, openListenTogether } from './listen-together';
 import { ListeningParties } from './listening-parties';
 
@@ -205,6 +206,114 @@ describe('starting one', () => {
     h.state = { ...h.state, item: { type: 'movie', id: '1', title: 'x' } };
     show(<ListenTogetherButton />);
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('a jukebox', () => {
+  const Bar = () => {
+    const room = useJukebox();
+    return room ? <JukeboxBar room={room} /> : null;
+  };
+  const asked = [
+    song(1, { asked: 0 }),
+    song(4, { added_by: 2, asked: 1, profile: { name: 'Ben' } }),
+    song(5, { added_by: 3, asked: 1, profile: { name: 'Cleo' } }),
+    song(2, { asked: 0 }),
+  ];
+  const jukebox = (over: Partial<WatchParty> = {}, music: Partial<WatchParty['music']> = {}) =>
+    party(
+      { is_host: false, ...over },
+      { sound: 'host', plays: false, adds: 'everyone', can_add: 'yes', songs: asked, ...music },
+    );
+  const open = async (p: WatchParty) => {
+    show(
+      <>
+        <Bar />
+        <ListenTogetherHost />
+      </>,
+    );
+    await inRoom(p);
+    fireEvent.click(screen.getByRole('button', { name: /^Jukebox/ }));
+    return screen.getByRole('dialog', { name: 'Friday' });
+  };
+
+  it('is started from the same sheet, on this device', async () => {
+    h.api.listen.mockResolvedValue(party({}, { sound: 'host', plays: true }));
+    show(<ListenTogetherHost />);
+    act(() => openListenTogether({ items: [track('1')], index: 0 }));
+    fireEvent.click(screen.getByRole('radio', { name: 'One device' }));
+    const adds = screen.getByRole('radiogroup', { name: 'Who adds songs' });
+    expect(within(adds).getByRole('radio', { name: 'Everyone' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Start the jukebox' }));
+    await waitFor(() => expect(h.api.listen).toHaveBeenCalledTimes(1));
+    expect(h.api.listen.mock.calls[0][0]).toMatchObject({ sound: 'host', adds: 'everyone' });
+    // it plays here, so the player is the room's
+    await waitFor(() => expect(h.engine.setRoom).toHaveBeenCalledWith(expect.any(Function)));
+  });
+
+  it("leaves everybody else's player alone", async () => {
+    await open(jukebox());
+    expect(h.engine.setRoom).not.toHaveBeenCalled();
+    expect(h.engine.roomQueue).not.toHaveBeenCalled();
+    expect(h.engine.roomSong).not.toHaveBeenCalled();
+    await act(async () => void (await leaveListening()));
+    expect(h.engine.setRoom).not.toHaveBeenCalled();
+  });
+
+  it('shows who picked what, and only your own is yours to take back', async () => {
+    const sheet = await open(jukebox());
+    const next = within(sheet).getByRole('list', { name: 'Next up' });
+    expect(
+      within(next)
+        .getAllByRole('listitem')
+        .map((x) => x.textContent),
+    ).toEqual([
+      expect.stringContaining('Someone · you picked it'),
+      expect.stringContaining('Someone · Cleo picked it'),
+      expect.stringMatching(/Song 2Someone$/),
+    ]);
+    expect(within(next).queryByRole('button', { name: /Song 5|Song 2/ })).toBeNull();
+    fireEvent.click(within(next).getByRole('button', { name: 'Take back Song 4' }));
+    expect(h.api.changeSong).toHaveBeenCalledWith('room', 4, 'remove', undefined);
+    // no buttons to steer it, on the bar or in the sheet
+    expect(screen.queryByRole('button', { name: /^(Pause|Next|Previous)$/ })).toBeNull();
+  });
+
+  it('is steered from here by who may', async () => {
+    show(<Bar />);
+    await inRoom(jukebox({ control_mode: 'everyone' }));
+    const bar = screen.getByRole('region', { name: "Ana's jukebox" });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next' }));
+    expect(h.api.state).toHaveBeenLastCalledWith('room', { action: 'next', song_id: 1 });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Pause' }));
+    expect(h.api.state).toHaveBeenLastCalledWith('room', {
+      action: 'pause',
+      position: expect.closeTo(5, 0),
+    });
+  });
+
+  it("moves to this device from another of the host's own", async () => {
+    const sheet = await open(jukebox({ is_host: true }));
+    h.api.state.mockResolvedValue(jukebox({ is_host: true }, { plays: true }));
+    await act(async () => {
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Play it here' }));
+    });
+    expect(h.api.state).toHaveBeenCalledWith('room', { player: expect.stringMatching(/^web-/) });
+    expect(h.engine.setRoom).toHaveBeenCalledWith(expect.any(Function));
+    expect(h.engine.roomQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes quiet here once the host makes a jukebox of the party', async () => {
+    await inRoom(party({ is_host: false }));
+    h.engine.setRoom.mockClear();
+    h.engine.asRoom.mockImplementation((run: () => void) => run());
+    h.engine.pause = vi.fn();
+    h.api.chat.mockResolvedValue(undefined);
+    h.api.changeSong.mockResolvedValue(jukebox());
+    const { changeRoomSong } = await import('../../-lib/listening');
+    await act(async () => void (await changeRoomSong(3, 'remove')));
+    expect(h.engine.pause).toHaveBeenCalledTimes(1);
+    expect(h.engine.setRoom).toHaveBeenCalledWith(null);
   });
 });
 

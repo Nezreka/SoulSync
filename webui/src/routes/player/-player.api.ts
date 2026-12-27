@@ -48,6 +48,7 @@ import type {
 
 import { decodeCatalog, type CatalogWire } from './-lib/catalog';
 import { albumName } from './-lib/music';
+import { asRoomPlayer, roomPlayer } from './-lib/room-player';
 import { setGuideClock } from './-lib/schedule';
 
 const MINUTE = 60_000;
@@ -867,18 +868,26 @@ export interface PartySong {
   added_by: number;
   /** said to a guest by link, who gets no numbers of people */
   yours?: boolean;
+  /** 1: somebody added it. 0: the party began with it */
+  asked?: number;
   profile: WatchingSession['profile'];
   may_play: boolean;
 }
 
 /** who adds songs: only the host, others by suggestion, anyone */
 export type PartyAdds = 'host' | 'suggest' | 'everyone';
+/** 'host': a jukebox. only the host's player is heard, the others pick */
+export type PartySound = 'all' | 'host';
 
 export interface PartyMusic {
   /** the song that's on */
   song_id: number;
   adds: PartyAdds;
   can_add: 'yes' | 'suggest' | 'no';
+  /** these two aren't said by an older server: everybody hears it there */
+  sound?: PartySound;
+  /** does it play on the device asking */
+  plays?: boolean;
   /** the last song is over, and nothing comes after it */
   finished: boolean;
   /** changes with the queue: name it, and the songs only come when they're new */
@@ -893,7 +902,11 @@ export const watchPartiesQuery = () =>
   queryOptions({
     queryKey: ['player', 'parties'],
     queryFn: async () =>
-      (await apiClient.get('player/parties?music=1').json<{ parties: WatchParty[] }>()).parties,
+      (
+        await apiClient
+          .get('player/parties?music=1', { headers: asRoomPlayer() })
+          .json<{ parties: WatchParty[] }>()
+      ).parties,
     staleTime: 4_000,
     refetchInterval: 6_000,
   });
@@ -921,7 +934,11 @@ const partyOf = async (call: ResponsePromise<{ party: WatchParty }>): Promise<Wa
 export const watchPartyApi = {
   /** ``rev``: the listening party's queue as it is here already */
   get: (partyId: string, rev?: number): Promise<WatchParty> =>
-    partyOf(apiClient.get(partyUrl(partyId, rev === undefined ? '' : `?rev=${rev}`))),
+    partyOf(
+      apiClient.get(partyUrl(partyId, rev === undefined ? '' : `?rev=${rev}`), {
+        headers: asRoomPlayer(),
+      }),
+    ),
   create: (payload: {
     title?: string;
     item_type: 'movie' | 'episode' | 'youtube';
@@ -939,17 +956,28 @@ export const watchPartyApi = {
     position: number;
     title?: string;
     adds: PartyAdds;
+    sound?: PartySound;
     control_mode: 'host' | 'everyone';
     invite?: number[];
   }): Promise<WatchParty> =>
-    partyOf(apiClient.post('player/parties', { json: { item_type: 'track', ...payload } })),
+    partyOf(
+      apiClient.post('player/parties', {
+        headers: asRoomPlayer(),
+        json: { item_type: 'track', player: roomPlayer(), ...payload },
+      }),
+    ),
   /** songs for its queue, or up as suggestions. 'now': the first of them plays */
   addSongs: (
     partyId: string,
     tracks: number[],
     where: 'end' | 'next' | 'now',
   ): Promise<{ party: WatchParty; added: 'queue' | 'suggested' }> =>
-    readJson(apiClient.post(partyUrl(partyId, '/songs'), { json: { tracks, where } })),
+    readJson(
+      apiClient.post(partyUrl(partyId, '/songs'), {
+        headers: asRoomPlayer(),
+        json: { tracks, where },
+      }),
+    ),
   changeSong: (
     partyId: string,
     songId: number,
@@ -958,20 +986,23 @@ export const watchPartyApi = {
   ): Promise<WatchParty> =>
     partyOf(
       apiClient.post(partyUrl(partyId, `/songs/${songId}`), {
+        headers: asRoomPlayer(),
         json: { action, before: before ?? null },
       }),
     ),
   join: (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
-    partyOf(apiClient.post(partyUrl(partyId, '/join'), { json: opts ?? {} })),
+    partyOf(
+      apiClient.post(partyUrl(partyId, '/join'), { headers: asRoomPlayer(), json: opts ?? {} }),
+    ),
   /** tell more people about it. who's there or was told already isn't told again */
   invite: async (partyId: string, profileIds: number[]): Promise<void> => {
     await readJson(apiClient.post(partyUrl(partyId, '/invite'), { json: { invite: profileIds } }));
   },
   /** someone who came by link has to go */
   putGuestOut: (partyId: string, guest: number): Promise<WatchParty> =>
-    partyOf(apiClient.delete(partyUrl(partyId, `/guests/${guest}`))),
+    partyOf(apiClient.delete(partyUrl(partyId, `/guests/${guest}`), { headers: asRoomPlayer() })),
   leave: async (partyId: string): Promise<void> => {
-    await readJson(apiClient.post(partyUrl(partyId, '/leave')));
+    await readJson(apiClient.post(partyUrl(partyId, '/leave'), { headers: asRoomPlayer() }));
   },
   state: (
     partyId: string,
@@ -994,8 +1025,14 @@ export const watchPartyApi = {
       shuffle_lobby_music?: boolean;
       control_mode?: 'host' | 'everyone';
       adds?: PartyAdds;
+      sound?: PartySound;
+      /** the device a jukebox plays on */
+      player?: string;
     },
-  ): Promise<WatchParty> => partyOf(apiClient.post(partyUrl(partyId, '/state'), { json: payload })),
+  ): Promise<WatchParty> =>
+    partyOf(
+      apiClient.post(partyUrl(partyId, '/state'), { headers: asRoomPlayer(), json: payload }),
+    ),
   chat: async (
     partyId: string,
     kind: 'chat' | 'reaction',
