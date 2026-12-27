@@ -771,11 +771,14 @@ def test_populate_discovery_pool_uses_primary_source_first(monkeypatch):
     scanner.cache_discovery_recent_albums = lambda *args, **kwargs: None
     scanner.curate_discovery_playlists = lambda *args, **kwargs: None
     scanner.database.update_discovery_pool_timestamp = lambda *args, **kwargs: True
-    scanner.database.cleanup_old_discovery_tracks = lambda *args, **kwargs: 0
+    cleanups = []
+    scanner.database.cleanup_old_discovery_tracks = lambda days_threshold=365: cleanups.append(days_threshold) or 0
+    monkeypatch.setattr("core.discovery.pool_retention.pool_keep_days", lambda config=None: 90)
 
     scanner.populate_discovery_pool(top_artists_limit=1, albums_per_artist=1, profile_id=1)
 
     assert scanner.database.discovery_pool_calls
+    assert cleanups == [90]
     assert scanner.database.discovery_pool_calls[0][1] == "deezer"
     assert deezer_client.album_calls
     assert spotify_client.search_calls == []

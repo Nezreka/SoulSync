@@ -4244,9 +4244,11 @@ class WatchlistScanner:
 
             logger.info(f"Discovery pool population complete: {total_tracks_added} total tracks added from all sources")
 
-            # Clean up tracks older than 365 days (maintain 1 year rolling window)
-            logger.info("Cleaning up discovery tracks older than 365 days...")
-            deleted_count = self.database.cleanup_old_discovery_tracks(days_threshold=365)
+            # Clean up old tracks (rolling window, discover.pool_keep_days, a year by default)
+            from core.discovery.pool_retention import pool_keep_days
+            keep_days = pool_keep_days()
+            logger.info(f"Cleaning up discovery tracks older than {keep_days} days...")
+            deleted_count = self.database.cleanup_old_discovery_tracks(days_threshold=keep_days)
             logger.info(f"Cleaned up {deleted_count} old tracks from discovery pool")
 
             # Get final track count for metadata
