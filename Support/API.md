@@ -1311,9 +1311,21 @@ A playlist's link stands until it's ended. `POST /api/share-links` with `{kind: 
 For the page at `/share/<token>` (no sign-in):
 
 - `GET /api/shared/<token>`: what it is, with `by` and `open_by`. Never uses the link up.
-- `GET /api/shared/<token>/tracks`: a playlist link's songs as they are now, for either mode: `{name, count, mode, tracks: [{title, artist, album, duration_ms, ids}]}`. `ids` are the ones the playlist's own source gave, like `{spotify: "..."}`. Nothing in it plays.
+- `GET /api/shared/<token>/tracks`: a playlist link's songs as they are now, for either mode: `{name, count, mode, server, tracks: [{title, artist, album, duration_ms, ids, id?}]}`. `ids` is what the music services call the song, like `{spotify_id: "..."}`, only where it's known. On a `stream` link `id` is what `/api/player/playable/track/<id>` plays it by, null when it can't. `server` is this server's fingerprint. For a link one server claimed: `403 claimed` to everyone else, `403 clock` when that server's clock is off.
+- `POST /api/shared/<token>/claim` with `{public_key}`, signed with a server's connect identity (`X-Server-Id`, `X-Server-Timestamp`, `X-Server-Nonce`, `X-Server-Signature`): from now on only that server may follow the playlist. `403 claimed` when another one has it, `403 signature` when it isn't signed right. The page and playing stay open to anyone with the link. `POST /api/share-links/<id>/clear-claim` (yours, or an admin) opens it to every server again.
 - `POST /api/shared/<token>/open`: uses it up (a `stream` playlist link opens again and again, 24 hours each time; a `mirror` one is `400 view_only`). `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
 - With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
+
+#### Playlists followed on another server
+
+A playlist link from someone else's SoulSync, followed by a profile here. Needs `music.access`; one that plays from there also needs `music.search`, and a profile that hides explicit music can't have it (`403`).
+
+- `GET /api/playlist-follows`: `{follows: [{id, name, mode, origin, origin_fingerprint, claimed, playlist_id, state, track_count, last_synced_at, created_at}]}`, yours. `mode` is `mirror` (it's a playlist here, `playlist_id`, with source `shared`) or `stream`. `state` is how the last look at it went: `ok`, `unreachable`, `claimed` (another server took it), `clock` (yours is off), `gone` or `unreadable` (add the link again).
+- `POST /api/playlist-follows/preview` with `{url}`: `{preview: {name, mode, count, source, origin, origin_fingerprint, following, allowed}}`. Nothing is kept. `following` is the follow you already have, `allowed` whether you may.
+- `POST /api/playlist-follows` with `{url, claim?}`: `201 {follow}`. `claim: true` asks the other server to let only this one follow it. `400 bad_link`, `403 claimed`, `404 gone`, `502 unreachable`.
+- `POST /api/playlist-follows/<id>/sync`: read it again now: `{follow, problem}`, `problem` null or why it couldn't be. The daily refresh does the same.
+- `DELETE /api/playlist-follows/<id>`: stop. A copied playlist stays as one of your own. Deleting that playlist stops it too.
+- A `stream` one, also with a paired player's token: `GET /api/playlist-follows/<id>/songs` is `{follow, description, songs: [{id, title, artist, album, duration_ms}]}` as it is over there now, `id` null for what can't play. `GET .../songs/<song>` is `{url, mime, duration, loudness, from}`, and `url` (`.../songs/<song>/sound`) is the sound, with ranges.
 
 #### Album order
 

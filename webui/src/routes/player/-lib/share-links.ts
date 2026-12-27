@@ -31,10 +31,10 @@ export interface ShareLinkAsk {
   artwork?: string | null;
 }
 
-/** a server's claim on a playlist link: it holds the link's machine door,
- * so the list answers only its signed asks (the page never changes) */
+/** the one server that may follow a playlist link. its page still opens for
+ * anyone who has it */
 export interface ShareLinkClaim {
-  /** the claiming server's fingerprint, the short form people compare */
+  /** that server's fingerprint, the short form people compare */
   fingerprint: string;
   /** seconds since 1970 */
   at: number;
@@ -59,7 +59,7 @@ export interface ShareLink {
   mode: ShareLinkMode | null;
   /** a standing link: it stands until it's ended or turned */
   persistent: boolean;
-  /** the server that claimed this link's list, when one has */
+  /** null: any server may follow it */
   claim?: ShareLinkClaim | null;
   /** whose it is: an admin sees everyone's */
   by?: string;
@@ -102,8 +102,7 @@ export const endShareLink = async (id: number) => apiClient.delete(`share-links/
 export const rotateShareLink = async (id: number) =>
   apiClient.post(`share-links/${id}/rotate`).json<NewShareLink>();
 
-/** let a server's claim on a playlist link go: its list opens to any
- * server again, until another claims it */
+/** any server may follow it again, until one asks to be the only one */
 export const clearShareClaim = async (id: number) =>
   apiClient.post(`share-links/${id}/clear-claim`).json();
 

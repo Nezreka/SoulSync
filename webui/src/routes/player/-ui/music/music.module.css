@@ -799,6 +799,10 @@ li.pickRow {
 }
 
 /* under the kinds: what dragging does here, and the way out of it */
+.plKinds {
+  margin-bottom: calc(var(--u) * 1.1);
+}
+
 .plOrder {
   display: flex;
   align-items: center;

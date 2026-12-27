@@ -21,6 +21,7 @@ import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
 import { findMissing, forgetMissing } from '../-lib/missing-songs';
+import { isFollowedSong } from '../-lib/playlist-follows';
 import { progressPayload } from '../-lib/progress';
 import { moreLike } from '../-lib/radio';
 import { moreShuffled } from '../-lib/shuffle';
@@ -81,7 +82,11 @@ function prepare(item: PlayItem) {
 
 function passedOver(item: PlayItem, gone: boolean) {
   if (gone) forgetMissing(item);
-  notify(`Skipped ${item.title}. It isn't in your library`);
+  notify(
+    isFollowedSong(item.id)
+      ? `Skipped ${item.title}. The other server didn't play it`
+      : `Skipped ${item.title}. It isn't in your library`,
+  );
 }
 
 async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Promise<Playable> {

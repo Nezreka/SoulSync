@@ -8,12 +8,12 @@ playlist ones.
 * opening them, with no account: /share/<token> is the page, and
   /api/shared/<token> what it shows before Play. GETs never use a link up, so
   a chat app's preview doesn't: only the POST to open does. a playlist link
-  opens every time, each opening a visit of its own; its songs as plain data
-  are at /api/shared/<token>/tracks, for a server building its own copy.
-* claiming one, as a server: POST /api/shared/<token>/claim, signed with the
-  claiming server's connect identity. the first claim wins, and from then on
-  /tracks wants that server's signature; the page a person opens never does.
-  the maker clears a claim from the same list that ends and turns links:
+  opens every time, each opening a visit of its own.
+* following one, as a server (core/player/playlist_follows.py): its songs as
+  plain data are at /api/shared/<token>/tracks. POST /api/shared/<token>/claim,
+  signed with that server's connect identity, makes it the only one that may
+  follow. a refused server hears why ("claimed", "clock"), so it doesn't take a
+  link that's fine for one that has ended. the maker clears a claim with
   POST /api/share-links/<id>/clear-claim.
 """
 
@@ -196,8 +196,7 @@ def _is_connect_port(url: str) -> bool:
 @requires(SL.PERMISSION)
 @device_playback
 def clear_claim(link_id):
-    """the maker lets a server's claim go: the link's machine door opens to
-    any server again"""
+    """any server may follow the link again"""
     if not _mine_or_admin(SL.by_id(get_database(), link_id)):
         return jsonify({"success": False, "error": "not_found", "message": "There's no such link."}), 404
     SL.clear_claim(get_database(), link_id)
@@ -298,8 +297,8 @@ def _standing_row(db, token):
 
 
 def _server_fingerprint():
-    """this server's connect fingerprint, so a server following the link
-    can say whose it is. informational only: nothing trusts it"""
+    """this server's connect fingerprint, for the one following to show.
+    nothing trusts it"""
     try:
         from core.connect.server_key import server_identity
         return server_identity(get_database(), config_manager).fingerprint
@@ -311,29 +310,25 @@ def _server_fingerprint():
 @bp.route("/api/shared/<token>/tracks", methods=["GET"])
 @public
 def link_tracks(token):
-    """a playlist link as plain data: the songs' names and the ids other
-    services know them by, so another server can build its own copy. the
-    list is all it gives: no addresses, nothing that plays. a claimed
-    link's list answers only its claimer's signed asks"""
+    """a playlist link as plain data, for a server that follows it: the songs'
+    names, what the music services call them, and on a link that plays the id
+    each one plays by"""
     def work():
         db = get_database()
         row = _standing_row(db, token)
-        if not SL.server_may_read(row, request.headers, request.path):
-            raise SL.Shut(404, "gone", "This link doesn't work. It may have ended, or it was never here.")
+        SL.server_may_read(row, request.headers, request.path)
         return jsonify({"success": True, "kind": "playlist", "mode": row["mode"],
                         "server": _server_fingerprint(),
-                        **SL.playlist_metadata(db, row)})
+                        **SL.playlist_metadata(db, row, for_server=True)})
     return _guarded(work)
 
 
 @bp.route("/api/shared/<token>/claim", methods=["POST"])
 @public
 def claim_link(token):
-    """a server claims this link's machine door: the ask is signed with
-    the claiming server's connect identity and carries its public key in
-    the body, so the signature can be checked against the name it claims.
-    the first claim wins; every refusal is the same no a dead link gives,
-    so a refused server can't tell a claimed link from a gone one"""
+    """a server asks to be the only one that follows this link. signed with its
+    connect identity, its public key in the body to check that with. the first
+    one wins"""
     def work():
         db = get_database()
         row = _standing_row(db, token)
@@ -345,13 +340,9 @@ def claim_link(token):
         key = str(asked.get("public_key") or "") if isinstance(asked, dict) else ""
         lookup_id = str(request.headers.get("X-Server-Id") or "")
         if not key or not SL.verify_server(request.headers, key, "POST", request.path, body):
-            raise SL.Shut(404, "gone", "This link doesn't work. It may have ended, or it was never here.")
-        try:
-            signed_at = int(str(request.headers.get("X-Server-Timestamp") or ""))
-        except ValueError:
-            signed_at = None
-        if not SL.claim(db, row["id"], lookup_id, key, signed_at=signed_at):
-            raise SL.Shut(404, "gone", "This link doesn't work. It may have ended, or it was never here.")
+            raise SL.Shut(403, "signature", "That isn't signed by the server it says it's from.")
+        if not SL.claim(db, row["id"], lookup_id, key, signed_at=SL.signed_at(request.headers)):
+            raise SL.taken()
         logger.info("share link %s claimed by server %s", row["id"], lookup_id[:12])
         return jsonify({"success": True, "claimed": True, "fingerprint": lookup_id[:12]})
     return _guarded(work)

@@ -63,7 +63,7 @@ export function ShareLinksSection() {
   const clearClaim = useMutation({
     mutationFn: clearShareClaim,
     onSuccess: () => void refresh(),
-    onError: notifyError("Couldn't clear that claim"),
+    onError: notifyError("Couldn't change that link"),
   });
   if (links.isLoading) return <div className={p.card} aria-busy="true" />;
   if (!links.data?.length)
@@ -100,7 +100,7 @@ export function ShareLinksSection() {
                 {stateWords(link)}
                 {link.by ? ` · from ${link.by}` : ''}
                 {link.claim
-                  ? ` · claimed by a server (${link.claim.fingerprint}) since ${new Date(
+                  ? ` · only server ${link.claim.fingerprint} can follow it, since ${new Date(
                       link.claim.at * 1000,
                     ).toLocaleDateString(undefined, {
                       month: 'short',
@@ -133,11 +133,11 @@ export function ShareLinksSection() {
                     className={c.end}
                     disabled={clearClaim.isPending && clearClaim.variables === link.id}
                     onClick={() => clearClaim.mutate(link.id)}
-                    aria-label={`Clear the claim on ${link.title}`}
-                    title="Its list opens to any server again, until another claims it."
+                    aria-label={`Let any server follow ${link.title}`}
+                    title="Any SoulSync server with the link can follow the playlist again."
                     data-nav
                   >
-                    Clear claim
+                    Let any server
                   </button>
                 ) : null}
                 <button

@@ -14,7 +14,7 @@ def relay(url: str, range_header: Optional[str], mime: str):
     """a flask Response streaming url's bytes, or (json, status) when the
     server won't answer"""
     import requests
-    from flask import Response, jsonify, stream_with_context
+    from flask import jsonify
 
     head = {"Range": range_header} if range_header else {}
     try:
@@ -25,6 +25,12 @@ def relay(url: str, range_header: Optional[str], mime: str):
         up.close()
         return jsonify({"success": False,
                         "error": f"Your media server refused the stream (HTTP {up.status_code})"}), 502
+    return passed_on(up, mime)
+
+
+def passed_on(up, mime: str):
+    """a requests answer, its body not read yet, as ours"""
+    from flask import Response, stream_with_context
     headers = {k: v for k, v in up.headers.items() if k.lower() in PASS_HEADERS}
     headers.setdefault("Accept-Ranges", "bytes")
     headers.setdefault("Content-Type", mime)
@@ -37,4 +43,6 @@ def relay(url: str, range_header: Optional[str], mime: str):
         finally:
             up.close()
 
-    return Response(stream_with_context(body()), status=up.status_code, headers=headers)
+    out = Response(stream_with_context(body()), status=up.status_code, headers=headers)
+    out.call_on_close(up.close)     # a HEAD, or a player gone before the first byte, never gets to body()
+    return out

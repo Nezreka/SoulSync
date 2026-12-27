@@ -727,6 +727,8 @@ Open the \u22ef menu on a film, show, season, episode, album or song (or **One-t
 
 A playlist is different: **Share a link** on one of yours makes a link that keeps working until you end it. **List only** shows the songs and plays nothing; **Play from here** lets them play it from your server, 24 hours each time they open it. **New link** in Shared links swaps the address for a new one, and the old one stops.
 
+Someone with a SoulSync of their own can follow that playlist from there: see **Playlists from Other Servers**.
+
 - **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
 - They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
 - The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.
@@ -734,6 +736,21 @@ A playlist is different: **Share a link** on one of yours makes a link that keep
 - **Settings \u2192 Shared links** lists your links, says when one was opened and what's playing, and **End** stops it. Admins see everyone's.
 - Only people with **Share links** turned on in their permissions can make them; admins always can.
 - For someone outside your home the server needs an address that works from outside (Settings \u2192 Devices). The share window says so when it doesn't have one, and warns you when this server doesn't ask anyone to sign in.
+`
+        },
+        {
+            id: 'psocial-follow-playlist',
+            title: 'Playlists from Other Servers',
+            lede: 'Someone sent you a playlist link from their SoulSync. Follow it here.',
+            body: `
+Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste it. You see what it is before anything is added.
+
+- **A list only link** becomes a playlist here. Its songs are matched to your library, it refreshes every day with your other mirrored playlists, and it can download what you don't have, like any of them.
+- **A link that plays** keeps nothing here. The songs play from their server, in this player and its queue, for as long as the link works. You need the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. It plays in the web player only for now.
+- **Only for this server** makes yours the only SoulSync that can follow the link. Its page still opens for anyone who has it. Whoever shared it sees this in **Settings \u2192 Shared links** and can let any server follow it again.
+- When the link has ended, or their server is off, the card says so. A playlist that was copied keeps all its songs.
+- **Stop following** in a card's \u22ef menu lets go of the link. A copied playlist stays as one of your own.
+- An admin can follow a server at home or on the same Tailscale network. Everyone else needs an address that works from outside.
 `
         },
         {

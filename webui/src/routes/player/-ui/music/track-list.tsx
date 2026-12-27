@@ -43,7 +43,7 @@ export interface TrackRow {
   explicit?: boolean;
   /** a small note on the right (a quality) */
   end?: ReactNode;
-  /** why it can't play */
+  /** why it can't play. '' for one that isn't yours and needs no word */
   why?: string;
   /** when not in the library, clicking the row requests it */
   onRequest?: () => void;
@@ -265,7 +265,7 @@ const Row = memo(function Row({
               ) : (
                 row.artist
               )}
-              {!playable || row.missing ? (
+              {(!playable || row.missing) && row.why !== '' ? (
                 <span className={s.trackWhy}>
                   {row.artist ? ' · ' : ''}
                   {row.why ?? 'Not in your library'}

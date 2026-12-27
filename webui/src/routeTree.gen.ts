@@ -102,6 +102,7 @@ import { Route as AudiobooksAuthorNameRouteImport } from './routes/audiobooks/au
 import { Route as ArtistDetailSourceIdRouteImport } from './routes/artist-detail/$source/$id'
 import { Route as PlayerTvNetworkNameRouteImport } from './routes/player/tv/network.$name'
 import { Route as PlayerTitleKindTmdbIdRouteImport } from './routes/player/title.$kind.$tmdbId'
+import { Route as PlayerMusicSharedFollowIdRouteImport } from './routes/player/music/shared.$followId'
 import { Route as PlayerMusicPlaylistPlaylistIdRouteImport } from './routes/player/music/playlist.$playlistId'
 import { Route as PlayerMusicLabelNameRouteImport } from './routes/player/music/label.$name'
 import { Route as PlayerMusicGenreNameRouteImport } from './routes/player/music/genre.$name'
@@ -581,6 +582,12 @@ const PlayerTitleKindTmdbIdRoute = PlayerTitleKindTmdbIdRouteImport.update({
   path: '/title/$kind/$tmdbId',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerMusicSharedFollowIdRoute =
+  PlayerMusicSharedFollowIdRouteImport.update({
+    id: '/music/shared/$followId',
+    path: '/music/shared/$followId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
 const PlayerMusicPlaylistPlaylistIdRoute =
   PlayerMusicPlaylistPlaylistIdRouteImport.update({
     id: '/music/playlist/$playlistId',
@@ -751,6 +758,7 @@ export interface FileRoutesByFullPath {
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
+  '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -853,6 +861,7 @@ export interface FileRoutesByTo {
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
+  '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -961,6 +970,7 @@ export interface FileRoutesById {
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
+  '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId_/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -1070,6 +1080,7 @@ export interface FileRouteTypes {
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
+    | '/player/music/shared/$followId'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
@@ -1172,6 +1183,7 @@ export interface FileRouteTypes {
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
+    | '/player/music/shared/$followId'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
@@ -1279,6 +1291,7 @@ export interface FileRouteTypes {
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
+    | '/player/music/shared/$followId'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId_/episode/$episodeId'
@@ -1972,6 +1985,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerTitleKindTmdbIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/music/shared/$followId': {
+      id: '/player/music/shared/$followId'
+      path: '/music/shared/$followId'
+      fullPath: '/player/music/shared/$followId'
+      preLoaderRoute: typeof PlayerMusicSharedFollowIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/music/playlist/$playlistId': {
       id: '/player/music/playlist/$playlistId'
       path: '/music/playlist/$playlistId'
@@ -2186,6 +2206,7 @@ interface PlayerRouteRouteChildren {
   PlayerMusicGenreNameRoute: typeof PlayerMusicGenreNameRoute
   PlayerMusicLabelNameRoute: typeof PlayerMusicLabelNameRoute
   PlayerMusicPlaylistPlaylistIdRoute: typeof PlayerMusicPlaylistPlaylistIdRoute
+  PlayerMusicSharedFollowIdRoute: typeof PlayerMusicSharedFollowIdRoute
   PlayerTitleKindTmdbIdRoute: typeof PlayerTitleKindTmdbIdRoute
   PlayerTvNetworkNameRoute: typeof PlayerTvNetworkNameRoute
   PlayerTvShowIdEpisodeEpisodeIdRoute: typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -2233,6 +2254,7 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerMusicGenreNameRoute: PlayerMusicGenreNameRoute,
   PlayerMusicLabelNameRoute: PlayerMusicLabelNameRoute,
   PlayerMusicPlaylistPlaylistIdRoute: PlayerMusicPlaylistPlaylistIdRoute,
+  PlayerMusicSharedFollowIdRoute: PlayerMusicSharedFollowIdRoute,
   PlayerTitleKindTmdbIdRoute: PlayerTitleKindTmdbIdRoute,
   PlayerTvNetworkNameRoute: PlayerTvNetworkNameRoute,
   PlayerTvShowIdEpisodeEpisodeIdRoute: PlayerTvShowIdEpisodeEpisodeIdRoute,

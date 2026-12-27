@@ -170,6 +170,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
           <li>The link keeps working until you end it, or swap it for a new one, in Settings.</li>
           <li>Sharing this playlist again makes a new link and ends the one before.</li>
           <li>Anyone with the link can open it. There's no password.</li>
+          <li>Someone with their own SoulSync can add it to their playlists.</li>
           {mode === 'mirror' ? (
             <li>They see the songs as the playlist stands. Add a song and it's there for them.</li>
           ) : (

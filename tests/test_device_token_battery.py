@@ -239,15 +239,13 @@ OPTED_IN = {
     "share_links.rotate_link": A.PLAYBACK,
     # letting a server's claim on a playlist link go: the owner's own list
     "share_links.clear_claim": A.PLAYBACK,
-    # following another server's playlist links: a device may list the
-    # profile's follows, read a stream follow's songs, and play them.
-    # previewing, following, syncing and unfollowing stay off this list:
-    # a playback token must not make the server reach out to a pasted
-    # origin, keep or drop a standing follow, or — following with a
-    # claim — bind the server's connect identity
+    # playlists followed on another server: a device lists and plays them.
+    # following and letting go stay off this list: a playback token doesn't
+    # get to send this server to an address, or sign anything as it
     "playlist_follows.list_follows": A.PLAYBACK,
-    "playlist_follows.follow_tracks": A.PLAYBACK,
-    "playlist_follows.play_follow": A.PLAYBACK,
+    "playlist_follows.follow_songs": A.PLAYBACK,
+    "playlist_follows.follow_song": A.PLAYBACK,
+    "playlist_follows.follow_sound": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,

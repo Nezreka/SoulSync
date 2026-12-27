@@ -1,83 +1,157 @@
+/**
+ * playlists followed on someone else's soulsync server, by the link they gave
+ * out (api/playlist_follows.py). a mirror is a playlist here like any other. a
+ * stream keeps nothing: its songs go in the queue as songs that aren't in the
+ * library (missing-songs.ts) and play from the other server.
+ */
+
 import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { appURL } from '@/platform/url-base';
 
-/**
- * playlists this profile follows on someone else's server (api/playlist_follows.py).
- * a mirror follow keeps a copy here, synced from the other server's list;
- * a stream follow keeps nothing: its songs are read and played from there.
- */
+import type { Playable } from '../-engine/engine';
+import type { PlayItem } from '../-engine/types';
+
+/** 'claimed': another server is the one that may follow it. 'clock': this
+ *  server's is off. 'unreadable': the link it kept can't be read any more */
+export type FollowState = 'ok' | 'unreachable' | 'claimed' | 'clock' | 'gone' | 'unreadable';
+
 export interface PlaylistFollow {
   id: number;
   name: string;
-  /** 'mirror': a copy lives here · 'stream': songs play from the other server */
   mode: 'mirror' | 'stream';
   /** the other server's address */
   origin: string;
-  /** the other server's fingerprint, the short form people compare */
+  /** its fingerprint, the short form people compare */
   origin_fingerprint: string | null;
-  /** this server holds the link's claim: no other server can follow it */
+  /** only this server may follow it */
   claimed: boolean;
-  /** a mirror follow's own playlist here, once built */
+  /** a mirror's playlist here */
   playlist_id: number | null;
-  /** 'ok', or 'unreachable': the other server couldn't be reached last time */
-  state: 'ok' | 'unreachable';
+  /** how the last look at it went */
+  state: FollowState;
   track_count: number;
-  /** seconds since 1970, or null when it has never synced */
+  /** seconds since 1970 */
   last_synced_at: number | null;
   created_at: number;
 }
 
-/** what the other server says about a link, before anything is followed */
 export interface FollowPreview {
   name: string;
   mode: 'mirror' | 'stream';
   count: number;
-  /** the playlist's own source over there (a spotify list, say) */
+  /** where it comes from over there (spotify, say) */
   source: string | null;
   origin: string;
   origin_fingerprint: string | null;
+  /** the follow there already is */
+  following: number | null;
+  /** may this profile follow it: one that plays is for who may play songs from elsewhere */
+  allowed: boolean;
 }
 
-/** one song on a stream follow, read live from the other server */
-export interface FollowTrack {
+export interface FollowedSong {
+  /** what the other server plays it by. null: it can't play it either */
+  id: string | null;
   title: string;
   artist: string;
   album: string;
   duration_ms: number;
 }
 
-export const playlistFollowsQuery = queryOptions({
-  queryKey: ['player', 'playlist-follows'],
-  queryFn: () =>
-    readJson(apiClient.get('playlist-follows')).then(
-      (d) => (d as { follows: PlaylistFollow[] }).follows,
-    ),
-});
+export const hostOf = (origin: string) => origin.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
-/** look at a link before following it: the other server describes itself */
+/** its page: a mirror's is the playlist */
+export const followHref = (f: Pick<PlaylistFollow, 'id' | 'mode' | 'playlist_id'>) =>
+  f.mode === 'mirror' && f.playlist_id
+    ? `/player/music/playlist/${f.playlist_id}`
+    : `/player/music/shared/${f.id}`;
+
+const PROBLEMS: Partial<Record<FollowState, string>> = {
+  unreachable: "Can't reach that server right now",
+  claimed: 'Another server follows this link now',
+  clock: "Your server's clock is off",
+  gone: 'This link has ended',
+  unreadable: 'Add this link again',
+};
+
+/** what's wrong with it, in a few words */
+export const followProblem = (state: FollowState): string | null => PROBLEMS[state] ?? null;
+
+export const playlistFollowsQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'playlist-follows'],
+    queryFn: async () =>
+      (await readJson<{ follows: PlaylistFollow[] }>(apiClient.get('playlist-follows'))).follows,
+  });
+
+export const followSongsQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['player', 'playlist-follows', id, 'songs'],
+    queryFn: () =>
+      readJson<{ follow: PlaylistFollow; description: string; songs: FollowedSong[] }>(
+        apiClient.get(`playlist-follows/${id}/songs`),
+      ),
+    retry: false,
+  });
+
 export const previewFollow = async (url: string) =>
-  readJson(apiClient.post('playlist-follows/preview', { json: { url } })).then(
-    (d) => (d as { preview: FollowPreview }).preview,
-  );
+  (
+    await readJson<{ preview: FollowPreview }>(
+      apiClient.post('playlist-follows/preview', { json: { url }, timeout: 60_000 }),
+    )
+  ).preview;
 
-/** follow a link; claim asks the other server to hold its list for this one */
 export const createFollow = async (url: string, claim: boolean) =>
-  readJson(apiClient.post('playlist-follows', { json: { url, claim } })).then(
-    (d) => (d as { follow: PlaylistFollow }).follow,
+  (
+    await readJson<{ follow: PlaylistFollow }>(
+      apiClient.post('playlist-follows', { json: { url, claim }, timeout: 60_000 }),
+    )
+  ).follow;
+
+/** read it again now. ``problem``: why it couldn't be */
+export const syncFollow = (id: number) =>
+  readJson<{ follow: PlaylistFollow; problem: string | null }>(
+    apiClient.post(`playlist-follows/${id}/sync`, { timeout: 60_000 }),
   );
 
-/** ask the other server how the playlist stands now; gone means its link ended */
-export const syncFollow = async (id: number) =>
-  readJson(apiClient.post(`playlist-follows/${id}/sync`)).then(
-    (d) => d as { gone?: boolean; follow?: PlaylistFollow },
-  );
+export const removeFollow = (id: number) => apiClient.delete(`playlist-follows/${id}`).json();
 
-/** stop following; a mirror copy already made here stays */
-export const removeFollow = async (id: number) => apiClient.delete(`playlist-follows/${id}`).json();
+// ── playing one ─────────────────────────────────────────────────────────
 
-/** a stream follow's songs, as the other server lists them right now */
-export const followTracks = async (id: number) =>
-  readJson(apiClient.get(`playlist-follows/${id}/tracks`)).then(
-    (d) => d as { name: string; tracks: FollowTrack[] },
-  );
+const PREFIX = 'followed:';
+
+export const isFollowedSong = (id: string) => id.startsWith(PREFIX);
+
+/** the songs the other server can play, as a queue */
+export function followedItems(follow: PlaylistFollow, songs: readonly FollowedSong[]): PlayItem[] {
+  return songs
+    .filter((x) => x.id !== null)
+    .map((x) => ({
+      type: 'track' as const,
+      id: `${PREFIX}${follow.id}:${x.id}`,
+      missing: true,
+      title: x.title,
+      subtitle: x.artist || undefined,
+      href: followHref(follow),
+      duration: x.duration_ms ? x.duration_ms / 1000 : null,
+      parentTitle: x.album || undefined,
+    }));
+}
+
+/** how one plays. asked before its turn, so the other server is ready for it */
+export async function followedSong(item: PlayItem): Promise<Playable> {
+  const [follow, song] = item.id.slice(PREFIX.length).split(':');
+  const found = await readJson<
+    Pick<Playable, 'url' | 'duration' | 'loudness' | 'mime'> & { from: string }
+  >(apiClient.get(`playlist-follows/${follow}/songs/${song}`, { timeout: 25_000 }));
+  return {
+    url: appURL(found.url),
+    duration: found.duration ?? item.duration ?? null,
+    loudness: found.loudness,
+    mime: found.mime,
+    via: 'online',
+    service: hostOf(found.from),
+  };
+}

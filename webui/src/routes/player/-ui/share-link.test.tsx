@@ -179,7 +179,7 @@ describe('Shared links', () => {
     await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/api/share-links/8', null]));
   });
 
-  it('shows a server claim on a playlist link, and clears it', async () => {
+  it('says when only one server can follow a playlist, and opens it to all again', async () => {
     links = [
       {
         ...LINK,
@@ -194,8 +194,8 @@ describe('Shared links', () => {
       },
     ];
     wrap(<ShareLinksSection />);
-    expect(await screen.findByText(/claimed by a server \(abc123def456\)/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear the claim on Admin Mix' }));
+    expect(await screen.findByText(/only server abc123def456 can follow it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Let any server follow Admin Mix' }));
     await waitFor(() => expect(sent).toEqual([['POST', '/api/share-links/7/clear-claim', null]]));
   });
 

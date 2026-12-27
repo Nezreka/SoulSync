@@ -21,11 +21,11 @@ import { discoverPlaylistsQuery, playlistEdits, playlistsQuery } from '../-playe
 import { LinkIcon, PlusIcon, SearchIcon } from '../-ui/icons';
 import { CardPlay, Empty, PageTitle, PlayerLink, Rail, styles as s } from '../-ui/kit';
 import { DiscoverCard, discoverHref } from '../-ui/music/discover-card';
+import { AddByLink, FollowedPlaylists } from '../-ui/music/followed-playlists';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
 import { usePlaylistOrder } from '../-ui/music/playlist-order';
-import { AddByLink, SharedFollows } from '../-ui/music/shared-follows';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
 import { Sheet } from '../-ui/sheet';
@@ -313,14 +313,17 @@ function PlaylistsPage() {
               }}
             />
           </label>
-          <button type="button" className={s.btn} onClick={() => setAdding(true)} data-nav>
-            <LinkIcon />
-            Add by link
-          </button>
-          <button type="button" className={s.btnPrimary} onClick={() => setMaking(true)} data-nav>
-            <PlusIcon />
-            New playlist
-          </button>
+          {kind === 'shared' ? (
+            <button type="button" className={s.btnPrimary} onClick={() => setAdding(true)} data-nav>
+              <LinkIcon />
+              Add by link
+            </button>
+          ) : (
+            <button type="button" className={s.btnPrimary} onClick={() => setMaking(true)} data-nav>
+              <PlusIcon />
+              New playlist
+            </button>
+          )}
         </div>
       </div>
 
@@ -343,7 +346,11 @@ function PlaylistsPage() {
             </div>
           ) : null}
 
-          <div className={s.chips} role="tablist" aria-label="Kinds of playlist">
+          <div
+            className={kind === 'all' ? s.chips : `${s.chips} ${m.plKinds}`}
+            role="tablist"
+            aria-label="Kinds of playlist"
+          >
             {kinds.map((x) => (
               <button
                 key={x.id}
@@ -423,7 +430,7 @@ function PlaylistsPage() {
               <Empty title="Nothing by that name">Try part of its name.</Empty>
             )
           ) : kind === 'shared' ? (
-            <SharedFollows needle={needle} onAdd={() => setAdding(true)} />
+            <FollowedPlaylists needle={needle} onAdd={() => setAdding(true)} />
           ) : (
             discoverGrid(kind)
           )}

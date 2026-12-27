@@ -1,37 +1,30 @@
-"""following a playlist link from another server (core/player/
-playlist_follows.py): the Shared tab of the playlists page.
+"""following a playlist link from another soulsync server
+(core/player/playlist_follows.py): the Shared tab of the playlists page.
 
-* looking before following: POST /api/playlist-follows/preview reads the
-  link off its origin — its name, its kind, its songs — and creates
-  nothing.
-* following: POST /api/playlist-follows. a mirror follow is built here
-  as a mirrored playlist and kept in step; a stream follow is read and
-  played from the origin as it's asked for. claiming the link (this
-  server holding its machine door) is the follower's choice, offered at
-  the follow.
-* keeping up: POST /api/playlist-follows/<id>/sync asks the origin
-  again. a plain no from the origin ends the follow (a mirror's playlist
-  and downloads stay); a server that can't be reached only marks it.
-* playing a stream follow: GET /api/playlist-follows/<id>/play/<n>
-  relays the song from the origin, through a visit opened there.
+* POST /api/playlist-follows/preview: what a pasted link is. makes nothing
+* POST /api/playlist-follows: follow it. a mirror becomes a playlist here
+* POST /api/playlist-follows/<id>/sync: read it again now. a mirror refreshes
+  the way every mirrored playlist does (and daily without asking)
+* DELETE /api/playlist-follows/<id>: let it go
+* GET /api/playlist-follows/<id>/songs: a stream follow's songs, as they are
+  there right now
+* GET /api/playlist-follows/<id>/songs/<song>: how one plays, like
+  /api/player/playable. its sound is at .../songs/<song>/sound
 
-a paired device may list the follows, read a stream follow's songs
-and play them — no more. previewing, following, syncing and
-unfollowing are the signed-in web's alone: a playback-scoped token
-must not make this server reach out to a pasted origin, keep or drop
-a standing follow, or — following with a claim — speak with the
-server's connect identity.
+a paired device lists and plays them. following, syncing and letting go are for
+someone signed in: a device's token doesn't get to send this server somewhere.
+songs streamed from elsewhere are for profiles that may search music, like the
+ones found online (api/player_missing.py), and never for one that hides
+explicit music: nobody here can check them.
 """
 
 from __future__ import annotations
 
-import sqlite3
-import time
-
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, jsonify, request
 
 from core.connect.device_access import device_playback
-from core.permissions import signed_in
+from core.permissions import can, enforcing, requires
+from core.player import follow_origin as O
 from core.player import playlist_follows as F
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
@@ -42,11 +35,21 @@ bp = Blueprint("playlist_follows", __name__)
 
 get_database = None
 config_manager = None
+automation_engine = None
+get_automation_deps = None
+
+WORDS = {
+    O.UNREACHABLE: (502, "Couldn't reach that server. Check the link, and that the server is up."),
+    O.CLAIMED: (403, "Another server follows this link. Ask for a link of your own."),
+    O.CLOCK: (502, "Your server's clock is off, so the other one can't check who's asking. Set it right and try again."),
+    O.GONE: (404, "This link has ended. Ask for a new one."),
+    F.UNREADABLE: (500, "This server can't read the link it kept any more. Stop following it and add it again."),
+}
 
 
-def configure(*, get_database, config_manager):
-    globals()["get_database"] = get_database
-    globals()["config_manager"] = config_manager
+def configure(*, get_database, config_manager, automation_engine=None, get_automation_deps=None):
+    globals().update(get_database=get_database, config_manager=config_manager,
+                     automation_engine=automation_engine, get_automation_deps=get_automation_deps)
 
 
 def create_blueprint():
@@ -58,245 +61,231 @@ def _identity():
     return server_identity(get_database(), config_manager)
 
 
-def _pid():
-    pid = get_current_profile_id()
-    return int(pid) if pid is not None else None
+def _no(status, words, why="follow"):
+    return jsonify({"success": False, "error": why, "message": words}), status
 
 
-def _view(row):
-    return {"id": row["id"], "name": row["name"], "mode": row["mode"], "origin": row["origin"],
-            "origin_fingerprint": row["origin_fingerprint"], "claimed": bool(row["claimed"]),
-            "playlist_id": row["playlist_id"], "state": row["state"], "track_count": row["track_count"],
-            "last_synced_at": row["last_synced_at"], "created_at": row["created_at"]}
+def _not_read(e: O.NotRead):
+    status, words = WORDS.get(e.why, WORDS[O.UNREACHABLE])
+    return _no(status, words, e.why)
+
+
+def _streams() -> bool:
+    from api.content_guard import hide_explicit_profile
+    return not hide_explicit_profile() and (not enforcing() or can(None, "music.search"))
+
+
+def _no_streams():
+    return _no(403, "This link plays from the other server, and your profile only plays what's in this library.",
+               "not_allowed")
 
 
 def _mine(follow_id):
-    pid = _pid()
-    if pid is None:
+    return F.get(get_database(), follow_id, int(get_current_profile_id()))
+
+
+def _streamed(follow_id):
+    """(the follow, None), or (None, the answer to give)"""
+    row = _mine(follow_id)
+    if row is None or row["mode"] != "stream":
+        return None, _no(404, "You don't follow that playlist.", "not_found")
+    return (row, None) if _streams() else (None, _no_streams())
+
+
+def _view(row):
+    return {k: row[k] for k in ("id", "name", "mode", "origin", "origin_fingerprint", "playlist_id", "state",
+                                "track_count", "last_synced_at", "created_at")} | {"claimed": bool(row["claimed"])}
+
+
+def _look():
+    """(server, token, its list, is the claim ours) for the pasted link. None
+    when it isn't one, raises NotRead. a claimed link is asked again signed: it
+    may be ours, from someone else here or from before"""
+    body = request.get_json(silent=True)
+    origin, token = O.parse_link(body.get("url") if isinstance(body, dict) else None)
+    if token is None or origin is None:
         return None
-    return F.get(get_database(), follow_id, profile_id=pid)
-
-
-def _no(status, words):
-    return jsonify({"success": False, "error": "follow", "message": words}), status
-
-
-def _ask(origin, token, identity=None):
-    """(status, the origin's list) from one ask of the origin's door,
-    signed when an identity is given. raises F.Unreachable"""
-    return F.fetch_tracks(origin, token, identity)
-
-
-def _answer_for(status, meta):
-    """the answer to give for an ask that didn't bring the list back"""
-    if status == 404:
-        return _no(404, "That link doesn't work from here. It may have ended, "
-                        "or another server has claimed it.")
-    return _no(502, "That server answered oddly. Try again in a moment.")
-
-
-def _look(origin, token):
-    """(the origin's list) for a link, or the answer to give instead:
-    a plain no from the origin, or a couldn't-reach-it"""
+    home = F.may_ask_home(get_database(), get_current_profile_id())
     try:
-        status, meta = _ask(origin, token)
-    except F.Unreachable:
-        return None, _no(502, "Couldn't reach that server. Check the link, and that it's up.")
-    if status != 200 or meta is None:
-        return None, _answer_for(status, meta)
-    return meta, None
+        return origin, token, O.read_list(origin, token, home=home), False
+    except O.NotRead as e:
+        if e.why != O.CLAIMED:
+            raise
+    return origin, token, O.read_list(origin, token, identity=_identity(), home=home), True
+
+
+_NO_LINK = "That isn't a playlist link. Paste the whole link, with the server's address in it."
 
 
 @bp.route("/api/playlist-follows", methods=["GET"])
-@signed_in
+@requires("music.access")
 @device_playback
 def list_follows():
-    pid = _pid()
-    rows = F.for_profile(get_database(), pid) if pid is not None else []
+    rows = F.for_profile(get_database(), int(get_current_profile_id()))
     return jsonify({"success": True, "follows": [_view(r) for r in rows]})
 
 
 @bp.route("/api/playlist-follows/preview", methods=["POST"])
-@signed_in
+@requires("music.access")
 def preview_follow():
-    body = request.get_json(silent=True) or {}
-    origin, token = F.parse_link(body.get("url"))
-    if token is None:
-        return _no(400, "That doesn't look like a playlist link. Paste the whole link.")
-    if origin is None:
-        return _no(400, "That's just the code from a link — paste the whole link, "
-                        "so we know which server to ask.")
-    meta, answer = _look(origin, token)
-    if answer is not None:
-        return answer
-    return jsonify({"success": True, "preview": {"name": meta.get("name") or "", "mode": meta.get("mode"),
-                                                 "count": int(meta.get("count") or 0),
-                                                 "source": meta.get("source"),
-                                                 "origin": origin,
-                                                 "origin_fingerprint": meta.get("server")}})
+    try:
+        seen = _look()
+    except O.NotRead as e:
+        return _not_read(e)
+    if seen is None:
+        return _no(400, _NO_LINK, "bad_link")
+    origin, token, found, _ours = seen
+    already = F.by_key(get_database(), int(get_current_profile_id()), O.link_key(origin, token))
+    return jsonify({"success": True, "preview": {
+        "name": found["name"], "mode": found["mode"], "count": len(found["songs"]), "source": found["source"],
+        "origin": origin, "origin_fingerprint": found["server"], "following": already["id"] if already else None,
+        "allowed": found["mode"] == "mirror" or _streams()}})
 
 
 @bp.route("/api/playlist-follows", methods=["POST"])
-@signed_in
+@requires("music.access")
 def create_follow():
-    body = request.get_json(silent=True) or {}
-    origin, token = F.parse_link(body.get("url"))
-    if token is None:
-        return _no(400, "That doesn't look like a playlist link. Paste the whole link.")
-    if origin is None:
-        return _no(400, "That's just the code from a link — paste the whole link, "
-                        "so we know which server to ask.")
-    db = get_database()
-    pid = _pid()
-    if pid is None:
-        return _no(404, "There's no such follow.")
-    key = F.follow_key(origin, token)
-    already = F.by_key(db, pid, key)
-    if already is not None:
-        return jsonify({"success": True, "follow": _view(already)})
-    want_claim = bool(body.get("claim"))
+    db, pid = get_database(), int(get_current_profile_id())
     try:
-        status, meta = _ask(origin, token)
-    except F.Unreachable:
-        return _no(502, "Couldn't reach that server. Check the link, and that it's up.")
-    claimed = False
-    if (status != 200 or meta is None) and want_claim:
-        # the door may already be ours: a claim this server holds from an
-        # earlier follow answers no unsigned ask, but claiming again is
-        # told it holds it, and then the list opens to our signature
-        try:
-            took, _payload = F.claim_at_origin(origin, token, _identity())
-            if took == 200:
-                claimed = True
-                status, meta = _ask(origin, token, _identity())
-        except F.Unreachable:
-            return _no(502, "Couldn't reach that server to claim the link. Try again in a moment.")
-    if status != 200 or meta is None:
-        return _answer_for(status, meta)
-    mode = str(meta.get("mode") or "")
-    if mode not in ("mirror", "stream"):
-        return _no(400, "That link isn't a playlist link.")
-    if want_claim and not claimed:
-        try:
-            status, _payload = F.claim_at_origin(origin, token, _identity())
-        except F.Unreachable:
-            return _no(502, "Couldn't reach that server to claim the link. Try again in a moment.")
-        if status != 200:
-            return _no(409, "Another server has already claimed that link, "
-                            "so its list isn't ours to follow.")
-        claimed = True
+        seen = _look()
+        if seen is None:
+            return _no(400, _NO_LINK, "bad_link")
+        origin, token, found, ours = seen
+        if found["mode"] == "stream" and not _streams():
+            return _no_streams()
+        if request.get_json(silent=True).get("claim") is True and not ours:
+            O.claim(origin, token, _identity(), home=F.may_ask_home(db, pid))
+            ours = True
+    except O.NotRead as e:
+        return _not_read(e)
     try:
-        row = F.add(db, pid, origin=origin, token=token, mode=mode,
-                    name=str(meta.get("name") or ""), source=meta.get("source"),
-                    origin_fingerprint=meta.get("server"), claimed=claimed, playlist_id=None,
-                    follow_key=key, track_count=int(meta.get("count") or 0))
-    except sqlite3.IntegrityError:
-        # two asks to follow the same link at once (a double-tap is
-        # enough): the other ask won the insert, and its follow is the
-        # answer to this one too — not a failure to land on
-        already = F.by_key(db, pid, key)
-        if already is None:
-            raise
-        return jsonify({"success": True, "follow": _view(already)})
+        row = F.add(db, pid, origin=origin, token=token, found=found, claimed=ours)
     except RuntimeError:
-        # the link's token couldn't be sealed (no encryption key at
-        # hand): words a person can act on, and nothing was followed
-        return _no(500, "This server couldn't keep that link safe, so nothing was followed.")
-    if mode == "mirror":
-        outcome, _meta = F.sync(db, row, _identity())
-        if outcome == "gone":           # it ended between the look and the follow
-            F.remove(db, row["id"])
-            return _no(404, "That link doesn't work from here. It may have just ended.")
-        row = F.get(db, row["id"])
+        logger.exception("a followed link couldn't be encrypted")
+        return _no(500, "This server couldn't keep the link safe, so nothing was followed.")
+    if row["mode"] == "mirror" and not row["playlist_id"]:
+        playlist_id = _make_playlist(db, pid, row["follow_key"], found)
+        if playlist_id is None:
+            F.remove(db, row)
+            return _no(500, "Couldn't make the playlist here. Try again.")
+        F.set_playlist(db, row["id"], playlist_id)
+        row = _mine(row["id"])
     return jsonify({"success": True, "follow": _view(row)}), 201
 
 
+def _make_playlist(db, pid, key, found):
+    """the playlist here, the first time. from then on it's refreshed like any"""
+    from core.playlists.auto_identify import request_if_unmatched
+    from core.playlists.sources.base import to_mirror_track_dict
+    from core.playlists.sources.shared import detail
+    got = detail(key, found)
+    try:
+        playlist_id = db.mirror_playlist(source=F.SOURCE, source_playlist_id=key, name=got.meta.name,
+                                         tracks=[to_mirror_track_dict(t) for t in got.tracks], profile_id=pid,
+                                         description=got.meta.description)
+    except ValueError:
+        return None
+    if playlist_id is None:
+        return None
+    request_if_unmatched(playlist_id, db.get_mirrored_playlist_tracks(playlist_id, profile_id=pid))
+    if automation_engine:
+        automation_engine.emit("mirrored_playlist_created", {
+            "playlist_name": got.meta.name, "source": F.SOURCE, "track_count": str(len(got.tracks))})
+    return playlist_id
+
+
 @bp.route("/api/playlist-follows/<int:follow_id>/sync", methods=["POST"])
-@signed_in
+@requires("music.access")
 def sync_follow(follow_id):
+    """an answer either way: the follow says itself how it went (state)"""
     row = _mine(follow_id)
     if row is None:
-        return _no(404, "There's no such follow.")
-    outcome, _meta = F.sync(get_database(), row, _identity())
-    if outcome == "gone":
-        F.remove(get_database(), follow_id)
-        return jsonify({"success": True, "gone": True})
-    return jsonify({"success": True, "follow": _view(F.get(get_database(), follow_id))})
-
-
-@bp.route("/api/playlist-follows/<int:follow_id>/tracks", methods=["GET"])
-@signed_in
-@device_playback
-def follow_tracks(follow_id):
-    """a stream follow's songs, read off the origin as they're asked for"""
-    row = _mine(follow_id)
-    if row is None:
-        return _no(404, "There's no such follow.")
-    if row["mode"] != "stream":
-        return _no(400, "A mirrored follow lives here as a playlist of its own.")
-    token = F.token_of(row)
-    if token is None:
-        return _no(502, "This follow's link can't be read any more.")
-    try:
-        status, meta = F.fetch_tracks(row["origin"], token, _identity() if row["claimed"] else None)
-    except F.Unreachable:
-        F.update(get_database(), follow_id, state="unreachable")
-        return _no(502, "Couldn't reach that server just now.")
-    if status == 404:
-        if row["claimed"] and F.link_alive(row["origin"], token) is not False:
-            # the same doubt as sync's: a claimed follow's signed ask can
-            # be refused for reasons that aren't an ending, and the
-            # browser door — which no claim closes — is the witness
-            F.update(get_database(), follow_id, state="unreachable")
-            return _no(502, "Couldn't reach that server just now.")
-        F.remove(get_database(), follow_id)
-        return _no(404, "That link doesn't work any more, so the follow has ended.")
-    if status != 200 or meta is None:
-        F.update(get_database(), follow_id, state="unreachable")
-        return _no(502, "That server answered oddly. Try again in a moment.")
-    F.update(get_database(), follow_id, name=meta.get("name") or row["name"], state="ok",
-             track_count=int(meta.get("count") or 0), last_synced_at=time.time())
-    # the list on the tab is this one, read just now: a visit opened over
-    # an older list must not be the thing a pressed position names
-    F.drop_visit(follow_id)
-    return jsonify({"success": True, "name": meta.get("name") or "", "tracks": meta.get("tracks") or []})
-
-
-@bp.route("/api/playlist-follows/<int:follow_id>/play/<int:position>", methods=["GET"])
-@signed_in
-@device_playback
-def play_follow(follow_id, position):
-    """one song of a stream follow, relayed from the origin as it comes"""
-    row = _mine(follow_id)
-    if row is None:
-        return _no(404, "There's no such follow.")
-    if row["mode"] != "stream":
-        return _no(400, "A mirrored follow plays from here, not from its origin.")
-    try:
-        origin, address = F.stream_address(get_database(), row, position)
-        resp = F.relay(origin, address, request.headers.get("Range"))
-    except F.FollowError as e:
-        return _no(e.status, e.words)
-    except F.Unreachable:
-        return _no(502, "Couldn't reach that server just now.")
-    headers = {}
-    for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
-        if resp.headers.get(name):
-            headers[name] = resp.headers[name]
-
-    def body():
+        return _no(404, "You don't follow that playlist.", "not_found")
+    problem = None
+    if row["mode"] == "mirror":
+        deps = get_automation_deps() if get_automation_deps else None
+        if deps is None:
+            return _no(503, "SoulSync is still starting. Try again in a moment.", "starting")
+        from core.automation.handlers.refresh_mirrored import auto_refresh_mirrored
+        done = auto_refresh_mirrored({"playlist_id": row["playlist_id"], "user_initiated": True}, deps)
+        problem = next(iter(done.get("_error_messages") or []), None)
+    else:
         try:
-            yield from resp.iter_content(64 * 1024)
-        finally:
-            resp.close()
-
-    return Response(body(), status=resp.status_code, headers=headers)
+            F.read(get_database(), row, _identity)
+        except O.NotRead as e:
+            problem = WORDS.get(e.why, WORDS[O.UNREACHABLE])[1]
+    row = _mine(follow_id)
+    if row is None:
+        return _no(404, "You don't follow that playlist.", "not_found")
+    if row["state"] in WORDS:
+        problem = WORDS[row["state"]][1]
+    return jsonify({"success": True, "follow": _view(row), "problem": problem})
 
 
 @bp.route("/api/playlist-follows/<int:follow_id>", methods=["DELETE"])
-@signed_in
+@requires("music.access")
 def remove_follow(follow_id):
-    if _mine(follow_id) is None:
-        return _no(404, "There's no such follow.")
-    F.remove(get_database(), follow_id)
+    row = _mine(follow_id)
+    if row is None:
+        return _no(404, "You don't follow that playlist.", "not_found")
+    F.remove(get_database(), row)
     return jsonify({"success": True})
+
+
+# ── a stream follow, played ──────────────────────────────────────────────
+
+@bp.route("/api/playlist-follows/<int:follow_id>/songs", methods=["GET"])
+@requires("music.access")
+@device_playback
+def follow_songs(follow_id):
+    row, answer = _streamed(follow_id)
+    if row is None:
+        return answer
+    try:
+        found = F.read(get_database(), row, _identity)
+    except O.NotRead as e:
+        return _not_read(e)
+    songs = [{k: s[k] for k in ("id", "title", "artist", "album", "duration_ms")} for s in found["songs"]]
+    return jsonify({"success": True, "follow": _view(_mine(follow_id) or row), "description": found["description"],
+                    "songs": songs})
+
+
+@bp.route("/api/playlist-follows/<int:follow_id>/songs/<int:song_id>", methods=["GET"])
+@requires("music.access")
+@device_playback
+def follow_song(follow_id, song_id):
+    row, answer = _streamed(follow_id)
+    if row is None:
+        return answer
+    try:
+        found = F.song(get_database(), row, str(song_id))
+    except O.NotRead as e:
+        return _not_read(e)
+    if found is None:
+        return _no(404, "That song isn't in the playlist any more.", "not_found")
+    return jsonify({"success": True, "url": f"/api/playlist-follows/{follow_id}/songs/{song_id}/sound",
+                    "mime": found["mime"], "duration": found["duration"], "loudness": found["loudness"],
+                    "from": row["origin"]})
+
+
+@bp.route("/api/playlist-follows/<int:follow_id>/songs/<int:song_id>/sound", methods=["GET"])
+@requires("music.access")
+@device_playback
+def follow_sound(follow_id, song_id):
+    row, answer = _streamed(follow_id)
+    if row is None:
+        return answer
+    try:
+        got = F.sound(get_database(), row, str(song_id), request.headers.get("Range"))
+    except O.NotRead as e:
+        return _not_read(e)
+    if got is None:
+        return _no(404, "That song isn't in the playlist any more.", "not_found")
+    from core.player.relay import passed_on
+    resp, mime = got
+    out = passed_on(resp, mime)
+    # what another server calls its files is never taken for a page of ours
+    out.headers["Content-Type"] = mime
+    out.headers["X-Content-Type-Options"] = "nosniff"
+    out.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    return out

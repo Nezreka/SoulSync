@@ -17,6 +17,7 @@ import type { Playable } from '../-engine/engine';
 import type { PlayItem } from '../-engine/types';
 
 import { playerSettingsQuery, type PlayerSettings } from '../-player.api';
+import { followedSong, isFollowedSong } from './playlist-follows';
 
 /** the server gives up before this, and the queue moves on */
 const WAIT_MS = 25_000;
@@ -35,6 +36,7 @@ export function missingItemId(title: string, artist: string): string {
 class NotToBeHad extends Error {}
 
 async function look(item: PlayItem): Promise<Playable> {
+  if (isFollowedSong(item.id)) return followedSong(item);
   const res = await apiClient.post('player/music/missing', {
     json: {
       title: item.title,
@@ -101,6 +103,12 @@ export function usePlaysMissing(): boolean {
 
 /** the small line under a song: its artist, and when it isn't yours */
 export function itemLine(item: PlayItem, clip = false): string {
-  const from = clip ? '30 s clip' : item.missing ? 'Not in your library' : null;
+  const from = clip
+    ? '30 s clip'
+    : isFollowedSong(item.id)
+      ? 'From a shared playlist'
+      : item.missing
+        ? 'Not in your library'
+        : null;
   return [item.subtitle, from].filter(Boolean).join(' · ');
 }
