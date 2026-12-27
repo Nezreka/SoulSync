@@ -633,7 +633,8 @@ def _apply_descriptive_metadata(
     from core.library2 import locks
     from core.library2.field_history import note_source, refused
     from core.library2.genre_source import source_order as genres_ranked
-    from core.library2.version_words import names_another_version
+    from core.library2.hand_back import chosen_by_hand
+    from core.library2.version_words import names_another_version, renames
     if locks.blocks_entity(entity_type, entity_id, "metadata", "Metadata refresh", conn=conn):
         return None
 
@@ -663,8 +664,12 @@ def _apply_descriptive_metadata(
         value = getattr(metadata, attribute, None)
         if value is None or taken is not None and column in taken:
             continue
-        if column == "title" and names_another_version(_title_of(conn, entity_type, entity_id), value):
-            continue
+        if column == "title":
+            has = _title_of(conn, entity_type, entity_id)
+            # the release somebody picked says what the row is called
+            if names_another_version(has, value) or renames(has, value) and not (
+                    provider and chosen_by_hand(conn, entity_type, entity_id, provider)):
+                continue
         if attribute == "genres":
             if entity_type in ("artist", "album"):
                 # #2487: the genre source order, and one spelling per genre

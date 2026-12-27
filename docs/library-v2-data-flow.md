@@ -226,6 +226,7 @@ search for the kernel. The ones that exist:
 | does one title make another version of the other, whichever way round? | `core/library2/version_words.names_another_version`. "Ultra Slowed" is another one than "Slowed", and "Song 2" another song than "Song" (`core/text/title_match`: `another_version`, `another_number`) |
 | does a store's or an upload's title name the wanted song? | `core/matching_engine.title_is_the_song`, asked for every streaming candidate. The right artist and the right length never make up for another title |
 | AcoustID hears another title than the one we wanted: is the file the song? | `core/matching/audio_verification.evaluate`. A title that isn't the wanted one is only confirmed by the length. Another length: the wrong file. As long, but another song's name, or a length nobody knows: not confirmed. For a file in the library the length is the nearest one its matches give (`whose.length_at_sources`), and that only ever speaks against the file |
+| may a source's title replace the row's? | `core/library2/version_words.renames`. A source spells a title, it never gives the row another name, adds to it or takes from it, unless somebody picked its release. |
 | may this provider's date replace the album's? | `core/library2/album_facts.takes_date`. A later year never does once the album is out |
 | what does the library say that contradicts the disk or its own history? | `core/library2/integrity` (`look_at_song`, `look_at_album`, `mass_changes`) |
 | who wrote this value, when, and what was there before? | `core/library2/field_history` |
