@@ -289,6 +289,20 @@ def export_watchlist():
 # mirrored-playlist card polls. Entirely additive — new routes + an in-memory job registry.
 _playlist_export_jobs = {}
 _playlist_export_jobs_lock = threading.Lock()
+_PLAYLIST_EXPORT_JOB_TTL_SECONDS = 3600
+
+
+def _prune_playlist_export_jobs(max_age_seconds=_PLAYLIST_EXPORT_JOB_TTL_SECONDS):
+    """Drop finished export jobs (and their cached JSPF payloads) after max_age_seconds."""
+    cutoff = time.monotonic() - max_age_seconds
+    with _playlist_export_jobs_lock:
+        stale = [
+            jid for jid, job in _playlist_export_jobs.items()
+            if job.get('phase') in ('done', 'error')
+            and (job.get('updated_at') or 0) < cutoff
+        ]
+        for jid in stale:
+            _playlist_export_jobs.pop(jid, None)
 
 
 def _build_service_search_id_fn(service):
@@ -425,6 +439,8 @@ def _run_playlist_export(job_id, playlist_id, title, mode):
         logger.error(f"[Playlist Export] job {job_id} failed: {e}")
         job['phase'] = 'error'
         job['error'] = str(e)
+    finally:
+        job['updated_at'] = time.monotonic()
 
 
 @bp.route('/api/playlists/<playlist_id>/export/listenbrainz', methods=['POST'])
@@ -443,12 +459,13 @@ def start_playlist_export_listenbrainz(playlist_id):
         title = (meta.get('name') or meta.get('title') or 'SoulSync Export').strip() or 'SoulSync Export'
 
         import uuid
+        _prune_playlist_export_jobs()
         job_id = uuid.uuid4().hex
         with _playlist_export_jobs_lock:
             _playlist_export_jobs[job_id] = {
                 'job_id': job_id, 'playlist_id': str(playlist_id), 'title': title,
                 'mode': mode, 'phase': 'starting', 'done': 0, 'total': 0,
-                'stats': {}, 'error': None,
+                'stats': {}, 'error': None, 'updated_at': time.monotonic(),
             }
         t = threading.Thread(target=_run_playlist_export, args=(job_id, playlist_id, title, mode), daemon=True)
         t.start()
@@ -488,12 +505,13 @@ def start_playlist_export_service(playlist_id, service):
         title = (meta.get('name') or meta.get('title') or 'SoulSync Export').strip() or 'SoulSync Export'
 
         import uuid
+        _prune_playlist_export_jobs()
         job_id = uuid.uuid4().hex
         with _playlist_export_jobs_lock:
             _playlist_export_jobs[job_id] = {
                 'job_id': job_id, 'playlist_id': str(playlist_id), 'title': title,
                 'mode': service, 'backfill': backfill, 'phase': 'starting', 'done': 0,
-                'total': 0, 'stats': {}, 'error': None,
+                'total': 0, 'stats': {}, 'error': None, 'updated_at': time.monotonic(),
             }
         t = threading.Thread(target=_run_playlist_export,
                              args=(job_id, playlist_id, title, service), daemon=True)
