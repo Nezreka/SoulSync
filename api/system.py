@@ -5,7 +5,7 @@ System endpoints — status, activity feed, stats.
 import logging
 import time
 
-from flask import current_app
+from flask import current_app, request
 from .auth import require_api_key
 from .helpers import api_success, api_error
 
@@ -63,6 +63,21 @@ def register_routes(bp):
             return api_success({"activities": items})
         except Exception as e:
             return api_error("SYSTEM_ERROR", str(e), 500)
+
+    @bp.route("/system/logs", methods=["GET"])
+    @require_api_key
+    def system_logs():
+        """The end of a log file. ?source app, acoustid, post_processing or
+        source_reuse, ?level, ?search, ?lines (at most 500). Admin keys only."""
+        from .relay import relay, said
+        ask = request.args.get
+        answer, status = relay("GET", "/api/logs/tail", query={
+            "source": ask("source") or "app", "level": ask("level") or "", "search": ask("search") or "",
+            "lines": min(ask("lines", 100, type=int), 500)})
+        why = said(answer, status)
+        if why:
+            return api_error("SYSTEM_ERROR", why, status if status >= 400 else 500)
+        return api_success({"source": answer["source"], "lines": answer["lines"]})
 
     @bp.route("/system/stats", methods=["GET"])
     @require_api_key
