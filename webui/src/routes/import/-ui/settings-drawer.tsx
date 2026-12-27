@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button, RangeInput, Select, Switch } from '@/components/form/form';
+import { useTranslation } from '@/i18n';
 
 import {
   autoImportSettingsQueryOptions,
@@ -24,6 +25,7 @@ export function SettingsDrawer({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settings = useQuery({ ...autoImportSettingsQueryOptions(), enabled: open });
   const profiles = useQuery({ ...qualityProfilesQueryOptions(), enabled: open });
@@ -54,7 +56,7 @@ export function SettingsDrawer({
         clearFinished,
       }),
     onSuccess: () => {
-      window.showToast?.('Settings saved', 'success');
+      window.showToast?.(t('import.settings.saved', { defaultValue: 'Settings saved' }), 'success');
       void invalidateAutoImportQueries(queryClient);
       onOpenChange(false);
     },
@@ -63,23 +65,31 @@ export function SettingsDrawer({
 
   return (
     <DialogFrame open={open} onOpenChange={onOpenChange}>
-      <DialogHeader title="Auto-import settings">
-        How the watcher decides what to import on its own.
+      <DialogHeader title={t('import.settings.title', { defaultValue: 'Auto-import settings' })}>
+        {t('import.settings.lede', {
+          defaultValue: 'How the watcher decides what to import on its own.',
+        })}
       </DialogHeader>
       <DialogBody>
         <div className={styles.settingsGrid}>
           <div className={styles.settingRow}>
             <div>
-              <div className={styles.settingLabel}>Import without asking</div>
+              <div className={styles.settingLabel}>
+                {t('import.settings.autoProcessLabel', { defaultValue: 'Import without asking' })}
+              </div>
               <div className={styles.settingHelp}>
-                Matches above the confidence line go straight into the library. Off, everything
-                waits for you in Needs attention.
+                {t('import.settings.autoProcessHelp', {
+                  defaultValue:
+                    'Matches above the confidence line go straight into the library. Off, everything waits for you in Needs attention.',
+                })}
               </div>
             </div>
             <div className={styles.settingControl}>
               <Switch
                 checked={autoProcess}
-                aria-label="Import without asking"
+                aria-label={t('import.settings.autoProcessLabel', {
+                  defaultValue: 'Import without asking',
+                })}
                 onCheckedChange={(checked) => setAutoProcess(Boolean(checked))}
               />
             </div>
@@ -87,15 +97,19 @@ export function SettingsDrawer({
 
           <div className={styles.settingRow}>
             <div>
-              <div className={styles.settingLabel}>Confidence line</div>
+              <div className={styles.settingLabel}>
+                {t('import.settings.confidenceLabel', { defaultValue: 'Confidence line' })}
+              </div>
               <div className={styles.settingHelp}>
-                Above this, an album imports on its own. Between 70% and this, it waits for review.
-                Below 70%, it needs identifying.
+                {t('import.settings.confidenceHelp', {
+                  defaultValue:
+                    'Above this, an album imports on its own. Between 70% and this, it waits for review. Below 70%, it needs identifying.',
+                })}
               </div>
             </div>
             <div className={styles.settingControl}>
               <RangeInput
-                label="Confidence"
+                label={t('import.settings.confidenceRange', { defaultValue: 'Confidence' })}
                 min={70}
                 max={100}
                 value={confidence}
@@ -109,9 +123,13 @@ export function SettingsDrawer({
 
           <div className={styles.settingRow}>
             <div>
-              <div className={styles.settingLabel}>Check the folder every</div>
+              <div className={styles.settingLabel}>
+                {t('import.settings.intervalLabel', { defaultValue: 'Check the folder every' })}
+              </div>
               <div className={styles.settingHelp}>
-                A folder is only picked up once its files have stopped changing.
+                {t('import.settings.intervalHelp', {
+                  defaultValue: 'A folder is only picked up once its files have stopped changing.',
+                })}
               </div>
             </div>
             <div className={styles.settingControl}>
@@ -121,28 +139,45 @@ export function SettingsDrawer({
                 value={interval}
                 onChange={(event) => setInterval(Number(event.target.value))}
               >
-                <option value="30">30 seconds</option>
-                <option value="60">minute</option>
-                <option value="120">2 minutes</option>
-                <option value="300">5 minutes</option>
-                <option value="900">15 minutes</option>
+                <option value="30">
+                  {t('import.settings.interval30', { defaultValue: '30 seconds' })}
+                </option>
+                <option value="60">
+                  {t('import.settings.interval60', { defaultValue: 'minute' })}
+                </option>
+                <option value="120">
+                  {t('import.settings.interval120', { defaultValue: '2 minutes' })}
+                </option>
+                <option value="300">
+                  {t('import.settings.interval300', { defaultValue: '5 minutes' })}
+                </option>
+                <option value="900">
+                  {t('import.settings.interval900', { defaultValue: '15 minutes' })}
+                </option>
               </Select>
             </div>
           </div>
 
           <div className={styles.settingRow}>
             <div>
-              <div className={styles.settingLabel}>Clear finished folders</div>
+              <div className={styles.settingLabel}>
+                {t('import.settings.clearFinishedLabel', {
+                  defaultValue: 'Clear finished folders',
+                })}
+              </div>
               <div className={styles.settingHelp}>
-                Once every track in a folder was imported or is already in your library, remove the
-                folder from the import folder. Anything that isn't music or release extras (cover,
-                cue, log) keeps it there.
+                {t('import.settings.clearFinishedHelp', {
+                  defaultValue:
+                    "Once every track in a folder was imported or is already in your library, remove the folder from the import folder. Anything that isn't music or release extras (cover, cue, log) keeps it there.",
+                })}
               </div>
             </div>
             <div className={styles.settingControl}>
               <Switch
                 checked={clearFinished}
-                aria-label="Clear finished folders"
+                aria-label={t('import.settings.clearFinishedLabel', {
+                  defaultValue: 'Clear finished folders',
+                })}
                 onCheckedChange={(checked) => setClearFinished(Boolean(checked))}
               />
             </div>
@@ -150,10 +185,14 @@ export function SettingsDrawer({
 
           <div className={styles.settingRow}>
             <div>
-              <div className={styles.settingLabel}>Quality profile</div>
+              <div className={styles.settingLabel}>
+                {t('import.settings.profileLabel', { defaultValue: 'Quality profile' })}
+              </div>
               <div className={styles.settingHelp}>
-                Which rules imported files are checked against. Leave on the app-wide default unless
-                auto-import should be stricter or looser than downloads.
+                {t('import.settings.profileHelp', {
+                  defaultValue:
+                    'Which rules imported files are checked against. Leave on the app-wide default unless auto-import should be stricter or looser than downloads.',
+                })}
               </div>
             </div>
             <div className={styles.settingControl}>
@@ -166,11 +205,15 @@ export function SettingsDrawer({
                   setProfileId(event.target.value ? Number(event.target.value) : null)
                 }
               >
-                <option value="">App-wide default</option>
+                <option value="">
+                  {t('import.settings.appDefault', { defaultValue: 'App-wide default' })}
+                </option>
                 {(profiles.data ?? []).map((profile) => (
                   <option key={profile.id} value={profile.id}>
                     {profile.name}
-                    {profile.is_default ? ' (current default)' : ''}
+                    {profile.is_default
+                      ? t('import.settings.currentDefault', { defaultValue: ' (current default)' })
+                      : ''}
                   </option>
                 ))}
               </Select>
@@ -180,14 +223,14 @@ export function SettingsDrawer({
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={() => onOpenChange(false)}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </Button>
         <Button
           variant="primary"
           disabled={save.isPending || !settings.data}
           onClick={() => save.mutate()}
         >
-          Save
+          {t('common.action.save', { defaultValue: 'Save' })}
         </Button>
       </DialogFooter>
     </DialogFrame>

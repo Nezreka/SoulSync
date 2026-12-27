@@ -235,9 +235,10 @@ def notify_pipeline_import_success(
         return False
 
     conn = open_connection(connection_factory)
+    updated = None
     try:
         from core.acquisition.imports import record_pipeline_file_completed
-        record_pipeline_file_completed(
+        updated = record_pipeline_file_completed(
             conn,
             str(import_id),
             relative_path=str(relative_path),
@@ -245,7 +246,6 @@ def notify_pipeline_import_success(
             track_id=int(track_id),
         )
         conn.commit()
-        return True
     except (KeyError, ValueError) as exc:
         conn.rollback()
         logger.warning(
@@ -261,6 +261,28 @@ def notify_pipeline_import_success(
         return False
     finally:
         conn.close()
+
+    if (
+        updated is not None
+        and updated.status == "completed"
+        and updated.inventory
+        and not updated.rejections
+        and not updated.result.get("quarantined")
+        and len(updated.matches) >= len(updated.inventory)
+    ):
+        try:
+            from core.download_plugins.usenet import remove_imported_usenet_job
+            remove_imported_usenet_job(
+                updated.download_id,
+                connection_factory=lambda: open_connection(connection_factory),
+            )
+        except Exception as exc:  # noqa: BLE001 - client cleanup never fails an import
+            logger.warning(
+                "Acquisition Usenet remove-completed failed for %s: %s",
+                import_id,
+                exc,
+            )
+    return True
 
 
 def notify_pipeline_import_quarantined(

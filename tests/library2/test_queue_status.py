@@ -359,6 +359,64 @@ class TestGetQueueStatus:
 
         assert result == {"tracks": {}, "albums": {}}
 
+    @pytest.mark.parametrize("downloading_first", [True, False])
+    def test_duplicate_active_tasks_for_same_track_keep_furthest_state_without_double_counting(
+        self, downloading_first
+    ):
+        downloading_task = {
+            "status": "downloading",
+            "username": "usenet",
+            "filename": "tok1::Release",
+            "track_info": {"source_info": {"lib2_track_id": 10, "lib2_album_id": 5}},
+        }
+        queued_duplicate = {
+            "status": "queued",
+            "track_info": {"source_info": {"lib2_track_id": 10, "lib2_album_id": 5}},
+        }
+        if downloading_first:
+            download_tasks["t_first"] = downloading_task
+            download_tasks["t_second"] = queued_duplicate
+        else:
+            download_tasks["t_first"] = queued_duplicate
+            download_tasks["t_second"] = downloading_task
+        download_tasks["t_other_track"] = {
+            "status": "queued",
+            "track_info": {"source_info": {"lib2_track_id": 11, "lib2_album_id": 5}},
+        }
+        live = {_make_context_key("usenet", "tok1::Release"): {"percentComplete": 60}}
+
+        result = get_queue_status([10, 11], **_deps(live))
+
+        assert result["tracks"] == {
+            10: {"status": "downloading", "progress_pct": 60},
+            11: {"status": "queued", "progress_pct": 0},
+        }
+        # 2 unique active tracks on album 5 (never 3), mean progress (60 + 0) / 2 = 30
+        assert result["albums"] == {5: _rollup(progress_pct=30, downloading=1, queued=1)}
+
+    def test_duplicate_matched_contexts_for_same_track_do_not_double_count_album(self):
+        matched_downloads_context["ctx_legacy"] = {
+            "lib2_entity": {"track_id": 20, "album_id": 6},
+            "search_result": {"username": "usenet", "filename": "old::Release"},
+        }
+        matched_downloads_context["ctx_scoped"] = {
+            "lib2_entity": {"track_id": 20, "album_id": 6},
+            "search_result": {"username": "usenet", "filename": "live::Release"},
+        }
+        live = {
+            _make_context_key("usenet", "live::Release"): {
+                "state": "InProgress, Downloading",
+                "percentComplete": 80,
+            },
+        }
+
+        result = get_queue_status([20], **_deps(live))
+
+        assert result == {
+            "tracks": {20: {"status": "downloading", "progress_pct": 80}},
+            "albums": {6: _rollup(progress_pct=80, downloading=1)},
+        }
+
 
 def _build_api(tmp_path, *, with_deps=True):
     db_path = str(tmp_path / "lib2.db")

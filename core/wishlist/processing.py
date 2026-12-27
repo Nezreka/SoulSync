@@ -558,10 +558,13 @@ def _prepare_and_run_direct_track_batch(
         runtime.add_activity_item(
             "", "Automatic Search Started", f"{len(direct_tracks)} track(s)", "Now"
         )
+        # Bundle multi-track selections from the same album into a single
+        # album download while dropping 1-track / single clicks into the
+        # per-track residual batch (mirrors start_manual_wishlist_download_batch).
         _run_wishlist_cycle(
             runtime,
             playlist_id='library_v2_search',
-            cycle='singles',
+            cycle='albums',
             tracks=direct_tracks,
             run_id=str(uuid.uuid4()),
             auto_initiated=False,

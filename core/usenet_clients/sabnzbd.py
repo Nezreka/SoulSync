@@ -461,19 +461,30 @@ class SABnzbdAdapter:
 
     def _remove_sync(self, job_id: str, delete_files: bool) -> bool:
         # SAB deletes from queue or history depending on where the job is.
-        # We try queue first; if SAB reports no-op, fall through to history.
+        # ``mode=queue&name=delete`` returns ``{"status": True, "nzo_ids": []}``
+        # even when the job has already moved to History, so only short-circuit
+        # when ``nzo_ids`` confirms the queue held ``job_id``.
         params = {'name': 'delete', 'value': job_id}
         if delete_files:
             params['del_files'] = 1
-        data = self._call_sync('queue', **params)
-        if data and data.get('status'):
+        queue_data = self._call_sync('queue', **params)
+        queue_ok = bool(queue_data and queue_data.get('status'))
+        queue_ids = queue_data.get('nzo_ids') if isinstance(queue_data, dict) else None
+        if queue_ok and isinstance(queue_ids, list) and job_id in queue_ids:
             return True
-        # History delete
+        # History delete (finished/failed jobs, or SAB-compatible servers that
+        # omit ``nzo_ids`` on queue delete).
         history_params = {'name': 'delete', 'value': job_id}
         if delete_files:
             history_params['del_files'] = 1
-        data = self._call_sync('history', **history_params)
-        return bool(data and data.get('status'))
+        history_data = self._call_sync('history', **history_params)
+        history_ok = bool(history_data and history_data.get('status'))
+        history_ids = history_data.get('nzo_ids') if isinstance(history_data, dict) else None
+        if isinstance(history_ids, list):
+            history_ok = history_ok and (job_id in history_ids)
+        if isinstance(queue_ids, list):
+            return history_ok
+        return bool(history_ok or queue_ok)
 
     async def pause(self, job_id: str) -> bool:
         return await run_control(self._pause_sync, job_id)

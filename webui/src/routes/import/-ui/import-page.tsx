@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 import { useQuery } from '@tanstack/react-query';
 import { Outlet } from '@tanstack/react-router';
 import clsx from 'clsx';
@@ -5,6 +7,7 @@ import { useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { ImportQueueEntry } from '../-import.types';
@@ -24,6 +27,7 @@ import { SettingsDrawer } from './settings-drawer';
  */
 export function ImportPage() {
   useReactPageShell('import');
+  const { t } = useTranslation();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const inbox = useQuery(importInboxQueryOptions());
   const { refresh, refreshing } = useInboxRefresh();
@@ -32,26 +36,30 @@ export function ImportPage() {
     <>
       <PageFrame id="import-page" data-testid="import-page">
         <PageHeader
-          title="Import"
-          subtitle="What is in your import folder, and what to do about it"
+          title={t('import.page.title', { defaultValue: 'Import' })}
+          subtitle={t('import.page.subtitle', {
+            defaultValue: 'What is in your import folder, and what to do about it',
+          })}
           actions={
             <>
               <Button
                 variant="secondary"
-                title="Re-read the import folder"
+                title={t('import.page.refreshTitle', { defaultValue: 'Re-read the import folder' })}
                 aria-busy={refreshing || inbox.isFetching}
                 disabled={refreshing}
                 onClick={refresh}
               >
                 <RefreshIcon />
-                {refreshing ? 'Refreshing…' : 'Refresh'}
+                {refreshing
+                  ? t('import.page.refreshing', { defaultValue: 'Refreshing…' })
+                  : t('import.page.refresh', { defaultValue: 'Refresh' })}
               </Button>
               <button
                 type="button"
                 className={styles.iconButton}
                 id="import-page-settings"
-                title="Auto-import settings"
-                aria-label="Auto-import settings"
+                title={t('import.page.settings', { defaultValue: 'Auto-import settings' })}
+                aria-label={t('import.page.settings', { defaultValue: 'Auto-import settings' })}
                 onClick={() => setSettingsOpen(true)}
               >
                 <GearIcon />
@@ -69,14 +77,21 @@ export function ImportPage() {
 
 /** Imports the page itself is running (the matcher's "Import N tracks"). */
 function ImportJobs() {
+  const { t } = useTranslation();
   const { clearFinishedJobs, queue } = useImportQueueWorkflow();
   if (queue.length === 0) return null;
   const hasFinished = queue.some((entry) => entry.status !== 'running');
 
   return (
-    <section className={styles.jobs} id="import-page-queue" aria-label="Imports in progress">
+    <section
+      className={styles.jobs}
+      id="import-page-queue"
+      aria-label={t('import.jobs.aria', { defaultValue: 'Imports in progress' })}
+    >
       <div className={styles.jobsHead}>
-        <span className={styles.paneTitle}>Importing</span>
+        <span className={styles.paneTitle}>
+          {t('import.jobs.title', { defaultValue: 'Importing' })}
+        </span>
         {hasFinished ? (
           <Button
             variant="ghost"
@@ -84,7 +99,7 @@ function ImportJobs() {
             id="import-page-queue-clear"
             onClick={clearFinishedJobs}
           >
-            Clear finished
+            {t('import.jobs.clearFinished', { defaultValue: 'Clear finished' })}
           </Button>
         ) : null}
       </div>
@@ -96,6 +111,7 @@ function ImportJobs() {
 }
 
 function ImportJob({ entry }: { entry: ImportQueueEntry }) {
+  const { t } = useTranslation();
   const failed = entry.status === 'error' || (entry.status === 'done' && entry.errors.length > 0);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailFilter, setDetailFilter] = useState<string>('all');
@@ -116,7 +132,10 @@ function ImportJob({ entry }: { entry: ImportQueueEntry }) {
         {entry.blockedByMediaServer ? (
           <ul className={styles.jobErrors}>
             <li title={entry.errors[0]}>
-              {entry.errors[0]} <a href="/settings">Go to Settings</a>
+              {entry.errors[0]}{' '}
+              <a href="/settings">
+                {t('import.jobs.goToSettings', { defaultValue: 'Go to Settings' })}
+              </a>
             </li>
           </ul>
         ) : entry.errors.length > 0 ? (
@@ -136,14 +155,21 @@ function ImportJob({ entry }: { entry: ImportQueueEntry }) {
               onClick={() => setDetailOpen((open) => !open)}
               aria-expanded={detailOpen}
             >
-              {detailOpen ? 'Hide track details' : `Show track details (${dispositions.length})`}
+              {detailOpen
+                ? t('import.jobs.hideDetails', { defaultValue: 'Hide track details' })
+                : t('import.jobs.showDetails', {
+                    n: dispositions.length,
+                    defaultValue: 'Show track details ({{n}})',
+                  })}
             </button>
             {detailOpen ? (
               <div className={styles.jobDetailList}>
                 <div
                   className={styles.jobDetailFilters}
                   role="group"
-                  aria-label="Filter tracks by outcome"
+                  aria-label={t('import.jobs.filterAria', {
+                    defaultValue: 'Filter tracks by outcome',
+                  })}
                 >
                   {filterOptions.map((option) => (
                     <button
@@ -154,7 +180,9 @@ function ImportJob({ entry }: { entry: ImportQueueEntry }) {
                       })}
                       onClick={() => setDetailFilter(option)}
                     >
-                      {option === 'all' ? 'All' : dispositionLabel(option)}
+                      {option === 'all'
+                        ? t('import.jobs.filterAll', { defaultValue: 'All' })
+                        : dispositionLabel(option, t)}
                     </button>
                   ))}
                 </div>
@@ -162,7 +190,7 @@ function ImportJob({ entry }: { entry: ImportQueueEntry }) {
                   {filtered.map((d, i) => (
                     <li key={i} className={styles.jobDetailRow} title={d.reason}>
                       <span className={clsx(styles.jobDetailBadge, styles[`badge_${d.decision}`])}>
-                        {dispositionLabel(d.decision)}
+                        {dispositionLabel(d.decision, t)}
                       </span>
                       <span className={styles.jobDetailTrack}>{d.track_name}</span>
                       <span className={styles.jobDetailFile}>{d.file_name}</span>
@@ -187,23 +215,23 @@ function ImportJob({ entry }: { entry: ImportQueueEntry }) {
             [styles.done]: entry.status === 'done' && !failed,
           })}
         >
-          {getQueueStatusText(entry)}
+          {getQueueStatusText(entry, t)}
         </div>
       </div>
     </div>
   );
 }
 
-function dispositionLabel(decision: string): string {
+function dispositionLabel(decision: string, t: TFunction = i18nT): string {
   switch (decision) {
     case 'imported':
-      return 'Imported';
+      return t('import.jobs.disposition.imported', { defaultValue: 'Imported' });
     case 'skipped_owned':
-      return 'Already owned';
+      return t('import.jobs.disposition.alreadyOwned', { defaultValue: 'Already owned' });
     case 'upgraded':
-      return 'Upgraded';
+      return t('import.jobs.disposition.upgraded', { defaultValue: 'Upgraded' });
     case 'error':
-      return 'Failed';
+      return t('import.jobs.disposition.failed', { defaultValue: 'Failed' });
     default:
       return decision;
   }
