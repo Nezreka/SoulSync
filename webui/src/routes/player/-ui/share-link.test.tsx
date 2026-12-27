@@ -154,7 +154,7 @@ describe('Shared links', () => {
     await waitFor(() => expect(sent).toEqual([['DELETE', '/api/share-links/5', null]]));
   });
 
-  it('shows a standing playlist link with its kind, and turns it', async () => {
+  it('shows a standing playlist link with its kind, and swaps it for a new one', async () => {
     links = [
       {
         ...LINK,
@@ -168,12 +168,10 @@ describe('Shared links', () => {
       },
     ];
     wrap(<ShareLinksSection />);
-    expect(await screen.findByText(/Standing · list only, nothing plays from here/)).toBeTruthy();
+    expect(await screen.findByText(/Live · list only, nothing plays from here/)).toBeTruthy();
     links = [{ ...(links[0] as object), id: 8 }];
     made = { ...made, link: links[0] };
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Turn the link to Admin Mix for a new one' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'New link to Admin Mix' }));
     await waitFor(() => expect(sent).toEqual([['POST', '/api/share-links/7/rotate', null]]));
     // the server hands back a new link in its place, and the address is under that one
     expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
@@ -199,9 +197,7 @@ describe('Shared links', () => {
       ['Two', 8],
     ] as const) {
       made = { ...made, link: { ...row, id, title }, url: `https://me.example/share/${title}` };
-      fireEvent.click(
-        await screen.findByRole('button', { name: `Turn the link to ${title} for a new one` }),
-      );
+      fireEvent.click(await screen.findByRole('button', { name: `New link to ${title}` }));
       await screen.findByDisplayValue(`https://me.example/share/${title}`);
     }
     fireEvent.click(screen.getAllByRole('button', { name: 'Copy the link' })[1]);

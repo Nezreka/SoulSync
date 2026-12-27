@@ -92,7 +92,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
       title={playlist ? 'Share this playlist' : 'Share a one-time link'}
       subtitle={
         playlist
-          ? 'For someone with no account here. The link keeps working until you turn it off.'
+          ? 'For someone with no account here.'
           : 'For someone with no account here. It opens in a browser and plays only this.'
       }
       onClose={onClose}
@@ -167,7 +167,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
       {made ? <Made made={made} once={!playlist} /> : null}
       {playlist ? (
         <ul className={c.rules}>
-          <li>The link keeps working until you end it, or turn it for a new one, in Settings.</li>
+          <li>The link keeps working until you end it, or swap it for a new one, in Settings.</li>
           <li>Sharing this playlist again makes a new link and ends the one before.</li>
           <li>Anyone with the link can open it. There's no password.</li>
           {mode === 'mirror' ? (

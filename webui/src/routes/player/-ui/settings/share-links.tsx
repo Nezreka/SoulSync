@@ -31,7 +31,7 @@ function stateWords(link: ShareLink): string {
       : link.state === 'open'
         ? ' · open now'
         : '';
-    return `Standing · ${how}${now}`;
+    return `Live · ${how}${now}`;
   }
   if (link.state === 'waiting')
     return `Not opened yet · ${leftWords(link.open_by)} left to open it`;
@@ -57,7 +57,7 @@ export function ShareLinksSection() {
       setTurned((t) => ({ ...t, [made.link.id]: made }));
       void refresh();
     },
-    onError: notifyError("Couldn't turn that link"),
+    onError: notifyError("Couldn't make a new link"),
   });
   if (links.isLoading) return <div className={p.card} aria-busy="true" />;
   if (!links.data?.length)
@@ -105,10 +105,11 @@ export function ShareLinksSection() {
                     className={c.end}
                     disabled={rotate.isPending && rotate.variables === link.id}
                     onClick={() => rotate.mutate(link.id)}
-                    aria-label={`Turn the link to ${link.title} for a new one`}
+                    aria-label={`New link to ${link.title}`}
+                    title="A new address. The old one stops working."
                     data-nav
                   >
-                    {rotate.isPending && rotate.variables === link.id ? 'Turning…' : 'Turn'}
+                    {rotate.isPending && rotate.variables === link.id ? 'Making it…' : 'New link'}
                   </button>
                 ) : null}
                 <button
