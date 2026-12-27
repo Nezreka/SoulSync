@@ -556,23 +556,23 @@ _ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii"
           "x": "10"}
 _PART_RE = re.compile(r"\b(?:pts?|parts?|teil|partie|parte)\b\W*(\d+|[ivx]+)\b")
 _GUEST_TAIL_RE = re.compile(r"\s(?:feat|ft|featuring)\b.*$")
+_LAST_TAIL_RE = re.compile(r"(.+)\s[-–~]\s(.+)$")
 _FROM_TAIL_RE = re.compile(r"\s-\s*from\s.*$")
 
 
-def _bare_name(title: str) -> str:
-    """the title without its brackets, version tail, guests and film"""
-    name = _RECORDING_QUALIFIER_RE.sub(" ", title or "")
-    dash = _RECORDING_DASH_TAIL_RE.search(name)
-    if dash and is_trailing_version_qualifier(name[dash.end():].strip()):
-        name = name[:dash.start()]
-    return _FROM_TAIL_RE.sub("", _GUEST_TAIL_RE.sub("", _fold(name)))
+def bare_name(title: str) -> str:
+    """the title without its brackets, version tails, guests and film"""
+    name = _RECORDING_QUALIFIER_RE.sub(" ", title or "").strip()
+    while (tail := _LAST_TAIL_RE.match(name)) and is_trailing_version_qualifier(tail[2].strip()):
+        name = tail[1].strip()
+    return _FROM_TAIL_RE.sub("", _GUEST_TAIL_RE.sub("", _fold(name))).strip()
 
 
 def _numbers_of_the_song(title: str) -> frozenset[str]:
     """the numbers that say which one of a row it is: those in the name itself,
     and a part's in the brackets too. not a year, a guest's or a film's, and
     not a 1: the first one is as often called by the name alone"""
-    name = _bare_name(title)
+    name = bare_name(title)
     numbers = set(_title_numbers(name))
     numbers.update(_ROMAN[word] for word in _TOKEN_RE.findall(name) if len(word) > 1 and word in _ROMAN)
     for text in (name, *map(_fold, _RECORDING_QUALIFIER_RE.findall(title or ""))):
@@ -581,7 +581,7 @@ def _numbers_of_the_song(title: str) -> frozenset[str]:
 
 
 def _without_numbers(title: str) -> str:
-    return " ".join(word for word in re.findall(r"\w+", _PART_RE.sub(" ", _bare_name(title)))
+    return " ".join(word for word in re.findall(r"\w+", _PART_RE.sub(" ", bare_name(title)))
                     if not word.isdigit() and not (len(word) > 1 and word in _ROMAN))
 
 
@@ -598,7 +598,7 @@ def names_apart(title: str, other: str) -> bool:
     """each has a word that nothing in the other is like: "Cold Harbour" and
     "Cold Lantern". a word more on one side, or one spelled another way, is
     the same name"""
-    mine, its = (_content_tokens(_bare_name(text)) for text in (title, other))
+    mine, its = (_content_tokens(bare_name(text)) for text in (title, other))
     mine, its = mine - its, its - mine
 
     def its_own(words: frozenset[str], others: frozenset[str]) -> bool:
@@ -863,6 +863,7 @@ __all__ = [
     "choose_best_title_candidate",
     "another_number",
     "another_version",
+    "bare_name",
     "maybe_another_cut",
     "names_apart",
     "recording_version_markers",

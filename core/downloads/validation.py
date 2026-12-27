@@ -1079,6 +1079,17 @@ def _score_streaming_candidates(results, spotify_track, why=None):
                           confidence)
                 continue
 
+        # the title has to be right by itself: the artist and the length are
+        # 0.40 of the score, and with them "Fatal Attraction" was fetched for
+        # "The Machine". a release from the album grabbers is called like the
+        # album, that is asked above
+        _is_the_song = getattr(matching_engine, 'title_is_the_song', None)
+        if (callable(_is_the_song) and expected_title and r.username not in ('torrent', 'usenet', 'lidarr')
+                and not _is_the_song(expected_title, r.title or '', (expected_artists or [''])[0])):
+            if why is not None:
+                _note(why, r, 'match_weak', f"'{r.title or ''}' is another title than '{expected_title}'", confidence)
+            continue
+
         # the length check comes after the identity checks (#1980). it used to
         # run first, so on a strict source every other artist's song of the
         # same name was filed as "wrong length", never "wrong artist", and the
