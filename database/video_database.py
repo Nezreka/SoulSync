@@ -1128,8 +1128,10 @@ class VideoDatabase:
     def connect(self) -> sqlite3.Connection:
         """Public connection factory — caller owns closing it.
 
-        Prefer using ``with db.connect() as conn:`` so commits/rollbacks and
-        close happen automatically.
+        ``with db.connect() as conn:`` only commits or rolls back -- it does not
+        close (sqlite3 semantics, kept by database/connection_pool.py). Use
+        ``with closing(db.connect()) as conn:`` or call ``conn.close()`` so the
+        connection goes back to the pool deterministically.
         """
         return self._get_connection()
 
@@ -4382,7 +4384,7 @@ class VideoDatabase:
         yet spends none of it — counting "Premieres in 3 days" as a failure is what
         permanently skipped a video that then aired two days later. The weighting
         reads the stored error text, so it also repairs history already on disk."""
-        from core.video.youtube_errors import strikes_for
+        from core.youtube_errors import strikes_for
         conn = self._get_connection()
         try:
             rows = conn.execute(
@@ -4706,11 +4708,23 @@ class VideoDatabase:
     def subtitle_get_retryable(self, limit: int = 50) -> list:
         """Rows the Phase 2 worker may attempt now: status='wanted' (never tried,
         e.g. created while keyless) plus status='failed' whose backoff has
-        expired. 'have'/'fetching' rows are never returned. Oldest first."""
+        expired. 'have'/'fetching' rows are never returned. Oldest first.
+
+        The backoff is applied here, not only by the caller: the worker reads a
+        small oldest-first window (batch * 3) and filtered it afterwards, so once
+        that many old 'failed' rows sat in their (up to 7 day) backoff, every
+        newer row behind them was never reached. Same rule as
+        ``core.video.subtitles.worker.row_eligible`` / ``_subtitle_backoff_hours``:
+        min(2 ** attempts, 168) hours since ``last_attempt_at``."""
         conn = self._get_connection()
         try:
             rows = conn.execute(
                 "SELECT * FROM subtitle_wanted WHERE status IN ('wanted', 'failed') "
+                "AND ((status = 'wanted' AND COALESCE(attempts, 0) = 0) "
+                "     OR datetime(last_attempt_at) IS NULL "
+                "     OR datetime(last_attempt_at, '+' || "
+                "        MIN(1 << MIN(MAX(COALESCE(attempts, 0), 0), 8), 168) || ' hours') "
+                "        <= datetime('now')) "
                 "ORDER BY created_at, id LIMIT ?",
                 (max(1, int(limit)),)).fetchall()
             return [dict(r) for r in rows]
@@ -4970,7 +4984,7 @@ class VideoDatabase:
                         except (TypeError, ValueError):
                             pass
                     try:
-                        ctx = __import__("json").loads(row["search_ctx"] or "{}")
+                        ctx = json.loads(row["search_ctx"] or "{}")
                     except (ValueError, TypeError):
                         ctx = {}
                     if isinstance(ctx, dict):

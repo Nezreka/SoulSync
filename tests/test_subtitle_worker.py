@@ -159,8 +159,10 @@ def test_cycle_miss_marks_failed_and_logs(db, tmp_path, monkeypatch):
     _patch_registry(monkeypatch, prov)
     stats = worker.run_cycle(db, _settings(), FakeFS())
     assert stats["downloaded"] == 0 and stats["missed"] == 1
-    rows = db.subtitle_get_retryable()
+    rows = db.subtitle_get_for_video("download", dl_id)
     assert rows[0]["status"] == "failed" and rows[0]["attempts"] == 1
+    # just failed: in its backoff, so not handed out again yet
+    assert db.subtitle_get_retryable() == []
     hist = db.subtitle_get_history("download", dl_id)
     assert hist[0]["outcome"] == "miss"
 
