@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import sqlite3
 from types import SimpleNamespace
 
 from core.repair_jobs.base import JobContext
 from core.repair_jobs.dead_file_cleaner import DeadFileCleanerJob
+
+
+def _no_library():
+    """a database with no library in it: the files come from the test"""
+    return SimpleNamespace(_get_connection=lambda: sqlite3.connect(":memory:"))
 
 
 def _subject(file_id: int, state: str = "active"):
@@ -49,7 +55,7 @@ def _run(monkeypatch, before, after=None, *, scan_result=None):
     )
     findings = []
     context = JobContext(
-        db=SimpleNamespace(),
+        db=_no_library(),
         transfer_folder="/music",
         config_manager=SimpleNamespace(get=lambda key, default=None: True),
         create_finding=lambda **kwargs: findings.append(kwargs) or True,
@@ -113,7 +119,7 @@ def test_native_rescan_failure_fails_closed(monkeypatch):
 
     monkeypatch.setattr("core.library2.scan.rescan_files", fail)
     context = JobContext(
-        db=SimpleNamespace(),
+        db=_no_library(),
         transfer_folder="/music",
         config_manager=SimpleNamespace(get=lambda key, default=None: True),
         create_finding=lambda **_kwargs: (_ for _ in ()).throw(
@@ -147,7 +153,7 @@ def _unreachable(monkeypatch, *, total, missing, deferred=0, server=None):
                         lambda _context, subjects: [s["path"] for s in subjects][:missing])
     progress = []
     context = JobContext(
-        db=SimpleNamespace(), transfer_folder="/music",
+        db=_no_library(), transfer_folder="/music",
         config_manager=SimpleNamespace(get=lambda key, default=None: default,
                                        get_active_media_server=lambda: server),
         # the one finding a stopped run may file is the question (#2005)
@@ -198,7 +204,7 @@ def test_the_saved_guard_settings_still_decide(monkeypatch):
 
     def run(settings):
         context = JobContext(
-            db=SimpleNamespace(), transfer_folder="/music",
+            db=_no_library(), transfer_folder="/music",
             config_manager=SimpleNamespace(
                 get=lambda key, default=None: settings if key.endswith(".settings") else default,
                 get_active_media_server=lambda: None),
@@ -226,7 +232,7 @@ def test_a_run_that_trips_the_guard_files_nothing(monkeypatch):
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda *_a, **_k: None)
     findings = []
     context = JobContext(
-        db=SimpleNamespace(), transfer_folder="/music",
+        db=_no_library(), transfer_folder="/music",
         config_manager=SimpleNamespace(get=lambda key, default=None: default,
                                        get_active_media_server=lambda: None),
         create_finding=lambda **kw: findings.append(kw) or True)
@@ -445,7 +451,7 @@ def test_the_example_path_is_one_that_cannot_be_reached(monkeypatch):
         get=lambda key, default=None: {"max_unresolved_fraction": 0.3}
         if key.endswith(".settings") else default,
         get_active_media_server=lambda: None)
-    context = JobContext(db=SimpleNamespace(), transfer_folder="/music",
+    context = JobContext(db=_no_library(), transfer_folder="/music",
                          config_manager=config, create_finding=lambda **_k: True)
     result = DeadFileCleanerJob().scan(context)
     assert "150 of 400 files" in result.stopped_early
@@ -465,7 +471,7 @@ def _report(monkeypatch, paths, *, ancestor=None, bases=("/music/library",)):
     monkeypatch.setattr(cleaner.logger, "info", lambda *a: logged.append(("info", a)))
     monkeypatch.setattr(cleaner.logger, "error", lambda *a: logged.append(("error", a)))
     context = JobContext(
-        db=SimpleNamespace(), transfer_folder="/music",
+        db=_no_library(), transfer_folder="/music",
         config_manager=SimpleNamespace(get=lambda key, default=None: default,
                                        get_active_media_server=lambda: "jellyfin"),
         create_finding=lambda **_k: True)

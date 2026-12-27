@@ -8,14 +8,13 @@ ffmpeg with the user's configured codec/bitrate settings.
 import os
 
 from core.imports.file_ops import m4a_codec
-from core.library.path_resolver import resolve_library_file_path
 from core.quality.lossless import (
     LOSSLESS_CANDIDATE_EXTENSIONS,
     is_lossless_audio_path,
     lossy_output_would_overwrite_source,
 )
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles, scoped_file_subjects
 from core.quality.selection import load_profile_by_id
 from utils.logging_config import get_logger
 
@@ -83,16 +82,6 @@ def _lossless_ext_where(col: str) -> str:
     ) + ')'
 
 
-def _resolve_file_path(file_path, transfer_folder, download_folder=None, config_manager=None):
-    """Backwards-compat wrapper. Use ``resolve_library_file_path`` directly."""
-    return resolve_library_file_path(
-        file_path,
-        transfer_folder=transfer_folder,
-        download_folder=download_folder,
-        config_manager=config_manager,
-    )
-
-
 @register_job
 class LossyConverterJob(RepairJob):
     job_id = 'lossy_converter'
@@ -122,37 +111,16 @@ class LossyConverterJob(RepairJob):
             logger.warning("Config manager not available")
             return result
 
-        # Enumerate the authoritative native file index.
-        tracks = []
-        native_subjects = {}
-        try:
-            from core.library2.maintenance_subjects import active_file_subjects
+        from core.library2.maintenance_subjects import active_file_subjects, subject_details
+        from core.library2.paths import resolve_lib2_path
 
-            for subject in scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager,
-            )):
-                if not subject.get("is_primary"):
-                    continue
-                file_path = str(subject["path"])
-                ext = os.path.splitext(file_path)[1].lower()
-                if ext not in LOSSLESS_CANDIDATE_EXTENSIONS:
-                    continue
-                native_subjects[file_path] = subject
-                tracks.append((
-                    f"lib2:{subject['track_id']}", subject["title"],
-                    subject["artist_name"], subject["album_title"], file_path,
-                    subject.get("album_image"), subject.get("artist_image"),
-                    subject.get("artist_id"),
-                ))
-        except Exception as e:
-            logger.warning("V2 subject enumeration failed: %s", e)
-            result.errors += 1
+        files = RunFiles(context, active_file_subjects, extensions=LOSSLESS_CANDIDATE_EXTENSIONS)
         # library tracks only, as in 3.6.1. v2 also walked the disk and
         # converted files the library never imported (with delete-original
         # on, removing them): a loose file is the orphan detector's and
         # import's to sort out, not this job's to rewrite
 
-        total = len(tracks)
+        total = files.total
         if context.update_progress:
             context.update_progress(0, total)
         if context.report_progress:
@@ -161,33 +129,25 @@ class LossyConverterJob(RepairJob):
                 total=total
             )
 
-        download_folder = None
-        if context.config_manager:
-            download_folder = context.config_manager.get('soulseek.download_path', '')
-
         # Files silently dropped from the scan. Surfaced at the end so a library
         # whose DB paths don't resolve on disk reads as "N skipped" instead of
         # looking like the job just missed lossless files (#995).
         skipped_missing = 0        # DB path could not be located on disk
         skipped_not_lossless = 0   # extension matched but the codec probe says lossy
 
-        for i, row in enumerate(tracks):
+        for i, subject in enumerate(files):
             if context.check_stop():
                 return result
             if i % 200 == 0 and context.wait_if_paused():
                 return result
 
-            (
-                track_id, title, artist_name, album_title, file_path,
-                album_thumb, artist_thumb, artist_id,
-            ) = row
+            if not subject.get("is_primary"):
+                continue
+            track_id, file_path = f"lib2:{subject['track_id']}", str(subject["path"])
+            title, artist_name = subject["title"], subject["artist_name"]
             result.scanned += 1
 
-            subject = native_subjects.get(str(file_path))
-            policy = _profile_lossy_settings(
-                context,
-                track_id=subject.get("track_id") if subject else None,
-            )
+            policy = _profile_lossy_settings(context, track_id=subject.get("track_id"))
             if not policy['enabled']:
                 result.skipped += 1
                 continue
@@ -205,17 +165,8 @@ class LossyConverterJob(RepairJob):
                 )
 
             # Resolve path
-            if subject:
-                if os.path.isfile(file_path):
-                    resolved = file_path
-                else:
-                    from core.library2.paths import resolve_lib2_path
-
-                    resolved = resolve_lib2_path(
-                        file_path, config_manager=context.config_manager)
-            else:
-                resolved = _resolve_file_path(file_path, context.transfer_folder, download_folder,
-                                              config_manager=context.config_manager)
+            resolved = file_path if os.path.isfile(file_path) else resolve_lib2_path(
+                file_path, config_manager=context.config_manager)
             if not resolved or not os.path.exists(resolved):
                 skipped_missing += 1
                 continue
@@ -249,30 +200,27 @@ class LossyConverterJob(RepairJob):
                         'track_id': track_id,
                         'title': title,
                         'artist': artist_name,
-                        'album': album_title,
+                        'album': subject["album_title"],
                         'file_path': file_path,
                         'resolved_path': resolved,
                         'codec': codec,
                         'bitrate': bitrate,
                         'quality_label': quality_label,
                         'file_size': file_size,
-                        'album_thumb_url': album_thumb or None,
-                        'artist_thumb_url': artist_thumb or None,
-                        'artist_id': artist_id,
+                        'album_thumb_url': subject.get("album_image") or None,
+                        'artist_thumb_url': subject.get("artist_image") or None,
+                        'artist_id': subject.get("artist_id"),
                         'quality_profile_id': policy.get('assigned_profile_id'),
                         'quality_profile_name': policy.get('profile_name'),
                         'delete_original': policy.get('delete_original', False),
                     }
-                    if subject:
-                        from core.library2.maintenance_subjects import subject_details
-
-                        finding_details.update(subject_details(subject))
+                    finding_details.update(subject_details(subject))
                     inserted = context.create_finding(
                         job_id=self.job_id,
                         finding_type='missing_lossy_copy',
                         severity='info',
-                        entity_type='track' if subject else 'file',
-                        entity_id=str(track_id) if track_id is not None else None,
+                        entity_type='track',
+                        entity_id=track_id,
                         file_path=file_path,
                         title=f'No {quality_label} copy: {title or "Unknown"}',
                         description=(
@@ -292,6 +240,9 @@ class LossyConverterJob(RepairJob):
             if context.update_progress and (i + 1) % 100 == 0:
                 context.update_progress(i + 1, total)
 
+        if files.failed is not None:
+            logger.warning("V2 subject enumeration failed: %s", files.failed)
+            result.errors += 1
         if context.update_progress:
             context.update_progress(total, total)
 

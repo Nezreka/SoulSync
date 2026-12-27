@@ -40,7 +40,7 @@ from typing import Dict, Iterable, Optional, Tuple
 
 from core.library.path_resolver import resolve_library_file_path
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles, scoped_file_subjects
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_jobs.audio_corruption")
@@ -320,48 +320,41 @@ class AudioCorruptionDetectorJob(RepairJob):
         within_days = self._setting_int(context, 'only_modified_within_days', 0)
         cutoff_mtime = (time.time() - within_days * 86400) if within_days > 0 else None
 
-        rows = []
-        enumeration_failed = False
-        try:
-            from core.library2.maintenance_subjects import active_file_subjects
+        from core.library2.maintenance_subjects import active_file_subjects
+        from core.repair_jobs.filesystem_subjects import filesystem_audio_files
 
-            for subject in scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager,
-            )):
-                rows.append({
+        # FLAC only, so progress reflects the real work-list
+        files = RunFiles(context, active_file_subjects, extensions=_CORRUPT_CHECK_EXTS)
+        loose = filesystem_audio_files(context, extensions=_CORRUPT_CHECK_EXTS)
+
+        def rows():
+            for subject in files:
+                yield {
                     'id': f"lib2:{subject['track_id']}",
                     'title': subject['title'],
                     'artist_name': subject['artist_name'],
                     'album_title': subject['album_title'],
                     'file_path': str(subject["path"]),
                     'subject': subject,
-                })
-        except Exception as e:
-            # 3.6.1 counted this as an error. the walk below still runs, but
-            # the run never saw the catalogue, so it isn't a full pass
-            logger.error("[Corrupt File Detector] V2 subject enumeration failed: %s", e,
-                         exc_info=True)
-            result.errors += 1
-            enumeration_failed = True
-        from core.repair_jobs.filesystem_subjects import filesystem_audio_files
+                }
+            if files.failed is not None:
+                # 3.6.1 counted this as an error. the loose files still get
+                # their test, but the run never saw the catalogue, so it isn't
+                # a full pass
+                logger.error("[Corrupt File Detector] V2 subject enumeration failed: %s",
+                             files.failed, exc_info=files.failed)
+                result.errors += 1
+            for file_path in loose:
+                yield {
+                    'id': None,
+                    'title': os.path.splitext(os.path.basename(file_path))[0],
+                    'artist_name': None,
+                    'album_title': os.path.basename(os.path.dirname(file_path)),
+                    'file_path': file_path,
+                    'subject': None,
+                }
 
-        for file_path in filesystem_audio_files(
-            context, extensions=_CORRUPT_CHECK_EXTS,
-        ):
-            rows.append({
-                'id': None,
-                'title': os.path.splitext(os.path.basename(file_path))[0],
-                'artist_name': None,
-                'album_title': os.path.basename(os.path.dirname(file_path)),
-                'file_path': file_path,
-                'subject': None,
-            })
-
-        # Narrow to FLAC up front so progress reflects the real work-list.
-        rows = [r for r in rows
-                if os.path.splitext(r['file_path'])[1].lower() in _CORRUPT_CHECK_EXTS]
-
-        total = len(rows)
+        total = files.total + len(loose)
         if context.update_progress:
             context.update_progress(0, total)
         if context.report_progress:
@@ -371,65 +364,62 @@ class AudioCorruptionDetectorJob(RepairJob):
         workers = min(8, max(1, self._setting_int(context, 'workers', 2)))
         memory = _IntegrityMemory.open(context.db)
         try:
-            return self._scan_files(context, result, rows, total, cutoff_mtime,
-                                    recheck_days, workers, memory,
-                                    full_pass=not enumeration_failed)
+            return self._scan_files(context, result, rows(), total, cutoff_mtime,
+                                    recheck_days, workers, memory, files)
         finally:
             if memory:
                 memory.close()
 
     def _scan_files(self, context, result, rows, total, cutoff_mtime,
-                    recheck_days, workers, memory, full_pass=True) -> JobResult:
+                    recheck_days, workers, memory, files) -> JobResult:
         remembered_rows = memory.load() if memory else {}
 
-        # Pass 1, cheap: resolve, stat, and decide what actually needs a decode.
         unresolved = outside_window = remembered = 0
-        seen_paths = set()
-        work = []
-        now = time.time()
-        for row in rows:
-            if context.check_stop():
-                return result
-            result.scanned += 1
-            resolved = _resolve(row['file_path'], context)
-            if not resolved:
-                unresolved += 1
-                result.skipped += 1
-                continue
-            identity = _file_identity(resolved)
-            if identity is None:
-                result.skipped += 1
-                continue
-            seen_paths.add(resolved)
-            # Optional "recently modified only" narrowing — cheap stat, big speedup.
-            if cutoff_mtime is not None and identity[1] / 1e9 < cutoff_mtime:
-                outside_window += 1
-                result.skipped += 1
-                continue
-            known = remembered_rows.get(resolved)
-            if (recheck_days and known and (known[0], known[1]) == identity
-                    and now - known[2] < recheck_days * 86400):
-                remembered += 1
-                result.skipped += 1
-                continue
-            work.append((row, resolved, identity))
-
-        if context.report_progress:
-            context.report_progress(
-                phase=f'Decode-testing {len(work)} of {total} FLAC files '
-                      f'({remembered} passed recently)...',
-                scanned=total - len(work), total=total)
-        if context.update_progress:
-            context.update_progress(total - len(work), total)
-
-        # Pass 2: decode. Only the tests run on the pool; everything they
-        # report is handled here, on this thread.
-        tested = corrupt = 0
-        done = total - len(work)
-        since_commit = 0
+        tested = corrupt = done = since_commit = 0
         stopped = False
+        seen_paths = set()
+        now = time.time()
+
+        def to_decode():
+            """resolve and stat each file as the pool gets to it: the ones that
+            need a decode. a list of them all held every song's details for as
+            long as the decodes ran, days on a big library"""
+            nonlocal unresolved, outside_window, remembered, done, stopped
+            for row in rows:
+                if context.check_stop():
+                    stopped = True
+                    return
+                result.scanned += 1
+                resolved = _resolve(row['file_path'], context)
+                identity = _file_identity(resolved) if resolved else None
+                if identity is not None:
+                    seen_paths.add(resolved)
+                    known = remembered_rows.get(resolved)
+                    # Optional "recently modified only" narrowing — cheap stat, big speedup.
+                    if cutoff_mtime is not None and identity[1] / 1e9 < cutoff_mtime:
+                        outside_window += 1
+                    elif (recheck_days and known and (known[0], known[1]) == identity
+                            and now - known[2] < recheck_days * 86400):
+                        remembered += 1
+                    else:
+                        yield row, resolved, identity
+                        continue
+                elif not resolved:
+                    unresolved += 1
+                result.skipped += 1
+                done += 1
+                if done % 200 == 0:
+                    if context.update_progress:
+                        context.update_progress(done, total)
+                    if context.report_progress:
+                        context.report_progress(
+                            phase=f'Decode-testing {done}/{total} ({remembered} passed recently)...',
+                            scanned=done, total=total)
+
+        # Only the tests run on the pool; everything they report is handled
+        # here, on this thread.
         pending = {}
-        queue = iter(work)
+        queue = to_decode()
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='flac-test') as pool:
             def top_up():
                 while len(pending) < workers * 2:
@@ -474,7 +464,7 @@ class AudioCorruptionDetectorJob(RepairJob):
         # Nor when the run saw one library or one artist: the files it did not
         # see are still there.
         if (memory and not stopped and cutoff_mtime is None and unresolved * 100 <= total
-                and full_pass and _whole_library(context)):
+                and files.failed is None and _whole_library(context)):
             memory.prune(seen_paths, remembered_rows)
         if stopped:
             return result

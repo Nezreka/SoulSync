@@ -5,7 +5,7 @@ import os
 import subprocess
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.fake_lossless")
@@ -54,36 +54,27 @@ class FakeLosslessDetectorJob(RepairJob):
         # Indexed subjects carry stable catalogue identity. Filesystem-only
         # subjects remain eligible too: spectral analysis does not require an
         # import, and dropping those files was a cutover regression.
-        lossless_files = []
-        native_subjects = {}
-        try:
-            from core.library2.maintenance_subjects import active_file_subjects
-            from core.library2.paths import resolve_lib2_path
-
-            for subject in active_file_subjects(
-                context.db, context.config_manager,
-            ):
-                raw = str(subject["path"])
-                if os.path.splitext(raw)[1].lower() not in LOSSLESS_EXTENSIONS:
-                    continue
-                resolved = raw if os.path.isfile(raw) else resolve_lib2_path(
-                    raw, config_manager=context.config_manager)
-                if not resolved or not os.path.isfile(resolved):
-                    continue
-                native_subjects[resolved] = subject
-                lossless_files.append(resolved)
-        except Exception as e:
-            logger.warning("V2 subject enumeration failed: %s", e)
-            result.errors += 1
+        from core.library2.maintenance_subjects import active_file_subjects, subject_details
+        from core.library2.paths import resolve_lib2_path
         from core.repair_jobs.filesystem_subjects import filesystem_audio_files
 
-        for resolved in filesystem_audio_files(
-            context, extensions=LOSSLESS_EXTENSIONS,
-        ):
-            if resolved not in native_subjects and resolved not in lossless_files:
-                lossless_files.append(resolved)
+        files = RunFiles(context, active_file_subjects, extensions=LOSSLESS_EXTENSIONS)
+        loose = filesystem_audio_files(context, extensions=LOSSLESS_EXTENSIONS)
 
-        total = len(lossless_files)
+        def everything():
+            seen = set()
+            for subject in files:
+                raw = str(subject["path"])
+                resolved = raw if os.path.isfile(raw) else resolve_lib2_path(
+                    raw, config_manager=context.config_manager)
+                if resolved and resolved not in seen and os.path.isfile(resolved):
+                    seen.add(resolved)
+                    yield resolved, subject
+            for path in loose:
+                if path not in seen:
+                    yield path, None
+
+        total = files.total + len(loose)
         if context.update_progress:
             context.update_progress(0, total)
 
@@ -92,7 +83,7 @@ class FakeLosslessDetectorJob(RepairJob):
         if context.report_progress:
             context.report_progress(phase=f'Analyzing {total} lossless files...', total=total)
 
-        for i, fpath in enumerate(lossless_files):
+        for i, (fpath, subject) in enumerate(everything()):
             if context.check_stop():
                 return result
             if i % 10 == 0 and context.wait_if_paused():
@@ -142,10 +133,7 @@ class FakeLosslessDetectorJob(RepairJob):
                             'bitrate': analysis.get('bitrate'),
                             'file_size': os.path.getsize(fpath),
                         }
-                        subject = native_subjects.get(fpath)
                         if subject:
-                            from core.library2.maintenance_subjects import subject_details
-
                             finding_details.update(subject_details(subject))
                         inserted = context.create_finding(
                             job_id=self.job_id,
@@ -178,6 +166,9 @@ class FakeLosslessDetectorJob(RepairJob):
             if context.update_progress and (i + 1) % 5 == 0:
                 context.update_progress(i + 1, total)
 
+        if files.failed is not None:
+            logger.warning("V2 subject enumeration failed: %s", files.failed)
+            result.errors += 1
         if context.update_progress:
             context.update_progress(total, total)
 

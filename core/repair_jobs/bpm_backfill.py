@@ -27,7 +27,7 @@ from core.repair_jobs import register_job
 from core.library2.maintenance_subjects import active_file_subjects, subject_details
 from core.library2.paths import resolve_lib2_path
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, drop_hand_tagged_albums, scoped_file_subjects,
+    JobContext, JobResult, RepairJob, RunFiles, drop_hand_tagged_albums,
 )
 from core.repair_jobs.metadata_gap_filler import _gap_cursor
 from utils.logging_config import get_logger
@@ -148,8 +148,7 @@ class BpmBackfillJob(RepairJob):
         # made the next library-wide run skip everything below that id
         scoped = bool(getattr(context, 'scope', None))
         cursor = 0 if scoped else _gap_cursor(context, _BPM_CURSOR_KEY)
-        tracks = ([s for s in missing if int(s['track_id']) > cursor]
-                  + [s for s in missing if int(s['track_id']) <= cursor])
+        tracks = [m for m in missing if m[0] > cursor] + [m for m in missing if m[0] <= cursor]
         done = {'last': None}
 
         def _stopped():
@@ -168,9 +167,10 @@ class BpmBackfillJob(RepairJob):
         if context.report_progress:
             context.report_progress(phase=f'Finding BPM for {total} tracks...', total=total)
 
-        for i, row in enumerate(tracks):
+        track_id = None
+        for i, row in enumerate(_subjects_in_order(context, tracks)):
             if i:
-                done['last'] = tracks[i - 1]['track_id']
+                done['last'] = track_id
             if context.check_stop():
                 return _stopped()
             if i % 20 == 0 and context.wait_if_paused():
@@ -422,20 +422,38 @@ def _beatport_bpm(row: dict, search_all: bool):
 
 
 def _missing_bpm_subjects(context: JobContext) -> list:
-    """Library-v2 tracks without a BPM, by track id, hand-tagged files left out."""
+    """``(track id, file id)`` of Library-v2 tracks without a BPM, by track id,
+    hand-tagged files left out."""
     by_track: dict = {}
-    _everything = active_file_subjects(context.db, context.config_manager)
-    for subject in drop_hand_tagged_albums(
-            context, scoped_file_subjects(context, _everything), _everything):
-        if not str(subject.get('title') or '').strip():
-            continue
-        try:
-            if subject.get('bpm') and float(subject['bpm']) > 0:
+    files = RunFiles(context, active_file_subjects)
+    for mine, albums in files.chunks():
+        for subject in drop_hand_tagged_albums(context, mine, albums):
+            if not str(subject.get('title') or '').strip():
                 continue
-        except (TypeError, ValueError):
-            pass
-        track_id = int(subject['track_id'])
-        if track_id in by_track and not subject.get('is_primary'):
-            continue
-        by_track[track_id] = subject
-    return [by_track[k] for k in sorted(by_track)]
+            try:
+                if subject.get('bpm') and float(subject['bpm']) > 0:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            track_id = int(subject['track_id'])
+            if track_id in by_track and not subject.get('is_primary'):
+                continue
+            by_track[track_id] = subject.get('file_id')
+    if files.failed is not None:
+        raise files.failed
+    return sorted(by_track.items())
+
+
+# songs whose details are read at once while the run goes on
+_READ_AT_ONCE = 500
+
+
+def _subjects_in_order(context: JobContext, tracks: list):
+    """each song's details in the run's order, read as it gets there: the ids
+    of every song without a bpm are kept for the whole run, their details not"""
+    for start in range(0, len(tracks), _READ_AT_ONCE):
+        part = tracks[start:start + _READ_AT_ONCE]
+        found = {(int(s['track_id']), s.get('file_id')): s for s in active_file_subjects(
+            context.db, context.config_manager, file_ids=[file_id for _track, file_id in part])}
+        # (a song deleted since is left out)
+        yield from (found[key] for key in part if key in found)

@@ -10,7 +10,7 @@ from collections import defaultdict
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, drop_hand_tagged_albums, scoped_file_subjects, stop_or_pause,
+    JobContext, JobResult, RepairJob, RunFiles, drop_hand_tagged_albums, stop_or_pause,
 )
 from utils.logging_config import get_logger
 
@@ -129,22 +129,29 @@ class LiveCommentaryCleanerJob(RepairJob):
         if not enabled_types:
             return result
         scan_album_titles = settings.get("scan_album_titles", True)
-        # hand-tagged: the user typed this live/bootleg release on purpose,
-        # flagging it would offer to delete exactly what they asked for
-        # one hand-tagged file locks its album (3.6.1): its other tracks are
-        # part of the release the user typed too
-        _everything = active_file_subjects(context.db, context.config_manager)
-        subjects = drop_hand_tagged_albums(
-            context, scoped_file_subjects(context, _everything), _everything)
+        files = RunFiles(context, active_file_subjects)
+        if files.failed is not None:
+            raise files.failed
+
+        def typed_by_a_service():
+            # hand-tagged: the user typed this live/bootleg release on purpose,
+            # flagging it would offer to delete exactly what they asked for
+            # one hand-tagged file locks its album (3.6.1): its other tracks are
+            # part of the release the user typed too
+            for mine, albums in files.chunks():
+                yield from drop_hand_tagged_albums(context, mine, albums)
+            if files.failed is not None:
+                raise files.failed
+
         # scope "albums": an album whose title says live is one finding for the
         # whole album, the way 3.6.1 filed it, not one per track
         by_album = str(settings.get("scope") or "tracks").strip().lower() == "albums"
         album_groups: dict = {}
-        for index, subject in enumerate(subjects):
+        for index, subject in enumerate(typed_by_a_service()):
             if stop_or_pause(context):
                 return result
             if getattr(context, "update_progress", None) and index % 25 == 0:
-                context.update_progress(index, len(subjects))
+                context.update_progress(index, files.total)
             result.scanned += 1
             content_type = _detect_content_type(subject.get("title"), "")
             album_matched = False

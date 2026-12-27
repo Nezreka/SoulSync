@@ -75,19 +75,12 @@ def filesystem_audio_files(
     indexed_suffixes: set[str] = set()
     if not include_indexed:
         try:
-            from core.library2.maintenance_subjects import (
-                LibraryTooLarge, active_file_subjects, indexed_file_paths,
-            )
+            from core.library2.maintenance_subjects import indexed_file_paths
             from core.library2.paths import resolve_lib2_path
 
-            try:
-                paths = (subject.get("path") for subject in active_file_subjects(
-                    context.db, context.config_manager, include_missing=True))
-            except LibraryTooLarge:
-                # only the paths are needed here, and "nothing is indexed"
-                # (below) would make every owned file a loose one
-                paths = indexed_file_paths(context.db)
-            for path in paths:
+            # only the paths: every file's details at once is gigabytes on a
+            # big library. a locked album's files count too, they aren't loose
+            for path in indexed_file_paths(context.db):
                 raw = str(path or "")
                 resolved = raw if os.path.isfile(raw) else resolve_lib2_path(
                     raw, config_manager=context.config_manager,

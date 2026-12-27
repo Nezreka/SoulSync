@@ -13,7 +13,7 @@ bad tags would be made worse. The findings page can approve them all at once.
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, artist_scoped_subjects, close_clean_findings,
+    JobContext, JobResult, RepairJob, RunFiles, close_clean_findings,
 )
 from utils.logging_config import get_logger
 
@@ -83,42 +83,33 @@ class UseFileTagsJob(RepairJob):
     auto_fix = False
     supports_artist_scope = True
 
-    def _albums(self, context):
-        from core.library2.maintenance_subjects import active_file_subjects
-        albums = {}
-        for subject in artist_scoped_subjects(
-                context, active_file_subjects(context.db, context.config_manager)):
-            albums.setdefault(int(subject['album_id']), []).append(subject)
-        return albums
-
     def estimate_scope(self, context: JobContext) -> int:
         try:
-            return len(self._albums(context))
+            from core.library2.maintenance_subjects import count_active_files
+            return count_active_files(context.db, context.config_manager)
         except Exception:
             return 0
 
     def scan(self, context: JobContext) -> JobResult:
         from core.library2 import tags_to_library
         result = JobResult()
-        try:
-            albums = self._albums(context)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Use File Tags could not list the library's files: %s", exc)
-            result.errors += 1
-            return result
-        total = len(albums)
+        from core.library2.maintenance_subjects import active_file_subjects
+        files = RunFiles(context, active_file_subjects)
+        # counted in songs: how many albums there are is only known at the end
+        total, done = files.total, 0
         if context.update_progress:
             context.update_progress(0, total)
-        for index, (album_id, subjects) in enumerate(sorted(albums.items())):
+        for index, (album_id, subjects) in enumerate(files.albums()):
             if context.check_stop() or context.wait_if_paused():
                 break
             result.scanned += 1
+            done += len(subjects)
             if context.update_progress:
-                context.update_progress(index + 1, total)
+                context.update_progress(done, total)
             first = subjects[0]
             if context.report_progress and index % 20 == 0:
                 context.report_progress(
-                    scanned=index + 1, total=total, phase=f'Reading tags {index + 1} / {total}',
+                    scanned=done, total=total, phase=f'Reading tags {done} / {total}',
                     log_line=f"{first.get('album_artist_name') or first.get('artist_name')} "
                              f"— {first.get('album_title')}",
                     log_type='info')
@@ -161,4 +152,7 @@ class UseFileTagsJob(RepairJob):
                 result.findings_created += 1
             else:
                 result.findings_skipped_dedup += 1
+        if files.failed is not None:
+            logger.warning("Use File Tags could not list the library's files: %s", files.failed)
+            result.errors += 1
         return result
