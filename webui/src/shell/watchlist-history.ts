@@ -101,7 +101,14 @@ function _wlhRenderRuns(): void {
                 <span class="wlh-run-when">${escapeHtml(when)}</span>
                 ${cancelled ? `<span class="wlh-run-status cancelled">${i18nT('sync.origins.statusCancelled', { defaultValue: 'cancelled' })}</span>` : ''}
                 <span class="wlh-run-stats">
-                    <span class="wlh-run-stat">${r.artists_scanned || 0}<i>${i18nT('sync.origins.statArtists', { defaultValue: 'artists' })}</i></span>
+                    <span class="wlh-run-stat">${r.artists_scanned || 0}<i>${i18nT(
+                      'sync.origins.statArtists',
+                      {
+                        count: r.artists_scanned || 0,
+                        defaultValue_one: 'artist',
+                        defaultValue_other: 'artists',
+                      },
+                    )}</i></span>
                     <span class="wlh-run-stat">${r.tracks_found || 0}<i>${i18nT('sync.origins.statFound', { defaultValue: 'found' })}</i></span>
                     <span class="wlh-run-stat added">${r.tracks_added || 0}<i>${i18nT('sync.origins.statAdded', { defaultValue: 'added' })}</i></span>
                 </span>

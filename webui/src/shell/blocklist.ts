@@ -13,6 +13,10 @@
  * resolved them through the global scope chain.
  */
 
+import { t as i18nT } from '@/i18n';
+
+import { escapeHtml as _esc, toast as _toast } from './html';
+
 type BlocklistEntityType = 'artist' | 'album' | 'track';
 
 interface BlocklistSearchResult {
@@ -47,10 +51,56 @@ interface BlocklistListResponse {
   entries?: BlocklistEntry[];
 }
 
-import { escapeHtml as _esc, toast as _toast } from './html';
-
 let _blEntityType: BlocklistEntityType = 'artist'; // active tab
 let _blSearchSeq = 0; // guards against out-of-order search results
+
+/** The search box placeholder for the active tab. */
+function _blSearchPlaceholder(): string {
+  if (_blEntityType === 'album')
+    return i18nT('blocklist.searchPlaceholder.album', {
+      defaultValue: 'Search albums to block…',
+    });
+  if (_blEntityType === 'track')
+    return i18nT('blocklist.searchPlaceholder.track', {
+      defaultValue: 'Search tracks to block…',
+    });
+  return i18nT('blocklist.searchPlaceholder.artist', {
+    defaultValue: 'Search artists to block…',
+  });
+}
+
+/** The empty current-list line for the active tab. */
+function _blEmptyCurrent(): string {
+  if (_blEntityType === 'album')
+    return i18nT('blocklist.emptyCurrent.album', {
+      defaultValue: 'No blocked albums yet.',
+    });
+  if (_blEntityType === 'track')
+    return i18nT('blocklist.emptyCurrent.track', {
+      defaultValue: 'No blocked tracks yet.',
+    });
+  return i18nT('blocklist.emptyCurrent.artist', {
+    defaultValue: 'No blocked artists yet.',
+  });
+}
+
+/** The success toast for a fresh ban on the active tab. */
+function _blBlockedToast(name: string): string {
+  if (_blEntityType === 'album')
+    return i18nT('blocklist.blocked.album', {
+      defaultValue: 'Blocked album: {{name}}',
+      name,
+    });
+  if (_blEntityType === 'track')
+    return i18nT('blocklist.blocked.track', {
+      defaultValue: 'Blocked track: {{name}}',
+      name,
+    });
+  return i18nT('blocklist.blocked.artist', {
+    defaultValue: 'Blocked artist: {{name}}',
+    name,
+  });
+}
 
 export function openBlocklistModal(initialType?: string): void {
   _blEntityType = (['artist', 'album', 'track'] as const).includes(
@@ -67,23 +117,42 @@ export function openBlocklistModal(initialType?: string): void {
             <div class="blocklist-modal">
                 <div class="blocklist-modal-head">
                     <div>
-                        <h2 class="blocklist-modal-title">Blocklist</h2>
-                        <p class="blocklist-modal-sub">Block an artist, album, or track from ever being downloaded. Matched across all your metadata sources.</p>
+                        <h2 class="blocklist-modal-title">${i18nT('blocklist.title', { defaultValue: 'Blocklist' })}</h2>
+                        <p class="blocklist-modal-sub">${i18nT('blocklist.sub', {
+                          defaultValue:
+                            'Block an artist, album, or track from ever being downloaded. Matched across all your metadata sources.',
+                        })}</p>
                     </div>
-                    <button class="blocklist-modal-close" onclick="closeBlocklistModal()" aria-label="Close">✕</button>
+                    <button class="blocklist-modal-close" onclick="closeBlocklistModal()" aria-label="${i18nT(
+                      'blocklist.close',
+                      { defaultValue: 'Close' },
+                    )}">✕</button>
                 </div>
                 <div class="blocklist-tabs">
-                    <button class="blocklist-tab" data-bl="artist" onclick="switchBlocklistTab('artist')">Artists</button>
-                    <button class="blocklist-tab" data-bl="album" onclick="switchBlocklistTab('album')">Albums</button>
-                    <button class="blocklist-tab" data-bl="track" onclick="switchBlocklistTab('track')">Tracks</button>
+                    <button class="blocklist-tab" data-bl="artist" onclick="switchBlocklistTab('artist')">${i18nT(
+                      'blocklist.tabs.artist',
+                      { defaultValue: 'Artists' },
+                    )}</button>
+                    <button class="blocklist-tab" data-bl="album" onclick="switchBlocklistTab('album')">${i18nT(
+                      'blocklist.tabs.album',
+                      { defaultValue: 'Albums' },
+                    )}</button>
+                    <button class="blocklist-tab" data-bl="track" onclick="switchBlocklistTab('track')">${i18nT(
+                      'blocklist.tabs.track',
+                      { defaultValue: 'Tracks' },
+                    )}</button>
                 </div>
                 <div class="blocklist-search-row">
                     <input type="text" id="blocklist-search-input" class="blocklist-search-input"
-                           placeholder="Search to block…" oninput="onBlocklistSearchInput()">
+                           placeholder="${i18nT('blocklist.searchPlaceholder.any', {
+                             defaultValue: 'Search to block…',
+                           })}" oninput="onBlocklistSearchInput()">
                     <div class="blocklist-search-spinner" id="blocklist-search-spinner"></div>
                 </div>
                 <div class="blocklist-search-results" id="blocklist-search-results"></div>
-                <div class="blocklist-current-label">Currently blocked</div>
+                <div class="blocklist-current-label">${i18nT('blocklist.currentlyBlocked', {
+                  defaultValue: 'Currently blocked',
+                })}</div>
                 <div class="blocklist-current" id="blocklist-current"></div>
             </div>`;
     overlay.addEventListener('click', (e) => {
@@ -122,7 +191,7 @@ function _blRefreshTabs(): void {
     .querySelectorAll<HTMLElement>('.blocklist-tab')
     .forEach((b) => b.classList.toggle('active', b.dataset.bl === _blEntityType));
   const input = document.getElementById('blocklist-search-input') as HTMLInputElement | null;
-  if (input) input.placeholder = `Search ${_blEntityType}s to block…`;
+  if (input) input.placeholder = _blSearchPlaceholder();
 }
 
 let _blSearchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -148,10 +217,15 @@ async function _blRunSearch(): Promise<void> {
     );
     const data = (await res.json()) as BlocklistSearchResponse;
     if (seq !== _blSearchSeq) return; // a newer search superseded this
-    if (!data.success) throw new Error(data.error || 'Search failed');
+    if (!data.success)
+      throw new Error(
+        data.error || i18nT('blocklist.searchFailed', { defaultValue: 'Search failed' }),
+      );
     const results = data.results || [];
     if (!results.length) {
-      box.innerHTML = '<div class="blocklist-empty">No matches.</div>';
+      box.innerHTML = `<div class="blocklist-empty">${i18nT('blocklist.noMatches', {
+        defaultValue: 'No matches.',
+      })}</div>`;
       return;
     }
     box.innerHTML = results
@@ -159,6 +233,7 @@ async function _blRunSearch(): Promise<void> {
         const img = r.image
           ? `<img class="blocklist-row-img${_blEntityType === 'artist' ? ' artist' : ''}" src="${_esc(r.image)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
           : `<div class="blocklist-row-img${_blEntityType === 'artist' ? ' artist' : ''} placeholder">🎵</div>`;
+        // the name travels to the server, so the fallback stays english there
         const payload = encodeURIComponent(
           JSON.stringify({
             name: r.name || 'Unknown',
@@ -167,19 +242,26 @@ async function _blRunSearch(): Promise<void> {
             parent_name: r.extra || '',
           }),
         );
+        const shownName = r.name || i18nT('blocklist.unknownName', { defaultValue: 'Unknown' });
         return `<div class="blocklist-row">
                 ${img}
                 <div class="blocklist-row-info">
-                    <div class="blocklist-row-name">${_esc(r.name || 'Unknown')}</div>
+                    <div class="blocklist-row-name">${_esc(shownName)}</div>
                     ${r.extra ? `<div class="blocklist-row-extra">${_esc(r.extra)}</div>` : ''}
                 </div>
-                <button class="blocklist-block-btn" onclick="blockFromSearch('${payload}')">Block</button>
+                <button class="blocklist-block-btn" onclick="blockFromSearch('${payload}')">${i18nT(
+                  'blocklist.block',
+                  { defaultValue: 'Block' },
+                )}</button>
             </div>`;
       })
       .join('');
   } catch (e) {
     if (seq === _blSearchSeq)
-      box.innerHTML = `<div class="blocklist-empty">Couldn't search: ${_esc((e as Error).message)}</div>`;
+      box.innerHTML = `<div class="blocklist-empty">${i18nT('blocklist.searchError', {
+        defaultValue: "Couldn't search: {{message}}",
+        message: _esc((e as Error).message),
+      })}</div>`;
   } finally {
     if (seq === _blSearchSeq) spinner.classList.remove('spinning');
   }
@@ -200,29 +282,35 @@ export async function blockFromSearch(payloadEnc: string): Promise<void> {
     });
     const data = (await res.json()) as { success?: boolean; error?: string };
     if (data.success) {
-      _toast(`Blocked ${_blEntityType}: ${p.name}`, 'success');
+      _toast(_blBlockedToast(p.name ?? ''), 'success');
       const input = document.getElementById('blocklist-search-input') as HTMLInputElement | null;
       if (input) input.value = '';
       document.getElementById('blocklist-search-results')!.innerHTML = '';
       void _blLoadCurrent();
     } else {
-      _toast(data.error || 'Failed to block', 'error');
+      _toast(
+        data.error || i18nT('blocklist.blockFailed', { defaultValue: 'Failed to block' }),
+        'error',
+      );
     }
   } catch {
-    _toast('Error blocking item', 'error');
+    _toast(i18nT('blocklist.blockError', { defaultValue: 'Error blocking item' }), 'error');
   }
 }
 
 async function _blLoadCurrent(): Promise<void> {
   const box = document.getElementById('blocklist-current')!;
-  box.innerHTML = '<div class="blocklist-empty">Loading…</div>';
+  box.innerHTML = `<div class="blocklist-empty">${i18nT('blocklist.loading', { defaultValue: 'Loading…' })}</div>`;
   try {
     const res = await fetch(`/api/blocklist?entity_type=${_blEntityType}`);
     const data = (await res.json()) as BlocklistListResponse;
-    if (!data.success) throw new Error(data.error || 'Failed to load');
+    if (!data.success)
+      throw new Error(
+        data.error || i18nT('blocklist.failedToLoad', { defaultValue: 'Failed to load' }),
+      );
     const entries = data.entries || [];
     if (!entries.length) {
-      box.innerHTML = `<div class="blocklist-empty">No blocked ${_blEntityType}s yet.</div>`;
+      box.innerHTML = `<div class="blocklist-empty">${_blEmptyCurrent()}</div>`;
       return;
     }
     box.innerHTML = entries
@@ -232,20 +320,32 @@ async function _blLoadCurrent(): Promise<void> {
         ).filter((k) => e[k]).length;
         const matchTag =
           e.match_status === 'matched' || sources >= 2
-            ? `<span class="blocklist-match matched" title="Matched across ${sources} sources">${sources}★</span>`
-            : `<span class="blocklist-match pending" title="Matching other sources…">●</span>`;
+            ? `<span class="blocklist-match matched" title="${i18nT('blocklist.matchedAcross', {
+                count: sources,
+                defaultValue_one: 'Matched across {{count}} source',
+                defaultValue_other: 'Matched across {{count}} sources',
+              })}">${sources}★</span>`
+            : `<span class="blocklist-match pending" title="${i18nT('blocklist.matchingSources', {
+                defaultValue: 'Matching other sources…',
+              })}">●</span>`;
         return `<div class="blocklist-current-row">
                 <div class="blocklist-row-info">
                     <div class="blocklist-row-name">${_esc(e.name)}</div>
                     ${e.parent_name ? `<div class="blocklist-row-extra">${_esc(e.parent_name)}</div>` : ''}
                 </div>
                 ${matchTag}
-                <button class="blocklist-unblock-btn" onclick="unblockEntry(${e.id})" title="Remove">✕</button>
+                <button class="blocklist-unblock-btn" onclick="unblockEntry(${e.id})" title="${i18nT(
+                  'blocklist.remove',
+                  { defaultValue: 'Remove' },
+                )}">✕</button>
             </div>`;
       })
       .join('');
   } catch (e) {
-    box.innerHTML = `<div class="blocklist-empty">Couldn't load: ${_esc((e as Error).message)}</div>`;
+    box.innerHTML = `<div class="blocklist-empty">${i18nT('blocklist.loadError', {
+      defaultValue: "Couldn't load: {{message}}",
+      message: _esc((e as Error).message),
+    })}</div>`;
   }
 }
 
@@ -254,12 +354,15 @@ export async function unblockEntry(id: number): Promise<void> {
     const res = await fetch(`/api/blocklist/${id}`, { method: 'DELETE' });
     const data = (await res.json()) as { success?: boolean; error?: string };
     if (data.success) {
-      _toast('Removed from blocklist', 'success');
+      _toast(i18nT('blocklist.removed', { defaultValue: 'Removed from blocklist' }), 'success');
       void _blLoadCurrent();
     } else {
-      _toast(data.error || 'Failed to remove', 'error');
+      _toast(
+        data.error || i18nT('blocklist.removeFailed', { defaultValue: 'Failed to remove' }),
+        'error',
+      );
     }
   } catch {
-    _toast('Error removing entry', 'error');
+    _toast(i18nT('blocklist.removeError', { defaultValue: 'Error removing entry' }), 'error');
   }
 }
