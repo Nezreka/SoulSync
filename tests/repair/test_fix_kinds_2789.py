@@ -441,6 +441,23 @@ def test_a_split_that_fixes_itself_never_queues_reorganize(monkeypatch):
     assert all(kw['retag'] for kw in asked)
 
 
+def test_only_a_type_with_a_fix_names_choices():
+    from core.repair_fix_kinds import FIX_CHOICES
+    rows = {r['type']: r for r in _worker(None).get_finding_type_catalog()}
+    assert {t for t, r in rows.items() if r.get('choices')} == set(FIX_CHOICES)
+
+
+def test_a_bulk_fix_nobody_watches_leaves_the_guesses():
+    w, seen = _worker(None), []
+    _add(w, *EVERY_KIND)
+    w.db._conn.execute("UPDATE repair_findings SET details_json='{\"by_name_only\": true}'"
+                       " WHERE finding_type='missing_artist_art'")
+    w.fix_finding = lambda fid, fix_action=None, unattended=False: seen.append((fid, unattended)) or {'success': True}
+    w.bulk_fix_findings(unattended=True)
+    assert all(unattended for _, unattended in seen)
+    assert _types(w, [fid for fid, _ in seen]) == set(EVERY_KIND) - {'missing_artist_art'}
+
+
 if __name__ == '__main__':
     FIXTURE.write_text(json.dumps(_build(), indent=2) + '\n', encoding='utf-8')
     print(f'wrote {FIXTURE}')

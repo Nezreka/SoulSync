@@ -29,7 +29,7 @@ from core.metadata_service import (
 from core.library.path_resolver import resolve_library_file_path
 from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
 from core.repair_fix_kinds import (
-    AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, MUSIC_FIX_NATURE,
+    AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, FIX_CHOICES, MUSIC_FIX_NATURE,
     DIRECTION_WORDS as FIX_DIRECTION_WORDS, OPPOSITE_DIRECTIONS as FIX_OPPOSITES,
     IS_A_GUESS_SQL, LEFT_FOR_YOU_SQL, RETAG_ONLY_DIFFERS_SQL,
     auto_fix_on, can_switch as can_switch_auto_fix,
@@ -3308,7 +3308,7 @@ class RepairWorker:
     def _findings_filter(job_id: str = None, status: str = None,
                          severity: str = None, finding_type: str = None,
                          q: str = None, group_by: str = None,
-                         group_artist=None, group_album=None):
+                         group_artist=None, group_album=None, finding_ids=None):
         """Build the WHERE clause shared by listing and clearing findings.
 
         This is ONE function on purpose. "Clear findings matching current
@@ -3325,6 +3325,9 @@ class RepairWorker:
         where_parts = []
         params = []
 
+        if finding_ids is not None:
+            where_parts.append(f"id IN ({_JSON_IDS})")
+            params.append(_json_ids(finding_ids))
         if job_id:
             where_parts.append("job_id = ?")
             params.append(job_id)
@@ -3360,7 +3363,8 @@ class RepairWorker:
                      severity: str = None, page: int = 0, limit: int = 50,
                      finding_type: str = None, sort: str = None,
                      q: str = None, group_by: str = None,
-                     group_artist=None, group_album=None) -> dict:
+                     group_artist=None, group_album=None,
+                     finding_ids: List[int] = None) -> dict:
         """Get paginated findings with optional filters.
 
         ``finding_type`` is what the grouped inbox pages through: one type at
@@ -3377,7 +3381,8 @@ class RepairWorker:
             where, params = self._findings_filter(
                 job_id=job_id, status=status, severity=severity,
                 finding_type=finding_type, q=q, group_by=group_by,
-                group_artist=group_artist, group_album=group_album)
+                group_artist=group_artist, group_album=group_album,
+                finding_ids=finding_ids)
             order_by = self._FINDING_SORTS.get(sort or 'newest',
                                                self._FINDING_SORTS['newest'])
 
@@ -3577,14 +3582,12 @@ class RepairWorker:
         where, params = self._findings_filter(
             job_id=job_id, status=status, severity=severity,
             finding_type=finding_type, q=q, group_by=group_by,
-            group_artist=group_artist, group_album=group_album)
-        where = f"{where} AND id IN ({_JSON_IDS})" if where else f"WHERE id IN ({_JSON_IDS})"
+            group_artist=group_artist, group_album=group_album, finding_ids=wanted)
         conn = None
         try:
             conn = self.db._get_connection()
             return [row[0] for row in conn.execute(
-                f"SELECT id FROM repair_findings {where} ORDER BY id",
-                params + [_json_ids(wanted)])]
+                f"SELECT id FROM repair_findings {where} ORDER BY id", params)]
         finally:
             if conn:
                 conn.close()
@@ -4155,6 +4158,26 @@ class RepairWorker:
             return not settings.get('dry_run', True)
         except Exception:
             return False
+
+    #: what the metadata history can take back, or nothing at all
+    _TAKEN_BACK = frozenset({'none', 'observe', 'metadata', 'artwork'})
+
+    def changes_without_asking(self, job_id: str) -> List[str]:
+        """What a run of this job, as it is set now, changes without filing a
+        finding first and nothing can simply take back (``library_v2_effects``
+        words: files, tags, what is wanted). Empty: it files findings, or only
+        corrects SoulSync's own data."""
+        self._ensure_jobs_loaded()
+        job = self._jobs.get(job_id)
+        if job is None:
+            return []
+        settings = self.get_job_config(job_id).get('settings') or {}
+        if 'dry_run' in settings or 'auto_apply' in settings:
+            alone = self._job_runs_live(job)
+        else:
+            alone = job.auto_fix or any(
+                settings.get(key) is True for key in ('save_directly', 'auto_merge_catalogue'))
+        return sorted(job.library_v2_effects - self._TAKEN_BACK) if alone else []
 
     def retire_vanished_findings(self, job_id: str, only_paths=None) -> int:
         """Close this job's pending findings whose file is no longer on disk.
@@ -4735,6 +4758,8 @@ class RepairWorker:
                 **({'direction': FIX_DIRECTION_WORDS[slug]} if slug in FIX_DIRECTION_WORDS else {}),
                 **({'auto_fix_opposite': FIX_OPPOSITES[slug]} if slug in FIX_OPPOSITES else {}),
                 'job_ids': sorted(jobs_by_type.get(slug, [])),
+                # the answers the fix takes as fix_action, where it asks one
+                **({'choices': FIX_CHOICES[slug]} if fixable and slug in FIX_CHOICES else {}),
                 # What the bulk-fix confirmation says for this type, where the
                 # generic "moves or deletes files ... cannot be undone" is wrong.
                 **({'confirm': meta['confirm']} if meta.get('confirm') else {}),
@@ -9476,7 +9501,8 @@ class RepairWorker:
                              finding_ids: List[int] = None,
                              finding_type: str = None,
                              safe_only: bool = False,
-                             replace_tags: bool = False) -> List[int]:
+                             replace_tags: bool = False,
+                             no_guesses: bool = False) -> List[int]:
         """IDs of pending findings the fix loop can actually fix.
 
         A tag-scan finding with no blank tag in it is left out unless
@@ -9493,6 +9519,7 @@ class RepairWorker:
         decision or a destructive type. the Tools page counts the catalog's
         ``auto_fix`` types without each group's ``needs_you``, the rows left
         out below, so the count and the run agree (#3085).
+        ``no_guesses`` keeps every type and leaves only the guesses out.
         """
         conn = None
         try:
@@ -9525,7 +9552,7 @@ class RepairWorker:
                 where_parts.append(library)
             if not replace_tags:
                 where_parts.append(_RETAG_HAS_A_BLANK)
-            if safe_only:
+            if safe_only or no_guesses:
                 where_parts.append(_NOT_A_GUESS)
 
             where = f"WHERE {' AND '.join(where_parts)}"
@@ -9536,16 +9563,19 @@ class RepairWorker:
                 conn.close()
 
     def bulk_fix_findings(self, job_id: str = None, severity: str = None,
-                          finding_ids: List[int] = None, fix_action: str = None) -> dict:
+                          finding_ids: List[int] = None, fix_action: str = None,
+                          unattended: bool = False) -> dict:
         """Fix all pending fixable findings matching filters. Returns {fixed, failed, skipped}.
 
         Args:
             fix_action: Optional action for findings that need user choice (e.g. orphan files)
+            unattended: nobody looks at each one (see ``fix_finding``): guesses
+                are left out, and a fix that could move or delete doesn't
         """
         try:
             ids_to_fix = self._pending_fixable_ids(
                 job_id=job_id, severity=severity, finding_ids=finding_ids,
-                replace_tags=fix_action == RETAG_REPLACE_ACTION)
+                replace_tags=fix_action == RETAG_REPLACE_ACTION, no_guesses=unattended)
             # one run's file moves are one batch to look at and undo (#2829)
             from core.library import path_moves
             path_moves.begin_batch()
@@ -9563,7 +9593,7 @@ class RepairWorker:
             for fid in self._files_move_last(ids_to_fix):
                 try:
                     with written_by(f"repair:{job_id or 'all'}", run_id):
-                        result = self.fix_finding(fid, fix_action=fix_action)
+                        result = self.fix_finding(fid, fix_action=fix_action, unattended=unattended)
                 except Exception as e:  # noqa: BLE001
                     # One bad finding must not abandon the rest. Without this
                     # the whole loop fell to the outer handler and returned
