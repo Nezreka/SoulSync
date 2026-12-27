@@ -355,7 +355,7 @@ def _album_file_chunks(database: Any, *, include_missing: bool, allowed_paths=No
         current.extend(file_ids)
     if current:
         chunks.append(current)
-    if not chunks and albums and (changes is not None or allowed_paths):
+    if not chunks and albums and (changes is not None or allowed_paths is not None):
         # nothing changed since the last run, or none of the run's files is
         # in the library any more: nothing to read (None would mean the
         # single read of everything)
@@ -441,6 +441,7 @@ def active_album_subject_chunks(
     chunk_albums: Optional[int] = None,
     on_plan=None,
     changes=None,
+    only=None,
 ):
     """``active_album_subjects`` about ``chunk_albums`` albums at a time, in
     album order. The whole list holds a dict (with two metadata contexts) per
@@ -448,7 +449,8 @@ def active_album_subject_chunks(
     asked was still reading it. One light id query plans the chunks; each is
     read by id range. ``on_plan(count)`` gets the number of albums.
     ``changes`` (a whole-library run's AlbumChanges): only the albums that
-    changed since the job last judged them."""
+    changed since the job last judged them. ``only``: these album ids (a
+    scoped run's)."""
     validate_metadata_purpose(purpose)
     chunk_albums = chunk_albums or ALBUM_CHUNK
     with closing(database._get_connection()) as conn:
@@ -463,6 +465,8 @@ def active_album_subject_chunks(
             + _album_file_predicate(owner, require_active_files) + " ORDER BY al.id")]
     if changes is not None:
         ids = [album_id for album_id in ids if changes.wanted(album_id)]
+    if only is not None:
+        ids = [album_id for album_id in ids if album_id in only]
     if on_plan is not None:
         on_plan(len(ids))
     for start in range(0, len(ids), chunk_albums):
@@ -470,8 +474,8 @@ def active_album_subject_chunks(
         subjects = active_album_subjects(database, config_manager,
                                          require_active_files=require_active_files,
                                          purpose=purpose, id_range=(part[0], part[-1]))
-        if changes is not None:
-            # the range also holds the unchanged albums between wanted ones
+        if changes is not None or only is not None:
+            # the range also holds the other albums between wanted ones
             wanted = set(part)
             subjects = [s for s in subjects if s.get("album_id") in wanted]
         yield subjects

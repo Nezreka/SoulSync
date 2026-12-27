@@ -5,11 +5,17 @@ System endpoints — status, activity feed, stats.
 import logging
 import time
 
-from flask import current_app
+from flask import current_app, request
 from .auth import require_api_key
-from .helpers import api_success, api_error
+from .helpers import api_error, api_success, parse_when
 
 logger = logging.getLogger(__name__)
+
+
+def log_time(when) -> str:
+    """a time the way the log writes it, nothing for None"""
+    from utils.structured_log import _iso
+    return _iso(when.timestamp()) if when else ""
 
 
 def register_routes(bp):
@@ -63,6 +69,35 @@ def register_routes(bp):
             return api_success({"activities": items})
         except Exception as e:
             return api_error("SYSTEM_ERROR", str(e), 500)
+
+    @bp.route("/system/logs", methods=["GET"])
+    @require_api_key
+    def system_logs():
+        """The app's log, newest line first: ?level and above, ?logger, ?search,
+        ?job, ?request, ?since, ?until. Or with ?source the end of the log of
+        acoustid, post_processing or source_reuse, by ?level and ?search.
+        ?lines, at most 500. Admin keys only."""
+        from .relay import relay, said
+        ask, source = request.args.get, request.args.get("source") or "app"
+        most = min(ask("lines", 100, type=int), 500)
+        if source == "app":
+            try:
+                since, until = parse_when(ask("since")), parse_when(ask("until"), end=True)
+            except ValueError as e:
+                return api_error("BAD_REQUEST", str(e), 400)
+            answer, status = relay("GET", "/api/help/events", query={
+                "level": ask("level") or "", "q": ask("search") or "", "logger": ask("logger") or "",
+                "job": ask("job") or "", "req": ask("request") or "", "limit": most,
+                "since": log_time(since), "until": log_time(until)})
+        else:
+            answer, status = relay("GET", "/api/logs/tail", query={
+                "source": source, "level": ask("level") or "", "search": ask("search") or "", "lines": most})
+        why = said(answer, status)
+        if why:
+            return api_error("SYSTEM_ERROR", why, status if status >= 400 else 500)
+        # newest first from the app's log, last from the others
+        lines = answer["lines"][:most] if source == "app" else answer["lines"][-most:]
+        return api_success({"source": source, "lines": lines})
 
     @bp.route("/system/stats", methods=["GET"])
     @require_api_key

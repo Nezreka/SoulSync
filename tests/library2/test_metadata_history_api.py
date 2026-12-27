@@ -73,6 +73,18 @@ def test_a_run_is_listed_previewed_and_taken_back(lib):
     assert again.status_code == 400 and "nothing left" in again.get_json()["error"]
 
 
+def test_the_changes_come_in_pages_by_field_and_with_a_name(lib):
+    _retag(lib)
+
+    def changes(**query):
+        return lib.client.get("/api/library/v2/metadata-history", query_string=query).get_json()["changes"]
+    every = changes(run_id="repair:7")
+    paged = changes(run_id="repair:7", limit=3) + changes(run_id="repair:7", limit=3, offset=3)
+    assert [c["id"] for c in paged] == [c["id"] for c in every] and len(every) == 4
+    assert {(c["field"], c["name"]) for c in changes(run_id="repair:7", fields="title,year")} == {
+        ("title", "Paper Boats (Wren Remix)"), ("year", "Lanterns")}
+
+
 def test_the_songs_history_tells_it_and_carries_the_undo(lib):
     _retag(lib)
     with closing(lib.db._get_connection()) as conn:

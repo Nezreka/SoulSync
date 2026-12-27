@@ -66,7 +66,7 @@ _SHARED_WORK = ("/api/downloads", "/api/download_status", "/api/audiobook-routes
 _MUSIC_WORK = ("/api/database/update", "/api/duplicate-cleaner/start", "/api/enrichment/verify-matches",
                "/api/library/enrich", "/api/library/reconcile", "/api/library/reconcile-embedded-ids",
                "/api/metadata/start", "/api/scan/request",
-               "/api/v1/playlists", "/api/v1/request", "/api/v1/watchlist", "/api/v1/wishlist",
+               "/api/v1/maintenance", "/api/v1/metadata-history", "/api/v1/playlists", "/api/v1/request", "/api/v1/watchlist", "/api/v1/wishlist",
                "/lidarr/api")
 # stopping is never refused
 _STOPS = ("/stop", "/cancel")

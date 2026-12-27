@@ -320,6 +320,15 @@ def list_batches(db, limit: int = 30) -> List[Dict[str, Any]]:
         return out
 
 
+def moves_of_finding(db, finding_id: int) -> List[Dict[str, Any]]:
+    """the files the fix of one finding moved, from where to where"""
+    with closing(db._get_connection()) as conn:
+        ensure_schema(conn)
+        return [dict(zip(("track_id", "from", "to", "moved_at", "undone_at"), tuple(row), strict=True))
+                for row in conn.execute("SELECT track_id, src, dst, moved_at, undone_at FROM repair_file_moves"
+                                        " WHERE finding_id=? ORDER BY id", (int(finding_id),))]
+
+
 def _repoint(conn, old: str, new: str, track_id: Optional[int]) -> int:
     """the catalogue follows a file put back. the exact row first"""
     changed = 0

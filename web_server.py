@@ -5612,6 +5612,7 @@ def handle_settings():
             # hundreds of encrypt+serialize+commit cycles per click — enough
             # self-inflicted lock contention to shove the config onto the
             # (previously non-atomic) JSON fallback path (#1137).
+            from core.settings_directory import SECTIONS as SETTINGS_SECTIONS
             with config_manager.batch():
                 if isinstance(_experimental_in, dict):
                     for key, value in _experimental_in.items():
@@ -5633,7 +5634,7 @@ def handle_settings():
                         config_manager.set('setup.in_progress', True)
                         config_manager.set('setup.rerun_at', time.time())
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'jackett', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
+                for service in SETTINGS_SECTIONS:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue

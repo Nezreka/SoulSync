@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import PurePath
 from typing import Any, Iterable
 
 from core.repair_jobs.base import walk_library
@@ -66,7 +67,7 @@ def filesystem_audio_files(
     unindexed file on disk to a run asked for one artist, with Fix All
     applying them (the converter with the default profile's delete-original).
     A loose file the allowlist names itself still counts."""
-    from core.repair_jobs.base import file_path_in_scope, get_scope_file_paths
+    from core.repair_jobs.base import _file_scope_key, file_path_in_scope, get_scope_file_paths
     scoped = get_scope_file_paths(context)
     if scoped is not None and not scoped:
         return []
@@ -96,10 +97,15 @@ def filesystem_audio_files(
 
     found: list[str] = []
     seen: set[str] = set()
+    # a run on one song goes only where that song can be
+    on_the_way = None if scoped is None else {
+        _file_scope_key(folder) for path in scoped for folder in PurePath(path).parents}
     for root_dir in repair_scan_roots(context):
-        for root, _dirs, files in walk_library(root_dir):
+        for root, dirs, files in walk_library(root_dir):
             if context.check_stop():
                 return found
+            if on_the_way is not None:
+                dirs[:] = [d for d in dirs if _file_scope_key(os.path.join(root, d)) in on_the_way]
             for name in files:
                 if os.path.splitext(name)[1].lower() not in allowed:
                     continue

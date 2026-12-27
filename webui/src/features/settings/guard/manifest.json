@@ -10910,6 +10910,23 @@
       "asked": false,
       "shows": ["mcp.enabled"]
     },
+    "#mcp-allow-delete": {
+      "sel": "#mcp-allow-delete",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "mcp": {
+            "allow_delete": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["mcp.allow_delete"]
+    },
     "#lidarr-compat-enabled": {
       "sel": "#lidarr-compat-enabled",
       "kind": "checkbox",
@@ -18421,7 +18438,7 @@
     "#stg-view-advanced-api \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-api",
-      "count": 10,
+      "count": 11,
       "sides": ["music", "video"],
       "scenario": "music"
     },

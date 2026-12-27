@@ -892,7 +892,28 @@ def list_tag_batches(conn: Any, limit: int = 20) -> List[Dict[str, Any]]:
     ]
 
 
+def list_tag_changes(conn: Any, *, batch_id: Optional[str] = None, track_ids: Iterable[int] = (),
+                     limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """what one batch wrote, or what was written into some songs' files: each
+    tag before and after, newest first"""
+    ids = [int(i) for i in track_ids]
+    if not _schema_present(conn.cursor()) or not (batch_id or ids):
+        return []
+    where = "c.batch_id=?" if batch_id else f"c.track_id IN ({','.join('?' for _ in ids)})"
+    return [
+        {"batch_id": r[0], "track_id": r[1], "file_path": r[2], "field": r[3],
+         "before": json.loads(r[4]) if r[4] else None, "after": json.loads(r[5]) if r[5] else None,
+         "written_at": r[6], "label": r[7], "undone_at": r[8]}
+        for r in conn.execute(
+            "SELECT c.batch_id, c.track_id, c.file_path, c.field_name, c.before_json, c.after_json, c.created_at,"
+            "       b.label, b.undone_at FROM lib2_music_tag_changes c"
+            "  LEFT JOIN lib2_music_tag_batches b ON b.batch_id=c.batch_id"
+            f" WHERE {where} ORDER BY c.id DESC LIMIT ? OFFSET ?",
+            (*([batch_id] if batch_id else ids), int(limit), int(offset)))]
+
+
 __all__ = [
+    "list_tag_changes",
     "DEFAULT_MAX_HISTORY_BATCHES",
     "DEFAULT_MAX_HISTORY_AGE_DAYS",
     "ensure_tag_history_schema",

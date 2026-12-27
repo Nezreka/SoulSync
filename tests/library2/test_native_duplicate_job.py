@@ -49,6 +49,61 @@ def test_job_reports_dedup_stop_and_scope_without_touching_other_artists(library
     assert result.scanned == result.findings_created == 0
 
 
+def _link_albums(library):
+    """as the importer does, which the seed leaves out"""
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("INSERT INTO lib2_album_artists(album_id, artist_id) SELECT id, primary_artist_id FROM lib2_albums")
+        conn.commit()
+
+
+def test_a_run_on_one_album_or_song_compares_it_with_the_artists_others(library):
+    """the other copy sits on another album; two copies that have nothing to
+    do with the asked one are not its business"""
+    from core.repair_jobs.base import build_release_file_scope
+    from core.repair_jobs.native_duplicate_detector import NativeDuplicateDetectorJob
+
+    song, first, _ = copy(library)
+    _, second, _ = copy(library, album="Other")
+    for album in ("Third", "Fourth"):
+        copy(library, album=album, title="Another", isrc="CHABC7654321", duration=99000)
+    alone, _, _ = copy(library, album="Fifth", title="Only once", isrc="CHABC0000001", duration=55000)
+    _link_albums(library)
+
+    def found(kind, entity):
+        findings = []
+        NativeDuplicateDetectorJob().scan(JobContext(
+            db=library[0], config_manager=library[1], transfer_folder=str(library[3]),
+            scope=build_release_file_scope(library[0], kind, entity)[1],
+            create_finding=lambda **f: findings.append(f) or True, playlist_membership=lambda: {}))
+        return [{row["file_id"] for row in f["details"]["tracks"]} for f in findings if "tracks" in f["details"]]
+
+    with closing(library[0]._get_connection()) as conn:
+        album, = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (song,)).fetchone()
+    assert found("track", song) == found("album", album) == [{first, second}]
+    assert found("track", alone) == []
+
+
+def test_a_run_on_one_album_finds_the_catalogues_second_row_of_it(library):
+    from core.repair_jobs.base import build_release_file_scope
+    from core.repair_jobs.native_duplicate_detector import NativeDuplicateDetectorJob
+
+    copy(library, album="Twice", title="One", isrc=None)
+    copy(library, album="Apart", title="Two", isrc=None)
+    with closing(library[0]._get_connection()) as conn:
+        artist, = conn.execute("SELECT id FROM lib2_artists").fetchone()
+        for title in ("Twice", "Apart"):
+            conn.execute("INSERT INTO lib2_albums(primary_artist_id, title) VALUES(?, ?)", (artist, title + " "))
+        conn.commit()
+        ids = {row[1].strip(): row[0] for row in conn.execute("SELECT id, title FROM lib2_albums ORDER BY id DESC")}
+    _link_albums(library)
+    findings = []
+    NativeDuplicateDetectorJob().scan(JobContext(
+        db=library[0], config_manager=library[1], transfer_folder=str(library[3]),
+        scope=build_release_file_scope(library[0], "album", ids["Twice"])[1],
+        create_finding=lambda **f: findings.append(f) or True, playlist_membership=lambda: {}))
+    assert [{a["title"].strip() for a in f["details"]["albums"]} for f in findings] == [{"Twice"}]
+
+
 def test_worker_rejects_legacy_ids_and_honors_exact_file_selection(library, monkeypatch):
     from core.repair_worker import RepairWorker
     from core.library2.duplicate_review import find_duplicate_candidates

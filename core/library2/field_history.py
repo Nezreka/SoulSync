@@ -275,49 +275,90 @@ def _dicts(cursor: Any) -> List[Dict[str, Any]]:
     return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 
 
-def changes(conn: Any, *, entity_type: Optional[str] = None, entity_ids: Iterable[int] = (),
-            run_id: Optional[str] = None, fields: Iterable[str] = (), limit: int = 200) -> List[Dict[str, Any]]:
-    """the changes, newest first, each with ``reverted``: was it taken back"""
-    if not _table_there(conn):
-        return []
+#: what a question can be about: what the fields said, or which id of a
+#: provider a row had (``identity_history``, read here in the same shape)
+HISTORIES: Dict[str, str] = {
+    "values": "lib2_field_history",
+    "ids": "(SELECT id, entity_type, entity_id, namespace AS field, old_value, new_value, change_source AS source,"
+           " writer, run_id, trail, by_profile, occurred_at FROM lib2_external_id_history)",
+}
+_ID_KINDS = {"album": "release_group"}
+# a backup's changes are written later than they happened. ids are always
+# written as they happen, and there are millions of them without an index by time
+_NEWEST = {"values": "h.occurred_at DESC, h.id DESC", "ids": "h.id DESC"}
+_TAKEN_BACK = {"values": "EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id)", "ids": "0"}
+
+
+def _asked(history: str, *, entity_type: Optional[str] = None, entity_ids: Iterable[int] = (),
+           run_id: Optional[str] = None, fields: Iterable[str] = (), writer: Optional[str] = None,
+           source: Optional[str] = None, since: Optional[str] = None,
+           until: Optional[str] = None) -> Tuple[str, List[Any]]:
+    """the changes a question is about, as sql over ``h``. ``writer`` is part of
+    its name, ``since`` and ``until`` are utc as the history writes it"""
+    kind = _ID_KINDS.get(entity_type or "", entity_type) if history == "ids" else entity_type
     where, params = ["1=1"], []  # type: List[str], List[Any]
-    ids, fields = [int(i) for i in entity_ids], list(fields)
-    if entity_type:
-        where.append("h.entity_type=?")
-        params.append(entity_type)
-    if ids:
-        where.append(f"h.entity_id IN ({','.join('?' for _ in ids)})")
-        params += ids
-    if run_id:
-        where.append("h.run_id=?")
-        params.append(run_id)
-    if fields:
-        where.append(f"h.field IN ({','.join('?' for _ in fields)})")
-        params += fields
-    return _dicts(conn.execute(
-        "SELECT h.*, EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id) AS reverted"
-        f"  FROM lib2_field_history h WHERE {' AND '.join(where)} ORDER BY h.occurred_at DESC, h.id DESC LIMIT ?",
-        (*params, int(limit))))
+    for clause, value in (("h.entity_type=?", kind), ("h.run_id=?", run_id),
+                          ("instr(lower(h.writer), lower(?))", writer), ("h.source=? COLLATE NOCASE", source),
+                          ("h.occurred_at>=?", since), ("h.occurred_at<?", until)):
+        if value:
+            where.append(clause)
+            params.append(value)
+    for column, values in (("h.entity_id", [int(i) for i in entity_ids]), ("h.field", list(fields))):
+        if values:
+            where.append(f"{column} IN ({','.join('?' for _ in values)})")
+            params += values
+    return " AND ".join(where), params
 
 
-def runs(conn: Any, *, limit: int = 50, least: int = 1) -> List[Dict[str, Any]]:
-    """the runs that changed at least ``least`` values, newest first: who, when,
-    how much of what. a first value for an empty field counts as ``filled``"""
+def changes(conn: Any, *, limit: int = 200, offset: int = 0, history: str = "values",
+            **asked: Any) -> List[Dict[str, Any]]:
+    """the changes ``_asked`` for, newest first, each with ``reverted``: was it
+    taken back"""
     if not _table_there(conn):
         return []
+    where, params = _asked(history, **asked)
     found = _dicts(conn.execute(
-        "SELECT run_id, writer, MIN(occurred_at) AS started_at, MAX(occurred_at) AS ended_at,"
-        "       COUNT(*) AS changes, SUM(COALESCE(old_value,'')='') AS filled,"
-        "       COUNT(DISTINCT entity_type || entity_id) AS entities"
-        "  FROM lib2_field_history WHERE run_id IS NOT NULL GROUP BY run_id HAVING COUNT(*)>=?"
-        " ORDER BY MAX(id) DESC LIMIT ?", (int(least), int(limit))))
+        f"SELECT h.*, {_TAKEN_BACK[history]} AS reverted FROM {HISTORIES[history]} h WHERE {where}"
+        f" ORDER BY {_NEWEST[history]} LIMIT ? OFFSET ?", (*params, int(limit), int(offset))))
+    kinds = {theirs: ours for ours, theirs in _ID_KINDS.items()}
+    return [{**row, "entity_type": kinds.get(row["entity_type"], row["entity_type"])} for row in found]
+
+
+def runs(conn: Any, *, limit: int = 50, least: int = 1, offset: int = 0, history: str = "values",
+         **asked: Any) -> List[Dict[str, Any]]:
+    """the runs with at least ``least`` of the changes ``_asked`` for, newest
+    first: who, when, how much of what. a first value for an empty field counts
+    as ``filled``"""
+    if not _table_there(conn):
+        return []
+    where, params = _asked(history, **asked)
+    found = _dicts(conn.execute(
+        "SELECT h.run_id, h.writer, MIN(h.occurred_at) AS started_at, MAX(h.occurred_at) AS ended_at,"
+        "       COUNT(*) AS changes, SUM(COALESCE(h.old_value,'')='') AS filled,"
+        "       COUNT(DISTINCT h.entity_type || h.entity_id) AS entities"
+        f"  FROM {HISTORIES[history]} h WHERE h.run_id IS NOT NULL AND {where} GROUP BY h.run_id HAVING COUNT(*)>=?"
+        " ORDER BY MAX(h.id) DESC LIMIT ? OFFSET ?", (*params, int(least), int(limit), int(offset))))
+    kinds = {theirs: ours for ours, theirs in _ID_KINDS.items()}
     for run in found:
+        where, params = _asked(history, **{**asked, "run_id": run["run_id"]})
         run["fields"] = [
-            {"entity_type": kind, "field": field, "changes": count, "reverted": back}
+            {"entity_type": kinds.get(kind, kind), "field": field, "changes": count, "reverted": back}
             for kind, field, count, back in conn.execute(
-                "SELECT h.entity_type, h.field, COUNT(*),"
-                "       SUM(EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id))"
-                "  FROM lib2_field_history h WHERE h.run_id=? GROUP BY 1, 2 ORDER BY 3 DESC", (run["run_id"],))]
+                f"SELECT h.entity_type, h.field, COUNT(*), SUM({_TAKEN_BACK[history]}) FROM {HISTORIES[history]} h"
+                f" WHERE {where} GROUP BY 1, 2 ORDER BY 3 DESC", params)]
+    return found
+
+
+def names(conn: Any, rows: Iterable[Dict[str, Any]]) -> Dict[Tuple[str, int], str]:
+    """{(entity_type, entity_id): what it is called now} for these changes"""
+    found: Dict[Tuple[str, int], str] = {}
+    for kind, table in TABLES.items():
+        ids = sorted({int(row["entity_id"]) for row in rows if row["entity_type"] == kind})
+        named = "name" if kind == "artist" else "title"
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            found.update({(kind, row[0]): row[1] for row in conn.execute(
+                f"SELECT id, {named} FROM {table} WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
     return found
 
 

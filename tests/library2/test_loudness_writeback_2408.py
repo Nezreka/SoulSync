@@ -306,10 +306,8 @@ def test_write_tags_never_overwrites_a_files_replaygain(legacy_db, imported_conn
 # ── the off switch is in Settings and is saved ──
 
 def test_the_loudness_switch_is_on_the_settings_page_and_saved():
-    import re
-    ws = (_ROOT / "web_server.py").read_text(encoding="utf-8")
-    line = next(ln for ln in ws.splitlines() if "for service in [" in ln)
-    assert "loudness" in set(re.findall(r"'([a-z0-9_]+)'", line))
+    from core.settings_directory import SECTIONS
+    assert "loudness" in SECTIONS
     tsx = (_ROOT / "webui/src/features/settings/tabs/library-processing.tsx").read_text(encoding="utf-8")
     assert "store.set('loudness', 'measure_missing', event.target.checked)" in tsx
     assert W.CONFIG_KEY == "loudness.measure_missing"

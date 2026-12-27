@@ -159,6 +159,64 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'acoustid_mismatch': DESTRUCTIVE,     # 'delete'/'relocate' both touch files
 }
 
+# the answers a fix takes as ``fix_action``, for the types that ask something.
+# a type that isn't here has one way to be fixed. <...> is filled in from the
+# finding's details
+FIX_CHOICES: Dict[str, Dict[str, str]] = {
+    'orphan_file': {'staging': 'move the file to the import folder',
+                    'index': 'add it to the library where it is, by its own tags',
+                    'delete': 'delete the file'},
+    'dead_file': {'redownload': 'want the song again (the default)',
+                  'remove': 'forget the missing file',
+                  'use_live_file': 'point the song at the copy that is on disk'},
+    'acoustid_mismatch': {'retag': 'the fingerprint is right: write its title and artist',
+                          'retag:<n>': 'the same with candidate n of an ambiguous fingerprint, from 0',
+                          'relocate': 'the same, and send the file through the import again',
+                          'redownload': 'remove the file and want the song again',
+                          'delete': 'remove the file'},
+    'fake_lossless': {'redownload': 'set the file aside and want a real one (the default)',
+                      'delete': 'set the file aside and want nothing'},
+    'quality_upgrade': {'delete': 'remove the file instead of looking for a better one'},
+    'native_duplicate_tracks': {'keep_best': 'keep the best copy, set the others aside',
+                                'keep_best:confirmed': 'the same, once a person said they are one recording',
+                                'file-<file id>': 'keep this copy'},
+    'native_duplicate_releases': {'merge-<album id>': 'keep this album and merge the others into it'},
+    'artist_merge_doubt': {'keep:<artist id>': 'merge into this artist'},
+    'genre_enrichment': {'genre:<name>': 'add this one of the genres it could mean', 'keep': 'change nothing'},
+    'comma_artist_split': {'keep_whole': 'the whole name is one artist',
+                           'split:<name>; <name>': 'split it like this'},
+    'missing_cover_art': {'album': "the album's cover (the default)", 'artist': "the artist's picture",
+                          'both': 'both'},
+    'library_retag': {'use_file_tags': 'the file is right: take its tags into SoulSync'},
+    'path_mismatch': {'cross_library': 'move it although it goes to another library folder'},
+}
+
+
+# the destructive types that can be fixed with every music file left on disk:
+# by which answers, or by all of them (None)
+KEEPS_THE_FILE: Dict[str, Optional[frozenset]] = {
+    'dead_file': None,                    # there is none any more
+    'library_unreachable': None,
+    'empty_folder': None,
+    'native_duplicate_releases': None,    # albums merge in the library, the files stay
+    'orphan_file': frozenset({'staging', 'index'}),
+    'acoustid_mismatch': frozenset({'retag', 'relocate'}),
+    'quality_upgrade': frozenset({''}),
+}
+
+
+def takes_a_file(finding_type: str, answer: Optional[str] = None) -> bool:
+    """whether this fix can remove a music file, answered like this. a
+    destructive type nobody listed does"""
+    if finding_type == 'missing_lossy_copy':
+        return True    # when the quality profile says to delete the original
+    if music_nature(finding_type) != DESTRUCTIVE:
+        return False
+    if finding_type not in KEEPS_THE_FILE:
+        return True
+    answers = KEEPS_THE_FILE[finding_type]
+    return answers is not None and str(answer or '').partition(':')[0] not in answers
+
 
 def music_nature(finding_type: str) -> str:
     """the nature of a music type. one nobody classified is a decision: a new

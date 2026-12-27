@@ -128,6 +128,14 @@ def test_scopes_of_one_job_add_up_until_it_runs():
     assert _merge_scope(a, None, queued=True) is None
     # another library's files are another run: the newest wins, as before
     assert _merge_scope({**a, 'library': 2}, b, queued=True) == b
+    # an artist's run names its files too: with an album asked for before it
+    # starts it is one run over both, about no artist any more
+    artist = {'artist_id': 1, 'artist_name': 'A', **a}
+    album = {**b, 'compare_outside': True}
+    for one, two in ((artist, album), (album, artist)):
+        assert _merge_scope(one, two, queued=True) == {
+            'file_paths': ['/m/a.flac', '/m/b.flac'], 'compare_outside': True}
+    assert _merge_scope(artist, {**artist, 'artist_id': 2}, queued=True)['artist_id'] == 2
 
 
 def _bare_worker(db, enabled=True):

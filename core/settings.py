@@ -829,6 +829,8 @@ class ConfigManager:
             # ai clients over /mcp, with an api key. off by default
             "mcp": {
                 "enabled": False,
+                # may a client delete files. a person turns it on, no key can
+                "allow_delete": False,
             },
             "lidarr_download": {
                 "url": "",

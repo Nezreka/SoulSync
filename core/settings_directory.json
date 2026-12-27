@@ -1,0 +1,2220 @@
+{
+  "acoustid.api_key": {
+    "label": "Application API key",
+    "type": "string"
+  },
+  "acoustid.approve_unknown": {
+    "label": "Approve songs AcoustID doesn't know",
+    "help": "Only when the MusicBrainz ID in the file's tags is the song's and the length is within 3 seconds. Otherwise the file waits in Review, as it does now.",
+    "type": "boolean"
+  },
+  "acoustid.enabled": {
+    "label": "Verify downloads",
+    "help": "Checks a downloaded file is the expected track by its fingerprint. A file that fails goes to the quarantine folder.",
+    "type": "boolean"
+  },
+  "acoustid.user_key": {
+    "label": "Your user API key",
+    "type": "string"
+  },
+  "active_media_server": {
+    "label": "Media server",
+    "type": "string"
+  },
+  "album_downloads.atomic_publish": {
+    "label": "Publish albums only when complete",
+    "help": "Off by default: tracks appear in your library as they finish. On: an album's tracks are held back and moved in together once the whole album is done.",
+    "type": "boolean"
+  },
+  "album_downloads.atomic_recover_orphans": {
+    "label": "Recover interrupted albums on startup",
+    "help": "On by default, and only matters when album publishing above is on.",
+    "type": "boolean"
+  },
+  "audiobooks.completeness_tolerance": {
+    "label": "Import when the runtime reaches",
+    "help": "How much of Audible's runtime has to be on disk before a book is filed into your library. Short books wait in staging, never failed outright.",
+    "min": 10,
+    "max": 100,
+    "type": "number"
+  },
+  "audiobooks.download_path": {
+    "label": "Audiobooks folder",
+    "help": "Where downloaded audiobooks are saved and organized.",
+    "type": "string"
+  },
+  "audiobooks.download_source.hybrid_order": {
+    "label": "the audiobook download chain: audiobooks.download_source.*",
+    "type": "list"
+  },
+  "audiobooks.download_source.mode": {
+    "label": "the audiobook download chain: audiobooks.download_source.*",
+    "type": "string"
+  },
+  "audiobooks.embed_artwork": {
+    "label": "Embed cover art in audiobook files",
+    "help": "The cover goes into every chapter file.",
+    "type": "boolean"
+  },
+  "audiobooks.embed_metadata": {
+    "label": "Write tags into audiobook files",
+    "help": "Title, author, series and narrator go into each file on import. The narrator goes in COMPOSER, as every audiobook server expects.",
+    "type": "boolean"
+  },
+  "audiobooks.marketplace": {
+    "label": "Audible marketplace",
+    "help": "The Audible store the catalogue pages, author scans and follow checks ask.",
+    "options": [
+      "us",
+      "uk",
+      "de",
+      "fr",
+      "ca",
+      "au",
+      "it",
+      "es",
+      "in",
+      "jp"
+    ],
+    "type": "string"
+  },
+  "audiobooks.merge_m4b": {
+    "label": "Merge multi-file books into one M4B on import",
+    "help": "A book in many files becomes one .m4b with a chapter marker per file. Needs ffmpeg on the server.",
+    "type": "boolean"
+  },
+  "audiobooks.prowlarr_categories": {
+    "label": "Audiobook Prowlarr categories",
+    "help": "Newznab search category IDs queried for audiobooks, separated by commas.",
+    "type": "list"
+  },
+  "audiobooks.quality.allow_dramatized": {
+    "label": "Show dramatised adaptations",
+    "help": "GraphicAudio and similar full-cast productions with music and sound effects.",
+    "type": "boolean"
+  },
+  "audiobooks.quality.allowed_formats": {
+    "label": "FLAC",
+    "help": "A format switched off is never shown or downloaded.",
+    "type": "list"
+  },
+  "audiobooks.quality.file_layout": {
+    "label": "Multiple files (chapters or parts)",
+    "help": "Whether a book should arrive as one file or as several smaller files, usually one per chapter.",
+    "type": "string"
+  },
+  "audiobooks.quality.format_order": {
+    "label": "Preferred format",
+    "help": "Ranked first when several releases are otherwise equal; the rest keep their usual order behind it.",
+    "type": "list"
+  },
+  "audiobooks.quality.max_bitrate_kbps": {
+    "label": "Reject above",
+    "help": "Hides releases above this bitrate, for when disk space matters more than headroom.",
+    "min": 0,
+    "max": 2000,
+    "type": "number"
+  },
+  "audiobooks.quality.min_bitrate_kbps": {
+    "label": "Reject below",
+    "help": "Hides releases below this bitrate. This is taste, separate from the completeness check on Library.",
+    "min": 0,
+    "max": 512,
+    "type": "number"
+  },
+  "audiobooks.recycle_deletes": {
+    "label": "Recycle deleted audiobooks",
+    "help": "A deleted book moves to a hidden .deleted folder in your audiobook library, so a mis-click can be undone.",
+    "type": "boolean"
+  },
+  "audiobooks.recycle_keep_days": {
+    "label": "Empty the recycle bin after",
+    "help": "How long a deleted book can be brought back before the daily cleanup erases it. 0 turns the bin off.",
+    "min": 0,
+    "max": 365,
+    "type": "number"
+  },
+  "audiobooks.remove_owned_from_wishlist": {
+    "label": "Remove books from the wishlist once they're in the library",
+    "help": "Off by default: a book you have stays on the wishlist, marked \"In library\".",
+    "type": "boolean"
+  },
+  "audiobooks.renumber_chapters": {
+    "label": "Renumber chapter files on import",
+    "help": "Chapter files arrive named however the uploader left them; a book whose files sort wrong plays wrong.",
+    "type": "boolean"
+  },
+  "audiobooks.save_artwork": {
+    "label": "Save cover.jpg beside audiobooks",
+    "help": "Plex, Jellyfin, Audiobookshelf and Booksonic all read it from the book folder.",
+    "type": "boolean"
+  },
+  "audiobooks.seed_mode": {
+    "label": "Enforced by",
+    "options": [
+      "soulsync",
+      "client"
+    ],
+    "type": "string"
+  },
+  "audiobooks.seed_ratio_goal": {
+    "label": "Seed until a ratio of",
+    "help": "Default 0 (seed indefinitely) to protect private audiobook trackers with strict hit-and-run rules.",
+    "min": 0,
+    "type": "number"
+  },
+  "audiobooks.seed_remove_data": {
+    "label": "Also delete the client's copy",
+    "type": "boolean"
+  },
+  "audiobooks.seed_time_goal_hours": {
+    "label": "Or hours seeded",
+    "min": 0,
+    "type": "number"
+  },
+  "audiobooks.staging_days": {
+    "label": "Give up on a short book after",
+    "help": "How long an incomplete book waits in staging before it fails and goes back to the wishlist.",
+    "min": 1,
+    "max": 90,
+    "type": "number"
+  },
+  "audiobooks.torrent_category": {
+    "label": "Audiobook downloader category",
+    "help": "The default category audiobook torrents and NZBs get in your download client.",
+    "type": "string"
+  },
+  "audiobooks.usenet_category": {
+    "label": "Audiobook downloader category",
+    "help": "The default category audiobook torrents and NZBs get in your download client.",
+    "type": "string"
+  },
+  "audiobooks.usenet_remove_completed": {
+    "label": "When a book has imported",
+    "help": "Audiobooks are copied into your library on import.",
+    "options": [
+      "off",
+      "history",
+      "files"
+    ],
+    "type": "string"
+  },
+  "audiobooks.write_nfo": {
+    "label": "Write audiobook metadata sidecars",
+    "help": "metadata.opf (Audiobookshelf, Plex, Calibre) and book.nfo (Kodi, Jellyfin, Emby).",
+    "type": "boolean"
+  },
+  "audiodb.embed_tags": {
+    "label": "AudioDB",
+    "type": "boolean"
+  },
+  "audiodb.tags.genre": {
+    "label": "Genre",
+    "type": "boolean"
+  },
+  "audiodb.tags.mood": {
+    "label": "Mood",
+    "type": "boolean"
+  },
+  "audiodb.tags.style": {
+    "label": "Style",
+    "type": "boolean"
+  },
+  "audiodb.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "beatport.embed_tags": {
+    "label": "Beatport",
+    "type": "boolean"
+  },
+  "beatport.search_all_tracks": {
+    "label": "Look up every track, not just electronic onesSlower: one Beatport request per track.",
+    "type": "boolean"
+  },
+  "beatport.tags.bpm": {
+    "label": "BPM",
+    "type": "boolean"
+  },
+  "beatport.tags.catalog_number": {
+    "label": "Catalog number",
+    "type": "boolean"
+  },
+  "beatport.tags.genre_merge": {
+    "label": "Genre",
+    "type": "boolean"
+  },
+  "beatport.tags.key": {
+    "label": "Key",
+    "type": "boolean"
+  },
+  "beatport.tags.label": {
+    "label": "Label",
+    "type": "boolean"
+  },
+  "beatport.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "concerts.country": {
+    "label": "Concerts near you",
+    "help": "Two letters, like US or GB.",
+    "type": "string"
+  },
+  "concerts.setlistfm_api_key": {
+    "label": "Setlist.fm API key",
+    "type": "string"
+  },
+  "concerts.ticketmaster_api_key": {
+    "label": "Ticketmaster API key",
+    "type": "string"
+  },
+  "content_filter.allow_explicit": {
+    "label": "Allow explicit content in downloads",
+    "help": "When off, tracks marked as explicit on Spotify are skipped during matched downloads.",
+    "type": "boolean"
+  },
+  "content_filter.exclude_clean": {
+    "label": "Never download clean versions",
+    "help": "Files marked Clean, Censored, Edited or Radio Edit are never picked for a track that is not that cut itself.",
+    "type": "boolean"
+  },
+  "content_filter.prefer_explicit": {
+    "label": "Prefer explicit versions when matching",
+    "help": "Files marked Explicit or Uncensored rank higher, and Clean, Censored or Radio Edit files rank lower.",
+    "type": "boolean"
+  },
+  "database.max_workers": {
+    "label": "Concurrent workers",
+    "help": "Parallel threads for database updates.",
+    "options": [
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10"
+    ],
+    "type": "number"
+  },
+  "deezer.app_id": {
+    "label": "App ID",
+    "type": "string"
+  },
+  "deezer.app_secret": {
+    "label": "App secret",
+    "type": "string"
+  },
+  "deezer.embed_tags": {
+    "label": "Deezer",
+    "type": "boolean"
+  },
+  "deezer.redirect_uri": {
+    "label": "Redirect URI",
+    "type": "string"
+  },
+  "deezer.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "deezer.tags.bpm": {
+    "label": "BPM",
+    "type": "boolean"
+  },
+  "deezer.tags.isrc": {
+    "label": "ISRC",
+    "type": "boolean"
+  },
+  "deezer.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "deezer_download.arl": {
+    "label": "ARL token",
+    "type": "string"
+  },
+  "deezer_download.play_arl": {
+    "label": "ARL token",
+    "type": "string"
+  },
+  "discogs.token": {
+    "label": "Personal access token",
+    "type": "string"
+  },
+  "discover.adventurousness": {
+    "label": "Adventurousness",
+    "help": "Higher pushes globally popular artists down, so more obscure picks surface. Lower keeps recommendations close to what you already know.",
+    "min": 0,
+    "max": 1,
+    "type": "number"
+  },
+  "discover.pool_keep_days": {
+    "label": "Keep songs for",
+    "help": "How long a song stays in the discovery pool after it was found. Shorter keeps the database and its backups smaller.",
+    "options": [
+      "30",
+      "90",
+      "180",
+      "365",
+      "730",
+      "3650"
+    ],
+    "type": "number"
+  },
+  "download_source.album_hybrid_order": {
+    "label": "Albums use their own order",
+    "help": "The same sources as music, in another order.",
+    "type": "list"
+  },
+  "download_source.cooldown_minutes": {
+    "label": "Start at most one track every",
+    "help": "0 is off. Once a track starts streaming from YouTube, the next one waits this long.",
+    "min": 0,
+    "max": 10080,
+    "type": "object"
+  },
+  "download_source.hybrid_order": {
+    "label": "the music download chain: download_source.*",
+    "type": "list"
+  },
+  "download_source.hybrid_primary": {
+    "label": "the music download chain: download_source.*",
+    "type": "string"
+  },
+  "download_source.hybrid_secondary": {
+    "label": "the music download chain: download_source.*",
+    "type": "string"
+  },
+  "download_source.max_concurrent": {
+    "label": "Concurrent downloads",
+    "help": "How many downloads run at once in a batch.",
+    "options": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "8",
+      "10"
+    ],
+    "type": "number"
+  },
+  "download_source.max_mb_per_minute": {
+    "label": "Maximum music download size",
+    "help": "0 turns the limit off. At 10 MB/min, a 3:30 track may be up to 35 MB.",
+    "min": 0,
+    "type": "number"
+  },
+  "download_source.mode": {
+    "label": "the music download chain: download_source.*",
+    "type": "string"
+  },
+  "download_source.play_from_own_login": {
+    "label": "Play songs you don't own from your music services",
+    "help": "In the player, a song you don't own (in a playlist or mix, on an album's or artist's page) plays whole from the Qobuz, Tidal or Deezer account this server is signed in to. Off: it plays from YouTube.",
+    "type": "boolean"
+  },
+  "download_source.source_search_timeout": {
+    "label": "Source search timeout",
+    "help": "How long to wait on a streaming source's search (HiFi, Qobuz, Deezer, and the stream preview search).",
+    "min": 0,
+    "max": 120,
+    "type": "number"
+  },
+  "download_source.stream_source": {
+    "label": "Stream and preview source",
+    "help": "Where audio plays from when you preview a track.",
+    "options": [
+      "youtube",
+      "active",
+      "deezer_preview"
+    ],
+    "type": "string"
+  },
+  "download_source.torrent_download_path": {
+    "label": "Completed downloads folder, as SoulSync sees it (optional)",
+    "type": "string"
+  },
+  "download_source.torrent_min_seeders": {
+    "label": "Minimum seeders",
+    "help": "Skip a release with fewer seeders than this instead of waiting on something nobody is serving.",
+    "min": 0,
+    "type": "number"
+  },
+  "download_source.torrent_stall_action": {
+    "label": "When a torrent stalls",
+    "help": "Abandon frees the slot so the next source can try; it and its partial data are removed and the download fails.",
+    "options": [
+      "abandon",
+      "pause"
+    ],
+    "type": "string"
+  },
+  "download_source.torrent_stall_timeout_seconds": {
+    "label": "Stalled torrent timeout",
+    "help": "Give up on a torrent that makes no download progress for this long.",
+    "min": 0,
+    "type": "number"
+  },
+  "download_source.usenet_download_path": {
+    "label": "Completed downloads folder, as SoulSync sees it (optional)",
+    "type": "string"
+  },
+  "download_source.youtube_album_bundle": {
+    "label": "Download whole albums from YouTube Music",
+    "help": "For an album, find the album itself on YouTube Music and download its playlist, instead of searching for each song.",
+    "type": "boolean"
+  },
+  "experimental.bandcamp_enabled": {
+    "label": "Bandcamp search and enrichment",
+    "help": "Adds Bandcamp as a search source in Discover and fills in tags, label and credits for downloaded tracks.",
+    "type": "boolean"
+  },
+  "experimental.jiosaavn_enabled": {
+    "label": "JioSaavn metadata source",
+    "help": "Offers JioSaavn as a primary metadata source on Connections and in search. Strong for Indian and Bollywood catalogs.",
+    "type": "boolean"
+  },
+  "fanart.api_key": {
+    "label": "API key (optional)",
+    "type": "string"
+  },
+  "file_organization.artistletter_symbol_fallback": {
+    "label": "Group numbers and symbols under \"#\"",
+    "help": "With $artistletter, artists starting with a digit, symbol or non-Latin script share one # folder.",
+    "type": "boolean"
+  },
+  "file_organization.auto_disambiguation": {
+    "label": "Automatically add disambiguation to folder and file names",
+    "help": "Adds a release's edition note when your template doesn't place it.",
+    "type": "boolean"
+  },
+  "file_organization.collab_artist_mode": {
+    "label": "Collaborative album artist",
+    "help": "Which artist a shared album is filed under.",
+    "type": "string"
+  },
+  "file_organization.colon_replacement": {
+    "label": "Colons in names",
+    "help": "Windows does not allow a colon in names, so it is replaced in folder and file names.",
+    "options": [
+      "underscore",
+      "delete",
+      "smart",
+      "space_dash_space",
+      "dash"
+    ],
+    "type": "string"
+  },
+  "file_organization.detect_multi_artist_compilations": {
+    "label": "Detect multi-artist compilations",
+    "help": "A soundtrack or compilation is filed as a compilation, not under whichever contributor happened to be downloading.",
+    "type": "boolean"
+  },
+  "file_organization.disc_label": {
+    "label": "Multi-disc folder label",
+    "help": "Not used: your album template places the disc itself",
+    "type": "string"
+  },
+  "file_organization.enabled": {
+    "label": "Enable custom file organization templates",
+    "help": "Off keeps SoulSync's built-in layout.",
+    "type": "boolean"
+  },
+  "file_organization.illegal_character_replacement": {
+    "label": "Other symbols in names",
+    "help": "How the other characters Windows does not allow (? / \\ \" * | < >) are replaced.",
+    "options": [
+      "underscore",
+      "lidarr"
+    ],
+    "type": "string"
+  },
+  "file_organization.templates.album_path": {
+    "label": "Album path template",
+    "help": "Folders split on /, the last part is the file name. Variables are under Variables at the foot of this card.",
+    "type": "string"
+  },
+  "file_organization.templates.audiobook_path": {
+    "label": "Audiobook path template",
+    "help": "A book with no series drops the series folder and its number cleanly.",
+    "type": "string"
+  },
+  "file_organization.templates.compilation_path": {
+    "label": "Compilation path template",
+    "help": "Used instead of the album template for soundtracks and compilations.",
+    "type": "string"
+  },
+  "file_organization.templates.playlist_item": {
+    "label": "Playlist file naming",
+    "help": "Renames the files inside each Organize by playlist folder. A file name only, no folders.",
+    "type": "string"
+  },
+  "file_organization.templates.playlist_path": {
+    "label": "Playlist path template (no longer used)",
+    "help": "An old template that nothing uses now.",
+    "type": "string"
+  },
+  "file_organization.templates.podcast_path": {
+    "label": "Podcast path template",
+    "help": "Season and episode folders collapse cleanly when the feed leaves them out.",
+    "type": "string"
+  },
+  "file_organization.templates.sample_path": {
+    "label": "Sample path template",
+    "help": "How Sample Studio files a chop inside the chosen sample folder.",
+    "type": "string"
+  },
+  "file_organization.templates.single_path": {
+    "label": "Single path template",
+    "help": "A single may be a file on its own, with no folder.",
+    "type": "string"
+  },
+  "file_organization.templates.video_path": {
+    "label": "Music video path template",
+    "help": "Where a music video is saved, inside the music videos folder.",
+    "type": "string"
+  },
+  "file_organization.unicode_substitution": {
+    "label": "Keep symbols in names with lookalike characters",
+    "help": "Windows does not allow : ? / \\ \" * | < > in names. On, they become lookalikes that work everywhere.",
+    "type": "boolean"
+  },
+  "flaresolverr.url": {
+    "label": "FlareSolverr URL",
+    "type": "string"
+  },
+  "genius.access_token": {
+    "label": "Client access token",
+    "type": "string"
+  },
+  "genius.embed_tags": {
+    "label": "Genius",
+    "type": "boolean"
+  },
+  "genius.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "genius.tags.url": {
+    "label": "URL",
+    "type": "boolean"
+  },
+  "genre_whitelist.enabled": {
+    "label": "Enable strict genre filtering",
+    "help": "When on, only genres on the list below are kept during enrichment.",
+    "type": "boolean"
+  },
+  "genre_whitelist.genres": {
+    "label": "the genre whitelist: genre_whitelist.genres",
+    "type": "list"
+  },
+  "genre_whitelist.max_genres": {
+    "label": "Max genres",
+    "help": "How many genres a song or album keeps, on downloads, Write Tags, Genre Enrichment and Genre Tag Cleanup.",
+    "min": 1,
+    "max": 20,
+    "type": "number"
+  },
+  "genre_whitelist.parents": {
+    "label": "Genre parents",
+    "help": "Your own family tree lines, one per line: child -> parent. They win over the built-in tree.",
+    "type": "list"
+  },
+  "genre_whitelist.preferred_source": {
+    "label": "Preferred genre source",
+    "help": "Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source.",
+    "options": [
+      "",
+      "discogs",
+      "spotify",
+      "deezer",
+      "lastfm",
+      "itunes",
+      "audiodb"
+    ],
+    "type": "string"
+  },
+  "genre_whitelist.roll_up": {
+    "label": "Roll up instead of drop",
+    "help": "A genre that isn't on the list becomes its nearest parent that is: Pop Punk becomes Punk Rock, Deep House becomes House.",
+    "type": "boolean"
+  },
+  "genre_whitelist.unify_names": {
+    "label": "One spelling per genre",
+    "help": "Writes the same genre one way whichever source named it: Electro as Electronic, Film Scores and Game Scores as Soundtrack, Hip Hop and…",
+    "type": "boolean"
+  },
+  "hifi.embed_tags": {
+    "label": "HiFi",
+    "type": "boolean"
+  },
+  "hifi.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "hifi.tags.bpm": {
+    "label": "BPM",
+    "type": "boolean"
+  },
+  "hifi.tags.copyright": {
+    "label": "Copyright",
+    "type": "boolean"
+  },
+  "hifi.tags.isrc": {
+    "label": "ISRC",
+    "type": "boolean"
+  },
+  "hifi.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "holiday_music.mode": {
+    "label": "Holiday music in mixes",
+    "help": "Holiday songs play only between the dates below, and a Holiday mix shows up then.",
+    "type": "string"
+  },
+  "holiday_music.season_end": {
+    "label": "Season ends day",
+    "help": "The last day is January 6.",
+    "options": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16",
+      "17",
+      "18",
+      "19",
+      "20",
+      "21",
+      "22",
+      "23",
+      "24",
+      "25",
+      "26",
+      "27",
+      "28",
+      "29",
+      "30",
+      "31"
+    ],
+    "type": "string"
+  },
+  "holiday_music.season_start": {
+    "label": "Season starts day",
+    "help": "Holiday songs come back on November 15.",
+    "options": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16",
+      "17",
+      "18",
+      "19",
+      "20",
+      "21",
+      "22",
+      "23",
+      "24",
+      "25",
+      "26",
+      "27",
+      "28",
+      "29",
+      "30",
+      "31"
+    ],
+    "type": "string"
+  },
+  "holiday_music.write_tag": {
+    "label": "Write a Holiday genre to your files",
+    "help": "Adds Holiday to the genre tag of holiday music, so Navidrome, AudioMuse and other apps can filter it too.",
+    "type": "boolean"
+  },
+  "hydrabase.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "hydrabase.auto_connect": {
+    "label": "Connect when SoulSync starts",
+    "type": "boolean"
+  },
+  "hydrabase.url": {
+    "label": "WebSocket URL",
+    "type": "string"
+  },
+  "image_cache.max_cache_mb": {
+    "label": "Size limit",
+    "help": "The art used longest ago goes once the cache passes this size.",
+    "min": 0,
+    "type": "number"
+  },
+  "image_cache.thumbnails": {
+    "label": "Serve resized thumbnails",
+    "help": "Resizes art on the server so a grid of tiles doesn't pull full-size originals.",
+    "type": "boolean"
+  },
+  "import.default_search_source": {
+    "label": "Default search source",
+    "help": "The source the Import page searches when you identify or fix a match.",
+    "options": [
+      "",
+      "musicbrainz",
+      "spotify",
+      "deezer",
+      "itunes",
+      "discogs",
+      "jiosaavn",
+      "bandcamp"
+    ],
+    "type": "string"
+  },
+  "import.folder_artist_override": {
+    "label": "Use the top Staging folder as the artist",
+    "help": "On by default. Files staged as Artist/Album/... take the top folder as the album artist, handy for mixtapes whose tags carry DJ names.",
+    "type": "boolean"
+  },
+  "import.staging_path": {
+    "label": "Import folder",
+    "help": "Files you drop here show up on the Import page.",
+    "type": "string"
+  },
+  "import.transfer_is_permanent": {
+    "label": "Music library folder is my permanent library, never move files out",
+    "help": "On by default. Off if your music library folder is only a drop area, not your real library.",
+    "type": "boolean"
+  },
+  "itunes.country": {
+    "label": "Storefront country",
+    "help": "The Apple Music storefront searched first.",
+    "options": [
+      "US",
+      "GB",
+      "CA",
+      "AU",
+      "DE",
+      "FR",
+      "JP",
+      "KR",
+      "BR",
+      "SE",
+      "NL",
+      "IT",
+      "ES",
+      "MX",
+      "IN",
+      "RU"
+    ],
+    "type": "string"
+  },
+  "itunes.embed_tags": {
+    "label": "iTunes",
+    "type": "boolean"
+  },
+  "itunes.tags.album_id": {
+    "label": "Album ID",
+    "type": "boolean"
+  },
+  "itunes.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "itunes.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "jackett.api_key": {
+    "label": "Jackett API key",
+    "type": "string"
+  },
+  "jackett.url": {
+    "label": "Jackett URL",
+    "type": "string"
+  },
+  "jellyfin.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "jellyfin.api_timeout": {
+    "label": "API timeout",
+    "help": "For bulk requests during a database sync (15 to 300).",
+    "min": 15,
+    "max": 300,
+    "type": "number"
+  },
+  "jellyfin.base_url": {
+    "label": "Jellyfin server URL",
+    "type": "string"
+  },
+  "lastfm.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "lastfm.api_secret": {
+    "label": "API secret",
+    "type": "string"
+  },
+  "lastfm.embed_tags": {
+    "label": "Last.fm",
+    "type": "boolean"
+  },
+  "lastfm.scrobble_enabled": {
+    "label": "Scrobble plays to Last.fm",
+    "help": "ListenBrainz is the recommended scrobbler: free, no subscription.",
+    "type": "boolean"
+  },
+  "lastfm.tags.genres": {
+    "label": "Genres",
+    "type": "boolean"
+  },
+  "lastfm.tags.url": {
+    "label": "URL",
+    "type": "boolean"
+  },
+  "lastfm.username": {
+    "label": "Username",
+    "type": "string"
+  },
+  "library.audiobooks_additional_paths": {
+    "label": "Extra audiobook folder",
+    "help": "An existing collection on another drive. SoulSync scans and manages it; new books always land in the folder above.",
+    "type": "list"
+  },
+  "library.audiobooks_path": {
+    "label": "Audiobooks folder",
+    "help": "Where downloaded audiobooks are saved and organized.",
+    "type": "string"
+  },
+  "library.extra_libraries": {
+    "label": "Holiday music",
+    "help": "The same holiday rule as the secondary library.",
+    "type": "list"
+  },
+  "library.music_paths": {
+    "label": "Classical",
+    "help": "File the albums its rules match in its own folder.",
+    "type": "list"
+  },
+  "library.music_videos_path": {
+    "label": "Music videos folder",
+    "help": "Where music videos are saved.",
+    "type": "string"
+  },
+  "library.podcasts_path": {
+    "label": "Podcasts folder",
+    "help": "Where downloaded podcast episodes are saved and organized.",
+    "type": "string"
+  },
+  "library.redownload_externally_deleted": {
+    "label": "Re-download files deleted outside SoulSync",
+    "help": "A watched track whose file was deleted outside SoulSync goes back to the Wishlist (on by default, like Lidarr).",
+    "type": "boolean"
+  },
+  "library.reorganize_preserve_casing": {
+    "label": "Preserve my casing, year and disc layout",
+    "help": "Reorganize keeps the folder names you already have.",
+    "type": "boolean"
+  },
+  "library.sample_paths": {
+    "label": "Sample folder",
+    "type": "list"
+  },
+  "library.secondary_album_titles": {
+    "label": "Album title matches",
+    "help": "Whole words split by | or commas, like christmas|xmas.",
+    "type": "string"
+  },
+  "library.secondary_enabled": {
+    "label": "File matching albums in their own folder",
+    "help": "Albums a rule below matches go to the secondary folder instead of your music library folder.",
+    "type": "boolean"
+  },
+  "library.secondary_genres": {
+    "label": "Genre contains",
+    "help": "Words split by | or commas, like children|kids.",
+    "type": "string"
+  },
+  "library.secondary_match_holiday": {
+    "label": "Holiday music",
+    "help": "Albums that are holiday music: a Christmas or holiday genre, a title like A Very Special Christmas, or your Holiday music flag.",
+    "type": "boolean"
+  },
+  "library.secondary_name": {
+    "label": "Name",
+    "type": "string"
+  },
+  "library.secondary_path": {
+    "label": "Secondary folder",
+    "help": "Outside your music library folder, not inside it.",
+    "type": "string"
+  },
+  "library.watch_folders": {
+    "label": "Watch library folders for changes",
+    "help": "A change in a music library folder rescans just that album, a few seconds after the copy finishes.",
+    "type": "boolean"
+  },
+  "library.watch_poll_minutes": {
+    "label": "Check network shares every",
+    "help": "How often a folder on a timer is looked through.",
+    "min": 1,
+    "type": "number"
+  },
+  "library.watch_root_modes": {
+    "label": "How to watch /app/Transfer",
+    "type": "object"
+  },
+  "library.write_artist_nfo": {
+    "label": "Write artist.nfo and artwork (Plex / Jellyfin / Kodi / Emby)",
+    "help": "A new artist folder gets an artist.nfo with the MusicBrainz ID, and artwork when it has none.",
+    "type": "boolean"
+  },
+  "lidarr_compat.enabled": {
+    "label": "Answer as Lidarr at /lidarr",
+    "help": "Lets request apps that only talk to Lidarr (Singarr, MusicSeerr 1.x) use SoulSync instead.",
+    "type": "boolean"
+  },
+  "lidarr_compat.profile_id": {
+    "label": "Requests go to profile",
+    "help": "Pick a profile without download rights and every request waits for approval on the Requests page first.",
+    "type": "number"
+  },
+  "lidarr_download.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "lidarr_download.cleanup_delete_files": {
+    "label": "Delete Lidarr's copy after import",
+    "help": "When SoulSync has imported an album from Lidarr, Lidarr's own files are deleted too, so they don't pile up beside SoulSync's copy.",
+    "type": "boolean"
+  },
+  "lidarr_download.download_path": {
+    "label": "Lidarr download folder",
+    "type": "string"
+  },
+  "lidarr_download.import_through_lidarr": {
+    "label": "Lidarr imports every download",
+    "help": "Downloads from every source wait in the Lidarr imports folder, and Lidarr imports them into its root folder when the batch is done.",
+    "type": "boolean"
+  },
+  "lidarr_download.transfer_path": {
+    "label": "Lidarr imports folder",
+    "type": "string"
+  },
+  "lidarr_download.url": {
+    "label": "Lidarr URL",
+    "type": "string"
+  },
+  "lidarr_download.whole_album_default": {
+    "label": "Whole album via Lidarr, on by default",
+    "help": "Where the download dialogs' and the wishlist's \"Whole album via Lidarr\" toggle starts, and what automatic wishlist runs do.",
+    "type": "boolean"
+  },
+  "listenbrainz.base_url": {
+    "label": "API base URL",
+    "type": "string"
+  },
+  "listenbrainz.scrobble_enabled": {
+    "label": "Scrobble plays to ListenBrainz",
+    "help": "Recommended for scrobbling: free and open, no subscription. Last.fm API keys need Pro from 1 December 2026.",
+    "type": "boolean"
+  },
+  "listenbrainz.token": {
+    "label": "User token",
+    "type": "string"
+  },
+  "listenbrainz.username": {
+    "label": "Username (optional)",
+    "type": "string"
+  },
+  "listening_stats.enabled": {
+    "label": "Collect listening stats from your media server",
+    "help": "Reads play history from your active media server (Plex, Jellyfin or Navidrome) and shows it on the Stats page.",
+    "type": "boolean"
+  },
+  "listening_stats.poll_interval": {
+    "label": "Check for new plays every",
+    "help": "Between 5 minutes and a day.",
+    "min": 5,
+    "max": 1440,
+    "type": "number"
+  },
+  "loudness.measure_missing": {
+    "label": "Measure loudness in the background",
+    "help": "Songs with no ReplayGain are measured with ffmpeg, one at a time, so the player can level them. Songs that have ReplayGain are never measured.",
+    "type": "boolean"
+  },
+  "lyrics_ai.enabled": {
+    "label": "AI lyrics translation",
+    "help": "Translate lyrics on demand using any OpenAI-compatible endpoint (including local Ollama) and cache the result per track and language.",
+    "type": "boolean"
+  },
+  "m3u_export.enabled": {
+    "label": "Auto-save M3U file when downloading playlists",
+    "help": "Saves an M3U playlist file alongside your music.",
+    "type": "boolean"
+  },
+  "m3u_export.entry_base_path": {
+    "label": "M3U entry base path",
+    "help": "An optional prefix added to every track path in exported M3U files.",
+    "type": "string"
+  },
+  "m3u_export.library_enabled": {
+    "label": "Keep a whole-library M3U",
+    "help": "One soulsync_library.m3u of your whole library, written again after every scan.",
+    "type": "boolean"
+  },
+  "m3u_export.library_path": {
+    "label": "Whole-library M3U folder",
+    "help": "Used once the whole-library M3U is switched on.",
+    "type": "string"
+  },
+  "m3u_export.relative_paths": {
+    "label": "Write M3U entries relative to the playlist file",
+    "help": "Entries become ../Artist/Album/01 - Song.flac instead of the full path SoulSync sees.",
+    "type": "boolean"
+  },
+  "m3u_export.rewrite_from": {
+    "label": "M3U path prefix rewrite",
+    "help": "Swaps a path prefix on every entry, so a playlist written inside a container plays on another machine.",
+    "type": "string"
+  },
+  "m3u_export.rewrite_to": {
+    "label": "With this",
+    "help": "Swaps a path prefix on every entry, so a playlist written inside a container plays on another machine.",
+    "type": "string"
+  },
+  "mcp.allow_delete": {
+    "label": "Let them delete files",
+    "help": "Off, no MCP tool can remove a file from your library.",
+    "type": "boolean"
+  },
+  "mcp.enabled": {
+    "label": "Answer MCP requests at /mcp",
+    "help": "Lets Claude and other AI apps search, download and look after your library through SoulSync.",
+    "type": "boolean"
+  },
+  "metadata.fallback_source": {
+    "label": "Primary metadata source",
+    "help": "Spotify and Discogs need their account connected below before they can be picked.",
+    "options": [
+      "spotify",
+      "spotify_free",
+      "itunes",
+      "deezer",
+      "discogs",
+      "musicbrainz",
+      "jiosaavn",
+      "hydrabase"
+    ],
+    "type": "string"
+  },
+  "metadata.library_discography_source": {
+    "label": "Library discography source",
+    "help": "Controls album, EP and single catalogues shown in Library artist views.",
+    "options": [
+      "primary",
+      "automatic",
+      "itunes",
+      "deezer",
+      "musicbrainz",
+      "spotify"
+    ],
+    "type": "string"
+  },
+  "metadata.spotify_free": {
+    "label": "Primary metadata source",
+    "help": "Spotify and Discogs need their account connected below before they can be picked.",
+    "type": "boolean"
+  },
+  "metadata.spotify_free_enrichment": {
+    "label": "Use Spotify (no auth) for background enrichment",
+    "help": "Keeps bulk enrichment off your connected account.",
+    "type": "boolean"
+  },
+  "metadata_enhancement.album_art_order": {
+    "label": "Use Spotify for cover art",
+    "help": "The first source that has a cover wins; a miss falls through to the next. None switched on keeps how it works today.",
+    "type": "list"
+  },
+  "metadata_enhancement.artist_art_order": {
+    "label": "Use Spotify for artist pictures",
+    "help": "A source higher in the list replaces a picture from a lower one. None switched on keeps the first picture found.",
+    "type": "list"
+  },
+  "metadata_enhancement.cover_art_download": {
+    "label": "Download cover.jpg to album folder",
+    "type": "boolean"
+  },
+  "metadata_enhancement.embed_album_art": {
+    "label": "Embed album art into file",
+    "type": "boolean"
+  },
+  "metadata_enhancement.enabled": {
+    "label": "Enable post-processing on downloaded files",
+    "help": "Off skips all metadata, artwork and lyrics processing: files are kept as they arrive.",
+    "type": "boolean"
+  },
+  "metadata_enhancement.fill_empty_tags": {
+    "label": "Fill empty tags automatically",
+    "help": "When the library learns something after a download (a genre, a year, a track total), SoulSync writes it into the tags the file left blank.",
+    "options": [
+      "fill",
+      "update",
+      "off"
+    ],
+    "type": "string"
+  },
+  "metadata_enhancement.lrclib_cache_player": {
+    "label": "Save lyrics the player finds beside library songs",
+    "help": "When the player finds lyrics online for a library song, it saves them next to the file as .lrc (and .elrc for word-by-word) or .txt.",
+    "type": "boolean"
+  },
+  "metadata_enhancement.lrclib_enabled": {
+    "label": "Generate .lrc lyrics files (LRClib)",
+    "type": "boolean"
+  },
+  "metadata_enhancement.lyrics_sources": {
+    "label": "Prefer word-by-word synced lyrics",
+    "help": "When an earlier source only has line-synced lyrics, also check word-sync providers for karaoke highlighting.",
+    "type": "object"
+  },
+  "metadata_enhancement.prefer_caa_art": {
+    "label": "Use MusicBrainz Cover Art Archive for album art",
+    "help": "Higher resolution, but quality may vary. Off uses Spotify, iTunes or Deezer art (a steady 640x640).",
+    "type": "boolean"
+  },
+  "metadata_enhancement.preferred_script": {
+    "label": "Preferred script",
+    "help": "Choose whether artist and release names stay in their original script or prefer English or romanised (Latin) aliases and MusicBrainz…",
+    "options": [
+      "original",
+      "english",
+      "romanised"
+    ],
+    "type": "string"
+  },
+  "metadata_enhancement.single_to_album": {
+    "label": "Match singles to their parent album",
+    "help": "A track matched to a single is tagged as the album that holds it, so every song of an album gets the same cover.",
+    "type": "boolean"
+  },
+  "metadata_enhancement.tags.artist_separator": {
+    "label": "Artist tag separator",
+    "help": "Between several artists in the ARTIST tag.",
+    "type": "string"
+  },
+  "metadata_enhancement.tags.feat_in_title": {
+    "label": "Move featured artists to title",
+    "help": "Only the primary artist in the ARTIST tag; the others go in the title as (feat. Name).",
+    "type": "boolean"
+  },
+  "metadata_enhancement.tags.genre_merge": {
+    "label": "Genre merging",
+    "type": "boolean"
+  },
+  "metadata_enhancement.tags.quality_tag": {
+    "label": "Quality",
+    "type": "boolean"
+  },
+  "metadata_enhancement.tags.write_multi_artist": {
+    "label": "Write multi-value ARTISTS and GENRE tags",
+    "help": "Each artist and each genre as its own tag value (one GENRE= per genre), for Navidrome, Jellyfin and Plex.",
+    "type": "boolean"
+  },
+  "metadata_enhancement.whisper_lyrics_enabled": {
+    "label": "Generate synced lyrics locally with Whisper",
+    "help": "When LRClib has no lyrics for a song, transcribe the audio locally with faster-whisper into a synced .lrc file and embed it.",
+    "type": "boolean"
+  },
+  "music_assistant.base_url": {
+    "label": "Music Assistant URL",
+    "type": "string"
+  },
+  "music_assistant.source_folder": {
+    "label": "Source folder",
+    "type": "string"
+  },
+  "music_assistant.source_instance": {
+    "label": "Music source",
+    "help": "The Local files source whose tracks SoulSync scans.",
+    "type": "string"
+  },
+  "music_assistant.token": {
+    "label": "Long-lived token",
+    "type": "string"
+  },
+  "musicbrainz.base_url": {
+    "label": "MusicBrainz server URL",
+    "type": "string"
+  },
+  "musicbrainz.embed_tags": {
+    "label": "MusicBrainz",
+    "type": "boolean"
+  },
+  "musicbrainz.request_interval": {
+    "label": "MusicBrainz server URL",
+    "type": "number"
+  },
+  "musicbrainz.tags.album_artist_id": {
+    "label": "Album Artist ID",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.album_artist_sort": {
+    "label": "Album Artist Sort Order",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.artist_sort": {
+    "label": "Artist Sort Order",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.artists": {
+    "label": "Artists",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.asin": {
+    "label": "ASIN",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.barcode": {
+    "label": "Barcode",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.catalog_number": {
+    "label": "Catalog Number",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.genres": {
+    "label": "Genres",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.isrc": {
+    "label": "ISRC",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.label": {
+    "label": "Record Label",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.media": {
+    "label": "Media",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.original_date": {
+    "label": "Original Date / Year",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.recording_comment": {
+    "label": "Recording Comment",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.recording_id": {
+    "label": "Recording ID",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_comment": {
+    "label": "Release Comment",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_country": {
+    "label": "Release Country",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_date": {
+    "label": "Release Date",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_group_id": {
+    "label": "Release Group ID",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_id": {
+    "label": "Release ID",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_status": {
+    "label": "Release Status",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_track_id": {
+    "label": "Release Track ID",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.release_type": {
+    "label": "Release Type",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.script": {
+    "label": "Script",
+    "type": "boolean"
+  },
+  "musicbrainz.tags.total_discs": {
+    "label": "Total Discs",
+    "type": "boolean"
+  },
+  "musicbrainz.use_original_date_for_date": {
+    "label": "Use original release date for DATE",
+    "help": "The release group's first release date goes in DATE, not the downloaded edition's (a 2016 reissue of a 2010 album gets 2010).",
+    "type": "boolean"
+  },
+  "navidrome.base_url": {
+    "label": "Navidrome server URL",
+    "type": "string"
+  },
+  "navidrome.password": {
+    "label": "Password",
+    "type": "string"
+  },
+  "navidrome.username": {
+    "label": "Username",
+    "type": "string"
+  },
+  "playlist_sync.create_backup": {
+    "label": "Keep a \"<name> Backup\" copy on the server first",
+    "help": "Only Replace uses this: Reconcile and Append edit in place.",
+    "type": "boolean"
+  },
+  "playlist_sync.mode": {
+    "label": "Sync mode",
+    "help": "Only ever adds new tracks. Nothing is removed.",
+    "type": "string"
+  },
+  "playlist_sync.wishlist_missing_tracks": {
+    "label": "Add missing tracks to the wishlist during sync",
+    "help": "Tracks a synced playlist has that your library doesn't are added to the wishlist, which queues them for download.",
+    "type": "boolean"
+  },
+  "playlists.materialize_mode": {
+    "label": "Playlist folder style",
+    "help": "Symlinks use almost no space. Copies are for USB sticks and players that can't follow links.",
+    "type": "string"
+  },
+  "playlists.materialize_path": {
+    "label": "Playlists folder",
+    "help": "Where Organize by playlist builds playlist folders, as shortcuts into your library.",
+    "type": "string"
+  },
+  "plex.base_url": {
+    "label": "Plex server URL",
+    "type": "string"
+  },
+  "plex.token": {
+    "label": "Plex token",
+    "type": "string"
+  },
+  "podcasts.download_path": {
+    "label": "Podcasts folder",
+    "help": "Where downloaded podcast episodes are saved and organized.",
+    "type": "string"
+  },
+  "podcasts.media_format": {
+    "label": "Podcast media format",
+    "help": "Which formats your podcast folders keep.",
+    "options": [
+      "audio",
+      "video",
+      "both"
+    ],
+    "type": "string"
+  },
+  "pollinations.api_key": {
+    "label": "API key (optional)",
+    "type": "string"
+  },
+  "post_processing.accept_version_mismatch_fallback": {
+    "label": "Accept best version mismatch as last resort",
+    "help": "When every candidate failed the same version mismatch, take the best one instead of leaving the track missing.",
+    "type": "boolean"
+  },
+  "post_processing.clear_near_misses_on_success": {
+    "label": "Clear near-misses once the track downloads",
+    "help": "When a rejected file is followed by one that imports fine, the rejected files leave Review on their own.",
+    "type": "boolean"
+  },
+  "post_processing.duration_tolerance_seconds": {
+    "label": "Duration tolerance",
+    "help": "How far a file's length may drift from the expected length before it is quarantined. 0 is automatic.",
+    "min": 0,
+    "max": 60,
+    "type": "number"
+  },
+  "post_processing.replaygain_at_download": {
+    "label": "Measure right after each download",
+    "help": "Adds a few seconds per track. Off: new songs are measured later by the background loudness check, and get their tags then.",
+    "type": "boolean"
+  },
+  "post_processing.replaygain_enabled": {
+    "label": "Write ReplayGain tags",
+    "help": "Writes ReplayGain track gain and peak tags into your files. Needs ffmpeg. Songs the background loudness check measures get their tags written too, and so does Write Tags.",
+    "type": "boolean"
+  },
+  "post_processing.retries_per_query": {
+    "label": "Retries per query (per source)",
+    "help": "How many candidates to try per search query, per source.",
+    "min": 1,
+    "max": 20,
+    "type": "number"
+  },
+  "post_processing.retry_exhaustive": {
+    "label": "Exhaustive retry (separate budget per source)",
+    "help": "Give every source (Soulseek, then HiFi, Tidal and so on) its own retry budget.",
+    "type": "boolean"
+  },
+  "post_processing.retry_next_candidate_on_mismatch": {
+    "label": "Retry next-best candidate on mismatch",
+    "help": "When a downloaded file is rejected, try the next-best candidate instead of failing the track.",
+    "type": "boolean"
+  },
+  "post_processing.review_auto_reject_days": {
+    "label": "Auto-reject Review items older than",
+    "help": "Quarantined files nobody looked at after this many days move to the Downloads recycle bin, where you can still restore them.",
+    "min": 0,
+    "max": 365,
+    "type": "number"
+  },
+  "post_processing.verify_decode": {
+    "label": "Check every download for damage applies to every profile",
+    "help": "Reads each download from start to end. A damaged one is quarantined and the next candidate is tried.",
+    "type": "boolean"
+  },
+  "post_processing.version_mismatch_min_count": {
+    "label": "Minimum matching mismatches before accepting",
+    "help": "How many quarantined candidates must have failed the same version mismatch first.",
+    "min": 1,
+    "max": 20,
+    "type": "number"
+  },
+  "prowlarr.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "prowlarr.indexer_ids": {
+    "label": "Restrict to indexer IDs (optional)",
+    "type": "string"
+  },
+  "prowlarr.max_searches_per_minute": {
+    "label": "Searches per minute, at most",
+    "help": "A ceiling on top of the wait above, so a long Wishlist run cannot keep up a fast pace for hours.",
+    "min": 0,
+    "max": 600,
+    "type": "number"
+  },
+  "prowlarr.search_min_gap_seconds": {
+    "label": "Seconds between searches",
+    "help": "The shortest wait between two searches sent to Prowlarr, music and video together.",
+    "min": 0,
+    "max": 600,
+    "type": "number"
+  },
+  "prowlarr.url": {
+    "label": "Prowlarr URL",
+    "type": "string"
+  },
+  "qobuz.embed_tags": {
+    "label": "Qobuz",
+    "type": "boolean"
+  },
+  "qobuz.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "qobuz.tags.copyright": {
+    "label": "Copyright",
+    "type": "boolean"
+  },
+  "qobuz.tags.isrc": {
+    "label": "ISRC",
+    "type": "boolean"
+  },
+  "qobuz.tags.label": {
+    "label": "Label",
+    "type": "boolean"
+  },
+  "qobuz.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "readmeabook.api_token": {
+    "label": "API token",
+    "help": "In ReadMeABook: Settings, API tokens.",
+    "type": "string"
+  },
+  "readmeabook.enabled": {
+    "label": "Fill audiobook requests made in ReadMeABook",
+    "help": "People keep requesting audiobooks in ReadMeABook and SoulSync finds, downloads and imports them.",
+    "type": "boolean"
+  },
+  "readmeabook.interval_seconds": {
+    "label": "Check every (seconds)",
+    "min": 30,
+    "type": "number"
+  },
+  "readmeabook.take_searching": {
+    "label": "Take requests stuck searching",
+    "help": "Off: a request ReadMeABook is searching for is left to it.",
+    "type": "boolean"
+  },
+  "readmeabook.unmatched": {
+    "label": "Someone SoulSync can't match",
+    "help": "Someone ReadMeABook names is matched by your mapping below, their Plex account, then their name when only one profile has it.",
+    "options": [
+      "hold",
+      "profile"
+    ],
+    "type": "string"
+  },
+  "readmeabook.url": {
+    "label": "ReadMeABook URL",
+    "type": "string"
+  },
+  "security.auth_proxy_admin_groups": {
+    "label": "Admin groups",
+    "help": "Empty: nobody becomes an admin from a group. Someone in one of these gets an admin profile when it's made.",
+    "type": "string"
+  },
+  "security.auth_proxy_auto_create": {
+    "label": "Make profiles for new proxy users",
+    "help": "Off: someone the proxy lets in who isn't linked yet signs in like anyone else.",
+    "type": "boolean"
+  },
+  "security.auth_proxy_groups_header": {
+    "label": "Groups header",
+    "help": "The header your proxy puts the person's groups in, comma separated.",
+    "type": "string"
+  },
+  "security.auth_proxy_header": {
+    "label": "Auth proxy user header",
+    "help": "If an auth proxy (Authelia, Authentik, oauth2-proxy) signs people in in front of SoulSync, the header it sets. SoulSync trusts it from the addresses below. Empty is off.",
+    "type": "string"
+  },
+  "security.auth_proxy_logout_url": {
+    "label": "Sign-out address",
+    "help": "Your proxy's sign-out page.",
+    "type": "string"
+  },
+  "security.auth_proxy_trusted": {
+    "label": "Trusted proxy addresses",
+    "help": "Your proxy's IP or range, one per line or comma separated. Empty means the header is ignored.",
+    "type": "string"
+  },
+  "security.cors_origins": {
+    "label": "Allowed WebSocket origins",
+    "help": "Addresses allowed to open live-update connections, one per line or comma-separated. Empty is same-origin only, the safe default.",
+    "type": "string"
+  },
+  "security.oidc_admin_groups_enabled": {
+    "label": "Admins by group",
+    "help": "Off: nobody becomes an admin from the provider. On: someone in an admin group is made an admin when they sign in.",
+    "type": "boolean"
+  },
+  "security.oidc_button_label": {
+    "label": "Button label",
+    "help": "What the sign-in button says.",
+    "type": "string"
+  },
+  "security.oidc_client_id": {
+    "label": "Client ID",
+    "type": "string"
+  },
+  "security.oidc_client_secret": {
+    "label": "Client secret",
+    "type": "string"
+  },
+  "security.oidc_groups_claim": {
+    "label": "Groups claim",
+    "type": "string"
+  },
+  "security.oidc_icon_url": {
+    "label": "Icon URL",
+    "help": "Your provider's logo on the sign-in card in My Account, https only.",
+    "type": "string"
+  },
+  "security.oidc_issuer": {
+    "label": "Issuer URL",
+    "type": "string"
+  },
+  "security.oidc_logout_at_provider": {
+    "label": "Sign out at the provider too",
+    "help": "Signing out of SoulSync also ends your session at the provider, so the sign-in button doesn't let you straight back in.",
+    "type": "boolean"
+  },
+  "security.oidc_only": {
+    "label": "OIDC only",
+    "help": "Turns off every other way to sign in. Needs sign-in on, and you signed in with OIDC yourself.",
+    "type": "boolean"
+  },
+  "security.oidc_public_client": {
+    "label": "No client secret",
+    "help": "For a public client at your provider.",
+    "type": "boolean"
+  },
+  "security.oidc_redirect_uri": {
+    "label": "Callback URL override",
+    "help": "Only if your reverse proxy doesn't pass the public address through.",
+    "type": "string"
+  },
+  "security.oidc_required_group": {
+    "label": "Required group",
+    "help": "Only accounts in one of these groups get in (separate several with commas, case doesn't matter).",
+    "type": "string"
+  },
+  "security.oidc_scopes": {
+    "label": "Scopes",
+    "help": "Add the scope your provider needs to send groups, if you set a required group.",
+    "type": "string"
+  },
+  "security.oidc_signin": {
+    "label": "Sign in with OIDC",
+    "help": "A sign-in button for your own identity provider: Pocket ID, Authentik, Authelia, Keycloak or any other OpenID Connect provider.",
+    "type": "boolean"
+  },
+  "security.oidc_signin_auto_create": {
+    "label": "Let new OIDC users sign up",
+    "help": "Off: only accounts already connected to a profile can sign in.",
+    "type": "boolean"
+  },
+  "security.plex_signin": {
+    "label": "Sign in with Plex",
+    "help": "Adds a Sign in with Plex button. Anyone with access to your Plex server signs in with their Plex account.",
+    "type": "boolean"
+  },
+  "security.plex_signin_auto_create": {
+    "label": "Let new Plex users sign up",
+    "help": "Off: only people who already have a Plex profile here can sign in.",
+    "type": "boolean"
+  },
+  "security.profile_api_keys": {
+    "label": "Let members make their own API keys",
+    "help": "A member's key acts as them and never does more than their profile can.",
+    "type": "boolean"
+  },
+  "security.require_login": {
+    "label": "Require sign-in",
+    "help": "A sign-in screen in place of the profile picker and the PIN. Best when SoulSync is reachable from the internet.",
+    "type": "boolean"
+  },
+  "security.require_pin_on_launch": {
+    "label": "Require the PIN to open SoulSync",
+    "help": "A lock screen on every page load, checked against the admin PIN.",
+    "type": "boolean"
+  },
+  "security.session_days": {
+    "label": "Stay signed in for",
+    "help": "Since the last visit. Closing the browser doesn't sign you out until then.",
+    "options": [
+      "0",
+      "1",
+      "7",
+      "30",
+      "90",
+      "365"
+    ],
+    "type": "number"
+  },
+  "security.share_connected_accounts": {
+    "label": "Share my connected accounts",
+    "help": "Off: someone who hasn't connected their own Spotify or Tidal is asked to, and never sees your playlists.",
+    "type": "boolean"
+  },
+  "security.step_up_minutes": {
+    "label": "One confirm lasts",
+    "help": "After this, the next big change asks again.",
+    "options": [
+      "5",
+      "10",
+      "15",
+      "30",
+      "60"
+    ],
+    "type": "number"
+  },
+  "security.trust_reverse_proxy": {
+    "label": "Behind a reverse proxy Restart",
+    "help": "Trusts the proxy's X-Forwarded headers, makes the session cookie HTTPS only and adds security headers. Takes effect after a restart.",
+    "type": "boolean"
+  },
+  "seerr_compat.enabled": {
+    "label": "Answer as Seerr at /seerr",
+    "help": "Lets apps built for Seerr (Jellyseerr, Overseerr), like Litefin's Jellyfin plugin, find and request movies and shows through SoulSync's video side.",
+    "type": "boolean"
+  },
+  "seerr_compat.profile_id": {
+    "label": "Jellyfin users with no profile act as",
+    "type": "number"
+  },
+  "seerr_compat.refuse_unknown": {
+    "label": "Refuse Jellyfin users with no profile",
+    "help": "Off: anyone without a profile browses and requests as the profile below, with its permissions.",
+    "type": "boolean"
+  },
+  "seerr_compat.seerr_api_key": {
+    "label": "Seerr API key",
+    "help": "In Seerr: Settings, General, API Key.",
+    "type": "string"
+  },
+  "seerr_compat.seerr_url": {
+    "label": "Your Seerr URL",
+    "help": "Optional. With Seerr in front and SoulSync in place of Radarr and Sonarr, SoulSync reads each request from Seerr and tells Seerr what happened.",
+    "type": "string"
+  },
+  "soulseek.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "soulseek.auto_clear_searches": {
+    "label": "Auto-clear slskd search history",
+    "help": "Cleans old searches out of slskd when there are more than 200.",
+    "type": "boolean"
+  },
+  "soulseek.cleanup_scope": {
+    "label": "slskd cleanup scope",
+    "help": "Which transfers and searches cleanup removes.",
+    "options": [
+      "own",
+      "all"
+    ],
+    "type": "string"
+  },
+  "soulseek.download_path": {
+    "label": "Download folder",
+    "help": "Where new downloads land before processing. Match this to your slskd download folder.",
+    "type": "string"
+  },
+  "soulseek.download_timeout": {
+    "label": "Download timeout",
+    "help": "Give up on a stuck download after this long.",
+    "min": 2,
+    "max": 60,
+    "type": "number"
+  },
+  "soulseek.login_wait_minutes": {
+    "label": "Wait for the Soulseek login",
+    "help": "When slskd loses its Soulseek login (a server ban, a reconnect), Soulseek downloads wait this long for it without using up their retries, then move on to your next source.",
+    "min": 0,
+    "max": 1440,
+    "type": "number"
+  },
+  "soulseek.max_peer_queue": {
+    "label": "Max peer queue length",
+    "help": "Skip peers with a longer queue.",
+    "options": [
+      "0",
+      "5",
+      "10",
+      "20",
+      "50",
+      "100"
+    ],
+    "type": "number"
+  },
+  "soulseek.min_free_disk_gb": {
+    "label": "Minimum free disk space",
+    "help": "New downloads are refused when the download disk drops below this. 0 turns it off.",
+    "min": 0,
+    "type": "number"
+  },
+  "soulseek.min_observed_download_speed_kbps": {
+    "label": "Minimum observed download speed",
+    "help": "With Retry slow Soulseek downloads on, the next candidate is tried after about a minute below this speed.",
+    "min": 0,
+    "type": "number"
+  },
+  "soulseek.min_peer_upload_speed": {
+    "label": "Minimum peer upload speed",
+    "help": "Ignore results from peers slower than this.",
+    "options": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "10"
+    ],
+    "type": "number"
+  },
+  "soulseek.observed_speed_fallback_enabled": {
+    "label": "Retry slow Soulseek downloads",
+    "help": "Off by default.",
+    "type": "boolean"
+  },
+  "soulseek.preferred_version": {
+    "label": "Prefer a version when one exists",
+    "help": "Spotify often only carries one cut of a track.",
+    "options": [
+      "",
+      "extended",
+      "radio",
+      "remix",
+      "live",
+      "acoustic",
+      "instrumental",
+      "demo"
+    ],
+    "type": "string"
+  },
+  "soulseek.search_min_delay_seconds": {
+    "label": "Minimum delay between searches",
+    "help": "Forces a gap between searches.",
+    "min": 0,
+    "max": 60,
+    "type": "number"
+  },
+  "soulseek.search_timeout": {
+    "label": "Search timeout",
+    "help": "How long to search for tracks (15 to 300 seconds).",
+    "min": 15,
+    "max": 300,
+    "type": "number"
+  },
+  "soulseek.search_timeout_buffer": {
+    "label": "Search timeout buffer",
+    "help": "Extra time to wait for late results (5 to 60 seconds).",
+    "min": 5,
+    "max": 60,
+    "type": "number"
+  },
+  "soulseek.slskd_url": {
+    "label": "slskd URL",
+    "type": "string"
+  },
+  "soulseek.transfer_path": {
+    "label": "Music library folder",
+    "help": "Your main music library.",
+    "type": "string"
+  },
+  "soundcloud_download.oauth_token": {
+    "label": "OAuth token",
+    "type": "string"
+  },
+  "spotify.client_id": {
+    "label": "Client ID",
+    "type": "string"
+  },
+  "spotify.client_secret": {
+    "label": "Client secret",
+    "type": "string"
+  },
+  "spotify.embed_tags": {
+    "label": "Spotify",
+    "type": "boolean"
+  },
+  "spotify.redirect_uri": {
+    "label": "Redirect URI",
+    "type": "string"
+  },
+  "spotify.tags.album_id": {
+    "label": "Album ID",
+    "type": "boolean"
+  },
+  "spotify.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "spotify.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "tidal.client_id": {
+    "label": "Client ID",
+    "type": "string"
+  },
+  "tidal.client_secret": {
+    "label": "Client secret",
+    "type": "string"
+  },
+  "tidal.embed_tags": {
+    "label": "Tidal",
+    "type": "boolean"
+  },
+  "tidal.redirect_uri": {
+    "label": "Redirect URI",
+    "type": "string"
+  },
+  "tidal.tags.artist_id": {
+    "label": "Artist ID",
+    "type": "boolean"
+  },
+  "tidal.tags.bpm": {
+    "label": "BPM",
+    "type": "boolean"
+  },
+  "tidal.tags.copyright": {
+    "label": "Copyright",
+    "type": "boolean"
+  },
+  "tidal.tags.isrc": {
+    "label": "ISRC",
+    "type": "boolean"
+  },
+  "tidal.tags.track_id": {
+    "label": "Track ID",
+    "type": "boolean"
+  },
+  "torrent_client.category": {
+    "label": "Category or label",
+    "type": "string"
+  },
+  "torrent_client.name": {
+    "label": "Name",
+    "type": "string"
+  },
+  "torrent_client.password": {
+    "label": "Password",
+    "type": "string"
+  },
+  "torrent_client.save_path": {
+    "label": "Save path (optional)",
+    "type": "string"
+  },
+  "torrent_client.seed_mode": {
+    "label": "Enforced by",
+    "options": [
+      "soulsync",
+      "client"
+    ],
+    "type": "string"
+  },
+  "torrent_client.seed_ratio_goal": {
+    "label": "Seed until a ratio of",
+    "help": "Remove a finished music torrent once it reaches this ratio or the hours below, whichever comes first.",
+    "min": 0,
+    "type": "number"
+  },
+  "torrent_client.seed_remove_data": {
+    "label": "Also delete the client's copy",
+    "type": "boolean"
+  },
+  "torrent_client.seed_time_goal_hours": {
+    "label": "Or hours seeded",
+    "min": 0,
+    "type": "number"
+  },
+  "torrent_client.start_torrents": {
+    "label": "Start the torrents SoulSync adds",
+    "help": "qBittorrent only.",
+    "type": "boolean"
+  },
+  "torrent_client.type": {
+    "label": "Client",
+    "options": [
+      "qbittorrent",
+      "transmission",
+      "deluge",
+      "aria2"
+    ],
+    "type": "string"
+  },
+  "torrent_client.url": {
+    "label": "WebUI URL",
+    "type": "string"
+  },
+  "torrent_client.username": {
+    "label": "Username",
+    "type": "string"
+  },
+  "ui_appearance.accent_color": {
+    "label": "Custom color",
+    "help": "Any color you like: the app follows it as you move.",
+    "type": "string"
+  },
+  "ui_appearance.accent_preset": {
+    "label": "Accent color",
+    "help": "The color of what is picked, switched on and pressed, across the whole app.",
+    "type": "string"
+  },
+  "ui_appearance.max_performance": {
+    "label": "Max performance This device",
+    "help": "For setups with no GPU, like Docker or remote desktop: orbs, particles, blur, shadows and every animation go, loading spinners included.",
+    "type": "boolean"
+  },
+  "ui_appearance.particles_enabled": {
+    "label": "Background particles",
+    "help": "Animated particles behind each page.",
+    "type": "boolean"
+  },
+  "ui_appearance.reduce_effects": {
+    "label": "Reduce visual effects This device",
+    "help": "Turns off backdrop blur and shadows, the GPU-heavy parts.",
+    "type": "boolean"
+  },
+  "ui_appearance.settings_autosave": {
+    "label": "Save settings as I change them",
+    "help": "Off: your changes wait for the save button at the top of the page, and leaving Settings drops them.",
+    "type": "boolean"
+  },
+  "ui_appearance.sidebar_visualizer": {
+    "label": "Sidebar visualizer",
+    "help": "An audio-reactive visualizer on the sidebar's edge while music plays.",
+    "options": [
+      "bars",
+      "wave",
+      "spectrum",
+      "mirror",
+      "equalizer",
+      "none"
+    ],
+    "type": "string"
+  },
+  "ui_appearance.worker_orbs_enabled": {
+    "label": "Worker orbs",
+    "help": "The Dashboard header buttons float as orbs; hover the header to open them.",
+    "type": "boolean"
+  },
+  "usenet_client.api_key": {
+    "label": "API key",
+    "type": "string"
+  },
+  "usenet_client.category": {
+    "label": "Category or label",
+    "type": "string"
+  },
+  "usenet_client.name": {
+    "label": "Name",
+    "type": "string"
+  },
+  "usenet_client.password": {
+    "label": "Password",
+    "type": "string"
+  },
+  "usenet_client.remove_completed": {
+    "label": "When a download has imported",
+    "help": "Music grabs copy the audio out, so without this the whole release stays in your client's completed folder.",
+    "options": [
+      "off",
+      "history",
+      "files"
+    ],
+    "type": "string"
+  },
+  "usenet_client.type": {
+    "label": "Client",
+    "options": [
+      "sabnzbd",
+      "nzbget"
+    ],
+    "type": "string"
+  },
+  "usenet_client.url": {
+    "label": "WebUI URL",
+    "type": "string"
+  },
+  "usenet_client.username": {
+    "label": "Username",
+    "type": "string"
+  },
+  "wishlist.allow_duplicate_tracks": {
+    "label": "Allow duplicate tracks across albums",
+    "help": "The same song can be wished for from different albums (completing a discography where albums share tracks).",
+    "type": "boolean"
+  },
+  "wishlist.auto_release_filter": {
+    "label": "Scheduled runs retry",
+    "help": "Which release types a scheduled Process Wishlist run searches for. Tracks it leaves out stay on the wishlist, aren't searched and don't count as failed tries; a run you start yourself takes everything.",
+    "type": "string"
+  },
+  "wishlist.ignore_ttl_days": {
+    "label": "Removed-track re-try window",
+    "help": "A track you remove or cancel isn't added back on its own for this long.",
+    "min": 1,
+    "max": 365,
+    "type": "number"
+  },
+  "wishlist.wing_it_guesses": {
+    "label": "Search Wing It guesses as wishlist tracks",
+    "help": "Off by default: guesses stay in the Wing It Pool for you to review.",
+    "type": "boolean"
+  },
+  "youtube.cookies_browser": {
+    "label": "Browser cookies",
+    "options": [
+      "",
+      "chrome",
+      "firefox",
+      "edge",
+      "brave",
+      "opera",
+      "safari",
+      "custom"
+    ],
+    "type": "string"
+  },
+  "youtube.cookies_paste": {
+    "label": "Paste cookies.txt",
+    "type": "string"
+  },
+  "youtube.download_delay": {
+    "label": "Download delay",
+    "help": "Time between YouTube downloads, so YouTube does not take SoulSync for a bot.",
+    "min": 0,
+    "max": 30,
+    "type": "number"
+  },
+  "youtube.transcode": {
+    "label": "Re-encode YouTube audio",
+    "help": "YouTube serves Opus or AAC, not FLAC or MP3.",
+    "type": "boolean"
+  },
+  "youtube.transcode_bitrate": {
+    "label": "Bitrate",
+    "options": [
+      "256",
+      "192",
+      "128"
+    ],
+    "type": "string"
+  },
+  "youtube.transcode_codec": {
+    "label": "Codec",
+    "options": [
+      "mp3",
+      "opus",
+      "aac"
+    ],
+    "type": "string"
+  },
+  "youtube.ytdlp_auto_update": {
+    "label": "Keep yt-dlp up to date",
+    "help": "Looks for a newer build once a day and gets it ready.",
+    "type": "boolean"
+  },
+  "youtube.ytdlp_channel": {
+    "label": "Release channel",
+    "help": "YouTube changes how it serves video far more often than yt-dlp cuts a stable release, so nightly is what actually keeps downloads working.",
+    "options": [
+      "nightly",
+      "stable"
+    ],
+    "type": "string"
+  }
+}

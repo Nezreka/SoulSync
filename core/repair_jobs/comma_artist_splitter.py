@@ -383,6 +383,8 @@ class CommaArtistSplitterJob(RepairJob):
             if capped and rest:
                 from core.repair_worker import request_artist_split
                 request_artist_split(rest, reason='Split Artists, the rest of a request')
+        elif allowed is not None:
+            pass        # a run on some files leaves the library walk where it was
         elif capped:
             if walk['last'] is not None:    # else: stopped at its first artist, stays put
                 _gap_cursor(context, _CURSOR_KEY, walk['last'])

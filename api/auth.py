@@ -57,6 +57,8 @@ _READ_KEY_REFUSAL = ("This API key is read-only. It can fetch library and status
 # the recovery question and which accounts have PINs and passwords). The video
 # calendar is a GET that updates rows: it re-queues shows missing an air time
 # before it answers (found by test_reachable_gets_write_nothing_when_run).
+# findings, the metadata history and the logs name files on disk and who did
+# what; the web shows them to an admin only.
 READ_KEY_API_PREFIX = "/api/v1/"
 READ_KEY_DENIED_PREFIXES = (
     "/api/v1/settings",
@@ -64,6 +66,9 @@ READ_KEY_DENIED_PREFIXES = (
     "/api/v1/api-keys-internal",
     "/api/v1/profiles",
     "/api/v1/video/calendar",
+    "/api/v1/maintenance",
+    "/api/v1/metadata-history",
+    "/api/v1/system/logs",
 )
 
 # the mcp endpoint takes a POST from a read key too. it only shows a read key

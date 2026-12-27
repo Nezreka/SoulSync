@@ -300,16 +300,15 @@ def test_every_audiobook_knob_explains_itself():
 
 
 def test_the_audiobook_block_actually_persists():
-    """``audiobooks`` must be in web_server's save whitelist.
+    """``audiobooks`` must be in the save whitelist.
 
     The POST handler walks a hard-coded list of section names and writes each
     one key by key. A section missing from that list is accepted, answered with
     "Settings saved successfully", and silently discarded — which is exactly
     what happened to the audiobook block for its first week.
     """
-    source = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="ignore")
-    line = next(ln for ln in source.splitlines() if "for service in [" in ln)
-    assert "'audiobooks'" in line
+    from core.settings_directory import SECTIONS
+    assert "audiobooks" in SECTIONS
 
 
 def test_saving_an_empty_category_list_cannot_disable_searching():

@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 
 from core.library2.maintenance_subjects import active_album_subjects, active_album_subject_chunks
 from core.library2.maintenance_subjects import subject_details
@@ -10,7 +10,8 @@ from core.lookup_failures import LookupFailures, watch_lookup_failures
 from core.repair_jobs import register_job
 from core.repair_jobs.empty_lookup_memory import EmptyLookupMemory
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, stop_or_pause, whole_library_run,
+    JobContext, JobResult, RepairJob, get_scope_entities, get_scope_file_paths,
+    stop_or_pause, whole_library_run,
 )
 from core.repair_jobs.cover_art_state import library_picture
 from utils.logging_config import get_logger
@@ -266,6 +267,7 @@ class MissingCoverArtJob(RepairJob):
         'include_artists': True,
     }
     auto_fix = False
+    supports_file_scope = True
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -292,8 +294,13 @@ class MissingCoverArtJob(RepairJob):
         # a whole-library run judges only the albums that changed since this
         # job last judged them, and every album once a month (album_changes)
         changes = getattr(context, 'album_changes', None)
+        about = None
+        if get_scope_file_paths(context) is not None:
+            with closing(context.db._get_connection()) as conn:
+                about = get_scope_entities(context, conn)
         chunks = active_album_subject_chunks(
             context.db, context.config_manager, changes=changes,
+            **({} if about is None else {'only': {i for kind, i in about if kind == 'album'}}),
             on_plan=lambda count: plan.update(total=count))
         seen_ids: list = []
 
@@ -336,7 +343,7 @@ class MissingCoverArtJob(RepairJob):
                 if finished and settings.get('include_artists', True):
                     from core.metadata.artist_artwork import artist_scan
                     with artist_scan():
-                        self._scan_artists(context, result)
+                        self._scan_artists(context, result, about)
             if (memory and finished and whole_library_run(context)
                     and (changes is None or changes.album_count is None)):
                 # only a scan that saw every album may forget the missing ones,
@@ -586,9 +593,9 @@ class MissingCoverArtJob(RepairJob):
         _resolve_complete(context.db, self.job_id, complete - flagged - closed)
         return True
 
-    def _scan_artists(self, context, result) -> None:
+    def _scan_artists(self, context, result, about=None) -> None:
         """Scan artists missing a picture (including non-MBID artists) via verified
-        artist artwork lookups (Phase 12)."""
+        artist artwork lookups (Phase 12). ``about``: what a scoped run asked for."""
         from core.metadata import artist_artwork
         from core.metadata.artist_image import (
             checked_photo_urls, is_placeholder_artist_image, remember_photo_checks)
@@ -639,6 +646,8 @@ class MissingCoverArtJob(RepairJob):
             rows = conn.execute(
                 f"SELECT a.id, a.name, a.image_url, {mbid_col}, {dz_col} FROM lib2_artists a{owned}"
             ).fetchall()
+            if about is not None:
+                rows = [row for row in rows if ("artist", row[0]) in about]
             photo_checks = checked_photo_urls(conn)
             has_albums = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_albums'"

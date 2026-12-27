@@ -34,10 +34,10 @@ def misfiled(lib):  # noqa: F811
     return lib
 
 
-def _scan(lib):
+def _scan(lib, scope=None):
     found = []
     context = SimpleNamespace(
-        db=lib['db'], check_stop=lambda: False, wait_if_paused=lambda: False,
+        db=lib['db'], scope=scope, check_stop=lambda: False, wait_if_paused=lambda: False,
         update_progress=None, create_finding=lambda **kw: found.append(kw) or True)
     result = M.MisfiledSongRepairJob().scan(context)
     return result, found
@@ -63,6 +63,21 @@ def _approve(lib, details, **kw):
     result = M.apply_suggestion(lib['db'], _Config(), 'track', f"lib2:{details['source_id']}",
                                 details, write_tags_fn=write_tags, enqueue_fn=enqueue, **kw)
     return result, seen
+
+
+def test_a_run_on_one_song_or_album_finds_what_belongs_out_of_it_or_into_it(misfiled):
+    from core.repair_jobs.base import build_release_file_scope
+    conn = row_conn(misfiled['path'])
+    own, = conn.execute('SELECT path FROM lib2_track_files WHERE id=?', (misfiled['file_id'],)).fetchone()
+    apart = conn.execute("INSERT INTO lib2_albums(primary_artist_id, title) SELECT primary_artist_id, 'Apart'"
+                         ' FROM lib2_albums WHERE id=?', (misfiled['ost'],)).lastrowid
+    for album in (apart, misfiled['ost']):
+        song = conn.execute("INSERT INTO lib2_tracks(album_id, title) VALUES(?, 'In place')", (album,)).lastrowid
+        conn.execute('INSERT INTO lib2_track_files(track_id, path) VALUES(?, ?)', (song, f'{own}.{album}.flac'))
+    conn.commit()
+    conn.close()
+    for kind, entity, count in (('track', misfiled['source'], 1), ('album', misfiled['ost'], 1), ('album', apart, 0)):
+        assert len(_scan(misfiled, build_release_file_scope(misfiled['db'], kind, entity)[1])[1]) == count, (kind, entity)
 
 
 def test_the_scan_finds_the_misfiled_song(misfiled):

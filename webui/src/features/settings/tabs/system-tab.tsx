@@ -526,16 +526,30 @@ export function ApiView({ store }: { store: SettingsStore }) {
           <Row
             label="Answer MCP requests at /mcp"
             htmlFor="mcp-enabled"
-            help="Lets Claude and other AI apps search, check your library and download through SoulSync."
+            help="Lets Claude and other AI apps search, download and look after your library through SoulSync."
             more={
               <>
                 Add <code>http://&lt;host&gt;:8008/mcp</code> as an MCP server and send an API key
-                from above as a Bearer token. A read-only key can look but not change anything.
-                Settings, keys and profiles are never reachable.
+                from above as a Bearer token. A read-only key can look but not change anything. An
+                admin key can change settings too. Keys and passwords are never reachable.
               </>
             }
           >
             <Switch id="mcp-enabled" {...toggle('mcp')} />
+          </Row>
+          <Row
+            sub
+            off={!enabled('mcp')}
+            label="Let them delete files"
+            htmlFor="mcp-allow-delete"
+            help="Off, no MCP tool can remove a file from your library."
+            more="On, an admin key can delete one wrong file at a time, and let fixes, jobs and automations remove files. The app is told to show you the file and ask first. Deleted files go to the deleted-files folder and can be put back. Only this page can change it, an AI can't."
+          >
+            <Switch
+              id="mcp-allow-delete"
+              checked={loads ? (settings['mcp'] || {}).allow_delete === true : false}
+              onChange={(event) => store.set('mcp', 'allow_delete', event.target.checked)}
+            />
           </Row>
         </Card>
 

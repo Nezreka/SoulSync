@@ -59,9 +59,8 @@ def test_the_key_path_is_the_one_the_importer_reads():
 
 
 def test_listenbrainz_is_a_section_the_server_persists():
-    server = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="ignore")
-    line = next(ln for ln in server.splitlines() if "for service in [" in ln)
-    assert "'listenbrainz'" in line
+    from core.settings_directory import SECTIONS
+    assert "listenbrainz" in SECTIONS
 
 
 def test_status_returns_configured_username_when_present(monkeypatch):

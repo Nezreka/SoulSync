@@ -3,7 +3,7 @@
 from functools import partial
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, artist_scoped_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, whole_albums_in_scope
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.album_edition_review")
@@ -40,14 +40,13 @@ class AlbumEditionReviewJob(RepairJob):
     # ever files findings, so the carried-over switch would do nothing
     retired_settings = ('dry_run',)
     supports_artist_scope = True
+    supports_file_scope = True
     runs_in_slices = True
 
     def _subjects(self, context):
         from core.library2.maintenance_subjects import active_file_subjects
-        rows = active_file_subjects(context.db, context.config_manager)
         # The scope picks releases; the fit always weighs every owned track.
-        albums = {r['album_id'] for r in artist_scoped_subjects(context, rows)}
-        return [r for r in rows if r['album_id'] in albums]
+        return whole_albums_in_scope(context, active_file_subjects(context.db, context.config_manager))
 
     def estimate_scope(self, context):
         return len({row['album_id'] for row in self._subjects(context)})

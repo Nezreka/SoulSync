@@ -274,8 +274,8 @@ def test_the_default_config_seeds_the_section():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / "core" / "settings.py").read_text(encoding="utf-8")
     assert '"server_activity": {' in src
-    ws = (Path(__file__).resolve().parent.parent / "web_server.py").read_text(encoding="utf-8")
-    assert "'mcp', 'server_activity']" in ws
+    from core.settings_directory import SECTIONS
+    assert "server_activity" in SECTIONS
 
 
 # ── avatars ─────────────────────────────────────────────────────────────────

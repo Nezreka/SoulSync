@@ -2,8 +2,13 @@
 Shared response helpers for the SoulSync public API.
 """
 
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Set
 from flask import jsonify
+
+_AGO = re.compile(r"^(\d{1,4})\s*([mhdw])$")
+_AGO_UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
 
 
 def api_success(data, pagination=None, status=200):
@@ -50,6 +55,25 @@ def parse_pagination(request, default_limit=50, max_limit=200):
     except (ValueError, TypeError):
         limit = default_limit
     return page, limit
+
+
+def parse_when(raw, *, end=False) -> Optional[datetime]:
+    """A time somebody names, in utc: an ISO date or time (utc when it names no
+    zone), or how long ago (30m, 24h, 7d, 2w). With ``end`` a date means the end
+    of that day. None for nothing, ValueError for anything else."""
+    raw = str(raw or "").strip()
+    if not raw:
+        return None
+    ago = _AGO.match(raw.lower())
+    if ago:
+        return datetime.now(timezone.utc) - timedelta(**{_AGO_UNITS[ago[2]]: int(ago[1])})
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if end and len(raw) == 10:
+            when += timedelta(days=1)
+        return when.astimezone(timezone.utc) if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{raw!r} is no time: send a date, an ISO time, or how long ago like 24h or 7d.") from None
 
 
 def parse_fields(request) -> Optional[Set[str]]:

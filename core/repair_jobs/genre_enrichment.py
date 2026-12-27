@@ -2,7 +2,7 @@
 import json
 from core.repair_jobs import register_job
 from core.library2.sql_util import ANY_OWNER, owned_sql
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, stop_or_pause
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, get_scope_entities, stop_or_pause
 from core.metadata.genre_enrichment import (collect_cached_candidates, collect_local_candidates,
     extract_provider_genres, parse_values, propose_genres, provider_ids_from_row,
     whitelist_from_config)
@@ -17,6 +17,7 @@ class GenreEnrichmentJob(RepairJob):
     default_interval_hours = 168
     default_settings = {'max_genres': 5, 'include_artists': True, 'include_albums': True, 'allow_live_calls': False}
     auto_fix = False
+    supports_file_scope = True
     help_text = ('Adds genres without removing existing values. Local fields and cached provider data are used first; '
                  'live enrichment calls are disabled by default. Fuzzy translations are conservative and ambiguous '
                  'values are shown for review. The maximum limits additions only while there is capacity.')
@@ -64,8 +65,9 @@ class GenreEnrichmentJob(RepairJob):
             entity_specs.append(('artist', 'lib2_artists a', owned_sql('artist', 'a', scope=ANY_OWNER)))
         if settings['include_albums']:
             entity_specs.append(('album', 'lib2_albums al', owned_sql('album', 'al', scope=ANY_OWNER)))
-        total = 0
-        for _, source, owned in entity_specs:
+        about = get_scope_entities(context, conn)
+        total = sum(kind != 'track' for kind, _ in about or ())
+        for _, source, owned in entity_specs if about is None else ():
             count_row = conn.execute(
                 f"SELECT COUNT(*) FROM {source} WHERE {owned}").fetchone()
             total += int(count_row[0] or 0)
@@ -85,7 +87,9 @@ class GenreEnrichmentJob(RepairJob):
                     cur.execute(f"SELECT * FROM lib2_artists a WHERE {owned}")
                 columns = [x[0] for x in cur.description]
                 for raw_row in cur:
-                    yield kind, dict(zip(columns, raw_row, strict=True))
+                    row = dict(zip(columns, raw_row, strict=True))
+                    if about is None or (kind, row['id']) in about:
+                        yield kind, row
 
         run_cache, stats = {}, {'entities_scanned': 0, 'entities_with_existing_genres': 0,
             'local_candidates': 0, 'metadata_cache_hits': 0, 'translation_cache_hits': 0,
