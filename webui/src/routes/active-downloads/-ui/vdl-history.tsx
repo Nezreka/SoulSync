@@ -6,7 +6,11 @@
  * same .vdh-* markup vocabulary so the existing CSS applies unchanged.
  */
 
+import type { TFunction } from 'i18next';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { useTranslation } from '@/i18n';
 
 import type { VdlHistoryItem, VdlHistoryTab } from '../-vdl.types';
 
@@ -29,10 +33,10 @@ import {
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
 
-const TABS: { value: VdlHistoryTab; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'movie', label: 'Movies' },
-  { value: 'show', label: 'TV' },
+const historyTabs = (t: TFunction): { value: VdlHistoryTab; label: string }[] => [
+  { value: 'all', label: t('downloads.vdlHistory.tabAll', { defaultValue: 'All' }) },
+  { value: 'movie', label: t('downloads.vdlHistory.tabMovies', { defaultValue: 'Movies' }) },
+  { value: 'show', label: t('downloads.vdlHistory.tabTv', { defaultValue: 'TV' }) },
   { value: 'youtube', label: 'YouTube' },
 ];
 
@@ -50,6 +54,7 @@ function HistoryRow({
   /** re-download (forget) and the blocks are the admin's */
   canManage?: boolean;
 }) {
+  const { t } = useTranslation();
   const [blocked, setBlocked] = useState<'release' | 'uploader' | null>(null);
   const [busy, setBusy] = useState(false);
   const isShow = item.kind === 'show';
@@ -77,7 +82,12 @@ function HistoryRow({
     setBusy(true);
     const r = await deleteVideoHistory(item.id);
     if (r && (r.success ?? r.ok)) {
-      toast("Forgotten — it'll re-download on the next scan", 'success');
+      toast(
+        t('downloads.vdlHistory.forgottenToast', {
+          defaultValue: "Forgotten — it'll re-download on the next scan",
+        }),
+        'success',
+      );
       onRemoved();
     } else {
       setBusy(false);
@@ -90,10 +100,21 @@ function HistoryRow({
     setBusy(true);
     const r = await blockVideoHistoryRelease(item.id);
     if (r && (r.success ?? r.ok)) {
-      toast('Release blocked — it will never be picked again', 'success');
+      toast(
+        t('downloads.vdlHistory.releaseBlockedToast', {
+          defaultValue: 'Release blocked — it will never be picked again',
+        }),
+        'success',
+      );
       setBlocked('release');
     } else {
-      toast(r?.error || 'Could not block that release', 'error');
+      toast(
+        r?.error ||
+          t('downloads.vdlHistory.blockReleaseFailed', {
+            defaultValue: 'Could not block that release',
+          }),
+        'error',
+      );
     }
     setBusy(false);
   };
@@ -104,10 +125,21 @@ function HistoryRow({
     setBusy(true);
     const r = await blockVideoUploader(item.id);
     if (r && (r.success ?? r.ok)) {
-      toast('Uploader blocked — future searches will skip them', 'success');
+      toast(
+        t('downloads.vdlHistory.uploaderBlockedToast', {
+          defaultValue: 'Uploader blocked — future searches will skip them',
+        }),
+        'success',
+      );
       setBlocked('uploader');
     } else {
-      toast(r?.error || 'Could not block that uploader', 'error');
+      toast(
+        r?.error ||
+          t('downloads.vdlHistory.blockUploaderFailed', {
+            defaultValue: 'Could not block that uploader',
+          }),
+        'error',
+      );
     }
     setBusy(false);
   };
@@ -145,7 +177,9 @@ function HistoryRow({
         )}
         <div className="vdh-row-info">
           <div className="vdh-row-title">
-            {item.title || item.release_title || 'Unknown'}
+            {item.title ||
+              item.release_title ||
+              t('downloads.vdlHistory.unknownTitle', { defaultValue: 'Unknown' })}
             {sxe ? <span className="vdh-sxe"> {sxe}</span> : null}
           </div>
           <div className="vdh-row-sub">{sub}</div>
@@ -169,16 +203,33 @@ function HistoryRow({
       </div>
       {open ? (
         <div className="vdh-detail" onClick={stop}>
-          {dl('Release', item.release_title)}
-          {dl('Source', vdlFrom(item))}
-          {dl('Codec', [item.resolution, item.video_codec].filter(Boolean).join(' · '))}
-          {dl('Size', vdlFmtHistorySize(item.size_bytes))}
-          {dl('Grabbed', vdlFmtWhen(item.grabbed_at))}
-          {dl('Finished', vdlFmtWhen(item.completed_at))}
-          {dl('Path', item.dest_path)}
+          {dl(
+            t('downloads.vdlHistory.factRelease', { defaultValue: 'Release' }),
+            item.release_title,
+          )}
+          {dl(t('downloads.vdlHistory.factSource', { defaultValue: 'Source' }), vdlFrom(item))}
+          {dl(
+            t('downloads.vdlHistory.factCodec', { defaultValue: 'Codec' }),
+            [item.resolution, item.video_codec].filter(Boolean).join(' · '),
+          )}
+          {dl(
+            t('downloads.vdlHistory.factSize', { defaultValue: 'Size' }),
+            vdlFmtHistorySize(item.size_bytes),
+          )}
+          {dl(
+            t('downloads.vdlHistory.factGrabbed', { defaultValue: 'Grabbed' }),
+            vdlFmtWhen(item.grabbed_at),
+          )}
+          {dl(
+            t('downloads.vdlHistory.factFinished', { defaultValue: 'Finished' }),
+            vdlFmtWhen(item.completed_at),
+          )}
+          {dl(t('downloads.vdlHistory.factPath', { defaultValue: 'Path' }), item.dest_path)}
           {item.error ? (
             <div className="vdh-d vdh-d--err">
-              <span className="vdh-d-k">Error</span>
+              <span className="vdh-d-k">
+                {t('downloads.vdlHistory.factError', { defaultValue: 'Error' })}
+              </span>
               <span className="vdh-d-v">{item.error}</span>
             </div>
           ) : null}
@@ -187,32 +238,53 @@ function HistoryRow({
               <button
                 type="button"
                 className="vdh-redl"
-                title="Forget this grab so it re-downloads on the next scan"
+                title={t('downloads.vdlHistory.redownloadTitle', {
+                  defaultValue: 'Forget this grab so it re-downloads on the next scan',
+                })}
                 disabled={busy}
                 onClick={onRedownload}
               >
-                &#8635; Re-download
+                &#8635; {t('downloads.vdlHistory.redownload', { defaultValue: 'Re-download' })}
               </button>
               {canBlockRelease ? (
                 <button
                   type="button"
                   className="vdh-redl vdh-block"
-                  title="Never pick this exact release again"
+                  title={t('downloads.vdlHistory.blockReleaseTitle', {
+                    defaultValue: 'Never pick this exact release again',
+                  })}
                   disabled={busy || blocked !== null}
                   onClick={onBlockRelease}
                 >
-                  {blocked === 'release' ? 'Blocked' : <>&#8856; Block release</>}
+                  {blocked === 'release' ? (
+                    t('downloads.vdlHistory.releaseBlocked', { defaultValue: 'Blocked' })
+                  ) : (
+                    <>
+                      &#8856;{' '}
+                      {t('downloads.vdlHistory.blockRelease', { defaultValue: 'Block release' })}
+                    </>
+                  )}
                 </button>
               ) : null}
               {canBlockUploader ? (
                 <button
                   type="button"
                   className="vdh-redl vdh-block"
-                  title={`Never grab from this uploader (${item.username}) again`}
+                  title={t('downloads.vdlHistory.blockUploaderTitle', {
+                    defaultValue: 'Never grab from this uploader ({{username}}) again',
+                    username: item.username,
+                  })}
                   disabled={busy || blocked === 'uploader'}
                   onClick={onBlockUploader}
                 >
-                  {blocked === 'uploader' ? 'Uploader blocked' : <>&#8856; Block uploader</>}
+                  {blocked === 'uploader' ? (
+                    t('downloads.vdlHistory.uploaderBlocked', { defaultValue: 'Uploader blocked' })
+                  ) : (
+                    <>
+                      &#8856;{' '}
+                      {t('downloads.vdlHistory.blockUploader', { defaultValue: 'Block uploader' })}
+                    </>
+                  )}
                 </button>
               ) : null}
             </div>
@@ -236,6 +308,7 @@ export function VdlHistoryModal({
   /** an admin: clearing and forgetting history. a member reads their own grabs. */
   canManage?: boolean;
 }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<VdlHistoryTab>('all');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -330,15 +403,30 @@ export function VdlHistoryModal({
     const go =
       typeof window.showConfirmDialog === 'function'
         ? await window.showConfirmDialog({
-            title: 'Clear download history',
-            message: 'Forget the entire download history? Items still wanted may re-download.',
-            confirmText: 'Clear',
+            title: t('downloads.vdlHistory.clearConfirmTitle', {
+              defaultValue: 'Clear download history',
+            }),
+            message: t('downloads.vdlHistory.clearConfirmMessage', {
+              defaultValue:
+                'Forget the entire download history? Items still wanted may re-download.',
+            }),
+            confirmText: t('downloads.vdlHistory.clear', { defaultValue: 'Clear' }),
             destructive: true,
           })
-        : window.confirm('Clear the entire download history?');
+        : window.confirm(
+            t('downloads.vdlHistory.clearConfirmFallback', {
+              defaultValue: 'Clear the entire download history?',
+            }),
+          );
     if (!go) return;
     const r = await clearVideoHistory();
-    toast(`Cleared ${Number(r?.removed ?? 0)} from history`, 'info');
+    toast(
+      t('downloads.vdlHistory.clearedToast', {
+        defaultValue: 'Cleared {{removed}} from history',
+        removed: Number(r?.removed ?? 0),
+      }),
+      'info',
+    );
     setPage(1);
     void load(1, search, tab, false);
   };
@@ -378,7 +466,17 @@ export function VdlHistoryModal({
     );
   }
 
-  const sub = `${counts.total} grab${counts.total === 1 ? '' : 's'} · ${counts.movie} movies · ${counts.show} episodes · ${counts.youtube} youtube`;
+  const sub = t('downloads.vdlHistory.summary', {
+    count: counts.total,
+    defaultValue_one:
+      '{{count}} grab · {{movies}} movies · {{episodes}} episodes · {{youtube}} youtube',
+    defaultValue_other:
+      '{{count}} grabs · {{movies}} movies · {{episodes}} episodes · {{youtube}} youtube',
+    movies: counts.movie,
+    episodes: counts.show,
+    youtube: counts.youtube,
+  });
+  const tabs = historyTabs(t);
 
   return (
     <div
@@ -387,34 +485,46 @@ export function VdlHistoryModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="vdh-modal" role="dialog" aria-modal="true" aria-label="Download history">
+      <div
+        className="vdh-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('downloads.vdlHistory.modalAriaLabel', { defaultValue: 'Download history' })}
+      >
         <div className="vdh-head">
           <div className="vdh-head-titles">
-            <h2 className="vdh-title">Download History</h2>
+            <h2 className="vdh-title">
+              {t('downloads.groups.downloadHistory', { defaultValue: 'Download History' })}
+            </h2>
             <p className="vdh-sub">{sub}</p>
           </div>
-          <button type="button" className="vdh-close" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className="vdh-close"
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             &times;
           </button>
         </div>
         <div className="vdh-toolbar">
           <div className="vdh-tabs" role="tablist">
-            {TABS.map((t) => (
+            {tabs.map((tabItem) => (
               <button
-                key={t.value}
+                key={tabItem.value}
                 type="button"
                 role="tab"
-                aria-selected={tab === t.value}
-                className={`vdh-tab${tab === t.value ? ' vdh-tab--on' : ''}`}
-                onClick={() => selectTab(t.value)}
+                aria-selected={tab === tabItem.value}
+                className={`vdh-tab${tab === tabItem.value ? ' vdh-tab--on' : ''}`}
+                onClick={() => selectTab(tabItem.value)}
               >
-                {t.label}{' '}
+                {tabItem.label}{' '}
                 <span className="vdh-tab-n">
-                  {t.value === 'all'
+                  {tabItem.value === 'all'
                     ? counts.total
-                    : t.value === 'movie'
+                    : tabItem.value === 'movie'
                       ? counts.movie
-                      : t.value === 'show'
+                      : tabItem.value === 'show'
                         ? counts.show
                         : counts.youtube}
                 </span>
@@ -438,7 +548,9 @@ export function VdlHistoryModal({
             <input
               type="text"
               className="vdh-search-input"
-              placeholder="Search history…"
+              placeholder={t('downloads.vdlHistory.searchPlaceholder', {
+                defaultValue: 'Search history…',
+              })}
               autoComplete="off"
               spellCheck="false"
               value={searchInput}
@@ -449,10 +561,12 @@ export function VdlHistoryModal({
             <button
               type="button"
               className="vdh-clear"
-              title="Clear the whole download history"
+              title={t('downloads.vdlHistory.clearTitle', {
+                defaultValue: 'Clear the whole download history',
+              })}
               onClick={() => void onClear()}
             >
-              Clear
+              {t('downloads.vdlHistory.clear', { defaultValue: 'Clear' })}
             </button>
           ) : null}
         </div>
@@ -460,11 +574,19 @@ export function VdlHistoryModal({
           {items.length === 0 && !loading ? (
             <div className="vdh-empty">
               <div className="vdh-empty-ic">📦</div>
-              <div className="vdh-empty-t">{search ? 'No matches' : 'Nothing here yet'}</div>
+              <div className="vdh-empty-t">
+                {search
+                  ? t('downloads.vdlHistory.emptyNoMatches', { defaultValue: 'No matches' })
+                  : t('downloads.vdlHistory.emptyNothing', { defaultValue: 'Nothing here yet' })}
+              </div>
               <div className="vdh-empty-s">
                 {search
-                  ? 'Try a different search.'
-                  : 'Grabs you complete will be recorded here forever.'}
+                  ? t('downloads.vdlHistory.emptyNoMatchesHint', {
+                      defaultValue: 'Try a different search.',
+                    })
+                  : t('downloads.vdlHistory.emptyNothingHint', {
+                      defaultValue: 'Grabs you complete will be recorded here forever.',
+                    })}
               </div>
             </div>
           ) : (
@@ -474,7 +596,7 @@ export function VdlHistoryModal({
         {page < totalPages ? (
           <div className="vdh-foot">
             <button type="button" className="vdh-more" onClick={loadMore} disabled={loading}>
-              Load more
+              {t('downloads.vdlHistory.loadMore', { defaultValue: 'Load more' })}
             </button>
           </div>
         ) : null}

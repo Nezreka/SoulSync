@@ -11,7 +11,11 @@
  * eternal spinner and the user had no way to see what was wrong.
  */
 
+import type { TFunction } from 'i18next';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { ClientAction, ClientFetch, ClientLinks } from '../-adl.api';
 import type {
@@ -110,12 +114,18 @@ function healthOf(s: ClientState<unknown>): Health {
   return s.overview.connected ? 'ok' : 'bad';
 }
 
-const HEALTH_TEXT: Record<Health, string> = {
-  wait: 'checking…',
-  ok: 'connected',
-  bad: 'unreachable',
-  off: 'not configured',
-};
+function healthText(health: Health, t: TFunction = i18nT): string {
+  switch (health) {
+    case 'wait':
+      return t('downloads.clients.healthWait', { defaultValue: 'checking…' });
+    case 'ok':
+      return t('downloads.clients.healthOk', { defaultValue: 'connected' });
+    case 'bad':
+      return t('downloads.clients.healthBad', { defaultValue: 'unreachable' });
+    default:
+      return t('downloads.clients.healthOff', { defaultValue: 'not configured' });
+  }
+}
 
 function speedText(bytesPerSec: number): string {
   if (!bytesPerSec) return '';
@@ -138,11 +148,23 @@ function etaSeconds(seconds: number | null | undefined): number | null {
   return seconds;
 }
 
-function etaText(seconds: number | null | undefined): string {
+function etaText(seconds: number | null | undefined, t: TFunction = i18nT): string {
   if (!seconds || seconds <= 0 || seconds >= NO_ESTIMATE_SECONDS) return '';
-  if (seconds < 60) return `${Math.round(seconds)}s left`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m left`;
-  return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m left`;
+  if (seconds < 60)
+    return t('downloads.clients.etaSecondsLeft', {
+      defaultValue: '{{n}}s left',
+      n: Math.round(seconds),
+    });
+  if (seconds < 3600)
+    return t('downloads.clients.etaMinutesLeft', {
+      defaultValue: '{{n}}m left',
+      n: Math.round(seconds / 60),
+    });
+  return t('downloads.clients.etaHoursMinutesLeft', {
+    defaultValue: '{{h}}h {{m}}m left',
+    h: Math.floor(seconds / 3600),
+    m: Math.round((seconds % 3600) / 60),
+  });
 }
 
 /** normalize a client's state string into one of the css-known buckets. */
@@ -158,35 +180,56 @@ function stateBucket(state: string): string {
   return 'other';
 }
 
-const STATE_WORDS: Record<string, string> = {
-  downloading: 'Downloading',
-  queued: 'Queued',
-  seeding: 'Seeding',
-  completed: 'Complete',
-  paused: 'Paused',
-  stalled: 'Stalled',
-  error: 'Error',
-};
-
 /** The state in plain words. A download with nothing moving and nothing done
  * is waiting on peers, which "downloading" would hide. */
-function stateWords(state: string, progress: number, speed: number): string {
+function stateWords(state: string, progress: number, speed: number, t: TFunction = i18nT): string {
   const bucket = stateBucket(state);
-  if (bucket === 'downloading' && !speed && pct(progress) === 0) return 'Waiting for peers';
-  return STATE_WORDS[bucket] ?? state;
+  if (bucket === 'downloading' && !speed && pct(progress) === 0)
+    return t('downloads.clients.stateWaitingForPeers', { defaultValue: 'Waiting for peers' });
+  switch (bucket) {
+    case 'downloading':
+      return t('downloads.clients.stateDownloading', { defaultValue: 'Downloading' });
+    case 'queued':
+      return t('downloads.clients.stateQueued', { defaultValue: 'Queued' });
+    case 'seeding':
+      return t('downloads.clients.stateSeeding', { defaultValue: 'Seeding' });
+    case 'completed':
+      return t('downloads.clients.stateComplete', { defaultValue: 'Complete' });
+    case 'paused':
+      return t('downloads.clients.statePaused', { defaultValue: 'Paused' });
+    case 'stalled':
+      return t('downloads.clients.stateStalled', { defaultValue: 'Stalled' });
+    case 'error':
+      return t('downloads.clients.stateError', { defaultValue: 'Error' });
+    default:
+      return state;
+  }
 }
 
-const KIND_LABELS: Record<string, string> = {
-  movie: 'Movie',
-  show: 'TV',
-  episode: 'Episode',
-  season: 'Season',
-  video: 'Video',
-  game: 'Game',
-  audiobook: 'Audiobook',
-  album: 'Album',
-  track: 'Track',
-};
+function kindLabel(kind: string, t: TFunction = i18nT): string {
+  switch (kind) {
+    case 'movie':
+      return t('downloads.clients.kindMovie', { defaultValue: 'Movie' });
+    case 'show':
+      return t('downloads.clients.kindShow', { defaultValue: 'TV' });
+    case 'episode':
+      return t('downloads.clients.kindEpisode', { defaultValue: 'Episode' });
+    case 'season':
+      return t('downloads.clients.kindSeason', { defaultValue: 'Season' });
+    case 'video':
+      return t('downloads.clients.kindVideo', { defaultValue: 'Video' });
+    case 'game':
+      return t('downloads.clients.kindGame', { defaultValue: 'Game' });
+    case 'audiobook':
+      return t('downloads.clients.kindAudiobook', { defaultValue: 'Audiobook' });
+    case 'album':
+      return t('downloads.clients.kindAlbum', { defaultValue: 'Album' });
+    case 'track':
+      return t('downloads.clients.kindTrack', { defaultValue: 'Track' });
+    default:
+      return '';
+  }
+}
 
 function KindIcon({ kind }: { kind?: string }) {
   const common = {
@@ -246,10 +289,16 @@ function KindIcon({ kind }: { kind?: string }) {
 
 /** what SoulSync knows this download as. nothing for one it didn't send. */
 function SoulsyncChip({ item }: { item: { soulsync?: { kind?: string; title?: string } } }) {
+  const { t } = useTranslation();
   if (!item.soulsync) return null;
-  const kind = item.soulsync.kind ? KIND_LABELS[item.soulsync.kind] : '';
+  const kind = item.soulsync.kind ? kindLabel(item.soulsync.kind, t) : '';
   return (
-    <span className="dlc-tag dlc-tag-hq dlc-owner" title="SoulSync is following this download">
+    <span
+      className="dlc-tag dlc-tag-hq dlc-owner"
+      title={t('downloads.clients.soulsyncChipTitle', {
+        defaultValue: 'SoulSync is following this download',
+      })}
+    >
       {kind ? `SoulSync · ${kind}` : 'SoulSync'}
     </span>
   );
@@ -290,11 +339,19 @@ export function categoryCounts<T extends { category?: string | null }>(
   );
 }
 
-const OWNER_CHOICES: { key: OwnerFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'soulsync', label: "SoulSync's" },
-  { key: 'external', label: 'Not in SoulSync' },
-];
+function ownerChoices(t: TFunction = i18nT): { key: OwnerFilter; label: string }[] {
+  return [
+    { key: 'all', label: t('downloads.clients.ownerAll', { defaultValue: 'All' }) },
+    {
+      key: 'soulsync',
+      label: t('downloads.clients.ownerSoulsync', { defaultValue: "SoulSync's" }),
+    },
+    {
+      key: 'external',
+      label: t('downloads.clients.ownerExternal', { defaultValue: 'Not in SoulSync' }),
+    },
+  ];
+}
 
 interface ViewAccessors<T> {
   name: (item: T) => string;
@@ -381,16 +438,28 @@ function CountChips<V extends string>({
   );
 }
 
-const STATE_CHIP_LABELS: Record<string, string> = {
-  downloading: 'Downloading',
-  queued: 'Queued',
-  seeding: 'Seeding',
-  paused: 'Paused',
-  stalled: 'Stalled',
-  completed: 'Complete',
-  error: 'Errors',
-  other: 'Other',
-};
+function stateChipLabel(bucket: string, t: TFunction = i18nT): string {
+  switch (bucket) {
+    case 'downloading':
+      return t('downloads.clients.stateDownloading', { defaultValue: 'Downloading' });
+    case 'queued':
+      return t('downloads.clients.stateQueued', { defaultValue: 'Queued' });
+    case 'seeding':
+      return t('downloads.clients.stateSeeding', { defaultValue: 'Seeding' });
+    case 'paused':
+      return t('downloads.clients.statePaused', { defaultValue: 'Paused' });
+    case 'stalled':
+      return t('downloads.clients.stateStalled', { defaultValue: 'Stalled' });
+    case 'completed':
+      return t('downloads.clients.stateComplete', { defaultValue: 'Complete' });
+    case 'error':
+      return t('downloads.clients.chipErrors', { defaultValue: 'Errors' });
+    case 'other':
+      return t('downloads.clients.chipOther', { defaultValue: 'Other' });
+    default:
+      return bucket;
+  }
+}
 
 function ClientToolbar({
   lead,
@@ -428,16 +497,17 @@ function ClientToolbar({
   category?: string;
   onCategory?: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   const showCategories = Boolean(categories?.some(([name]) => name) && onCategory);
   const total = [...stateOf.values()].reduce((a, b) => a + b, 0);
   return (
     <div className="dlc-toolbar">
       {lead}
       <CountChips
-        label="Whose downloads"
+        label={t('downloads.clients.toolbarOwnerLabel', { defaultValue: 'Whose downloads' })}
         value={owner}
         onChange={onOwner}
-        options={OWNER_CHOICES.map((c) => ({
+        options={ownerChoices(t).map((c) => ({
           value: c.key,
           label: c.label,
           count: ownerCounts[c.key],
@@ -445,15 +515,19 @@ function ClientToolbar({
       />
       <span className="dlc-vsep" aria-hidden="true" />
       <CountChips
-        label="State"
+        label={t('downloads.clients.toolbarStateLabel', { defaultValue: 'State' })}
         value={stateFilter}
         // a second click on the active state goes back to everything
         onChange={(v) => onStateFilter(v === stateFilter && v !== 'all' ? 'all' : v)}
         options={[
-          { value: 'all', label: 'Any state', count: total },
+          {
+            value: 'all',
+            label: t('downloads.clients.anyState', { defaultValue: 'Any state' }),
+            count: total,
+          },
           ...STATE_CHIP_ORDER.filter((bucket) => stateOf.get(bucket)).map((bucket) => ({
             value: bucket,
-            label: STATE_CHIP_LABELS[bucket] ?? bucket,
+            label: stateChipLabel(bucket, t),
             count: stateOf.get(bucket) ?? 0,
             bad: bucket === 'error' || bucket === 'stalled',
           })),
@@ -475,8 +549,8 @@ function ClientToolbar({
         <input
           type="text"
           className="dlc-search-input"
-          placeholder="Filter by name"
-          aria-label="Filter by name"
+          placeholder={t('downloads.clients.filterByName', { defaultValue: 'Filter by name' })}
+          aria-label={t('downloads.clients.filterByName', { defaultValue: 'Filter by name' })}
           value={search}
           onChange={(event) => onSearch(event.target.value)}
         />
@@ -484,32 +558,46 @@ function ClientToolbar({
       {showCategories ? (
         <select
           className="dlc-select"
-          title="The download client's own category"
-          aria-label="Category"
+          title={t('downloads.clients.categoryTitle', {
+            defaultValue: "The download client's own category",
+          })}
+          aria-label={t('downloads.clients.categoryLabel', { defaultValue: 'Category' })}
           value={category}
           onChange={(event) => onCategory?.(event.target.value)}
         >
-          <option value={ALL_CATEGORIES}>All categories</option>
+          <option value={ALL_CATEGORIES}>
+            {t('downloads.clients.allCategories', { defaultValue: 'All categories' })}
+          </option>
           {categories?.map(([name, count]) => (
             <option key={name || '(none)'} value={name}>
-              {name || 'No category'} ({count})
+              {name || t('downloads.clients.noCategory', { defaultValue: 'No category' })} ({count})
             </option>
           ))}
         </select>
       ) : null}
       <select
         className="dlc-select"
-        aria-label="Sort"
+        aria-label={t('downloads.clients.sortLabel', { defaultValue: 'Sort' })}
         value={sort}
         onChange={(event) => onSort(event.target.value as ClientSort)}
       >
-        <option value="default">Client order</option>
-        <option value="speed">Fastest first</option>
-        <option value="progress">Most complete</option>
-        <option value="name">Name</option>
-        <option value="size">Largest</option>
+        <option value="default">
+          {t('downloads.clients.sortClientOrder', { defaultValue: 'Client order' })}
+        </option>
+        <option value="speed">
+          {t('downloads.clients.sortFastest', { defaultValue: 'Fastest first' })}
+        </option>
+        <option value="progress">
+          {t('downloads.clients.sortMostComplete', { defaultValue: 'Most complete' })}
+        </option>
+        <option value="name">{t('downloads.clients.sortName', { defaultValue: 'Name' })}</option>
+        <option value="size">
+          {t('downloads.clients.sortLargest', { defaultValue: 'Largest' })}
+        </option>
       </select>
-      <span className="dlc-toolbar-count">{shown} shown</span>
+      <span className="dlc-toolbar-count">
+        {t('downloads.clients.shownCount', { defaultValue: '{{n}} shown', n: shown })}
+      </span>
     </div>
   );
 }
@@ -533,6 +621,7 @@ function AddBox({
   onAdd: (url: string) => Promise<boolean>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = () => {
@@ -562,10 +651,17 @@ function AddBox({
         }}
       />
       <DlButton primary disabled={busy || !url.trim()} onClick={submit}>
-        {busy ? 'Adding…' : 'Add'}
+        {busy
+          ? t('downloads.clients.adding', { defaultValue: 'Adding…' })
+          : t('downloads.clients.add', { defaultValue: 'Add' })}
       </DlButton>
-      <DlButton title="Close without adding" onClick={onClose}>
-        Cancel
+      <DlButton
+        title={t('downloads.clients.closeWithoutAdding', {
+          defaultValue: 'Close without adding',
+        })}
+        onClick={onClose}
+      >
+        {t('common.action.cancel', { defaultValue: 'Cancel' })}
       </DlButton>
     </div>
   );
@@ -598,10 +694,78 @@ const MONO_KEYS = new Set([
   'Transfer id',
 ]);
 
-function durationText(seconds: number | null | undefined): string {
+/** The label shown for a detail key. The keys themselves stay the internal
+ * English names WHERE_KEYS and MONO_KEYS match on. */
+function detailLabel(key: string, t: TFunction = i18nT): string {
+  switch (key) {
+    case 'Remote path':
+      return t('downloads.clients.detailRemotePath', { defaultValue: 'Remote path' });
+    case 'Local file':
+      return t('downloads.clients.detailLocalFile', { defaultValue: 'Local file' });
+    case 'Save path':
+      return t('downloads.clients.detailSavePath', { defaultValue: 'Save path' });
+    case 'Content path':
+      return t('downloads.clients.detailContentPath', { defaultValue: 'Content path' });
+    case 'Staging path':
+      return t('downloads.clients.detailStagingPath', { defaultValue: 'Staging path' });
+    case 'Category':
+      return t('downloads.clients.detailCategory', { defaultValue: 'Category' });
+    case 'Hash':
+      return t('downloads.clients.detailHash', { defaultValue: 'Hash' });
+    case 'Job id':
+      return t('downloads.clients.detailJobId', { defaultValue: 'Job id' });
+    case 'Transfer id':
+      return t('downloads.clients.detailTransferId', { defaultValue: 'Transfer id' });
+    case 'Peer':
+      return t('downloads.clients.detailPeer', { defaultValue: 'Peer' });
+    case 'Uploader':
+      return t('downloads.clients.detailUploader', { defaultValue: 'Uploader' });
+    case 'State':
+      return t('downloads.clients.detailState', { defaultValue: 'State' });
+    case 'Size':
+      return t('downloads.clients.detailSize', { defaultValue: 'Size' });
+    case 'Transferred':
+      return t('downloads.clients.detailTransferred', { defaultValue: 'Transferred' });
+    case 'Downloaded':
+      return t('downloads.clients.detailDownloaded', { defaultValue: 'Downloaded' });
+    case 'Speed':
+      return t('downloads.clients.detailSpeed', { defaultValue: 'Speed' });
+    case 'Down speed':
+      return t('downloads.clients.detailDownSpeed', { defaultValue: 'Down speed' });
+    case 'Up speed':
+      return t('downloads.clients.detailUpSpeed', { defaultValue: 'Up speed' });
+    case 'Time left':
+      return t('downloads.clients.detailTimeLeft', { defaultValue: 'Time left' });
+    case 'Seeding time':
+      return t('downloads.clients.detailSeedingTime', { defaultValue: 'Seeding time' });
+    case 'Seeders':
+      return t('downloads.clients.detailSeeders', { defaultValue: 'Seeders' });
+    case 'Peers':
+      return t('downloads.clients.detailPeers', { defaultValue: 'Peers' });
+    case 'Ratio':
+      return t('downloads.clients.detailRatio', { defaultValue: 'Ratio' });
+    case 'Indexer':
+      return t('downloads.clients.detailIndexer', { defaultValue: 'Indexer' });
+    case 'Tracker':
+      return t('downloads.clients.detailTracker', { defaultValue: 'Tracker' });
+    default:
+      // 'SoulSync' is a brand, 'ETA' a technical token; anything unknown stays as is
+      return key;
+  }
+}
+
+function durationText(seconds: number | null | undefined, t: TFunction = i18nT): string {
   if (!seconds || seconds <= 0) return '';
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`;
+  if (seconds < 3600)
+    return t('downloads.clients.durationMinutes', {
+      defaultValue: '{{n}}m',
+      n: Math.round(seconds / 60),
+    });
+  return t('downloads.clients.durationHoursMinutes', {
+    defaultValue: '{{h}}h {{m}}m',
+    h: Math.floor(seconds / 3600),
+    m: Math.round((seconds % 3600) / 60),
+  });
 }
 
 interface MenuAction {
@@ -668,13 +832,14 @@ function ClientRow({
   /** the bulk-match select box, on a download SoulSync doesn't follow */
   select?: { checked: boolean; onChange: () => void; label: string };
 }) {
+  const { t } = useTranslation();
   const bucket = stateBucket(state);
   const shown = details.filter(([, value]) => value != null && String(value).trim() !== '');
   const heading = title || name;
   const percent = Math.round(pct(progress));
   const moving = bucket === 'downloading' && percent > 0 && percent < 100;
   const toFact = ([k, v]: [string, string | null | undefined]): DlFact => [
-    k,
+    detailLabel(k, t),
     String(v),
     MONO_KEYS.has(k) ? { mono: true, copy: String(v) } : undefined,
   ];
@@ -755,7 +920,10 @@ function ClientRow({
               danger: m.danger,
               onSelect: m.onSelect,
             }))}
-            label={`More actions for ${heading}`}
+            label={t('downloads.clients.moreActionsFor', {
+              defaultValue: 'More actions for {{name}}',
+              name: heading,
+            })}
           />
         </div>
         {moving || bucket === 'seeding' ? (
@@ -772,11 +940,15 @@ function ClientRow({
           {error ? <div className="dlc-sheet-error">{error}</div> : null}
           <div className="dlc-sheet-cols">
             <section>
-              <h4 className="dlc-sheet-h">Transfer</h4>
+              <h4 className="dlc-sheet-h">
+                {t('downloads.clients.sheetTransfer', { defaultValue: 'Transfer' })}
+              </h4>
               <DlFacts facts={transfer} />
             </section>
             <section>
-              <h4 className="dlc-sheet-h">Where</h4>
+              <h4 className="dlc-sheet-h">
+                {t('downloads.clients.sheetWhere', { defaultValue: 'Where' })}
+              </h4>
               <DlFacts facts={where} />
             </section>
           </div>
@@ -786,19 +958,29 @@ function ClientRow({
   );
 }
 
-const CLIENT_NAMES: Record<ClientSubTab, string> = {
-  soulseek: 'Soulseek',
-  torrent: 'torrent client',
-  usenet: 'usenet client',
-};
-const CLIENT_PITCH: Record<ClientSubTab, string> = {
-  soulseek:
-    'Connect slskd and its transfers show up here: what SoulSync is pulling, what other people are pulling from you.',
-  torrent:
-    'Connect qBittorrent, Transmission, Deluge or aria2 and its torrents show up here, next to Soulseek. SoulSync can then grab releases from your indexers too.',
-  usenet:
-    'Connect SABnzbd or NZBGet and its queue shows up here, next to Soulseek and your torrent client. SoulSync can then grab from your indexers too.',
-};
+function clientName(tab: ClientSubTab, t: TFunction = i18nT): string {
+  if (tab === 'soulseek') return 'Soulseek';
+  return tab === 'torrent'
+    ? t('downloads.clients.clientNameTorrent', { defaultValue: 'torrent client' })
+    : t('downloads.clients.clientNameUsenet', { defaultValue: 'usenet client' });
+}
+
+function clientPitch(tab: ClientSubTab, t: TFunction = i18nT): string {
+  if (tab === 'soulseek')
+    return t('downloads.clients.pitchSoulseek', {
+      defaultValue:
+        'Connect slskd and its transfers show up here: what SoulSync is pulling, what other people are pulling from you.',
+    });
+  return tab === 'torrent'
+    ? t('downloads.clients.pitchTorrent', {
+        defaultValue:
+          'Connect qBittorrent, Transmission, Deluge or aria2 and its torrents show up here, next to Soulseek. SoulSync can then grab releases from your indexers too.',
+      })
+    : t('downloads.clients.pitchUsenet', {
+        defaultValue:
+          'Connect SABnzbd or NZBGet and its queue shows up here, next to Soulseek and your torrent client. SoulSync can then grab from your indexers too.',
+      });
+}
 
 const PlugIcon = (
   <svg
@@ -830,15 +1012,32 @@ function EmptyState({
   noun: string;
   onSettings: () => void;
 }) {
-  if (health === 'wait') return <div className="dlc-loading">Checking the client…</div>;
+  const { t } = useTranslation();
+  if (health === 'wait')
+    return (
+      <div className="dlc-loading">
+        {t('downloads.clients.checkingClient', { defaultValue: 'Checking the client…' })}
+      </div>
+    );
   if (overview === null) {
     // every fetch so far failed. say WHY instead of spinning forever
     return (
       <div className="dlc-emptycard">
         <DlGlyph tone="bad">{WarnIcon}</DlGlyph>
         <div>
-          <h3>Couldn&apos;t ask the SoulSync server</h3>
-          <p>{fetchError || 'The request failed.'} It tries again every 10 seconds.</p>
+          <h3>
+            {t('downloads.clients.cantAskServer', {
+              defaultValue: "Couldn't ask the SoulSync server",
+            })}
+          </h3>
+          <p>
+            {t('downloads.clients.requestFailedRetry', {
+              defaultValue: '{{error}} It tries again every 10 seconds.',
+              error:
+                fetchError ||
+                t('downloads.clients.requestFailed', { defaultValue: 'The request failed.' }),
+            })}
+          </p>
         </div>
       </div>
     );
@@ -848,10 +1047,15 @@ function EmptyState({
       <div className="dlc-emptycard">
         <DlGlyph>{PlugIcon}</DlGlyph>
         <div>
-          <h3>No {CLIENT_NAMES[tab]} connected</h3>
-          <p>{CLIENT_PITCH[tab]}</p>
+          <h3>
+            {t('downloads.clients.noClientConnected', {
+              defaultValue: 'No {{client}} connected',
+              client: clientName(tab, t),
+            })}
+          </h3>
+          <p>{clientPitch(tab, t)}</p>
           <DlButton primary onClick={onSettings}>
-            Set it up in Settings
+            {t('downloads.clients.setItUp', { defaultValue: 'Set it up in Settings' })}
           </DlButton>
         </div>
       </div>
@@ -862,17 +1066,37 @@ function EmptyState({
       <div className="dlc-emptycard">
         <DlGlyph tone="bad">{WarnIcon}</DlGlyph>
         <div>
-          <h3>Can&apos;t reach the {CLIENT_NAMES[tab]}</h3>
+          <h3>
+            {t('downloads.clients.cantReachClient', {
+              defaultValue: "Can't reach the {{client}}",
+              client: clientName(tab, t),
+            })}
+          </h3>
           <p>
-            {overview.error || 'It is set up, but it is not answering.'} SoulSync tries again every
-            10 seconds.
+            {t('downloads.clients.notAnsweringRetry', {
+              defaultValue: '{{error}} SoulSync tries again every 10 seconds.',
+              error:
+                overview.error ||
+                t('downloads.clients.notAnswering', {
+                  defaultValue: 'It is set up, but it is not answering.',
+                }),
+            })}
           </p>
-          <DlButton onClick={onSettings}>Check the connection</DlButton>
+          <DlButton onClick={onSettings}>
+            {t('downloads.clients.checkConnection', { defaultValue: 'Check the connection' })}
+          </DlButton>
         </div>
       </div>
     );
   }
-  return <div className="dlc-empty-line">No {noun} right now. All quiet.</div>;
+  return (
+    <div className="dlc-empty-line">
+      {t('downloads.clients.emptyLine', {
+        defaultValue: 'No {{noun}} right now. All quiet.',
+        noun,
+      })}
+    </div>
+  );
 }
 
 /** Which tracker a torrent is on, for its row (#2123): the indexer soulsync
@@ -893,24 +1117,33 @@ export function clientState(item: { state: string; paused?: boolean | null }): s
 function clientActions(
   item: { id: string; name: string; state: string; paused?: boolean | null },
   onAction: (id: string, action: ClientAction, deleteFiles: boolean) => void,
+  t: TFunction = i18nT,
 ): MenuAction[] {
   // an errored download restarts the same way a paused one does
   const paused = ['paused', 'error'].includes(stateBucket(clientState(item)));
   return [
     {
-      label: paused ? 'Resume' : 'Pause',
+      label: paused
+        ? t('downloads.clients.actionResume', { defaultValue: 'Resume' })
+        : t('downloads.clients.actionPause', { defaultValue: 'Pause' }),
       onSelect: () => onAction(item.id, paused ? 'resume' : 'pause', false),
     },
     {
-      label: 'Remove…',
+      label: t('downloads.clients.actionRemoveMenu', { defaultValue: 'Remove…' }),
       danger: true,
       onSelect: () => {
         void (async () => {
           const withFiles = await window.showConfirmDialog?.({
-            title: 'Remove Download',
-            message: `Remove "${item.name}" from the client? Choose whether the downloaded files are deleted too.`,
-            confirmText: 'Remove + delete files',
-            cancelText: 'Remove only',
+            title: t('downloads.clients.removeTitle', { defaultValue: 'Remove Download' }),
+            message: t('downloads.clients.removeMessage', {
+              defaultValue:
+                'Remove "{{name}}" from the client? Choose whether the downloaded files are deleted too.',
+              name: item.name,
+            }),
+            confirmText: t('downloads.clients.removeWithFiles', {
+              defaultValue: 'Remove + delete files',
+            }),
+            cancelText: t('downloads.clients.removeOnly', { defaultValue: 'Remove only' }),
             destructive: true,
           });
           // ESC closes the dialog and resolves undefined - do nothing then.
@@ -925,6 +1158,7 @@ function clientActions(
 /* ── the tab ─────────────────────────────────────────────────────────────── */
 
 export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
+  const { t } = useTranslation();
   const slskd = useClientPoll<ClientSlskdItem>(fetchSlskdClient);
   const torrent = useClientPoll<ClientTorrentItem>(fetchTorrentClient);
   const usenet = useClientPoll<ClientUsenetItem>(fetchUsenetClient);
@@ -996,14 +1230,37 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       try {
         const data = await call();
         if (data.success) {
-          toast(data.done !== undefined ? `${label}: ${data.done} ok` : `${label} ok`, 'success');
-        } else toast(data.error || `${label} failed`, 'error');
+          toast(
+            data.done !== undefined
+              ? t('downloads.clients.toastResultCount', {
+                  defaultValue: '{{label}}: {{n}} ok',
+                  label,
+                  n: data.done,
+                })
+              : t('downloads.clients.toastResultOk', { defaultValue: '{{label}} ok', label }),
+            'success',
+          );
+        } else
+          toast(
+            data.error ||
+              t('downloads.clients.toastResultFailed', {
+                defaultValue: '{{label}} failed',
+                label,
+              }),
+            'error',
+          );
       } catch {
-        toast(`${label} failed`, 'error');
+        toast(
+          t('downloads.clients.toastResultFailed', {
+            defaultValue: '{{label}} failed',
+            label,
+          }),
+          'error',
+        );
       }
       void reload();
     },
-    [],
+    [t],
   );
 
   const pills: {
@@ -1012,8 +1269,16 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
     state: ClientState<unknown>;
   }[] = [
     { key: 'soulseek', label: 'Soulseek', state: slskd },
-    { key: 'torrent', label: 'Torrents', state: torrent },
-    { key: 'usenet', label: 'Usenet', state: usenet },
+    {
+      key: 'torrent',
+      label: t('downloads.clients.pillTorrents', { defaultValue: 'Torrents' }),
+      state: torrent,
+    },
+    {
+      key: 'usenet',
+      label: t('downloads.clients.pillUsenet', { defaultValue: 'Usenet' }),
+      state: usenet,
+    },
   ];
 
   const activeState = tab === 'soulseek' ? slskd : tab === 'torrent' ? torrent : usenet;
@@ -1087,10 +1352,12 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
   const matchButton = (target: MatchTarget) => (
     <DlButton
       primary
-      title="Match it to your library and import it"
+      title={t('downloads.clients.matchTitle', {
+        defaultValue: 'Match it to your library and import it',
+      })}
       onClick={() => setMatching(target)}
     >
-      Match &amp; import
+      {t('downloads.clients.matchImport', { defaultValue: 'Match & import' })}
     </DlButton>
   );
 
@@ -1121,11 +1388,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
     const toggle = () => toggleCard(key);
     const matchable = !readOnly && !item.soulsync;
     const cancel: MenuAction = {
-      label: 'Cancel transfer',
+      label: t('downloads.clients.cancelTransfer', { defaultValue: 'Cancel transfer' }),
       danger: true,
       onSelect: () =>
         void runAction(
-          'Cancel',
+          t('common.action.cancel', { defaultValue: 'Cancel' }),
           () => slskdClientCancel(item.id, item.username, true),
           slskd.reload,
         ),
@@ -1134,15 +1401,25 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       <ClientRow
         key={`${readOnly ? 'up' : 'dl'}:${item.username}:${item.id}`}
         name={item.filename.split(/[\\/]/).pop() || item.filename}
-        sub={readOnly ? `to ${item.username}` : `from ${item.username}`}
+        sub={
+          readOnly
+            ? t('downloads.clients.transferTo', {
+                defaultValue: 'to {{username}}',
+                username: item.username,
+              })
+            : t('downloads.clients.transferFrom', {
+                defaultValue: 'from {{username}}',
+                username: item.username,
+              })
+        }
         kind={item.soulsync?.kind}
         state={item.state}
-        label={stateWords(item.state, item.progress, item.speed)}
+        label={stateWords(item.state, item.progress, item.speed, t)}
         progress={item.progress}
         detail={[
           item.size ? formatBytes(item.size) : '',
           speedText(item.speed),
-          etaText(item.time_remaining),
+          etaText(item.time_remaining, t),
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -1153,7 +1430,7 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
           ['Size', item.size ? formatBytes(item.size) : ''],
           ['Transferred', item.transferred ? formatBytes(item.transferred) : ''],
           ['Speed', speedText(item.speed)],
-          ['Time left', durationText(item.time_remaining)],
+          ['Time left', durationText(item.time_remaining, t)],
           ['Local file', item.file_path],
           ['Transfer id', item.id],
           ['SoulSync', item.soulsync?.title],
@@ -1179,7 +1456,7 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
     const expanded = openCards.has(key);
     const toggle = () => toggleCard(key);
     const tracked = Boolean(item.soulsync);
-    const actions = clientActions(item, onAction);
+    const actions = clientActions(item, onAction, t);
     return (
       <ClientRow
         key={item.id}
@@ -1187,7 +1464,7 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
         title={item.soulsync?.title || undefined}
         kind={item.soulsync?.kind}
         state={clientState(item)}
-        label={stateWords(clientState(item), item.progress, item.download_speed)}
+        label={stateWords(clientState(item), item.progress, item.download_speed, t)}
         error={item.error}
         progress={item.progress}
         detail={detail}
@@ -1210,7 +1487,10 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
             : {
                 checked: selected.has(key),
                 onChange: () => toggleSelected(key),
-                label: `Select ${item.name}`,
+                label: t('downloads.clients.selectItem', {
+                  defaultValue: 'Select {{name}}',
+                  name: item.name,
+                }),
               }
         }
         menu={tracked ? actions.slice(1) : actions}
@@ -1225,10 +1505,20 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       item,
       [
         item.size ? formatBytes(item.size) : '',
-        bucket === 'seeding' && item.ratio != null ? `ratio ${item.ratio.toFixed(2)}` : '',
+        bucket === 'seeding' && item.ratio != null
+          ? t('downloads.clients.torrentRatio', {
+              defaultValue: 'ratio {{ratio}}',
+              ratio: item.ratio.toFixed(2),
+            })
+          : '',
         speedText(item.download_speed),
-        bucket === 'downloading' ? etaText(item.eta) : '',
-        item.seeders ? `${item.seeders} seeders` : '',
+        bucket === 'downloading' ? etaText(item.eta, t) : '',
+        item.seeders
+          ? t('downloads.clients.torrentSeeders', {
+              defaultValue: '{{n}} seeders',
+              n: item.seeders,
+            })
+          : '',
         trackerName(item),
       ]
         .filter(Boolean)
@@ -1239,11 +1529,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
         ['Downloaded', item.downloaded ? formatBytes(item.downloaded) : ''],
         ['Down speed', speedText(item.download_speed)],
         ['Up speed', speedText(item.upload_speed)],
-        ['ETA', bucket === 'downloading' ? durationText(etaSeconds(item.eta)) : ''],
+        ['ETA', bucket === 'downloading' ? durationText(etaSeconds(item.eta), t) : ''],
         ['Seeders', item.seeders ? String(item.seeders) : ''],
         ['Peers', item.peers ? String(item.peers) : ''],
         ['Ratio', item.ratio != null ? item.ratio.toFixed(2) : ''],
-        ['Seeding time', durationText(item.seeding_time)],
+        ['Seeding time', durationText(item.seeding_time, t)],
         // the indexer soulsync grabbed it from, and the tracker the client talks to (#2123)
         ['Indexer', item.soulsync?.indexer],
         ['Tracker', item.tracker],
@@ -1254,7 +1544,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       ],
       (id, action, deleteFiles) =>
         void runAction(
-          action === 'remove' ? 'Remove' : action === 'pause' ? 'Pause' : 'Resume',
+          action === 'remove'
+            ? t('downloads.clients.actionRemove', { defaultValue: 'Remove' })
+            : action === 'pause'
+              ? t('downloads.clients.actionPause', { defaultValue: 'Pause' })
+              : t('downloads.clients.actionResume', { defaultValue: 'Resume' }),
           () => torrentClientAction(id, action, deleteFiles),
           torrent.reload,
         ),
@@ -1265,7 +1559,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
     jobRow(
       'usenet',
       item,
-      [item.size ? formatBytes(item.size) : '', speedText(item.download_speed), etaText(item.eta)]
+      [
+        item.size ? formatBytes(item.size) : '',
+        speedText(item.download_speed),
+        etaText(item.eta, t),
+      ]
         .filter(Boolean)
         .join(' · '),
       [
@@ -1273,7 +1571,7 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
         ['Size', item.size ? formatBytes(item.size) : ''],
         ['Downloaded', item.downloaded ? formatBytes(item.downloaded) : ''],
         ['Speed', speedText(item.download_speed)],
-        ['ETA', durationText(etaSeconds(item.eta))],
+        ['ETA', durationText(etaSeconds(item.eta), t)],
         ['Category', item.category],
         ['Save path', item.save_path],
         ['Staging path', item.incomplete_path],
@@ -1282,7 +1580,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       ],
       (id, action, deleteFiles) =>
         void runAction(
-          action === 'remove' ? 'Remove' : action === 'pause' ? 'Pause' : 'Resume',
+          action === 'remove'
+            ? t('downloads.clients.actionRemove', { defaultValue: 'Remove' })
+            : action === 'pause'
+              ? t('downloads.clients.actionPause', { defaultValue: 'Pause' })
+              : t('downloads.clients.actionResume', { defaultValue: 'Resume' }),
           () => usenetClientAction(id, action, deleteFiles),
           usenet.reload,
         ),
@@ -1336,17 +1638,29 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
               action,
             );
     const reload = tab === 'torrent' ? torrent.reload : usenet.reload;
-    void runAction(action === 'pause' ? 'Pause all' : 'Resume all', call, reload);
+    void runAction(
+      action === 'pause'
+        ? t('downloads.clients.pauseAll', { defaultValue: 'Pause all' })
+        : t('downloads.clients.resumeAll', { defaultValue: 'Resume all' }),
+      call,
+      reload,
+    );
   };
 
   const trimmedNote =
     tab === 'soulseek' && slskd.overview?.counts
       ? slskdView === 'uploads'
         ? (slskd.overview.counts.uploads_completed ?? 0) > 25
-          ? `${slskd.overview.counts.uploads_completed} completed trimmed - showing the active ones`
+          ? t('downloads.clients.trimmedActive', {
+              defaultValue: '{{n}} completed trimmed - showing the active ones',
+              n: slskd.overview.counts.uploads_completed,
+            })
           : ''
         : (slskd.overview.counts.downloads_completed ?? 0) > 100
-          ? `${slskd.overview.counts.downloads_completed} completed trimmed - showing the newest`
+          ? t('downloads.clients.trimmedNewest', {
+              defaultValue: '{{n}} completed trimmed - showing the newest',
+              n: slskd.overview.counts.downloads_completed,
+            })
           : ''
       : '';
 
@@ -1361,12 +1675,30 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
   const barTotal = Math.max(1, activeAll.length);
   const barPct = (count: number) => `${(count / barTotal) * 100}%`;
   const summaryBits = [
-    n('downloading') ? `${n('downloading')} downloading` : '',
-    n('queued') ? `${n('queued')} queued` : '',
-    n('seeding') ? `${n('seeding')} seeding` : '',
-    n('paused') ? `${n('paused')} paused` : '',
-    n('stalled') ? `${n('stalled')} stalled` : '',
-    n('error') ? `${n('error')} with errors` : '',
+    n('downloading')
+      ? t('downloads.clients.summaryDownloading', {
+          defaultValue: '{{n}} downloading',
+          n: n('downloading'),
+        })
+      : '',
+    n('queued')
+      ? t('downloads.clients.summaryQueued', { defaultValue: '{{n}} queued', n: n('queued') })
+      : '',
+    n('seeding')
+      ? t('downloads.clients.summarySeeding', { defaultValue: '{{n}} seeding', n: n('seeding') })
+      : '',
+    n('paused')
+      ? t('downloads.clients.summaryPaused', { defaultValue: '{{n}} paused', n: n('paused') })
+      : '',
+    n('stalled')
+      ? t('downloads.clients.summaryStalled', { defaultValue: '{{n}} stalled', n: n('stalled') })
+      : '',
+    n('error')
+      ? t('downloads.clients.summaryWithErrors', {
+          defaultValue: '{{n}} with errors',
+          n: n('error'),
+        })
+      : '',
   ].filter(Boolean);
 
   const menu = [
@@ -1374,10 +1706,18 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       ? [
           {
             key: 'clear',
-            label: 'Clear finished transfers',
-            title: 'Tell slskd to drop every finished transfer from its list',
+            label: t('downloads.clients.clearFinished', {
+              defaultValue: 'Clear finished transfers',
+            }),
+            title: t('downloads.clients.clearFinishedTitle', {
+              defaultValue: 'Tell slskd to drop every finished transfer from its list',
+            }),
             onSelect: () =>
-              void runAction('Clear completed', () => slskdClearCompleted(), slskd.reload),
+              void runAction(
+                t('downloads.clients.clearCompleted', { defaultValue: 'Clear completed' }),
+                () => slskdClearCompleted(),
+                slskd.reload,
+              ),
           },
         ]
       : []),
@@ -1385,30 +1725,46 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       ? [
           {
             key: 'pause',
-            label: `Pause all shown (${activeVisible.length})`,
+            label: t('downloads.clients.pauseAllShown', {
+              defaultValue: 'Pause all shown ({{n}})',
+              n: activeVisible.length,
+            }),
             onSelect: () => bulk('pause'),
           },
           {
             key: 'resume',
-            label: `Resume all shown (${activeVisible.length})`,
+            label: t('downloads.clients.resumeAllShown', {
+              defaultValue: 'Resume all shown ({{n}})',
+              n: activeVisible.length,
+            }),
             onSelect: () => bulk('resume'),
           },
         ]
       : []),
-    { key: 'refresh', label: 'Refresh now', onSelect: () => void activeState.reload() },
+    {
+      key: 'refresh',
+      label: t('downloads.clients.refreshNow', { defaultValue: 'Refresh now' }),
+      onSelect: () => void activeState.reload(),
+    },
   ];
 
   const addTorrent = async (url: string) => {
     try {
       const data = await torrentClientAdd(url);
       if (data.success) {
-        toast('Sent to the torrent client', 'success');
+        toast(
+          t('downloads.clients.sentToTorrent', { defaultValue: 'Sent to the torrent client' }),
+          'success',
+        );
         void torrent.reload();
         return true;
       }
-      toast(data.error || 'Add failed', 'error');
+      toast(
+        data.error || t('downloads.clients.addFailed', { defaultValue: 'Add failed' }),
+        'error',
+      );
     } catch {
-      toast('Add failed', 'error');
+      toast(t('downloads.clients.addFailed', { defaultValue: 'Add failed' }), 'error');
     }
     return false;
   };
@@ -1416,13 +1772,19 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
     try {
       const data = await usenetClientAdd(url);
       if (data.success) {
-        toast('Sent to the usenet client', 'success');
+        toast(
+          t('downloads.clients.sentToUsenet', { defaultValue: 'Sent to the usenet client' }),
+          'success',
+        );
         void usenet.reload();
         return true;
       }
-      toast(data.error || 'Add failed', 'error');
+      toast(
+        data.error || t('downloads.clients.addFailed', { defaultValue: 'Add failed' }),
+        'error',
+      );
     } catch {
-      toast('Add failed', 'error');
+      toast(t('downloads.clients.addFailed', { defaultValue: 'Add failed' }), 'error');
     }
     return false;
   };
@@ -1432,7 +1794,7 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
     <div className="dlc-stack" id="adl-clients">
       <div className="dlc-subbar">
         <DlSegmented
-          label="Download clients"
+          label={t('downloads.clients.segmentedLabel', { defaultValue: 'Download clients' })}
           value={tab}
           onChange={(v) => switchTab(v as ClientSubTab)}
           segments={pills.map((pill) => {
@@ -1440,7 +1802,7 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
             return {
               value: pill.key,
               label: pill.label,
-              title: HEALTH_TEXT[health],
+              title: healthText(health, t),
               dot: health === 'ok' ? 'ok' : health === 'bad' ? 'bad' : 'off',
               count: health === 'ok' ? (pill.state.overview?.items.length ?? null) : null,
             };
@@ -1449,7 +1811,9 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
         <div className="dlc-subbar-side">
           {canAdd ? (
             <DlButton primary icon={DlIcon.plus} onClick={() => setAddOpen((v) => !v)}>
-              {tab === 'torrent' ? 'Add torrent' : 'Add nzb'}
+              {tab === 'torrent'
+                ? t('downloads.clients.addTorrent', { defaultValue: 'Add torrent' })
+                : t('downloads.clients.addNzb', { defaultValue: 'Add nzb' })}
             </DlButton>
           ) : null}
           {activeLink && activeHealth === 'ok' ? (
@@ -1458,14 +1822,19 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
               href={activeLink}
               target="_blank"
               rel="noreferrer"
-              title="Open the client's own page in a new tab"
+              title={t('downloads.clients.openClientTitle', {
+                defaultValue: "Open the client's own page in a new tab",
+              })}
             >
-              {typeName || 'Open client'}
+              {typeName || t('downloads.clients.openClient', { defaultValue: 'Open client' })}
               {DlIcon.open}
             </a>
           ) : null}
           <span className="dlh-more">
-            <DlMore items={menu} label="Client actions" />
+            <DlMore
+              items={menu}
+              label={t('downloads.clients.clientActions', { defaultValue: 'Client actions' })}
+            />
           </span>
         </div>
       </div>
@@ -1473,7 +1842,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       {addOpen && canAdd ? (
         <AddBox
           placeholder={
-            tab === 'torrent' ? 'Paste a magnet link or .torrent url' : 'Paste an .nzb url'
+            tab === 'torrent'
+              ? t('downloads.clients.pasteTorrentPlaceholder', {
+                  defaultValue: 'Paste a magnet link or .torrent url',
+                })
+              : t('downloads.clients.pasteNzbPlaceholder', { defaultValue: 'Paste an .nzb url' })
           }
           onAdd={tab === 'torrent' ? addTorrent : addNzb}
           onClose={() => setAddOpen(false)}
@@ -1486,13 +1859,14 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
             <strong>↓ {speedText(downSpeed) || '0 B/s'}</strong>
             <span>
               {upSpeed !== undefined ? `↑ ${speedText(upSpeed) || '0 B/s'} · ` : ''}
-              {HEALTH_TEXT[activeHealth]}
+              {healthText(activeHealth, t)}
             </span>
           </div>
           <div className="dlc-strip-line">
             {typeName ? <b>{typeName}</b> : null}
             {typeName ? ' · ' : ''}
-            {summaryBits.join(', ') || 'Nothing in the list'}
+            {summaryBits.join(', ') ||
+              t('downloads.clients.nothingInList', { defaultValue: 'Nothing in the list' })}
             {avgRatio != null ? ` · average ratio ${avgRatio.toFixed(2)}` : ''}
             {activeAll.length ? (
               <>
@@ -1524,18 +1898,18 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
           lead={
             tab === 'soulseek' ? (
               <DlSegmented
-                label="Direction"
+                label={t('downloads.clients.directionLabel', { defaultValue: 'Direction' })}
                 value={slskdView}
                 onChange={(v) => setSlskdView(v as 'downloads' | 'uploads')}
                 segments={[
                   {
                     value: 'downloads',
-                    label: 'Downloads',
+                    label: t('downloads.clients.downloadsTab', { defaultValue: 'Downloads' }),
                     count: slskd.overview?.items.length ?? 0,
                   },
                   {
                     value: 'uploads',
-                    label: 'Uploads',
+                    label: t('downloads.clients.uploadsTab', { defaultValue: 'Uploads' }),
                     count: slskd.overview?.uploads?.length ?? 0,
                   },
                 ]}
@@ -1576,11 +1950,11 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
           noun={
             tab === 'soulseek'
               ? slskdView === 'uploads'
-                ? 'uploads'
-                : 'transfers'
+                ? t('downloads.clients.nounUploads', { defaultValue: 'uploads' })
+                : t('downloads.clients.nounTransfers', { defaultValue: 'transfers' })
               : tab === 'torrent'
-                ? 'torrents'
-                : 'jobs'
+                ? t('downloads.clients.nounTorrents', { defaultValue: 'torrents' })
+                : t('downloads.clients.nounJobs', { defaultValue: 'jobs' })
           }
           // settings is still a classic page: the shell navigates there
           onSettings={() => void window.navigateToPage?.('settings')}
@@ -1588,11 +1962,20 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
       )}
 
       {showSelectionBar ? (
-        <div className="dlc-selbar" role="toolbar" aria-label="Selection">
+        <div
+          className="dlc-selbar"
+          role="toolbar"
+          aria-label={t('downloads.clients.selectionAria', { defaultValue: 'Selection' })}
+        >
           <span className="dlc-selbar-n">
             {selectedTargets.length
-              ? `${selectedTargets.length} selected`
-              : 'Select downloads to match'}
+              ? t('downloads.clients.selectedCount', {
+                  defaultValue: '{{n}} selected',
+                  n: selectedTargets.length,
+                })
+              : t('downloads.clients.selectToMatch', {
+                  defaultValue: 'Select downloads to match',
+                })}
           </span>
           <DlButton
             onClick={() =>
@@ -1604,15 +1987,19 @@ export function AdlClientsTab({ games = false }: { games?: boolean } = {}) {
             }
           >
             {selectedTargets.length === selectable.length
-              ? 'Clear'
-              : `Select all shown (${selectable.length})`}
+              ? t('downloads.clients.selectionClear', { defaultValue: 'Clear' })
+              : t('downloads.clients.selectAllShown', {
+                  defaultValue: 'Select all shown ({{n}})',
+                  n: selectable.length,
+                })}
           </DlButton>
           <DlButton
             primary
             disabled={selectedTargets.length === 0}
             onClick={() => setBulkTargets(selectedTargets)}
           >
-            Match &amp; import{selectedTargets.length ? ` ${selectedTargets.length}` : ''}
+            {t('downloads.clients.matchImport', { defaultValue: 'Match & import' })}
+            {selectedTargets.length ? ` ${selectedTargets.length}` : ''}
           </DlButton>
         </div>
       ) : null}

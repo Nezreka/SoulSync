@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SoulseekLoginBanner } from '@/features/downloads/soulseek-login';
+import { useTranslation } from '@/i18n';
 
 import type { AdlBatch, AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from '../-adl.types';
 import type { ReviewActionHandlers } from './adl-review';
@@ -71,6 +72,7 @@ export const UNVERIFIED_RENDER_STEP = 100;
 
 export function ActiveDownloadsPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const verification = useAdlVerification();
   const [cancelAllPending, setCancelAllPending] = useState(false);
   /**
@@ -133,18 +135,32 @@ export function ActiveDownloadsPage() {
         const data = await setDeletedRetention(days);
         if (data.success) {
           toast(
-            days ? `Auto-delete after ${days} days` : 'Keeping deleted files forever',
+            days
+              ? t('downloads.page.autoDeleteAfter', {
+                  defaultValue: 'Auto-delete after {{days}} days',
+                  days,
+                })
+              : t('downloads.page.keepDeletedForever', {
+                  defaultValue: 'Keeping deleted files forever',
+                }),
             'success',
           );
         } else {
-          toast(data.error || 'Could not save retention', 'error');
+          toast(
+            data.error ||
+              t('downloads.page.saveRetentionFailed', { defaultValue: 'Could not save retention' }),
+            'error',
+          );
         }
       } catch {
-        toast('Could not save retention', 'error');
+        toast(
+          t('downloads.page.saveRetentionFailed', { defaultValue: 'Could not save retention' }),
+          'error',
+        );
       }
       refreshDeleted();
     },
-    [refreshDeleted],
+    [refreshDeleted, t],
   );
   const deletedHandlers = useCallback(
     (entry: AdlDeletedEntry) => ({
@@ -161,29 +177,62 @@ export function ActiveDownloadsPage() {
         try {
           const data = await cancelWaiting(dl.waiting.id);
           if (data.success) {
-            toast(`"${dl.title || 'Track'}" is no longer waiting`, 'info');
+            toast(
+              t('downloads.page.noLongerWaiting', {
+                defaultValue: '"{{title}}" is no longer waiting',
+                title: dl.title || t('downloads.page.trackFallback', { defaultValue: 'Track' }),
+              }),
+              'info',
+            );
             refresh();
-          } else toast(data.error || 'Cancel failed', 'error');
+          } else
+            toast(
+              data.error || t('downloads.page.cancelFailed', { defaultValue: 'Cancel failed' }),
+              'error',
+            );
         } catch {
-          toast('Cancel request failed', 'error');
+          toast(
+            t('downloads.page.cancelRequestFailed', { defaultValue: 'Cancel request failed' }),
+            'error',
+          );
         }
         return;
       }
       if (!dl.playlist_id || dl.track_index === undefined || dl.track_index === null) {
-        toast('Cannot cancel — missing task coordinates', 'error');
+        toast(
+          t('downloads.page.cannotCancelMissingCoords', {
+            defaultValue: 'Cannot cancel — missing task coordinates',
+          }),
+          'error',
+        );
         return;
       }
       try {
         const data = await cancelTask(dl.playlist_id, dl.track_index);
         if (data.success) {
-          toast(`Cancelled "${data.task_info?.track_name || 'Track'}"`, 'info');
+          toast(
+            t('downloads.page.cancelledTrack', {
+              defaultValue: 'Cancelled "{{title}}"',
+              title:
+                data.task_info?.track_name ||
+                t('downloads.page.trackFallback', { defaultValue: 'Track' }),
+            }),
+            'info',
+          );
           refresh();
-        } else toast(data.error || 'Cancel failed', 'error');
+        } else
+          toast(
+            data.error || t('downloads.page.cancelFailed', { defaultValue: 'Cancel failed' }),
+            'error',
+          );
       } catch {
-        toast('Cancel request failed', 'error');
+        toast(
+          t('downloads.page.cancelRequestFailed', { defaultValue: 'Cancel request failed' }),
+          'error',
+        );
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   const onDownloadNext = useCallback(
@@ -191,14 +240,28 @@ export function ActiveDownloadsPage() {
       try {
         const data = await downloadTaskNext(dl.task_id);
         if (data.success) {
-          toast(`"${dl.title || 'Track'}" will download next`, 'success');
+          toast(
+            t('downloads.page.willDownloadNext', {
+              defaultValue: '"{{title}}" will download next',
+              title: dl.title || t('downloads.page.trackFallback', { defaultValue: 'Track' }),
+            }),
+            'success',
+          );
           refresh();
-        } else toast(data.error || 'Could not move track', 'error');
+        } else
+          toast(
+            data.error ||
+              t('downloads.page.couldNotMoveTrack', { defaultValue: 'Could not move track' }),
+            'error',
+          );
       } catch {
-        toast('Could not move track', 'error');
+        toast(
+          t('downloads.page.couldNotMoveTrack', { defaultValue: 'Could not move track' }),
+          'error',
+        );
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   const onDownloadBatchNext = useCallback(
@@ -206,14 +269,33 @@ export function ActiveDownloadsPage() {
       try {
         const data = await downloadBatchNext(batch.batch_id);
         if (data.success) {
-          toast(`"${batch.batch_name || 'Batch'}" will download next`, 'success');
+          toast(
+            t('downloads.page.batchWillDownloadNext', {
+              defaultValue: '"{{batch}}" will download next',
+              batch:
+                batch.batch_name || t('downloads.page.batchFallback', { defaultValue: 'Batch' }),
+            }),
+            'success',
+          );
           refresh();
-        } else toast(data.error || 'Could not prioritize batch', 'error');
+        } else
+          toast(
+            data.error ||
+              t('downloads.page.couldNotPrioritizeBatch', {
+                defaultValue: 'Could not prioritize batch',
+              }),
+            'error',
+          );
       } catch {
-        toast('Could not prioritize batch', 'error');
+        toast(
+          t('downloads.page.couldNotPrioritizeBatch', {
+            defaultValue: 'Could not prioritize batch',
+          }),
+          'error',
+        );
       }
     },
-    [refresh],
+    [refresh, t],
   );
   /**
    * Clear finished takes completed rows and their history tail; failed rows
@@ -226,28 +308,45 @@ export function ActiveDownloadsPage() {
       try {
         const data = await clearCompleted(scope);
         if (data.success) {
-          toast(`Cleared ${data.total_cleared ?? data.cleared ?? 0} downloads`, 'success');
+          toast(
+            t('downloads.page.clearedDownloads', {
+              count: data.total_cleared ?? data.cleared ?? 0,
+              defaultValue_one: 'Cleared {{count}} downloads',
+              defaultValue_other: 'Cleared {{count}} downloads',
+            }),
+            'success',
+          );
           refresh();
-        } else toast(data.error || 'Failed to clear downloads', 'error');
+        } else
+          toast(
+            data.error ||
+              t('downloads.page.clearDownloadsFailed', {
+                defaultValue: 'Failed to clear downloads',
+              }),
+            'error',
+          );
       } catch {
-        toast('Failed to clear downloads', 'error');
+        toast(
+          t('downloads.page.clearDownloadsFailed', { defaultValue: 'Failed to clear downloads' }),
+          'error',
+        );
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   const onClearFinished = useCallback(async () => {
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Clear Finished',
-      message:
-        'Remove completed downloads from the list and history? ' +
-        'Failed downloads and anything waiting in Review stay. ' +
-        'Your files stay in the library — only the download-history rows are removed.',
-      confirmText: 'Clear',
+      title: t('downloads.page.clearFinishedTitle', { defaultValue: 'Clear Finished' }),
+      message: t('downloads.page.clearFinishedMessage', {
+        defaultValue:
+          'Remove completed downloads from the list and history? Failed downloads and anything waiting in Review stay. Your files stay in the library — only the download-history rows are removed.',
+      }),
+      confirmText: t('downloads.page.clear', { defaultValue: 'Clear' }),
     });
     if (!confirmed) return;
     await runClear('finished');
-  }, [runClear]);
+  }, [runClear, t]);
 
   const onClearFailed = useCallback(() => runClear('failed'), [runClear]);
 
@@ -255,17 +354,17 @@ export function ActiveDownloadsPage() {
     // This also wipes the persisted history tail and the review queue, so it
     // is confirmed rather than instant.
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Clear Everything',
-      message:
-        'Remove ALL completed and failed downloads from the list and history? ' +
-        'This also clears unverified items from the verification queue. ' +
-        'Your files stay in the library — only the download-history rows are removed.',
-      confirmText: 'Clear',
+      title: t('downloads.page.clearEverythingTitle', { defaultValue: 'Clear Everything' }),
+      message: t('downloads.page.clearEverythingMessage', {
+        defaultValue:
+          'Remove ALL completed and failed downloads from the list and history? This also clears unverified items from the verification queue. Your files stay in the library — only the download-history rows are removed.',
+      }),
+      confirmText: t('downloads.page.clear', { defaultValue: 'Clear' }),
       destructive: true,
     });
     if (!confirmed) return;
     await runClear(undefined);
-  }, [runClear]);
+  }, [runClear, t]);
 
   /** One failed row off the list. Nothing is retried. */
   const onRemoveRow = useCallback(
@@ -273,39 +372,74 @@ export function ActiveDownloadsPage() {
       try {
         const data = await removeDownload(dl.task_id);
         if (data.success) {
-          toast('Removed from the list', 'success');
+          toast(
+            t('downloads.page.removedFromList', { defaultValue: 'Removed from the list' }),
+            'success',
+          );
           refresh();
-        } else toast(data.error || 'Could not remove that download', 'error');
+        } else
+          toast(
+            data.error ||
+              t('downloads.page.couldNotRemove', {
+                defaultValue: 'Could not remove that download',
+              }),
+            'error',
+          );
       } catch (err) {
         toast(
-          err instanceof Error && err.message ? err.message : 'Could not remove that download',
+          err instanceof Error && err.message
+            ? err.message
+            : t('downloads.page.couldNotRemove', {
+                defaultValue: 'Could not remove that download',
+              }),
           'error',
         );
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   const onCancelBatch = useCallback(
     async (batch: AdlBatch) => {
       const confirmed = await window.showConfirmDialog?.({
-        title: 'Cancel Batch',
-        message: `Cancel "${batch.batch_name || 'this batch'}"? All active and queued downloads in this batch will be stopped.`,
-        confirmText: 'Cancel Batch',
+        title: t('downloads.page.cancelBatch', { defaultValue: 'Cancel Batch' }),
+        message: t('downloads.page.cancelBatchMessage', {
+          defaultValue:
+            'Cancel "{{batch}}"? All active and queued downloads in this batch will be stopped.',
+          batch:
+            batch.batch_name ||
+            t('downloads.page.cancelBatchFallback', { defaultValue: 'this batch' }),
+        }),
+        confirmText: t('downloads.page.cancelBatch', { defaultValue: 'Cancel Batch' }),
         destructive: true,
       });
       if (!confirmed) return;
       try {
         const data = await cancelBatch(batch.batch_id);
         if (data.success) {
-          toast(`Cancelled ${data.cancelled_tasks ?? 0} downloads`, 'info');
+          toast(
+            t('downloads.page.cancelledDownloads', {
+              count: data.cancelled_tasks ?? 0,
+              defaultValue_one: 'Cancelled {{count}} downloads',
+              defaultValue_other: 'Cancelled {{count}} downloads',
+            }),
+            'info',
+          );
           refresh();
-        } else toast(data.error || 'Failed to cancel batch', 'error');
+        } else
+          toast(
+            data.error ||
+              t('downloads.page.cancelBatchFailed', { defaultValue: 'Failed to cancel batch' }),
+            'error',
+          );
       } catch {
-        toast('Failed to cancel batch', 'error');
+        toast(
+          t('downloads.page.cancelBatchFailed', { defaultValue: 'Failed to cancel batch' }),
+          'error',
+        );
       }
     },
-    [refresh],
+    [refresh, t],
   );
 
   /**
@@ -317,14 +451,34 @@ export function ActiveDownloadsPage() {
   const onCancelAll = useCallback(async () => {
     const running = state.batches.filter((b) => (b.active || 0) > 0 || (b.queued || 0) > 0);
     if (!running.length) {
-      toast('No active batches to cancel', 'info');
+      toast(
+        t('downloads.page.noActiveBatches', { defaultValue: 'No active batches to cancel' }),
+        'info',
+      );
       return;
     }
     const totalTasks = running.reduce((sum, b) => sum + (b.active || 0) + (b.queued || 0), 0);
+    const tasks = t('downloads.page.cancelAllTasks', {
+      count: totalTasks,
+      defaultValue_one: '{{count}} task',
+      defaultValue_other: '{{count}} tasks',
+    });
+    const batches = t('downloads.page.cancelAllBatches', {
+      count: running.length,
+      defaultValue_one: '{{count}} batch',
+      defaultValue_other: '{{count}} batches',
+    });
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Cancel All Downloads',
-      message: `Cancel ${totalTasks} ${totalTasks === 1 ? 'task' : 'tasks'} across ${running.length} ${running.length === 1 ? 'batch' : 'batches'}? Active and queued downloads will be stopped and added to the wishlist.`,
-      confirmText: 'Cancel All',
+      title: t('downloads.page.cancelAllDownloadsTitle', {
+        defaultValue: 'Cancel All Downloads',
+      }),
+      message: t('downloads.page.cancelAllMessage', {
+        defaultValue:
+          'Cancel {{tasks}} across {{batches}}? Active and queued downloads will be stopped and added to the wishlist.',
+        tasks,
+        batches,
+      }),
+      confirmText: t('downloads.page.cancelAll', { defaultValue: 'Cancel All' }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -343,12 +497,31 @@ export function ActiveDownloadsPage() {
     }
     setCancelAllPending(false);
 
-    if (cancelled > 0 && failed === 0) toast(`Cancelled ${cancelled} downloads`, 'success');
+    if (cancelled > 0 && failed === 0)
+      toast(
+        t('downloads.page.cancelledDownloads', {
+          count: cancelled,
+          defaultValue_one: 'Cancelled {{count}} downloads',
+          defaultValue_other: 'Cancelled {{count}} downloads',
+        }),
+        'success',
+      );
     else if (cancelled > 0)
-      toast(`Cancelled ${cancelled} downloads (${failed} batches failed)`, 'info');
-    else toast('Failed to cancel any downloads', 'error');
+      toast(
+        t('downloads.page.cancelledWithFailures', {
+          defaultValue: 'Cancelled {{cancelled}} downloads ({{failed}} batches failed)',
+          cancelled,
+          failed,
+        }),
+        'info',
+      );
+    else
+      toast(
+        t('downloads.page.cancelFailedAny', { defaultValue: 'Failed to cancel any downloads' }),
+        'error',
+      );
     refresh();
-  }, [state.batches, refresh]);
+  }, [state.batches, refresh, t]);
 
   /** Handlers for one unverified row, or null when it has no id to act on. */
   const unverifiedHandlers = useCallback(
@@ -367,14 +540,23 @@ export function ActiveDownloadsPage() {
               onWrongSong: () =>
                 void unverifiedWrongSong(
                   historyId,
-                  `"${dl.expected_title}"${dl.expected_artist ? ` by ${dl.expected_artist}` : ''}`,
+                  dl.expected_artist
+                    ? t('downloads.page.wrongSongWithArtist', {
+                        defaultValue: '"{{title}}" by {{artist}}',
+                        title: dl.expected_title,
+                        artist: dl.expected_artist,
+                      })
+                    : t('downloads.page.wrongSongTitleOnly', {
+                        defaultValue: '"{{title}}"',
+                        title: dl.expected_title,
+                      }),
                   refresh,
                 ),
             }
           : {}),
       };
     },
-    [refresh],
+    [refresh, t],
   );
 
   const quarantineHandlers = useCallback(
@@ -462,7 +644,10 @@ export function ActiveDownloadsPage() {
               activeBatches,
               liveSpeed,
               // "~4m left" reads as "about 4m left" in a sentence
-              (summary?.eta ?? '').replace(/^~/, 'about '),
+              (summary?.eta ?? '').replace(
+                /^~/,
+                `${t('downloads.page.etaAbout', { defaultValue: 'about' })} `,
+              ),
             )}
             quiet={musicQuiet(state.downloads, Date.now())}
             historyCount={historyCount}
@@ -480,7 +665,10 @@ export function ActiveDownloadsPage() {
           {state.filterBatchId ? (
             <BatchFilterBanner
               batchId={state.filterBatchId}
-              batchName={filteredBatch?.batch_name || 'Unknown batch'}
+              batchName={
+                filteredBatch?.batch_name ||
+                t('downloads.page.unknownBatch', { defaultValue: 'Unknown batch' })
+              }
               onClear={() => downloads.toggleBatchFilter(state.filterBatchId as string)}
             />
           ) : null}
@@ -514,7 +702,10 @@ export function ActiveDownloadsPage() {
                   const { entries: all, complete } = await verification.loadAllQuarantine();
                   if (!complete) {
                     toast(
-                      "Couldn't load the full quarantine list, nothing was deleted. Try again in a moment.",
+                      t('downloads.page.quarantineLoadFailedNothingDeleted', {
+                        defaultValue:
+                          "Couldn't load the full quarantine list, nothing was deleted. Try again in a moment.",
+                      }),
                       'error',
                     );
                     return;
@@ -539,7 +730,10 @@ export function ActiveDownloadsPage() {
                   const { entries: all, complete } = await verification.loadAllQuarantine();
                   if (!complete) {
                     toast(
-                      "Couldn't load the full quarantine list — Approve All cancelled. Try again in a moment.",
+                      t('downloads.page.quarantineLoadFailedApproveCancelled', {
+                        defaultValue:
+                          "Couldn't load the full quarantine list — Approve All cancelled. Try again in a moment.",
+                      }),
                       'error',
                     );
                     return;
@@ -587,14 +781,21 @@ export function ActiveDownloadsPage() {
             <div className="adl-list dlc-stack" id="adl-list">
               {verification.state.quarantineError ? (
                 <div className="adl-client-empty adl-client-empty-error">
-                  couldn't load the quarantine list — {verification.state.quarantineError}
+                  {t('downloads.page.quarantineLoadError', {
+                    defaultValue: "couldn't load the quarantine list — {{error}}",
+                    error: verification.state.quarantineError,
+                  })}
                 </div>
               ) : null}
               {!verification.state.quarantineLoaded ? (
-                <div className="dlc-loading">Loading quarantine…</div>
+                <div className="dlc-loading">
+                  {t('downloads.page.loadingQuarantine', { defaultValue: 'Loading quarantine…' })}
+                </div>
               ) : quarantineGroups.length === 0 ? (
                 <div className="dlc-empty-line" id="adl-empty">
-                  Nothing in quarantine. Every download passed its checks.
+                  {t('downloads.page.quarantineEmpty', {
+                    defaultValue: 'Nothing in quarantine. Every download passed its checks.',
+                  })}
                 </div>
               ) : (
                 <>
@@ -621,8 +822,11 @@ export function ActiveDownloadsPage() {
                         className="dlc-more-link"
                         onClick={() => void verification.loadMoreQuarantine()}
                       >
-                        Show more ({verification.state.quarantine.length} of{' '}
-                        {verification.state.quarantineTotal})
+                        {t('downloads.page.showMoreOf', {
+                          defaultValue: 'Show more ({{have}} of {{total}})',
+                          have: verification.state.quarantine.length,
+                          total: verification.state.quarantineTotal,
+                        })}
                       </button>
                     </div>
                   ) : null}
@@ -633,7 +837,9 @@ export function ActiveDownloadsPage() {
             <div className="adl-list dlc-stack" id="adl-list">
               {visible.length === 0 ? (
                 <div className="dlc-empty-line" id="adl-empty">
-                  Nothing waiting. Every import was confirmed.
+                  {t('downloads.page.unverifiedEmpty', {
+                    defaultValue: 'Nothing waiting. Every import was confirmed.',
+                  })}
                 </div>
               ) : (
                 <>
@@ -660,7 +866,10 @@ export function ActiveDownloadsPage() {
                         className="dlc-more-link"
                         onClick={() => setUnverifiedRenderLimit((n) => n + UNVERIFIED_RENDER_STEP)}
                       >
-                        Show more ({visible.length - unverifiedRenderLimit} remaining)
+                        {t('downloads.page.showMoreRemaining', {
+                          defaultValue: 'Show more ({{n}} remaining)',
+                          n: visible.length - unverifiedRenderLimit,
+                        })}
                       </button>
                     </div>
                   ) : null}

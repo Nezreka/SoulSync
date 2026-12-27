@@ -3,6 +3,7 @@ import type { ResponsePromise } from 'ky';
 import type { ApproveAnswer } from '@/shell/quarantine-approve';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   AdlDeletedList,
@@ -162,7 +163,10 @@ export async function fetchQuarantine(page?: {
     );
     if (data?.success && Array.isArray(data.entries))
       return { entries: data.entries, total: data.total ?? data.entries.length };
-    return { error: data?.error || 'the server said no' };
+    return {
+      error:
+        data?.error || i18nT('downloads.api.serverSaidNo', { defaultValue: 'the server said no' }),
+    };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -450,7 +454,13 @@ async function fetchClientOverview<T>(path: string): Promise<ClientFetch<T>> {
       // than ky's 10s default.
       apiClient.get(path, { timeout: 30000 }),
     );
-    if (!data?.success) return { ok: false, message: data?.error || 'the server said no' };
+    if (!data?.success)
+      return {
+        ok: false,
+        message:
+          data?.error ||
+          i18nT('downloads.api.serverSaidNo', { defaultValue: 'the server said no' }),
+      };
     return {
       ok: true,
       overview: {
@@ -684,10 +694,22 @@ async function submitMatch(call: () => ResponsePromise): Promise<MatchOutcome> {
   try {
     const data = await readJson<{ ok?: boolean; success?: boolean; error?: string }>(call());
     const ok = Boolean(data.ok ?? data.success);
-    return { ok, error: ok ? '' : data.error || 'The match was not accepted.' };
+    return {
+      ok,
+      error: ok
+        ? ''
+        : data.error ||
+          i18nT('downloads.api.matchNotAccepted', { defaultValue: 'The match was not accepted.' }),
+    };
   } catch (err) {
     // readJson carries the server's reason (already followed, no library folder)
-    return { ok: false, error: err instanceof Error ? err.message : 'The match failed.' };
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : i18nT('downloads.api.matchFailed', { defaultValue: 'The match failed.' }),
+    };
   }
 }
 

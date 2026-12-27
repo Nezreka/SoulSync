@@ -1,3 +1,7 @@
+import type { TFunction } from 'i18next';
+
+import { useTranslation } from '@/i18n';
+
 import type { AdlFilter } from '../-adl.types';
 import type { ActionMenuItem } from '../../artist-detail/-ui/action-menu';
 import type { DlLive } from './dl-header';
@@ -6,11 +10,15 @@ import { ADL_FILTERS } from '../-adl.types';
 import { DlHeader } from './dl-header';
 
 /** The Review tab's copy when the unverified queue can exist. */
-const REVIEW_TAB = {
-  label: 'Review',
-  title:
-    'Review queue: imported-but-unconfirmed downloads (unverified / force-imported) and quarantined files that were never imported.',
-};
+function getReviewTab(t: TFunction) {
+  return {
+    label: t('downloads.adlHeader.reviewTabLabel', { defaultValue: 'Review' }),
+    title: t('downloads.adlHeader.reviewTabTitle', {
+      defaultValue:
+        'Review queue: imported-but-unconfirmed downloads (unverified / force-imported) and quarantined files that were never imported.',
+    }),
+  };
+}
 
 /**
  * ...and when it cannot.
@@ -18,11 +26,15 @@ const REVIEW_TAB = {
  * Without an AcoustID key (or with require-verified on) nothing ever lands
  * unverified, so the tab is honest about being quarantine-only.
  */
-const QUARANTINE_ONLY_TAB = {
-  label: 'Quarantine',
-  title:
-    'Files that failed import checks and were NOT imported. (AcoustID is not configured or require-verified is on, so there is no unverified review queue.)',
-};
+function getQuarantineOnlyTab(t: TFunction) {
+  return {
+    label: t('downloads.adlHeader.quarantineOnlyTabLabel', { defaultValue: 'Quarantine' }),
+    title: t('downloads.adlHeader.quarantineOnlyTabTitle', {
+      defaultValue:
+        'Files that failed import checks and were NOT imported. (AcoustID is not configured or require-verified is on, so there is no unverified review queue.)',
+    }),
+  };
+}
 
 /** Which of the three top-level views a filter value belongs to. */
 export function viewOf(filter: AdlFilter): 'downloads' | 'review' | 'clients' {
@@ -94,44 +106,69 @@ export function AdlHeader({
   cancelAllPending,
 }: AdlHeaderProps) {
   const view = viewOf(filter);
-  const reviewTab = acoustidEnabled ? REVIEW_TAB : QUARANTINE_ONLY_TAB;
+  const { t } = useTranslation();
+  const reviewTab = acoustidEnabled ? getReviewTab(t) : getQuarantineOnlyTab(t);
   const menu: ActionMenuItem[] = [];
   if (counts.finished > 0) {
     menu.push({
       key: 'clear',
-      label: `Clear finished (${counts.finished})`,
+      label: t('downloads.adlHeader.clearFinished', {
+        count: counts.finished,
+        defaultValue_one: 'Clear finished ({{count}})',
+        defaultValue_other: 'Clear finished ({{count}})',
+      }),
       className: 'dlh-act-clear',
-      title: 'Clear completed downloads. Failed ones and the review queue stay.',
+      title: t('downloads.adlHeader.clearFinishedTitle', {
+        defaultValue: 'Clear completed downloads. Failed ones and the review queue stay.',
+      }),
       onSelect: onClearFinished,
     });
   }
   if (counts.failedClearable > 0) {
     menu.push({
       key: 'clear-failed',
-      label: `Clear failed (${counts.failedClearable})`,
+      label: t('downloads.adlHeader.clearFailed', {
+        count: counts.failedClearable,
+        defaultValue_one: 'Clear failed ({{count}})',
+        defaultValue_other: 'Clear failed ({{count}})',
+      }),
       className: 'dlh-act-clear-failed',
-      title: 'Take failed downloads off the list without retrying them',
+      title: t('downloads.adlHeader.clearFailedTitle', {
+        defaultValue: 'Take failed downloads off the list without retrying them',
+      }),
       onSelect: onClearFailed,
     });
   }
   if (counts.completedOrFailed > 0) {
     menu.push({
       key: 'clear-all',
-      label: `Clear everything (${counts.completedOrFailed})`,
+      label: t('downloads.adlHeader.clearEverything', {
+        count: counts.completedOrFailed,
+        defaultValue_one: 'Clear everything ({{count}})',
+        defaultValue_other: 'Clear everything ({{count}})',
+      }),
       className: 'dlh-act-clear-all',
       danger: true,
-      title: 'Clear every finished and failed download, including the review queue',
+      title: t('downloads.adlHeader.clearEverythingTitle', {
+        defaultValue: 'Clear every finished and failed download, including the review queue',
+      }),
       onSelect: onClearEverything,
     });
   }
   if (hasRunningWork) {
     menu.push({
       key: 'cancel',
-      label: `Cancel all (${counts.active + counts.queued})`,
+      label: t('downloads.adlHeader.cancelAll', {
+        count: counts.active + counts.queued,
+        defaultValue_one: 'Cancel all ({{count}})',
+        defaultValue_other: 'Cancel all ({{count}})',
+      }),
       className: 'dlh-act-cancel-all',
       danger: true,
       disabled: cancelAllPending,
-      title: 'Cancel all active and queued downloads',
+      title: t('downloads.adlHeader.cancelAllTitle', {
+        defaultValue: 'Cancel all active and queued downloads',
+      }),
       onSelect: onCancelAll,
     });
   }
@@ -140,7 +177,11 @@ export function AdlHeader({
     <DlHeader
       tabs={[
         // data-filter="all" so "back to the list" automation keeps one selector
-        { value: 'downloads', label: 'Downloads', dataFilter: 'all' },
+        {
+          value: 'downloads',
+          label: t('downloads.adlHeader.tabDownloads', { defaultValue: 'Downloads' }),
+          dataFilter: 'all',
+        },
         {
           value: 'review',
           label: reviewTab.label,
@@ -150,8 +191,10 @@ export function AdlHeader({
         },
         {
           value: 'clients',
-          label: 'Clients',
-          title: 'Your external download clients (slskd, torrent, usenet) in one pane',
+          label: t('downloads.adlHeader.tabClients', { defaultValue: 'Clients' }),
+          title: t('downloads.adlHeader.clientsTabTitle', {
+            defaultValue: 'Your external download clients (slskd, torrent, usenet) in one pane',
+          }),
           dataFilter: 'clients',
         },
       ]}

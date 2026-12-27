@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import {
   AdlMatchModal,
@@ -46,6 +47,7 @@ export function AdlBulkMatchModal({
   /** after an import run, with how many went through */
   onFinished: (imported: number) => void;
 }) {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<Row[]>([]);
   const [changing, setChanging] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
@@ -104,7 +106,10 @@ export function AdlBulkMatchModal({
         .submit(row.target, { season: row.pick.season, episode: row.pick.episode })
         .catch((err: unknown) => ({
           ok: false,
-          error: err instanceof Error ? err.message : 'The match failed.',
+          error:
+            err instanceof Error
+              ? err.message
+              : t('downloads.bulkMatch.matchFailed', { defaultValue: 'The match failed.' }),
         }));
       if (outcome.ok) imported++;
       update(index, outcome.ok ? { status: 'done' } : { status: 'failed', error: outcome.error });
@@ -127,16 +132,33 @@ export function AdlBulkMatchModal({
         }}
         className={`${styles.popup} ${styles.bulkPopup}`}
       >
-        <DialogHeader title={`Match & import ${rows.length} downloads`} closeLabel="Close">
-          <span className={styles.eyebrow}>Match &amp; import</span>
+        <DialogHeader
+          title={t('downloads.bulkMatch.title', {
+            count: rows.length,
+            defaultValue_one: 'Match & import {{count}} download',
+            defaultValue_other: 'Match & import {{count}} downloads',
+          })}
+          closeLabel={t('common.action.close', { defaultValue: 'Close' })}
+        >
+          <span className={styles.eyebrow}>
+            {t('downloads.bulkMatch.eyebrow', { defaultValue: 'Match & import' })}
+          </span>
           <span className={styles.raw}>
             {guessing
-              ? 'Finding a match for each one…'
-              : 'Check each match. Change the wrong ones, untick anything to leave alone.'}
+              ? t('downloads.bulkMatch.findingEach', {
+                  defaultValue: 'Finding a match for each one…',
+                })
+              : t('downloads.bulkMatch.checkEach', {
+                  defaultValue:
+                    'Check each match. Change the wrong ones, untick anything to leave alone.',
+                })}
           </span>
         </DialogHeader>
         <DialogBody>
-          <ul className={styles.bulkList} aria-label="Downloads to match">
+          <ul
+            className={styles.bulkList}
+            aria-label={t('downloads.bulkMatch.listLabel', { defaultValue: 'Downloads to match' })}
+          >
             {rows.map((row, index) => {
               const settled = row.status === 'done' || row.status === 'importing';
               return (
@@ -148,7 +170,10 @@ export function AdlBulkMatchModal({
                   <input
                     type="checkbox"
                     className={styles.bulkCheck}
-                    aria-label={`Import ${row.target.name}`}
+                    aria-label={t('downloads.bulkMatch.importRow', {
+                      defaultValue: 'Import {{name}}',
+                      name: row.target.name,
+                    })}
                     checked={row.include && Boolean(row.pick)}
                     disabled={!row.pick || settled || running}
                     onChange={(event) => update(index, { include: event.target.checked })}
@@ -163,10 +188,12 @@ export function AdlBulkMatchModal({
                   <span className={styles.hitText}>
                     <span className={styles.hitTitle}>
                       {row.status === 'guessing'
-                        ? 'Finding a match…'
+                        ? t('downloads.bulkMatch.findingMatch', {
+                            defaultValue: 'Finding a match…',
+                          })
                         : row.pick
                           ? row.pick.hit.title
-                          : 'No match found'}
+                          : t('downloads.bulkMatch.noMatch', { defaultValue: 'No match found' })}
                     </span>
                     {row.pick?.hit.meta ? (
                       <span className={styles.hitMeta}>{row.pick.hit.meta}</span>
@@ -181,9 +208,13 @@ export function AdlBulkMatchModal({
                     ) : null}
                   </span>
                   {row.status === 'done' ? (
-                    <span className={styles.bulkDone}>Matched</span>
+                    <span className={styles.bulkDone}>
+                      {t('downloads.bulkMatch.matched', { defaultValue: 'Matched' })}
+                    </span>
                   ) : row.status === 'importing' ? (
-                    <span className={styles.bulkWorking}>Matching…</span>
+                    <span className={styles.bulkWorking}>
+                      {t('downloads.bulkMatch.matching', { defaultValue: 'Matching…' })}
+                    </span>
                   ) : (
                     <button
                       type="button"
@@ -191,7 +222,9 @@ export function AdlBulkMatchModal({
                       disabled={row.status === 'guessing' || running}
                       onClick={() => setChanging(index)}
                     >
-                      {row.pick ? 'Change' : 'Find'}
+                      {row.pick
+                        ? t('downloads.bulkMatch.change', { defaultValue: 'Change' })
+                        : t('downloads.bulkMatch.find', { defaultValue: 'Find' })}
                     </button>
                   )}
                 </li>
@@ -202,18 +235,31 @@ export function AdlBulkMatchModal({
         <DialogFooter>
           {ran ? (
             <span className={styles.bulkSummary}>
-              {done} matched{failed ? `, ${failed} refused` : ''}. Each imports once its download is
-              complete.
+              {t('downloads.bulkMatch.summaryMatched', {
+                defaultValue: '{{number}} matched',
+                number: done,
+              })}
+              {failed
+                ? t('downloads.bulkMatch.summaryRefused', {
+                    defaultValue: ', {{number}} refused',
+                    number: failed,
+                  })
+                : ''}
+              {t('downloads.bulkMatch.summaryNote', {
+                defaultValue: '. Each imports once its download is complete.',
+              })}
             </span>
           ) : null}
           {ran && sendable.length === 0 ? (
             <button type="button" className={styles.primary} onClick={onClose}>
-              Done
+              {t('downloads.bulkMatch.done', { defaultValue: 'Done' })}
             </button>
           ) : (
             <>
               <button type="button" className={styles.ghost} onClick={onClose} disabled={running}>
-                {ran ? 'Close' : 'Cancel'}
+                {ran
+                  ? t('common.action.close', { defaultValue: 'Close' })
+                  : t('common.action.cancel', { defaultValue: 'Cancel' })}
               </button>
               <button
                 type="button"
@@ -222,10 +268,13 @@ export function AdlBulkMatchModal({
                 onClick={() => void importAll()}
               >
                 {running
-                  ? 'Matching…'
+                  ? t('downloads.bulkMatch.matching', { defaultValue: 'Matching…' })
                   : sendable.length
-                    ? `Import ${sendable.length}`
-                    : 'Nothing picked'}
+                    ? t('downloads.bulkMatch.importCount', {
+                        defaultValue: 'Import {{number}}',
+                        number: sendable.length,
+                      })
+                    : t('downloads.bulkMatch.nothingPicked', { defaultValue: 'Nothing picked' })}
               </button>
             </>
           )}

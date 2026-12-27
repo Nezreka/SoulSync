@@ -10,6 +10,8 @@
  *   - config          → web_server.py get_verification_config
  */
 
+import { t as i18nT } from '@/i18n';
+
 // ── Downloads ─────────────────────────────────────────────────────────────
 
 /**
@@ -322,14 +324,49 @@ export interface AdlUpgradeOf {
 
 // ── Filters ───────────────────────────────────────────────────────────────
 
+/**
+ * The status filter chips. `label` is a getter so it follows the active
+ * language at render time — the array itself stays a plain constant and its
+ * `value`s still drive the `AdlFilter` union.
+ */
 export const ADL_FILTERS = [
-  { value: 'all', label: 'All' },
-  { value: 'active', label: 'Active' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'failed', label: 'Failed' },
+  {
+    value: 'all',
+    get label(): string {
+      return i18nT('downloads.types.filterAll', { defaultValue: 'All' });
+    },
+  },
+  {
+    value: 'active',
+    get label(): string {
+      return i18nT('downloads.types.filterActive', { defaultValue: 'Active' });
+    },
+  },
+  {
+    value: 'queued',
+    get label(): string {
+      return i18nT('downloads.types.filterQueued', { defaultValue: 'Queued' });
+    },
+  },
+  {
+    value: 'completed',
+    get label(): string {
+      return i18nT('downloads.types.filterCompleted', { defaultValue: 'Completed' });
+    },
+  },
+  {
+    value: 'failed',
+    get label(): string {
+      return i18nT('downloads.types.filterFailed', { defaultValue: 'Failed' });
+    },
+  },
   // across every status: the rows replacing a file you already have
-  { value: 'upgrades', label: 'Upgrades' },
+  {
+    value: 'upgrades',
+    get label(): string {
+      return i18nT('downloads.types.filterUpgrades', { defaultValue: 'Upgrades' });
+    },
+  },
 ] as const;
 
 export type AdlFilter = (typeof ADL_FILTERS)[number]['value'] | 'unverified' | 'clients';

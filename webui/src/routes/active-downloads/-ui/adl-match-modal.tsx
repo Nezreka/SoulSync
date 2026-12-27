@@ -7,9 +7,12 @@
  * its type. Nothing about the import itself is new.
  */
 
+import type { TFunction } from 'i18next';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { searchAudiobooks } from '@/routes/audiobooks/-audiobooks.api';
 import { searchGamesCatalog } from '@/routes/games/-games.api';
 import { searchImportAlbums, searchImportTracks } from '@/routes/import/-import.api';
@@ -46,28 +49,51 @@ function soulseekNames(t: MatchTarget) {
     : {};
 }
 
-const KINDS: { kind: MatchKind; label: string }[] = [
-  { kind: 'game', label: 'Game' },
-  { kind: 'album', label: 'Album' },
-  { kind: 'track', label: 'Track' },
-  { kind: 'movie', label: 'Movie' },
-  { kind: 'episode', label: 'Episode' },
-  { kind: 'season', label: 'Season' },
-  // a whole-show pack: every file is matched to its episode by its name (#2755)
-  { kind: 'series', label: 'Whole show' },
-  { kind: 'audiobook', label: 'Audiobook' },
-];
+function kinds(t: TFunction): { kind: MatchKind; label: string }[] {
+  return [
+    { kind: 'game', label: t('downloads.matchModal.kind.game', { defaultValue: 'Game' }) },
+    { kind: 'album', label: t('downloads.matchModal.kind.album', { defaultValue: 'Album' }) },
+    { kind: 'track', label: t('downloads.matchModal.kind.track', { defaultValue: 'Track' }) },
+    { kind: 'movie', label: t('downloads.matchModal.kind.movie', { defaultValue: 'Movie' }) },
+    {
+      kind: 'episode',
+      label: t('downloads.matchModal.kind.episode', { defaultValue: 'Episode' }),
+    },
+    { kind: 'season', label: t('downloads.matchModal.kind.season', { defaultValue: 'Season' }) },
+    // a whole-show pack: every file is matched to its episode by its name (#2755)
+    {
+      kind: 'series',
+      label: t('downloads.matchModal.kind.series', { defaultValue: 'Whole show' }),
+    },
+    {
+      kind: 'audiobook',
+      label: t('downloads.matchModal.kind.audiobook', { defaultValue: 'Audiobook' }),
+    },
+  ];
+}
 
-const SEARCHES: Record<MatchKind, string> = {
-  game: 'Search the game catalog',
-  album: 'Search your metadata source',
-  track: 'Search your metadata source',
-  movie: 'Search TMDB',
-  episode: 'Search TMDB for the show',
-  season: 'Search TMDB for the show',
-  series: 'Search TMDB for the show',
-  audiobook: 'Search Audible',
-};
+function searches(t: TFunction): Record<MatchKind, string> {
+  return {
+    game: t('downloads.matchModal.search.game', { defaultValue: 'Search the game catalog' }),
+    album: t('downloads.matchModal.search.metadata', {
+      defaultValue: 'Search your metadata source',
+    }),
+    track: t('downloads.matchModal.search.metadata', {
+      defaultValue: 'Search your metadata source',
+    }),
+    movie: t('downloads.matchModal.search.tmdb', { defaultValue: 'Search TMDB' }),
+    episode: t('downloads.matchModal.search.tmdbShow', {
+      defaultValue: 'Search TMDB for the show',
+    }),
+    season: t('downloads.matchModal.search.tmdbShow', {
+      defaultValue: 'Search TMDB for the show',
+    }),
+    series: t('downloads.matchModal.search.tmdbShow', {
+      defaultValue: 'Search TMDB for the show',
+    }),
+    audiobook: t('downloads.matchModal.search.audible', { defaultValue: 'Search Audible' }),
+  };
+}
 
 /** One result row, whatever catalogue it came from. */
 export interface Hit {
@@ -97,7 +123,12 @@ export async function runSearch(kind: MatchKind, query: string, system?: string)
     return data.results.map((g) => ({
       key: `game:${g.id}`,
       title: g.name,
-      meta: [g.system.toUpperCase(), g.region, g.revision, g.owned && 'Owned']
+      meta: [
+        g.system.toUpperCase(),
+        g.region,
+        g.revision,
+        g.owned && i18nT('downloads.matchModal.owned', { defaultValue: 'Owned' }),
+      ]
         .filter(Boolean)
         .join(' · '),
       image: g.boxart_url,
@@ -119,7 +150,13 @@ export async function runSearch(kind: MatchKind, query: string, system?: string)
       meta: [
         a.artist,
         a.release_date?.slice(0, 4),
-        a.total_tracks ? `${a.total_tracks} tracks` : '',
+        a.total_tracks
+          ? i18nT('downloads.matchModal.trackCount', {
+              count: a.total_tracks,
+              defaultValue_one: '{{count}} track',
+              defaultValue_other: '{{count}} tracks',
+            })
+          : '',
       ]
         .filter(Boolean)
         .join(' · '),
@@ -173,7 +210,12 @@ export async function runSearch(kind: MatchKind, query: string, system?: string)
       title: b.title,
       meta: [
         b.author_names.join(', '),
-        b.narrator_names.length ? `read by ${b.narrator_names.join(', ')}` : '',
+        b.narrator_names.length
+          ? i18nT('downloads.matchModal.readBy', {
+              defaultValue: 'read by {{names}}',
+              names: b.narrator_names.join(', '),
+            })
+          : '',
         b.runtime_formatted,
       ]
         .filter(Boolean)
@@ -195,7 +237,14 @@ export async function runSearch(kind: MatchKind, query: string, system?: string)
   return hits.map((h) => ({
     key: `tmdb:${h.tmdb_id}`,
     title: h.title,
-    meta: [h.year, wanted === 'movie' ? 'Movie' : 'TV show'].filter(Boolean).join(' · '),
+    meta: [
+      h.year,
+      wanted === 'movie'
+        ? i18nT('downloads.matchModal.metaMovie', { defaultValue: 'Movie' })
+        : i18nT('downloads.matchModal.metaShow', { defaultValue: 'TV show' }),
+    ]
+      .filter(Boolean)
+      .join(' · '),
     image: h.poster ?? null,
     submit: (t, n) =>
       adoptVideo({
@@ -276,6 +325,7 @@ export function AdlMatchModal({
   /** pick only: hand the chosen match back instead of sending it (bulk review) */
   onPick?: (pick: PickedMatch) => void;
 }) {
+  const { t } = useTranslation();
   const [kind, setKind] = useState<MatchKind | null>(null);
   const [query, setQuery] = useState('');
   const [season, setSeason] = useState(1);
@@ -300,28 +350,35 @@ export function AdlMatchModal({
     }
   }, [target, kind]);
 
-  const search = useCallback(async (forKind: MatchKind | null, text: string, code?: string) => {
-    const id = ++searchId.current;
-    setPicked('');
-    setError('');
-    if (!forKind || !text.trim()) {
-      setSearching(false);
+  const search = useCallback(
+    async (forKind: MatchKind | null, text: string, code?: string) => {
+      const id = ++searchId.current;
+      setPicked('');
+      setError('');
+      if (!forKind || !text.trim()) {
+        setSearching(false);
+        setHits([]);
+        setSearched(false);
+        return;
+      }
+      setSearching(true);
       setHits([]);
-      setSearched(false);
-      return;
-    }
-    setSearching(true);
-    setHits([]);
-    const found = await runSearch(forKind, text, code).catch(() => {
-      if (id === searchId.current)
-        setError('Catalog search failed. Check your setup and try again.');
-      return [];
-    });
-    if (id !== searchId.current) return;
-    setHits(found);
-    setSearched(true);
-    setSearching(false);
-  }, []);
+      const found = await runSearch(forKind, text, code).catch(() => {
+        if (id === searchId.current)
+          setError(
+            t('downloads.matchModal.searchFailed', {
+              defaultValue: 'Catalog search failed. Check your setup and try again.',
+            }),
+          );
+        return [];
+      });
+      if (id !== searchId.current) return;
+      setHits(found);
+      setSearched(true);
+      setSearching(false);
+    },
+    [t],
+  );
 
   useEffect(() => {
     if (!target) return;
@@ -397,10 +454,16 @@ export function AdlMatchModal({
       setError(outcome.error);
       return;
     }
-    onMatched(`Matched to ${chosen.title}. It imports once the download is complete.`);
+    onMatched(
+      t('downloads.matchModal.matchedToast', {
+        defaultValue: 'Matched to {{title}}. It imports once the download is complete.',
+        title: chosen.title,
+      }),
+    );
   };
 
   const needsSeason = kind === 'episode' || kind === 'season';
+  const searchLabel = searches(t);
 
   return (
     <DialogFrame
@@ -410,8 +473,13 @@ export function AdlMatchModal({
       }}
       className={styles.popup}
     >
-      <DialogHeader title="What is this download?" closeLabel="Close">
-        <span className={styles.eyebrow}>Match &amp; import</span>
+      <DialogHeader
+        title={t('downloads.matchModal.title', { defaultValue: 'What is this download?' })}
+        closeLabel={t('common.action.close', { defaultValue: 'Close' })}
+      >
+        <span className={styles.eyebrow}>
+          {t('downloads.matchModal.matchImport', { defaultValue: 'Match & import' })}
+        </span>
         <span className={styles.raw} title={target?.name}>
           {target?.name}
         </span>
@@ -420,10 +488,10 @@ export function AdlMatchModal({
         <div className={styles.body}>
           <div className={styles.section}>
             <span className={styles.label} id="adl-match-type">
-              Type
+              {t('downloads.matchModal.type', { defaultValue: 'Type' })}
             </span>
             <div className={styles.types} role="radiogroup" aria-labelledby="adl-match-type">
-              {KINDS.map((k) => (
+              {kinds(t).map((k) => (
                 <button
                   key={k.kind}
                   type="button"
@@ -450,14 +518,16 @@ export function AdlMatchModal({
               <>
                 <select
                   className={styles.input}
-                  aria-label="Game system"
+                  aria-label={t('downloads.matchModal.gameSystem', { defaultValue: 'Game system' })}
                   value={system}
                   onChange={(event) => {
                     setSystem(event.target.value);
                     void search(kind, query, event.target.value);
                   }}
                 >
-                  <option value="">All systems</option>
+                  <option value="">
+                    {t('downloads.matchModal.allSystems', { defaultValue: 'All systems' })}
+                  </option>
                   {systems.map((s) => (
                     <option key={s.code} value={s.code}>
                       {s.name}
@@ -467,11 +537,15 @@ export function AdlMatchModal({
                 {target?.folder && target.folder.files.length > 1 && (
                   <select
                     className={styles.input}
-                    aria-label="Game file"
+                    aria-label={t('downloads.matchModal.gameFile', { defaultValue: 'Game file' })}
                     value={file}
                     onChange={(event) => setFile(event.target.value)}
                   >
-                    <option value="">Choose a game file</option>
+                    <option value="">
+                      {t('downloads.matchModal.chooseGameFile', {
+                        defaultValue: 'Choose a game file',
+                      })}
+                    </option>
                     {target.folder.files.map((f) => (
                       <option key={f.filename}>{f.filename}</option>
                     ))}
@@ -480,7 +554,9 @@ export function AdlMatchModal({
               </>
             )}
             <label className={styles.label} htmlFor="adl-match-query">
-              {kind ? SEARCHES[kind] : 'Pick a type to search'}
+              {kind
+                ? searchLabel[kind]
+                : t('downloads.matchModal.pickType', { defaultValue: 'Pick a type to search' })}
             </label>
             <div className={styles.searchRow}>
               <input
@@ -493,7 +569,7 @@ export function AdlMatchModal({
               {needsSeason ? (
                 <>
                   <label className={styles.number}>
-                    <span>Season</span>
+                    <span>{t('downloads.matchModal.season', { defaultValue: 'Season' })}</span>
                     <input
                       type="number"
                       min={0}
@@ -503,7 +579,7 @@ export function AdlMatchModal({
                   </label>
                   {kind === 'episode' ? (
                     <label className={styles.number}>
-                      <span>Episode</span>
+                      <span>{t('downloads.matchModal.episode', { defaultValue: 'Episode' })}</span>
                       <input
                         type="number"
                         min={1}
@@ -515,15 +591,27 @@ export function AdlMatchModal({
                 </>
               ) : null}
               <button type="submit" className={styles.secondary} disabled={!kind}>
-                Search
+                {t('downloads.matchModal.searchButton', { defaultValue: 'Search' })}
               </button>
             </div>
           </form>
 
-          <div className={styles.results} role="radiogroup" aria-label="Matches">
-            {searching ? <p className={styles.note}>Searching…</p> : null}
+          <div
+            className={styles.results}
+            role="radiogroup"
+            aria-label={t('downloads.matchModal.matches', { defaultValue: 'Matches' })}
+          >
+            {searching ? (
+              <p className={styles.note}>
+                {t('downloads.matchModal.searching', { defaultValue: 'Searching…' })}
+              </p>
+            ) : null}
             {!searching && searched && hits.length === 0 ? (
-              <p className={styles.note}>Nothing found. Try fewer words, or another type.</p>
+              <p className={styles.note}>
+                {t('downloads.matchModal.nothingFound', {
+                  defaultValue: 'Nothing found. Try fewer words, or another type.',
+                })}
+              </p>
             ) : null}
             {!searching
               ? hits.map((hit) => (
@@ -556,12 +644,27 @@ export function AdlMatchModal({
           {files ? (
             <div className={styles.files} data-ok={files.visible || undefined}>
               <span className={styles.filesTitle}>
-                {files.visible ? 'SoulSync can see the files' : "SoulSync can't see the files yet"}
+                {files.visible
+                  ? t('downloads.matchModal.filesVisible', {
+                      defaultValue: 'SoulSync can see the files',
+                    })
+                  : t('downloads.matchModal.filesHidden', {
+                      defaultValue: "SoulSync can't see the files yet",
+                    })}
               </span>
               <span className={styles.filesPath}>
                 {files.visible
-                  ? 'They are copied for the import, so the download keeps seeding.'
-                  : `The client reports ${files.reportedPath || 'no folder yet'}. The import waits until that folder is visible to SoulSync.`}
+                  ? t('downloads.matchModal.filesCopied', {
+                      defaultValue:
+                        'They are copied for the import, so the download keeps seeding.',
+                    })
+                  : t('downloads.matchModal.filesWaiting', {
+                      defaultValue:
+                        'The client reports {{path}}. The import waits until that folder is visible to SoulSync.',
+                      path:
+                        files.reportedPath ||
+                        t('downloads.matchModal.noFolderYet', { defaultValue: 'no folder yet' }),
+                    })}
               </span>
             </div>
           ) : null}
@@ -575,7 +678,7 @@ export function AdlMatchModal({
       </DialogBody>
       <DialogFooter>
         <button type="button" className={styles.ghost} onClick={onClose}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -584,12 +687,12 @@ export function AdlMatchModal({
           onClick={() => void submit()}
         >
           {busy
-            ? 'Matching…'
+            ? t('downloads.matchModal.matching', { defaultValue: 'Matching…' })
             : !chosen
-              ? 'Pick a match'
+              ? t('downloads.matchModal.pickMatch', { defaultValue: 'Pick a match' })
               : onPick
-                ? 'Use this match'
-                : 'Match & import'}
+                ? t('downloads.matchModal.useMatch', { defaultValue: 'Use this match' })
+                : t('downloads.matchModal.matchImport', { defaultValue: 'Match & import' })}
         </button>
       </DialogFooter>
     </DialogFrame>

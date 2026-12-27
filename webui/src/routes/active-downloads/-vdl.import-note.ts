@@ -4,6 +4,10 @@
  * for a pack, what went where (#2764). Read into the sheet's facts.
  */
 
+import type { TFunction } from 'i18next';
+
+import { t as i18nT } from '@/i18n';
+
 export interface VdlPackPlaced {
   file?: string;
   title?: string | null;
@@ -39,20 +43,25 @@ export function vdlImportNote(raw: unknown): VdlImportNote | null {
   }
 }
 
-const TRANSFER_WORD: Record<string, string> = {
-  hardlink: 'Hardlinked',
-  copy: 'Copied',
-  move: 'Moved',
-};
-
-/** "Hardlinked: one file on disk ..." for the Placed fact */
-export function vdlTransferLine(note: VdlImportNote | null): string {
-  if (!note?.transfer) return '';
-  const said = (note.transfer_note || '').trim();
-  return said || TRANSFER_WORD[note.transfer] || note.transfer;
+function transferWord(kind: string, t: TFunction): string {
+  switch (kind) {
+    case 'hardlink':
+      return t('downloads.vdlImportNote.hardlinked', { defaultValue: 'Hardlinked' });
+    case 'copy':
+      return t('downloads.vdlImportNote.copied', { defaultValue: 'Copied' });
+    case 'move':
+      return t('downloads.vdlImportNote.moved', { defaultValue: 'Moved' });
+    default:
+      return kind;
+  }
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "Hardlinked: one file on disk ..." for the Placed fact */
+export function vdlTransferLine(note: VdlImportNote | null, t: TFunction = i18nT): string {
+  if (!note?.transfer) return '';
+  const said = (note.transfer_note || '').trim();
+  return said || transferWord(note.transfer, t);
+}
 
 function fileName(p: string | undefined): string {
   return String(p || '')
@@ -66,39 +75,89 @@ function named(m: VdlPackPlaced): string {
 }
 
 /** the pack's facts: what went where, what needs a hand */
-export function vdlPackFacts(note: VdlImportNote | null): [string, string][] {
+export function vdlPackFacts(note: VdlImportNote | null, t: TFunction = i18nT): [string, string][] {
   const p = note?.pack;
   if (!p) return [];
   const parts: string[] = [];
-  if (p.episodes) parts.push(plural(p.episodes, 'episode', 'episodes'));
-  if (p.specials) parts.push(plural(p.specials, 'special (season 0)', 'specials (season 0)'));
-  if (p.movies?.length) parts.push(plural(p.movies.length, 'movie', 'movies'));
-  if (p.extras?.length) parts.push(plural(p.extras.length, 'extra', 'extras'));
+  if (p.episodes)
+    parts.push(
+      t('downloads.vdlImportNote.episodes', {
+        count: p.episodes,
+        defaultValue_one: '{{count}} episode',
+        defaultValue_other: '{{count}} episodes',
+      }),
+    );
+  if (p.specials)
+    parts.push(
+      t('downloads.vdlImportNote.specials', {
+        count: p.specials,
+        defaultValue_one: '{{count}} special (season 0)',
+        defaultValue_other: '{{count}} specials (season 0)',
+      }),
+    );
+  if (p.movies?.length)
+    parts.push(
+      t('downloads.vdlImportNote.movies', {
+        count: p.movies.length,
+        defaultValue_one: '{{count}} movie',
+        defaultValue_other: '{{count}} movies',
+      }),
+    );
+  if (p.extras?.length)
+    parts.push(
+      t('downloads.vdlImportNote.extras', {
+        count: p.extras.length,
+        defaultValue_one: '{{count}} extra',
+        defaultValue_other: '{{count}} extras',
+      }),
+    );
   const out: [string, string][] = [];
-  if (parts.length) out.push(['In the library', parts.join(', ')]);
-  if (p.movies?.length) out.push(['Movies', p.movies.map(named).join(' · ')]);
+  if (parts.length)
+    out.push([
+      t('downloads.vdlImportNote.inTheLibrary', { defaultValue: 'In the library' }),
+      parts.join(', '),
+    ]);
+  if (p.movies?.length)
+    out.push([
+      t('downloads.vdlImportNote.moviesLabel', { defaultValue: 'Movies' }),
+      p.movies.map(named).join(' · '),
+    ]);
   if (p.extras?.length) {
     const where = p.extras.find((e) => e.dest)?.dest;
     out.push([
-      'Extras',
+      t('downloads.vdlImportNote.extrasLabel', { defaultValue: 'Extras' }),
       where
-        ? `${plural(p.extras.length, 'file', 'files')} in ${String(where)
-            .split(/[\\/]/)
-            .slice(-2, -1)
-            .join('')}`
-        : plural(p.extras.length, 'file', 'files'),
+        ? t('downloads.vdlImportNote.extrasInFolder', {
+            count: p.extras.length,
+            defaultValue_one: '{{count}} file in {{folder}}',
+            defaultValue_other: '{{count}} files in {{folder}}',
+            folder: String(where).split(/[\\/]/).slice(-2, -1).join(''),
+          })
+        : t('downloads.vdlImportNote.files', {
+            count: p.extras.length,
+            defaultValue_one: '{{count}} file',
+            defaultValue_other: '{{count}} files',
+          }),
     ]);
   }
   if (p.needs_hand?.length)
     out.push([
-      'Needs a hand',
+      t('downloads.vdlImportNote.needsHand', { defaultValue: 'Needs a hand' }),
       p.needs_hand.map((m) => `${fileName(m.file)}${m.why ? `: ${m.why}` : ''}`).join(' · '),
     ]);
   if (p.not_placed?.length)
     out.push([
-      'Not placed',
+      t('downloads.vdlImportNote.notPlaced', { defaultValue: 'Not placed' }),
       p.not_placed.map((m) => `${fileName(m.file)}${m.why ? `: ${m.why}` : ''}`).join(' · '),
     ]);
-  if (p.failed) out.push(['Refused', plural(p.failed, 'file', 'files')]);
+  if (p.failed)
+    out.push([
+      t('downloads.vdlImportNote.refused', { defaultValue: 'Refused' }),
+      t('downloads.vdlImportNote.files', {
+        count: p.failed,
+        defaultValue_one: '{{count}} file',
+        defaultValue_other: '{{count}} files',
+      }),
+    ]);
   return out;
 }
