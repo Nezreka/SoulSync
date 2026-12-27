@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import {
   WATCHLIST_SOURCE_KEYS,
   type WatchlistArtist,
@@ -87,20 +89,41 @@ export function filterArtists(artists: WatchlistArtist[], query: string): Watchl
  * Ported verbatim from `formatRelativeScanTime` so cards read identically.
  */
 export function formatRelativeScanTime(iso: string | null | undefined, now = Date.now()): string {
-  if (!iso) return 'Never scanned';
+  const never = () => i18nT('watchlist.helpers.scanTime.never', { defaultValue: 'Never scanned' });
+  if (!iso) return never();
   const parsed = new Date(iso).getTime();
-  if (!Number.isFinite(parsed)) return 'Never scanned';
+  if (!Number.isFinite(parsed)) return never();
 
   const diff = now - parsed;
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Scanned just now';
-  if (mins < 60) return `Scanned ${mins}m ago`;
+  if (mins < 1) {
+    return i18nT('watchlist.helpers.scanTime.justNow', { defaultValue: 'Scanned just now' });
+  }
+  if (mins < 60) {
+    return i18nT('watchlist.helpers.scanTime.minutesAgo', {
+      defaultValue: 'Scanned {{count}}m ago',
+      count: mins,
+    });
+  }
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `Scanned ${hrs}h ago`;
+  if (hrs < 24) {
+    return i18nT('watchlist.helpers.scanTime.hoursAgo', {
+      defaultValue: 'Scanned {{count}}h ago',
+      count: hrs,
+    });
+  }
   const days = Math.floor(hrs / 24);
-  if (days < 30) return `Scanned ${days}d ago`;
+  if (days < 30) {
+    return i18nT('watchlist.helpers.scanTime.daysAgo', {
+      defaultValue: 'Scanned {{count}}d ago',
+      count: days,
+    });
+  }
   const months = Math.floor(days / 30);
-  return `Scanned ${months}mo ago`;
+  return i18nT('watchlist.helpers.scanTime.monthsAgo', {
+    defaultValue: 'Scanned {{count}}mo ago',
+    count: months,
+  });
 }
 
 /**
@@ -114,19 +137,40 @@ export function formatTimeAgo(iso: string | null | undefined, now = Date.now()):
   if (!Number.isFinite(ms)) return '';
 
   const diffMins = Math.floor((now - ms) / 60000);
-  if (diffMins < 1) return 'just now';
-  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffMins < 1) return i18nT('watchlist.helpers.timeAgo.justNow', { defaultValue: 'just now' });
+  if (diffMins < 60) {
+    return i18nT('watchlist.helpers.timeAgo.minutesAgo', {
+      defaultValue: '{{count}}m ago',
+      count: diffMins,
+    });
+  }
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffHours < 24) {
+    return i18nT('watchlist.helpers.timeAgo.hoursAgo', {
+      defaultValue: '{{count}}h ago',
+      count: diffHours,
+    });
+  }
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return 'yesterday';
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return parsed.toLocaleDateString();
+  if (diffDays === 1) {
+    return i18nT('watchlist.helpers.timeAgo.yesterday', { defaultValue: 'yesterday' });
+  }
+  if (diffDays < 7) {
+    return i18nT('watchlist.helpers.timeAgo.daysAgo', {
+      defaultValue: '{{count}}d ago',
+      count: diffDays,
+    });
+  }
+  return parsed.toLocaleDateString(dateLocale());
 }
 
 /** "3 artists" / "1 artist" — the header count chip. */
 export function formatArtistCount(count: number): string {
-  return `${count} artist${count !== 1 ? 's' : ''}`;
+  return i18nT('watchlist.helpers.artistCount', {
+    count,
+    defaultValue_one: '{{count}} artist',
+    defaultValue_other: '{{count}} artists',
+  });
 }
 
 /**
@@ -134,15 +178,32 @@ export function formatArtistCount(count: number): string {
  * system automation next fires; 0 means it is not scheduled at all.
  */
 export function formatCountdown(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return 'Next Auto: --';
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return i18nT('watchlist.helpers.countdown.disabled', { defaultValue: 'Next Auto: --' });
+  }
   const total = Math.floor(seconds);
   const hrs = Math.floor(total / 3600);
   const mins = Math.floor((total % 3600) / 60);
   const secs = total % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
-  if (hrs > 0) return `Next Auto: ${hrs}h ${pad(mins)}m`;
-  if (mins > 0) return `Next Auto: ${mins}m ${pad(secs)}s`;
-  return `Next Auto: ${secs}s`;
+  if (hrs > 0) {
+    return i18nT('watchlist.helpers.countdown.hoursMinutes', {
+      defaultValue: 'Next Auto: {{hours}}h {{minutes}}m',
+      hours: hrs,
+      minutes: pad(mins),
+    });
+  }
+  if (mins > 0) {
+    return i18nT('watchlist.helpers.countdown.minutesSeconds', {
+      defaultValue: 'Next Auto: {{minutes}}m {{seconds}}s',
+      minutes: mins,
+      seconds: pad(secs),
+    });
+  }
+  return i18nT('watchlist.helpers.countdown.seconds', {
+    defaultValue: 'Next Auto: {{seconds}}s',
+    seconds: secs,
+  });
 }
 
 /** The release-type / filter pills a card shows, in the vanilla order. */
@@ -184,13 +245,48 @@ export function hasCustomRules(artist: PillSource & { follow_defaults?: boolean 
 
 export function artistPills(artist: PillSource): WatchlistPill[] {
   const pills: WatchlistPill[] = [];
-  if (artist.include_albums) pills.push({ label: 'Albums', kind: 'active' });
-  if (artist.include_eps) pills.push({ label: 'EPs', kind: 'active' });
-  if (artist.include_singles) pills.push({ label: 'Singles', kind: 'active' });
-  if (artist.include_live) pills.push({ label: 'Live', kind: 'filter' });
-  if (artist.include_remixes) pills.push({ label: 'Remixes', kind: 'filter' });
-  if (artist.include_acoustic) pills.push({ label: 'Acoustic', kind: 'filter' });
-  if (artist.include_compilations) pills.push({ label: 'Compilations', kind: 'filter' });
+  if (artist.include_albums) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.albums', { defaultValue: 'Albums' }),
+      kind: 'active',
+    });
+  }
+  if (artist.include_eps) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.eps', { defaultValue: 'EPs' }),
+      kind: 'active',
+    });
+  }
+  if (artist.include_singles) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.singles', { defaultValue: 'Singles' }),
+      kind: 'active',
+    });
+  }
+  if (artist.include_live) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.live', { defaultValue: 'Live' }),
+      kind: 'filter',
+    });
+  }
+  if (artist.include_remixes) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.remixes', { defaultValue: 'Remixes' }),
+      kind: 'filter',
+    });
+  }
+  if (artist.include_acoustic) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.acoustic', { defaultValue: 'Acoustic' }),
+      kind: 'filter',
+    });
+  }
+  if (artist.include_compilations) {
+    pills.push({
+      label: i18nT('watchlist.helpers.pills.compilations', { defaultValue: 'Compilations' }),
+      kind: 'filter',
+    });
+  }
   return pills;
 }
 
@@ -308,14 +404,24 @@ export function describeAutoDownload(
   globalDefault: boolean,
 ): string {
   if (pref === AUTO_DOWNLOAD_ALWAYS) {
-    return 'Set on this artist — downloads even when the global default is off.';
+    return i18nT('watchlist.helpers.autoDownload.always', {
+      defaultValue: 'Set on this artist — downloads even when the global default is off.',
+    });
   }
   if (pref === AUTO_DOWNLOAD_NEVER) {
-    return 'Set on this artist — follow only, even when the global default is on.';
+    return i18nT('watchlist.helpers.autoDownload.never', {
+      defaultValue: 'Set on this artist — follow only, even when the global default is on.',
+    });
   }
   return globalDefault
-    ? 'Following the global default, which is currently ON — new releases download.'
-    : 'Following the global default, which is currently OFF — nothing downloads automatically.';
+    ? i18nT('watchlist.helpers.autoDownload.inheritOn', {
+        defaultValue:
+          'Following the global default, which is currently ON — new releases download.',
+      })
+    : i18nT('watchlist.helpers.autoDownload.inheritOff', {
+        defaultValue:
+          'Following the global default, which is currently OFF — nothing downloads automatically.',
+      });
 }
 
 /**
@@ -328,11 +434,30 @@ export function formatSince(stamp: string | null | undefined, now = Date.now()):
   const then = Date.parse(bare ? `${stamp.replace(' ', 'T')}Z` : stamp);
   if (!Number.isFinite(then)) return '';
   const days = Math.floor((now - then) / 86_400_000);
-  if (days < 1) return 'today';
-  if (days < 2) return 'yesterday';
-  if (days < 14) return `${days} days ago`;
-  if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
-  if (days < 365) return `${Math.floor(days / 30)} months ago`;
+  if (days < 1) return i18nT('watchlist.helpers.since.today', { defaultValue: 'today' });
+  if (days < 2) return i18nT('watchlist.helpers.since.yesterday', { defaultValue: 'yesterday' });
+  if (days < 14) {
+    return i18nT('watchlist.helpers.since.daysAgo', {
+      defaultValue: '{{count}} days ago',
+      count: days,
+    });
+  }
+  if (days < 60) {
+    return i18nT('watchlist.helpers.since.weeksAgo', {
+      defaultValue: '{{count}} weeks ago',
+      count: Math.floor(days / 7),
+    });
+  }
+  if (days < 365) {
+    return i18nT('watchlist.helpers.since.monthsAgo', {
+      defaultValue: '{{count}} months ago',
+      count: Math.floor(days / 30),
+    });
+  }
   const years = Math.floor(days / 365);
-  return years === 1 ? 'a year ago' : `${years} years ago`;
+  if (years === 1) return i18nT('watchlist.helpers.since.yearAgo', { defaultValue: 'a year ago' });
+  return i18nT('watchlist.helpers.since.yearsAgo', {
+    defaultValue: '{{count}} years ago',
+    count: years,
+  });
 }

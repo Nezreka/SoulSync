@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { WatchlistPodcast } from '../-watchlist.types';
 
 import { updateWatchlistPodcastSettings, watchlistPodcastsQueryOptions } from '../-watchlist.api';
@@ -15,13 +17,26 @@ interface PodcastSettingsModalProps {
   onRemove: () => void;
 }
 
-const RETENTION_PRESETS = [
-  { days: 7, label: '7 days' },
-  { days: 14, label: '14 days (Default)' },
-  { days: 30, label: '30 days' },
-  { days: 60, label: '60 days' },
-  { days: 0, label: 'Keep forever (0)' },
-];
+const RETENTION_PRESETS = [7, 14, 30, 60, 0] as const;
+
+function retentionPresetLabel(days: (typeof RETENTION_PRESETS)[number]): string {
+  switch (days) {
+    case 7:
+      return i18nT('watchlist.podcastSettings.preset7days', { defaultValue: '7 days' });
+    case 14:
+      return i18nT('watchlist.podcastSettings.preset14days', {
+        defaultValue: '14 days (Default)',
+      });
+    case 30:
+      return i18nT('watchlist.podcastSettings.preset30days', { defaultValue: '30 days' });
+    case 60:
+      return i18nT('watchlist.podcastSettings.preset60days', { defaultValue: '60 days' });
+    case 0:
+      return i18nT('watchlist.podcastSettings.presetKeepForever', {
+        defaultValue: 'Keep forever (0)',
+      });
+  }
+}
 
 export function PodcastSettingsModal({
   podcast,
@@ -30,6 +45,7 @@ export function PodcastSettingsModal({
   onClose,
   onRemove,
 }: PodcastSettingsModalProps) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
 
   const [autoDownload, setAutoDownload] = useState(Boolean(podcast.auto_download));
@@ -47,14 +63,25 @@ export function PodcastSettingsModal({
         retention_days: retentionDays,
       }),
     onSuccess: () => {
-      window.showToast?.('Podcast settings updated', 'success');
+      window.showToast?.(
+        i18nT('watchlist.podcastSettings.settingsUpdated', {
+          defaultValue: 'Podcast settings updated',
+        }),
+        'success',
+      );
       void queryClient.invalidateQueries({
         queryKey: watchlistPodcastsQueryOptions(profileId).queryKey,
       });
       onClose();
     },
     onError: (err: Error) => {
-      window.showToast?.(err.message || 'Failed to update settings', 'error');
+      window.showToast?.(
+        err.message ||
+          i18nT('watchlist.podcastSettings.updateFailed', {
+            defaultValue: 'Failed to update settings',
+          }),
+        'error',
+      );
     },
   });
 
@@ -66,7 +93,7 @@ export function PodcastSettingsModal({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Podcast Settings"
+      aria-label={t('watchlist.podcastSettings.dialogAria', { defaultValue: 'Podcast Settings' })}
     >
       <div
         className={`watchlist-artist-config-modal ${styles.podcastModal}`}
@@ -81,14 +108,22 @@ export function PodcastSettingsModal({
             )}
             <div>
               <h2 id="podcast-settings-title" className="wl-global-modal-title">
-                {podcast.title || 'Podcast Settings'}
+                {podcast.title ||
+                  t('watchlist.podcastSettings.dialogAria', { defaultValue: 'Podcast Settings' })}
               </h2>
               <p className="wl-global-modal-sub">
-                {podcast.author || 'Download & Retention Preferences'}
+                {podcast.author ||
+                  t('watchlist.podcastSettings.preferencesSubtitle', {
+                    defaultValue: 'Download & Retention Preferences',
+                  })}
               </p>
             </div>
           </div>
-          <button className="wl-global-modal-close" onClick={onClose} aria-label="Close">
+          <button
+            className="wl-global-modal-close"
+            onClick={onClose}
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
+          >
             ✕
           </button>
         </div>
@@ -97,9 +132,15 @@ export function PodcastSettingsModal({
           <div className="watchlist-artist-config-body">
             {/* Auto Download Section */}
             <div className="config-section">
-              <h3 className="config-section-title">Auto-Download</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.podcastSettings.autoDownloadTitle', {
+                  defaultValue: 'Auto-Download',
+                })}
+              </h3>
               <p className="config-section-subtitle">
-                Configure automatic downloading for newly published episodes.
+                {t('watchlist.podcastSettings.autoDownloadSubtitle', {
+                  defaultValue: 'Configure automatic downloading for newly published episodes.',
+                })}
               </p>
               <label className="config-option">
                 <input
@@ -110,9 +151,16 @@ export function PodcastSettingsModal({
                 <div className="config-option-content">
                   <div className="config-option-icon">⚡</div>
                   <div className="config-option-text">
-                    <span className="config-option-title">Auto-download new episodes</span>
+                    <span className="config-option-title">
+                      {t('watchlist.podcastSettings.autoDownloadOptionTitle', {
+                        defaultValue: 'Auto-download new episodes',
+                      })}
+                    </span>
                     <span className="config-option-description">
-                      Automatically grab fresh episodes when new feed releases are detected.
+                      {t('watchlist.podcastSettings.autoDownloadOptionDescription', {
+                        defaultValue:
+                          'Automatically grab fresh episodes when new feed releases are detected.',
+                      })}
                     </span>
                   </div>
                 </div>
@@ -121,28 +169,36 @@ export function PodcastSettingsModal({
 
             {/* Retention Section */}
             <div className="config-section">
-              <h3 className="config-section-title">Episode Retention Period</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.podcastSettings.retentionTitle', {
+                  defaultValue: 'Episode Retention Period',
+                })}
+              </h3>
               <p className="config-section-subtitle">
-                Podcasts are episodic and can accumulate quickly. How long should downloaded
-                episodes be kept before automated cleanup?
+                {t('watchlist.podcastSettings.retentionSubtitle', {
+                  defaultValue:
+                    'Podcasts are episodic and can accumulate quickly. How long should downloaded episodes be kept before automated cleanup?',
+                })}
               </p>
 
               <div className={styles.retentionPresetList}>
-                {RETENTION_PRESETS.map((preset) => (
+                {RETENTION_PRESETS.map((days) => (
                   <button
-                    key={preset.days}
+                    key={days}
                     type="button"
-                    className={`${styles.retentionPresetBtn} ${retentionDays === preset.days ? styles.retentionPresetBtnActive : ''}`}
-                    onClick={() => setRetentionDays(preset.days)}
+                    className={`${styles.retentionPresetBtn} ${retentionDays === days ? styles.retentionPresetBtnActive : ''}`}
+                    onClick={() => setRetentionDays(days)}
                   >
-                    {preset.label}
+                    {retentionPresetLabel(days)}
                   </button>
                 ))}
               </div>
 
               <div className={styles.retentionInputRow}>
                 <label htmlFor="custom-retention-input" className={styles.retentionInputLabel}>
-                  Custom retention (days):
+                  {t('watchlist.podcastSettings.customRetentionLabel', {
+                    defaultValue: 'Custom retention (days):',
+                  })}
                 </label>
                 <div className={styles.retentionInputWrapper}>
                   <input
@@ -157,28 +213,45 @@ export function PodcastSettingsModal({
                     }}
                     className={styles.retentionInput}
                   />
-                  <span className={styles.retentionInputSuffix}>days</span>
+                  <span className={styles.retentionInputSuffix}>
+                    {t('watchlist.podcastSettings.daysSuffix', { defaultValue: 'days' })}
+                  </span>
                 </div>
                 <span className={styles.retentionHint}>
                   {retentionDays === 0
-                    ? 'Episodes will be kept indefinitely (never cleaned up).'
-                    : `Episodes older than ${retentionDays} days will be eligible for cleanup.`}
+                    ? t('watchlist.podcastSettings.retentionHintForever', {
+                        defaultValue: 'Episodes will be kept indefinitely (never cleaned up).',
+                      })
+                    : t('watchlist.podcastSettings.retentionHintDays', {
+                        count: retentionDays,
+                        defaultValue:
+                          'Episodes older than {{count}} days will be eligible for cleanup.',
+                      })}
                 </span>
               </div>
             </div>
 
             {/* Unfollow / Remove Option */}
             <div className="config-section">
-              <h3 className="config-section-title">Danger Zone</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.common.dangerZone', { defaultValue: 'Danger Zone' })}
+              </h3>
               <div className={styles.dangerZoneRow}>
                 <div>
-                  <div className={styles.dangerTitle}>Remove from Watchlist</div>
+                  <div className={styles.dangerTitle}>
+                    {t('watchlist.common.removeFromWatchlist', {
+                      defaultValue: 'Remove from Watchlist',
+                    })}
+                  </div>
                   <div className={styles.dangerSub}>
-                    Stop monitoring this show for new releases. Existing downloads are untouched.
+                    {t('watchlist.podcastSettings.removeDescription', {
+                      defaultValue:
+                        'Stop monitoring this show for new releases. Existing downloads are untouched.',
+                    })}
                   </div>
                 </div>
                 <button type="button" className="btn btn--danger" onClick={onRemove}>
-                  Remove
+                  {t('watchlist.common.remove', { defaultValue: 'Remove' })}
                 </button>
               </div>
             </div>
@@ -191,7 +264,7 @@ export function PodcastSettingsModal({
               onClick={onClose}
               disabled={saveMutation.isPending}
             >
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               type="button"
@@ -199,7 +272,9 @@ export function PodcastSettingsModal({
               onClick={() => saveMutation.mutate()}
               disabled={saveMutation.isPending}
             >
-              {saveMutation.isPending ? 'Saving...' : 'Save Changes'}
+              {saveMutation.isPending
+                ? t('watchlist.common.saving', { defaultValue: 'Saving...' })
+                : t('watchlist.common.saveChanges', { defaultValue: 'Save Changes' })}
             </button>
           </div>
         </div>

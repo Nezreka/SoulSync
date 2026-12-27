@@ -133,7 +133,8 @@ def test_clear_button_wired_for_all_tabs():
     # clears the ACTIVE tab: movies -> movie, tv -> show, youtube -> youtube
     assert "clearVideoWishlist(MEDIA_KIND[media])" in _ACTIONS
     # confirms first, with the old wording
-    assert "Remove ALL ${label} from your wishlist? This can’t be undone." in _ACTIONS
+    assert "t('wishlist.videoActions.clearWishlistMessage'" in _ACTIONS
+    assert "defaultValue: 'Remove ALL {{label}} from your wishlist? This can’t be undone.'" in _ACTIONS
     # offered only when the active tab has items, and on your own wishlist
     # (#2517: everyone's is a look, clear acts on yours)
     assert "{tabHasItems && !everyone ? (" in _PAGE and "key: 'clear'" in _PAGE
