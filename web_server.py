@@ -3751,6 +3751,7 @@ def validate_and_heal_batch_states():
                     logger.debug(f"[Atomic Publish] staging discard check failed: {_atomic_e}")
                 task_ids_to_remove = download_batches[batch_id].get('queue', [])
                 del download_batches[batch_id]
+                batch_locks.pop(batch_id, None)
                 # Clean up associated tasks
                 for task_id in task_ids_to_remove:
                     if task_id in download_tasks:
@@ -19677,6 +19678,7 @@ def cleanup_batch():
 
                 # Delete the batch record
                 del download_batches[batch_id]
+                batch_locks.pop(batch_id, None)
 
                 # Clean up the associated tasks from the tasks dictionary
                 for task_id in task_ids_to_remove:
