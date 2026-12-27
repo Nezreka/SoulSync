@@ -120,6 +120,14 @@ def _refuse_oversized_read(conn: Any, state_clause: str) -> None:
         "Nothing was checked or changed.")
 
 
+def refuse_whole_read(database: Any) -> None:
+    """raise LibraryTooLarge where ``active_file_subjects`` of the whole
+    library (missing files too) would: a job with a lighter way takes it"""
+    with closing(database._get_connection()) as conn:
+        if _table_exists(conn, "lib2_track_files"):
+            _refuse_oversized_read(conn, "COALESCE(f.file_state,'active')<>'deleted'")
+
+
 def active_file_subjects(
     database: Any,
     config_manager: Any,

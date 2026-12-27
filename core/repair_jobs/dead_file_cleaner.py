@@ -6,7 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles, get_scope_file_paths
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.dead_files")
@@ -349,15 +349,17 @@ class DeadFileCleanerJob(RepairJob):
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
         try:
-            from core.library2.maintenance_subjects import LibraryTooLarge, active_file_subjects
+            from core.library2.maintenance_subjects import LibraryTooLarge, refuse_whole_read
             from core.library2.scan import rescan_files
 
-            before = scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager, include_missing=True,
-            ))
+            if get_scope_file_paths(context) is None:
+                refuse_whole_read(context.db)
+            # what this needs of each file, never every song's details at once
+            before = [{"file_id": int(s["file_id"]), "path": s.get("path"), "file_state": s.get("file_state")}
+                      for s in self._files(context)]
             if not before:
                 return result
-            file_ids = [int(subject["file_id"]) for subject in before]
+            file_ids = [subject["file_id"] for subject in before]
             # in chunks, so Stop and Pause work and the run shows progress, as
             # 3.6.1's did: one rescan_files call over the whole library ran to
             # the end with neither, however long it took
@@ -397,9 +399,7 @@ class DeadFileCleanerJob(RepairJob):
                     context.update_progress(done, total_files)
                 if context.report_progress:
                     context.report_progress(scanned=done, total=total_files)
-            after = scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager, include_missing=True,
-            ))
+            confirmed = [s for s in self._files(context) if s.get("file_state") == "missing_confirmed"]
         except LibraryTooLarge:
             try:
                 return self._scan_by_path(context, result)
@@ -412,13 +412,8 @@ class DeadFileCleanerJob(RepairJob):
             result.errors += 1
             return result
 
-        confirmed = [
-            subject for subject in after
-            if subject.get("file_state") == "missing_confirmed"
-        ]
-        total = len(after)
         if context.update_progress:
-            context.update_progress(total, total)
+            context.update_progress(total_files, total_files)
         if context.create_finding:
             created, skipped = file_dead_findings(
                 context.create_finding, confirmed, check_stop=context.check_stop,
@@ -426,6 +421,16 @@ class DeadFileCleanerJob(RepairJob):
             result.findings_created += created
             result.findings_skipped_dedup += skipped
         return result
+
+    @staticmethod
+    def _files(context: JobContext):
+        """this run's files one by one, the missing ones too"""
+        from core.library2.maintenance_subjects import active_file_subjects
+
+        files = RunFiles(context, active_file_subjects, include_missing=True)
+        yield from files
+        if files.failed is not None:
+            raise files.failed
 
     def _scan_by_path(self, context: JobContext, result: JobResult) -> JobResult:
         """The same scan for a library whose records do not fit in memory:
@@ -498,8 +503,6 @@ class DeadFileCleanerJob(RepairJob):
         try:
             from core.library2.maintenance_subjects import active_file_subjects
 
-            return len(scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager, include_missing=True,
-            )))
+            return RunFiles(context, active_file_subjects, include_missing=True).total
         except Exception:
             return 0

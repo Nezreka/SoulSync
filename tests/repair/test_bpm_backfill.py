@@ -46,7 +46,7 @@ def _context(monkeypatch, subjects):
     from core.repair_jobs.base import JobContext
 
     monkeypatch.setattr('core.repair_jobs.bpm_backfill.active_file_subjects',
-                        lambda _db, _config: subjects)
+                        lambda *_a, **_k: subjects)
     conn = sqlite3.connect(':memory:')
     conn.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT, "
                  "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
@@ -113,7 +113,7 @@ def _file_context(monkeypatch, tmp_path, subjects, settings):
     setup.commit()
     setup.close()
     monkeypatch.setattr('core.repair_jobs.bpm_backfill.active_file_subjects',
-                        lambda _db, _config: subjects)
+                        lambda *_a, **_k: subjects)
     monkeypatch.setattr('core.repair_jobs.bpm_backfill.get_client_for_source', lambda source: None)
     findings, changes = [], []
     context = JobContext(
@@ -259,7 +259,7 @@ def _local_run(monkeypatch, tmp_path, measured, stored=None):
     audio = tmp_path / 'a.flac'
     audio.write_bytes(b'x')
     monkeypatch.setattr('core.repair_jobs.bpm_backfill.active_file_subjects',
-                        lambda _db, _config: [_subject(1, path=str(audio), file_id=9)])
+                        lambda *_a, **_k: [_subject(1, path=str(audio), file_id=9)])
     asked = []
 
     def analyze(path, *, bpm_only):

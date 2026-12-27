@@ -1043,9 +1043,6 @@ def test_finding_cleared_mid_scan_is_not_refiled(tmp_path, monkeypatch):
         conn.commit(); conn.close()
         return None
 
-    monkeypatch.setattr(
-        "core.repair_jobs.missing_lyrics.resolve_library_file_path", clearing_resolver)
-    # lib2 port: a native subject's path resolves through the lib2 resolver
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", clearing_resolver)
     findings = []
     result = MissingLyricsJob().scan(_real_ctx(db, findings))

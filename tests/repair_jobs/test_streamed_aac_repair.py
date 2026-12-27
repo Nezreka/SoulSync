@@ -79,11 +79,11 @@ def test_the_scan_flags_only_aac_that_reads_no_length(tmp_path, monkeypatch):
     for p in files.values():
         p.write_bytes(b"x")
     monkeypatch.setattr(job_mod, "ffmpeg_path", lambda: "ffmpeg")
-    monkeypatch.setattr(subjects, "active_file_subjects", lambda db, cfg: [
+    monkeypatch.setattr(subjects, "active_file_subjects", lambda db, cfg, **_k: [
         {"path": str(p), "track_id": i, "title": name, "artist_name": "A"}
         for i, (name, p) in enumerate(files.items(), 1)])
     monkeypatch.setattr(subjects, "subject_details", lambda s: {})
-    monkeypatch.setattr(fs, "filesystem_audio_files", lambda ctx: [])
+    monkeypatch.setattr(fs, "filesystem_audio_files", lambda ctx, **_k: [])
     monkeypatch.setattr(remux, "reads_zero_length", lambda p: str(p).endswith("bad.m4a"))
     found = []
     ctx = SimpleNamespace(

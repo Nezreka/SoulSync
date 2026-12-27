@@ -5,7 +5,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from core.library.residual_files import is_appledouble
 from utils.logging_config import get_logger
@@ -200,6 +200,91 @@ def scoped_file_subjects(context: Any, subjects: List[Dict[str, Any]]) -> List[D
         subject for subject in subjects
         if file_path_in_scope(subject.get("path"), allowed)
     ]
+
+
+class RunFiles:
+    """This run's files one by one, a chunk of whole albums in memory at a time.
+
+    The full list holds every song's details at once: gigabytes on a library
+    of 312k songs, for as long as the job ran, and one that asks LRClib or
+    listens to every file runs for hours. ``total`` is known before the first
+    file; the walk may give fewer (locked albums, files gone meanwhile). A
+    read that fails ends the walk and is kept in ``failed``: what a finished
+    run does (forgetting answers, closing findings) isn't for that one.
+
+    ``read``: the job's own ``active_file_subjects``. ``extensions``: only
+    files with one of these.
+    """
+
+    def __init__(self, context: Any, read: Callable[..., Any], *, extensions: Any = None,
+                 include_missing: bool = False):
+        from core.library2.maintenance_subjects import active_file_subject_chunks
+        self.total = 0
+        self.failed: Optional[Exception] = None
+        self._context = context
+        self._extensions = None if extensions is None else frozenset(extensions)
+        self._first: Optional[List[Dict[str, Any]]] = None
+        self._chunks: Any = iter(())
+        allowed = get_scope_file_paths(context)
+        if allowed is not None and not allowed:
+            return
+        planned: List[Optional[int]] = []
+        self._chunks = active_file_subject_chunks(
+            context.db, context.config_manager, read=read, include_missing=include_missing,
+            allowed_paths=allowed, on_plan=planned.append)
+        self._first = self._next()
+        if self.failed is not None:
+            return
+        if not planned or planned[0] is None:       # read in one go
+            self.total = len(self._mine(self._first or []))
+        elif self._extensions is None and allowed is None:
+            self.total = planned[0]
+        else:
+            # the plan counts whole albums, every kind of file in them
+            from core.library2.maintenance_subjects import indexed_file_states
+            self.total = sum(
+                1 for _id, path, state, _source in indexed_file_states(context.db)
+                if (include_missing or state == "active")
+                and self._wanted(path) and file_path_in_scope(path, allowed))
+
+    def _wanted(self, path: Any) -> bool:
+        return self._extensions is None or (
+            os.path.splitext(str(path or ""))[1].lower() in self._extensions)
+
+    def _mine(self, chunk: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        mine = scoped_file_subjects(self._context, chunk)
+        return mine if self._extensions is None else [s for s in mine if self._wanted(s.get("path"))]
+
+    def _next(self) -> Optional[List[Dict[str, Any]]]:
+        try:
+            return next(self._chunks, None)
+        except Exception as exc:  # noqa: BLE001 - the job says what it means for it
+            self.failed = exc
+            return None
+
+    def chunks(self) -> Iterator[Any]:
+        """(this run's files, every file of the same albums), chunk by chunk:
+        for a rule about whole albums."""
+        chunk, self._first = self._first, None
+        while chunk is not None:
+            yield self._mine(chunk), chunk
+            chunk = None        # gone before the next one is read
+            chunk = self._next()
+
+    def __iter__(self) -> Iterator[Dict[str, Any]]:
+        for mine, albums in self.chunks():
+            yield from mine
+            del mine, albums        # not held while the next chunk is read
+
+    def albums(self) -> Iterator[Any]:
+        """(album id, its files) in album order, for a run on the whole
+        library or on one artist (artist_scoped_subjects)."""
+        for _mine, chunk in self.chunks():
+            albums: Dict[int, List[Dict[str, Any]]] = {}
+            for subject in artist_scoped_subjects(self._context, chunk):
+                albums.setdefault(int(subject["album_id"]), []).append(subject)
+            yield from sorted(albums.items())
+            del _mine, chunk, albums
 
 
 def artist_scoped_subjects(context: Any, subjects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

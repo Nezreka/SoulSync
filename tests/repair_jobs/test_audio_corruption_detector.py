@@ -54,9 +54,17 @@ def _native_subject_boundary(monkeypatch):
             for row in database._rows
         ]
 
+    known = maintenance_subjects.indexed_file_paths
+
+    def paths(database):
+        if not hasattr(database, "_rows"):
+            return known(database)
+        return [row["file_path"] for row in database._rows]
+
     monkeypatch.setattr(
         "core.library2.maintenance_subjects.active_file_subjects", subjects
     )
+    monkeypatch.setattr(maintenance_subjects, "indexed_file_paths", paths)
 
 
 # --- check_flac_integrity (decode test) --------------------------------------
