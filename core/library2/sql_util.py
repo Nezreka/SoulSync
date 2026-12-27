@@ -167,11 +167,15 @@ def owner_clause(scope=_AMBIENT, column: str = "owned_f.owner_profile_id") -> st
     return f" AND +{column} = {int(resolved)}"
 
 
+# For correlated album and artist checks, visit tracks before files.
+# Otherwise SQLite can scan the entire live-file index for each outer row,
+# especially on newly initialized libraries without representative stats.
+# CROSS JOIN with ON keeps the same inner-join predicate and pins this order.
 _OWNED = {
     "track": ("EXISTS (SELECT 1 FROM lib2_track_files owned_f"
               "         WHERE owned_f.track_id = {alias}.id AND " + _LIVE_FILE + "{one_by_one})"),
     "album": ("EXISTS (SELECT 1 FROM lib2_tracks owned_t"
-              "         JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+              "         CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
               "        WHERE owned_t.album_id = {alias}.id AND " + _LIVE_FILE + ")"),
     # a release of their own on disk, by the artist page's rule
     # (queries._own_release_ids): filed under them (the album's primary
@@ -188,7 +192,7 @@ _OWNED = {
     # the counts only run for a track the artist leads on an album on disk.
     "release_artist": ("(EXISTS (SELECT 1 FROM lib2_albums owned_al"
                        "          JOIN lib2_tracks owned_t ON owned_t.album_id = owned_al.id"
-                       "          JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+                       "          CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                        "         WHERE owned_al.primary_artist_id = {alias}.id"
                        "           AND " + _LIVE_FILE + ")"
                        " OR EXISTS (SELECT 1 FROM lib2_track_artists owned_ta"
@@ -198,7 +202,7 @@ _OWNED = {
                        "               AND owned_ta.role = 'primary'"
                        "               AND owned_la.primary_artist_id <> {alias}.id"
                        "               AND EXISTS (SELECT 1 FROM lib2_tracks owned_t"
-                       "                   JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+                       "                   CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                        "                  WHERE owned_t.album_id = owned_la.id"
                        "                    AND " + _LIVE_FILE + ")"
                        "               AND {co_lead}))"),
@@ -206,11 +210,11 @@ _OWNED = {
     # the track are both in the library.
     "artist": ("(EXISTS (SELECT 1 FROM lib2_tracks owned_t"
                "           JOIN lib2_albums owned_al ON owned_al.id = owned_t.album_id"
-               "           JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+               "           CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                "          WHERE owned_al.primary_artist_id = {alias}.id AND " + _LIVE_FILE + ")"
                " OR EXISTS (SELECT 1 FROM lib2_tracks owned_t"
                "              JOIN lib2_track_artists owned_ta ON owned_ta.track_id = owned_t.id"
-               "              JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+               "              CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                "             WHERE owned_ta.artist_id = {alias}.id AND " + _LIVE_FILE + "))"),
 }
 
