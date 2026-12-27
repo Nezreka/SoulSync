@@ -233,12 +233,21 @@ def _track_plan(context) -> list:
         if not conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'").fetchone():
             return []
+        # a run scoped to a list of files reads only those rows (the path
+        # index), not the plan of the whole library filtered page by page
+        scope = getattr(context, "scope", None)
+        listed = scope.get("file_paths") if isinstance(scope, dict) else None
+        narrow, params = "", ()
+        if isinstance(listed, (list, tuple, set, frozenset)):
+            import json
+            narrow = " AND f.path IN (SELECT value FROM json_each(?))"
+            params = (json.dumps(sorted({str(p) for p in listed if p})),)
         rows = conn.execute(
             "SELECT f.id, f.track_id, f.is_primary FROM lib2_track_files f "
             "WHERE f.path IS NOT NULL AND f.path<>'' AND f.track_id IS NOT NULL "
             "AND f.derived_from_file_id IS NULL "
-            "AND COALESCE(f.file_state,'active')='active'"
-            + owner_clause(column="f.owner_profile_id")
+            "AND COALESCE(f.file_state,'active')='active'" + narrow
+            + owner_clause(column="f.owner_profile_id"), params
         )
         keyed: Dict[str, Any] = {}
         for file_id, track_id, is_primary in rows:
