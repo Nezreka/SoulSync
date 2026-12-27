@@ -609,6 +609,8 @@ CREATE TABLE IF NOT EXISTS video_watchlist (
     -- un-followed something that is on the watchlist by default (an actively
     -- airing library show), so the default must not re-add it. Library shows
     -- that are still airing are watched by default WITHOUT a row here.
+    -- 'picked' (#3082) = just the episodes they picked: off the watchlist like
+    -- a mute, but what's on the wishlist is still searched for.
     state       TEXT NOT NULL DEFAULT 'follow',
     date_added  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- per-profile isolation (music side is per-profile; the video side was
@@ -1163,7 +1165,8 @@ CREATE TABLE IF NOT EXISTS video_requests (
     approved_by_name TEXT,                         -- display name of approver/decliner (#2416)
     modified_by    INTEGER,                        -- profile_id of last modifier (#2416)
     modified_by_name TEXT,                         -- display name of last modifier (#2416)
-    modified_at    TIMESTAMP                       -- when the request was last modified (#2416)
+    modified_at    TIMESTAMP,                      -- when the request was last modified (#2416)
+    follow         INTEGER                         -- 0 = without its new episodes (#3082), NULL = the watchlist too
 );
 CREATE INDEX IF NOT EXISTS idx_vreq_profile ON video_requests(profile_id);
 CREATE INDEX IF NOT EXISTS idx_vreq_status  ON video_requests(status);

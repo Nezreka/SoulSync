@@ -278,7 +278,30 @@ def _search_now(req, pids):
         return False
 
 
-def _land(db, req, claim_pids, body, held=False):
+def _follow_of(body):
+    """the ask's own word on new episodes (#3082), None when it has none"""
+    follow = (body or {}).get("follow")
+    return bool(follow) if isinstance(follow, (bool, int)) else None
+
+
+def _watch(db, req, pids, follow=None) -> bool:
+    """an approved show joins its askers' watchlists, or stays off them for
+    those who asked for just these seasons (#3082). ``follow``: {profile:
+    bool}; one that isn't in it goes by the request itself."""
+    ok, only = True, []
+    for pid in pids:
+        wants = (follow or {}).get(pid, req.get("follow"))
+        if wants is None or wants:
+            ok = db.add_to_watchlist("show", req["tmdb_id"], req["title"],
+                                     poster_url=req.get("poster_url"), profile_id=pid) and ok
+        else:
+            only.append(pid)
+    if only:
+        db.only_picked_episodes(req["tmdb_id"], only)
+    return ok
+
+
+def _land(db, req, claim_pids, body, held=False, follow=None):
     """put an approved (or straight-got) title into acquisition for every
     claimant: movie → wishlist, episode → that episode wished, youtube → the
     youtube wishlist, show → watchlist + the monitor policy expanded.
@@ -342,10 +365,7 @@ def _land(db, req, claim_pids, body, held=False):
     else:
         ok = True
         if not held:
-            for pid in claim_pids:
-                ok = db.add_to_watchlist("show", req["tmdb_id"], req["title"],
-                                         poster_url=req.get("poster_url"),
-                                         profile_id=pid) and ok
+            ok = _watch(db, req, claim_pids, follow)
         monitor = (monitor_for_new_request("show", body.get("monitor")) if body.get("monitor")
                    else str(req.get("monitor") or "all").lower())
         if ok and monitor != "future":
@@ -484,7 +504,7 @@ def file_request(body):
     if mode == "none":
         return access.get_refusal(None if kind == "youtube" else rk)
 
-    season = episode = None
+    season = episode = follow = None
     youtube_id = None
     channel = {}
     if kind == "episode":
@@ -532,6 +552,8 @@ def file_request(body):
         # episodes, which is a legitimate ask (the list annotates
         # in_library so the admin sees it)
         monitor = monitor_for_new_request(kind, body.get("monitor"))
+        # "only new episodes" without them would be nothing at all
+        follow = _follow_of(body) if kind == "show" and monitor != "future" else None
         title = meta["title"]
         year, poster_url = meta["year"], meta["poster_url"]
     # a kids profile asks only for what its rating cap allows (the title
@@ -569,7 +591,7 @@ def file_request(body):
                             "error": "That's already on the way."}), 409
     if straight:
         req = {"kind": kind, "tmdb_id": tmdb_id, "title": title, "year": year,
-               "poster_url": poster_url, "monitor": monitor, "season_number": season,
+               "poster_url": poster_url, "monitor": monitor, "follow": follow, "season_number": season,
                "episode_number": episode, "youtube_id": youtube_id,
                "channel_youtube_id": str(channel.get("youtube_id") or "").strip() or None,
                "channel_title": str(channel.get("title") or "").strip()[:300] or None}
@@ -618,7 +640,7 @@ def file_request(body):
         episode_number=episode, youtube_id=youtube_id,
         channel_youtube_id=(str(channel.get("youtube_id") or "").strip() or None),
         channel_title=(str(channel.get("title") or "").strip()[:300] or None),
-        source=req_source, requested_seasons=req_seasons)
+        source=req_source, requested_seasons=req_seasons, follow=follow)
     if rid is None:
         return jsonify({"success": False, "error": "Could not file the request."}), 500
     if created:
@@ -723,8 +745,7 @@ def settle_manual(db) -> int:
         if _held_rows_for(db, r):
             continue
         if r.get("kind") == "show":
-            db.add_to_watchlist("show", r["tmdb_id"], r["title"], poster_url=r.get("poster_url"),
-                                profile_id=int(r.get("profile_id") or 1))
+            _watch(db, r, [int(r.get("profile_id") or 1)])
         settled += db.set_video_requests_acquisition([r["id"]], "auto")
     return settled
 
@@ -839,7 +860,9 @@ def register_routes(bp):
         youtube = "none"
         if access.can("video.youtube"):
             youtube = access.mode(None)
-        out = {"success": True, "modes": dict(modes, youtube=youtube),
+        # follow: an ask can leave new episodes out here (#3082), so the apps
+        # know to offer it
+        out = {"success": True, "modes": dict(modes, youtube=youtube), "follow": True,
                "admin": _is_admin(), "moderator": access.is_moderator()}
         raw = request.args.get("kind")
         kind = "anime" if raw == "anime" and "anime" in modes else access.title_kind(raw)
@@ -978,9 +1001,7 @@ def register_routes(bp):
             scope = {"season_number": req.get("season_number"), "episode_number": req.get("episode_number")}
         released = db.release_held_wishlist(req["kind"], req["tmdb_id"], profile_ids=pids, **scope)
         if req.get("kind") == "show":
-            for pid in pids:
-                db.add_to_watchlist("show", req["tmdb_id"], req["title"],
-                                    poster_url=req.get("poster_url"), profile_id=pid)
+            _watch(db, req, pids, {int(r.get("profile_id") or 1): r.get("follow") for r in same})
         db.set_video_requests_acquisition([r["id"] for r in same], "auto")
         if hasattr(db, "record_video_request_event"):
             db.record_video_request_event(
@@ -1052,8 +1073,14 @@ def register_routes(bp):
         vkind = acquisition.video_kind(req["kind"], anime=_req_kind(db, req) == "anime")
         held = vkind is not None and acquisition.resolve(
             vkind, acquisition.override_from(body)) == acquisition.MANUAL
+        # new episodes too, or not (#3082): the approver's word, else each asker's
+        over_follow = _follow_of(body) if req["kind"] == "show" else None
+        if over_follow is not None and body.get("monitor") == "future":
+            over_follow = True      # nothing but new episodes, so with them
+        follow = {int(r.get("profile_id") or 1): r.get("follow") if over_follow is None else over_follow
+                  for r in claimed}
         try:
-            ok, wished = _land(db, req, claim_pids, body, held=held)
+            ok, wished = _land(db, req, claim_pids, body, held=held, follow=follow)
             if ok and held and not _anything_held(db, req, claim_pids):
                 # nothing landed to pick between (a show followed for its
                 # future episodes, every wanted one unaired or filtered
@@ -1061,10 +1088,7 @@ def register_routes(bp):
                 # approval is an automatic one
                 held = False
                 if req["kind"] == "show":
-                    for pid in claim_pids:
-                        ok = db.add_to_watchlist("show", req["tmdb_id"], req["title"],
-                                                 poster_url=req.get("poster_url"),
-                                                 profile_id=pid) and ok
+                    ok = _watch(db, req, claim_pids, follow) and ok
         except Exception:  # noqa: BLE001 - the claim already landed; put it back
             logger.exception("request approve: acquisition failed for request %s", request_id)
             try:
@@ -1083,11 +1107,11 @@ def register_routes(bp):
         _stamp_quality(db, req, claim_pids, qp, series=picked)
         if hasattr(db, "update_video_requests_metadata"):
             over_mon = body.get("monitor") if req["kind"] == "show" and body.get("monitor") else None
-            if picked or over_mon:
+            if picked or over_mon or over_follow is not None:
                 db.update_video_requests_metadata(
                     [r["id"] for r in claimed],
                     quality_profile_id=qp if picked else None,
-                    monitor=over_mon)
+                    monitor=over_mon, follow=over_follow)
         if held:
             db.set_video_requests_acquisition([r["id"] for r in claimed], "manual")
         else:
@@ -1105,6 +1129,7 @@ def register_routes(bp):
         except Exception:   # noqa: BLE001 - events never disturb the approval
             logger.exception("request-approved event publish failed")
         return jsonify({"success": True, "wished": wished, "kind": req["kind"],
+                        "following": any(f is None or f for f in follow.values()),
                         "approved": len(claimed), "acquisition": "manual" if held else "auto"})
 
     @bp.route("/requests/<int:request_id>/search", methods=["POST"])

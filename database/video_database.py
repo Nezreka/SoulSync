@@ -115,7 +115,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 96   # v96: movies.library_name (the server library a movie is in, as shows have) + collection_conversions (a collection given a rule to follow, and what it was before, #2966); v95: collection_definitions.shelf (the group a collection was put in by hand) + collection_server_order (the server's own collections in its order, its separators read as headings, #2942); v94: media_files bit_depth + pix_fmt + interlaced + video_bitrate_kbps (the converter's probed facts, kept across restarts and same-size rescans, #2873); v93: shows.pack_numbering (a show whose packs are numbered by another TMDB order, translated on import, #2861); v92: video_wish_attempts + video_wish_blocklist + video_grab_log + video_import_parked (a wished title's attempt budget, the releases it already grabbed, the breaker's grab count, and finished downloads waiting on an import retry, #2838); v91: video_downloads.cleared_at (a cleared torrent the seeding sweep still owes a removal, #2825); v90: video_stream_links (.strm files and stream symlinks under the stream folders, #2565); v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 97   # v97: video_requests.follow (whether a show asked for also joins the watchlist, #3082); v96: movies.library_name (the server library a movie is in, as shows have) + collection_conversions (a collection given a rule to follow, and what it was before, #2966); v95: collection_definitions.shelf (the group a collection was put in by hand) + collection_server_order (the server's own collections in its order, its separators read as headings, #2942); v94: media_files bit_depth + pix_fmt + interlaced + video_bitrate_kbps (the converter's probed facts, kept across restarts and same-size rescans, #2873); v93: shows.pack_numbering (a show whose packs are numbered by another TMDB order, translated on import, #2861); v92: video_wish_attempts + video_wish_blocklist + video_grab_log + video_import_parked (a wished title's attempt budget, the releases it already grabbed, the breaker's grab count, and finished downloads waiting on an import retry, #2838); v91: video_downloads.cleared_at (a cleared torrent the seeding sweep still owes a removal, #2825); v90: video_stream_links (.strm files and stream symlinks under the stream folders, #2565); v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -446,7 +446,7 @@ _COLUMN_MIGRATIONS = [
     ("movies", "ratings_synced", "INTEGER NOT NULL DEFAULT 0"),
     ("shows", "ratings_synced", "INTEGER NOT NULL DEFAULT 0"),
     ("shows", "airs_time", "TEXT"),   # TVDB show air time, e.g. "21:00" (network local)
-    ("video_watchlist", "state", "TEXT NOT NULL DEFAULT 'follow'"),  # follow | mute (tombstone)
+    ("video_watchlist", "state", "TEXT NOT NULL DEFAULT 'follow'"),  # follow | mute (tombstone) | picked (#3082)
     ("video_wishlist", "release_date", "TEXT"),   # movie release date — gate: don't search until near release
     # live transfer telemetry (slskd averageSpeed / torrent client dlspeed+eta),
     # refreshed by the monitor each poll while a row is downloading
@@ -721,6 +721,9 @@ _COLUMN_MIGRATIONS = [
     ("video_requests", "modified_by", "INTEGER"),
     ("video_requests", "modified_by_name", "TEXT"),
     ("video_requests", "modified_at", "TIMESTAMP"),
+    # v97 (#3082): 0 = just the seasons asked for, new episodes stay off;
+    # NULL (every older row) = the show joins the watchlist, as it always did
+    ("video_requests", "follow", "INTEGER"),
     # #2516: when seerr was first told a title is available (the window its
     # availability is checked again in) and when it was last checked
     ("seerr_request_links", "told_available_at", "TIMESTAMP"),
@@ -8111,7 +8114,8 @@ class VideoDatabase:
             wl_where = (
                 " AND (s.tmdb_id IN (SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' AND state='follow')"
                 " OR (" + active + " AND s.tmdb_id NOT IN "
-                "(SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' AND state='mute')))")
+                "(SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' "
+                "AND state IN ('mute', 'picked'))))")
             wl_args = [int(profile_id), int(profile_id)]
         else:
             wl_args = []
@@ -12383,7 +12387,7 @@ class VideoDatabase:
                     "(SELECT COUNT(*) FROM video_watchlist w WHERE w.kind = 'show' "
                     " AND w.tmdb_id = s.tmdb_id AND w.state = 'follow') AS follows, "
                     "(SELECT COUNT(DISTINCT w.profile_id) FROM video_watchlist w WHERE w.kind = 'show' "
-                    " AND w.tmdb_id = s.tmdb_id AND w.state = 'mute' AND w.profile_id IN ("
+                    " AND w.tmdb_id = s.tmdb_id AND w.state IN ('mute', 'picked') AND w.profile_id IN ("
                     + ",".join("?" * len(pids)) + ")) AS mutes "
                     "FROM shows s WHERE s.tmdb_id IS NOT NULL AND "
                     # the calendar's loose rule: a show with no status yet is
@@ -13754,10 +13758,15 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def remove_from_watchlist(self, kind: str, tmdb_id: int, profile_id: int = 1) -> bool:
+    def remove_from_watchlist(self, kind: str, tmdb_id: int, profile_id: int = 1, *,
+                              keep_wishes: bool = False) -> bool:
         """Un-follow. Stored as a 'mute' tombstone (not a delete) so an
         actively-airing library show — watched by default — is not silently
         re-added. Returns True.
+
+        A muted show's wished episodes aren't searched for any more;
+        ``keep_wishes`` leaves them searching (a show that ended: its last
+        episodes are still wanted).
 
         NOTE: The mute is permanent. If prune removes an ended show and TMDB
         later revives it (status flips, new season announced), the mute persists
@@ -13771,9 +13780,9 @@ class VideoDatabase:
                                (int(profile_id), kind, int(tmdb_id))).fetchone()
             conn.execute(
                 """INSERT INTO video_watchlist (profile_id, kind, tmdb_id, title, state)
-                   VALUES (?, ?, ?, '', 'mute')
-                   ON CONFLICT(profile_id, kind, tmdb_id) DO UPDATE SET state='mute'""",
-                (int(profile_id), kind, int(tmdb_id)))
+                   VALUES (?, ?, ?, '', ?)
+                   ON CONFLICT(profile_id, kind, tmdb_id) DO UPDATE SET state=excluded.state""",
+                (int(profile_id), kind, int(tmdb_id), "picked" if keep_wishes else "mute"))
             conn.commit()
             # Only an actual follow → mute transition is an unfollow event
             # (muting something never followed is just a tombstone write).
@@ -13781,6 +13790,35 @@ class VideoDatabase:
                 _publish_video_event("video_watchlist_removed",
                                      {"kind": kind, "title": was["title"] or ""}, owner=profile_id)
             return True
+        finally:
+            conn.close()
+
+    def only_picked_episodes(self, tmdb_id: int, profile_ids) -> None:
+        """These profiles want just the episodes they picked (#3082): owning a
+        season of a show that's still running doesn't put it on their
+        watchlist. Not a mute: what they picked is still searched for. A show
+        they follow stays followed.
+
+        One that's new here stays off profile 1's watchlist too, unless it has
+        its own say: the new-episode run is that profile's, and it follows
+        every running show in the library."""
+        tid = int(tmdb_id)
+        pids = {int(p) for p in profile_ids or []}
+        conn = self._get_connection()
+        try:
+            for pid in pids:
+                conn.execute(
+                    "INSERT INTO video_watchlist (profile_id, kind, tmdb_id, title, state) "
+                    "VALUES (?, 'show', ?, '', 'picked') "
+                    "ON CONFLICT(profile_id, kind, tmdb_id) DO UPDATE SET state='picked' "
+                    "WHERE video_watchlist.state<>'follow'", (pid, tid))
+            if 1 not in pids and conn.execute(
+                    "SELECT 1 FROM shows WHERE tmdb_id=? LIMIT 1", (tid,)).fetchone() is None:
+                conn.execute(
+                    "INSERT INTO video_watchlist (profile_id, kind, tmdb_id, title, state) "
+                    "VALUES (1, 'show', ?, '', 'picked') ON CONFLICT(profile_id, kind, tmdb_id) DO NOTHING",
+                    (tid,))
+            conn.commit()
         finally:
             conn.close()
 
@@ -13845,7 +13883,7 @@ class VideoDatabase:
                 args):
             d = dict(r); d["kind"] = "show"; out.append(d); seen.add(r["tmdb_id"])
         muted = {r["tmdb_id"] for r in conn.execute(
-            "SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' AND state='mute'",
+            "SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' AND state IN ('mute', 'picked')",
             (int(profile_id),))}
         sql = ("SELECT s.tmdb_id, s.title, s.id AS library_id, s.status, " + self._EPS_COLS +
                " FROM shows s WHERE s.tmdb_id IS NOT NULL AND " + active_sql)
@@ -13932,8 +13970,8 @@ class VideoDatabase:
                     out[r["tmdb_id"]] = True
                 if kind == "show":
                     muted = {r["tmdb_id"] for r in conn.execute(
-                        f"SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' AND state='mute' "
-                        f"AND tmdb_id IN ({ph})", [int(profile_id)] + chunk)}
+                        f"SELECT tmdb_id FROM video_watchlist WHERE profile_id=? AND kind='show' "
+                        f"AND state IN ('mute', 'picked') AND tmdb_id IN ({ph})", [int(profile_id)] + chunk)}
                     ssql = f"SELECT tmdb_id FROM shows WHERE tmdb_id IN ({ph}) AND " + self._ACTIVE_SHOW_SQL
                     sargs = list(chunk)
                     if server_source:
@@ -13983,7 +14021,7 @@ class VideoDatabase:
                         "ORDER BY COALESCE(s.sort_title, s.title) COLLATE NOCASE, s.id) AS rn FROM shows s "
                         "WHERE s.tmdb_id IS NOT NULL AND " + self._ACTIVE_SHOW_SQL +
                         " AND s.tmdb_id NOT IN (SELECT tmdb_id FROM video_watchlist "
-                        "WHERE profile_id=? AND kind='show' AND state IN ('follow', 'mute'))")
+                        "WHERE profile_id=? AND kind='show' AND state IN ('follow', 'mute', 'picked'))")
             args: list = [int(profile_id)]
             if server_source:
                 auto_sql += " AND s.server_source = ?"
@@ -15813,11 +15851,12 @@ class VideoDatabase:
                           episode_number=None, youtube_id=None,
                           channel_youtube_id=None, channel_title=None,
                           source="soulsync", requested_seasons=None,
-                          target_library_id=None, target_library_name=None):
+                          target_library_id=None, target_library_name=None, follow=None):
         """File a request. One PENDING request per identity — (profile, kind,
         tmdb) for movies/shows, (profile, kind, tmdb, season, episode) for
         episodes, (profile, kind, youtube_id) for youtube. Re-asking returns
-        the existing id ('already'). Returns (id, created)."""
+        the existing id ('already'). Returns (id, created). ``follow``: False
+        for a show asked for without its new episodes (#3082)."""
         src = str(source or "soulsync").strip().lower() or "soulsync"
         seasons_json = None
         if requested_seasons is not None:
@@ -15854,8 +15893,8 @@ class VideoDatabase:
                 "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, "
                 "year, poster_url, note, monitor, quality_profile_id, season_number, "
                 "episode_number, youtube_id, channel_youtube_id, channel_title, "
-                "source, requested_seasons, target_library_id, target_library_name) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "source, requested_seasons, target_library_id, target_library_name, follow) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (int(profile_id), requester_name, kind, int(tmdb_id), title, year,
                  poster_url, note, monitor or "future",
                  int(quality_profile_id) if quality_profile_id else None,
@@ -15866,7 +15905,8 @@ class VideoDatabase:
                  str(channel_title) if channel_title else None,
                  src, seasons_json,
                  int(target_library_id) if target_library_id else None,
-                 str(target_library_name).strip()[:120] if target_library_name else None))
+                 str(target_library_name).strip()[:120] if target_library_name else None,
+                 None if follow is None else int(bool(follow))))
             rid = cur.lastrowid
             # the request limit counts from this log, which outlives the row
             conn.execute("INSERT OR IGNORE INTO video_request_log (profile_id, request_id, kind) "
@@ -16736,7 +16776,7 @@ class VideoDatabase:
 
     def update_video_requests_metadata(self, ids, *, quality_profile_id=None,
                                        monitor=None, target_library_id=None,
-                                       target_library_name=None) -> int:
+                                       target_library_name=None, follow=None) -> int:
         """Update resolved metadata fields (e.g. approver overrides) on requests (#2416)."""
         ids = [int(i) for i in ids or []]
         if not ids:
@@ -16754,6 +16794,9 @@ class VideoDatabase:
         if target_library_name is not None:
             sets.append("target_library_name=?")
             args.append(str(target_library_name).strip()[:120] or None)
+        if follow is not None:
+            sets.append("follow=?")
+            args.append(int(bool(follow)))
         if not sets:
             return 0
         ph = ",".join("?" * len(ids))

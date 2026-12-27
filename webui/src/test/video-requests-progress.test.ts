@@ -487,7 +487,33 @@ describe('the request flow', () => {
     const res = sheet().pickRequest({ kind: 'show', title: 'Severance', profiles });
     document.querySelector<HTMLElement>('[data-vreq-choice="first_season"]')!.click();
     document.querySelector<HTMLElement>('[data-vreq-sheet-go]')!.click();
-    expect(await res).toEqual({ monitor: 'first_season', quality_profile_id: 0 });
+    expect(await res).toEqual({ monitor: 'first_season', quality_profile_id: 0, follow: false });
+  });
+
+  it('brings new episodes too, except for a first season to try (#3082)', async () => {
+    const box = () => document.querySelector<HTMLInputElement>('[data-vreq-follow]')!;
+    const choose = (id: string) =>
+      document.querySelector<HTMLElement>(`[data-vreq-choice="${id}"]`)!.click();
+    let res = sheet().pickRequest({ kind: 'show', title: 'Severance' });
+    expect(box().checked).toBe(true);
+    choose('first_season');
+    expect(box().checked).toBe(false);
+    choose('latest_season');
+    expect(box().checked).toBe(true);
+    // set by hand, it stays as set
+    box().click();
+    choose('all');
+    expect(box().checked).toBe(false);
+    document.querySelector<HTMLElement>('[data-vreq-sheet-go]')!.click();
+    expect(await res).toMatchObject({ monitor: 'all', follow: false });
+
+    // only new episodes: there's nothing to leave out
+    await new Promise((r) => setTimeout(r, 200));
+    res = sheet().pickRequest({ kind: 'show', title: 'Severance' });
+    choose('future');
+    expect(document.querySelector<HTMLElement>('[data-vreq-follow-row]')!.hidden).toBe(true);
+    document.querySelector<HTMLElement>('[data-vreq-sheet-go]')!.click();
+    expect(await res).not.toHaveProperty('follow');
   });
 
   it('asks where an unowned show is filed, pre-set to the stored type', async () => {
@@ -500,7 +526,12 @@ describe('the request flow', () => {
     expect(document.querySelector('[data-vreq-type-row]')!.textContent).toContain('suggestion');
     sel!.value = 'standard';
     document.querySelector<HTMLElement>('[data-vreq-sheet-go]')!.click();
-    expect(await res).toEqual({ monitor: 'all', quality_profile_id: 0, series_type: 'standard' });
+    expect(await res).toEqual({
+      monitor: 'all',
+      quality_profile_id: 0,
+      series_type: 'standard',
+      follow: true,
+    });
   });
 
   it.each([

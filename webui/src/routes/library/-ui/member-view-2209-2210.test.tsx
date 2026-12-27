@@ -21,6 +21,7 @@ import {
   LibraryV2CanWishContext,
   LibraryV2CanWriteContext,
   MonitorToggle,
+  ProfileWatchlistButton,
 } from './library-v2-page';
 import { QualityProfilePicker } from './quality-profile-modal';
 
@@ -132,6 +133,33 @@ describe('#2209 the Watchlist on the Library', () => {
       expect.stringMatching(/0 artists done, 1 failed/),
       'warning',
     );
+  });
+});
+
+describe('watching an artist you have, as a member', () => {
+  it('"also download existing releases" opens the discography', async () => {
+    stubPerms({ ...ADULT, 'music.watchlist': true });
+    window.showToast = vi.fn();
+    server.use(
+      http.post('/api/watchlist/check', () =>
+        HttpResponse.json({ success: true, is_watching: false }),
+      ),
+      http.post('/api/watchlist/add', () => HttpResponse.json({ success: true, message: 'ok' })),
+      http.post('/api/watchlist/artist/:id/config', () => HttpResponse.json({ success: true })),
+    );
+    const openDiscography = vi.fn();
+    asMember(
+      <ProfileWatchlistButton
+        watchlist={{ id: 'sp1', name: 'Amtrac', source: 'spotify' }}
+        imageUrl=""
+        onDownloadExisting={openDiscography}
+      />,
+      { canWatch: true },
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Watchlist' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /existing releases/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Watch$/ }));
+    await waitFor(() => expect(openDiscography).toHaveBeenCalledTimes(1));
   });
 });
 

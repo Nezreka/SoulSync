@@ -139,7 +139,8 @@ export function WatchlistAddModal({
   artist: { id: unknown; name: string; source?: string; imageUrl?: string };
   onClose: () => void;
   onWatched: () => void;
-  onDownloadExisting: () => void;
+  /** left out: this profile can't ask for what's already released, so no tick */
+  onDownloadExisting?: () => void;
 }) {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<WatchlistAddSettings>(WATCHLIST_ADD_DEFAULTS);
@@ -192,7 +193,7 @@ export function WatchlistAddModal({
       );
       onWatched();
       onClose();
-      if (downloadExisting) onDownloadExisting();
+      if (downloadExisting) onDownloadExisting?.();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -301,18 +302,20 @@ export function WatchlistAddModal({
                 </option>
               </select>
             </div>
-            <label className="watchadd-opt watchadd-download">
-              <input
-                type="checkbox"
-                checked={downloadExisting}
-                onChange={() => setDownloadExisting((v) => !v)}
-              />
-              <span>
-                {t('artist.watchlistAddModal.alsoExisting', {
-                  defaultValue: 'Also download existing releases',
-                })}
-              </span>
-            </label>
+            {onDownloadExisting ? (
+              <label className="watchadd-opt watchadd-download">
+                <input
+                  type="checkbox"
+                  checked={downloadExisting}
+                  onChange={() => setDownloadExisting((v) => !v)}
+                />
+                <span>
+                  {t('artist.watchlistAddModal.alsoExisting', {
+                    defaultValue: 'Also download existing releases',
+                  })}
+                </span>
+              </label>
+            ) : null}
           </div>
 
           {error ? <div className="watchadd-error">{error}</div> : null}

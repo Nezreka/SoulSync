@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
@@ -10,15 +11,24 @@ import {
   preferredProviderIdentity,
 } from './owned-artist-discography';
 
+function Button({ providerIds }: { providerIds: Record<string, string> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <OwnedArtistDiscographyButton
+      artistId={3}
+      artistName="Portishead"
+      imageUrl=""
+      providerIds={providerIds}
+      open={open}
+      onOpenChange={setOpen}
+    />
+  );
+}
+
 function renderButton(providerIds: Record<string, string>) {
   return render(
     <QueryClientProvider client={createTestQueryClient()}>
-      <OwnedArtistDiscographyButton
-        artistId={3}
-        artistName="Portishead"
-        imageUrl=""
-        providerIds={providerIds}
-      />
+      <Button providerIds={providerIds} />
     </QueryClientProvider>,
   );
 }

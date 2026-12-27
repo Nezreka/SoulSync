@@ -234,7 +234,8 @@ def _default_show_status(tmdb_id: Any) -> Optional[str]:
 
 def _default_remove_show(tmdb_id: Any) -> None:
     from api.video import get_video_db
-    get_video_db().remove_from_watchlist('show', tmdb_id, profile_id=_profile())
+    # what's still on the wishlist (a last season not found yet) stays wanted
+    get_video_db().remove_from_watchlist('show', tmdb_id, profile_id=_profile(), keep_wishes=True)
 
 
 def prune_ended_show_follows(deps, automation_id=None, *, fetch_follows=None,

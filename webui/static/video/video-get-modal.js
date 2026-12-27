@@ -141,21 +141,39 @@
                 title: m.title, air_date: m.air_date, still_url: m.still, overview: m.overview,
                 season_poster_url: (modalState.seasonPoster || {})[p[0]] });
         });
-        if (!eps.length) { if (btn) btn.disabled = false; toast('Select at least one episode', 'info'); return; }
-
         var aw = ov.querySelector('[data-vgm-add-watch]');
         var alsoWatch = !!(aw && aw.checked);
-        if (alsoWatch) {
-            postJSON('/api/video/watchlist/add', { kind: 'show', tmdb_id: modalState.tmdbId, title: modalState.title,
-                poster_url: modalState.poster, library_id: modalState.libraryId })
-                .then(function () { document.dispatchEvent(new CustomEvent('soulsync:video-watchlist-changed')); })
-                .catch(function () { /* best-effort */ });
+        if (!eps.length && !alsoWatch) {
+            if (btn) btn.disabled = false;
+            toast('Select at least one episode', 'info');
+            return;
         }
-        postJSON('/api/video/wishlist/add', { show: { tmdb_id: modalState.tmdbId, title: modalState.title,
-            poster_url: modalState.poster, library_id: modalState.libraryId }, episodes: eps })
+        var watching = !alsoWatch ? null : postJSON('/api/video/watchlist/add', { kind: 'show',
+            tmdb_id: modalState.tmdbId, title: modalState.title,
+            poster_url: modalState.poster, library_id: modalState.libraryId })
+            .then(function (d) {
+                if (d && d.success) document.dispatchEvent(new CustomEvent('soulsync:video-watchlist-changed'));
+                return d;
+            });
+        if (!eps.length) {   // nothing picked, just what comes next
+            watching.then(function (d) {
+                if (d && d.success) return done('On your watchlist. New episodes come in as they air');
+                if (btn) btn.disabled = false;
+                toast('Could not add to watchlist', 'error');
+            }).catch(fail);
+            return;
+        }
+        if (watching) watching.catch(function () { /* best-effort */ });
+        // unticked: the server remembers it, or owning these would put the
+        // show on the watchlist by itself (#3082)
+        var body = { show: { tmdb_id: modalState.tmdbId, title: modalState.title,
+            poster_url: modalState.poster, library_id: modalState.libraryId }, episodes: eps };
+        if (aw && !alsoWatch) body.watch = false;
+        postJSON('/api/video/wishlist/add', body)
             .then(function (d) {
                 if (!d || !d.success) return fail();
-                done(eps.length + ' episode' + (eps.length === 1 ? '' : 's') + ' added' + (alsoWatch ? ' · now watching' : ''));
+                done(eps.length + ' episode' + (eps.length === 1 ? '' : 's') + ' added' +
+                    (alsoWatch ? ' · now watching' : aw ? ' · new ones stay off' : ''));
             })
             .catch(fail);
     }
@@ -336,8 +354,11 @@
         var addLbl = modalEl.querySelector('[data-vgm-add-label]');   // set label only (keep the icon)
         if (modalState && modalState.kind === 'show') {
             if (cnt) cnt.textContent = n + ' episode' + (n === 1 ? '' : 's') + ' selected';
-            if (addLbl) addLbl.textContent = '+ Add ' + n + ' to Wishlist';
-            if (add) add.disabled = n === 0;
+            // nothing picked but the watchlist ticked: only what comes next
+            var aw = modalEl.querySelector('[data-vgm-add-watch]');
+            var onlyNew = n === 0 && !!(aw && aw.checked);
+            if (addLbl) addLbl.textContent = onlyNew ? 'Only new episodes' : '+ Add ' + n + ' to Wishlist';
+            if (add) add.disabled = n === 0 && !onlyNew;
         } else if (modalState && modalState.kind === 'movie' && modalState.owned) {
             // Already owned — the action is a re-grab, not a new want.
             if (cnt) cnt.textContent = '';
@@ -843,8 +864,9 @@
     }
 
     // Airing show you don't follow yet → offer to start watching it (default on),
-    // so grabbing episodes also keeps you current. Hidden for ended shows (can't
-    // "watch" for new) and shows you already follow.
+    // so grabbing episodes also keeps you current; unticked, it stays just what
+    // was picked (#3082). Hidden for ended shows (can't "watch" for new) and
+    // shows you already follow.
     function maybeFollow(d) {
         var fw = modalEl.querySelector('[data-vgm-follow]'); if (!fw) return;
         if (!d.tmdb_id || !isAiring(d.status)) { fw.hidden = true; return; }
@@ -855,7 +877,15 @@
                 if (!modalEl) return;
                 if (res && res.results && res.results[String(d.tmdb_id)]) { fw.hidden = true; return; }
                 fw.innerHTML = '<label class="vgm-follow-row"><input type="checkbox" data-vgm-add-watch checked>' +
-                    '<span class="vgm-follow-txt"><strong>Add to watchlist</strong> — automatically get new episodes as they air</span></label>';
+                    '<span class="vgm-follow-txt"><strong>Add to watchlist too</strong> <span data-vgm-follow-says></span></span></label>';
+                var box = fw.querySelector('[data-vgm-add-watch]'), says = fw.querySelector('[data-vgm-follow-says]');
+                var paint = function () {
+                    says.textContent = box.checked ? 'New episodes come in as they air.'
+                        : 'You only get the episodes you pick here.';
+                    updateFooter();
+                };
+                box.addEventListener('change', paint);
+                paint();
                 fw.hidden = false;
             }).catch(function () { /* skip the row */ });
     }

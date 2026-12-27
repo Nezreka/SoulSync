@@ -48,13 +48,38 @@
 
     // ── seasons + reason sheets (shared with the detail page) ───────────────
     var MONITOR_CHOICES = [
-        { id: 'all', label: 'All seasons', hint: 'Everything that has aired, and what comes next' },
+        { id: 'all', label: 'All seasons', hint: 'Everything that has aired' },
         { id: 'first_season', label: 'First season', hint: 'Try it out before committing' },
         { id: 'latest_season', label: 'Latest season', hint: 'Catch up on the newest one' },
         { id: 'future', label: 'Only new episodes', hint: 'Nothing old, just what airs from now' }
     ];
     var MONITOR_LABELS = { all: 'All seasons', first_season: 'First season',
         latest_season: 'Latest season', future: 'Only new episodes', pilot: 'Pilot only' };
+
+    // new episodes too, or just what's picked (#3082). trying out a first
+    // season starts without them; "only new episodes" is nothing without them,
+    // so it has no row
+    function followRowHtml(monitor, follow) {
+        return '<label class="vreq-follow" data-vreq-follow-row' + (monitor === 'future' ? ' hidden' : '') + '>' +
+            '<input type="checkbox" data-vreq-follow' + (follow ? ' checked' : '') + '>' +
+            '<span><b>New episodes too</b><i>As they come out, later seasons included</i></span></label>';
+    }
+    function followStart(monitor, saved) {
+        return saved === null || saved === undefined ? monitor !== 'first_season' : !!saved;
+    }
+    // the row follows the seasons picked until someone sets it themselves
+    function followRow(sheet, touched) {
+        var row = sheet.querySelector('[data-vreq-follow-row]'), box = sheet.querySelector('[data-vreq-follow]');
+        if (box) box.addEventListener('change', function () { touched = true; });
+        return {
+            picked: function (monitor) {
+                if (!row) return;
+                row.hidden = monitor === 'future';
+                if (!touched) box.checked = followStart(monitor);
+            },
+            value: function (monitor) { return !box || monitor === 'future' ? null : box.checked; }
+        };
+    }
 
     function openSheet(inner, onReady, mod, label) {
         return new Promise(function (resolve) {
@@ -114,7 +139,8 @@
         var inner =
             '<div class="vreq-sheet-head"><div class="vreq-sheet-title">' + esc(heading) + '</div>' +
             (opts.title ? '<div class="vreq-sheet-sub">' + esc(opts.title) + '</div>' : '') + '</div>' +
-            (show ? '<div class="vreq-choices">' + choices + '</div>' : '') +
+            (show ? '<div class="vreq-choices">' + choices + '</div>' +
+                followRowHtml(current, followStart(current, opts.follow)) : '') +
             qualitySelectHtml(opts.profiles, opts.quality) +
             (show && opts.typeFor ? '<div data-vreq-type-row hidden></div>' : '') +
             '<div class="vreq-sheet-foot">' +
@@ -123,10 +149,12 @@
             '</div>';
         return openSheet(inner, function (sheet, close) {
             var picked = show ? current : null;
+            var follow = followRow(sheet, typeof opts.follow === 'boolean');
             sheet.addEventListener('click', function (e) {
                 var c = e.target.closest('[data-vreq-choice]');
                 if (c) {
                     picked = c.getAttribute('data-vreq-choice');
+                    follow.picked(picked);
                     sheet.querySelectorAll('[data-vreq-choice]').forEach(function (b) {
                         b.classList.toggle('is-on', b === c);
                     });
@@ -137,6 +165,7 @@
                     var typ = sheet.querySelector('[data-vreq-type]');
                     var out = { monitor: picked, quality_profile_id: sel ? (Number(sel.value) || 0) : 0 };
                     if (typ) out.series_type = typ.value;   // only when the File-as row showed
+                    if (follow.value(picked) !== null) out.follow = follow.value(picked);
                     close(out);
                 }
             });
@@ -234,7 +263,8 @@
                 '<div class="vreq-ask-art-in"><div class="vreq-ask-title">' + esc(o.title || '') + '</div>' +
                 (meta ? '<div class="vreq-ask-meta">' + esc(meta) + '</div>' : '') + '</div></div>' +
             '<div class="vreq-ask-body">' +
-                (show ? '<div class="vreq-sheet-label">Which seasons?</div><div class="vreq-choices">' + choices + '</div>' : '') +
+                (show ? '<div class="vreq-sheet-label">Which seasons?</div><div class="vreq-choices">' + choices + '</div>' +
+                    followRowHtml('all', true) : '') +
                 (list.length ? qualityPickHtml(list, chosen) : '') +
                 '<div class="vreq-ask-fact" data-vreq-askline>' + askLineHtml(asks, info.asks_who) + '</div>' +
                 '<div class="vreq-ask-quota" data-vreq-quota>' + quotaHtml(info.quota, asks) + '</div>' +
@@ -246,6 +276,7 @@
             '</div>';
         return openSheet(inner, function (sheet, close) {
             var picked = show ? 'all' : null;
+            var follow = followRow(sheet);
             function paint() {
                 var a = asksFor(chosen);
                 sheet.querySelector('[data-vreq-askline]').innerHTML = askLineHtml(a, info.asks_who);
@@ -261,6 +292,7 @@
                 var c = e.target.closest('[data-vreq-choice]');
                 if (c) {
                     picked = c.getAttribute('data-vreq-choice');
+                    follow.picked(picked);
                     sheet.querySelectorAll('[data-vreq-choice]').forEach(function (b) {
                         b.classList.toggle('is-on', b === c);
                     });
@@ -269,7 +301,9 @@
                 var q = e.target.closest('[data-vreq-q]');
                 if (q) { chosen = Number(q.getAttribute('data-vreq-q')); paint(); return; }
                 if (e.target.closest('[data-vreq-sheet-go]')) {
-                    close({ monitor: picked, quality_profile_id: chosen, get: !asksFor(chosen) });
+                    var out = { monitor: picked, quality_profile_id: chosen, get: !asksFor(chosen) };
+                    if (follow.value(picked) !== null) out.follow = follow.value(picked);
+                    close(out);
                 }
             });
             // a radio group moves with the arrow keys
@@ -638,6 +672,7 @@
                 g = byKey[key] = {
                     key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id, anime: !!r.anime,
                     title: r.title, year: r.year, poster_url: r.poster_url, monitor: r.monitor,
+                    follow: null,
                     quality_profile_id: r.quality_profile_id || null,
                     quality_profile_name: r.quality_profile_name || '',
                     target_library_id: r.target_library_id || null,
@@ -665,6 +700,9 @@
                 order.push(g);
             }
             g.rows.push(r);
+            // new episodes too: anyone who asked for them gets them
+            var wants = r.follow === null || r.follow === undefined ? null : !!r.follow;
+            g.follow = g.rows.length === 1 ? wants : g.follow === null || wants === null ? null : g.follow || wants;
             if (!g.lead.state && r.state) g.lead = r;
             if (r.awaiting_selection) g.held = true;
             if (!g.quality_profile_id && r.quality_profile_id) g.quality_profile_id = r.quality_profile_id;
@@ -1008,6 +1046,7 @@
         }
         var label = MONITOR_LABELS[g.monitor];
         if (!label) return '';
+        if (g.follow === false) label += ', no new episodes';
         return '<div class="vreq-seasons"><span class="vreq-seasons-txt">' + esc(label) + '</span></div>';
     }
 
@@ -1476,6 +1515,7 @@
         opts = opts || {};
         var body = {};
         if (opts.monitor) body.monitor = opts.monitor;
+        if (typeof opts.follow === 'boolean') body.follow = opts.follow;
         if (Number(opts.quality_profile_id) > 0) body.quality_profile_id = Number(opts.quality_profile_id);
         if (opts.series_type) body.series_type = opts.series_type;
         // the approver's choice for this one (#2199); left out, the setting decides
@@ -1484,6 +1524,7 @@
             if (j.acquisition === 'manual') return 'Approved. Pick its release when you’re ready';
             var who = (j.approved || 0) > 1 ? 'Everyone who asked' : (isAdmin() && g.rows[0].requester_name) || 'They';
             if (j.kind === 'movie') return 'Approved. ' + who + ' will hear when it lands';
+            if (j.following === false) return 'Approved. ' + (j.wished || 0) + ' episodes wanted, new ones not added';
             return 'Approved. Following the show' + (j.wished ? ', ' + j.wished + ' episodes wanted' : '');
         });
     }
@@ -1649,7 +1690,7 @@
             else if (which === 'approve-auto') approve(g, { acquisition: 'auto' });
             else if (which === 'pick-auto') releaseToAuto(g);
             else if (which === 'seasons') {
-                pickRequest({ kind: g.kind, title: g.title, current: g.monitor || 'all',
+                pickRequest({ kind: g.kind, title: g.title, current: g.monitor || 'all', follow: g.follow,
                     heading: g.kind === 'show' ? 'Approve which seasons?' : 'Approve at which quality?',
                     confirm: 'Approve', profiles: isAdmin() ? profilesCache.list : [], quality: g.quality_profile_id,
                     typeFor: g.kind === 'show' ? g.tmdb_id : null })
@@ -1945,6 +1986,7 @@
                     if (item.kind === 'episode') { body.season = item.season; body.episode = item.episode; }
                 }
                 if (choice.monitor) body.monitor = choice.monitor;
+                if (typeof choice.follow === 'boolean') body.follow = choice.follow;
                 if (choice.quality_profile_id !== null && choice.quality_profile_id !== undefined) {
                     body.quality_profile_id = choice.quality_profile_id;
                 }

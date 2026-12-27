@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 
 import { useTranslation } from '@/i18n';
 import { useMusicGet } from '@/platform/shell/download-rights';
@@ -32,14 +31,18 @@ export function OwnedArtistDiscographyButton({
   artistName,
   imageUrl,
   providerIds,
+  open,
+  onOpenChange: setOpen,
 }: {
   artistId: number;
   artistName: string;
   imageUrl: string;
   providerIds: Partial<Record<string, string>> | undefined;
+  /** the page holds it: the watch window's "existing releases" tick opens it too */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   // ask first says Request; can't request (#2166) has no button at all
   const { asksFirst, cantRequest, verb } = useMusicGet();
   const identity = preferredProviderIdentity(providerIds);

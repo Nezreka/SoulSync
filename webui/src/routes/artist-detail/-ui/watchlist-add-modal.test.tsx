@@ -58,6 +58,20 @@ describe('WatchlistAddModal', () => {
     expect(select.value).toBe('');
   });
 
+  it('has no tick for existing releases when they can’t be asked for', () => {
+    renderModal();
+    expect(screen.getByRole('checkbox', { name: /existing releases/ })).toBeInTheDocument();
+    cleanup();
+    render(
+      <WatchlistAddModal
+        artist={{ id: 'sp1', name: 'Aphex Twin' }}
+        onClose={vi.fn()}
+        onWatched={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('checkbox', { name: /existing releases/ })).toBeNull();
+  });
+
   it('toggles a pill', () => {
     renderModal();
     const remixes = screen.getByRole('button', { name: 'Remixes' });
