@@ -32,6 +32,7 @@ INSTRUCTIONS = (
     "SoulSync manages a music and video library and downloads what's missing. "
     "To get an album: find_album, then request_album with the id it gives. "
     "To get one track: request_track with \"Artist - Title\". "
+    "To let the person choose the file: interactive_search, show the hits, then download_result with the chosen one. "
     "The search_library_* tools say what is already owned, check those first. "
     "Downloads run in the background, list_downloads shows progress. "
     "To look one artist, album or song over: run_maintenance_checks with its id, then list_findings with the same id. "

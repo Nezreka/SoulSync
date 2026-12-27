@@ -299,7 +299,7 @@ def test_read_key_gets_in_but_only_sees_read_tools(app_state):
     assert resp.status_code == 200, resp.data  # the scope gate let the POST through
     names = {t["name"] for t in resp.get_json()["result"]["tools"]}
     assert "get_library_stats" in names and "find_album" in names
-    for hidden in ("request_track", "request_album", "remove_from_wishlist", "search_music",
+    for hidden in ("request_track", "request_album", "interactive_search", "download_result", "remove_from_wishlist", "search_music",
                    "video_calendar"):  # the calendar GET writes, read keys can't call it on v1 either
         assert hidden not in names, hidden
     _, body = _call(client, "get_library_stats", headers=READ)
@@ -795,6 +795,180 @@ def test_no_key_turns_the_delete_switch(app_state, monkeypatch):
         assert client.patch("/api/v1/settings", json=body, headers=ADMIN).status_code == 403
         assert client.post("/api/settings", json=body, headers=ADMIN).status_code in (401, 403)
     assert not wrote
+
+
+# ---- the interactive search -------------------------------------------------------
+
+@pytest.fixture
+def source(lanterns, monkeypatch, tmp_path):
+    """a soulseek with a song, a live take of it and a copy somebody said no
+    to, a second source with nothing, and what is asked of them"""
+    from core import acoustid_verification
+    from core.download_plugins import candidate_store
+    from core.downloads import validation
+    from core.matching_engine import MusicMatchingEngine
+    from core.runtime_state import download_tasks
+    from tests.downloads.test_inspector_routes import _hit
+    lib = lanterns
+    lib.asked, lib.fetched, lib.pinned, lib.folders, lib.broken = [], [], [], [], False
+    lib.song = lib.sql("INSERT INTO lib2_tracks(album_id, title, duration) VALUES(?, 'Paper Boats', 238000)", lib.album)
+
+    class Source:
+        def __init__(self, hits):
+            self.hits = hits
+
+        async def search(self, query, timeout=20):
+            lib.asked.append(query)
+            if lib.broken:
+                raise RuntimeError("the indexer said no")
+            return list(self.hits), list(lib.folders)
+
+        def filter_results_by_quality_preference(self, rows, profile_id=None):
+            return list(rows)
+
+    whose = {"artist": "Oda Finch", "title": "Paper Boats"}
+    there = {"soulseek": Source([
+        _hit(username="alice", filename="Oda Finch\\Lanterns\\04 - Paper Boats.flac", **whose),
+        _hit(username="bob", filename="Oda Finch/Live/03 - Paper Boats (Live).flac", artist="Oda Finch", title=None),
+        _hit(username="cleo", filename="Oda Finch/Lanterns/Paper Boats.flac", **whose)]),
+        "tidal": Source([])}
+
+    class Sources:
+        mode = "hybrid"
+        registry = type("Names", (), {"display_name": staticmethod(str.title)})
+
+        def _resolve_source_chain(self):
+            return ["soulseek"]
+
+        def configured_clients(self):
+            return there
+
+        def client(self, name):
+            return there.get(name)
+
+        async def download(self, username, filename, size):
+            lib.fetched.append((username, filename, size))
+            return "transfer-1"
+
+    engine = MusicMatchingEngine()
+    for where in (web_server, validation):
+        monkeypatch.setattr(where, "download_orchestrator", Sources())
+        monkeypatch.setattr(where, "matching_engine", engine)
+    monkeypatch.setattr(web_server, "add_activity_item", lambda *a, **k: None)
+    monkeypatch.setattr(web_server._pinned_batch, "dispatch_pinned_batch",
+                        lambda batch_id, task_ids, deps: lib.pinned.append(download_tasks[task_ids[0]]))
+    monkeypatch.setattr(candidate_store, "_store", candidate_store.CandidateStore())
+    monkeypatch.setattr(acoustid_verification, "_resolve_expected_artist_aliases", lambda name: [])     # no network
+    lib.worker.db.add_to_blacklist("Paper Boats", "Oda Finch", "Oda Finch/Lanterns/Paper Boats.flac", "cleo")
+    yield lib
+    lib.sql("DELETE FROM download_blacklist WHERE blocked_username='cleo'")
+    download_tasks.clear()
+
+
+def test_the_person_chooses_a_hit_and_exactly_that_one_is_downloaded(source):
+    lib = source
+    found = lib.ask("interactive_search", track_id=f"lib2:{lib.song}")["data"]
+    assert found["searched"] == "soulseek" and found["other_sources"] == ["tidal"]
+    assert found["target"]["title"] == "Paper Boats" and len(lib.asked) == len(found["queries"]) > 1
+    alice, bob, cleo = sorted(found["results"], key=lambda row: row["from"])
+    assert found["results"][0] == alice and found["that_fit"] == 1, "what fits comes first"
+    assert alice["fits"] and alice["file"] == "Lanterns/04 - Paper Boats.flac" and alice["seconds"] == 238
+    assert not bob["fits"] and "version conflict" in bob["why_not"]
+
+    web_server.matched_downloads_context.clear()
+    assert lib.ask("download_result", result_id=alice["result_id"])["data"]["started"]
+    assert lib.fetched == [("alice", "Oda Finch\\Lanterns\\04 - Paper Boats.flac", 30_000_000)]
+    (context,) = web_server.matched_downloads_context.values()
+    assert context["lib2_entity"]["track_id"] == lib.song and not context["_skip_quarantine_check"]
+
+    held = lib.ask("download_result", result_id=bob["result_id"])["data"]
+    assert held["needs_confirmation"] and "version conflict" in held["because"][0] and len(lib.fetched) == 1
+    assert lib.ask("download_result", result_id=bob["result_id"], confirmed=True)["data"]["started"]
+    assert lib.fetched[-1][0] == "bob"
+    assert "blacklisted" in lib.ask("download_result", result_id=cleo["result_id"], confirmed=True)
+    assert len(lib.fetched) == 2
+
+
+def test_a_check_is_only_left_out_when_the_person_said_so(source):
+    lib = source
+    hit = lib.ask("interactive_search", track_id=f"lib2:{lib.song}")["data"]["results"][0]["result_id"]
+    held = lib.ask("download_result", result_id=hit, skip_checks=["quality"])["data"]
+    assert held["needs_confirmation"] and "quality check" in held["because"][0] and not lib.fetched
+    web_server.matched_downloads_context.clear()
+    assert lib.ask("download_result", result_id=hit, skip_checks=["quality", "acoustid"], confirmed=True)["data"]["started"]
+    (context,) = web_server.matched_downloads_context.values()
+    assert set(context["_skip_quarantine_check"]) == {"acoustid", "bit_depth", "quality"}
+    assert "one of quality, acoustid" in lib.ask("download_result", result_id=hit, skip_checks=["virus"])
+
+
+def test_a_failed_download_and_plain_words_can_be_searched_too(source, monkeypatch):
+    from core.runtime_state import download_tasks
+    lib = source
+    tried = []
+    monkeypatch.setattr(web_server, "_attempt_download_with_candidates",
+                        lambda task_id, candidates, *a, **k: tried.append((task_id, candidates[0].username)) or True)
+    download_tasks["t1"] = {"status": "failed", "track_info": {
+        "name": "Paper Boats", "artists": [{"name": "Oda Finch"}], "album": {"name": "Lanterns"}, "duration_ms": 238_000}}
+    hit = lib.ask("interactive_search", download_id="t1")["data"]["results"][0]
+    assert hit["fits"] and lib.ask("download_result", result_id=hit["result_id"])["data"]["started"]
+    assert download_tasks["t1"]["status"] == "downloading" and download_tasks["t1"]["_user_manual_pick"]
+    assert download_tasks["t1"]["_manual_skip_acoustid"] is False
+
+    lib.asked.clear()
+    plain = lib.ask("interactive_search", query="paper boats demo")["data"]
+    assert lib.asked == ["paper boats demo"] and "fits" not in plain["results"][0]
+    assert lib.ask("download_result", result_id=plain["results"][0]["result_id"])["data"]["started"]
+    assert len(lib.pinned) == 1 and not lib.fetched
+
+
+def test_a_whole_album_and_a_wishlist_song(source):
+    from core.download_plugins.types import AlbumResult
+    from tests.downloads.test_inspector_routes import _hit
+    lib = source
+    files = [_hit(username="dora", filename=f"Lanterns/0{n + 1} - Song {n}.flac", artist="Oda Finch", title=f"Song {n}",
+                  duration=None) for n in (0, 1)]
+    lib.folders = [AlbumResult(username="dora", album_path="Lanterns", album_title="Lanterns", artist="Oda Finch",
+                               track_count=2, total_size=60_000_000, tracks=files, dominant_quality="flac")]
+    found = lib.ask("interactive_search", album_id=f"lib2:{lib.album}")["data"]["results"]
+    folder = next(row for row in found if row["kind"] == "release")
+    assert (folder["title"], folder["track_count"], folder["size"], folder["from"]) == ("Lanterns", 2, 60_000_000, "dora")
+    web_server.matched_downloads_context.clear()
+    assert lib.ask("download_result", result_id=folder["result_id"])["data"]["started"]
+    assert [name for _, name, _ in lib.fetched] == [f.filename for f in files]
+    assert {c["lib2_entity"]["track_id"] for c in web_server.matched_downloads_context.values()} == set(lib.songs[:2])
+
+    lib.folders = []
+    db, wish = lib.worker.db, "wish-paper-boats"
+    assert db.add_to_wishlist({"id": wish, "name": "Paper Boats", "artists": [{"name": "Oda Finch"}],
+                               "album": {"name": "Lanterns"}, "duration_ms": 238_000}, source_type="manual",
+                              profile_id=1, user_initiated=True)
+    try:
+        hit = lib.ask("interactive_search", wishlist_track_id=wish)["data"]["results"][0]
+        assert hit["fits"] and lib.ask("download_result", result_id=hit["result_id"])["data"]["started"]
+        assert lib.pinned[-1]["track_info"]["name"] == "Paper Boats" and len(lib.fetched) == 2
+        assert "isn't on your wishlist" in lib.ask("interactive_search", wishlist_track_id="nope")
+    finally:
+        db.remove_from_wishlist(wish, profile_id=1)
+
+
+def test_what_the_interactive_search_refuses(source):
+    lib = source
+    assert "Send a query, or one of" in lib.ask("interactive_search")
+    assert "only one of" in lib.ask("interactive_search", track_id=f"lib2:{lib.song}", album_id=f"lib2:{lib.album}")
+    assert "soulseek, tidal" in lib.ask("interactive_search", query="x", source="napster")
+    lib.broken = True
+    assert "Other sources: tidal" in lib.ask("interactive_search", query="x")
+    lib.broken = False
+    assert "404" in lib.ask("interactive_search", track_id="lib2:99999999")
+    assert lib.ask("interactive_search", track_id=f"lib2:{lib.song}", source="tidal")["data"]["results"] == []
+    assert "Search again" in lib.ask("download_result", result_id="ssc1-made-up")
+    # a link of an indexer is no hit, and another profile's hit is not this one's
+    from core.download_plugins.candidate_store import candidate_binding, get_candidate_store
+    assert "Search again" in lib.ask("download_result", result_id=get_candidate_store().put("https://indexer.example/x"))
+    with candidate_binding(7):
+        theirs = get_candidate_store().put('hit:{"target": {}, "hit": {}}')
+    assert "Search again" in lib.ask("download_result", result_id=theirs)
+    assert not lib.fetched
 
 
 def test_jobs_runs_backups_and_logs_can_be_read(library):

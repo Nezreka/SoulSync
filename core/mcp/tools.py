@@ -161,6 +161,27 @@ API_TOOLS: List[Tool] = [
     _api("request_track", "Download a track",
          "Find and download one track from text like \"Artist - Title\". Returns a request_id.",
          "POST", "/request", {"query": STR}, ("query",), open_world=True),
+    _api("interactive_search", "Search one download source by hand",
+         "Ask a download source what files there are, so the person can choose instead of the automatic search. For "
+         "one library song or album, one wishlist song or one failed download it asks what an automatic download "
+         "would, and each hit says whether that would take it (fits) or why not. With query alone it just searches. "
+         "One source per call, other_sources names the rest. It can take a minute.",
+         "POST", "/search/files",
+         {"track_id": _desc(STR, "a library song"), "album_id": _desc(STR, "a library album"),
+          "wishlist_track_id": _desc(STR, "a song of list_wishlist, by its track_id"),
+          "download_id": _desc(STR, "a failed download of list_downloads, by its id"),
+          "query": _desc(STR, "other words to search with, or a pasted link of the song"),
+          "source": _desc(STR, "which source, e.g. soulseek. Otherwise the first one"),
+          "limit": {**LIMIT, "maximum": 50}}, read_only=True, open_world=True),
+    _api("download_result", "Download the hit somebody chose",
+         "Download exactly one hit of interactive_search, for what was searched. Show the person the hits and let them "
+         "choose. A hit that doesn't fit, or a check left out, says so first and needs confirmed. The file still goes "
+         "through SoulSync's own checks before it is in the library.",
+         "POST", "/search/files/download",
+         {"result_id": _desc(STR, "from interactive_search"), "confirmed": CONFIRMED,
+          "skip_checks": _desc({"type": "array", "items": {"type": "string", "enum": ["quality", "acoustid"]}},
+                               "checks to leave out for this one file, only when the person asked for it")},
+         ("result_id",), open_world=True),
     _api("process_wishlist", "Run the wishlist", "Start downloading what's on the wishlist now.",
          "POST", "/wishlist/process"),
     _api("remove_from_wishlist", "Remove from wishlist", "Take one track off the wishlist by its track id.",

@@ -1198,6 +1198,20 @@ curl -X POST http://localhost:8008/api/v1/search/artists \\
   -H "Content-Type: application/json" \\
   -d '{"query": "Miles Davis", "limit": 5}'
 \`\`\`
+
+---
+
+### \`POST /api/v1/search/files\`
+
+Ask one download source which files there are, like Interactive Search in the web UI. Admin keys only.
+
+Body \`{track_id? | album_id? | wishlist_track_id? | download_id?, query?, source?, limit?}\`. For a library song or album, a wishlist song (its \`track_id\`) or a failed download it asks what an automatic download would ask, and each hit says whether that would take it: \`fits\`, else \`why_not\`. \`query\` alone just searches, together with one of the ids it replaces the words, and a pasted link of the song works too. One source per call, the first one unless \`source\` says which; \`other_sources\` names the rest. \`limit\` is 20 unless said, at most 50. A search can take a minute.
+
+Returns \`{searched, other_sources, target, queries, results: [{result_id, source, kind, title, artist, album, from, file, quality, bitrate, sample_rate, bit_depth, size, seconds, seeders, fits, why_not}], total, that_fit}\`, what fits first.
+
+### \`POST /api/v1/search/files/download\`
+
+Download exactly one of those hits, for what was searched. Body \`{result_id, confirmed?, skip_checks?}\`. A hit the automatic search would not take answers \`needs_confirmation\` with \`because\` until \`confirmed\` is true, and so does leaving out a check (\`skip_checks\`: \`quality\`, \`acoustid\`). Clips, files of the wrong length and files you blacklisted are refused. A \`result_id\` works for six hours and only for the profile that searched.
 `
         },
         {
@@ -4894,7 +4908,7 @@ Both protocol styles work: \`2026-07-28\` (no handshake) and \`2025-03-26\` thro
 
 Every tool call runs as the matching \`/api/v1\` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 60 tools.
+- An **admin** key gets all 62 tools.
 - A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers \`403\` if one is ever called with a read key.
 - Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
 - **No tool removes a music file** until a person turns on **Let them delete music files** next to the MCP switch in the settings. That holds for \`delete_song_file\`, for the answers of \`fix_finding\` that remove a file, and for running a job that is set to remove files by itself. No tool and no API key can turn it on, \`PATCH /api/v1/settings\` refuses it too.
@@ -4908,7 +4922,7 @@ Every tool call runs as the matching \`/api/v1\` request with your key, so the u
 | Queues | \`list_wishlist\`, \`list_watchlist\`, \`list_downloads\`, \`list_playlists\`, \`get_request_status\` |
 | Discovery | \`recent_releases\`, \`similar_artists\` |
 | Video | \`video_search\`, \`video_library\`, \`video_wishlist\`, \`video_downloads\`, \`video_calendar\` |
-| Getting music | \`search_music\`, \`find_album\`, \`request_album\`, \`request_track\`, \`process_wishlist\`, \`remove_from_wishlist\`, \`watch_artist\`, \`unwatch_artist\`, \`scan_watchlist\`, \`cancel_download\` |
+| Getting music | \`search_music\`, \`find_album\`, \`request_album\`, \`request_track\`, \`interactive_search\`, \`download_result\`, \`process_wishlist\`, \`remove_from_wishlist\`, \`watch_artist\`, \`unwatch_artist\`, \`scan_watchlist\`, \`cancel_download\` |
 | Getting video | \`video_wishlist_add\`, \`video_follow\` |
 | What happened | \`get_recent_activity\`, \`download_history\`, \`metadata_history\`, \`list_tag_writes\`, \`list_backups\`, \`read_log\` |
 | Taking it back | \`revert_metadata\`, \`undo_tag_write\`, \`adopt_backup\` |
@@ -4917,6 +4931,8 @@ Every tool call runs as the matching \`/api/v1\` request with your key, so the u
 | Wrong files | \`delete_song_file\`, \`list_deleted_files\`, \`restore_deleted_files\` |
 
 To get a whole album, the client calls \`find_album\` with "Artist - Album" and then \`request_album\` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, \`request_track\` takes "Artist - Title".
+
+To choose the file yourself, ask for an interactive search. \`interactive_search\` asks one download source for a library song or album, a wishlist song, a failed download or any words, and shows the hits with quality, size and whether the automatic search would take them. \`download_result\` downloads exactly the one you chose. A hit the automatic search would skip needs your yes, and so does leaving out the quality or AcoustID check for it.
 
 To look one album or song over, ask for just that: \`run_maintenance_checks\` takes the id of an artist, an album or a song and runs the maintenance jobs on that alone, \`list_findings\` with the same id shows what they found. A single job runs on one with \`run_maintenance_job\`.
 
