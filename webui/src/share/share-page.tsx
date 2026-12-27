@@ -232,7 +232,7 @@ function ListOnly({ card }: { card: ShareCard }) {
       <Hero card={card}>
         <p className={s.note}>
           This playlist is shared as a list: the songs are here to see, and nothing plays from this
-          server. Add the link to your own SoulSync and it plays from your library.
+          server.
         </p>
       </Hero>
       {tracks.length ? (

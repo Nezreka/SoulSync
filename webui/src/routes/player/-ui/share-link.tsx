@@ -64,7 +64,7 @@ const KIND: Record<ShareLinkKind, string> = {
 };
 
 const MODES: { id: ShareLinkMode; name: string; sub: string }[] = [
-  { id: 'mirror', name: 'List only', sub: 'People see the songs, and play their own copies.' },
+  { id: 'mirror', name: 'List only', sub: 'People see which songs are on it. Nothing plays.' },
   { id: 'stream', name: 'Play from here', sub: 'People play it from your server.' },
 ];
 
@@ -164,10 +164,11 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
           ))}
         </div>
       ) : null}
-      {made ? <Made made={made} /> : null}
+      {made ? <Made made={made} once={!playlist} /> : null}
       {playlist ? (
         <ul className={c.rules}>
           <li>The link keeps working until you end it, or turn it for a new one, in Settings.</li>
+          <li>Sharing this playlist again makes a new link and ends the one before.</li>
           <li>Anyone with the link can open it. There's no password.</li>
           {mode === 'mirror' ? (
             <li>They see the songs as the playlist stands. Add a song and it's there for them.</li>
@@ -189,7 +190,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
   );
 }
 
-function Made({ made }: { made: NewShareLink }) {
+function Made({ made, once }: { made: NewShareLink; once: boolean }) {
   return (
     <>
       <input
@@ -209,7 +210,7 @@ function Made({ made }: { made: NewShareLink }) {
       {made.reach === 'maybe' ? (
         <p className={c.warn} role="status">
           <b>Not tried from outside yet.</b> Open the link on a phone that isn't on your wifi and
-          make sure the page shows. Looking doesn't use it up, only Play does.
+          make sure the page shows.{once ? " Looking doesn't use it up, only Play does." : ''}
         </p>
       ) : null}
       {made.no_login ? (
@@ -229,7 +230,9 @@ async function copy(url: string): Promise<boolean> {
     await navigator.clipboard.writeText(url);
     return true;
   } catch {
-    const field = document.querySelector<HTMLInputElement>('[data-share-url]');
+    // settings can show several at once: the one with this address in it
+    const fields = [...document.querySelectorAll<HTMLInputElement>('[data-share-url]')];
+    const field = fields.find((f) => f.value === url);
     field?.focus();
     field?.select();
     try {

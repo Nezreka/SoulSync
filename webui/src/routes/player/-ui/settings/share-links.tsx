@@ -52,8 +52,9 @@ export function ShareLinksSection() {
   });
   const rotate = useMutation({
     mutationFn: rotateShareLink,
-    onSuccess: (made, id) => {
-      setTurned((t) => ({ ...t, [id]: made }));
+    onSuccess: (made) => {
+      // it comes back as a new link in the old one's place
+      setTurned((t) => ({ ...t, [made.link.id]: made }));
       void refresh();
     },
     onError: notifyError("Couldn't turn that link"),

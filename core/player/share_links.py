@@ -356,14 +356,24 @@ def standing(db, row: Mapping[str, Any]) -> None:
 
 
 def playlist_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """the playlist's songs as its maker can play them, settled now: edits
-    show up on the next ask, never frozen at the link's making"""
+    """the playlist's songs as its maker can play them: edits show up on the
+    next ask, never frozen at the link's making. every picture and every play
+    asks, so an unchanged playlist is only looked up again after LIST_FOR"""
     from core.library_scope import library_scope_for_profile
     from core.player import playlists as PL
     perms, _admin = _sharer(db, row["profile_id"])
+    hide = bool(perms.get("music.hide_explicit"))
+    with db._get_connection() as conn:
+        stamp = (int(row["profile_id"]), int(row["ref_id"]), hide,
+                 *conn.execute("SELECT COUNT(*), MAX(id), SUM(id * position) FROM mirrored_playlist_tracks "
+                               "WHERE playlist_id = ?", (int(row["ref_id"]),)).fetchone())
+    now = time.monotonic()
+    with _lists_lock:
+        kept = _lists.get(int(row["id"]))
+    if kept and kept[0] == stamp and now - kept[1] < LIST_FOR:
+        return kept[2]
     found = PL.detail(db, int(row["profile_id"]), int(row["ref_id"]),
-                      scope=library_scope_for_profile(int(row["profile_id"])),
-                      hide_explicit=bool(perms.get("music.hide_explicit")))
+                      scope=library_scope_for_profile(int(row["profile_id"])), hide_explicit=hide)
     if not found:
         return []
     out: List[Dict[str, Any]] = []
@@ -378,8 +388,16 @@ def playlist_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:
                     "parentId": str(album_id) if album_id else None, "parentTitle": song["album"] or ""})
         if len(out) >= I.MAX_ITEMS:
             break
+    with _lists_lock:
+        for ident in [k for k, v in _lists.items() if now - v[1] >= LIST_FOR]:
+            del _lists[ident]
+        _lists[int(row["id"])] = (stamp, now, out)
     return out
 
+
+LIST_FOR = 20.0                 # a new file or a changed match shows up this late at most
+_lists: Dict[int, Tuple[tuple, float, List[Dict[str, Any]]]] = {}
+_lists_lock = threading.Lock()
 
 _ID_KEYS = ("spotify_id", "deezer_id", "tidal_id", "qobuz_id", "itunes_id", "musicbrainz_id", "isrc")
 
@@ -458,20 +476,28 @@ def rotate(db, link_id: int, *, now: Optional[float] = None) -> Tuple[Dict[str, 
     """(the link, its new token): the old address and every visit it ever
     made die where they stand. a link that has already fallen (its playlist
     gone, its maker no longer allowed to share) can't be turned into a
-    fresh address that reads as gone everywhere it lands"""
+    fresh address that reads as gone everywhere it lands.
+
+    it's a new link in the old one's place, with a number of its own: a play
+    address and the picture key name the link they were made for, and with the
+    same number they came back to life when somebody opened the new address"""
     row = by_id(db, link_id)
     if row is None or not is_playlist(row) or row["ended_at"] is not None:
         raise _gone()
     standing(db, row)
     token = secrets.token_urlsafe(24)
     with db._get_connection() as conn:
-        conn.execute("UPDATE share_links SET token_hash = ?, opened_at = NULL, visit_hash = NULL, visit_until = NULL "
-                     "WHERE id = ?", (_hash(token), int(link_id)))
+        cur = conn.execute(
+            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode) "
+            "SELECT ?, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode FROM share_links "
+            "WHERE id = ?", (_hash(token), int(link_id)))
+        turned = cur.lastrowid
         conn.execute("DELETE FROM share_link_visits WHERE link_id = ?", (int(link_id),))
+        conn.execute("DELETE FROM share_links WHERE id = ?", (int(link_id),))
         conn.commit()
     with _seen_lock:
         _seen.pop(int(link_id), None)
-    return by_id(db, link_id), token
+    return by_id(db, turned), token
 
 
 def _open_playlist(g, db, row: Mapping[str, Any], *, now: float) -> Tuple[Dict[str, Any], str]:
@@ -490,6 +516,8 @@ def _open_playlist(g, db, row: Mapping[str, Any], *, now: float) -> Tuple[Dict[s
     key = secrets.token_urlsafe(32)
     until = now + WATCH_FOR
     with db._get_connection() as conn:
+        # a link can stand for years: visits that are over go when the next one comes
+        conn.execute("DELETE FROM share_link_visits WHERE visit_until < ?", (now,))
         conn.execute("INSERT INTO share_link_visits (link_id, visit_hash, created_at, visit_until) "
                      "VALUES (?, ?, ?, ?)", (row["id"], _hash(key), now, until))
         conn.execute("UPDATE share_links SET opened_at = COALESCE(opened_at, ?), "

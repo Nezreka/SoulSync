@@ -41,6 +41,9 @@ def shelf(tmp_path, monkeypatch, request):
     from core.player import transcode as T
     monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
     monkeypatch.setattr(PS, "_video_facts", lambda source: {})
+    # an album with no picture goes looking for one online
+    from core.library2 import artwork
+    monkeypatch.setattr(artwork, "_provider_art_url", lambda *a, **k: None)
     music = _db()._get_connection()
     request.addfinalizer(music.close)
     ids = {}
@@ -254,10 +257,51 @@ def test_rotating_kills_the_old_address_and_its_visits(shelf):
     r = _as(1).post(f"/api/share-links/{shared['link']['id']}/rotate")
     assert r.status_code == 200, r.data
     turned = r.get_json()
-    assert turned["link"]["id"] == shared["link"]["id"] and turned["path"] != shared["path"]
+    assert turned["path"] != shared["path"]
     assert _look(shared).status_code == 404                       # the old address is dead
     assert _anyone("/api/shared/visit", key=opened["key"]).status_code == 410
     assert _open(turned)["key"]                                   # the new one opens
+    # one link, turned: not an ended one beside a new one
+    assert [x["id"] for x in _as(1).get("/api/share-links").get_json()["links"]] == [turned["link"]["id"]]
+
+
+def test_a_turned_links_play_address_stays_dead_when_someone_opens_the_new_one(shelf):
+    shared = _share_playlist(shelf["mine"], mode="stream")
+    opened = _open(shared)
+    stream = _anyone(f"/api/player/playable/track/{shelf['one']}", key=opened["key"]).get_json()["url"]
+    cover = opened["items"][0]["artwork"]
+
+    def picture(path):
+        return (_anyone(path).get_json(silent=True) or {}).get("error")
+    assert _anyone(stream).data == BYTES and picture(cover) != "not_shared"
+    turned = _as(1).post(f"/api/share-links/{shared['link']['id']}/rotate").get_json()
+    again = _open(turned)
+    assert _anyone(stream).status_code == 401
+    assert picture(cover) == "not_shared" and picture(again["items"][0]["artwork"]) != "not_shared"
+    fresh = _anyone(f"/api/player/playable/track/{shelf['one']}", key=again["key"]).get_json()["url"]
+    assert _anyone(fresh).data == BYTES
+
+
+def test_a_page_of_covers_looks_the_playlist_up_once(shelf, monkeypatch):
+    from core.player import playlists as PL
+    asked = []
+    real = PL.detail
+    monkeypatch.setattr(PL, "detail", lambda *a, **k: asked.append(1) or real(*a, **k))
+    opened = _open(_share_playlist(shelf["mine"], mode="stream"))
+    for _ in range(5):
+        for item in opened["items"]:
+            _anyone(item["artwork"])
+    assert len(asked) == 1
+
+
+def test_visits_that_are_over_are_not_kept(shelf, monkeypatch):
+    now = time.time()
+    shared = _share_playlist(shelf["mine"], mode="stream")
+    _open(shared), _open(shared)
+    monkeypatch.setattr(time, "time", lambda: now + SL.WATCH_FOR + 60)
+    _open(shared)
+    with _db()._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM share_link_visits").fetchone()[0] == 1
 
 
 def test_rotating_a_fallen_link_refuses(shelf, member):

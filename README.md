@@ -325,6 +325,15 @@ Give someone with no account one film, show, season, episode, album or song. Ope
 - **Player Settings > Shared links** lists yours, says when one was opened and what's playing, and **End** stops it (admins see everyone's).
 - For someone outside your home the server needs an address that works from outside ([remote access](#remote-streaming)). The share window says so when it doesn't have one, and warns you when the server doesn't ask anyone to sign in.
 
+### A playlist, for as long as you like
+
+**Share a link** on one of your playlists makes a link that keeps working until you end it. Pick what it gives:
+
+- **List only**: the songs, artists and albums, and nothing plays.
+- **Play from here**: they play it from your server. Everyone who opens it gets 24 hours, and can open it again after that.
+
+It shows the playlist as it is now, so a song you add today is there today. In **Player Settings > Shared links**, **Turn** swaps the address for a new one: the old address, and whatever was playing from it, stops. Sharing the same playlist again also ends the link before it.
+
 ## Downloads & offline
 
 - **A Download button on everything**: movie, episode, season, show, album, playlist, audiobook and podcast, saying where it already is (**Waiting**, **60%**, **On Pixel 8**, **Downloaded**).
