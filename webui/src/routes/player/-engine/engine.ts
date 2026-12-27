@@ -284,6 +284,8 @@ export interface EngineDeps {
   moreShuffled?: (source: SongSource) => Promise<{ items: PlayItem[]; source: SongSource }>;
   /** the lock screen / media keys (navigator.mediaSession), when there is one */
   mediaSession?: MediaSession | null;
+  /** WebKit on iOS needs track controls refreshed when playback starts. */
+  iosMediaSession?: boolean;
   setInterval: (fn: () => void, ms: number) => unknown;
   clearInterval: (handle: unknown) => void;
 }
@@ -1798,6 +1800,7 @@ export class PlayerEngine {
     });
     el.addEventListener('playing', () => {
       if (!mine()) return;
+      if (this.deps.iosMediaSession) this.bindMediaSession(kind === 'audio');
       this.passedInARow = 0;
       this.set({ status: 'playing' });
       void this.keepGoing();
@@ -2584,10 +2587,10 @@ export class PlayerEngine {
 
   // ── the lock screen and media keys ───────────────────────────────────
 
-  private bindMediaSession() {
+  private bindMediaSession(iosAudio = false) {
     const ms = this.deps.mediaSession;
     if (!ms) return;
-    const on = (action: MediaSessionAction, fn: MediaSessionActionHandler) => {
+    const on = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
       try {
         ms.setActionHandler(action, fn);
       } catch {
@@ -2598,8 +2601,10 @@ export class PlayerEngine {
     on('pause', () => this.pause());
     on('previoustrack', () => this.previous());
     on('nexttrack', () => this.next());
-    on('seekbackward', (d) => this.skip(-(d.seekOffset ?? 10)));
-    on('seekforward', (d) => this.skip(d.seekOffset ?? 30));
+    // On iOS, seek actions can displace the previous/next buttons on the
+    // lock screen. Refresh the track handlers on each audio playing event.
+    on('seekbackward', iosAudio ? null : (d) => this.skip(-(d.seekOffset ?? 10)));
+    on('seekforward', iosAudio ? null : (d) => this.skip(d.seekOffset ?? 30));
     on('seekto', (d) => d.seekTime !== undefined && this.seek(d.seekTime));
     on('stop', () => this.stop());
   }

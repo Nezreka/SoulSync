@@ -37,6 +37,7 @@ import {
   type EqAudioChain,
 } from './eq';
 import { wantedKbps } from './song-size';
+import { configureIOSAudioSession } from './ios-media';
 
 const STORE_PREFIX = 'ss-player:';
 const PLAYABLE_TIMEOUT_MS = 90_000;
@@ -669,7 +670,9 @@ export function browserDeps(): EngineDeps {
 }
 
 function everyoneDeps(): EngineDeps {
+  const iosMediaSession = configureIOSAudioSession(navigator);
   return {
+    iosMediaSession,
     createMedia,
     playable,
     prepare,
