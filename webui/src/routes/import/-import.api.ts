@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type {
@@ -140,9 +141,15 @@ async function runImportJob(path: string, json: unknown): Promise<ImportProcessP
       continue;
     }
     if (job.state === 'complete') {
-      if (!job.result) throw new Error('Import job returned no result');
+      if (!job.result)
+        throw new Error(
+          i18nT('import.api.noResult', { defaultValue: 'Import job returned no result' }),
+        );
       if (!job.result.success || (job.status ?? 200) >= 400) {
-        throw new Error(job.result.error || 'Import processing failed');
+        throw new Error(
+          job.result.error ||
+            i18nT('import.api.processingFailed', { defaultValue: 'Import processing failed' }),
+        );
       }
       return job.result;
     }
@@ -232,7 +239,10 @@ export async function approveAutoImportResult(id: number): Promise<void> {
     apiClient.post(`auto-import/approve/${id}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to approve import');
+    throw new Error(
+      payload.error ||
+        i18nT('import.api.approveFailed', { defaultValue: 'Failed to approve import' }),
+    );
   }
 }
 
@@ -241,7 +251,10 @@ export async function rejectAutoImportResult(id: number): Promise<void> {
     apiClient.post(`auto-import/reject/${id}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to dismiss import');
+    throw new Error(
+      payload.error ||
+        i18nT('import.api.dismissFailed', { defaultValue: 'Failed to dismiss import' }),
+    );
   }
 }
 
@@ -249,14 +262,21 @@ export async function retryAutoImportResult(id: number): Promise<void> {
   const payload = await readJson<{ success: boolean; error?: string }>(
     apiClient.post(`auto-import/retry/${id}`),
   );
-  if (!payload.success) throw new Error(payload.error || 'Failed to retry');
+  if (!payload.success)
+    throw new Error(
+      payload.error || i18nT('import.api.retryFailed', { defaultValue: 'Failed to retry' }),
+    );
 }
 
 export async function resolveAutoImportResult(id: number): Promise<void> {
   const payload = await readJson<{ success: boolean; error?: string }>(
     apiClient.post(`auto-import/resolve/${id}`),
   );
-  if (!payload.success) throw new Error(payload.error || 'Failed to record the import');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('import.api.recordFailed', { defaultValue: 'Failed to record the import' }),
+    );
 }
 
 export async function approveAllAutoImportResults(): Promise<number> {
@@ -420,9 +440,19 @@ function postForm(url: string, form: FormData, onProgress?: (fraction: number) =
         payload = null;
       }
       if (xhr.status >= 200 && xhr.status < 300 && payload?.success) resolve(payload);
-      else reject(new Error(payload?.error || `Upload failed (${xhr.status})`));
+      else
+        reject(
+          new Error(
+            payload?.error ||
+              i18nT('import.api.uploadFailedWithStatus', {
+                status: xhr.status,
+                defaultValue: 'Upload failed ({{status}})',
+              }),
+          ),
+        );
     };
-    xhr.onerror = () => reject(new Error('Upload failed'));
+    xhr.onerror = () =>
+      reject(new Error(i18nT('import.api.uploadFailed', { defaultValue: 'Upload failed' })));
     xhr.send(form);
   });
 }
