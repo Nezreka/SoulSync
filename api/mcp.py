@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from flask import Blueprint, Response, current_app, g, jsonify, request
+from flask import Blueprint, Response, g, jsonify, request
 
 from core.mcp import protocol
 from core.mcp.tools import API_TOOLS, build_request, check_args, custom_tools
@@ -135,19 +135,14 @@ def visible_tools(scope):
 
 def _call_api(tool, args, raw_key):
     method, path, query, body = build_request(tool, args)
-    from core.request_watchdog import in_process_client
-    resp = in_process_client(current_app).open(
-        path, method=method, query_string=query, json=body,
-        headers={"Authorization": f"Bearer {raw_key}"},
-        environ_base={"REMOTE_ADDR": request.remote_addr or "127.0.0.1"}, buffered=True)
-    resp.close()
-    data = resp.get_json(silent=True)
-    if not isinstance(data, dict):
-        return protocol.tool_result(f"soulsync answered {resp.status_code} with no json", is_error=True)
-    if resp.status_code >= 400 or data.get("success") is False:
+    from api.relay import ask
+    data, code = ask(method, path, raw_key, query=query, body=body)
+    if data is None:
+        return protocol.tool_result(f"soulsync answered {code} with no json", is_error=True)
+    if code >= 400 or data.get("success") is False:
         err = data.get("error") or {}
         message = err.get("message") if isinstance(err, dict) else str(err)
-        return protocol.tool_result(f"{message or 'failed'} (http {resp.status_code})", is_error=True)
+        return protocol.tool_result(f"{message or 'failed'} (http {code})", is_error=True)
     out = {"data": data.get("data", data)}
     if data.get("pagination"):
         out["pagination"] = data["pagination"]

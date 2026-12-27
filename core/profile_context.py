@@ -43,7 +43,10 @@ def get_background_profile():
     return _background_profile_id.get()
 
 
-__all__ = ["set_background_profile", "reset_background_profile", "get_background_profile",
+# wsgi environ mark of a request api/relay.py sent. a header can't set it
+KEY_RELAY = "soulsync.v1_relay"
+
+__all__ = ["KEY_RELAY", "set_background_profile", "reset_background_profile", "get_background_profile",
            "get_current_profile_id", "is_admin_profile", "is_admin_request",
            "admin_only", "admin_or_api_key", "admin_or_api_key_refusal"]
 
@@ -173,6 +176,12 @@ def is_admin_request() -> bool:
                 return bool(getattr(g, 'is_admin', False))
         except RuntimeError:
             pass
+        # a v1 route handing its request on to one of the web's (api/relay.py):
+        # the gates checked the key and stamped what it may do. there is no
+        # session to be signed in with
+        from flask import request
+        if request.environ.get(KEY_RELAY) and getattr(g, 'is_admin', False):
+            return True
         try:
             from core.settings import config_manager
             req_login = bool(config_manager.get('security.require_login', False)) if config_manager else False
@@ -181,7 +190,6 @@ def is_admin_request() -> bool:
 
             req_pin = bool(config_manager.get('security.require_pin_on_launch', False)) if config_manager else False
             if req_pin:
-                from flask import request
                 from core.security.auth_proxy import request_proxy_user
                 proxy_authed = bool(request_proxy_user(request, config_manager.get if config_manager else None))
                 if not session.get('launch_pin_verified', False) and not proxy_authed:
