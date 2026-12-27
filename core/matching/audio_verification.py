@@ -12,12 +12,19 @@ gate and duration guard are defined exactly once.
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from core.acceleration import ratio
 from enum import Enum
 from typing import Any, List, Optional
 
-from core.text.title_match import is_trailing_version_qualifier
+from core.text.title_match import (
+    another_number,
+    is_trailing_version_qualifier,
+    maybe_another_cut,
+    names_apart,
+    says_no_more,
+)
 from utils.logging_config import get_logger
 
 logger = get_logger("audio_verification")
@@ -87,6 +94,8 @@ class Outcome:
     matched_title: str = ""
     matched_artist: str = ""
     reason: str = ""
+    #: a FAIL that the length of the file says too, not the names alone
+    by_length: bool = False
 
 
 def _finish_normalization(s: str) -> str:
@@ -352,7 +361,8 @@ def _find_best_title_artist_match(recordings, expected_title, expected_artist,
         combined = (title_sim * 0.6) + (artist_sim * 0.4)
         # Similarity dominates; version agreement only settles a draw.
         key = (combined, 1 if _detect_title_version(title) == expected_version else 0,
-               1 if durations_agree(file_duration_s, recording_seconds(rec)) else 0)
+               1 if durations_agree(file_duration_s, recording_seconds(rec)) else 0,
+               0 if _another_cut(expected_title, title) else 1)
         if best_key is None or key > best_key:
             best_key = key
             best_rec = rec
@@ -609,12 +619,70 @@ def _length_backs_expected_version(best_rec, matched_version,
     return duration_mismatches_strongly(file_duration_s, recording_s)
 
 
+def _another_cut(wanted: str, heard: str) -> bool:
+    """is the title that was heard another song's or another cut's than the
+    wanted one, or no more than alike?"""
+    from core.library2.version_words import names_another_version
+    return names_another_version(wanted, heard) or not _spelled_alike(wanted, heard)
+
+
+def _spelled_alike(one: str, other: str) -> bool:
+    """the same title, but for an accent, a dash or a typo"""
+    def letters(text: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKD", normalize(re.sub(r"[-‐‑–]", " ", text or "")))
+                       if c.isalnum())
+    return max(similarity(one, other), ratio(letters(one), letters(other))) >= 0.85
+
+
+def _what_the_length_says(wanted: str, heard: str, file_s: Optional[float], expected_s: Optional[float],
+                          source_s: Optional[float], *, version_settled: bool) -> tuple:
+    """``(decision, reason)`` where the title that was heard isn't the wanted
+    one, else None: a file is only the song when it is called so, or when it is
+    as long as the song. "Song (Ultra Slowed)" was taken for the slowed one, and
+    "Song" for its a cappella, by a title that is 100% alike without its
+    brackets.
+
+    - another length than the wanted one: it is the other recording
+    - as long, but another song's name ("Song 2"): that can't be told
+    - nobody knows how long it should be: neither can that, unless what was
+      heard only leaves something out, as MusicBrainz often does
+
+    ``version_settled``: the version gate has already looked at the two."""
+    from core.matching.script_compat import is_cross_script_mismatch
+    another = _another_cut(wanted, heard)
+    if not (another or maybe_another_cut(wanted, heard)) or is_cross_script_mismatch(wanted, heard):
+        return None
+    fits = _fits(file_s, expected_s, source_s)
+    if fits is False:
+        return Decision.FAIL, (f"Another recording: AcoustID hears '{heard}', and the file runs "
+                               f"{_clock(file_s)}, not {_clock(expected_s or source_s)}")
+    if not another:
+        return None
+    if another_number(wanted, heard) or names_apart(wanted, heard):
+        return Decision.SKIP, f"AcoustID hears '{heard}', which is another song's name"
+    if fits is None and not version_settled and not (_spelled_alike(wanted, heard) and says_no_more(heard, wanted)):
+        return Decision.SKIP, f"AcoustID hears '{heard}', and the length of the wanted song isn't known"
+    return None
+
+
+def _fits(file_s: Optional[float], expected_s: Optional[float], source_s: Optional[float]) -> Optional[bool]:
+    """does the file run the wanted song's length? None when nobody knows it"""
+    from core.matching.recording_length import same_length
+    return same_length((file_s or 0) * 1000, (expected_s or source_s or 0) * 1000)
+
+
+def _clock(seconds: Optional[float]) -> str:
+    whole = round(seconds or 0)
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
 def evaluate(expected_title: str, expected_artist: str,
              recordings: List[dict], *, fingerprint_score: float,
              aliases_provider: Optional[Any] = None,
              accept_version: Optional[str] = None,
              file_duration_s: Optional[float] = None,
-             expected_duration_s: Optional[float] = None) -> Outcome:
+             expected_duration_s: Optional[float] = None,
+             source_length_s: Optional[float] = None) -> Outcome:
     """Decide PASS / SKIP / FAIL for a fingerprinted file against expected
     title/artist. Pure: no I/O. Shared by import verification and library scan.
 
@@ -644,6 +712,9 @@ def evaluate(expected_title: str, expected_artist: str,
     the title alone can't settle skips instead of failing (#1804). leave it
     None when it isn't independent of the file (the library's own length can
     be; the scan passes the one kept from the import instead, #3039).
+    ``source_length_s``: the length nearest to the file's among the sources the
+    song is matched to. the matches were picked by the file, so this one only
+    ever speaks against a file, never for it.
     """
     outcome = _evaluate(
         expected_title, expected_artist, recordings,
@@ -652,6 +723,7 @@ def evaluate(expected_title: str, expected_artist: str,
         accept_version=accept_version,
         file_duration_s=file_duration_s,
         expected_duration_s=expected_duration_s,
+        source_length_s=source_length_s,
     )
     if outcome.decision == Decision.FAIL:
         from core.matching.acoustid_candidates import fingerprint_length_contradicts
@@ -666,7 +738,7 @@ def evaluate(expected_title: str, expected_artist: str,
 
 def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
               aliases_provider, accept_version, file_duration_s,
-              expected_duration_s) -> Outcome:
+              expected_duration_s, source_length_s) -> Outcome:
     from core.matching.script_compat import is_cross_script_mismatch
     from core.matching.version_mismatch import is_acceptable_version_mismatch
 
@@ -700,6 +772,17 @@ def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
 
     def out(dec, reason):
         return Outcome(dec, title_sim, artist_sim, matched_title, matched_artist, reason)
+
+    def confirmed(heard, reason):
+        # the version that was fetched on purpose has its own length
+        said = None if accept_version and _detect_title_version(heard) == accept_version else _what_the_length_says(
+            expected_title, heard, file_duration_s, expected_duration_s, source_length_s,
+            version_settled=_detect_title_version(heard) != expected_version)
+        if said is None:
+            return out(Decision.PASS, reason)
+        decision, why = said
+        return Outcome(decision, similarity(expected_title, heard), artist_sim, heard, matched_artist, why,
+                       by_length=decision == Decision.FAIL)
 
     # Version gate: original vs instrumental/live/remix is a real difference.
     expected_version = _detect_title_version(expected_title)
@@ -790,16 +873,18 @@ def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
                            f"File runs the length of the expected "
                            f"({expected_version}) version, AcoustID lists it "
                            f"as '{matched_title}' ({matched_version})")
-            return out(Decision.FAIL,
-                       f"Version mismatch: expected ({expected_version}) "
-                       f"but file is ({matched_version}) — matched "
-                       f"'{matched_title}' by '{matched_artist}'")
+            wrong = out(Decision.FAIL,
+                        f"Version mismatch: expected ({expected_version}) "
+                        f"but file is ({matched_version}) — matched "
+                        f"'{matched_title}' by '{matched_artist}'")
+            wrong.by_length = _fits(file_duration_s, expected_duration_s, source_length_s) is False
+            return wrong
 
     # Clean match.
     if title_sim >= TITLE_MATCH_THRESHOLD and artist_sim >= ARTIST_MATCH_THRESHOLD:
-        return out(Decision.PASS,
-                   f"Audio verified: matches '{matched_title}' by '{matched_artist}' "
-                   f"(title {title_sim:.0%}, artist {artist_sim:.0%})")
+        return confirmed(matched_title,
+                         f"Audio verified: matches '{matched_title}' by '{matched_artist}' "
+                         f"(title {title_sim:.0%}, artist {artist_sim:.0%})")
 
     # Title matches, artist doesn't — cover/collab vs genuinely wrong.
     if title_sim >= TITLE_MATCH_THRESHOLD and artist_sim < ARTIST_MATCH_THRESHOLD:
@@ -807,10 +892,10 @@ def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
             if _alias_aware_artist_sim(
                 expected_artist, rec.get('artist', ''), aliases_provider,
             ) >= ARTIST_MATCH_THRESHOLD:
-                return out(Decision.PASS,
-                           f"Expected artist found in AcoustID results: "
-                           f"'{rec.get('title', '?') or '?'}' by "
-                           f"'{rec.get('artist', '?') or '?'}'")
+                return confirmed(matched_title,
+                                 f"Expected artist found in AcoustID results: "
+                                 f"'{rec.get('title', '?') or '?'}' by "
+                                 f"'{rec.get('artist', '?') or '?'}'")
         if not artist_comparable:
             # The title already agrees and the artist score is unreadable, so
             # there is nothing here that says the file is wrong.
@@ -888,10 +973,10 @@ def _evaluate(expected_title, expected_artist, recordings, *, fingerprint_score,
             candidate = rec
             break
     if candidate is not None:
-        return out(Decision.PASS,
-                   f"Scan match found in AcoustID results: "
-                   f"'{candidate.get('title', '?') or '?'}' by "
-                   f"'{candidate.get('artist', '?') or '?'}'")
+        return confirmed(candidate.get('title') or '',
+                         f"Scan match found in AcoustID results: "
+                         f"'{candidate.get('title', '?') or '?'}' by "
+                         f"'{candidate.get('artist', '?') or '?'}'")
 
     # High-confidence / cross-script skips (don't quarantine a correct file).
     has_non_ascii = (any(ord(c) > 127 for c in (expected_title or ''))

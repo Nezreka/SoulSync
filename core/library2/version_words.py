@@ -15,10 +15,12 @@ from __future__ import annotations
 import re
 from typing import Any, FrozenSet, Pattern
 
+from core.text.title_match import SPED_UP_RE, another_number, another_version
+
 RECORDING: Pattern[str] = re.compile(
     r"\b(live|acoustic|unplugged|remix|remixed|rmx|demo|instrumental|karaoke|"
     r"radio edit|radio version|single edit|album edit|extended|"
-    r"a\s?cappella|sped up|slowed|reverb|club mix|dub mix|vip mix)\b",
+    r"a\s?cappella|spee?d[\s-]*up|slowed|reverb|club mix|dub mix|vip mix)\b",
     re.IGNORECASE,
 )
 
@@ -33,12 +35,23 @@ DEDUP_3_6_1: Pattern[str] = re.compile(
 
 def version_words(title: str, pattern: Pattern[str] = RECORDING) -> FrozenSet[str]:
     """the version words ``title`` carries, lower-cased, spaces folded"""
-    return frozenset(" ".join(m.group(1).lower().split()) for m in pattern.finditer(title or ""))
+    return frozenset(" ".join(SPED_UP_RE.sub("sped up", m.group(1).lower()).split())
+                     for m in pattern.finditer(title or ""))
 
 
 def versions_differ(one: str, two: str, pattern: Pattern[str] = RECORDING) -> bool:
     """the two titles name different versions of a song"""
     return version_words(one, pattern) != version_words(two, pattern)
+
+
+def names_another_version(has: Any, title: Any) -> bool:
+    """``title`` is another recording's or edition's than ``has``: "Song" for
+    "Song (Instrumental)" (a playlist wanting the instrumental lost it, #2549),
+    "Song (X Remix)" or "Song 2" for "Song". a provider may spell a title
+    another way, it never makes another thing of the row"""
+    has, title = str(has or ""), str(title or "")
+    return bool(has and title) and (versions_differ(has, title) or another_version(has, title)
+                                    or another_number(has, title))
 
 
 # a bracketed part, or a " - " tail, of a title

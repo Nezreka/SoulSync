@@ -129,7 +129,7 @@ def _own_title(cursor, table: str, row_id: int, title: str) -> str:
     """the title an existing row gets: the incoming spelling, but its own when
     that is another version's. "Song" does not become of "Song (Instrumental)"
     (#2549), nor the other way round"""
-    from core.library2.native_enrich import names_another_version
+    from core.library2.version_words import names_another_version
     current = cursor.execute(f"SELECT title FROM {table} WHERE id=?", (row_id,)).fetchone()
     return current[0] if current and names_another_version(current[0], title) else title
 

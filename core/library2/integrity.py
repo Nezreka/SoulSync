@@ -119,7 +119,7 @@ def _strangers(conn: Any, held: HeldSong, track_id: int, claims: Mapping[str, An
 def _title_before(conn: Any, track_id: int, now: str) -> Optional[Dict[str, Any]]:
     """the change that made another version of the title. one the scan made from
     the file (``title_heals``) is on record and meant"""
-    from core.library2.native_enrich import names_another_version
+    from core.library2.version_words import names_another_version
     if conn.execute("SELECT 1 FROM lib2_title_heals WHERE track_id=?", (track_id,)).fetchone():
         return None
     back = field_history.revert(conn, entity=("track", track_id), fields=["title"], dry_run=True,
@@ -132,7 +132,7 @@ def look_at_song(conn: Any, track_id: int) -> Optional[Dict[str, Any]]:
 
     ``strangers`` are the matches to take off. ``title`` and ``duration`` are
     ``{"now", "was", "from"}``, there only when they need putting right."""
-    from core.library2.native_enrich import names_another_version
+    from core.library2.version_words import names_another_version
     held = held_song(conn, track_id)
     if held is None or not held.title:
         return None
@@ -200,7 +200,7 @@ def _back_to(conn: Any, kind: str, entity_id: int, field: str, change: Mapping[s
 def _broke_a_rule(change: Mapping[str, Any]) -> bool:
     """a change no refresh of today would make"""
     from core.library2.album_facts import takes_date
-    from core.library2.native_enrich import names_another_version
+    from core.library2.version_words import names_another_version
     before, after = str(change["before"] or ""), str(change["after"] or "")
     if change["field"] == "title":
         return names_another_version(before, after)
