@@ -190,14 +190,16 @@ def test_the_docs_name_every_tool(page):
 
 def test_nothing_that_can_wreck_a_library_is_a_tool():
     paths = {(t.method, t.path) for t in API_TOOLS}
-    for method, prefix in [("PATCH", "/settings"), ("POST", "/api-keys"), ("DELETE", "/profiles"),
+    # settings go through the areas, which check them. never the raw write
+    assert all(p.startswith("/settings/areas") for _, p in paths if p.startswith("/settings"))
+    for method, prefix in [("POST", "/api-keys"), ("DELETE", "/profiles"), ("POST", "/profiles"),
                            ("POST", "/downloads/cancel-all"), ("DELETE", "/downloads/failed-blocklist"),
                            ("DELETE", "/retag/groups")]:
         assert not any(m == method and p.startswith(prefix) for m, p in paths), prefix
     # what can move or delete files says so, and nothing is done "for all"
     tools = {t.name: t for t in API_TOOLS}
     for name in ("fix_findings", "fix_finding", "run_maintenance_job", "revert_metadata", "undo_tag_write",
-                 "delete_song_file"):
+                 "delete_song_file", "change_settings", "remove_settings_item"):
         assert tools[name].destructive and not tools[name].read_only, name
     assert not tools["run_maintenance_checks"].read_only and "confirmed" not in tools["run_maintenance_checks"].schema["properties"]
     for name in ("fix_findings", "dismiss_findings", "reopen_findings"):

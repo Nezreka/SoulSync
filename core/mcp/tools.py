@@ -1,10 +1,11 @@
 """the tools an ai gets. each is a /api/v1 call, or a small custom handler.
 
-left out on purpose: settings, api keys, profiles, cancel-all, clearing the
-blocklist, retag deletes, and fixing or clearing findings by "all". an ai that
-gets those wrong costs a library, an ai that gets a search wrong costs nothing.
-what can move or delete files (one finding's fix, a job that acts by itself)
-only says what it would do until it is told that a person agreed.
+left out on purpose: api keys, passwords, making or deleting profiles,
+cancel-all, clearing the blocklist, retag deletes, and fixing or clearing
+findings by "all". an ai that gets those wrong costs a library, an ai that gets
+a search wrong costs nothing. what can move or delete files (one finding's fix,
+a job that acts by itself) or lock somebody out (a sign-in setting, a library
+folder) only says what it would do until it is told that a person agreed.
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ LIMIT = _desc({**INT, "maximum": 200}, "how many to return")
 SINCE = _desc(STR, "a date, an ISO time (utc), or how long ago: 30m, 24h, 7d")
 UNTIL = _desc(STR, "the same, a date means the end of that day")
 CONFIRMED = _desc(BOOL, "true only after the person said yes to exactly this")
+AREA = _desc(STR, "a section or area from find_settings")
+ITEM = _desc(STR, "which item of an area that has items")
 ENTITY = {"type": "string", "enum": ["artist", "album", "track"]}
 ABOUT = {"artist_id": _desc(STR, "only this library artist"), "album_id": _desc(STR, "only this library album"),
          "track_id": _desc(STR, "only this library song")}
@@ -272,7 +275,8 @@ API_TOOLS: List[Tool] = [
          "The jobs that look after the library: on or off, last and next run, and how much they found.",
          "GET", "/maintenance/jobs"),
     _api("get_maintenance_job", "Maintenance job",
-         "One job: what it does, its settings, its last runs, and how far it is if it's running.",
+         "One job: what it does, its settings, its last runs, and how far it is if it's running. "
+         "change_settings with the area maintenance_jobs and the job as item changes them.",
          "GET", "/maintenance/jobs/{job_id}", {"job_id": STR}, ("job_id",)),
     _api("list_maintenance_runs", "Maintenance runs", "The job runs, newest first, with how much they scanned and found.",
          "GET", "/maintenance/runs", {"job_id": STR, "page": PAGE, "limit": LIMIT}),
@@ -351,6 +355,32 @@ API_TOOLS: List[Tool] = [
          "POST", "/maintenance/deleted-files/restore",
          {"ids": _desc({"type": "array", "items": STR, "minItems": 1, "maxItems": 20}, "ids of deleted files")},
          ("ids",)),
+
+    # settings
+    _api("find_settings", "Find settings",
+         "Find settings by the words on the settings page (\"verify downloads\", \"flac\", \"retry\"), with how they "
+         "stand and which choices they have. Without q: the sections and areas there are. Keys and passwords only say "
+         "whether one is stored.", "GET", "/settings/areas", {"q": STR}),
+    _api("get_settings", "Get settings",
+         "All settings of a section (soulseek, library, security) or an area (automations, quality_profiles, "
+         "maintenance_jobs, video_downloads). An area with items lists them, with item it shows that one.",
+         "GET", "/settings/areas/{area}", {"area": AREA, "item": ITEM}, ("area",)),
+    _api("change_settings", "Change settings",
+         "Set one or more settings of a section or area, or of one item in it. Answers with before and after. An object "
+         "or a list is replaced whole. Sign-in, folders, servers and what acts by itself only say what would change "
+         "until confirmed. Keys, passwords and the switch that lets you delete files can't be set.",
+         "PATCH", "/settings/areas/{area}",
+         {"area": AREA, "changes": _desc({"type": "object"}, "{setting: new value}, names as get_settings shows them"),
+          "item": ITEM, "confirmed": CONFIRMED}, ("area", "changes"), destructive=True),
+    _api("add_settings_item", "Add to the settings",
+         "Add an automation, a quality profile, a news feed, a video library or another item to an area that has them. "
+         "get_settings on an item that is there shows what one looks like.",
+         "POST", "/settings/areas/{area}",
+         {"area": AREA, "values": _desc({"type": "object"}, "{setting: value} of the new item")}, ("area", "values")),
+    _api("remove_settings_item", "Remove from the settings",
+         "Take an item out of an area. Without confirmed it only shows what would go. It doesn't come back.",
+         "DELETE", "/settings/areas/{area}", {"area": AREA, "item": ITEM, "confirmed": CONFIRMED}, ("area", "item"),
+         destructive=True),
 ]
 
 

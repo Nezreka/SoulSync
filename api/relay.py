@@ -20,9 +20,9 @@ FROM_MCP = "soulsync.mcp"
 
 
 def ask(method: str, path: str, raw_key: str, *, query: Optional[Dict[str, Any]] = None,
-        body: Any = None, marks: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Dict[str, Any]], int]:
+        body: Any = None, marks: Optional[Dict[str, Any]] = None) -> Tuple[Any, int]:
     """(answer, status) of ``method path`` asked with this key. the answer is
-    None when it wasn't a json object"""
+    None when it wasn't json"""
     from core.request_watchdog import in_process_client
     resp = in_process_client(current_app).open(
         path, method=method, query_string=query or {}, json=body,
@@ -30,11 +30,11 @@ def ask(method: str, path: str, raw_key: str, *, query: Optional[Dict[str, Any]]
         environ_base={"REMOTE_ADDR": request.remote_addr or "127.0.0.1", **(marks or {})}, buffered=True)
     resp.close()
     data = resp.get_json(silent=True)
-    return (data if isinstance(data, dict) else None), resp.status_code
+    return data, resp.status_code
 
 
 def relay(method: str, path: str, *, query: Optional[Dict[str, Any]] = None,
-          body: Any = None) -> Tuple[Optional[Dict[str, Any]], int]:
+          body: Any = None) -> Tuple[Any, int]:
     """a web route asked by the /api/v1 route that is running, as its caller"""
     from .auth import _request_api_key
     return ask(method, path, _request_api_key(), query=query, body=body, marks={KEY_RELAY: True})

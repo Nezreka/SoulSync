@@ -530,8 +530,8 @@ export function ApiView({ store }: { store: SettingsStore }) {
             more={
               <>
                 Add <code>http://&lt;host&gt;:8008/mcp</code> as an MCP server and send an API key
-                from above as a Bearer token. A read-only key can look but not change anything.
-                Settings, keys and profiles are never reachable.
+                from above as a Bearer token. A read-only key can look but not change anything. An
+                admin key can change settings too. Keys and passwords are never reachable.
               </>
             }
           >

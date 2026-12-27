@@ -68,6 +68,7 @@ def create_api_blueprint():
     from .downloads import register_routes as reg_downloads
     from .playlists import register_routes as reg_playlists
     from .settings import register_routes as reg_settings
+    from .settings_areas import register_routes as reg_settings_areas
     from .discover import register_routes as reg_discover
     from .profiles import register_routes as reg_profiles
     from .retag import register_routes as reg_retag
@@ -96,6 +97,7 @@ def create_api_blueprint():
     reg_downloads(bp)
     reg_playlists(bp)
     reg_settings(bp)
+    reg_settings_areas(bp)
     reg_discover(bp)
     reg_profiles(bp)
     reg_retag(bp)

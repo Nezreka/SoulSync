@@ -844,7 +844,7 @@ Admin (Settings > Devices > Set up a music app):
 
 ## MCP for AI clients
 
-SoulSync can act as an MCP server, so an AI app like Claude can search for music, check what you already own, download things for you, and help you look after the library.
+SoulSync can act as an MCP server, so an AI app like Claude can search for music, check what you already own, download things for you, help you look after the library, and change settings.
 
 ### Turn it on
 
@@ -864,10 +864,10 @@ Both protocol styles work: `2026-07-28` (no handshake) and `2025-03-26` through 
 
 Every tool call runs as the matching `/api/v1` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 65 tools.
-- A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers `403` if one is ever called with a read key.
-- Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
-- **No tool removes a music file** until a person turns on **Let them delete music files** next to the MCP switch in the settings. That holds for `delete_song_file`, for the answers of `fix_finding` that remove a file, and for running a job that is set to remove files by itself. No tool and no API key can turn it on, `PATCH /api/v1/settings` refuses it too.
+- An **admin** key gets all 70 tools.
+- A **read** key only gets the tools that look things up. Maintenance, the metadata history, the logs and the settings are not among them, they name files on disk. A write tool still answers `403` if one is ever called with a read key.
+- API keys and passwords can't be read or set, whatever the key: a client only sees whether one is stored. Making or deleting profiles, cancel-all, blocklist clears and fixing all findings are never tools.
+- **No tool removes a music file** until a person turns on **Let them delete music files** next to the MCP switch in the settings. That holds for `delete_song_file`, for the answers of `fix_finding` that remove a file, and for running a job that is set to remove files by itself. While it is off, no setting that makes SoulSync delete music files by itself can be turned on over MCP either. No tool and no API key can turn it on, `PATCH /api/v1/settings` refuses it too.
 
 ### Tools
 
@@ -885,6 +885,7 @@ Every tool call runs as the matching `/api/v1` request with your key, so the usu
 | Library maintenance | `inspect_library_item`, `list_maintenance_jobs`, `get_maintenance_job`, `list_maintenance_runs`, `get_maintenance_run`, `run_maintenance_job`, `run_maintenance_checks`, `stop_maintenance_job` |
 | Findings | `list_finding_groups`, `list_findings`, `get_finding`, `fix_findings`, `fix_finding`, `undo_finding_fix`, `dismiss_findings`, `reopen_findings` |
 | Wrong files | `delete_song_file`, `list_deleted_files`, `restore_deleted_files` |
+| Settings | `find_settings`, `get_settings`, `change_settings`, `add_settings_item`, `remove_settings_item` |
 
 To get a whole album, the client calls `find_album` with "Artist - Album" and then `request_album` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, `request_track` takes "Artist - Title".
 
@@ -897,6 +898,8 @@ To look one album or song over, ask for just that: `run_maintenance_checks` take
 To look after the library, ask the client what the maintenance jobs found. `fix_findings` fixes up to 20 findings at a time, only of the types that write SoulSync's own data or tags. What moves or deletes files, starts downloads or needs a decision goes one at a time through `fix_finding`, which says what it would do until it is called with `confirmed`. The same holds for running a job that is set to change things by itself. `metadata_history` shows who changed what, and `revert_metadata` takes it back after a preview. There is no tool that fixes or dismisses everything at once.
 
 To get rid of a wrong file, `delete_song_file` takes the id of one song. The first call deletes nothing, it says which file it is and gives a token; the second call sends the token once you said yes. If the file changed in between, the token is refused. The file goes to the deleted-files folder: `list_deleted_files` shows what is in there and `restore_deleted_files` puts it back on disk. The library counts it as deleted until the `orphan_file_detector` job finds it and its finding is fixed with `index`.
+
+To change a setting, say what it's about. `find_settings` looks through the words on the settings page, `change_settings` saves the way the page does and answers with before and after. That covers the settings page, the maintenance jobs, automations, quality profiles and what members may do. Sign-in settings, folders, media servers and anything that makes SoulSync act by itself only say what would change until `confirmed`. Every change is written to the log.
 
 ---
 
@@ -3300,6 +3303,23 @@ Get retag queue statistics.
 
 ---
 
+
+### Settings by their words
+
+Every setting by the words it has on the settings page, for a script or an AI client. Admin keys only.
+
+| Route | What it does |
+|-------|--------------|
+| `GET /api/v1/settings/areas` | The sections of the settings page and the other areas there are. `?q=verify downloads` finds settings by the words on the page, with how they stand and which choices they have |
+| `GET /api/v1/settings/areas/<area>` | The settings of a section or area. An area with items (`automations`, `quality_profiles`, `maintenance_jobs`) lists them, `?item=` shows one |
+| `PATCH /api/v1/settings/areas/<area>` | Change them. Body `{changes: {setting: value}, item?, confirmed?}`. Answers `changed` with before and after; what stayed as it was is in `as_before` |
+| `POST /api/v1/settings/areas/<area>` | Add an item. Body `{values: {...}}` |
+| `DELETE /api/v1/settings/areas/<area>` | Remove an item. Body `{item, confirmed?}` |
+
+- A change goes through the route the page uses, so its checks and what follows a save are the same. A name that isn't there, a wrong type or a choice the page doesn't offer is refused with `400 SETTINGS_REFUSED` and what would work. One bad value and nothing is saved.
+- An API key, a password or a sign-in only says `stored` or `not stored`, and one that is sent is refused.
+- Sign-in settings, folders, media servers, permissions, a job or a fix that acts by itself, and removing an item change nothing without `confirmed: true`; the answer says what would change.
+- An object or a list is replaced whole.
 
 ### Library maintenance and the metadata history
 
