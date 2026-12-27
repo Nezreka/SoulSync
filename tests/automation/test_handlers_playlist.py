@@ -389,6 +389,31 @@ class TestRefreshMirrored:
         assert extra['provider'] == 'spotify'
         assert extra['matched_data']['id'] == 'track123'
 
+    @pytest.mark.parametrize("before, now, kept", [
+        # picked by hand: it stays, whatever the source says
+        ({'discovered': True, 'manual_match': True, 'matched_data': {'id': 'mine'}},
+         {'discovered': True, 'matched_data': {'id': 'theirs'}}, 'mine'),
+        ({'discovered': True, 'manual_match': True, 'matched_data': {'id': 'mine'}},
+         {'discovered': False, 'spotify_hint': {'id': 'x'}}, 'mine'),
+        # found by itself: only a real match from the source replaces it
+        ({'discovered': True, 'matched_data': {'id': 'found'}},
+         {'discovered': False, 'spotify_hint': {'id': 'x'}}, 'found'),
+        ({'discovered': True, 'matched_data': {'id': 'found'}},
+         {'discovered': True, 'matched_data': {'id': 'theirs'}}, 'theirs'),
+        ({'discovered': True, 'matched_data': {'id': 'found'}}, None, 'found'),
+    ])
+    def test_a_refresh_keeps_the_match_a_song_has(self, before, now, kept):
+        from core.automation.handlers.refresh_mirrored import _commit_refresh
+        db = _StubDB(playlists=[{'id': 1, 'name': 'P', 'source': 'spotify', 'source_playlist_id': 'x'}],
+                     playlist_tracks={1: [{'source_track_id': 's1', 'track_name': 'A'}]})
+        db.get_mirrored_tracks_extra_data_map = lambda _id: {'s1': json.dumps(before)}
+        song = {'source_track_id': 's1', 'track_name': 'A', **({'extra_data': json.dumps(now)} if now else {})}
+        saved = []
+        db.mirror_playlist = lambda **kw: saved.append(kw['tracks'])
+        _commit_refresh({'id': 1, 'name': 'P'}, 'spotify', 'x', [song], db, _build_deps(get_database=lambda: db),
+                        None, identify=False)
+        assert json.loads(saved[0][0]['extra_data'])['matched_data']['id'] == kept
+
     def test_per_playlist_exception_collected_into_errors(self):
         # Force an exception by making the DB blow up on mirror_playlist.
         class _ExplodingDB(_StubDB):
