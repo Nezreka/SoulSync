@@ -271,16 +271,17 @@ def test_a_poll_with_nothing_to_refile_writes_nothing_and_reads_by_index(db):
     _kids(db)
     _worker(db, _Plex(HISTORY))._poll()
     seen = []
-    real = type(db)._get_connection
+    real = db._get_connection
 
-    def traced(self, *a, **k):
-        conn = real(self, *a, **k)
+    def traced(*a, **k):
+        conn = real(*a, **k)
         conn.set_trace_callback(seen.append)
         return conn
 
     import pytest as _pytest
     mp = _pytest.MonkeyPatch()
-    mp.setattr(type(db), "_get_connection", traced)
+    # this db alone: on the class it also hears what other tests left running
+    mp.setattr(db, "_get_connection", traced)
     try:
         assert reattribute_media_plays(db, 'plex') == 0
     finally:
