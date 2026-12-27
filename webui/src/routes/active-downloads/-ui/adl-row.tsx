@@ -1,5 +1,8 @@
+import type { TFunction } from 'i18next';
+
 import { useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import {
   canSearchDownloadTask,
   openDownloadTaskSearch,
@@ -10,7 +13,6 @@ import type { DlFact } from './dl-parts';
 
 import { fetchTaskDetail } from '../-adl.api';
 import {
-  ID_MATCHED_TITLE,
   downloadFailureSummary,
   formatBytes,
   formatSpeed,
@@ -42,6 +44,31 @@ import {
 } from './dl-parts';
 
 /**
+ * The retry trigger as a word: the server sends a code (`integrity`, `quality`,
+ * `restart`, …), English shows that code as it is, other languages name it.
+ */
+function retryTriggerWord(trigger: string, t: TFunction): string {
+  switch (trigger) {
+    case 'integrity':
+      return t('downloads.row.triggerIntegrity', { defaultValue: 'integrity' });
+    case 'quality':
+      return t('downloads.row.triggerQuality', { defaultValue: 'quality' });
+    case 'upgrade_quality':
+      return t('downloads.row.triggerUpgradeQuality', { defaultValue: 'upgrade_quality' });
+    case 'silence':
+      return t('downloads.row.triggerSilence', { defaultValue: 'silence' });
+    case 'staging':
+      return t('downloads.row.triggerStaging', { defaultValue: 'staging' });
+    case 'observed_speed':
+      return t('downloads.row.triggerObservedSpeed', { defaultValue: 'observed_speed' });
+    case 'restart':
+      return t('downloads.row.triggerRestart', { defaultValue: 'restart' });
+    default:
+      return trigger;
+  }
+}
+
+/**
  * The retry tag.
  *
  * Only while a row is still in flight. a finished row's retry count is
@@ -49,20 +76,34 @@ import {
  * the last candidate got quarantined, not just dropped.
  */
 function RetryTag({ dl }: { dl: AdlDownload }) {
+  const { t } = useTranslation();
   const cls = statusClass(dl.status);
   if (!dl.retry_info || (cls !== 'active' && cls !== 'queued')) return null;
   const acoustid = ['acoustid', 'acoustid_unverified'].includes(String(dl.retry_trigger ?? ''));
   const because = dl.retry_trigger
     ? acoustid
-      ? ', previous candidate quarantined (AcoustID)'
-      : `, previous candidate triggered by ${dl.retry_trigger}`
+      ? t('downloads.row.retryBecauseQuarantined', {
+          defaultValue: ', previous candidate quarantined (AcoustID)',
+        })
+      : t('downloads.row.retryBecauseTriggered', {
+          defaultValue: ', previous candidate triggered by {{trigger}}',
+          trigger: retryTriggerWord(String(dl.retry_trigger), t),
+        })
     : '';
   return (
     <span
       className="dlc-tag dlc-tag-retry adl-retry-info"
-      title={`Retry engine: trying the next-best candidate (attempt ${dl.retry_info}${because})`}
+      title={t('downloads.row.retryTitle', {
+        defaultValue:
+          'Retry engine: trying the next-best candidate (attempt {{attempt}}{{because}})',
+        attempt: dl.retry_info,
+        because,
+      })}
     >
-      Retry {dl.retry_info}
+      {t('downloads.row.retryAttempt', {
+        defaultValue: 'Retry {{attempt}}',
+        attempt: dl.retry_info,
+      })}
       {acoustid ? ' · AcoustID' : ''}
     </span>
   );
@@ -70,30 +111,53 @@ function RetryTag({ dl }: { dl: AdlDownload }) {
 
 /** The AcoustID shield on a finished row, or nothing. */
 function VerifShield({ dl }: { dl: AdlDownload }) {
+  const { t } = useTranslation();
   if (dl.status !== 'completed') return null;
   switch (dl.verification_status) {
     case 'verified':
       return (
-        <DlShield kind="ok" title="AcoustID verified: the fingerprint matches the expected track" />
+        <DlShield
+          kind="ok"
+          title={t('downloads.row.shieldVerifiedTitle', {
+            defaultValue: 'AcoustID verified: the fingerprint matches the expected track',
+          })}
+        />
       );
     case 'human_verified':
       return (
-        <DlShield kind="human" title="You verified this one. The AcoustID scanner skips it." />
+        <DlShield
+          kind="human"
+          title={t('downloads.row.shieldHumanTitle', {
+            defaultValue: 'You verified this one. The AcoustID scanner skips it.',
+          })}
+        />
       );
     case 'id_matched':
-      return <DlShield kind="id" title={ID_MATCHED_TITLE} />;
+      return (
+        <DlShield
+          kind="id"
+          title={t('downloads.helpers.idMatchedTitle', {
+            defaultValue:
+              'Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.',
+          })}
+        />
+      );
     case 'unverified':
       return (
         <DlShield
           kind="warn"
-          title="Imported, but AcoustID couldn't confirm it. It's waiting in Review."
+          title={t('downloads.row.shieldUnverifiedTitle', {
+            defaultValue: "Imported, but AcoustID couldn't confirm it. It's waiting in Review.",
+          })}
         />
       );
     case 'force_imported':
       return (
         <DlShield
           kind="warn"
-          title="Force-imported as the best available copy after repeated mismatches"
+          title={t('downloads.row.shieldForceTitle', {
+            defaultValue: 'Force-imported as the best available copy after repeated mismatches',
+          })}
         />
       );
     default:
@@ -102,16 +166,35 @@ function VerifShield({ dl }: { dl: AdlDownload }) {
 }
 
 /** "Waiting for Qobuz, starts in 23 min" (#2414) */
-export function waitingLine(w: NonNullable<AdlDownload['waiting']>): string {
-  const when = w.starts_in === 'next' ? 'starts next' : `starts ${w.starts_in}`;
-  const line = w.queue_length > 1 ? `, ${w.position} of ${w.queue_length} in line` : '';
-  return `Waiting for ${w.source_label}, ${when}${line}`;
+export function waitingLine(w: NonNullable<AdlDownload['waiting']>, t: TFunction = i18nT): string {
+  const when =
+    w.starts_in === 'next'
+      ? t('downloads.row.waitingStartsNext', { defaultValue: 'starts next' })
+      : t('downloads.row.waitingStartsIn', {
+          defaultValue: 'starts {{when}}',
+          when: w.starts_in,
+        });
+  const line =
+    w.queue_length > 1
+      ? t('downloads.row.waitingLinePos', {
+          defaultValue: ', {{position}} of {{length}} in line',
+          position: w.position,
+          length: w.queue_length,
+        })
+      : '';
+  return t('downloads.row.waitingFor', {
+    defaultValue: 'Waiting for {{source}}, {{when}}{{line}}',
+    source: w.source_label,
+    when,
+    line,
+  });
 }
 
 /** the row's second line, picked by what the row is doing right now. */
 export function subLine(
   dl: AdlDownload,
   compact: boolean,
+  t: TFunction = i18nT,
 ): { text: string; tone?: 'bad' | 'live' | 'wait'; who?: boolean } {
   const d = dl.live_detail;
   const cls = statusClass(dl.status);
@@ -123,14 +206,37 @@ export function subLine(
       text:
         downloadFailureSummary(dl)?.message ||
         dl.error ||
-        (dl.status === 'not_found' ? 'Nothing matched on any source' : statusLabel(dl.status).text),
+        (dl.status === 'not_found'
+          ? t('downloads.row.nothingMatched', { defaultValue: 'Nothing matched on any source' })
+          : statusLabel(dl.status).text),
       tone: 'bad',
     };
   }
   if (dl.status === 'searching') {
-    const bits = [d?.source ? `Searching ${d.source}` : 'Searching'];
-    if (d?.query_count) bits.push(`query ${(d.query_index ?? 0) + 1} of ${d.query_count}`);
-    if (d?.results != null) bits.push(`${d.results} result${d.results === 1 ? '' : 's'}`);
+    const bits = [
+      d?.source
+        ? t('downloads.row.searchingSource', {
+            defaultValue: 'Searching {{source}}',
+            source: d.source,
+          })
+        : t('downloads.row.searching', { defaultValue: 'Searching' }),
+    ];
+    if (d?.query_count)
+      bits.push(
+        t('downloads.row.searchQuery', {
+          defaultValue: 'query {{index}} of {{count}}',
+          index: (d.query_index ?? 0) + 1,
+          count: d.query_count,
+        }),
+      );
+    if (d?.results != null)
+      bits.push(
+        t('downloads.row.searchResults', {
+          count: d.results,
+          defaultValue_one: '{{count}} result',
+          defaultValue_other: '{{count}} results',
+        }),
+      );
     return { text: bits.join(' · '), tone: 'live' };
   }
   if (dl.status === 'downloading') {
@@ -138,7 +244,12 @@ export function subLine(
     const isPeer = /soulseek/i.test(source) && d?.username;
     const bits = [
       source,
-      isPeer ? `from ${d?.username}` : '',
+      isPeer
+        ? t('downloads.row.searchFromPeer', {
+            defaultValue: 'from {{username}}',
+            username: d?.username,
+          })
+        : '',
       d?.picked?.quality?.toUpperCase() || '',
       d?.size ? formatBytes(d.size) : '',
     ];
@@ -146,12 +257,17 @@ export function subLine(
     return line ? { text: line, tone: 'live' } : { text: who, who: true };
   }
   if (dl.status === 'post_processing')
-    return { text: 'Checking the file and importing it', tone: 'live' };
+    return {
+      text: t('downloads.row.postProcessing', {
+        defaultValue: 'Checking the file and importing it',
+      }),
+      tone: 'live',
+    };
   // a torrent/usenet release picked from search: what its import did; some
   // songs that didn't make it is a warning, never a plain success
   if (cls === 'completed' && dl.release_summary)
     return { text: dl.release_summary, tone: dl.release_partial ? 'wait' : undefined };
-  if (dl.waiting) return { text: waitingLine(dl.waiting), tone: 'wait' };
+  if (dl.waiting) return { text: waitingLine(dl.waiting, t), tone: 'wait' };
   return { text: who, who: true };
 }
 
@@ -160,13 +276,18 @@ export function subLine(
  * album under it. what the row is, before what happened to it.
  */
 function MusicHero({ dl, detail }: { dl: AdlDownload; detail: AdlTaskDetail | null }) {
+  const { t } = useTranslation();
   const [deadCover, setDeadCover] = useState<string | null>(null);
   const cover = dl.artwork || detail?.thumb_url || '';
   const showCover = Boolean(cover) && deadCover !== cover;
   const podcast = dl.event_type === 'podcast';
   const position =
     dl.batch_total > 1 && dl.batch_position
-      ? `Track ${dl.batch_position} of ${dl.batch_total}`
+      ? t('downloads.row.heroTrackPosition', {
+          defaultValue: 'Track {{position}} of {{total}}',
+          position: dl.batch_position,
+          total: dl.batch_total,
+        })
       : '';
   const tag = dl.status === 'completed' ? formatTag(dl.quality || detail?.quality) : '';
   return (
@@ -184,8 +305,14 @@ function MusicHero({ dl, detail }: { dl: AdlDownload; detail: AdlTaskDetail | nu
         </div>
       )}
       <div className="dlc-hero-body">
-        <div className="dlc-eyebrow">{podcast ? 'Podcast episode' : position || 'Track'}</div>
-        <div className="dlc-hero-title">{dl.title || 'Unknown Track'}</div>
+        <div className="dlc-eyebrow">
+          {podcast
+            ? t('downloads.row.heroPodcast', { defaultValue: 'Podcast episode' })
+            : position || t('downloads.row.heroTrack', { defaultValue: 'Track' })}
+        </div>
+        <div className="dlc-hero-title">
+          {dl.title || t('downloads.row.unknownTrack', { defaultValue: 'Unknown Track' })}
+        </div>
         {dl.artist ? (
           <div className="dlc-mhero-artist">
             <DlAvatar src={dl.artist_image} size="md" />
@@ -209,7 +336,12 @@ function MusicHero({ dl, detail }: { dl: AdlDownload; detail: AdlTaskDetail | nu
  * The expanded sheet's facts. every value is something the row or the
  * fetched detail actually carries. nothing is guessed.
  */
-function sheetFacts(dl: AdlDownload, detail: AdlTaskDetail | null, compact: boolean): DlFact[] {
+function sheetFacts(
+  dl: AdlDownload,
+  detail: AdlTaskDetail | null,
+  compact: boolean,
+  t: TFunction,
+): DlFact[] {
   const d = dl.live_detail;
   const cls = statusClass(dl.status);
   // in flight: the engine's full narration (#1156). query ladder, per-source
@@ -217,16 +349,25 @@ function sheetFacts(dl: AdlDownload, detail: AdlTaskDetail | null, compact: bool
   const live = cls === 'active' || cls === 'queued' ? liveDetailLines(dl) : [];
   if (live.length) {
     const file = d?.filename || '';
+    // liveDetailLines names the file line with this key; recognise it in the
+    // active language so the mono font and the copy button survive a switch.
+    const fileLabel = i18nT('downloads.helpers.detailFile', { defaultValue: 'File' });
     return live.map(
       ([label, value]): DlFact =>
-        label === 'File' ? [label, value, { mono: true, copy: file || undefined }] : [label, value],
+        label === fileLabel
+          ? [label, value, { mono: true, copy: file || undefined }]
+          : [label, value],
     );
   }
   const source = dl.download_source || d?.source || detail?.source || '';
   const peer = d?.username && /soulseek/i.test(source) ? ` · ${d.username}` : '';
   const position =
     dl.batch_total > 1 && dl.batch_position
-      ? `track ${dl.batch_position} of ${dl.batch_total}`
+      ? t('downloads.row.sheetTrackPosition', {
+          defaultValue: 'track {{position}} of {{total}}',
+          position: dl.batch_position,
+          total: dl.batch_total,
+        })
       : '';
   const file = dl.file_path || detail?.file_path || d?.filename || '';
   // the row's title is the ask. what the source handed over rides beside it.
@@ -234,29 +375,36 @@ function sheetFacts(dl: AdlDownload, detail: AdlTaskDetail | null, compact: bool
   const got = dl.got_title || detail?.downloaded?.title || '';
   const gotArtist = dl.got_artist || detail?.downloaded?.artist || '';
   return [
-    ['Source', source ? `${source}${peer}` : ''],
+    [t('downloads.row.factSource', { defaultValue: 'Source' }), source ? `${source}${peer}` : ''],
     [
-      'Quality',
+      t('downloads.row.factQuality', { defaultValue: 'Quality' }),
       formatTag(dl.quality || detail?.quality) ||
         (d?.picked?.quality ? d.picked.quality.toUpperCase() : ''),
     ],
-    ['Size', d?.size ? formatBytes(d.size) : ''],
-    ['Speed', dl.status === 'downloading' ? formatSpeed(d?.speed) : ''],
+    [t('downloads.row.factSize', { defaultValue: 'Size' }), d?.size ? formatBytes(d.size) : ''],
+    [
+      t('downloads.row.factSpeed', { defaultValue: 'Speed' }),
+      dl.status === 'downloading' ? formatSpeed(d?.speed) : '',
+    ],
     ['AcoustID', dl.acoustid_result || detail?.acoustid_result || ''],
     [
-      'Batch',
+      t('downloads.row.factBatch', { defaultValue: 'Batch' }),
       compact
         ? ''
         : [dl.batch_name !== source ? dl.batch_name : '', position].filter(Boolean).join(' · '),
     ],
     // only worth a line when the file we got isn't the one we asked for
     [
-      'Got',
+      t('downloads.row.factGot', { defaultValue: 'Got' }),
       got && got.trim().toLowerCase() !== asked.trim().toLowerCase()
         ? [gotArtist, got].filter(Boolean).join(' · ')
         : '',
     ],
-    ['File', file, { mono: true, copy: file || undefined }],
+    [
+      t('downloads.row.factFile', { defaultValue: 'File' }),
+      file,
+      { mono: true, copy: file || undefined },
+    ],
   ];
 }
 
@@ -296,6 +444,7 @@ export function AdlRow({
   numbered,
   canInspect = true,
 }: AdlRowProps) {
+  const { t } = useTranslation();
   const cls = statusClass(dl.status);
   /**
    * Locks the cancel button while its request is in flight.
@@ -366,7 +515,7 @@ export function AdlRow({
   const pct = Math.round(dl.progress || 0);
   const speed = downloading ? formatSpeed(dl.live_detail?.speed) : '';
   const eta = downloading ? transferEta(dl) : '';
-  const sub = subLine(dl, Boolean(compact));
+  const sub = subLine(dl, Boolean(compact), t);
   const upgrade = upgradeLine(dl);
   const tag = dl.status === 'completed' ? formatTag(dl.quality) : '';
   const when =
@@ -407,21 +556,42 @@ export function AdlRow({
   };
 
   const menu = [
-    ...(play ? [{ key: 'play', label: 'Play', onSelect: play }] : []),
+    ...(play
+      ? [
+          {
+            key: 'play',
+            label: t('downloads.row.actionPlay', { defaultValue: 'Play' }),
+            onSelect: play,
+          },
+        ]
+      : []),
     ...(historyId
       ? [
           {
             key: 'audit',
-            label: 'Download details',
+            label: t('downloads.row.actionDownloadDetails', { defaultValue: 'Download details' }),
             onSelect: () => void unverifiedAudit(historyId),
           },
         ]
       : []),
     ...(file
-      ? [{ key: 'copy', label: 'Copy file path', onSelect: () => copyText(file, 'Path copied') }]
+      ? [
+          {
+            key: 'copy',
+            label: t('downloads.row.actionCopyPath', { defaultValue: 'Copy file path' }),
+            onSelect: () =>
+              copyText(file, t('downloads.row.toastPathCopied', { defaultValue: 'Path copied' })),
+          },
+        ]
       : []),
     ...(removable && onRemove
-      ? [{ key: 'remove', label: 'Remove from list', onSelect: () => void onRemove(dl) }]
+      ? [
+          {
+            key: 'remove',
+            label: t('downloads.row.actionRemoveFromList', { defaultValue: 'Remove from list' }),
+            onSelect: () => void onRemove(dl),
+          },
+        ]
       : []),
   ];
 
@@ -455,7 +625,9 @@ export function AdlRow({
         />
 
         <div className="dlc-main">
-          <div className="dlc-title">{dl.title || 'Unknown Track'}</div>
+          <div className="dlc-title">
+            {dl.title || t('downloads.row.unknownTrack', { defaultValue: 'Unknown Track' })}
+          </div>
           {sub.text ? (
             <div className={`dlc-sub${sub.tone ? ` dlc-sub-${sub.tone}` : ''}`}>
               {sub.who ? <DlAvatar src={dl.artist_image} /> : null}
@@ -469,7 +641,10 @@ export function AdlRow({
             <span
               className="dlc-tag"
               data-upgrade="true"
-              title="A quality upgrade: replaces the file you already have once this one verifies"
+              title={t('downloads.row.upgradeTitle', {
+                defaultValue:
+                  'A quality upgrade: replaces the file you already have once this one verifies',
+              })}
             >
               {upgrade}
             </span>
@@ -486,7 +661,10 @@ export function AdlRow({
               {tag ? (
                 <span
                   className={`dlc-tag${isHighQuality(tag) ? ' dlc-tag-hq' : ''}`}
-                  title="Audio quality of the downloaded file (read from the file itself)"
+                  title={t('downloads.row.qualityTitle', {
+                    defaultValue:
+                      'Audio quality of the downloaded file (read from the file itself)',
+                  })}
                 >
                   {tag}
                 </span>
@@ -508,18 +686,24 @@ export function AdlRow({
             <DlButton
               primary
               icon={DlIcon.search}
-              title="See what every source has and pick one"
+              title={t('downloads.row.searchTitle', {
+                defaultValue: 'See what every source has and pick one',
+              })}
               onClick={search}
             >
-              Search
+              {t('common.action.search', { defaultValue: 'Search' })}
             </DlButton>
           ) : null}
           {canDownloadNext && onDownloadNext ? (
             <button
               type="button"
               className={`dlc-icon-btn dlc-hover dlc-next${downloadNextPending ? ' dlc-pending' : ''}`}
-              title="Download this track next"
-              aria-label="Download track next"
+              title={t('downloads.row.downloadNextTitle', {
+                defaultValue: 'Download this track next',
+              })}
+              aria-label={t('downloads.row.downloadNextAria', {
+                defaultValue: 'Download track next',
+              })}
               disabled={downloadNextPending}
               onClick={(event) => {
                 event.stopPropagation();
@@ -545,8 +729,8 @@ export function AdlRow({
             <button
               type="button"
               className={`dlc-icon-btn dlc-hover dlc-cancel${cancelling ? ' dlc-pending' : ''}`}
-              title="Cancel this download"
-              aria-label="Cancel download"
+              title={t('downloads.row.cancelTitle', { defaultValue: 'Cancel this download' })}
+              aria-label={t('downloads.row.cancelAria', { defaultValue: 'Cancel download' })}
               disabled={cancelling}
               onClick={(event) => {
                 event.stopPropagation();
@@ -573,42 +757,46 @@ export function AdlRow({
           hero={<MusicHero dl={dl} detail={detail} />}
           stepsTitle={
             cls === 'failed' || cls === 'cancelled'
-              ? 'What happened'
+              ? t('downloads.row.sheetWhatHappened', { defaultValue: 'What happened' })
               : terminal
-                ? 'Journey'
-                : 'Progress'
+                ? t('downloads.row.sheetJourney', { defaultValue: 'Journey' })
+                : t('downloads.row.sheetProgress', { defaultValue: 'Progress' })
           }
           // a finished live task renders from the row first, then fills in
           // once its merged detail lands
           steps={musicJourney(dl, detail, Date.now())}
-          factsTitle="Details"
-          facts={sheetFacts(dl, detail, Boolean(compact))}
+          factsTitle={t('downloads.row.sheetDetails', { defaultValue: 'Details' })}
+          facts={sheetFacts(dl, detail, Boolean(compact), t)}
           actions={
             play || search || historyId || (cancellable && onCancel) || removable ? (
               <>
                 {play ? (
                   <DlButton primary icon={DlIcon.play} onClick={play}>
-                    Play
+                    {t('downloads.row.actionPlay', { defaultValue: 'Play' })}
                   </DlButton>
                 ) : null}
                 {search ? (
                   <DlButton primary icon={DlIcon.search} onClick={search}>
-                    Search manually
+                    {t('downloads.row.actionSearchManually', { defaultValue: 'Search manually' })}
                   </DlButton>
                 ) : null}
                 {historyId ? (
                   <DlButton onClick={() => void unverifiedAudit(historyId)}>
-                    Download details
+                    {t('downloads.row.actionDownloadDetails', {
+                      defaultValue: 'Download details',
+                    })}
                   </DlButton>
                 ) : null}
                 <span className="dlc-spacer" />
                 {cancellable && onCancel ? (
                   <DlButton disabled={cancelling} onClick={cancel}>
-                    Cancel download
+                    {t('downloads.row.actionCancelDownload', { defaultValue: 'Cancel download' })}
                   </DlButton>
                 ) : null}
                 {removable && onRemove ? (
-                  <DlButton onClick={() => void onRemove(dl)}>Remove from list</DlButton>
+                  <DlButton onClick={() => void onRemove(dl)}>
+                    {t('downloads.row.actionRemoveFromList', { defaultValue: 'Remove from list' })}
+                  </DlButton>
                 ) : null}
               </>
             ) : null

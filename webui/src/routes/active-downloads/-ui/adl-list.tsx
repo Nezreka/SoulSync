@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import { batchColorIndex } from '../-adl.helpers';
 
 /**
@@ -15,6 +17,7 @@ export function BatchFilterBanner({
   batchName: string;
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   const colorIdx = batchColorIndex(batchId);
   return (
     <div className="adl-batch-filter-banner" id="adl-batch-filter-banner">
@@ -24,9 +27,9 @@ export function BatchFilterBanner({
           style={{ background: `rgba(var(--batch-color-${colorIdx}),0.7)` }}
         />
       ) : null}
-      Showing: <strong>{batchName}</strong>{' '}
+      {t('downloads.list.showing', { defaultValue: 'Showing:' })} <strong>{batchName}</strong>{' '}
       <button type="button" className="adl-filter-banner-clear" onClick={onClear}>
-        Clear filter
+        {t('downloads.list.clearFilter', { defaultValue: 'Clear filter' })}
       </button>
     </div>
   );

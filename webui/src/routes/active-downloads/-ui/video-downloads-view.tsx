@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import type { VdlDownload } from '../-vdl.types';
 import type { VdlCardActions } from './vdl-list';
@@ -47,13 +48,21 @@ function DismissFailedDialog({
   const hasBlockable = rows.some((r) => vdlCanBlock(r));
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [blockRelease, setBlockRelease] = useState(false);
+  const { t } = useTranslation();
 
   const heading =
     target.mode === 'all'
-      ? `Clear all ${rows.length} failed downloads?`
+      ? t('downloads.videoPage.clearAllFailedHeading', {
+          defaultValue: 'Clear all {{n}} failed downloads?',
+          n: rows.length,
+        })
       : target.mode === 'one'
-        ? 'Remove failed download?'
-        : `Remove ${rows.length} failed download${rows.length === 1 ? '' : 's'}?`;
+        ? t('downloads.videoPage.removeFailedHeading', { defaultValue: 'Remove failed download?' })
+        : t('downloads.videoPage.removeSelectedHeading', {
+            count: rows.length,
+            defaultValue_one: 'Remove {{count}} failed download?',
+            defaultValue_other: 'Remove {{count}} failed downloads?',
+          });
 
   return (
     <DialogFrame
@@ -66,8 +75,10 @@ function DismissFailedDialog({
       <DialogHeader title={heading} />
       <div style={{ padding: '12px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted, rgba(255,255,255,0.68))' }}>
-          This clears the failed queue entries only. Your requests, wishlist entries, monitoring and
-          download history stay untouched.
+          {t('downloads.videoPage.dialogExplain', {
+            defaultValue:
+              'This clears the failed queue entries only. Your requests, wishlist entries, monitoring and download history stay untouched.',
+          })}
         </p>
         {hasFiles ? (
           <label
@@ -84,7 +95,11 @@ function DismissFailedDialog({
               checked={deleteFiles}
               onChange={(e) => setDeleteFiles(e.target.checked)}
             />
-            <span>Also delete associated downloaded files on disk</span>
+            <span>
+              {t('downloads.videoPage.deleteAssociatedFiles', {
+                defaultValue: 'Also delete associated downloaded files on disk',
+              })}
+            </span>
           </label>
         ) : null}
         {hasBlockable ? (
@@ -103,14 +118,19 @@ function DismissFailedDialog({
               onChange={(e) => setBlockRelease(e.target.checked)}
             />
             <span>
-              Block {rows.length === 1 ? 'this release' : 'these releases'} so they aren&apos;t
-              grabbed again
+              {rows.length === 1
+                ? t('downloads.videoPage.blockThisRelease', {
+                    defaultValue: "Block this release so they aren't grabbed again",
+                  })
+                : t('downloads.videoPage.blockTheseReleases', {
+                    defaultValue: "Block these releases so they aren't grabbed again",
+                  })}
             </span>
           </label>
         ) : null}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
           <button type="button" className="dlc-btn" onClick={onCancel}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -123,7 +143,9 @@ function DismissFailedDialog({
               })
             }
           >
-            {target.mode === 'all' ? 'Clear all failed' : 'Remove'}
+            {target.mode === 'all'
+              ? t('downloads.videoPage.clearAllFailedAction', { defaultValue: 'Clear all failed' })
+              : t('downloads.videoPage.removeAction', { defaultValue: 'Remove' })}
           </button>
         </div>
       </div>
@@ -132,6 +154,7 @@ function DismissFailedDialog({
 }
 
 export function VideoDownloadsView() {
+  const { t } = useTranslation();
   const dl = useVideoDownloads();
   // blocking writes the household's blocklist, and clearing the list, the
   // recycle bin and the history are the household's too: admin only, like
@@ -250,11 +273,18 @@ export function VideoDownloadsView() {
   const onCancelGroup = useCallback(
     (ids: number[]) => {
       void Promise.all(ids.map((id) => dl.cancelOne(id))).then(() => {
-        toast(`Cancelled ${ids.length} download${ids.length === 1 ? '' : 's'}`, 'info');
+        toast(
+          t('downloads.videoPage.cancelledCount', {
+            count: ids.length,
+            defaultValue_one: 'Cancelled {{count}} download',
+            defaultValue_other: 'Cancelled {{count}} downloads',
+          }),
+          'info',
+        );
         void dl.refresh();
       });
     },
-    [dl],
+    [dl, t],
   );
 
   return (
@@ -293,13 +323,17 @@ export function VideoDownloadsView() {
             <>
               {libraryNames.length > 1 ? (
                 <label className="vdl-library-filter">
-                  Library{' '}
+                  {t('downloads.videoPage.libraryLabel', { defaultValue: 'Library' })}{' '}
                   <select
-                    aria-label="Show one library's downloads"
+                    aria-label={t('downloads.videoPage.librarySelectAria', {
+                      defaultValue: "Show one library's downloads",
+                    })}
                     value={shownLibrary}
                     onChange={(event) => setLibrary(event.target.value)}
                   >
-                    <option value="">All</option>
+                    <option value="">
+                      {t('downloads.videoPage.libraryAll', { defaultValue: 'All' })}
+                    </option>
                     {libraryNames.map((n) => (
                       <option key={n} value={n}>
                         {n}
@@ -329,8 +363,16 @@ export function VideoDownloadsView() {
                 >
                   <span style={{ fontWeight: 600 }}>
                     {activeSelectedIds.size > 0
-                      ? `${activeSelectedIds.size} of ${failedRows.length} failed selected`
-                      : `${failedRows.length} failed download${failedRows.length === 1 ? '' : 's'}`}
+                      ? t('downloads.videoPage.selectedOfFailed', {
+                          defaultValue: '{{selected}} of {{total}} failed selected',
+                          selected: activeSelectedIds.size,
+                          total: failedRows.length,
+                        })
+                      : t('downloads.videoPage.failedCount', {
+                          count: failedRows.length,
+                          defaultValue_one: '{{count}} failed download',
+                          defaultValue_other: '{{count}} failed downloads',
+                        })}
                   </span>
                   <button
                     type="button"
@@ -344,8 +386,10 @@ export function VideoDownloadsView() {
                     }
                   >
                     {activeSelectedIds.size === failedRows.length
-                      ? 'Clear selection'
-                      : 'Select all failed'}
+                      ? t('downloads.videoPage.clearSelection', { defaultValue: 'Clear selection' })
+                      : t('downloads.videoPage.selectAllFailed', {
+                          defaultValue: 'Select all failed',
+                        })}
                   </button>
                   {activeSelectedIds.size > 0 ? (
                     <button
@@ -358,7 +402,10 @@ export function VideoDownloadsView() {
                         })
                       }
                     >
-                      Remove selected ({activeSelectedIds.size})
+                      {t('downloads.videoPage.removeSelectedAction', {
+                        defaultValue: 'Remove selected ({{n}})',
+                        n: activeSelectedIds.size,
+                      })}
                     </button>
                   ) : null}
                   <button
@@ -367,7 +414,10 @@ export function VideoDownloadsView() {
                     style={{ marginLeft: 'auto' }}
                     onClick={() => setDismissTarget({ mode: 'all', rows: failedRows })}
                   >
-                    Clear all failed ({failedRows.length})
+                    {t('downloads.videoPage.clearAllFailedActionCount', {
+                      defaultValue: 'Clear all failed ({{n}})',
+                      n: failedRows.length,
+                    })}
                   </button>
                 </div>
               ) : null}

@@ -7,6 +7,8 @@
  * identical to Music and Video downloads.
  */
 
+import type { TFunction } from 'i18next';
+
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
@@ -20,6 +22,7 @@ import type {
   GamesWishAttempts,
 } from '@/routes/games/-games.types';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 import {
   cancelGamesDownload,
@@ -86,40 +89,72 @@ function PausedCallout({
   onResume: () => void;
   busy: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="dlc-callout dlc-callout-warn" data-gdl-paused>
       {DlIcon.bang}
       <div>
-        <b>Game downloads are paused.</b>
-        <p>{guard.reason || 'Too many downloads started too fast.'}</p>
+        <b>{t('downloads.games.pausedTitle', { defaultValue: 'Game downloads are paused.' })}</b>
+        <p>
+          {guard.reason ||
+            t('downloads.games.pausedReason', {
+              defaultValue: 'Too many downloads started too fast.',
+            })}
+        </p>
       </div>
       <DlButton primary onClick={onResume} disabled={busy}>
-        Resume downloads
+        {t('downloads.games.resumeDownloads', { defaultValue: 'Resume downloads' })}
       </DlButton>
     </div>
   );
 }
 
 /** what the loop cleanup found: it stops downloads and touches no file */
-function cleanupLine(report: GamesLoopCleanupReport): string {
-  const parts = [`Stopped ${report.cancelled} download${report.cancelled === 1 ? '' : 's'}.`];
+function cleanupLine(report: GamesLoopCleanupReport, t: TFunction = i18nT): string {
+  const parts = [
+    t('downloads.games.cleanupStopped', {
+      count: report.cancelled,
+      defaultValue_one: 'Stopped {{count}} download.',
+      defaultValue_other: 'Stopped {{count}} downloads.',
+    }),
+  ];
   if (report.rewritten.length) {
     const worst = report.rewritten[0];
     parts.push(
-      `${report.rewritten.length} library file${report.rewritten.length === 1 ? ' was' : 's were'} written more than once (${worst.file}: ${worst.times} times).`,
+      t('downloads.games.cleanupRewritten', {
+        count: report.rewritten.length,
+        defaultValue_one:
+          '{{count}} library file was written more than once ({{file}}: {{times}} times).',
+        defaultValue_other:
+          '{{count}} library files were written more than once ({{file}}: {{times}} times).',
+        file: worst.file,
+        times: worst.times,
+      }),
     );
   }
   if (report.duplicates.length) {
     parts.push(
-      `${report.duplicates.length} file${report.duplicates.length === 1 ? ' is' : 's are'} in the library twice under different names.`,
+      t('downloads.games.cleanupDuplicates', {
+        count: report.duplicates.length,
+        defaultValue_one: '{{count}} file is in the library twice under different names.',
+        defaultValue_other: '{{count}} files are in the library twice under different names.',
+      }),
     );
   }
   if (report.slskd_leftovers.length) {
     parts.push(
-      `${report.slskd_leftovers.length} of its file${report.slskd_leftovers.length === 1 ? ' is' : 's are'} still in the Soulseek downloads folder (${formatBytes(report.slskd_leftover_bytes)}).`,
+      t('downloads.games.cleanupLeftovers', {
+        count: report.slskd_leftovers.length,
+        defaultValue_one:
+          '{{count}} of its file is still in the Soulseek downloads folder ({{size}}).',
+        defaultValue_other:
+          '{{count}} of its files are still in the Soulseek downloads folder ({{size}}).',
+        size: formatBytes(report.slskd_leftover_bytes),
+      }),
     );
   }
-  if (parts.length === 1) parts.push('Nothing else to tidy.');
+  if (parts.length === 1)
+    parts.push(t('downloads.games.cleanupNothingElse', { defaultValue: 'Nothing else to tidy.' }));
   return parts.join(' ');
 }
 
@@ -129,18 +164,38 @@ function WishBlocklist({ wishlistId }: { wishlistId: number }) {
     queryKey: ['games', 'downloads', 'wish-blocklist', wishlistId],
     queryFn: () => fetchGamesWishBlocklist(wishlistId),
   });
-  if (q.isPending) return <div className="dlc-loading">Loading its blocklist…</div>;
+  const { t } = useTranslation();
+  if (q.isPending)
+    return (
+      <div className="dlc-loading">
+        {t('downloads.games.loadingBlocklist', { defaultValue: 'Loading its blocklist…' })}
+      </div>
+    );
   const entries = q.data?.entries ?? [];
-  if (!entries.length) return <div className="dlc-empty-line">Nothing blocked for this wish.</div>;
+  if (!entries.length)
+    return (
+      <div className="dlc-empty-line">
+        {t('downloads.games.nothingBlockedForWish', {
+          defaultValue: 'Nothing blocked for this wish.',
+        })}
+      </div>
+    );
   const kindLabel = (kind: string) =>
-    kind === 'peer' ? 'Peer' : kind === 'sha1' ? 'Checksum' : 'File';
+    kind === 'peer'
+      ? t('downloads.games.blockKindPeer', { defaultValue: 'Peer' })
+      : kind === 'sha1'
+        ? t('downloads.games.blockKindChecksum', { defaultValue: 'Checksum' })
+        : t('downloads.games.blockKindFile', { defaultValue: 'File' });
   return (
     <div className="dlc-list" data-gdl-wish-blocklist={wishlistId}>
       {entries.map((e) => (
         <div className="dlc-row dlc-row-failed" key={e.id}>
           <div className="dlc-main">
             <div className="dlc-title">{e.label}</div>
-            <div className="dlc-sub">{e.reason || 'Failed for this wish'}</div>
+            <div className="dlc-sub">
+              {e.reason ||
+                t('downloads.games.failedForThisWish', { defaultValue: 'Failed for this wish' })}
+            </div>
           </div>
           <div className="dlc-meta">
             <span className="dlc-tags">
@@ -168,6 +223,7 @@ function WishAttemptsList({
   reports: Record<number, GamesLoopCleanupReport>;
 }) {
   const [open, setOpen] = useState<number | null>(null);
+  const { t } = useTranslation();
   return (
     <div className="dlc-list" data-gdl-wishes>
       {wishes.map((w) => {
@@ -182,7 +238,12 @@ function WishAttemptsList({
               <div className="dlc-main">
                 <div className="dlc-title">{w.game_name}</div>
                 <div className="dlc-sub">
-                  {w.attempts} of {w.budget} downloads used · {(w.system || '').toUpperCase()}
+                  {t('downloads.games.wishAttemptsUsed', {
+                    defaultValue: '{{attempts}} of {{budget}} downloads used',
+                    attempts: w.attempts,
+                    budget: w.budget,
+                  })}{' '}
+                  · {(w.system || '').toUpperCase()}
                   {w.stopped_reason
                     ? ` · ${w.stopped_reason}`
                     : w.last_result
@@ -193,38 +254,50 @@ function WishAttemptsList({
               <div className="dlc-meta">
                 <span className="dlc-tags">
                   {w.blocked_count ? (
-                    <span className="dlc-tag dlc-tag-lang">{w.blocked_count} blocked</span>
+                    <span className="dlc-tag dlc-tag-lang">
+                      {t('downloads.games.wishBlockedCount', {
+                        defaultValue: '{{number}} blocked',
+                        number: w.blocked_count,
+                      })}
+                    </span>
                   ) : null}
                   {w.active_count ? (
-                    <span className="dlc-tag dlc-tag-lang">{w.active_count} active</span>
+                    <span className="dlc-tag dlc-tag-lang">
+                      {t('downloads.games.wishActiveCount', {
+                        defaultValue: '{{number}} active',
+                        number: w.active_count,
+                      })}
+                    </span>
                   ) : null}
                 </span>
               </div>
               <div className="dlc-acts">
                 {w.blocked_count ? (
                   <DlButton onClick={() => setOpen(isOpen ? null : w.wishlist_id)}>
-                    {isOpen ? 'Hide blocklist' : 'Blocklist'}
+                    {isOpen
+                      ? t('downloads.games.hideBlocklist', { defaultValue: 'Hide blocklist' })
+                      : t('downloads.games.blocklist', { defaultValue: 'Blocklist' })}
                   </DlButton>
                 ) : null}
                 <DlButton
                   primary={Boolean(w.stopped_reason)}
                   onClick={() => onReset(w.wishlist_id)}
                 >
-                  Reset attempts
+                  {t('downloads.games.resetAttempts', { defaultValue: 'Reset attempts' })}
                 </DlButton>
                 {w.blocked_count ? (
                   <DlButton onClick={() => onClearBlocklist(w.wishlist_id)}>
-                    Clear blocklist
+                    {t('downloads.games.clearBlocklist', { defaultValue: 'Clear blocklist' })}
                   </DlButton>
                 ) : null}
                 {w.active_count ? (
                   <DlButton danger onClick={() => onCleanup(w)}>
-                    Stop its downloads
+                    {t('downloads.games.stopItsDownloads', { defaultValue: 'Stop its downloads' })}
                   </DlButton>
                 ) : null}
               </div>
             </div>
-            {report ? <div className="dlc-empty-line">{cleanupLine(report)}</div> : null}
+            {report ? <div className="dlc-empty-line">{cleanupLine(report, t)}</div> : null}
             {isOpen ? <WishBlocklist wishlistId={w.wishlist_id} /> : null}
           </div>
         );
@@ -253,28 +326,41 @@ function BlockedReleases({
     }
     return [...byGame.values()];
   }, [releases]);
+  const { t } = useTranslation();
   return (
     <div className="dlc-list" data-gdl-blocked>
       {groups.map((group) => {
-        const name = group[0].game_name || 'Unknown game';
+        const name =
+          group[0].game_name || t('downloads.games.unknownGame', { defaultValue: 'Unknown game' });
         return group.map((r, i) => (
           <div className="dlc-row dlc-row-failed" key={r.id} data-blocked-id={r.id}>
             <div className="dlc-main">
-              <div className="dlc-title">{r.release_title || 'Unnamed release'}</div>
+              <div className="dlc-title">
+                {r.release_title ||
+                  t('downloads.games.unnamedRelease', { defaultValue: 'Unnamed release' })}
+              </div>
               <div className="dlc-sub">
-                {name} · {r.skipped_by_user ? 'You skipped it' : r.reason || 'Stalled'}
+                {name} ·{' '}
+                {r.skipped_by_user
+                  ? t('downloads.games.skippedByUser', { defaultValue: 'You skipped it' })
+                  : r.reason || t('downloads.games.stalled', { defaultValue: 'Stalled' })}
               </div>
             </div>
             <div className="dlc-meta">
               <span className="dlc-tags">
-                <span className="dlc-tag dlc-tag-lang">{sourceLabel(r.source)}</span>
+                <span className="dlc-tag dlc-tag-lang">{sourceLabel(r.source, t)}</span>
               </span>
             </div>
             <div className="dlc-acts">
-              <DlButton onClick={() => onAllow(r.id)}>Allow again</DlButton>
+              <DlButton onClick={() => onAllow(r.id)}>
+                {t('downloads.games.allowAgain', { defaultValue: 'Allow again' })}
+              </DlButton>
               {i === 0 && group.length > 1 ? (
                 <DlButton onClick={() => onAllowAll(r.game_id, name)}>
-                  Allow all {group.length}
+                  {t('downloads.games.allowAll', {
+                    defaultValue: 'Allow all {{number}}',
+                    number: group.length,
+                  })}
                 </DlButton>
               ) : null}
             </div>
@@ -314,14 +400,25 @@ export function GdlPager({
   onPage: (next: number) => void;
   noun: string;
 }) {
+  const { t } = useTranslation();
   if (total <= pageSize) return null;
   const pages = Math.ceil(total / pageSize);
   const first = page * pageSize + 1;
   const last = Math.min(total, (page + 1) * pageSize);
   return (
-    <nav className="dlc-pager" aria-label={`${noun} pages`} data-gdl-pager>
+    <nav
+      className="dlc-pager"
+      aria-label={t('downloads.games.pagerAria', { defaultValue: '{{noun}} pages', noun })}
+      data-gdl-pager
+    >
       <span className="dlc-pager-range">
-        {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()} {noun}
+        {t('downloads.games.pagerRange', {
+          defaultValue: '{{first}}–{{last}} of {{total}} {{noun}}',
+          first: first.toLocaleString(),
+          last: last.toLocaleString(),
+          total: total.toLocaleString(),
+          noun,
+        })}
       </span>
       <button
         type="button"
@@ -329,7 +426,7 @@ export function GdlPager({
         disabled={page <= 0}
         onClick={() => onPage(page - 1)}
       >
-        Newer
+        {t('downloads.games.pagerNewer', { defaultValue: 'Newer' })}
       </button>
       <button
         type="button"
@@ -337,7 +434,7 @@ export function GdlPager({
         disabled={page >= pages - 1}
         onClick={() => onPage(page + 1)}
       >
-        Older
+        {t('downloads.games.pagerOlder', { defaultValue: 'Older' })}
       </button>
     </nav>
   );
@@ -348,8 +445,8 @@ function clampPct(v: number | null | undefined): number {
   return Math.max(0, Math.min(100, Number(v) || 0));
 }
 
-function sourceLabel(source: string | null | undefined): string {
-  if (!source) return 'Unknown';
+function sourceLabel(source: string | null | undefined, t: TFunction = i18nT): string {
+  if (!source) return t('downloads.games.sourceUnknown', { defaultValue: 'Unknown' });
   if (source === 'soulseek') return 'Soulseek';
   if (source === 'torrent') return 'Torrent';
   if (source === 'usenet') return 'Usenet';
@@ -365,24 +462,48 @@ function formatEta(seconds: number | null | undefined): string {
   return `${h}h ${m % 60}m`;
 }
 
-function downloadStatusMeta(status: string): { cls: string; label: string } {
+function downloadStatusMeta(status: string, t: TFunction = i18nT): { cls: string; label: string } {
   switch (status) {
     case 'queued':
-      return { cls: 'queued', label: 'Queued' };
+      return {
+        cls: 'queued',
+        label: t('downloads.games.statusQueued', { defaultValue: 'Queued' }),
+      };
     case 'downloading':
-      return { cls: 'downloading', label: 'Downloading' };
+      return {
+        cls: 'downloading',
+        label: t('downloads.games.statusDownloading', { defaultValue: 'Downloading' }),
+      };
     case 'extracting':
-      return { cls: 'importing', label: 'Extracting set' };
+      return {
+        cls: 'importing',
+        label: t('downloads.games.statusExtractingSet', { defaultValue: 'Extracting set' }),
+      };
     case 'verifying':
-      return { cls: 'importing', label: 'Verifying DAT' };
+      return {
+        cls: 'importing',
+        label: t('downloads.games.statusVerifyingDat', { defaultValue: 'Verifying DAT' }),
+      };
     case 'completed':
-      return { cls: 'completed', label: 'Verified & filed' };
+      return {
+        cls: 'completed',
+        label: t('downloads.games.statusVerifiedFiled', { defaultValue: 'Verified & filed' }),
+      };
     case 'hash_failed':
-      return { cls: 'failed', label: 'Hash failed' };
+      return {
+        cls: 'failed',
+        label: t('downloads.games.statusHashFailed', { defaultValue: 'Hash failed' }),
+      };
     case 'failed':
-      return { cls: 'failed', label: 'Failed' };
+      return {
+        cls: 'failed',
+        label: t('downloads.games.statusFailed', { defaultValue: 'Failed' }),
+      };
     case 'cancelled':
-      return { cls: 'cancelled', label: 'Cancelled' };
+      return {
+        cls: 'cancelled',
+        label: t('downloads.games.statusCancelled', { defaultValue: 'Cancelled' }),
+      };
     default:
       return { cls: 'queued', label: status };
   }
@@ -406,26 +527,50 @@ function isStuck(row: GamesDownloadItem): boolean {
 }
 
 /** the SoulSync confirm before a release is dropped: what happens, plainly */
-async function confirmSkip(row: GamesDownloadItem, deleteFiles: boolean): Promise<boolean> {
-  const what = row.release_title || 'This release';
+async function confirmSkip(
+  row: GamesDownloadItem,
+  deleteFiles: boolean,
+  t: TFunction = i18nT,
+): Promise<boolean> {
+  const what =
+    row.release_title || t('downloads.games.thisRelease', { defaultValue: 'This release' });
   const options = {
-    title: deleteFiles ? 'Try another release and delete this one?' : 'Try another release?',
+    title: deleteFiles
+      ? t('downloads.games.skipConfirmTitleDelete', {
+          defaultValue: 'Try another release and delete this one?',
+        })
+      : t('downloads.games.skipConfirmTitle', { defaultValue: 'Try another release?' }),
     message: deleteFiles
-      ? `${what} is removed from the download client with everything it has downloaded, and never grabbed again for ${row.game_name}. SoulSync then grabs the next release.`
-      : `${what} is removed from the download client and never grabbed again for ${row.game_name}. What it has downloaded stays on disk. SoulSync then grabs the next release.`,
-    confirmText: deleteFiles ? 'Try another and delete' : 'Try another',
-    cancelText: 'Keep this one',
+      ? t('downloads.games.skipConfirmMessageDelete', {
+          defaultValue:
+            '{{release}} is removed from the download client with everything it has downloaded, and never grabbed again for {{game}}. SoulSync then grabs the next release.',
+          release: what,
+          game: row.game_name,
+        })
+      : t('downloads.games.skipConfirmMessage', {
+          defaultValue:
+            '{{release}} is removed from the download client and never grabbed again for {{game}}. What it has downloaded stays on disk. SoulSync then grabs the next release.',
+          release: what,
+          game: row.game_name,
+        }),
+    confirmText: deleteFiles
+      ? t('downloads.games.tryAnotherAndDelete', { defaultValue: 'Try another and delete' })
+      : t('downloads.games.tryAnother', { defaultValue: 'Try another' }),
+    cancelText: t('downloads.games.keepThisOne', { defaultValue: 'Keep this one' }),
     destructive: deleteFiles,
   };
   if (typeof window.showConfirmDialog === 'function') return window.showConfirmDialog(options);
   return window.confirm(options.message);
 }
 
-function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 'live' } {
+function downloadRowSub(
+  row: GamesDownloadItem,
+  t: TFunction = i18nT,
+): { text: string; tone?: 'bad' | 'live' } {
   const pct = clampPct(row.progress);
   const peer = row.source === 'soulseek' && row.username ? `@${row.username}` : null;
   if (row.status === 'hash_failed' || FAILED_STATUSES.has(row.status)) {
-    const why = row.error || row.verification_detail || downloadStatusMeta(row.status).label;
+    const why = row.error || row.verification_detail || downloadStatusMeta(row.status, t).label;
     return {
       text: row.stall?.kind === 'gave_up' ? `${row.stall.text} · ${why}` : why,
       tone: 'bad',
@@ -437,41 +582,66 @@ function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 
   }
   if (row.status === 'queued') {
     return {
-      text: ['Waiting for a free slot', peer, sourceLabel(row.source), row.indexer_name]
+      text: [
+        t('downloads.games.subWaitingForSlot', { defaultValue: 'Waiting for a free slot' }),
+        peer,
+        sourceLabel(row.source, t),
+        row.indexer_name,
+      ]
         .filter(Boolean)
         .join(' · '),
       tone: 'live',
     };
   }
   if (row.status === 'extracting') {
-    return { text: 'Extracting wanted titles from cartridge set', tone: 'live' };
+    return {
+      text: t('downloads.games.subExtractingFromSet', {
+        defaultValue: 'Extracting wanted titles from cartridge set',
+      }),
+      tone: 'live',
+    };
   }
   if (row.status === 'verifying') {
-    return { text: 'Verifying ROM hash against No-Intro / Redump DAT', tone: 'live' };
+    return {
+      text: t('downloads.games.subVerifyingHash', {
+        defaultValue: 'Verifying ROM hash against No-Intro / Redump DAT',
+      }),
+      tone: 'live',
+    };
   }
   if (row.status === 'downloading') {
     if (pct === 0 && !row.speed_bps) {
       return {
-        text: ['Connecting', peer, sourceLabel(row.source), row.indexer_name]
+        text: [
+          t('downloads.games.subConnecting', { defaultValue: 'Connecting' }),
+          peer,
+          sourceLabel(row.source, t),
+          row.indexer_name,
+        ]
           .filter(Boolean)
           .join(' · '),
         tone: 'live',
       };
     }
     const got = row.size_bytes
-      ? `${formatBytes((row.size_bytes * pct) / 100)} of ${formatBytes(row.size_bytes)}`
+      ? t('downloads.games.subBytesOf', {
+          defaultValue: '{{got}} of {{total}}',
+          got: formatBytes((row.size_bytes * pct) / 100),
+          total: formatBytes(row.size_bytes),
+        })
       : '';
     return {
-      text: [peer, sourceLabel(row.source), row.indexer_name, got].filter(Boolean).join(' · '),
+      text: [peer, sourceLabel(row.source, t), row.indexer_name, got].filter(Boolean).join(' · '),
       tone: 'live',
     };
   }
   if (row.status === 'completed') {
+    const inLibrary = t('downloads.games.subInLibrary', { defaultValue: 'In your library' });
     return {
       text:
-        [row.developer, row.filed_filename || row.release_title, 'In your library']
+        [row.developer, row.filed_filename || row.release_title, inLibrary]
           .filter(Boolean)
-          .join(' · ') || 'In your library',
+          .join(' · ') || inLibrary,
     };
   }
   return { text: [row.developer, row.release_title].filter(Boolean).join(' · ') };
@@ -517,7 +687,7 @@ function GameDownloadHero({ row }: { row: GamesDownloadItem }) {
   );
 }
 
-function gameJourney(row: GamesDownloadItem): JourneyStep[] {
+function gameJourney(row: GamesDownloadItem, t: TFunction = i18nT): JourneyStep[] {
   const created = clockTime(parseStamp(row.created_at));
   const completed = clockTime(parseStamp(row.completed_at));
   const updated = clockTime(parseStamp(row.updated_at));
@@ -526,7 +696,10 @@ function gameJourney(row: GamesDownloadItem): JourneyStep[] {
   steps.push({
     key: 'found',
     state: 'done',
-    title: `Matched via ${sourceLabel(row.source)}`,
+    title: t('downloads.games.journeyMatchedVia', {
+      defaultValue: 'Matched via {{source}}',
+      source: sourceLabel(row.source, t),
+    }),
     detail: row.indexer_name ? `${row.indexer_name} · ${row.release_title}` : row.release_title,
     time: created,
   });
@@ -544,14 +717,19 @@ function gameJourney(row: GamesDownloadItem): JourneyStep[] {
     state: dlState,
     title:
       dlState === 'done'
-        ? 'Downloaded'
+        ? t('downloads.games.journeyDownloaded', { defaultValue: 'Downloaded' })
         : dlState === 'now'
-          ? `Downloading (${Math.round(clampPct(row.progress))}%)`
+          ? t('downloads.games.journeyDownloadingPct', {
+              defaultValue: 'Downloading ({{pct}}%)',
+              pct: Math.round(clampPct(row.progress)),
+            })
           : dlState === 'fail'
             ? row.status === 'cancelled'
-              ? 'Cancelled'
-              : 'Download failed'
-            : 'Queued for download',
+              ? t('downloads.games.statusCancelled', { defaultValue: 'Cancelled' })
+              : t('downloads.games.journeyDownloadFailed', { defaultValue: 'Download failed' })
+            : t('downloads.games.journeyQueuedForDownload', {
+                defaultValue: 'Queued for download',
+              }),
     detail:
       dlState === 'fail'
         ? row.error || undefined
@@ -571,13 +749,21 @@ function gameJourney(row: GamesDownloadItem): JourneyStep[] {
     steps.push({
       key: 'extract',
       state: extState,
-      title: 'Cartridge set extraction',
+      title: t('downloads.games.cartridgeSetExtraction', {
+        defaultValue: 'Cartridge set extraction',
+      }),
       detail:
         extState === 'done'
-          ? 'Extracted only the wishlisted ROM(s)'
+          ? t('downloads.games.journeyExtractedWishlisted', {
+              defaultValue: 'Extracted only the wishlisted ROM(s)',
+            })
           : extState === 'now'
-            ? 'Scanning archive for wanted ROMs'
-            : 'Will extract wanted titles once downloaded',
+            ? t('downloads.games.journeyScanningArchive', {
+                defaultValue: 'Scanning archive for wanted ROMs',
+              })
+            : t('downloads.games.journeyWillExtract', {
+                defaultValue: 'Will extract wanted titles once downloaded',
+              }),
     });
   }
 
@@ -592,21 +778,30 @@ function gameJourney(row: GamesDownloadItem): JourneyStep[] {
   steps.push({
     key: 'verify',
     state: verifyState,
-    title: 'DAT hash verification',
+    title: t('downloads.games.datHashVerification', { defaultValue: 'DAT hash verification' }),
     detail:
       row.verification_detail ||
       (verifyState === 'done'
-        ? 'Matched official No-Intro / Redump checksum'
+        ? t('downloads.games.journeyMatchedChecksum', {
+            defaultValue: 'Matched official No-Intro / Redump checksum',
+          })
         : verifyState === 'fail'
-          ? 'Hash mismatch — never filed as verified'
-          : 'Pending checksum verification'),
+          ? t('downloads.games.journeyHashMismatch', {
+              defaultValue: 'Hash mismatch — never filed as verified',
+            })
+          : t('downloads.games.journeyPendingChecksum', {
+              defaultValue: 'Pending checksum verification',
+            })),
     time: verifyState === 'fail' ? updated : undefined,
   });
 
   steps.push({
     key: 'filed',
     state: row.status === 'completed' ? 'done' : 'todo',
-    title: row.status === 'completed' ? 'Filed into library' : 'Library filing',
+    title:
+      row.status === 'completed'
+        ? t('downloads.games.journeyFiledIntoLibrary', { defaultValue: 'Filed into library' })
+        : t('downloads.games.journeyLibraryFiling', { defaultValue: 'Library filing' }),
     detail: row.filed_filename || undefined,
     time: row.status === 'completed' ? completed : undefined,
   });
@@ -713,8 +908,9 @@ function DownloadRow({
   onCancel: (id: number) => void;
   onDismiss: (id: number) => void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const info = downloadStatusMeta(row.status);
+  const info = downloadStatusMeta(row.status, t);
   const isActive = ACTIVE_STATUSES.has(row.status);
   const isFailed = row.status === 'hash_failed' || FAILED_STATUSES.has(row.status);
   const needsChdman = isChdmanMissing(row);
@@ -724,14 +920,14 @@ function DownloadRow({
   const canSkip = row.status === 'queued' || row.status === 'downloading';
   const stuck = isStuck(row);
   const askSkip = (deleteFiles: boolean) => {
-    void confirmSkip(row, deleteFiles).then((ok) => {
+    void confirmSkip(row, deleteFiles, t).then((ok) => {
       if (ok) onSkip(row.id, deleteFiles);
     });
   };
   const canKeepWaiting = stuck && !row.stall?.snoozed;
   const downloading = row.status === 'downloading';
   const pct = clampPct(row.progress);
-  const sub = downloadRowSub(row);
+  const sub = downloadRowSub(row, t);
   const when = row.status === 'completed' ? clockTime(parseStamp(row.completed_at)) : '';
 
   const openChdmanSettings = () => {
@@ -746,7 +942,9 @@ function DownloadRow({
       ? [
           {
             key: 'setup-chdman',
-            label: 'Set up chdman in Settings',
+            label: t('downloads.games.menuSetupChdman', {
+              defaultValue: 'Set up chdman in Settings',
+            }),
             onSelect: openChdmanSettings,
           },
         ]
@@ -755,12 +953,16 @@ function DownloadRow({
       ? [
           {
             key: 'skip',
-            label: 'Try another release now',
+            label: t('downloads.games.menuTryAnotherNow', {
+              defaultValue: 'Try another release now',
+            }),
             onSelect: () => askSkip(false),
           },
           {
             key: 'skip-delete',
-            label: 'Try another release and delete this one',
+            label: t('downloads.games.menuTryAnotherDelete', {
+              defaultValue: 'Try another release and delete this one',
+            }),
             onSelect: () => askSkip(true),
           },
         ]
@@ -769,12 +971,16 @@ function DownloadRow({
       ? [
           {
             key: 'allow-again',
-            label: 'Allow this release again',
+            label: t('downloads.games.menuAllowThisRelease', {
+              defaultValue: 'Allow this release again',
+            }),
             onSelect: () => onAllowAgain(row.id),
           },
           {
             key: 'clear-blocklist',
-            label: 'Allow every blocked release of this game',
+            label: t('downloads.games.menuAllowAllBlocked', {
+              defaultValue: 'Allow every blocked release of this game',
+            }),
             onSelect: () => onClearBlocklist(row.game_id),
           },
         ]
@@ -783,14 +989,14 @@ function DownloadRow({
       ? [
           {
             key: 'keep-waiting',
-            label: 'Keep waiting',
+            label: t('downloads.games.keepWaiting', { defaultValue: 'Keep waiting' }),
             onSelect: () => onKeepWaiting(row.id),
           },
         ]
       : []),
     {
       key: 'open',
-      label: 'Open game',
+      label: t('downloads.games.openGame', { defaultValue: 'Open game' }),
       onSelect: () => {
         void navigate({
           to: '/games/$system/$titleId',
@@ -802,8 +1008,12 @@ function DownloadRow({
       ? [
           {
             key: 'copy',
-            label: 'Copy filename',
-            onSelect: () => copyText(row.filed_filename as string, 'Filename copied'),
+            label: t('downloads.games.menuCopyFilename', { defaultValue: 'Copy filename' }),
+            onSelect: () =>
+              copyText(
+                row.filed_filename as string,
+                t('downloads.games.toastFilenameCopied', { defaultValue: 'Filename copied' }),
+              ),
           },
         ]
       : []),
@@ -811,7 +1021,7 @@ function DownloadRow({
       ? [
           {
             key: 'remove',
-            label: 'Remove from list',
+            label: t('downloads.games.removeFromList', { defaultValue: 'Remove from list' }),
             onSelect: () => onDismiss(row.id),
           },
         ]
@@ -823,40 +1033,63 @@ function DownloadRow({
   const peerLabel = row.source === 'soulseek' && row.username ? `@${row.username}` : '';
 
   const facts: DlFact[] = [
-    ['System', row.system_name || row.system.toUpperCase()],
-    ['Year', row.release_year || ''],
-    ['Developer', row.developer || ''],
-    ['Publisher', row.publisher && row.publisher !== row.developer ? row.publisher : ''],
-    ['Rating', row.rating != null ? `★ ${Math.round(row.rating)}/100` : ''],
-    ['Source', [sourceLabel(row.source), row.indexer_name, peerLabel].filter(Boolean).join(' · ')],
-    ['Release', row.release_title, { mono: true }],
-    ['Size', row.size_bytes ? formatBytes(row.size_bytes) : ''],
     [
-      'Filed as',
+      t('downloads.games.factSystem', { defaultValue: 'System' }),
+      row.system_name || row.system.toUpperCase(),
+    ],
+    [t('downloads.games.factYear', { defaultValue: 'Year' }), row.release_year || ''],
+    [t('downloads.games.factDeveloper', { defaultValue: 'Developer' }), row.developer || ''],
+    [
+      t('downloads.games.factPublisher', { defaultValue: 'Publisher' }),
+      row.publisher && row.publisher !== row.developer ? row.publisher : '',
+    ],
+    [
+      t('downloads.games.factRating', { defaultValue: 'Rating' }),
+      row.rating != null ? `★ ${Math.round(row.rating)}/100` : '',
+    ],
+    [
+      t('downloads.games.factSource', { defaultValue: 'Source' }),
+      [sourceLabel(row.source, t), row.indexer_name, peerLabel].filter(Boolean).join(' · '),
+    ],
+    [
+      t('downloads.games.factRelease', { defaultValue: 'Release' }),
+      row.release_title,
+      { mono: true },
+    ],
+    [
+      t('downloads.games.factSize', { defaultValue: 'Size' }),
+      row.size_bytes ? formatBytes(row.size_bytes) : '',
+    ],
+    [
+      t('downloads.games.factFiledAs', { defaultValue: 'Filed as' }),
       row.filed_filename || '',
       row.filed_filename ? { mono: true, copy: row.filed_filename } : undefined,
     ],
     [
-      'Seeding',
+      t('downloads.games.factSeeding', { defaultValue: 'Seeding' }),
       row.seeding_status === 'seeding'
-        ? 'Seeding per client rules'
+        ? t('downloads.games.factSeedingPerClient', { defaultValue: 'Seeding per client rules' })
         : row.seeding_status === 'released'
-          ? 'Seed target met & released'
+          ? t('downloads.games.factSeedTargetMet', {
+              defaultValue: 'Seed target met & released',
+            })
           : '',
     ],
     [
-      'Upgrade',
+      t('downloads.games.factUpgrade', { defaultValue: 'Upgrade' }),
       row.is_upgrade
         ? row.upgrade_reason === 'iso_to_chd'
-          ? 'ISO → CHD lossless upgrade'
-          : 'Verified DAT upgrade over loose copy'
+          ? t('downloads.games.factUpgradeIsoChd', { defaultValue: 'ISO → CHD lossless upgrade' })
+          : t('downloads.games.factUpgradeVerifiedDat', {
+              defaultValue: 'Verified DAT upgrade over loose copy',
+            })
         : '',
     ],
   ];
 
   const onRowClick = (e: React.MouseEvent) => {
-    const t = e.target as HTMLElement;
-    if (t.closest('[data-gdl-drawer]') || t.closest('button, a, input, label')) return;
+    const el = e.target as HTMLElement;
+    if (el.closest('[data-gdl-drawer]') || el.closest('button, a, input, label')) return;
     onToggle(row.id);
   };
 
@@ -899,26 +1132,45 @@ function DownloadRow({
               {row.game_name}
             </Link>
             {row.disc_label ? (
-              <span className="dlc-tag" title="Which disc of the game">
+              <span
+                className="dlc-tag"
+                title={t('downloads.games.tagDiscTitle', {
+                  defaultValue: 'Which disc of the game',
+                })}
+              >
                 {row.disc_label}
               </span>
             ) : null}
             {row.release_year && !titleShowsYear ? (
-              <span className="dlc-tag" title="Release year">
+              <span
+                className="dlc-tag"
+                title={t('downloads.games.tagReleaseYearTitle', { defaultValue: 'Release year' })}
+              >
                 {row.release_year}
               </span>
             ) : null}
             {row.is_set_pack ? (
-              <span className="dlc-tag dlc-tag-watch" title="Cartridge full-set selective extract">
-                cartridge set
+              <span
+                className="dlc-tag dlc-tag-watch"
+                title={t('downloads.games.tagSetPackTitle', {
+                  defaultValue: 'Cartridge full-set selective extract',
+                })}
+              >
+                {t('downloads.games.tagCartridgeSet', { defaultValue: 'cartridge set' })}
               </span>
             ) : null}
             {row.is_upgrade ? (
               <span className="dlc-tag dlc-tag-hq">
-                {row.upgrade_reason === 'iso_to_chd' ? 'ISO → CHD' : 'upgrade'}
+                {row.upgrade_reason === 'iso_to_chd'
+                  ? 'ISO → CHD'
+                  : t('downloads.games.tagUpgrade', { defaultValue: 'upgrade' })}
               </span>
             ) : null}
-            {row.seeding_status === 'seeding' ? <span className="dlc-tag">seeding</span> : null}
+            {row.seeding_status === 'seeding' ? (
+              <span className="dlc-tag">
+                {t('downloads.games.tagSeeding', { defaultValue: 'seeding' })}
+              </span>
+            ) : null}
           </div>
           {sub.text ? (
             <div className={`dlc-sub${sub.tone ? ` dlc-sub-${sub.tone}` : ''}`}>{sub.text}</div>
@@ -935,13 +1187,18 @@ function DownloadRow({
               <ConsoleLogo code={row.system} size={13} />
               {row.system.toUpperCase()}
             </span>
-            <span className="dlc-tag dlc-tag-lang">{sourceLabel(row.source)}</span>
+            <span className="dlc-tag dlc-tag-lang">{sourceLabel(row.source, t)}</span>
           </span>
           {downloading ? (
             <>
               <span className="dlc-live-pill">
                 <span className="dlc-live-dot" aria-hidden="true" />
-                {pct === 0 && !row.speed_bps ? 'Starting' : `Downloading · ${Math.round(pct)}%`}
+                {pct === 0 && !row.speed_bps
+                  ? t('downloads.games.liveStarting', { defaultValue: 'Starting' })
+                  : t('downloads.games.liveDownloadingPct', {
+                      defaultValue: 'Downloading · {{pct}}%',
+                      pct: Math.round(pct),
+                    })}
               </span>
               {row.speed_bps ? (
                 <span className="dlc-speed">{formatSpeed(row.speed_bps)}</span>
@@ -950,13 +1207,27 @@ function DownloadRow({
             </>
           ) : row.status === 'completed' ? (
             <>
-              <DlShield kind="ok" title={row.verification_detail || 'DAT hash verified'} />
+              <DlShield
+                kind="ok"
+                title={
+                  row.verification_detail ||
+                  t('downloads.games.datHashVerified', { defaultValue: 'DAT hash verified' })
+                }
+              />
               {when ? <span className="dlc-when">{when}</span> : null}
             </>
           ) : row.status === 'hash_failed' ? (
             <>
-              <DlShield kind="warn" title={row.verification_detail || 'DAT hash check failed'} />
-              <span className="dlc-state dlc-state-failed">Hash failed</span>
+              <DlShield
+                kind="warn"
+                title={
+                  row.verification_detail ||
+                  t('downloads.games.datHashCheckFailed', { defaultValue: 'DAT hash check failed' })
+                }
+              />
+              <span className="dlc-state dlc-state-failed">
+                {t('downloads.games.statusHashFailed', { defaultValue: 'Hash failed' })}
+              </span>
             </>
           ) : (
             <span className={`dlc-state dlc-state-${isActive ? 'active' : info.cls}`}>
@@ -970,8 +1241,8 @@ function DownloadRow({
             <button
               type="button"
               className="dlc-icon-btn dlc-hover dlc-cancel"
-              title="Cancel"
-              aria-label="Cancel download"
+              title={t('common.action.cancel', { defaultValue: 'Cancel' })}
+              aria-label={t('downloads.games.cancelDownload', { defaultValue: 'Cancel download' })}
               onClick={(e) => {
                 e.stopPropagation();
                 onCancel(row.id);
@@ -984,28 +1255,34 @@ function DownloadRow({
             <DlButton
               primary
               icon={DlIcon.open}
-              title="Open Settings → Library → Emulation & BIOS to install chdman"
+              title={t('downloads.games.chdmanInstallHint', {
+                defaultValue: 'Open Settings → Library → Emulation & BIOS to install chdman',
+              })}
               onClick={openChdmanSettings}
             >
-              Set up chdman
+              {t('downloads.games.chdmanSetupLabel', { defaultValue: 'Set up chdman' })}
             </DlButton>
           ) : canRetry ? (
             <DlButton
               primary
               icon={DlIcon.retry}
-              title="Retry from next source"
+              title={t('downloads.games.retryFromNextSourceHint', {
+                defaultValue: 'Retry from next source',
+              })}
               onClick={() => onRetry(row.id)}
             >
-              Retry
+              {t('common.action.retry', { defaultValue: 'Retry' })}
             </DlButton>
           ) : stuck ? (
             <DlButton
               primary
               icon={DlIcon.retry}
-              title="Drop this release (it won't be grabbed again) and try the next one"
+              title={t('downloads.games.tryAnotherHint', {
+                defaultValue: "Drop this release (it won't be grabbed again) and try the next one",
+              })}
               onClick={() => askSkip(false)}
             >
-              Try another
+              {t('downloads.games.tryAnother', { defaultValue: 'Try another' })}
             </DlButton>
           ) : null}
           <DlMore items={menu} />
@@ -1026,9 +1303,9 @@ function DownloadRow({
         <div data-gdl-drawer>
           <DlSheet
             hero={<GameDownloadHero row={row} />}
-            stepsTitle="Acquisition"
-            steps={gameJourney(row)}
-            factsTitle="Details"
+            stepsTitle={t('downloads.games.stepsAcquisition', { defaultValue: 'Acquisition' })}
+            steps={gameJourney(row, t)}
+            factsTitle={t('downloads.games.factsDetails', { defaultValue: 'Details' })}
             facts={facts}
             actions={
               <>
@@ -1041,11 +1318,13 @@ function DownloadRow({
                     });
                   }}
                 >
-                  Open game
+                  {t('downloads.games.openGame', { defaultValue: 'Open game' })}
                 </DlButton>
                 {needsChdman ? (
                   <DlButton primary icon={DlIcon.open} onClick={openChdmanSettings}>
-                    Set up chdman in Settings
+                    {t('downloads.games.menuSetupChdman', {
+                      defaultValue: 'Set up chdman in Settings',
+                    })}
                   </DlButton>
                 ) : null}
                 {canRetry ? (
@@ -1054,23 +1333,29 @@ function DownloadRow({
                     icon={DlIcon.retry}
                     onClick={() => onRetry(row.id)}
                   >
-                    Retry next source
+                    {t('downloads.games.retryNextSource', { defaultValue: 'Retry next source' })}
                   </DlButton>
                 ) : null}
                 {stuck ? (
                   <DlButton primary icon={DlIcon.retry} onClick={() => askSkip(false)}>
-                    Try another release now
+                    {t('downloads.games.menuTryAnotherNow', {
+                      defaultValue: 'Try another release now',
+                    })}
                   </DlButton>
                 ) : null}
                 {canKeepWaiting ? (
-                  <DlButton onClick={() => onKeepWaiting(row.id)}>Keep waiting</DlButton>
+                  <DlButton onClick={() => onKeepWaiting(row.id)}>
+                    {t('downloads.games.keepWaiting', { defaultValue: 'Keep waiting' })}
+                  </DlButton>
                 ) : null}
                 {isActive ? (
                   <DlButton danger icon={DlIcon.x} onClick={() => onCancel(row.id)}>
-                    Cancel
+                    {t('common.action.cancel', { defaultValue: 'Cancel' })}
                   </DlButton>
                 ) : (
-                  <DlButton onClick={() => onDismiss(row.id)}>Remove from list</DlButton>
+                  <DlButton onClick={() => onDismiss(row.id)}>
+                    {t('downloads.games.removeFromList', { defaultValue: 'Remove from list' })}
+                  </DlButton>
                 )}
               </>
             }
@@ -1090,6 +1375,7 @@ function JobRow({
   open: boolean;
   onToggle: (id: number) => void;
 }) {
+  const { t } = useTranslation();
   const stats = job.stats ?? {};
   const isSet = job.job_type === 'set_extraction';
   const passed = job.status === 'passed' || job.status === 'completed';
@@ -1098,12 +1384,12 @@ function JobRow({
   const rowCls = passed ? 'completed' : failed ? 'failed' : 'importing';
   const statusLabel =
     job.status === 'passed'
-      ? 'Passed'
+      ? t('downloads.games.statusPassed', { defaultValue: 'Passed' })
       : job.status === 'failed'
-        ? 'Failed'
+        ? t('downloads.games.statusFailed', { defaultValue: 'Failed' })
         : job.status === 'completed'
-          ? 'Completed'
-          : 'Running';
+          ? t('downloads.games.statusCompleted', { defaultValue: 'Completed' })
+          : t('downloads.games.statusRunning', { defaultValue: 'Running' });
   const when = clockTime(parseStamp(job.updated_at || job.created_at));
 
   const subParts: string[] = [];
@@ -1112,39 +1398,61 @@ function JobRow({
   if (isSet && typeof stats.inspected === 'number') {
     const wanted = typeof stats.wanted_extracted === 'number' ? stats.wanted_extracted : 0;
     const skipped = typeof stats.unwanted_skipped === 'number' ? stats.unwanted_skipped : 0;
-    subParts.push(`Inspected ${stats.inspected} · Extracted ${wanted} · Skipped ${skipped}`);
+    subParts.push(
+      t('downloads.games.jobSetStats', {
+        defaultValue: 'Inspected {{inspected}} · Extracted {{extracted}} · Skipped {{skipped}}',
+        inspected: stats.inspected,
+        extracted: wanted,
+        skipped,
+      }),
+    );
   }
 
   const facts: DlFact[] = [
-    ['System', job.system.toUpperCase()],
-    ['Type', isSet ? 'Cartridge set extraction' : 'DAT hash verification'],
-    ['Source', job.source ? sourceLabel(job.source) : ''],
-    ['Game', job.game_name || ''],
+    [t('downloads.games.factSystem', { defaultValue: 'System' }), job.system.toUpperCase()],
+    [
+      t('downloads.games.factType', { defaultValue: 'Type' }),
+      isSet
+        ? t('downloads.games.cartridgeSetExtraction', { defaultValue: 'Cartridge set extraction' })
+        : t('downloads.games.datHashVerification', { defaultValue: 'DAT hash verification' }),
+    ],
+    [
+      t('downloads.games.factSource', { defaultValue: 'Source' }),
+      job.source ? sourceLabel(job.source, t) : '',
+    ],
+    [t('downloads.games.factGame', { defaultValue: 'Game' }), job.game_name || ''],
     [
       'SHA-1',
       typeof stats.sha1 === 'string' ? stats.sha1 : '',
       typeof stats.sha1 === 'string' ? { mono: true, copy: stats.sha1 } : undefined,
     ],
     [
-      'Classification',
+      t('downloads.games.factClassification', { defaultValue: 'Classification' }),
       typeof stats.classification === 'string' ? stats.classification.replace(/_/g, ' ') : '',
     ],
-    ['Seeding', typeof stats.seeding_action === 'string' ? stats.seeding_action : ''],
+    [
+      t('downloads.games.factSeeding', { defaultValue: 'Seeding' }),
+      typeof stats.seeding_action === 'string' ? stats.seeding_action : '',
+    ],
   ];
 
   const steps: JourneyStep[] = [
     {
       key: 'job',
       state: passed ? 'done' : failed ? 'fail' : 'now',
-      title: isSet ? 'Archive extraction' : 'Checksum verification',
+      title: isSet
+        ? t('downloads.games.jobArchiveExtraction', { defaultValue: 'Archive extraction' })
+        : t('downloads.games.jobChecksumVerification', {
+            defaultValue: 'Checksum verification',
+          }),
       detail: job.detail || statusLabel,
       time: when,
     },
   ];
 
   const onRowClick = (e: React.MouseEvent) => {
-    const t = e.target as HTMLElement;
-    if (t.closest('[data-gdl-drawer]') || t.closest('button, a')) return;
+    const el = e.target as HTMLElement;
+    if (el.closest('[data-gdl-drawer]') || el.closest('button, a')) return;
     onToggle(job.id);
   };
 
@@ -1195,7 +1503,7 @@ function JobRow({
           <span className="dlc-tags">
             <span className="dlc-tag">{job.system.toUpperCase()}</span>
             {job.source ? (
-              <span className="dlc-tag dlc-tag-lang">{sourceLabel(job.source)}</span>
+              <span className="dlc-tag dlc-tag-lang">{sourceLabel(job.source, t)}</span>
             ) : null}
           </span>
           <span
@@ -1213,8 +1521,11 @@ function JobRow({
               to="/games/$system/$titleId"
               params={{ system: job.system, titleId: String(job.game_id) }}
               className="dlc-icon-btn dlc-hover"
-              title="Open game"
-              aria-label={`Open ${job.game_name || 'game'}`}
+              title={t('downloads.games.openGame', { defaultValue: 'Open game' })}
+              aria-label={t('downloads.games.openGameAria', {
+                defaultValue: 'Open {{game}}',
+                game: job.game_name || t('downloads.games.gameFallback', { defaultValue: 'game' }),
+              })}
               onClick={(e) => e.stopPropagation()}
             >
               {DlIcon.open}
@@ -1231,7 +1542,12 @@ function JobRow({
 
       {open ? (
         <div data-gdl-drawer>
-          <DlSheet stepsTitle="Job log" steps={steps} factsTitle="Details" facts={facts} />
+          <DlSheet
+            stepsTitle={t('downloads.games.stepsJobLog', { defaultValue: 'Job log' })}
+            steps={steps}
+            factsTitle={t('downloads.games.factsDetails', { defaultValue: 'Details' })}
+            facts={facts}
+          />
         </div>
       ) : null}
     </>
@@ -1239,6 +1555,7 @@ function JobRow({
 }
 
 export function GamesDownloadsView() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [view, setView] = useState<GdlView>('downloads');
   const [filter, setFilter] = useState('all');
@@ -1296,12 +1613,20 @@ export function GamesDownloadsView() {
       const moved = res.outcome === 'grabbed' || res.outcome === 'retrying';
       window.showToast?.(
         moved
-          ? 'Trying another release.'
+          ? t('downloads.games.toastTryingAnother', { defaultValue: 'Trying another release.' })
           : res.outcome === 'checking_again'
-            ? 'The file is still there: checking it again.'
+            ? t('downloads.games.toastCheckingAgain', {
+                defaultValue: 'The file is still there: checking it again.',
+              })
             : res.outcome === 'failed'
-              ? 'No other release left. The game is back on the wishlist, waiting for a new one.'
-              : res.reason || 'No remaining sources to retry.',
+              ? t('downloads.games.toastNoOtherRelease', {
+                  defaultValue:
+                    'No other release left. The game is back on the wishlist, waiting for a new one.',
+                })
+              : res.reason ||
+                t('downloads.games.toastNoRemainingSources', {
+                  defaultValue: 'No remaining sources to retry.',
+                }),
         moved ? 'success' : 'info',
       );
     },
@@ -1315,8 +1640,11 @@ export function GamesDownloadsView() {
       const moved = res.outcome === 'grabbed' || res.outcome === 'retrying';
       window.showToast?.(
         moved
-          ? 'Trying another release.'
-          : 'No other release left. The game is back on the wishlist, waiting for a new one.',
+          ? t('downloads.games.toastTryingAnother', { defaultValue: 'Trying another release.' })
+          : t('downloads.games.toastNoOtherRelease', {
+              defaultValue:
+                'No other release left. The game is back on the wishlist, waiting for a new one.',
+            }),
         moved ? 'success' : 'info',
       );
     },
@@ -1326,7 +1654,12 @@ export function GamesDownloadsView() {
     mutationFn: (id: number) => allowGamesReleaseAgain(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.('That release can be grabbed again.', 'success');
+      window.showToast?.(
+        t('downloads.games.toastAllowedAgain', {
+          defaultValue: 'That release can be grabbed again.',
+        }),
+        'success',
+      );
     },
   });
 
@@ -1335,7 +1668,11 @@ export function GamesDownloadsView() {
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(
-        `${res.cleared} blocked release${res.cleared === 1 ? '' : 's'} can be grabbed again.`,
+        t('downloads.games.toastBlocklistClearedForGrab', {
+          count: res.cleared,
+          defaultValue_one: '{{count}} blocked release can be grabbed again.',
+          defaultValue_other: '{{count}} blocked releases can be grabbed again.',
+        }),
         'success',
       );
     },
@@ -1345,7 +1682,10 @@ export function GamesDownloadsView() {
     mutationFn: () => resumeGamesDownloads(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.('Game downloads resumed.', 'success');
+      window.showToast?.(
+        t('downloads.games.toastResumed', { defaultValue: 'Game downloads resumed.' }),
+        'success',
+      );
     },
   });
 
@@ -1356,8 +1696,12 @@ export function GamesDownloadsView() {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(
         res.blocklist_cleared
-          ? 'Blocklist cleared. Everything it had blocked can be tried again.'
-          : 'Attempts reset. It is searched again on the next wishlist run.',
+          ? t('downloads.games.toastBlocklistCleared', {
+              defaultValue: 'Blocklist cleared. Everything it had blocked can be tried again.',
+            })
+          : t('downloads.games.toastAttemptsReset', {
+              defaultValue: 'Attempts reset. It is searched again on the next wishlist run.',
+            }),
         'success',
       );
     },
@@ -1374,11 +1718,16 @@ export function GamesDownloadsView() {
 
   const confirmCleanup = (w: GamesWishAttempts) => {
     const options = {
-      title: `Stop every download of ${w.game_name}?`,
-      message:
-        'Its queued and active downloads are cancelled. SoulSync then lists what they left behind: library files written more than once, copies under two names, and its files still in the Soulseek downloads folder. No file is deleted.',
-      confirmText: 'Stop its downloads',
-      cancelText: 'Keep them',
+      title: t('downloads.games.cleanupConfirmTitle', {
+        defaultValue: 'Stop every download of {{game}}?',
+        game: w.game_name,
+      }),
+      message: t('downloads.games.cleanupConfirmMessage', {
+        defaultValue:
+          'Its queued and active downloads are cancelled. SoulSync then lists what they left behind: library files written more than once, copies under two names, and its files still in the Soulseek downloads folder. No file is deleted.',
+      }),
+      confirmText: t('downloads.games.stopItsDownloads', { defaultValue: 'Stop its downloads' }),
+      cancelText: t('downloads.games.cleanupKeepThem', { defaultValue: 'Keep them' }),
       destructive: true,
     };
     const ask =
@@ -1401,7 +1750,12 @@ export function GamesDownloadsView() {
     mutationFn: (id: number) => keepWaitingGamesDownload(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.('Keeping it. It gets another 6 hours before SoulSync moves on.', 'info');
+      window.showToast?.(
+        t('downloads.games.toastKeepWaiting', {
+          defaultValue: 'Keeping it. It gets another 6 hours before SoulSync moves on.',
+        }),
+        'info',
+      );
     },
   });
 
@@ -1409,7 +1763,10 @@ export function GamesDownloadsView() {
     mutationFn: (id: number) => cancelGamesDownload(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.('Download cancelled.', 'info');
+      window.showToast?.(
+        t('downloads.games.toastDownloadCancelled', { defaultValue: 'Download cancelled.' }),
+        'info',
+      );
     },
   });
 
@@ -1424,7 +1781,13 @@ export function GamesDownloadsView() {
     mutationFn: () => clearFailedGamesDownloads(),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(`Cleared ${res.cleared} failed game download(s).`, 'success');
+      window.showToast?.(
+        t('downloads.games.toastClearedFailed', {
+          defaultValue: 'Cleared {{number}} failed game download(s).',
+          number: res.cleared,
+        }),
+        'success',
+      );
     },
   });
 
@@ -1440,7 +1803,11 @@ export function GamesDownloadsView() {
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(
-        `Seeding sweep: ${res.released} released, ${res.seeding} still seeding.`,
+        t('downloads.games.toastSeedingSweep', {
+          defaultValue: 'Seeding sweep: {{released}} released, {{seeding}} still seeding.',
+          released: res.released,
+          seeding: res.seeding,
+        }),
         'info',
       );
     },
@@ -1472,62 +1839,92 @@ export function GamesDownloadsView() {
     : (data?.totals?.downloads ?? downloads.length);
 
   const tabs: DlHeaderTab[] = [
-    { value: 'downloads', label: 'Downloads', badge: counts?.active || null },
+    {
+      value: 'downloads',
+      label: t('downloads.games.tabDownloads', { defaultValue: 'Downloads' }),
+      badge: counts?.active || null,
+    },
     {
       value: 'set_extractions',
-      label: 'Set Extractions',
+      label: t('downloads.games.tabSetExtractions', { defaultValue: 'Set Extractions' }),
       badge: counts?.set_extractions || null,
     },
     {
       value: 'hash_verification',
-      label: 'Hash Verification',
+      label: t('downloads.games.tabHashVerification', { defaultValue: 'Hash Verification' }),
       badge: counts?.verifications_failed || null,
     },
-    { value: 'blocked', label: 'Blocked releases', badge: blocked.length || null },
-    { value: 'wishes', label: 'Wish attempts', badge: stoppedWishes || null },
-    { value: 'clients', label: 'Clients' },
+    {
+      value: 'blocked',
+      label: t('downloads.games.tabBlockedReleases', { defaultValue: 'Blocked releases' }),
+      badge: blocked.length || null,
+    },
+    {
+      value: 'wishes',
+      label: t('downloads.games.tabWishAttempts', { defaultValue: 'Wish attempts' }),
+      badge: stoppedWishes || null,
+    },
+    { value: 'clients', label: t('downloads.games.tabClients', { defaultValue: 'Clients' }) },
   ];
 
   // cheap: built from server counts every render
   const chips: DlHeaderChip[] | null = (() => {
     if (view === 'clients' || view === 'blocked' || view === 'wishes') return null;
+    const allLabel = t('downloads.games.chipAll', { defaultValue: 'All' });
+    const failedLabel = t('downloads.games.statusFailed', { defaultValue: 'Failed' });
     if (view === 'downloads') {
       return [
-        { value: 'all', label: 'All', count: counts?.total ?? 0 },
-        { value: 'active', label: 'Active', count: counts?.active ?? 0 },
-        { value: 'completed', label: 'Verified', count: counts?.completed ?? 0 },
+        { value: 'all', label: allLabel, count: counts?.total ?? 0 },
+        {
+          value: 'active',
+          label: t('downloads.games.chipActive', { defaultValue: 'Active' }),
+          count: counts?.active ?? 0,
+        },
+        {
+          value: 'completed',
+          label: t('downloads.games.chipVerified', { defaultValue: 'Verified' }),
+          count: counts?.completed ?? 0,
+        },
         {
           value: 'hash_failed',
-          label: 'Hash Failed',
+          label: t('downloads.games.chipHashFailed', { defaultValue: 'Hash Failed' }),
           count: counts?.hash_failed ?? 0,
           bad: true,
         },
-        { value: 'failed', label: 'Failed', count: counts?.failed ?? 0, bad: true },
+        { value: 'failed', label: failedLabel, count: counts?.failed ?? 0, bad: true },
       ];
     }
     if (view === 'set_extractions') {
       return [
-        { value: 'all', label: 'All', count: jobCount('set_extraction') },
-        { value: 'running', label: 'Running', count: jobCount('set_extraction', 'running') },
+        { value: 'all', label: allLabel, count: jobCount('set_extraction') },
+        {
+          value: 'running',
+          label: t('downloads.games.statusRunning', { defaultValue: 'Running' }),
+          count: jobCount('set_extraction', 'running'),
+        },
         {
           value: 'completed',
-          label: 'Completed',
+          label: t('downloads.games.statusCompleted', { defaultValue: 'Completed' }),
           count: jobCount('set_extraction', 'completed'),
         },
         {
           value: 'failed',
-          label: 'Failed',
+          label: failedLabel,
           count: jobCount('set_extraction', 'failed'),
           bad: true,
         },
       ];
     }
     return [
-      { value: 'all', label: 'All', count: jobCount('hash_verification') },
-      { value: 'passed', label: 'Passed', count: jobCount('hash_verification', 'passed') },
+      { value: 'all', label: allLabel, count: jobCount('hash_verification') },
+      {
+        value: 'passed',
+        label: t('downloads.games.statusPassed', { defaultValue: 'Passed' }),
+        count: jobCount('hash_verification', 'passed'),
+      },
       {
         value: 'failed',
-        label: 'Failed',
+        label: failedLabel,
         count: jobCount('hash_verification', 'failed'),
         bad: true,
       },
@@ -1579,10 +1976,10 @@ export function GamesDownloadsView() {
       queued: counts.queued,
       failed: counts.failed + counts.hash_failed,
       nowTitle: first?.game_name,
-      nowSub: first ? `${first.system.toUpperCase()} · ${sourceLabel(first.source)}` : undefined,
+      nowSub: first ? `${first.system.toUpperCase()} · ${sourceLabel(first.source, t)}` : undefined,
       nowMore: activeRows.length > 1 ? activeRows.length - 1 : 0,
     };
-  }, [counts, downloads]);
+  }, [counts, downloads, t]);
 
   const finishedToday = useMemo(() => {
     const startOfDay = new Date();
@@ -1602,11 +1999,19 @@ export function GamesDownloadsView() {
   }, [downloads]);
 
   const menu: ActionMenuItem[] = [
-    { key: 'poll', label: 'Poll active downloads', onSelect: () => pollMut.mutate() },
-    { key: 'sweep', label: 'Run seeding sweep', onSelect: () => sweepMut.mutate() },
+    {
+      key: 'poll',
+      label: t('downloads.games.menuPollActive', { defaultValue: 'Poll active downloads' }),
+      onSelect: () => pollMut.mutate(),
+    },
+    {
+      key: 'sweep',
+      label: t('downloads.games.menuRunSweep', { defaultValue: 'Run seeding sweep' }),
+      onSelect: () => sweepMut.mutate(),
+    },
     {
       key: 'clear-failed',
-      label: 'Clear failed downloads',
+      label: t('downloads.games.menuClearFailed', { defaultValue: 'Clear failed downloads' }),
       onSelect: () => clearFailedMut.mutate(),
       danger: true,
     },
@@ -1615,6 +2020,22 @@ export function GamesDownloadsView() {
   const quiet = quietLine(finishedToday.count, finishedToday.lastAt);
   const errorStatus = (query.error as { response?: { status?: number } } | null)?.response?.status;
   const isSetupIncomplete = errorStatus === 409;
+
+  // the chip's status word, as the empty-state line says it
+  const filterWord = (f: string): string => {
+    switch (f) {
+      case 'hash_failed':
+        return t('downloads.games.filterWordHashFailed', { defaultValue: 'hash failed' });
+      case 'failed':
+        return t('downloads.games.filterWordFailed', { defaultValue: 'failed' });
+      case 'completed':
+        return t('downloads.games.filterWordCompleted', { defaultValue: 'completed' });
+      case 'active':
+        return t('downloads.games.filterWordActive', { defaultValue: 'active' });
+      default:
+        return f.replace('_', ' ');
+    }
+  };
 
   return (
     <div className="pgf-page adl-layout" data-gdl-root>
@@ -1661,30 +2082,46 @@ export function GamesDownloadsView() {
                 isSetupIncomplete ? (
                   <div className="adl-empty vdpg-empty">
                     <div className="vdpg-empty-ic">⚙️</div>
-                    <div className="vdpg-empty-t">Finish Games setup first</div>
+                    <div className="vdpg-empty-t">
+                      {t('downloads.games.emptySetupTitle', {
+                        defaultValue: 'Finish Games setup first',
+                      })}
+                    </div>
                     <div className="vdpg-empty-s">
-                      Configure IGDB and ScreenScraper in{' '}
+                      {t('downloads.games.emptySetupBefore', {
+                        defaultValue: 'Configure IGDB and ScreenScraper in',
+                      })}{' '}
                       <Link
                         to="/settings"
                         search={{ media: 'games', tab: 'connections', view: 'games' }}
                       >
-                        Settings → Connections → Games
+                        {t('downloads.games.emptySetupLink', {
+                          defaultValue: 'Settings → Connections → Games',
+                        })}
                       </Link>{' '}
-                      to enable verified game downloads.
+                      {t('downloads.games.emptySetupAfter', {
+                        defaultValue: 'to enable verified game downloads.',
+                      })}
                     </div>
                   </div>
                 ) : (
                   <div className="adl-empty vdpg-empty">
                     <div className="vdpg-empty-ic">⚠️</div>
-                    <div className="vdpg-empty-t">Could not load game downloads</div>
+                    <div className="vdpg-empty-t">
+                      {t('downloads.games.emptyLoadErrorTitle', {
+                        defaultValue: 'Could not load game downloads',
+                      })}
+                    </div>
                     <div className="vdpg-empty-s">
                       {query.error instanceof Error
                         ? query.error.message
-                        : 'The server returned an unexpected response.'}
+                        : t('downloads.games.emptyLoadErrorBody', {
+                            defaultValue: 'The server returned an unexpected response.',
+                          })}
                     </div>
                     <div style={{ marginTop: 12 }}>
                       <DlButton primary icon={DlIcon.retry} onClick={() => void query.refetch()}>
-                        Retry
+                        {t('common.action.retry', { defaultValue: 'Retry' })}
                       </DlButton>
                     </div>
                   </div>
@@ -1695,11 +2132,31 @@ export function GamesDownloadsView() {
                     {(counts?.total ?? downloads.length) === 0 ? (
                       <>
                         <div className="vdpg-empty-ic">🎮</div>
-                        <div className="vdpg-empty-t">No game downloads yet</div>
+                        <div className="vdpg-empty-t">
+                          {t('downloads.games.emptyNoDownloadsTitle', {
+                            defaultValue: 'No game downloads yet',
+                          })}
+                        </div>
                         <div className="vdpg-empty-s">
-                          Search for a title on <Link to="/games/search">Games Search</Link> or add
-                          one to your <Link to="/games/wishlist">Wishlist</Link> — every grab is DAT
-                          hash-verified before filing.
+                          {t('downloads.games.emptyNoDownloadsSearch', {
+                            defaultValue: 'Search for a title on',
+                          })}{' '}
+                          <Link to="/games/search">
+                            {t('downloads.games.emptyNoDownloadsSearchLink', {
+                              defaultValue: 'Games Search',
+                            })}
+                          </Link>{' '}
+                          {t('downloads.games.emptyNoDownloadsAdd', {
+                            defaultValue: 'or add one to your',
+                          })}{' '}
+                          <Link to="/games/wishlist">
+                            {t('downloads.games.emptyNoDownloadsWishlistLink', {
+                              defaultValue: 'Wishlist',
+                            })}
+                          </Link>{' '}
+                          {t('downloads.games.emptyNoDownloadsAfter', {
+                            defaultValue: '— every grab is DAT hash-verified before filing.',
+                          })}
                         </div>
                       </>
                     ) : (
@@ -1708,12 +2165,20 @@ export function GamesDownloadsView() {
                           {filter === 'failed' || filter === 'hash_failed' ? '🎉' : '📂'}
                         </div>
                         <div className="vdpg-empty-t">
-                          Nothing {filter.replace('_', ' ')} right now
+                          {t('downloads.games.emptyNothingFilteredTitle', {
+                            defaultValue: 'Nothing {{status}} right now',
+                            status: filterWord(filter),
+                          })}
                         </div>
                         <div className="vdpg-empty-s">
                           {filter === 'failed' || filter === 'hash_failed'
-                            ? 'No failures — every verified grab went through clean.'
-                            : 'Switch filters to see the rest of the queue.'}
+                            ? t('downloads.games.emptyNoFailures', {
+                                defaultValue:
+                                  'No failures — every verified grab went through clean.',
+                              })
+                            : t('downloads.games.emptySwitchFilters', {
+                                defaultValue: 'Switch filters to see the rest of the queue.',
+                              })}
                         </div>
                       </>
                     )}
@@ -1748,12 +2213,15 @@ export function GamesDownloadsView() {
                           onClick={() => setActiveShowAll((v) => !v)}
                         >
                           {activeShowAll
-                            ? 'Show fewer'
-                            : `Show all ${listTotal.toLocaleString()} active`}
+                            ? t('downloads.games.showFewer', { defaultValue: 'Show fewer' })
+                            : t('downloads.games.showAllActive', {
+                                defaultValue: 'Show all {{total}} active',
+                                total: listTotal.toLocaleString(),
+                              })}
                         </button>
                       ) : null
                     ) : (
-                      pager('downloads')
+                      pager(t('downloads.games.nounDownloads', { defaultValue: 'downloads' }))
                     )}
                   </>
                 )
@@ -1761,11 +2229,16 @@ export function GamesDownloadsView() {
                 wishes.length === 0 ? (
                   <div className="adl-empty vdpg-empty">
                     <div className="vdpg-empty-ic">✅</div>
-                    <div className="vdpg-empty-t">No wish has tried anything yet</div>
+                    <div className="vdpg-empty-t">
+                      {t('downloads.games.emptyNoWishesTitle', {
+                        defaultValue: 'No wish has tried anything yet',
+                      })}
+                    </div>
                     <div className="vdpg-empty-s">
-                      Each wish gets a few downloads to find a copy that verifies. One that uses
-                      them all stops here until you reset it, and anything that failed for it is
-                      never tried for it again.
+                      {t('downloads.games.emptyNoWishesBody', {
+                        defaultValue:
+                          'Each wish gets a few downloads to find a copy that verifies. One that uses them all stops here until you reset it, and anything that failed for it is never tried for it again.',
+                      })}
                     </div>
                   </div>
                 ) : (
@@ -1781,10 +2254,16 @@ export function GamesDownloadsView() {
                 blocked.length === 0 ? (
                   <div className="adl-empty vdpg-empty">
                     <div className="vdpg-empty-ic">✅</div>
-                    <div className="vdpg-empty-t">No blocked releases</div>
+                    <div className="vdpg-empty-t">
+                      {t('downloads.games.emptyNoBlockedTitle', {
+                        defaultValue: 'No blocked releases',
+                      })}
+                    </div>
                     <div className="vdpg-empty-s">
-                      A release SoulSync gives up on as stuck, or one you skip, is listed here and
-                      never grabbed again until you allow it.
+                      {t('downloads.games.emptyNoBlockedBody', {
+                        defaultValue:
+                          'A release SoulSync gives up on as stuck, or one you skip, is listed here and never grabbed again until you allow it.',
+                      })}
                     </div>
                   </div>
                 ) : (
@@ -1798,10 +2277,16 @@ export function GamesDownloadsView() {
                 filteredSetJobs.length === 0 ? (
                   <div className="adl-empty vdpg-empty">
                     <div className="vdpg-empty-ic">📦</div>
-                    <div className="vdpg-empty-t">No set extractions yet</div>
+                    <div className="vdpg-empty-t">
+                      {t('downloads.games.emptyNoSetTitle', {
+                        defaultValue: 'No set extractions yet',
+                      })}
+                    </div>
                     <div className="vdpg-empty-s">
-                      When SoulSync grabs a cartridge full-set for a wishlisted title, selective
-                      extraction results appear here.
+                      {t('downloads.games.emptyNoSetBody', {
+                        defaultValue:
+                          'When SoulSync grabs a cartridge full-set for a wishlisted title, selective extraction results appear here.',
+                      })}
                     </div>
                   </div>
                 ) : (
@@ -1816,16 +2301,22 @@ export function GamesDownloadsView() {
                         />
                       ))}
                     </div>
-                    {pager('extractions')}
+                    {pager(t('downloads.games.nounExtractions', { defaultValue: 'extractions' }))}
                   </>
                 )
               ) : filteredHashJobs.length === 0 ? (
                 <div className="adl-empty vdpg-empty">
                   <div className="vdpg-empty-ic">🛡️</div>
-                  <div className="vdpg-empty-t">No DAT verifications yet</div>
+                  <div className="vdpg-empty-t">
+                    {t('downloads.games.emptyNoHashTitle', {
+                      defaultValue: 'No DAT verifications yet',
+                    })}
+                  </div>
                   <div className="vdpg-empty-s">
-                    Every downloaded ROM is hashed against No-Intro and Redump DATs before filing.
-                    Passed and failed checksum checks are logged here.
+                    {t('downloads.games.emptyNoHashBody', {
+                      defaultValue:
+                        'Every downloaded ROM is hashed against No-Intro and Redump DATs before filing. Passed and failed checksum checks are logged here.',
+                    })}
                   </div>
                 </div>
               ) : (
@@ -1840,7 +2331,7 @@ export function GamesDownloadsView() {
                       />
                     ))}
                   </div>
-                  {pager('verifications')}
+                  {pager(t('downloads.games.nounVerifications', { defaultValue: 'verifications' }))}
                 </>
               )}
             </div>
