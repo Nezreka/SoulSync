@@ -210,6 +210,34 @@ def entity_match_status(
     return _native_chips(conn, canonical, int(entity_id), row, available_services)
 
 
+def id_provenance(conn: Any, entity_type: str, entity_id: int) -> List[Dict[str, Any]]:
+    """Every provider id one entity holds or was asked for: where it came from,
+    what the last try said, and who else holds an id that is one entity's.
+
+    ``matched_id`` is there when the origin on record is another id's: the id
+    was written past the match."""
+    from core.library2.provider_attempts import attempt_state
+
+    canonical, entity_id = _canonical(entity_type), int(entity_id)
+    row = conn.execute(f"SELECT id, spotify_id, musicbrainz_id, external_ids FROM {_TABLES[canonical]} WHERE id=?",
+                       (entity_id,)).fetchone()
+    if row is None:
+        return []
+    ids, tried = _source_ids(row), attempt_state(conn, entity_type=canonical, entity_id=entity_id)
+    matched = load_match_provenance(conn, f"lib2_{canonical}", [entity_id]).get(str(entity_id), {})
+    out: List[Dict[str, Any]] = []
+    for service in sorted({*ids, *tried, *matched}):
+        held, how = ids.get(service), matched.get(service) or {}
+        entry = {"service": service, "external_id": held, "origin": how.get("origin"),
+                 "matched_at": how.get("matched_at"), "by": how.get("actor"), "last_try": tried.get(service)}
+        if how and str(how.get("external_id") or "") != str(held or ""):
+            entry["matched_id"] = how.get("external_id")
+        if held and _identity_must_be_unique(canonical, service):
+            entry["also_on"] = provider_id_owner(conn, canonical, service, held, other_than=entity_id)
+        out.append(entry)
+    return out
+
+
 def album_match_bundle(
     conn: Any,
     album_id: int,
@@ -327,9 +355,9 @@ class ProviderIdentityConflict(Exception):
 
 
 def provider_id_owner(
-    conn: Any, entity_type: str, service: str, external_id: str,
+    conn: Any, entity_type: str, service: str, external_id: str, other_than: int = 0,
 ) -> Optional[int]:
-    """The Library-v2 entity that already claims ``external_id``, if any."""
+    """The Library-v2 entity (``other_than`` one) that already claims ``external_id``, if any."""
     canonical = _canonical(entity_type)
     table = _TABLES[canonical]
     service = str(service or "").strip().lower()
@@ -354,7 +382,7 @@ def provider_id_owner(
             predicate = "json_extract(external_ids, '$.' || ?) = ?"
             params = (service, value)
     row = conn.execute(
-        f"SELECT id FROM {table} WHERE {predicate} LIMIT 1", params,
+        f"SELECT id FROM {table} WHERE {predicate} AND id<>? LIMIT 1", (*params, int(other_than)),
     ).fetchone()
     return int(row["id"]) if row else None
 

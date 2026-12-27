@@ -3423,9 +3423,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_metadata_history():
         """Who changed which catalogue field, when, from what to what.
 
-        ``entity_type`` (artist/album/track) with ``entity_id``, or ``run_id``,
-        only some ``fields`` (comma separated) if asked; with neither, the
-        runs themselves, newest first."""
+        ``entity_type`` (artist/album/track), one of them with ``entity_id``, or ``run_id``,
+        only some ``fields`` (comma separated), of a ``writer``, from a
+        ``source``, ``since`` and ``until`` a time. ``list`` runs or changes:
+        unless said the runs, newest first, when neither an entity nor a run is
+        named. ``history`` ids: the provider ids instead of the fields."""
         from core.library2 import field_history
         # every profile's library reads this one catalogue: admin only
         if not _is_admin():
@@ -3434,17 +3436,22 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if kind and kind not in field_history.TABLES:
             return _fail(f"entity_type must be one of {', '.join(field_history.TABLES)}")
         try:
-            entity_id = int(request.args["entity_id"]) if kind else None
+            entity_ids = [int(request.args["entity_id"])] if kind and request.args.get("entity_id") else ()
             limit = min(max(int(request.args.get("limit", 200)), 1), 2000)
             offset = max(int(request.args.get("offset", 0)), 0)
-        except (KeyError, TypeError, ValueError):
+        except (TypeError, ValueError):
             return _fail("entity_id, limit and offset must be integers")
-        fields = [f for f in str(request.args.get("fields") or "").split(",") if f.strip()]
+        history = request.args.get("history") or "values"
+        if history not in field_history.HISTORIES:
+            return _fail(f"history must be one of {', '.join(field_history.HISTORIES)}")
+        asked = {"history": history, "entity_type": kind or None, "entity_ids": entity_ids,
+                 "run_id": run_id, "offset": offset,
+                 "fields": [f.strip() for f in str(request.args.get("fields") or "").split(",") if f.strip()],
+                 **{key: request.args.get(key) for key in ("writer", "source", "since", "until")}}
         with closing(_conn()) as conn:
-            if not kind and not run_id:
-                return jsonify({"success": True, "runs": field_history.runs(conn, limit=min(limit, 200))})
-            found = field_history.changes(conn, entity_type=kind or None, entity_ids=[entity_id] if kind else (),
-                                          run_id=run_id, fields=fields, limit=limit, offset=offset)
+            if (request.args.get("list") or ("changes" if kind or run_id else "runs")) == "runs":
+                return jsonify({"success": True, "runs": field_history.runs(conn, limit=min(limit, 201), **asked)})
+            found = field_history.changes(conn, limit=limit, **asked)
             called = field_history.names(conn, found)
         return jsonify({"success": True, "changes": [
             {**row, "name": called.get((row["entity_type"], row["entity_id"]))} for row in found]})

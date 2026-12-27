@@ -34,6 +34,8 @@ def _ids(text, most):
 
 PAGE = _desc(INT, "page number, starts at 1")
 LIMIT = _desc({**INT, "maximum": 200}, "how many to return")
+SINCE = _desc(STR, "a date, an ISO time (utc), or how long ago: 30m, 24h, 7d")
+UNTIL = _desc(STR, "the same, a date means the end of that day")
 CONFIRMED = _desc(BOOL, "true only after the person said yes to exactly this")
 ENTITY = {"type": "string", "enum": ["artist", "album", "track"]}
 ABOUT = {"artist_id": _desc(STR, "only this library artist"), "album_id": _desc(STR, "only this library album"),
@@ -214,20 +216,36 @@ API_TOOLS: List[Tool] = [
          "What was downloaded and imported, newest first, with its source, quality and how sure the match is.",
          "GET", "/downloads/history", {"type": {"type": "string", "enum": ["download", "import", "podcast"]},
                                        "page": PAGE, "limit": LIMIT}),
-    _api("read_log", "Server log", "The last lines of a server log, for finding out why something failed.",
+    _api("read_log", "Server log",
+         "The server log, newest line first, for finding out why something failed. For older lines send the time of "
+         "the last one as until. With source: the end of the log of one part, by level and search only.",
          "GET", "/system/logs",
          {"source": {"type": "string", "enum": ["app", "acoustid", "post_processing", "source_reuse"]},
-          "level": {"type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR"]}, "search": STR,
+          "level": _desc({"type": "string", "enum": ["DEBUG", "INFO", "WARNING", "ERROR"]}, "and above"),
+          "logger": _desc(STR, "part of the logger's name, e.g. repair_worker"), "search": STR,
+          "job": _desc(STR, "a job id from a line: everything that one download, job or item logged"),
+          "request": _desc(STR, "the req of a line"), "since": SINCE, "until": UNTIL,
           "lines": _desc({**INT, "maximum": 500}, "how many, 100 unless said")}),
     _api("metadata_history", "Metadata history",
-         "Who changed which artist, album or track field, when, from what to what. Alone it lists the runs "
-         "(a job's, a fix's, a person's). With run_id: the changes of that run. With entity_type and entity_id: "
-         "everything about that artist, album or track.",
+         "Who changed which artist, album or track field, when, from what to what: all of it, page by page. Alone it "
+         "lists the runs (a job's, a fix's, a person's), with list changes every single change, those of the "
+         "background workers too, which belong to no run. With run_id: the "
+         "changes of that run. With entity_type and entity_id: everything about that artist, album or track. The "
+         "other filters go with each of them.",
          "GET", "/metadata-history",
          {"run_id": STR, "entity_type": ENTITY, "entity_id": _desc(STR, "an id from the library, a finding or here"),
-          "fields": _desc(STR, "comma separated, e.g. title,genres"), "page": PAGE, "limit": LIMIT}),
+          "fields": _desc(STR, "comma separated, e.g. title,genres"),
+          "writer": _desc(STR, "part of who wrote it: repair:library_retag, api, a worker's module"),
+          "source": _desc(STR, "the provider the value came from, e.g. deezer"), "since": SINCE, "until": UNTIL,
+          "list": {"type": "string", "enum": ["runs", "changes"]},
+          "history": _desc({"type": "string", "enum": ["values", "ids"]},
+                           "ids: which provider ids were set, replaced and taken off, instead of the fields"),
+          "page": PAGE, "limit": LIMIT}),
     _api("list_tag_writes", "Tag writes", "What was written into the tags of music files, newest first.",
          "GET", "/metadata-history/tag-writes", {"limit": LIMIT}),
+    _api("get_tag_write", "Tag write", "What one of list_tag_writes changed: each tag before and after, by file.",
+         "GET", "/metadata-history/tag-writes/{batch_id}", {"batch_id": STR, "page": PAGE, "limit": LIMIT},
+         ("batch_id",)),
     _api("list_backups", "Database backups", "SoulSync's own database backups, for adopt_backup.",
          "GET", "/metadata-history/backups"),
     _api("revert_metadata", "Take metadata changes back",
@@ -245,14 +263,23 @@ API_TOOLS: List[Tool] = [
          "POST", "/metadata-history/adopt-backup", {"filename": STR}, ("filename",)),
 
     # library maintenance: jobs, and the findings they file
+    _api("inspect_library_item", "Everything about one artist, album or song",
+         "All the library knows about one artist, album or song: its values and what each source said, every provider "
+         "id with where it came from and who else has it, who changed what, open and past findings, what happened to "
+         "it, and its files with their tags. Start here when something about it is wrong.",
+         "GET", "/maintenance/inspect", ABOUT),
     _api("list_maintenance_jobs", "Maintenance jobs",
          "The jobs that look after the library: on or off, last and next run, and how much they found.",
          "GET", "/maintenance/jobs"),
     _api("get_maintenance_job", "Maintenance job",
          "One job: what it does, its settings, its last runs, and how far it is if it's running.",
          "GET", "/maintenance/jobs/{job_id}", {"job_id": STR}, ("job_id",)),
-    _api("list_maintenance_runs", "Maintenance runs", "The last job runs with what they scanned, found and changed.",
-         "GET", "/maintenance/runs", {"job_id": STR, "limit": LIMIT}),
+    _api("list_maintenance_runs", "Maintenance runs", "The job runs, newest first, with how much they scanned and found.",
+         "GET", "/maintenance/runs", {"job_id": STR, "page": PAGE, "limit": LIMIT}),
+    _api("get_maintenance_run", "What a job run did",
+         "One job run: what it said while it ran, the findings it raised and the ones that closed, what it changed in "
+         "the catalogue, and its lines in the server log.",
+         "GET", "/maintenance/runs/{run_id}", {"run_id": _desc(STR, "from list_maintenance_runs")}, ("run_id",)),
     _api("list_finding_groups", "Findings by type",
          "The open findings counted by type, with what fixing each type does and whether fix_findings takes it. "
          "Start here.",
@@ -262,8 +289,11 @@ API_TOOLS: List[Tool] = [
          "only what is about that one.",
          "GET", "/maintenance/findings",
          {**ABOUT, "finding_type": STR, "job_id": STR, "severity": STR, "search": STR, "page": PAGE, "limit": LIMIT,
+          "raised_by_run": _desc(STR, "a run of list_maintenance_runs: what it filed"),
+          "closed_in_run": _desc(STR, "a run: what of its job closed while it ran"),
           "status": {"type": "string", "enum": ["pending", "resolved", "dismissed", "auto_fixed", "all"]}}),
-    _api("get_finding", "Finding", "One finding with everything known about it, and what a fix would do.",
+    _api("get_finding", "Finding",
+         "One finding with everything known about it, what a fix would do, and what its fix did when it had one.",
          "GET", "/maintenance/findings/{finding_id}", {"finding_id": INT}, ("finding_id",)),
     _api("run_maintenance_job", "Run a maintenance job",
          "Start a job now, on the whole library or on one artist, album or song. A job that can't keep to one "

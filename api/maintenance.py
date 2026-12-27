@@ -22,16 +22,19 @@ neither page to anyone else.
 
 from __future__ import annotations
 
+import json
 import uuid
+from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from flask import request
 
 from core.repair_fix_kinds import takes_a_file
+from utils.log_context import make_job_id
 from utils.logging_config import get_logger
 
 from .auth import require_api_key
-from .helpers import api_error, api_success, build_pagination, parse_pagination
+from .helpers import api_error, api_success, build_pagination, parse_pagination, parse_when
 from .mcp import files_must_stay
 from .relay import relay, said
 
@@ -106,8 +109,22 @@ def _relayed(method: str, path: str, keep=None, *, code: str = "MAINTENANCE_ERRO
 # ── jobs ─────────────────────────────────────────────────────────────────────
 
 def _run_row(run):
-    return _pick(run, "job_id", "status", "started_at", "finished_at", "duration_seconds", "items_scanned",
-                 "findings_created", "auto_fixed", "errors", "error_text")
+    row = _pick(run, "job_id", "status", "started_at", "finished_at", "duration_seconds", "items_scanned",
+                "findings_created", "auto_fixed", "errors", "error_text")
+    return {"run_id": run["id"], **row} if row else row
+
+
+def _run_of(worker, raw):
+    """(a job run, None) by its number or its name in the history (repair:12),
+    else (None, the refusal)"""
+    number = str(raw).removeprefix("repair:")
+    found = worker.get_history(run_id=int(number), limit=1) if number.isdecimal() and int(number) else None
+    return (found[0], None) if found else (None, api_error("NOT_FOUND", "No such job run.", 404))
+
+
+def _while_it_ran(run) -> Tuple[str, str]:
+    """from when to when, in utc as the database writes it"""
+    return run["started_at"], run["finished_at"] or "9999"
 
 
 def _job_row(worker, job):
@@ -191,15 +208,43 @@ def _held_back(kind, off) -> Dict[str, Any]:
     return {"not_allowed": held, "not_allowed_because": off} if held else {}
 
 
-def _history_run(run_id) -> Optional[str]:
-    """the run id when the metadata history has something under it"""
+def _changes(**asked) -> List[Dict[str, Any]]:
     from core.library2 import field_history
     from database.music_database import get_database
     conn = get_database()._get_connection()
     try:
-        return run_id if field_history.changes(conn, run_id=run_id, limit=1) else None
+        found = field_history.changes(conn, **asked)
+        called = field_history.names(conn, found)
     finally:
         conn.close()
+    return [_change_row({**row, "name": called.get((row["entity_type"], row["entity_id"]))}) for row in found]
+
+
+def _history_run(run_id) -> Optional[str]:
+    """the run id when the metadata history has something under it"""
+    return run_id if _changes(run_id=run_id, limit=1) else None
+
+
+def _fix_did(worker, item) -> Dict[str, Any]:
+    """what the fix of a finding changed in the catalogue and which files it
+    moved. the tags it wrote are in the finding's details, under applied. a fix
+    in a group is written down under the group's run, so there it is what the
+    same job changed about the same artists, albums and songs in the minutes
+    before the finding closed"""
+    from core.library.path_moves import moves_of_finding
+    found = [change for history in ("values", "ids")
+             for change in _changes(history=history, run_id=f"finding:{item['id']}", limit=100)]
+    closed = parse_when(item.get("resolved_at"))
+    if not found and closed:
+        about = item["details"].get("library_v2") or {}
+        window = {"since": _db_time(closed - timedelta(minutes=5)), "until": _db_time(closed + timedelta(seconds=5))}
+        found = [change for history in ("values", "ids") for kind in ("artist", "album", "track")
+                 if about.get(f"{kind}_ids")
+                 for change in _changes(history=history, entity_type=kind, entity_ids=about[f"{kind}_ids"],
+                                        writer=f"repair:{item['job_id']}", limit=100, **window)
+                 if not str(change.get("run_id")).startswith("repair:")]
+    return {key: value for key, value in (("changed", found), ("moved", moves_of_finding(worker.db, item["id"])))
+            if value}
 
 
 def _fix_group(worker, ids):
@@ -301,12 +346,26 @@ def _native(entity_id) -> str:
     return f"{NATIVE_PREFIX}{entity_id}"
 
 
+def _db_time(when) -> str:
+    """a time the way the database writes it, nothing for None"""
+    return when.strftime("%Y-%m-%d %H:%M:%S") if when else ""
+
+
 def _change_row(row):
-    out = _pick(row, "id", "entity_type", "name", "field", "source", "writer", "run_id", "occurred_at", "now")
+    from core.library2.field_history import RELATIONS
+    out = _pick(row, "id", "entity_type", "name", "field", "source", "writer", "run_id", "by_profile", "trail",
+                "occurred_at", "now")
     out["entity_id"] = _native(row["entity_id"])
     for key in ("old_value", "new_value", "before", "after"):
         if key in row:
             out[key] = _cut(row[key])
+    if row["field"] in RELATIONS:
+        out.update({key: _native(out[key]) for key in ("old_value", "new_value", "before", "after") if out.get(key)})
+    if row["field"] == "external_ids_json":
+        # every id in one column: only the ones that differ
+        old, new = (json.loads(row[key] or "{}") for key in ("old_value", "new_value"))
+        out.update({key: {name: ids[name] for name in ids if old.get(name) != new.get(name)}
+                    for key, ids in (("old_value", old), ("new_value", new))})
     if row.get("reverted"):
         out["taken_back"] = True
     return out
@@ -455,10 +514,58 @@ def register_routes(bp):
 
     @route("/runs")
     def maintenance_runs(worker):
-        """The last job runs, newest first."""
-        _page, limit = parse_pagination(request, default_limit=20, max_limit=100)
-        return api_success({"runs": [_run_row(run) for run in worker.get_history(
-            job_id=request.args.get("job_id") or None, limit=limit)]})
+        """The job runs, newest first."""
+        page, limit = parse_pagination(request, default_limit=20, max_limit=100)
+        runs = worker.get_history(job_id=request.args.get("job_id") or None, limit=limit + 1, offset=(page - 1) * limit)
+        return api_success({"runs": [_run_row(run) for run in runs[:limit]], "page": page, "has_next": len(runs) > limit})
+
+    @route("/runs/<run_id>")
+    def maintenance_run(worker, run_id):
+        """What one job run did: its counts, what it said while it ran, the
+        findings it raised and the ones that closed, what it changed in the
+        catalogue, and the server's log lines from it."""
+        from core.library2 import field_history
+
+        from .system import log_time
+        run, refused = _run_of(worker, run_id)
+        if refused:
+            return refused
+        name, span = f"repair:{run['id']}", _while_it_ran(run)
+
+        def findings(**when):
+            found = worker.get_findings(job_id=run["job_id"], limit=25, **when)
+            return {"total": found["total"], "findings": [_finding_row(item) for item in found["items"]]}
+        conn = worker.db._get_connection()
+        try:
+            changed = {key: _run_summary(did[0]) for key, history in (("changed", "values"), ("changed_ids", "ids"))
+                       if (did := field_history.runs(conn, history=history, run_id=name, limit=1))}
+        finally:
+            conn.close()
+        ended = parse_when(run["finished_at"])
+        said_then = run.get("log") or (None if ended else (_progress(run["job_id"]) or {}).get("log")) or []
+        logged, _status = relay("GET", "/api/help/events", query={
+            "job_prefix": make_job_id("repair", run["job_id"], unique=False) + "-", "limit": 100,
+            "since": log_time(parse_when(run["started_at"])), "until": log_time(ended and ended + timedelta(seconds=1))})
+        return api_success({
+            **_run_row(run), "job": run["display_name"],
+            "said": [_cut(line) for line in said_then],
+            "raised": findings(raised=span), "closed": findings(closed=span), **changed, "history_run_id": name,
+            "server_log": [_pick(line, "ts", "level", "logger", "msg", "err") for line in (logged or {}).get("lines") or []]})
+
+    @route("/inspect")
+    def maintenance_inspect(worker):
+        """Everything the library knows about one artist, album or song.
+        ?artist_id, ?album_id or ?track_id."""
+        from .library_inspect import inspect
+        about, refused = _about(request.args)
+        if refused or not about:
+            return refused or api_error("BAD_REQUEST", "Send an artist_id, an album_id or a track_id.", 400)
+        conn = worker.db._get_connection()
+        try:
+            return api_success(inspect(worker, conn, *about, native=_native, change_row=_change_row,
+                                       finding_row=_finding_row))
+        finally:
+            conn.close()
 
     @route("/finding-groups")
     def maintenance_finding_groups(worker):
@@ -476,15 +583,24 @@ def register_routes(bp):
     @route("/findings")
     def maintenance_findings(worker):
         """Findings, newest first. ?status is pending unless said, or all.
-        ?artist_id, ?album_id or ?track_id: only what is about that one."""
+        ?artist_id, ?album_id or ?track_id: only what is about that one.
+        ?raised_by_run or ?closed_in_run: what one job run filed, or what of
+        its job closed while it ran, whatever became of it since."""
         page, limit = parse_pagination(request, default_limit=25, max_limit=100)
         ask = request.args.get
         status = ask("status") or "pending"
         about, refused = _about(request.args)
         if refused:
             return refused
+        job_id, when = ask("job_id"), {}
+        for key, name in (("raised", "raised_by_run"), ("closed", "closed_in_run")):
+            if ask(name):
+                run, refused = _run_of(worker, ask(name))
+                if refused:
+                    return refused
+                job_id, when[key], status = run["job_id"], _while_it_ran(run), ask("status") or "all"
         found = worker.get_findings(
-            job_id=ask("job_id") or None, status=None if status == "all" else status,
+            job_id=job_id or None, status=None if status == "all" else status, **when,
             severity=ask("severity") or None, finding_type=ask("finding_type") or None, q=ask("search") or None,
             page=page - 1, limit=limit, about=about)
         return api_success({"findings": [_finding_row(item) for item in found["items"]]},
@@ -492,11 +608,14 @@ def register_routes(bp):
 
     @route("/findings/<int:finding_id>")
     def maintenance_finding(worker, finding_id):
-        """One finding with everything known about it, and what a fix would do."""
+        """One finding with everything known about it, what a fix would do, and
+        what its fix did when it had one."""
         item = _finding(worker, finding_id)
         if item is None:
             return api_error("NOT_FOUND", "No such finding.", 404)
-        return api_success({**item, "fix": _fix_summary(_types(worker).get(item["finding_type"]))})
+        did = _fix_did(worker, item)
+        return api_success({**item, "fix": _fix_summary(_types(worker).get(item["finding_type"])),
+                            **({"fix_did": did} if did else {})})
 
     @route("/findings/fix", ["POST"])
     def maintenance_findings_fix(worker):
@@ -631,27 +750,33 @@ def register_routes(bp):
     @bp.route("/metadata-history", methods=["GET"])
     @require_api_key
     def metadata_history():
-        """The changes of one run (run_id) or about one artist, album or track
-        (entity_type, entity_id), only some fields if asked. With neither, the
-        runs, newest first."""
+        """Every change ever written down, newest first, page by page: of one
+        run (run_id), about artists, albums or tracks (entity_type) or one of
+        them (entity_id), of some fields, by a writer, from a source, since and
+        until a time.
+        ?list runs or changes: unless said the runs, when neither a run nor an
+        entity is named. ?history ids: the provider ids, not the fields."""
         page, limit = parse_pagination(request, default_limit=50, max_limit=200)
-        kind, run_id = request.args.get("entity_type"), request.args.get("run_id")
-        if not (kind or run_id):
-            return _relayed("GET", "/api/library/v2/metadata-history",
-                            lambda answer: {"runs": [_run_summary(run) for run in answer["runs"]]},
-                            query={"limit": limit})
+        ask = request.args.get
+        try:
+            since, until = parse_when(ask("since")), parse_when(ask("until"), end=True)
+        except ValueError as e:
+            return api_error("BAD_REQUEST", str(e), 400)
         # one more than the page: is there another
-        query = {"limit": limit + 1, "offset": (page - 1) * limit, "fields": request.args.get("fields") or ""}
-        if run_id:
-            query["run_id"] = run_id
-        if kind:
-            entity_id, refused = _entity(kind, request.args.get("entity_id"))
+        query = {"limit": limit + 1, "offset": (page - 1) * limit, "since": _db_time(since), "until": _db_time(until),
+                 **{key: ask(key) for key in ("run_id", "fields", "writer", "source", "list", "history") if ask(key)}}
+        if ask("entity_type"):
+            query["entity_type"] = ask("entity_type").strip().lower()
+        if ask("entity_id"):
+            query["entity_id"], refused = _entity(ask("entity_type"), ask("entity_id"))
             if refused:
                 return refused
-            query.update(entity_type=kind.strip().lower(), entity_id=entity_id)
-        return _relayed("GET", "/api/library/v2/metadata-history", lambda answer: {
-            "changes": [_change_row(row) for row in answer["changes"][:limit]], "page": page,
-            "has_next": len(answer["changes"]) > limit}, query=query)
+
+        def shown(answer):
+            what, row = ("runs", _run_summary) if "runs" in answer else ("changes", _change_row)
+            return {what: [row(found) for found in answer[what][:limit]], "page": page,
+                    "has_next": len(answer[what]) > limit}
+        return _relayed("GET", "/api/library/v2/metadata-history", shown, query=query)
 
     @bp.route("/metadata-history/revert", methods=["POST"])
     @require_api_key
@@ -688,6 +813,24 @@ def register_routes(bp):
         """What was written into the tags of music files, newest first."""
         _page, limit = parse_pagination(request, default_limit=20, max_limit=100)
         return _relayed("GET", "/api/library/v2/tag-history/batches", query={"limit": limit})
+
+    @bp.route("/metadata-history/tag-writes/<batch_id>", methods=["GET"])
+    @require_api_key
+    def metadata_history_tag_write(batch_id):
+        """What one such write changed: each tag before and after, by file."""
+        from core.metadata.tag_history import list_tag_changes
+        from database.music_database import get_database
+        page, limit = parse_pagination(request, default_limit=50, max_limit=200)
+        conn = get_database()._get_connection()
+        try:
+            found = list_tag_changes(conn, batch_id=batch_id, limit=limit + 1, offset=(page - 1) * limit)
+        finally:
+            conn.close()
+        if not found and page == 1:
+            return api_error("NOT_FOUND", "No such tag write.", 404)
+        return api_success({"changes": [_pick(row, "track_id", "file_path", "field", "before", "after", "written_at",
+                                              "undone_at") for row in found[:limit]],
+                            "page": page, "has_next": len(found) > limit})
 
     @bp.route("/metadata-history/tag-writes/<batch_id>/undo", methods=["POST"])
     @require_api_key

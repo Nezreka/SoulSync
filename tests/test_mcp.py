@@ -418,7 +418,7 @@ ACTING = ("run_maintenance_job", "run_maintenance_checks", "stop_maintenance_job
           "restore_deleted_files")
 LOOKING = ("list_maintenance_jobs", "get_maintenance_job", "list_maintenance_runs", "list_finding_groups",
            "list_findings", "get_finding", "metadata_history", "list_tag_writes", "list_backups", "read_log",
-           "list_deleted_files")
+           "list_deleted_files", "get_maintenance_run", "inspect_library_item", "get_tag_write")
 
 
 @pytest.fixture
@@ -499,6 +499,126 @@ def test_a_finding_is_found_fixed_seen_in_the_history_and_taken_back(library, lo
     assert preview["dry_run"] and preview["counts"]["reverted"] and library.genres() == ["folk"]
     assert not library.ask("revert_metadata", run_id=run, dry_run=False)["data"]["dry_run"]
     assert library.genres() == ["folk", "seen live"]
+
+
+def _write(lib, run_id, *statements, writer="repair:genre_cleanup", source=None):
+    from core.library2 import field_history
+    conn = lib.worker.db._get_connection()
+    try:
+        with field_history.written_by(writer, run_id):
+            for text, *params in statements:
+                conn.execute(text, params)
+                field_history.note_source(conn, source)
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def test_the_whole_history_can_be_paged_and_narrowed(library):
+    lib, name, style = library, "UPDATE lib2_artists SET name=? WHERE id=?", "UPDATE lib2_artists SET style=? WHERE id=?"
+    for n in range(3):
+        _write(lib, f"night:{lib.artist}:{n}", (name, f"Oda {n}", lib.artist), source="deezer")
+    _write(lib, f"hand:{lib.artist}", (style, "folk", lib.artist), writer="somebody")
+    _write(lib, None, ("UPDATE lib2_artists SET spotify_id='sp1', external_ids='{\"deezer\": \"7\"}' WHERE id=?", lib.artist))
+    _write(lib, None, ("UPDATE lib2_artists SET external_ids='{\"deezer\": \"7\", \"qobuz\": \"9\"}' WHERE id=?", lib.artist))
+    me = {"entity_type": "artist", "entity_id": f"lib2:{lib.artist}"}
+
+    def pages(what, **asked):
+        out, page = [], 1
+        while True:
+            got = lib.ask("metadata_history", page=page, limit=1, **asked)["data"]
+            out += got[what]
+            if not got["has_next"]:
+                return out
+            page += 1
+    every = pages("changes", **me)
+    assert [c["new_value"] for c in every] == ["folk", "Oda 2", "Oda 1", "Oda 0"]
+    assert [c["new_value"] for c in pages("changes", writer="genre_cleanup", **me)] == ["Oda 2", "Oda 1", "Oda 0"]
+    assert [c["field"] for c in pages("changes", source="Deezer", fields="name", **me)] == ["name"] * 3
+    assert [r["run_id"] for r in pages("runs", list="runs", fields="name", **me)] == [
+        f"night:{lib.artist}:{n}" for n in (2, 1, 0)]
+    # without naming anything: the runs, or with ``list`` each change
+    assert "runs" in lib.ask("metadata_history")["data"]
+    assert lib.ask("metadata_history", list="changes", limit=1)["data"]["changes"][0]["id"] == every[0]["id"]
+    # by time, in the words somebody uses
+    assert len(pages("changes", since="1h", **me)) == 4 and not pages("changes", until="1h", **me)
+    assert not pages("changes", until="2020-01-01", **me) and len(pages("changes", since="2020-01-01", **me)) == 4
+    for no_time in ("yesterday", "0001-01-01T00:00:00+05:00", "9999-12-31"):
+        assert "is no time" in lib.ask("metadata_history", until=no_time)
+    # and which ids it had: only the ones that differ of the many in one column
+    ids = pages("changes", history="ids", **me)
+    assert {(c["field"], json.dumps(c["new_value"])) for c in ids if c["field"] != "legacy_artist"} == {
+        ("external_ids_json", '{"qobuz": "9"}'), ("external_ids_json", '{"deezer": "7"}'), ("spotify", '"sp1"')}
+
+
+@pytest.mark.parametrize("alone", [True, False])
+def test_a_fixed_finding_says_what_its_fix_did(library, alone):
+    fid = library.finding(SAFE, kept_genres=["folk"], removed_genres=["seen live"],
+                          library_v2={"artist_ids": [library.artist]})
+    assert "fix_did" not in library.ask("get_finding", finding_id=fid)["data"]
+    library.ask("fix_finding", finding_id=fid, confirmed=True) if alone else library.ask("fix_findings", ids=[fid])
+    changed = library.ask("get_finding", finding_id=fid)["data"]["fix_did"]["changed"]
+    change = next(c for c in changed if c["field"] == "genres")
+    assert "seen live" in change["old_value"] and change["run_id"].startswith("finding:" if alone else "api-fix:")
+
+
+def test_a_job_run_says_what_it_did(library, monkeypatch, tmp_path):
+    import api.help
+    import core.repair_worker as repair_worker
+    from core.repair_jobs.base import JobResult, RepairJob
+    lib, log = library, tmp_path / "app.jsonl"
+    old, person = lib.finding("old"), lib.finding("other")
+    lib.sql("UPDATE repair_findings SET job_id='lantern_check', created_at='2020-01-01 00:00:00' WHERE id=?", old)
+
+    class Lanterns(RepairJob):
+        job_id, display_name = "lantern_check", "Lantern check"
+
+        def scan(self, context):
+            context.report_progress(log_line="looked at token=abcdefgh12345678")
+            context.create_finding(job_id=self.job_id, finding_type="dark", severity="info", entity_type="artist",
+                                   entity_id=f"lib2:{lib.artist}", file_path=None, title="It is dark", description="",
+                                   details={})
+            lib.sql("UPDATE repair_findings SET status='resolved', user_action='obsolete',"
+                    " resolved_at=CURRENT_TIMESTAMP WHERE id=?", old)
+            conn = context.db._get_connection()
+            conn.execute("UPDATE lib2_artists SET mood='dim' WHERE id=?", (lib.artist,))
+            conn.commit()
+            conn.close()
+            return JobResult(scanned=1, findings_created=1)
+
+        def estimate_scope(self, context):
+            return 1
+    monkeypatch.setitem(lib.worker._jobs, "lantern_check", Lanterns())
+    monkeypatch.setattr(repair_worker, "RUN_LOG_KEEP", 1)
+    monkeypatch.setattr(api.help, "_structured_files", lambda: [log])
+    lib.worker._run_job("lantern_check", forced=True)
+    run = lib.ask("list_maintenance_runs", job_id="lantern_check")["data"]["runs"][0]
+    stamp = run["started_at"].replace(" ", "T") + ".900Z"
+    log.write_text("".join(json.dumps({"ts": ts, "level": "INFO", "logger": "soulsync.x", "msg": msg, "job": job},
+                                      separators=(",", ":")) + "\n" for ts, msg, job in (
+        ("2020-01-01T00:00:00.000Z", "an older run", "repair-lantern_check-aaaaaa"),
+        (stamp, "one lantern is dark", "repair-lantern_check-bbbbbb"), (stamp, "another job", "repair-lantern-cccccc"))))
+
+    did = lib.ask("get_maintenance_run", run_id=str(run["run_id"]))["data"]
+    assert did["status"] == "completed" and did["items_scanned"] == 1
+    assert did["said"][0] == "looked at token=***"
+    assert [f["title"] for f in did["raised"]["findings"]] == ["It is dark"]
+    assert [f["id"] for f in did["closed"]["findings"]] == [old] and person not in [f["id"] for f in did["raised"]["findings"]]
+    assert did["changed"]["fields"] == {"artist.mood": 1}
+    assert [line["msg"] for line in did["server_log"]] == ["one lantern is dark"]
+    assert lib.ask("metadata_history", run_id=did["history_run_id"])["data"]["changes"][0]["new_value"] == "dim"
+    raised = lib.ask("list_findings", raised_by_run=did["history_run_id"])
+    assert raised["pagination"]["total"] == 1 and raised["data"]["findings"][0]["finding_type"] == "dark"
+    assert [f["id"] for f in lib.ask("list_findings", closed_in_run=str(run["run_id"]))["data"]["findings"]] == [old]
+    # the lines of the newest runs stay, the counts of all
+    lib.worker._run_job("lantern_check", forced=True)
+    first, second = (lib.ask("list_maintenance_runs", job_id="lantern_check", limit=1, page=page)["data"] for page in (2, 1))
+    assert first["runs"][0]["run_id"] == run["run_id"] and second["has_next"] and not first["has_next"]
+    assert lib.ask("get_maintenance_run", run_id=str(run["run_id"]))["data"]["said"] == []
+    assert lib.ask("get_maintenance_run", run_id=str(second["runs"][0]["run_id"]))["data"]["said"]
+    for no_run in ("all", "\u00b2", "9" * 30):
+        assert "No such job run" in lib.ask("get_maintenance_run", run_id=no_run)
+    lib.sql("DELETE FROM repair_job_runs WHERE job_id='lantern_check'")
 
 
 def test_what_deletes_or_downloads_is_refused_in_a_group_and_asks_first_alone(library, monkeypatch):
@@ -680,6 +800,68 @@ def test_the_findings_about_one_artist_album_or_song(lanterns):
     assert about(track_id=lib.songs[0]) == {of_song} and about(track_id=lib.songs[1]) == {names_song}
     assert {of_artist, of_song, elsewhere, of_album, of_other} <= about(artist_id=lib.artist)
     assert "only one of" in lib.ask("list_findings", album_id=str(lib.album), track_id="1")
+
+
+def test_everything_about_one_artist_album_or_song_in_one_answer(lanterns):
+    from core.enrichment.match_provenance import record_manual_match
+    from core.library2.metadata_overrides import set_field_override
+    from core.metadata.tag_history import ensure_tag_history_schema
+    lib, song = lanterns, lanterns.songs[0]
+    lib.sql("UPDATE lib2_track_files SET tags_json=?, format='flac' WHERE track_id=?", json.dumps(
+        {"title": "Song Zero", "_validation": {"checks": {"title": "wrong", "album": "correct"}}}), song)
+    lib.sql("UPDATE lib2_albums SET spotify_id='sp9', external_ids='{\"deezer\": \"5\"}',"
+            " enrichment='{\"deezer\": {\"record_type\": \"ep\"}}' WHERE id=?", lib.album)
+    lib.sql("UPDATE lib2_albums SET external_ids='{\"deezer\": \"5\"}' WHERE id=?", lib.other)
+    conn = lib.worker.db._get_connection()
+    ensure_tag_history_schema(conn.cursor())
+    record_manual_match(conn, entity_type="lib2_album", entity_id=lib.album, service="spotify", external_id="other",
+                        actor="somebody")
+    set_field_override(conn, entity_type="release_group", entity_id=lib.album, field_name="title", value="Lanterns!",
+                       profile_id=1)
+    conn.commit()
+    conn.close()
+    _write(lib, f"hand:{lib.album}", ("UPDATE lib2_albums SET primary_artist_id=?, year=1981 WHERE id=?", lib.artist, lib.album))
+    for status in ("pending", "resolved"):
+        lib.sql("INSERT INTO repair_findings(job_id, finding_type, severity, status, entity_type, entity_id, title)"
+                " VALUES('x', 'y', 'info', ?, 'album', ?, ?)", status, f"lib2:{lib.album}", status)
+    lib.sql("INSERT INTO lib2_music_tag_batches(batch_id, label, file_count) VALUES('b1', 'Write tags', 1)")
+    lib.sql("INSERT INTO lib2_music_tag_changes(batch_id, track_id, file_path, field_name, before_json, after_json)"
+            " VALUES('b1', ?, '/m/0.flac', 'title', '[\"Song\"]', '[\"Song Zero\"]')", song)
+
+    album = lib.ask("inspect_library_item", album_id=f"lib2:{lib.album}")["data"]
+    assert (album["name"], album["values"]["year"], album["values"]["primary_artist_id"]) == (
+        "Lanterns", 1981, f"lib2:{lib.artist}")
+    assert album["set_by_hand"]["title"]["value"] == "Lanterns!" and album["said_by_source"]["deezer"]["record_type"] == "ep"
+    ids = {row["service"]: row for row in album["ids"]}
+    assert ids["deezer"]["also_on"] == f"lib2:{lib.other}" and "also_on" not in ids["spotify"]
+    # somebody matched another id than the one that is there now
+    assert (ids["spotify"]["external_id"], ids["spotify"]["matched_id"], ids["spotify"]["origin"]) == ("sp9", "other", "manual")
+    assert [t["title"] for t in album["tracks"]] == ["Song 0", "Song 1"] and album["artists"][0]["name"] == "Oda Finch"
+    assert {c["field"] for c in album["changes"]} >= {"year"} and {c["field"] for c in album["id_changes"]} >= {"spotify"}
+    assert ([f["title"] for f in album["findings"]["open"]], [f["title"] for f in album["findings"]["past"]]) == (
+        ["pending"], ["resolved"])
+    file = album["files"][0]
+    assert (file["path"], file["tags"], file["wrong_tags"]) == ("/m/0.flac", {"title": "Song Zero"}, {"title": "wrong"})
+    assert album["files_total"] == 2 and album["tag_writes"][0]["after"] == ["Song Zero"]
+
+    one = lib.ask("inspect_library_item", track_id=f"lib2:{song}")["data"]
+    assert one["album"] == {"id": f"lib2:{lib.album}", "title": "Lanterns"} and len(one["files"]) == 1
+    artist = lib.ask("inspect_library_item", artist_id=f"lib2:{lib.artist}")["data"]
+    assert {(a["title"], a["files"]) for a in artist["albums"]} == {("Lanterns", 2), ("Harbour", 1)}
+    assert artist["findings"]["total"] == 0 or "files" not in artist
+    assert "Send an artist_id" in lib.ask("inspect_library_item")
+    written = lib.ask("get_tag_write", batch_id="b1")["data"]
+    assert (written["changes"][0]["before"], written["has_next"]) == (["Song"], False)
+    assert "No such tag write" in lib.ask("get_tag_write", batch_id="nope")
+    lib.sql("DELETE FROM lib2_music_tag_changes")
+    lib.sql("DELETE FROM lib2_music_tag_batches")
+
+
+def test_an_answer_stays_whole_with_many_long_files(lanterns, monkeypatch):
+    import api.library_inspect
+    monkeypatch.setattr(api.library_inspect, "FILES_MOST", 100)
+    album = lanterns.ask("inspect_library_item", album_id=f"lib2:{lanterns.album}")["data"]
+    assert (len(album["files"]), album["files_total"]) == (1, 2) and "one song" in album["files_note"]
 
 
 # ---- deleting a file, and the switch for it ---------------------------------------
@@ -969,6 +1151,27 @@ def test_what_the_interactive_search_refuses(source):
         theirs = get_candidate_store().put('hit:{"target": {}, "hit": {}}')
     assert "Search again" in lib.ask("download_result", result_id=theirs)
     assert not lib.fetched
+
+
+def test_the_log_is_narrowed_by_level_logger_text_and_time_without_secrets(library, monkeypatch, tmp_path):
+    import api.help
+    log = tmp_path / "app.jsonl"
+    monkeypatch.setattr(api.help, "_structured_files", lambda: [log])
+    rows = [("08:00", "INFO", "soulsync.repair_worker", "started", None),
+            ("09:00", "WARNING", "soulsync.spotify", "GET /x?access_token=abcdefgh12345678 failed", "dl-1"),
+            ("10:00", "ERROR", "soulsync.repair_worker", "it broke", "dl-1")]
+    log.write_text("".join(json.dumps({"ts": f"2026-05-01T{at}:00.000Z", "level": level, "logger": logger, "msg": msg,
+                                       "job": job}, separators=(",", ":")) + "\n" for at, level, logger, msg, job in rows))
+
+    def told(**asked):
+        return [line["msg"] for line in library.ask("read_log", **asked)["data"]["lines"]]
+    assert told() == ["it broke", "GET /x?access_token=*** failed", "started"], "newest first, no secret"
+    assert len(told(level="WARNING")) == 2 and told(level="ERROR") == ["it broke"]
+    assert told(logger="Repair") == ["it broke", "started"] and told(search="broke") == ["it broke"]
+    assert len(told(job="dl-1")) == 2 and told(lines=1) == ["it broke"]
+    assert told(until="2026-05-01T09:00:00.000Z") == ["started"] and told(since="2026-05-01T12:00:00+02:00") == ["it broke"]
+    assert told(since="1h") == [] and len(told(until="2026-05-01")) == 3, "a date is that whole day"
+    assert "is no time" in library.ask("read_log", since="noon")
 
 
 def test_jobs_runs_backups_and_logs_can_be_read(library):

@@ -17,9 +17,10 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections import deque
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.metadata_service import (
     get_album_tracks_for_source,
@@ -56,6 +57,9 @@ _FIX_CLAIM_TIMEOUT_MINUTES = 30
 # run from the last RUN_HISTORY_DAYS days
 RUN_HISTORY_KEEP = 100
 RUN_HISTORY_DAYS = 30
+# what a run said while it ran: its last lines, on the newest runs of each job
+RUN_LOG_LINES = 200
+RUN_LOG_KEEP = 20
 
 # Consecutive transient LRCLib failures after which a background bulk
 # fix stops early instead of grinding through a whole lyrics backlog
@@ -2103,7 +2107,11 @@ class RepairWorker:
         run_id = self._record_job_start(job_id)
 
         # Build report_progress callback for this job
+        said: deque = deque(maxlen=RUN_LOG_LINES)
+
         def _report_progress(**kwargs):
+            if kwargs.get('log_line'):
+                said.append(str(kwargs['log_line'])[:500])
             if self._on_job_progress:
                 try:
                     self._on_job_progress(job_id, **kwargs)
@@ -2361,7 +2369,7 @@ class RepairWorker:
 
         # Record job completion
         self._record_job_finish(run_id, job_id, result, duration,
-                                status=run_status, error_text=run_error)
+                                status=run_status, error_text=run_error, log=list(said))
 
         _emit = getattr(self, '_event_emit', None)
         if _emit:
@@ -3329,7 +3337,8 @@ class RepairWorker:
     def _findings_filter(job_id: str = None, status: str = None,
                          severity: str = None, finding_type: str = None,
                          q: str = None, group_by: str = None,
-                         group_artist=None, group_album=None, finding_ids=None, about=None):
+                         group_artist=None, group_album=None, finding_ids=None, about=None,
+                         raised=None, closed=None):
         """Build the WHERE clause shared by listing and clearing findings.
 
         This is ONE function on purpose. "Clear findings matching current
@@ -3377,6 +3386,12 @@ class RepairWorker:
             about_sql, about_params = _findings_about_clause(*about)
             where_parts.append(about_sql)
             params.extend(about_params)
+        if raised:
+            where_parts.append("created_at BETWEEN ? AND ?")
+            params.extend(raised)
+        if closed:
+            where_parts.append("status <> 'pending' AND resolved_at BETWEEN ? AND ?")
+            params.extend(closed)
         library = _findings_library_clause()
         if library:
             where_parts.append(library)
@@ -3389,7 +3404,8 @@ class RepairWorker:
                      finding_type: str = None, sort: str = None,
                      q: str = None, group_by: str = None,
                      group_artist=None, group_album=None,
-                     finding_ids: List[int] = None, about: tuple = None) -> dict:
+                     finding_ids: List[int] = None, about: tuple = None,
+                     raised: tuple = None, closed: tuple = None) -> dict:
         """Get paginated findings with optional filters.
 
         ``finding_type`` is what the grouped inbox pages through: one type at
@@ -3397,7 +3413,8 @@ class RepairWorker:
         that interleaves "delete this file" with "add cover art". ``q``
         searches title and path — with thousands of rows, "where is that one
         album" had no answer but paging. ``about``: ``(kind, catalogue id)``
-        of one artist, album or track.
+        of one artist, album or track. ``raised`` and ``closed``: ``(from, to)``
+        when it was filed, or closed.
         """
         conn = None
         try:
@@ -3408,7 +3425,7 @@ class RepairWorker:
                 job_id=job_id, status=status, severity=severity,
                 finding_type=finding_type, q=q, group_by=group_by,
                 group_artist=group_artist, group_album=group_album,
-                finding_ids=finding_ids, about=about)
+                finding_ids=finding_ids, about=about, raised=raised, closed=closed)
             order_by = self._FINDING_SORTS.get(sort or 'newest',
                                                self._FINDING_SORTS['newest'])
 
@@ -10269,7 +10286,7 @@ class RepairWorker:
 
     def _record_job_finish(self, run_id: Optional[int], job_id: str,
                            result: JobResult, duration: float,
-                           status: str = 'completed', error_text: str = None):
+                           status: str = 'completed', error_text: str = None, log: Sequence[str] = ()):
         """Record a job run completion.
 
         ``status`` is the truth of the run — 'completed', 'failed' (the scan
@@ -10307,6 +10324,13 @@ class RepairWorker:
                     WHERE id = ?
                 """, (duration, result.scanned, result.findings_created,
                       result.auto_fixed, result.errors, status, run_id))
+            if log and self._has_column(cursor, 'repair_job_runs', 'log_json'):
+                from utils.logging_config import redact
+                cursor.execute("UPDATE repair_job_runs SET log_json = ? WHERE id = ?",
+                               (json.dumps([redact(line) for line in log], ensure_ascii=False), run_id))
+                cursor.execute("UPDATE repair_job_runs SET log_json = NULL WHERE job_id = ? AND log_json IS NOT NULL"
+                               " AND id NOT IN (SELECT id FROM repair_job_runs WHERE job_id = ?"
+                               " ORDER BY id DESC LIMIT ?)", (job_id, job_id, RUN_LOG_KEEP))
             # the table grew forever. keep each job's newest 100 runs and
             # every run from the last 30 days; the scheduler reads only the
             # latest run of a job, which is always kept
@@ -10391,8 +10415,9 @@ class RepairWorker:
             if conn:
                 conn.close()
 
-    def get_history(self, job_id: str = None, limit: int = 50) -> List[dict]:
-        """Get job run history.
+    def get_history(self, job_id: str = None, limit: int = 50, offset: int = 0,
+                    run_id: int = None) -> List[dict]:
+        """Get job run history. ``run_id``: that one run, with its ``log``.
 
         `error_text` rides along: phase 1 started recording WHY a run failed
         and this reader never selected it, so the history could say 'failed'
@@ -10408,22 +10433,15 @@ class RepairWorker:
             columns = ("id, job_id, started_at, finished_at, duration_seconds, "
                        "items_scanned, findings_created, auto_fixed, errors, status")
             columns += ", error_text" if has_error_text else ", NULL"
-
-            if job_id:
-                cursor.execute(f"""
-                    SELECT {columns}
-                    FROM repair_job_runs
-                    WHERE job_id = ?
-                    ORDER BY started_at DESC
-                    LIMIT ?
-                """, (job_id, limit))
-            else:
-                cursor.execute(f"""
-                    SELECT {columns}
-                    FROM repair_job_runs
-                    ORDER BY started_at DESC
-                    LIMIT ?
-                """, (limit,))
+            columns += ", log_json" if run_id and self._has_column(cursor, 'repair_job_runs', 'log_json') else ", NULL"
+            where = " AND ".join(f"{column} = ?" for column, value in (("job_id", job_id), ("id", run_id)) if value)
+            cursor.execute(f"""
+                SELECT {columns}
+                FROM repair_job_runs
+                {f'WHERE {where}' if where else ''}
+                ORDER BY started_at DESC, id DESC
+                LIMIT ? OFFSET ?
+            """, (*(value for value in (job_id, run_id) if value), limit, offset))
 
             runs = []
             for row in cursor.fetchall():
@@ -10443,6 +10461,7 @@ class RepairWorker:
                     'errors': row[8],
                     'status': row[9],
                     'error_text': row[10],
+                    **({'log': json.loads(row[11])} if row[11] else {}),
                 })
             return runs
         except Exception as e:

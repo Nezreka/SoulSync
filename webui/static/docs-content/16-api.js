@@ -3403,10 +3403,12 @@ Admin keys only, reading too: findings, the history and the logs name files on d
 | \`POST /api/v1/maintenance/jobs/<job_id>/run\` | Run it now. Body \`{artist_id? | album_id? | track_id?, confirmed?}\`: with an id on that artist, album or song only. A job that can't keep to one (\`can_be_scoped\` is false) is refused. A job that changes something by itself answers \`needs_confirmation\` with \`would_change\` until \`confirmed\` is true |
 | \`POST /api/v1/maintenance/check\` | Look one artist, album or song over. Body \`{artist_id | album_id | track_id, job_ids?}\`. Runs every job that is switched on and can keep to it, or those in \`job_ids\`. A job that would change files, tags or the wishlist by itself is \`left_out\` with \`why\`, and \`switched_off\` names the jobs that could look too |
 | \`POST /api/v1/maintenance/jobs/<job_id>/stop\` | Stop it, or take it out of the queue |
-| \`GET /api/v1/maintenance/runs\` | The last runs. \`?job_id\`, \`?limit\` (at most 100) |
+| \`GET /api/v1/maintenance/inspect\` | Everything about one artist, album or song: \`?artist_id\`, \`?album_id\` or \`?track_id\`. \`values\`, \`said_by_source\`, \`set_by_hand\`, \`ids\` (each with \`origin\`, \`matched_at\`, \`last_try\`, \`also_on\` when another one has the same id, \`matched_id\` when the match on record is another id's), \`changes\`, \`id_changes\`, \`findings\` (\`open\`, \`past\`), \`events\`, \`tag_writes\` and \`files\` with their \`tags\` as last read. The newest of each, \`more_changes\` and \`files_total\` say when there is more |
+| \`GET /api/v1/maintenance/runs\` | The job runs, newest first. \`?job_id\`, \`?page\`, \`?limit\` (at most 100) |
+| \`GET /api/v1/maintenance/runs/<run_id>\` | What one run did: its counts, \`said\` (its own last lines, kept for the newest 20 runs of a job), \`raised\` and \`closed\` findings, \`changed\` and \`changed_ids\` in the metadata history (\`history_run_id\`), and \`server_log\` |
 | \`GET /api/v1/maintenance/finding-groups\` | The open findings counted by type, with what a fix of the type does. \`?job_id\`, \`?severity\` |
-| \`GET /api/v1/maintenance/findings\` | Findings in pages. \`?status\` (\`pending\` unless said, or \`all\`), \`?finding_type\`, \`?job_id\`, \`?severity\`, \`?search\`, \`?page\`, \`?limit\` (at most 100). \`?artist_id\`, \`?album_id\` or \`?track_id\`: only what is about that one |
-| \`GET /api/v1/maintenance/findings/<id>\` | One finding with all its details, what a fix does and which \`fix_action\` it takes |
+| \`GET /api/v1/maintenance/findings\` | Findings in pages. \`?status\` (\`pending\` unless said, or \`all\`), \`?finding_type\`, \`?job_id\`, \`?severity\`, \`?search\`, \`?page\`, \`?limit\` (at most 100). \`?artist_id\`, \`?album_id\` or \`?track_id\`: only what is about that one. \`?raised_by_run\` or \`?closed_in_run\`: what one run filed, or what of its job closed while it ran |
+| \`GET /api/v1/maintenance/findings/<id>\` | One finding with all its details, what a fix does and which \`fix_action\` it takes. Once fixed, \`fix_did\` says what changed in the library and which files moved, and \`details.applied\` which tags |
 | \`POST /api/v1/maintenance/findings/fix\` | Fix up to 20 findings. Body \`{ids}\`. Only types that write SoulSync's own data or tags; each of the others comes back \`refused\` with \`why\`. \`history_run_id\` is the run to look up or take back in the metadata history, null when nothing in there changed |
 | \`POST /api/v1/maintenance/findings/<id>/fix\` | Fix one finding of any type. Body \`{confirmed, fix_action?}\`. Without \`confirmed\` nothing changes and the answer says what the fix would do |
 | \`POST /api/v1/maintenance/findings/<id>/undo\` | Put the file tags a fix changed back and open the finding again |
@@ -3414,13 +3416,14 @@ Admin keys only, reading too: findings, the history and the logs name files on d
 | \`POST /api/v1/maintenance/delete-file\` | Take one file of one song off the library, into the deleted files. Body \`{track_id, file_id?, preview_token?, download_again?}\`. Without \`preview_token\` nothing is deleted: the answer says which file it is and carries the token. A song with several files answers with the list until \`file_id\` says which. \`download_again: false\` stops SoulSync looking for the song again |
 | \`GET /api/v1/maintenance/deleted-files\` | What was deleted and can be put back, newest first. \`?search\`, \`?page\`, \`?limit\` (at most 100) |
 | \`POST /api/v1/maintenance/deleted-files/restore\` | Put up to 20 deleted files back. Body \`{ids}\`. Never over a file that is there now |
-| \`GET /api/v1/metadata-history\` | Who changed which artist, album or track field. Alone the runs, with \`?run_id\` or \`?entity_type\` + \`?entity_id\` the changes, \`?fields=title,genres\`, \`?page\`, \`?limit\` |
+| \`GET /api/v1/metadata-history\` | Who changed which artist, album or track field, all of it in pages. Alone the runs, with \`?run_id\` or \`?entity_type\` (+ \`?entity_id\`) the changes, \`?list=runs\` or \`changes\` picks. \`?fields=title,genres\`, \`?writer\` (part of the name), \`?source\`, \`?since\` and \`?until\` (a date, an ISO time in UTC, or how long ago: \`30m\`, \`24h\`, \`7d\`). \`?history=ids\`: the provider ids that were set, replaced or taken off. \`?page\`, \`?limit\` (at most 200) |
 | \`POST /api/v1/metadata-history/revert\` | Take changes back. Body \`{run_id | change_ids | entity_type + entity_id, fields?, dry_run?}\`. A dry run unless \`dry_run\` is false |
 | \`GET /api/v1/metadata-history/backups\` | SoulSync's own database backups |
 | \`POST /api/v1/metadata-history/adopt-backup\` | Read what changed since a backup into the history. Body \`{filename}\`. Changes no metadata |
 | \`GET /api/v1/metadata-history/tag-writes\` | What was written into file tags, newest first |
+| \`GET /api/v1/metadata-history/tag-writes/<batch_id>\` | Each tag of one write, before and after. \`?page\`, \`?limit\` |
 | \`POST /api/v1/metadata-history/tag-writes/<batch_id>/undo\` | Put those tags back |
-| \`GET /api/v1/system/logs\` | The end of a server log. \`?source\` (\`app\`, \`acoustid\`, \`post_processing\`, \`source_reuse\`), \`?level\`, \`?search\`, \`?lines\` (at most 500) |
+| \`GET /api/v1/system/logs\` | The server log, newest line first: \`?level\` (and above), \`?logger\` (part of its name), \`?search\`, \`?job\`, \`?request\`, \`?since\`, \`?until\`, \`?lines\` (at most 500). With \`?source\` (\`acoustid\`, \`post_processing\`, \`source_reuse\`) the end of that log, by \`?level\` and \`?search\`. Secrets are blanked |
 `
         },
         {
@@ -4908,7 +4911,7 @@ Both protocol styles work: \`2026-07-28\` (no handshake) and \`2025-03-26\` thro
 
 Every tool call runs as the matching \`/api/v1\` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 62 tools.
+- An **admin** key gets all 65 tools.
 - A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers \`403\` if one is ever called with a read key.
 - Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
 - **No tool removes a music file** until a person turns on **Let them delete music files** next to the MCP switch in the settings. That holds for \`delete_song_file\`, for the answers of \`fix_finding\` that remove a file, and for running a job that is set to remove files by itself. No tool and no API key can turn it on, \`PATCH /api/v1/settings\` refuses it too.
@@ -4924,15 +4927,17 @@ Every tool call runs as the matching \`/api/v1\` request with your key, so the u
 | Video | \`video_search\`, \`video_library\`, \`video_wishlist\`, \`video_downloads\`, \`video_calendar\` |
 | Getting music | \`search_music\`, \`find_album\`, \`request_album\`, \`request_track\`, \`interactive_search\`, \`download_result\`, \`process_wishlist\`, \`remove_from_wishlist\`, \`watch_artist\`, \`unwatch_artist\`, \`scan_watchlist\`, \`cancel_download\` |
 | Getting video | \`video_wishlist_add\`, \`video_follow\` |
-| What happened | \`get_recent_activity\`, \`download_history\`, \`metadata_history\`, \`list_tag_writes\`, \`list_backups\`, \`read_log\` |
+| What happened | \`get_recent_activity\`, \`download_history\`, \`metadata_history\`, \`list_tag_writes\`, \`get_tag_write\`, \`list_backups\`, \`read_log\` |
 | Taking it back | \`revert_metadata\`, \`undo_tag_write\`, \`adopt_backup\` |
-| Library maintenance | \`list_maintenance_jobs\`, \`get_maintenance_job\`, \`list_maintenance_runs\`, \`run_maintenance_job\`, \`run_maintenance_checks\`, \`stop_maintenance_job\` |
+| Library maintenance | \`inspect_library_item\`, \`list_maintenance_jobs\`, \`get_maintenance_job\`, \`list_maintenance_runs\`, \`get_maintenance_run\`, \`run_maintenance_job\`, \`run_maintenance_checks\`, \`stop_maintenance_job\` |
 | Findings | \`list_finding_groups\`, \`list_findings\`, \`get_finding\`, \`fix_findings\`, \`fix_finding\`, \`undo_finding_fix\`, \`dismiss_findings\`, \`reopen_findings\` |
 | Wrong files | \`delete_song_file\`, \`list_deleted_files\`, \`restore_deleted_files\` |
 
 To get a whole album, the client calls \`find_album\` with "Artist - Album" and then \`request_album\` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, \`request_track\` takes "Artist - Title".
 
 To choose the file yourself, ask for an interactive search. \`interactive_search\` asks one download source for a library song or album, a wishlist song, a failed download or any words, and shows the hits with quality, size and whether the automatic search would take them. \`download_result\` downloads exactly the one you chose. A hit the automatic search would skip needs your yes, and so does leaving out the quality or AcoustID check for it.
+
+To find out why something is the way it is, name the artist, album or song. \`inspect_library_item\` answers with everything the library knows about it: its values and what each source said, every provider id with where it came from, who changed what, open and past findings, what happened to it, and its files with their tags. \`metadata_history\` goes back through every change ever written down, by artist, album or song, by field, writer, source and time. \`get_maintenance_run\` says what one job run did, \`get_finding\` what a fix changed, and \`read_log\` finds the lines behind it by level, logger, text, job and time. Passwords and tokens are blanked in the log.
 
 To look one album or song over, ask for just that: \`run_maintenance_checks\` takes the id of an artist, an album or a song and runs the maintenance jobs on that alone, \`list_findings\` with the same id shows what they found. A single job runs on one with \`run_maintenance_job\`.
 
