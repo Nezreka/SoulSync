@@ -36,6 +36,8 @@ PAGE = _desc(INT, "page number, starts at 1")
 LIMIT = _desc({**INT, "maximum": 200}, "how many to return")
 CONFIRMED = _desc(BOOL, "true only after the person said yes to exactly this")
 ENTITY = {"type": "string", "enum": ["artist", "album", "track"]}
+ABOUT = {"artist_id": _desc(STR, "only this library artist"), "album_id": _desc(STR, "only this library album"),
+         "track_id": _desc(STR, "only this library song")}
 FIELDS = _desc({"type": "array", "items": STR}, "only these fields, e.g. title, genres, image_url")
 
 
@@ -234,18 +236,27 @@ API_TOOLS: List[Tool] = [
          "The open findings counted by type, with what fixing each type does and whether fix_findings takes it. "
          "Start here.",
          "GET", "/maintenance/finding-groups", {"job_id": STR, "severity": STR}),
-    _api("list_findings", "Findings", "Findings of the maintenance jobs, newest first. Open ones unless said.",
+    _api("list_findings", "Findings",
+         "Findings of the maintenance jobs, newest first. Open ones unless said. With an artist, album or song id: "
+         "only what is about that one.",
          "GET", "/maintenance/findings",
-         {"finding_type": STR, "job_id": STR, "severity": STR, "search": STR, "page": PAGE, "limit": LIMIT,
+         {**ABOUT, "finding_type": STR, "job_id": STR, "severity": STR, "search": STR, "page": PAGE, "limit": LIMIT,
           "status": {"type": "string", "enum": ["pending", "resolved", "dismissed", "auto_fixed", "all"]}}),
     _api("get_finding", "Finding", "One finding with everything known about it, and what a fix would do.",
          "GET", "/maintenance/findings/{finding_id}", {"finding_id": INT}, ("finding_id",)),
     _api("run_maintenance_job", "Run a maintenance job",
-         "Start a job now, for one artist if it can. A job that would change files, tags or the wishlist by itself "
-         "says so first and needs confirmed.",
+         "Start a job now, on the whole library or on one artist, album or song. A job that can't keep to one "
+         "(can_be_scoped in list_maintenance_jobs) is refused, not widened. A job that would change files, tags or "
+         "the wishlist by itself says so first and needs confirmed.",
          "POST", "/maintenance/jobs/{job_id}/run",
-         {"job_id": STR, "artist_id": _desc(STR, "only this library artist"), "confirmed": CONFIRMED}, ("job_id",),
-         destructive=True),
+         {"job_id": STR, **ABOUT, "confirmed": CONFIRMED}, ("job_id",), destructive=True),
+    _api("run_maintenance_checks", "Check one artist, album or song",
+         "Look one artist, album or song over with every maintenance job that is switched on and can keep to it, or "
+         "with the jobs in job_ids (switched_off in the answer names more). It files findings and changes no file, "
+         "tag or wish: a job that would is left out and named. list_maintenance_jobs says when they are done, "
+         "list_findings with the same id what they found.",
+         "POST", "/maintenance/check",
+         {**ABOUT, "job_ids": _desc({"type": "array", "items": STR}, "only these jobs")}),
     _api("stop_maintenance_job", "Stop a maintenance job", "Stop a running job, or take a waiting one off the queue.",
          "POST", "/maintenance/jobs/{job_id}/stop", {"job_id": STR}, ("job_id",)),
     _api("fix_findings", "Fix findings",

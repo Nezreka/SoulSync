@@ -45,6 +45,9 @@ NATURE_WORDS = {
     "destructive": "it removes files or library entries",
 }
 
+# why a job is not run on one artist, album or song
+NOT_SCOPED = "can't be run on one artist, album or song, only on the whole library"
+
 # what a job changes (RepairJob.library_v2_effects), in words
 EFFECT_WORDS = {
     "delete": "removes files",
@@ -107,6 +110,7 @@ def _job_row(worker, job):
     row = _pick(job, "job_id", "display_name", "description", "category", "interval_hours", "next_run")
     row.update(enabled=bool(job["enabled"]), running=bool(job["is_running"]),
                waiting=job["job_id"] in list(getattr(worker, "_force_run_queue", None) or []),
+               can_be_scoped=bool(job.get("supports_file_scope")),
                pending_findings=job["pending_findings_count"], last_run=_run_row(job.get("last_run")) or None)
     return row
 
@@ -243,6 +247,18 @@ def _entity(kind, raw) -> Tuple[Optional[int], Any]:
     return found, None
 
 
+def _about(asked) -> Tuple[Optional[Tuple[str, int]], Any]:
+    """(kind, catalogue id) of the one artist, album or song a request names,
+    None when it names none; and the refusal"""
+    named = [kind for kind in ("artist", "album", "track") if asked.get(f"{kind}_id")]
+    if len(named) > 1:
+        return None, api_error("BAD_REQUEST", "Send only one of artist_id, album_id and track_id.", 400)
+    if not named:
+        return None, None
+    found, refused = _entity(named[0], asked[f"{named[0]}_id"])
+    return (None, refused) if refused else ((named[0], found), None)
+
+
 def _native(entity_id) -> str:
     """an id as every v1 route takes it"""
     from core.library2.v1_ids import NATIVE_PREFIX
@@ -321,10 +337,16 @@ def register_routes(bp):
 
     @route("/jobs/<job_id>/run", ["POST"])
     def maintenance_job_run(worker, job_id):
-        """Run a job now. Body: {artist_id?, confirmed?}."""
+        """Run a job now, on the whole library or on one artist, album or song.
+        Body: {artist_id | album_id | track_id, confirmed?}."""
         body, job = _body(), _job(worker, job_id)
         if job is None:
             return api_error("NOT_FOUND", "No such maintenance job.", 404)
+        about, refused = _about(body)
+        if refused:
+            return refused
+        if about and not job["supports_file_scope"]:
+            return api_error("BAD_REQUEST", f"{job['display_name']} {NOT_SCOPED}.", 400)
         if _job_row(worker, job)["waiting"] or job["is_running"]:
             return api_success({"job_id": job_id, "started": False,
                                 "note": "It is running already." if job["is_running"] else "It is waiting to run already."})
@@ -335,15 +357,54 @@ def register_routes(bp):
                 "settings": job["settings"],
                 "note": f"As it is set now, {job['display_name']} does this by itself instead of filing findings. "
                         "Ask first, then send confirmed true."})
-        scope = {}
-        if body.get("artist_id"):
-            artist_id, refused = _entity("artist", body["artist_id"])
-            if refused:
-                return refused
-            scope = {"artist_id": artist_id}
         return _relayed("POST", f"/api/repair/jobs/{job_id}/run", lambda answer: {
-            "job_id": job_id, "started": True, **(_pick(answer, "scoped_to", "scope_files") if scope else {}),
-            "note": "It runs in the background, after any job before it."}, body=scope)
+            "job_id": job_id, "started": True, **(_pick(answer, "scoped_to", "scope_files") if about else {}),
+            "note": "It runs in the background, after any job before it."},
+            body={f"{about[0]}_id": about[1]} if about else {})
+
+    @route("/check", ["POST"])
+    def maintenance_check(worker):
+        """Look one artist, album or song over with every job that is switched
+        on and can keep to it, or with ``job_ids``. Only the jobs that file
+        findings: one that acts by itself is run on its own. The answer names
+        the switched off ones too, somebody may want them this once.
+        Body: {artist_id | album_id | track_id, job_ids?}."""
+        body = _body()
+        about, refused = _about(body)
+        if refused or not about:
+            return refused or api_error("BAD_REQUEST", "Send an artist_id, an album_id or a track_id.", 400)
+        wanted = body.get("job_ids")
+        if wanted is not None and not isinstance(wanted, list):
+            return api_error("BAD_REQUEST", "job_ids is a list of job ids.", 400)
+        jobs = worker.get_all_job_info()
+        started, left_out, off, target = [], [], [], {}
+        unknown = sorted({str(w) for w in wanted or ()} - {job["job_id"] for job in jobs})
+        if unknown:
+            return api_error("NOT_FOUND", f"No such maintenance job: {', '.join(unknown)}.", 404)
+        for job in jobs:
+            job_id = job["job_id"]
+            if wanted and job_id not in wanted or not (wanted or job["supports_file_scope"]):
+                continue
+            if not (wanted or job["enabled"]):
+                off.append(job_id)
+                continue
+            alone = _alone_does(worker, job_id)
+            why = NOT_SCOPED if not job["supports_file_scope"] else \
+                f"does this by itself, run it on its own: {', '.join(alone)}" if alone else None
+            if not why:
+                answer, status = relay("POST", f"/api/repair/jobs/{job_id}/run", body={f"{about[0]}_id": about[1]})
+                if status < 400:
+                    started.append(job_id)
+                    target = _pick(answer, "scoped_to", "scope_files")
+                    continue
+                why = said(answer, status)
+            left_out.append({"job_id": job_id, "why": why})
+        if left_out and not started and not target and len({row["why"] for row in left_out}) == 1:
+            return api_error("BAD_REQUEST", left_out[0]["why"], 400)
+        return api_success({**target, "started": started, "left_out": left_out,
+                            **({"switched_off": off} if off else {}),
+                            "note": "They run one after the other in the background. The findings about it: "
+                                    f"{about[0]}_id {_native(about[1])}."})
 
     @route("/jobs/<job_id>/stop", ["POST"])
     def maintenance_job_stop(worker, job_id):
@@ -374,14 +435,18 @@ def register_routes(bp):
 
     @route("/findings")
     def maintenance_findings(worker):
-        """Findings, newest first. ?status is pending unless said, or all."""
+        """Findings, newest first. ?status is pending unless said, or all.
+        ?artist_id, ?album_id or ?track_id: only what is about that one."""
         page, limit = parse_pagination(request, default_limit=25, max_limit=100)
         ask = request.args.get
         status = ask("status") or "pending"
+        about, refused = _about(request.args)
+        if refused:
+            return refused
         found = worker.get_findings(
             job_id=ask("job_id") or None, status=None if status == "all" else status,
             severity=ask("severity") or None, finding_type=ask("finding_type") or None, q=ask("search") or None,
-            page=page - 1, limit=limit)
+            page=page - 1, limit=limit, about=about)
         return api_success({"findings": [_finding_row(item) for item in found["items"]]},
                            pagination=build_pagination(page, limit, found["total"]))
 

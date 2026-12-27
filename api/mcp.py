@@ -33,6 +33,7 @@ INSTRUCTIONS = (
     "To get one track: request_track with \"Artist - Title\". "
     "The search_library_* tools say what is already owned, check those first. "
     "Downloads run in the background, list_downloads shows progress. "
+    "To look one artist, album or song over: run_maintenance_checks with its id, then list_findings with the same id. "
     "To look after the library: list_finding_groups says what the maintenance jobs found, list_findings and "
     "get_finding show it, fix_findings fixes a few of the harmless types. What moves or deletes files, starts "
     "downloads or needs a decision goes one at a time through fix_finding: call it without confirmed, tell the "

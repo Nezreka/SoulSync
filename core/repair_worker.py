@@ -350,6 +350,20 @@ def _findings_library_clause() -> str:
             f" ELSE {'1' if scope == 'shared' else '0'} END)")
 
 
+def _findings_about_clause(kind: str, entity_id: int) -> tuple:
+    """The findings about one artist, album or song (its catalogue id): its
+    own, those that name it in their details, and those on its songs or albums."""
+    albums = "SELECT album_id FROM lib2_album_artists WHERE artist_id = ?" if kind == "artist" else "SELECT ?"
+    songs = "SELECT ?" if kind == "track" else f"SELECT id FROM lib2_tracks WHERE album_id IN ({albums})"
+    on = "CAST(substr(entity_id, 6) AS INTEGER) IN"
+    of_albums = f" OR (entity_type = 'album' AND {on} ({albums}))" if kind == "artist" else ""
+    return ("((entity_type = ? AND entity_id = ?)"
+            " OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(details_json) THEN details_json ELSE '{}' END,"
+            f" '$.library_v2.{kind}_ids') WHERE value = ?)"
+            f" OR (entity_type = 'track' AND {on} ({songs})){of_albums})",
+            [kind, f"lib2:{int(entity_id)}", *[int(entity_id)] * (3 if of_albums else 2)])
+
+
 def job_category(job_id: str) -> str:
     """The family a job belongs to. Unknown jobs are grouped, not hidden."""
     return JOB_CATEGORIES.get(job_id, JOB_CATEGORY_FALLBACK)
@@ -961,12 +975,18 @@ def _merge_scope(existing: Optional[dict], new: Optional[dict], queued: bool) ->
         return None
     if not new:
         return None
-    lists = ("file_paths", "artist_ids")
+    lists, flags = ("file_paths", "artist_ids"), ("findings_only", "compare_outside")
 
     def only_lists(scope: dict) -> bool:
-        keys = set(scope or ()) - {"library", "findings_only"}
+        keys = set(scope or ()) - {"library", *flags}
         return bool(keys) and keys <= set(lists)
 
+    if (queued and existing and "file_paths" in existing and "file_paths" in new
+            and only_lists(existing) != only_lists(new) and existing.get("library") == new.get("library")):
+        # an artist's run lists its files too: one run over them and the
+        # others. without the artist, a job reading that would skip the others
+        existing, new = ({k: v for k, v in scope.items() if k not in ("artist_id", "artist_name")}
+                         for scope in (existing, new))
     if queued and existing and not only_lists(existing) and only_lists(new):
         # a run already waiting over a whole library, or one a user scoped to
         # an artist, is not narrowed by a request: it keeps its own scope
@@ -977,8 +997,7 @@ def _merge_scope(existing: Optional[dict], new: Optional[dict], queued: bool) ->
         # files and artists asked for before it starts: one run over all of
         # them, a file scope and an artist request side by side included
         merged = dict(existing)
-        if new.get("findings_only"):
-            merged["findings_only"] = True
+        merged.update({flag: True for flag in flags if new.get(flag)})
         for key in lists:
             if key in existing or key in new:
                 merged[key] = sorted({*existing.get(key, ()), *new.get(key, ())})
@@ -1610,6 +1629,8 @@ class RepairWorker:
                 # warning on exactly these jobs — finding-only jobs get a
                 # lighter note.
                 'writes_library_files': bool(getattr(job, 'writes_library_files', False)),
+                # can it run on one artist, album or song (run_job_now)
+                'supports_file_scope': bool(getattr(job, 'supports_file_scope', False)),
                 'last_run': last_run,
                 'next_run': next_run,
                 'is_running': job_id in running,
@@ -2671,7 +2692,7 @@ class RepairWorker:
             if not getattr(job, "supports_file_scope", False):
                 raise ValueError(
                     f"{getattr(job, 'display_name', job_id)} cannot be scoped to "
-                    "a single artist's files — it would run library-wide. Run it "
+                    "one artist, album or song — it would run library-wide. Run it "
                     "from Library Health & Repair instead."
                 )
 
@@ -3308,7 +3329,7 @@ class RepairWorker:
     def _findings_filter(job_id: str = None, status: str = None,
                          severity: str = None, finding_type: str = None,
                          q: str = None, group_by: str = None,
-                         group_artist=None, group_album=None, finding_ids=None):
+                         group_artist=None, group_album=None, finding_ids=None, about=None):
         """Build the WHERE clause shared by listing and clearing findings.
 
         This is ONE function on purpose. "Clear findings matching current
@@ -3352,6 +3373,10 @@ class RepairWorker:
                 group_by, group_artist, group_album)
             where_parts.append(group_sql)
             params.extend(group_params)
+        if about:
+            about_sql, about_params = _findings_about_clause(*about)
+            where_parts.append(about_sql)
+            params.extend(about_params)
         library = _findings_library_clause()
         if library:
             where_parts.append(library)
@@ -3364,14 +3389,15 @@ class RepairWorker:
                      finding_type: str = None, sort: str = None,
                      q: str = None, group_by: str = None,
                      group_artist=None, group_album=None,
-                     finding_ids: List[int] = None) -> dict:
+                     finding_ids: List[int] = None, about: tuple = None) -> dict:
         """Get paginated findings with optional filters.
 
         ``finding_type`` is what the grouped inbox pages through: one type at
         a time, so the user acts on a coherent set instead of a flat list
         that interleaves "delete this file" with "add cover art". ``q``
         searches title and path — with thousands of rows, "where is that one
-        album" had no answer but paging.
+        album" had no answer but paging. ``about``: ``(kind, catalogue id)``
+        of one artist, album or track.
         """
         conn = None
         try:
@@ -3382,7 +3408,7 @@ class RepairWorker:
                 job_id=job_id, status=status, severity=severity,
                 finding_type=finding_type, q=q, group_by=group_by,
                 group_artist=group_artist, group_album=group_album,
-                finding_ids=finding_ids)
+                finding_ids=finding_ids, about=about)
             order_by = self._FINDING_SORTS.get(sort or 'newest',
                                                self._FINDING_SORTS['newest'])
 

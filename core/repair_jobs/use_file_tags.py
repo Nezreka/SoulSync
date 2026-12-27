@@ -82,6 +82,7 @@ class UseFileTagsJob(RepairJob):
     default_interval_hours = 168
     auto_fix = False
     supports_artist_scope = True
+    supports_file_scope = True
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
@@ -103,7 +104,7 @@ class UseFileTagsJob(RepairJob):
             if context.check_stop() or context.wait_if_paused():
                 break
             result.scanned += 1
-            done += len(subjects)
+            done = min(done + len(subjects), total)     # a run on one song reads its album
             if context.update_progress:
                 context.update_progress(done, total)
             first = subjects[0]

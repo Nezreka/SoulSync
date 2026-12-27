@@ -864,7 +864,7 @@ Both protocol styles work: `2026-07-28` (no handshake) and `2025-03-26` through 
 
 Every tool call runs as the matching `/api/v1` request with your key, so the usual rules apply: the same scope checks, the same profile, and the same 60 requests a minute.
 
-- An **admin** key gets all 56 tools.
+- An **admin** key gets all 57 tools.
 - A **read** key only gets the tools that look things up. Maintenance, the metadata history and the logs are not among them, they name files on disk. A write tool still answers `403` if one is ever called with a read key.
 - Settings, API keys, profiles, cancel-all, blocklist clears and fixing all findings are never tools, whatever the key.
 
@@ -881,10 +881,12 @@ Every tool call runs as the matching `/api/v1` request with your key, so the usu
 | Getting video | `video_wishlist_add`, `video_follow` |
 | What happened | `get_recent_activity`, `download_history`, `metadata_history`, `list_tag_writes`, `list_backups`, `read_log` |
 | Taking it back | `revert_metadata`, `undo_tag_write`, `adopt_backup` |
-| Library maintenance | `list_maintenance_jobs`, `get_maintenance_job`, `list_maintenance_runs`, `run_maintenance_job`, `stop_maintenance_job` |
+| Library maintenance | `list_maintenance_jobs`, `get_maintenance_job`, `list_maintenance_runs`, `run_maintenance_job`, `run_maintenance_checks`, `stop_maintenance_job` |
 | Findings | `list_finding_groups`, `list_findings`, `get_finding`, `fix_findings`, `fix_finding`, `undo_finding_fix`, `dismiss_findings`, `reopen_findings` |
 
 To get a whole album, the client calls `find_album` with "Artist - Album" and then `request_album` with the id it returns. Every track goes on the wishlist and tracks you already own are skipped. For one track, `request_track` takes "Artist - Title".
+
+To look one album or song over, ask for just that: `run_maintenance_checks` takes the id of an artist, an album or a song and runs the maintenance jobs on that alone, `list_findings` with the same id shows what they found. A single job runs on one with `run_maintenance_job`.
 
 To look after the library, ask the client what the maintenance jobs found. `fix_findings` fixes up to 20 findings at a time, only of the types that write SoulSync's own data or tags. What moves or deletes files, starts downloads or needs a decision goes one at a time through `fix_finding`, which says what it would do until it is called with `confirmed`. The same holds for running a job that is set to change things by itself. `metadata_history` shows who changed what, and `revert_metadata` takes it back after a preview. There is no tool that fixes or dismisses everything at once.
 
@@ -3289,11 +3291,12 @@ Admin keys only, reading too: findings, the history and the logs name files on d
 |-------|--------------|
 | `GET /api/v1/maintenance/jobs` | Every maintenance job: on or off, last and next run, open findings |
 | `GET /api/v1/maintenance/jobs/<job_id>` | One job with its help, settings, last ten runs and progress. `changes_without_asking` says what a run changes without filing findings first, as the job is set now |
-| `POST /api/v1/maintenance/jobs/<job_id>/run` | Run it now. Body `{artist_id?, confirmed?}`. A job that changes something by itself answers `needs_confirmation` with `would_change` until `confirmed` is true |
+| `POST /api/v1/maintenance/jobs/<job_id>/run` | Run it now. Body `{artist_id? | album_id? | track_id?, confirmed?}`: with an id on that artist, album or song only. A job that can't keep to one (`can_be_scoped` is false) is refused. A job that changes something by itself answers `needs_confirmation` with `would_change` until `confirmed` is true |
+| `POST /api/v1/maintenance/check` | Look one artist, album or song over. Body `{artist_id | album_id | track_id, job_ids?}`. Runs every job that is switched on and can keep to it, or those in `job_ids`. A job that would change files, tags or the wishlist by itself is `left_out` with `why`, and `switched_off` names the jobs that could look too |
 | `POST /api/v1/maintenance/jobs/<job_id>/stop` | Stop it, or take it out of the queue |
 | `GET /api/v1/maintenance/runs` | The last runs. `?job_id`, `?limit` (at most 100) |
 | `GET /api/v1/maintenance/finding-groups` | The open findings counted by type, with what a fix of the type does. `?job_id`, `?severity` |
-| `GET /api/v1/maintenance/findings` | Findings in pages. `?status` (`pending` unless said, or `all`), `?finding_type`, `?job_id`, `?severity`, `?search`, `?page`, `?limit` (at most 100) |
+| `GET /api/v1/maintenance/findings` | Findings in pages. `?status` (`pending` unless said, or `all`), `?finding_type`, `?job_id`, `?severity`, `?search`, `?page`, `?limit` (at most 100). `?artist_id`, `?album_id` or `?track_id`: only what is about that one |
 | `GET /api/v1/maintenance/findings/<id>` | One finding with all its details, what a fix does and which `fix_action` it takes |
 | `POST /api/v1/maintenance/findings/fix` | Fix up to 20 findings. Body `{ids}`. Only types that write SoulSync's own data or tags; each of the others comes back `refused` with `why`. `history_run_id` is the run to look up or take back in the metadata history, null when nothing in there changed |
 | `POST /api/v1/maintenance/findings/<id>/fix` | Fix one finding of any type. Body `{confirmed, fix_action?}`. Without `confirmed` nothing changes and the answer says what the fix would do |

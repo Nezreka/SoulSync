@@ -197,6 +197,7 @@ def test_nothing_that_can_wreck_a_library_is_a_tool():
     tools = {t.name: t for t in API_TOOLS}
     for name in ("fix_findings", "fix_finding", "run_maintenance_job", "revert_metadata", "undo_tag_write"):
         assert tools[name].destructive and not tools[name].read_only, name
+    assert not tools["run_maintenance_checks"].read_only and "confirmed" not in tools["run_maintenance_checks"].schema["properties"]
     for name in ("fix_findings", "dismiss_findings", "reopen_findings"):
         ids = tools[name].schema["properties"]["ids"]
         assert set(tools[name].schema["properties"]) == {"ids"} and ids["minItems"] == 1 and ids["maxItems"] <= 100
@@ -405,7 +406,7 @@ def test_v1_routes_a_tool_names_all_exist(app_state):
 # ---- looking after the library -------------------------------------------------
 
 SAFE, DANGEROUS = "genre_cleanup", "dead_file"
-ACTING = ("run_maintenance_job", "stop_maintenance_job", "fix_findings", "fix_finding", "undo_finding_fix",
+ACTING = ("run_maintenance_job", "run_maintenance_checks", "stop_maintenance_job", "fix_findings", "fix_finding", "undo_finding_fix",
           "dismiss_findings", "reopen_findings", "revert_metadata", "undo_tag_write", "adopt_backup")
 LOOKING = ("list_maintenance_jobs", "get_maintenance_job", "list_maintenance_runs", "list_finding_groups",
            "list_findings", "get_finding", "metadata_history", "list_tag_writes", "list_backups", "read_log")
@@ -571,6 +572,104 @@ def test_a_job_that_acts_by_itself_says_so_before_it_runs(library, monkeypatch):
     assert len(queued) == 2
     assert library.ask("run_maintenance_job", job_id="expired_download_cleaner", confirmed=True)["data"]["started"]
     assert "No such" in library.ask("run_maintenance_job", job_id="nope")
+
+
+@pytest.fixture
+def lanterns(library, monkeypatch):
+    """an album of two songs with files, one of a second album, and the runs asked for"""
+    lib = library
+    lib.album, lib.other = (lib.sql("INSERT INTO lib2_albums(primary_artist_id, title) VALUES(?, ?)", lib.artist, title)
+                            for title in ("Lanterns", "Harbour"))
+    lib.songs = []
+    for n, album in enumerate((lib.album, lib.album, lib.other)):
+        lib.sql("INSERT OR IGNORE INTO lib2_album_artists(album_id, artist_id) VALUES(?, ?)", album, lib.artist)
+        lib.songs.append(lib.sql("INSERT INTO lib2_tracks(album_id, title) VALUES(?, ?)", album, f"Song {n}"))
+        lib.sql("INSERT INTO lib2_track_files(track_id, path) VALUES(?, ?)", lib.songs[-1], f"/m/{n}.flac")
+    lib.runs = []
+    monkeypatch.setattr(lib.worker, "run_job_now", lambda job_id, scope=None: lib.runs.append((job_id, scope)) or True)
+    yield lib
+    for album in (lib.album, lib.other):
+        lib.sql("DELETE FROM lib2_track_files WHERE track_id IN (SELECT id FROM lib2_tracks WHERE album_id=?)", album)
+        lib.sql("DELETE FROM lib2_tracks WHERE album_id=?", album)
+        lib.sql("DELETE FROM lib2_albums WHERE id=?", album)
+
+
+def test_a_job_runs_on_one_artist_album_or_song(lanterns):
+    lib = lanterns
+    for about, files, title in (({"artist_id": lib.artist}, 3, "Oda Finch"), ({"album_id": lib.album}, 2, "Lanterns"),
+                                ({"track_id": f"lib2:{lib.songs[2]}"}, 1, "Song 2")):
+        asked = {key: str(value) for key, value in about.items()}
+        done = lib.ask("run_maintenance_job", job_id="genre_cleanup", **asked)["data"]
+        assert (done["started"], done["scoped_to"], done["scope_files"]) == (True, title, files)
+        assert len(lib.runs[-1][1]["file_paths"]) == files
+    jobs = {job["job_id"]: job for job in lib.ask("list_maintenance_jobs")["data"]["jobs"]}
+    assert jobs["genre_cleanup"]["can_be_scoped"] and not jobs["orphan_file_detector"]["can_be_scoped"]
+
+
+def test_a_run_on_one_album_never_becomes_one_of_the_whole_library(lanterns):
+    lib = lanterns
+    ask = lambda job_id, **about: lib.ask("run_maintenance_job", job_id=job_id, **about)  # noqa: E731
+    assert "only on the whole library" in ask("orphan_file_detector", album_id=str(lib.album))
+    assert "only one of" in ask("genre_cleanup", album_id=str(lib.album), artist_id=str(lib.artist))
+    assert "album" in ask("genre_cleanup", album_id="987654")
+    lib.sql("DELETE FROM lib2_track_files WHERE track_id=?", lib.songs[2])
+    assert "no file of this album" in ask("genre_cleanup", album_id=str(lib.other))
+    assert lib.runs == []
+
+
+def test_one_album_is_checked_by_every_job_that_only_reports(lanterns, monkeypatch):
+    lib = lanterns
+    # as if every job were on
+    real = lib.worker.get_all_job_info
+    monkeypatch.setattr(lib.worker, "get_all_job_info", lambda: [{**job, "enabled": True} for job in real()])
+    done = lib.ask("run_maintenance_checks", album_id=str(lib.album))["data"]
+    assert (done["scoped_to"], done["scope_files"]) == ("Lanterns", 2) and "switched_off" not in done
+    ran = [job_id for job_id, _ in lib.runs]
+    assert ran == done["started"] and {"native_duplicate_detector", "acoustid_scanner", "genre_cleanup"} <= set(ran)
+    assert all(len(scope["file_paths"]) == 2 for _, scope in lib.runs)
+    assert not any(lib.worker.changes_without_asking(job_id) for job_id in ran)
+    left_out = {row["job_id"]: row["why"] for row in done["left_out"]}
+    assert "changes what is wanted" in left_out["album_completeness"]
+    assert "orphan_file_detector" not in {*ran, *left_out}, "it has nothing to do with one album"
+
+
+def test_only_what_is_switched_on_checks_it_or_what_was_asked_for(lanterns, monkeypatch):
+    lib = lanterns
+    real = lib.worker.get_all_job_info
+    monkeypatch.setattr(lib.worker, "get_all_job_info", lambda: [
+        {**job, "enabled": job["job_id"] == "genre_cleanup"} for job in real()])
+    song = {"track_id": str(lib.songs[0])}
+    done = lib.ask("run_maintenance_checks", **song)["data"]
+    assert done["started"] == ["genre_cleanup"] and "acoustid_scanner" in done["switched_off"]
+    done = lib.ask("run_maintenance_checks", job_ids=["acoustid_scanner", "orphan_file_detector"], **song)["data"]
+    assert done["started"] == ["acoustid_scanner"] and [r["job_id"] for r in done["left_out"]] == ["orphan_file_detector"]
+    assert "Send an artist_id" in lib.ask("run_maintenance_checks")
+    assert "nope" in lib.ask("run_maintenance_checks", job_ids=["nope"], **song)
+    assert len(lib.runs) == 2
+    assert lib.client.post("/api/v1/maintenance/check", json=song, headers=READ).status_code == 403
+
+
+def test_the_findings_about_one_artist_album_or_song(lanterns):
+    lib = lanterns
+
+    def finding(kind, entity, **ids):
+        return lib.sql("INSERT INTO repair_findings(job_id, finding_type, severity, status, entity_type, entity_id, title,"
+                       " details_json) VALUES('x', 'y', 'info', 'pending', ?, ?, 't', ?)",
+                       kind, f"lib2:{entity}", json.dumps({"library_v2": ids} if ids else {}))
+
+    of_album, of_song = finding("album", lib.album), finding("track", lib.songs[0])
+    names_song = finding("album", 987654, track_ids=[lib.songs[1]], album_ids=[987654, lib.album])
+    of_artist, elsewhere = finding("artist", lib.artist), finding("track", lib.songs[2])
+    of_other = finding("album", lib.other)
+
+    def about(**kw):
+        return {f["id"] for f in lib.ask("list_findings", **{k: str(v) for k, v in kw.items()})["data"]["findings"]}
+
+    assert about(album_id=lib.album) == {of_album, of_song, names_song}
+    assert about(album_id=lib.other) == {elsewhere, of_other}
+    assert about(track_id=lib.songs[0]) == {of_song} and about(track_id=lib.songs[1]) == {names_song}
+    assert {of_artist, of_song, elsewhere, of_album, of_other} <= about(artist_id=lib.artist)
+    assert "only one of" in lib.ask("list_findings", album_id=str(lib.album), track_id="1")
 
 
 def test_jobs_runs_backups_and_logs_can_be_read(library):
