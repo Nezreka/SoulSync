@@ -6,6 +6,7 @@
  */
 
 import { rejectionSummary } from '@/features/downloads/decisions';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import type { AdlDownload, AdlTaskDetail } from './-adl.types';
 import type { VdlDownload } from './-vdl.types';
@@ -41,7 +42,7 @@ export function parseStamp(value: string | number | null | undefined): number | 
 /** "3:01 AM", in the viewer's own clock. */
 export function clockTime(ms: number | null): string {
   if (ms === null) return '';
-  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return new Date(ms).toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
 /** local yyyy-mm-dd, the key the history sections group on. */
@@ -53,32 +54,39 @@ export function dayKey(ms: number | null): string {
 
 /** "Today" / "Yesterday" / "Mon, Oct 18" / "Oct 18, 2025". */
 export function dayLabel(ms: number | null, now: number): string {
-  if (ms === null) return 'Earlier';
+  if (ms === null) return i18nT('downloads.format.dayEarlier', { defaultValue: 'Earlier' });
   const key = dayKey(ms);
-  if (key === dayKey(now)) return 'Today';
+  if (key === dayKey(now)) return i18nT('downloads.format.dayToday', { defaultValue: 'Today' });
   // the calendar day before, not 24 hours back: a 25 hour day (dst ending)
   // put 24 hours ago on today, a 23 hour one two days back
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (key === dayKey(yesterday.getTime())) return 'Yesterday';
+  if (key === dayKey(yesterday.getTime()))
+    return i18nT('downloads.format.dayYesterday', { defaultValue: 'Yesterday' });
   const d = new Date(ms);
   if (d.getFullYear() === new Date(now).getFullYear()) {
-    return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    return d.toLocaleDateString(dateLocale(), { weekday: 'short', month: 'short', day: 'numeric' });
   }
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  return d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /** "just now" / "12m ago" / "3h ago" / "yesterday" / "4 days ago" / "Oct 2". */
 export function relTime(ms: number | null, now: number): string {
   if (ms === null) return '';
   const mins = Math.floor((now - ms) / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  if (dayKey(ms) === dayKey(now)) return `${Math.floor(mins / 60)}h ago`;
-  if (dayKey(ms) === dayKey(now - 86_400_000)) return 'yesterday';
+  if (mins < 1) return i18nT('downloads.format.relJustNow', { defaultValue: 'just now' });
+  if (mins < 60) return i18nT('downloads.format.relMins', { defaultValue: '{{mins}}m ago', mins });
+  if (dayKey(ms) === dayKey(now))
+    return i18nT('downloads.format.relHours', {
+      defaultValue: '{{hours}}h ago',
+      hours: Math.floor(mins / 60),
+    });
+  if (dayKey(ms) === dayKey(now - 86_400_000))
+    return i18nT('downloads.format.relYesterday', { defaultValue: 'yesterday' });
   const days = Math.round((now - ms) / 86_400_000);
-  if (days < 7) return `${days} days ago`;
-  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  if (days < 7)
+    return i18nT('downloads.format.relDays', { defaultValue: '{{days}} days ago', days });
+  return new Date(ms).toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });
 }
 
 /** a step's time: the clock if it was today, otherwise the day. */
@@ -156,11 +164,19 @@ export function transferLine(dl: AdlDownload): string {
   if (!d) return '';
   const bits: string[] = [];
   if (d.size)
-    bits.push(d.bytes ? `${formatBytes(d.bytes)} of ${formatBytes(d.size)}` : formatBytes(d.size));
+    bits.push(
+      d.bytes
+        ? i18nT('downloads.format.bytesOf', {
+            defaultValue: '{{got}} of {{total}}',
+            got: formatBytes(d.bytes),
+            total: formatBytes(d.size),
+          })
+        : formatBytes(d.size),
+    );
   const speed = formatSpeed(d.speed);
   if (speed) bits.push(speed);
   const eta = transferEta(dl);
-  if (eta) bits.push(`${eta} left`);
+  if (eta) bits.push(i18nT('downloads.format.timeLeft', { defaultValue: '{{eta}} left', eta }));
   return bits.join(' · ');
 }
 
@@ -174,13 +190,39 @@ export function transferEta(dl: AdlDownload): string {
 
 function searchLine(dl: AdlDownload): string {
   const d = dl.live_detail;
-  if (!d) return 'Looking for a match';
+  if (!d) return i18nT('downloads.format.searchLooking', { defaultValue: 'Looking for a match' });
   const bits: string[] = [];
-  if (d.source) bits.push(`Trying ${d.source}`);
-  if (d.query_count) bits.push(`query ${(d.query_index ?? 0) + 1} of ${d.query_count}`);
-  if (d.results != null) bits.push(`${d.results} result${d.results === 1 ? '' : 's'} so far`);
-  let line = bits.join(' · ') || 'Looking for a match';
-  if (d.exhausted_sources?.length) line += `. Nothing usable on ${d.exhausted_sources.join(', ')}.`;
+  if (d.source)
+    bits.push(
+      i18nT('downloads.format.searchTrying', {
+        defaultValue: 'Trying {{source}}',
+        source: d.source,
+      }),
+    );
+  if (d.query_count)
+    bits.push(
+      i18nT('downloads.format.searchQuery', {
+        defaultValue: 'query {{index}} of {{total}}',
+        index: (d.query_index ?? 0) + 1,
+        total: d.query_count,
+      }),
+    );
+  if (d.results != null)
+    bits.push(
+      i18nT('downloads.format.searchResults', {
+        count: d.results,
+        defaultValue_one: '{{count}} result so far',
+        defaultValue_other: '{{count}} results so far',
+      }),
+    );
+  let line =
+    bits.join(' · ') ||
+    i18nT('downloads.format.searchLooking', { defaultValue: 'Looking for a match' });
+  if (d.exhausted_sources?.length)
+    line += i18nT('downloads.format.searchNothingUsable', {
+      defaultValue: '. Nothing usable on {{sources}}.',
+      sources: d.exhausted_sources.join(', '),
+    });
   return line;
 }
 
@@ -188,14 +230,32 @@ function foundLine(dl: AdlDownload, detail?: AdlTaskDetail | null): string {
   const d = dl.live_detail;
   const bits: string[] = [];
   if (d?.candidate_count)
-    bits.push(`candidate ${(d.candidate_index ?? 0) + 1} of ${d.candidate_count}`);
+    bits.push(
+      i18nT('downloads.format.candidate', {
+        defaultValue: 'candidate {{index}} of {{total}}',
+        index: (d.candidate_index ?? 0) + 1,
+        total: d.candidate_count,
+      }),
+    );
   if (d?.picked?.quality) bits.push(d.picked.quality.toUpperCase());
   const conf = d?.picked?.confidence;
   // the engine sends 0..1; guard a percent anyway so it can't read 9600%
-  if (conf != null && conf > 0) bits.push(`${Math.round(conf <= 1 ? conf * 100 : conf)}% match`);
+  if (conf != null && conf > 0)
+    bits.push(
+      i18nT('downloads.format.matchPercent', {
+        defaultValue: '{{percent}}% match',
+        percent: Math.round(conf <= 1 ? conf * 100 : conf),
+      }),
+    );
   const dec = detail?.decision;
   if (!bits.length && dec?.accepted_total != null) {
-    bits.push(`${dec.accepted_total} passed, ${dec.rejected_total || 0} rejected`);
+    bits.push(
+      i18nT('downloads.format.passedRejected', {
+        defaultValue: '{{passed}} passed, {{rejected}} rejected',
+        passed: dec.accepted_total,
+        rejected: dec.rejected_total || 0,
+      }),
+    );
   }
   return bits.join(' · ');
 }
@@ -203,15 +263,37 @@ function foundLine(dl: AdlDownload, detail?: AdlTaskDetail | null): string {
 function downloadingLine(dl: AdlDownload): string {
   const d = dl.live_detail;
   if (d?.slskd_state && /queued/i.test(d.slskd_state)) {
-    const who = d.username ? `${d.username}'s` : "the peer's";
-    const waited = d.queued_seconds ? ` for ${formatDuration(d.queued_seconds)}` : '';
-    return `Waiting in ${who} queue${waited}`;
+    const waiting = d.username
+      ? i18nT('downloads.format.waitingInUserQueue', {
+          defaultValue: "Waiting in {{user}}'s queue",
+          user: d.username,
+        })
+      : i18nT('downloads.format.waitingInPeerQueue', {
+          defaultValue: "Waiting in the peer's queue",
+        });
+    return d.queued_seconds
+      ? i18nT('downloads.format.waitingFor', {
+          defaultValue: '{{waiting}} for {{duration}}',
+          waiting,
+          duration: formatDuration(d.queued_seconds),
+        })
+      : waiting;
   }
   const line = transferLine(dl);
   const peer = d?.picked;
   const bits = [line];
-  if (peer?.free_upload_slots != null) bits.push(`${peer.free_upload_slots} free slots`);
-  return bits.filter(Boolean).join(' · ') || 'Starting the transfer';
+  if (peer?.free_upload_slots != null)
+    bits.push(
+      i18nT('downloads.format.freeSlots', {
+        count: peer.free_upload_slots,
+        defaultValue_one: '{{count}} free slot',
+        defaultValue_other: '{{count}} free slots',
+      }),
+    );
+  return (
+    bits.filter(Boolean).join(' · ') ||
+    i18nT('downloads.format.startingTransfer', { defaultValue: 'Starting the transfer' })
+  );
 }
 
 function verifyStep(dl: AdlDownload, detail?: AdlTaskDetail | null): JourneyStep | null {
@@ -220,42 +302,59 @@ function verifyStep(dl: AdlDownload, detail?: AdlTaskDetail | null): JourneyStep
       return {
         key: 'verify',
         state: 'done',
-        title: 'Verified',
-        detail: 'AcoustID fingerprint matched',
+        title: i18nT('downloads.format.verifyVerified', { defaultValue: 'Verified' }),
+        detail: i18nT('downloads.format.verifyMatchDetail', {
+          defaultValue: 'AcoustID fingerprint matched',
+        }),
       };
     case 'human_verified':
       return {
         key: 'verify',
         state: 'done',
-        title: 'You verified it',
-        detail: 'The AcoustID scanner skips it now',
+        title: i18nT('downloads.format.verifyHuman', { defaultValue: 'You verified it' }),
+        detail: i18nT('downloads.format.verifyHumanDetail', {
+          defaultValue: 'The AcoustID scanner skips it now',
+        }),
       };
     case 'id_matched':
       return {
         key: 'verify',
         state: 'done',
-        title: 'Matched by ID',
-        detail: 'AcoustID has no entry for this song. Its MusicBrainz ID and length match.',
+        title: i18nT('downloads.format.verifyIdMatched', { defaultValue: 'Matched by ID' }),
+        detail: i18nT('downloads.format.verifyIdDetail', {
+          defaultValue: 'AcoustID has no entry for this song. Its MusicBrainz ID and length match.',
+        }),
       };
     case 'unverified':
       return {
         key: 'verify',
         state: 'warn',
-        title: "AcoustID couldn't confirm it",
-        detail: "Imported anyway, so it's waiting in Review.",
+        title: i18nT('downloads.format.verifyUnverified', {
+          defaultValue: "AcoustID couldn't confirm it",
+        }),
+        detail: i18nT('downloads.format.verifyUnverifiedDetail', {
+          defaultValue: "Imported anyway, so it's waiting in Review.",
+        }),
       };
     case 'force_imported':
       return {
         key: 'verify',
         state: 'warn',
-        title: 'Force-imported',
-        detail: 'Kept as the best available copy after repeated mismatches.',
+        title: i18nT('downloads.format.verifyForced', { defaultValue: 'Force-imported' }),
+        detail: i18nT('downloads.format.verifyForcedDetail', {
+          defaultValue: 'Kept as the best available copy after repeated mismatches.',
+        }),
       };
     default: {
       const result = dl.acoustid_result || detail?.acoustid_result;
       // no verdict at all means acoustid is off for this install. no step.
       return result
-        ? { key: 'verify', state: 'done', title: 'Checked', detail: `AcoustID: ${result}` }
+        ? {
+            key: 'verify',
+            state: 'done',
+            title: i18nT('downloads.format.verifyChecked', { defaultValue: 'Checked' }),
+            detail: `AcoustID: ${result}`,
+          }
         : null;
     }
   }
@@ -282,14 +381,25 @@ export function musicJourney(
       {
         key: 'owned',
         state: 'done',
-        title: 'Already in your library',
-        detail: 'Nothing to download',
+        title: i18nT('downloads.format.alreadyInLibrary', {
+          defaultValue: 'Already in your library',
+        }),
+        detail: i18nT('downloads.format.nothingToDownload', {
+          defaultValue: 'Nothing to download',
+        }),
         time: at,
       },
     ];
   }
   if (dl.status === 'cancelled') {
-    return [{ key: 'cancel', state: 'fail', title: 'Cancelled', time: at }];
+    return [
+      {
+        key: 'cancel',
+        state: 'fail',
+        title: i18nT('downloads.format.cancelled', { defaultValue: 'Cancelled' }),
+        time: at,
+      },
+    ];
   }
 
   const cls = statusClass(dl.status);
@@ -300,16 +410,34 @@ export function musicJourney(
       {
         key: 'search',
         state: 'done',
-        title: source ? `Found on ${source}` : 'Found',
+        title: source
+          ? i18nT('downloads.format.foundOn', {
+              defaultValue: 'Found on {{source}}',
+              source,
+            })
+          : i18nT('downloads.format.found', { defaultValue: 'Found' }),
         detail: dl.live_detail?.release_title,
       },
-      { key: 'download', state: 'done', title: 'Downloaded' },
+      {
+        key: 'download',
+        state: 'done',
+        title: i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
+      },
       held
-        ? { key: 'import', state: 'warn', title: 'Import held', detail: held, time: at }
+        ? {
+            key: 'import',
+            state: 'warn',
+            title: i18nT('downloads.format.importHeld', { defaultValue: 'Import held' }),
+            detail: held,
+            time: at,
+          }
         : {
             key: 'import',
             state: 'now',
-            title: dl.status === 'staged' ? 'Matching tracks' : 'Importing',
+            title:
+              dl.status === 'staged'
+                ? i18nT('downloads.format.matchingTracks', { defaultValue: 'Matching tracks' })
+                : i18nT('downloads.format.importing', { defaultValue: 'Importing' }),
             time: at,
           },
     ];
@@ -319,30 +447,63 @@ export function musicJourney(
       {
         key: 'search',
         state: 'now',
-        title: 'Waiting its turn',
-        detail: 'Starts when a download slot frees up',
+        title: i18nT('downloads.format.waitingTurn', { defaultValue: 'Waiting its turn' }),
+        detail: i18nT('downloads.format.waitingTurnDetail', {
+          defaultValue: 'Starts when a download slot frees up',
+        }),
       },
-      { key: 'download', state: 'todo', title: 'Download' },
-      { key: 'import', state: 'todo', title: 'Import to library' },
+      {
+        key: 'download',
+        state: 'todo',
+        title: i18nT('downloads.format.download', { defaultValue: 'Download' }),
+      },
+      {
+        key: 'import',
+        state: 'todo',
+        title: i18nT('downloads.format.importToLibrary', { defaultValue: 'Import to library' }),
+      },
     ];
   }
   if (dl.status === 'searching') {
     return [
-      { key: 'search', state: 'now', title: 'Searching', detail: searchLine(dl), time: at },
-      { key: 'download', state: 'todo', title: 'Download' },
-      { key: 'import', state: 'todo', title: 'Import to library' },
+      {
+        key: 'search',
+        state: 'now',
+        title: i18nT('downloads.format.searching', { defaultValue: 'Searching' }),
+        detail: searchLine(dl),
+        time: at,
+      },
+      {
+        key: 'download',
+        state: 'todo',
+        title: i18nT('downloads.format.download', { defaultValue: 'Download' }),
+      },
+      {
+        key: 'import',
+        state: 'todo',
+        title: i18nT('downloads.format.importToLibrary', { defaultValue: 'Import to library' }),
+      },
     ];
   }
   if (dl.status === 'not_found') {
     const counts = detail?.decision?.rejected_counts;
-    const why = counts && Object.keys(counts).length ? `Rejected: ${rejectionSummary(counts)}` : '';
+    const why =
+      counts && Object.keys(counts).length
+        ? i18nT('downloads.format.rejectedSummary', {
+            defaultValue: 'Rejected: {{summary}}',
+            summary: rejectionSummary(counts),
+          })
+        : '';
     return [
       {
         key: 'search',
         state: 'fail',
-        title: 'Nothing matched',
+        title: i18nT('downloads.format.nothingMatched', { defaultValue: 'Nothing matched' }),
         detail:
-          sentences([dl.error || detail?.reason || '', why]) || 'No source had a file that fit.',
+          sentences([dl.error || detail?.reason || '', why]) ||
+          i18nT('downloads.format.nothingMatchedDetail', {
+            defaultValue: 'No source had a file that fit.',
+          }),
         time: at,
       },
     ];
@@ -351,7 +512,9 @@ export function musicJourney(
   const found: JourneyStep = {
     key: 'search',
     state: 'done',
-    title: source ? `Found on ${source}` : 'Found',
+    title: source
+      ? i18nT('downloads.format.foundOn', { defaultValue: 'Found on {{source}}', source })
+      : i18nT('downloads.format.found', { defaultValue: 'Found' }),
     detail: foundLine(dl, detail) || undefined,
   };
 
@@ -361,23 +524,37 @@ export function musicJourney(
       {
         key: 'download',
         state: 'now',
-        title: 'Downloading',
+        title: i18nT('downloads.format.downloading', { defaultValue: 'Downloading' }),
         detail: downloadingLine(dl),
         time: at,
       },
-      { key: 'verify', state: 'todo', title: 'Verify' },
-      { key: 'import', state: 'todo', title: 'Import to library' },
+      {
+        key: 'verify',
+        state: 'todo',
+        title: i18nT('downloads.format.verify', { defaultValue: 'Verify' }),
+      },
+      {
+        key: 'import',
+        state: 'todo',
+        title: i18nT('downloads.format.importToLibrary', { defaultValue: 'Import to library' }),
+      },
     ];
   }
   if (dl.status === 'post_processing') {
     return [
       found,
-      { key: 'download', state: 'done', title: 'Downloaded' },
+      {
+        key: 'download',
+        state: 'done',
+        title: i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
+      },
       {
         key: 'verify',
         state: 'now',
-        title: 'Checking the file',
-        detail: 'Verifying, tagging and moving it into place',
+        title: i18nT('downloads.format.checkingFile', { defaultValue: 'Checking the file' }),
+        detail: i18nT('downloads.format.checkingFileDetail', {
+          defaultValue: 'Verifying, tagging and moving it into place',
+        }),
         time: at,
       },
     ];
@@ -390,12 +567,20 @@ export function musicJourney(
     if (quarantined) {
       return [
         found,
-        { key: 'download', state: 'done', title: 'Downloaded' },
+        {
+          key: 'download',
+          state: 'done',
+          title: i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
+        },
         {
           key: 'verify',
           state: 'fail',
-          title: 'Quarantined',
-          detail: reason || 'The file failed its checks',
+          title: i18nT('downloads.format.quarantined', { defaultValue: 'Quarantined' }),
+          detail:
+            reason ||
+            i18nT('downloads.format.quarantinedDetail', {
+              defaultValue: 'The file failed its checks',
+            }),
           time: at,
         },
       ];
@@ -405,7 +590,7 @@ export function musicJourney(
       {
         key: 'download',
         state: 'fail',
-        title: 'Download failed',
+        title: i18nT('downloads.format.downloadFailed', { defaultValue: 'Download failed' }),
         detail: reason || undefined,
         time: at,
       },
@@ -418,7 +603,12 @@ export function musicJourney(
     {
       key: 'download',
       state: 'done',
-      title: source ? `Downloaded from ${source}` : 'Downloaded',
+      title: source
+        ? i18nT('downloads.format.downloadedFrom', {
+            defaultValue: 'Downloaded from {{source}}',
+            source,
+          })
+        : i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
       detail: formatTag(quality) || undefined,
     },
   ];
@@ -428,8 +618,16 @@ export function musicJourney(
   steps.push({
     key: 'import',
     state: 'done',
-    title: dl.event_type === 'podcast' ? 'Saved' : 'Imported',
-    detail: dl.event_type === 'podcast' ? undefined : 'Tagged and placed in your library',
+    title:
+      dl.event_type === 'podcast'
+        ? i18nT('downloads.format.saved', { defaultValue: 'Saved' })
+        : i18nT('downloads.format.imported', { defaultValue: 'Imported' }),
+    detail:
+      dl.event_type === 'podcast'
+        ? undefined
+        : i18nT('downloads.format.importedDetail', {
+            defaultValue: 'Tagged and placed in your library',
+          }),
     time: stepTime(imported, now),
   });
   return steps;
@@ -460,11 +658,23 @@ export function vdlTransferLine(d: VdlDownload): string {
   if (d.size_bytes) {
     const got = (d.size_bytes * pct) / 100;
     bits.push(
-      got > 0 ? `${vdlFmtSize(got)} of ${vdlFmtSize(d.size_bytes)}` : vdlFmtSize(d.size_bytes),
+      got > 0
+        ? i18nT('downloads.format.bytesOf', {
+            defaultValue: '{{got}} of {{total}}',
+            got: vdlFmtSize(got),
+            total: vdlFmtSize(d.size_bytes),
+          })
+        : vdlFmtSize(d.size_bytes),
     );
   }
   if (d.speed_bps) bits.push(vdlFmtSpeed(d.speed_bps));
-  if (d.eta_seconds && d.eta_seconds > 0) bits.push(`${formatDuration(d.eta_seconds)} left`);
+  if (d.eta_seconds && d.eta_seconds > 0)
+    bits.push(
+      i18nT('downloads.format.timeLeft', {
+        defaultValue: '{{eta}} left',
+        eta: formatDuration(d.eta_seconds),
+      }),
+    );
   return bits.join(' · ');
 }
 
@@ -478,14 +688,25 @@ export function videoJourney(d: VdlDownload, now: number): JourneyStep[] {
 
   const grabDetail = [
     d.release_title,
-    backups ? `${backups} backup release${backups === 1 ? '' : 's'} lined up` : '',
+    backups
+      ? i18nT('downloads.format.backupsLinedUp', {
+          count: backups,
+          defaultValue_one: '{{count}} backup release lined up',
+          defaultValue_other: '{{count}} backup releases lined up',
+        })
+      : '',
   ]
     .filter(Boolean)
     .join(' · ');
   const grabbed: JourneyStep = {
     key: 'grab',
     state: 'done',
-    title: d.username ? `Grabbed from ${d.username}` : 'Grabbed',
+    title: d.username
+      ? i18nT('downloads.format.grabbedFrom', {
+          defaultValue: 'Grabbed from {{user}}',
+          user: d.username,
+        })
+      : i18nT('downloads.format.grabbed', { defaultValue: 'Grabbed' }),
     detail: grabDetail || undefined,
     time: grabbedAt,
   };
@@ -493,21 +714,51 @@ export function videoJourney(d: VdlDownload, now: number): JourneyStep[] {
   switch (d.status) {
     case 'queued':
       return [
-        { key: 'grab', state: 'now', title: 'Waiting for a free slot', time: grabbedAt },
-        { key: 'download', state: 'todo', title: 'Download' },
-        { key: 'import', state: 'todo', title: 'Import to library' },
+        {
+          key: 'grab',
+          state: 'now',
+          title: i18nT('downloads.format.waitingFreeSlot', {
+            defaultValue: 'Waiting for a free slot',
+          }),
+          time: grabbedAt,
+        },
+        {
+          key: 'download',
+          state: 'todo',
+          title: i18nT('downloads.format.download', { defaultValue: 'Download' }),
+        },
+        {
+          key: 'import',
+          state: 'todo',
+          title: i18nT('downloads.format.importToLibrary', { defaultValue: 'Import to library' }),
+        },
       ];
     case 'searching':
       return [
         {
           key: 'grab',
           state: 'now',
-          title: 'Looking for another release',
-          detail: tried ? `${tried} tried so far` : undefined,
+          title: i18nT('downloads.format.lookingAnotherRelease', {
+            defaultValue: 'Looking for another release',
+          }),
+          detail: tried
+            ? i18nT('downloads.format.triedSoFar', {
+                defaultValue: '{{n}} tried so far',
+                n: tried,
+              })
+            : undefined,
           time: grabbedAt,
         },
-        { key: 'download', state: 'todo', title: 'Download' },
-        { key: 'import', state: 'todo', title: 'Import to library' },
+        {
+          key: 'download',
+          state: 'todo',
+          title: i18nT('downloads.format.download', { defaultValue: 'Download' }),
+        },
+        {
+          key: 'import',
+          state: 'todo',
+          title: i18nT('downloads.format.importToLibrary', { defaultValue: 'Import to library' }),
+        },
       ];
     case 'downloading': {
       const moved = parseStamp(d.progress_at);
@@ -517,26 +768,51 @@ export function videoJourney(d: VdlDownload, now: number): JourneyStep[] {
         {
           key: 'download',
           state: 'now',
-          title: stale ? 'Downloading, but stuck' : 'Downloading',
+          title: stale
+            ? i18nT('downloads.format.downloadingStuck', {
+                defaultValue: 'Downloading, but stuck',
+              })
+            : i18nT('downloads.format.downloading', { defaultValue: 'Downloading' }),
           detail:
-            [vdlTransferLine(d), stale ? `no progress since ${clockTime(moved)}` : '']
+            [
+              vdlTransferLine(d),
+              stale
+                ? i18nT('downloads.format.noProgressSince', {
+                    defaultValue: 'no progress since {{time}}',
+                    time: clockTime(moved),
+                  })
+                : '',
+            ]
               .filter(Boolean)
               .join(' · ') || undefined,
         },
-        { key: 'import', state: 'todo', title: 'Import to library' },
+        {
+          key: 'import',
+          state: 'todo',
+          title: i18nT('downloads.format.importToLibrary', { defaultValue: 'Import to library' }),
+        },
       ];
     }
     case 'importing': {
       const pct = Math.round(Number(d.import_progress) || 0);
       const what =
         d.import_phase === 'merging'
-          ? 'Merging video and audio'
+          ? i18nT('downloads.format.mergingAv', { defaultValue: 'Merging video and audio' })
           : d.import_phase === 'moving' && pct > 0
-            ? `Moving into your library, ${pct}%`
-            : 'Moving into your library';
+            ? i18nT('downloads.format.movingIntoLibraryPct', {
+                defaultValue: 'Moving into your library, {{percent}}%',
+                percent: pct,
+              })
+            : i18nT('downloads.format.movingIntoLibrary', {
+                defaultValue: 'Moving into your library',
+              });
       return [
         grabbed,
-        { key: 'download', state: 'done', title: 'Downloaded' },
+        {
+          key: 'download',
+          state: 'done',
+          title: i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
+        },
         { key: 'import', state: 'now', title: what },
       ];
     }
@@ -546,17 +822,21 @@ export function videoJourney(d: VdlDownload, now: number): JourneyStep[] {
         {
           key: 'download',
           state: 'done',
-          title: 'Downloaded',
+          title: i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
           detail: d.size_bytes ? vdlFmtSize(d.size_bytes) : undefined,
         },
         {
           key: 'import',
           state: d.upgrade_watch ? 'warn' : 'done',
-          title: 'In your library',
+          title: i18nT('downloads.format.inYourLibrary', { defaultValue: 'In your library' }),
           detail: d.upgrade_watch
-            ? 'Below your quality cutoff, still watching for a better copy'
+            ? i18nT('downloads.format.upgradeWatching', {
+                defaultValue: 'Below your quality cutoff, still watching for a better copy',
+              })
             : ctx.season != null
-              ? 'Filed with the rest of the season'
+              ? i18nT('downloads.format.filedWithSeason', {
+                  defaultValue: 'Filed with the rest of the season',
+                })
               : undefined,
           time: endedAt,
         },
@@ -564,26 +844,46 @@ export function videoJourney(d: VdlDownload, now: number): JourneyStep[] {
     case 'import_failed':
       return [
         grabbed,
-        { key: 'download', state: 'done', title: 'Downloaded' },
+        {
+          key: 'download',
+          state: 'done',
+          title: i18nT('downloads.format.downloaded', { defaultValue: 'Downloaded' }),
+        },
         {
           key: 'import',
           state: 'fail',
-          title: "Couldn't import it",
+          title: i18nT('downloads.format.importFailed', { defaultValue: "Couldn't import it" }),
           detail: d.error || undefined,
           time: endedAt,
         },
       ];
     case 'cancelled':
-      return [grabbed, { key: 'download', state: 'fail', title: 'Cancelled', time: endedAt }];
+      return [
+        grabbed,
+        {
+          key: 'download',
+          state: 'fail',
+          title: i18nT('downloads.format.cancelled', { defaultValue: 'Cancelled' }),
+          time: endedAt,
+        },
+      ];
     default:
       return [
         grabbed,
         {
           key: 'download',
           state: 'fail',
-          title: 'Download failed',
+          title: i18nT('downloads.format.downloadFailed', { defaultValue: 'Download failed' }),
           detail:
-            [d.error, Number(d.attempts) > 1 ? `${d.attempts} attempts` : '']
+            [
+              d.error,
+              Number(d.attempts) > 1
+                ? i18nT('downloads.format.attempts', {
+                    defaultValue: '{{n}} attempts',
+                    n: d.attempts,
+                  })
+                : '',
+            ]
               .filter(Boolean)
               .join(' · ') || undefined,
           time: endedAt,

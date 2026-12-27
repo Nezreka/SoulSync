@@ -4,6 +4,10 @@
  * its own — several are arithmetic that is easy to get subtly wrong.
  */
 
+import type { TFunction } from 'i18next';
+
+import { t as i18nT } from '@/i18n';
+
 import type { RateSample } from './-adl.helpers';
 import type { AdlBatch, AdlDownload } from './-adl.types';
 
@@ -47,6 +51,7 @@ export function batchSummary(
   activeBatches: AdlBatch[],
   samplesFor: (batchId: string) => RateSample[],
   now: number,
+  t: TFunction = i18nT,
 ): BatchSummary | null {
   if (!activeBatches.length) return null;
 
@@ -69,14 +74,37 @@ export function batchSummary(
     }
   }
 
-  const parts = [`${activeBatches.length} batch${activeBatches.length === 1 ? '' : 'es'}`];
-  if (downloading) parts.push(`${downloading} downloading`);
-  if (queued) parts.push(`${queued} queued`);
+  const parts = [
+    t('downloads.batch.summaryBatches', {
+      count: activeBatches.length,
+      defaultValue_one: '{{count}} batch',
+      defaultValue_other: '{{count}} batches',
+    }),
+  ];
+  if (downloading) {
+    parts.push(
+      t('downloads.batch.summaryDownloading', {
+        defaultValue: '{{number}} downloading',
+        number: downloading,
+      }),
+    );
+  }
+  if (queued) {
+    parts.push(
+      t('downloads.batch.summaryQueued', { defaultValue: '{{number}} queued', number: queued }),
+    );
+  }
   if (bundleSpeed) parts.push(bundleSpeed);
 
   return {
     main: parts.join(' · '),
-    eta: rate > 0 && remaining > 0 ? `~${formatDuration(remaining / rate)} left` : '',
+    eta:
+      rate > 0 && remaining > 0
+        ? t('downloads.batch.etaLeft', {
+            defaultValue: '~{{duration}} left',
+            duration: formatDuration(remaining / rate),
+          })
+        : '',
   };
 }
 
@@ -94,7 +122,7 @@ export interface PhaseDisplay {
  * rest here — labelling those as analysing made 26 parked batches look like 26
  * running ones.
  */
-export function phaseDisplay(batch: AdlBatch): PhaseDisplay {
+export function phaseDisplay(batch: AdlBatch, t: TFunction = i18nT): PhaseDisplay {
   const total = batch.total || 1;
   const isAudiobook =
     batch.playlist_id === 'audiobooks' ||
@@ -103,39 +131,70 @@ export function phaseDisplay(batch: AdlBatch): PhaseDisplay {
   const isVideo = batch.batch_type === 'music_video';
   // clients-tab matches are whole downloads (an album, a track), not tracks
   const isMatch = batch.batch_type === 'client_match';
-  const unit = isAudiobook
-    ? total === 1
-      ? 'book'
-      : 'books'
-    : isVideo
-      ? total === 1
-        ? 'video'
-        : 'videos'
-      : isMatch
-        ? total === 1
-          ? 'download'
-          : 'downloads'
-        : 'tracks';
+  // the noun follows the number it sits next to: the total in "5/10 tracks",
+  // the finished count in "Done — 1 track"
+  const unitFor = (n: number) =>
+    isAudiobook
+      ? t('downloads.batch.unitBook', {
+          count: n,
+          defaultValue_one: 'book',
+          defaultValue_other: 'books',
+        })
+      : isVideo
+        ? t('downloads.batch.unitVideo', {
+            count: n,
+            defaultValue_one: 'video',
+            defaultValue_other: 'videos',
+          })
+        : isMatch
+          ? t('downloads.batch.unitDownload', {
+              count: n,
+              defaultValue_one: 'download',
+              defaultValue_other: 'downloads',
+            })
+          : t('downloads.batch.unitTrack', {
+              count: n,
+              defaultValue_one: 'track',
+              defaultValue_other: 'tracks',
+            });
   switch (batch.phase) {
     case 'queued':
-      return { text: 'Queued', icon: 'hourglass' };
+      return {
+        text: t('downloads.batch.phaseQueued', { defaultValue: 'Queued' }),
+        icon: 'hourglass',
+      };
     case 'analysis':
       // a video batch spends this phase working out who it is by, not analysing a list
-      return { text: isVideo ? 'Matching...' : 'Analyzing...', icon: 'spinner' };
+      return {
+        text: isVideo
+          ? t('downloads.batch.phaseMatching', { defaultValue: 'Matching...' })
+          : t('downloads.batch.phaseAnalyzing', { defaultValue: 'Analyzing...' }),
+        icon: 'spinner',
+      };
     case 'album_downloading':
-      return { text: bundleProgressText(batch.album_bundle), icon: 'spinner' };
+      return { text: bundleProgressText(batch.album_bundle, t), icon: 'spinner' };
     case 'downloading':
       return {
-        text: `${batch.completed}/${total} ${unit}`,
+        text: `${batch.completed}/${total} ${unitFor(total)}`,
         // No spinner when nothing is actually in flight.
         icon: batch.active > 0 ? 'spinner' : null,
       };
     case 'complete':
-      return { text: `Done — ${batch.completed} ${unit}`, icon: 'check' };
+      return {
+        text: t('downloads.batch.phaseDone', {
+          defaultValue: 'Done — {{completed}} {{unit}}',
+          completed: batch.completed,
+          unit: unitFor(batch.completed),
+        }),
+        icon: 'check',
+      };
     case 'cancelled':
-      return { text: 'Cancelled', icon: null };
+      return {
+        text: t('downloads.batch.phaseCancelled', { defaultValue: 'Cancelled' }),
+        icon: null,
+      };
     case 'error':
-      return { text: 'Error', icon: null };
+      return { text: t('downloads.batch.phaseError', { defaultValue: 'Error' }), icon: null };
     default:
       return { text: batch.phase, icon: null };
   }
@@ -175,7 +234,7 @@ export interface StatChip {
 }
 
 /** Only non-zero counts get a chip, so an idle batch shows none. */
-export function statChips(batch: AdlBatch): StatChip[] {
+export function statChips(batch: AdlBatch, t: TFunction = i18nT): StatChip[] {
   const chips: StatChip[] = [];
   if (batch.completed)
     chips.push({ className: 'adl-chip adl-chip-done', text: `✓ ${batch.completed}` });
@@ -183,7 +242,13 @@ export function statChips(batch: AdlBatch): StatChip[] {
   if (batch.active)
     chips.push({ className: 'adl-chip adl-chip-active', text: `↓ ${batch.active}` });
   if (batch.queued)
-    chips.push({ className: 'adl-chip adl-chip-queued', text: `${batch.queued} queued` });
+    chips.push({
+      className: 'adl-chip adl-chip-queued',
+      text: t('downloads.batch.chipQueued', {
+        defaultValue: '{{number}} queued',
+        number: batch.queued,
+      }),
+    });
   return chips;
 }
 
@@ -194,12 +259,33 @@ export function statChips(batch: AdlBatch): StatChip[] {
  * green ✓ pill read as noise. Zero counts are dropped so an untouched batch
  * says nothing.
  */
-export function statLine(batch: AdlBatch): string {
+export function statLine(batch: AdlBatch, t: TFunction = i18nT): string {
   const parts: string[] = [];
-  if (batch.completed) parts.push(`${batch.completed} done`);
-  if (batch.failed) parts.push(`${batch.failed} failed`);
-  if (batch.active) parts.push(`${batch.active} active`);
-  if (batch.queued) parts.push(`${batch.queued} queued`);
+  if (batch.completed)
+    parts.push(
+      t('downloads.batch.statDone', { defaultValue: '{{number}} done', number: batch.completed }),
+    );
+  if (batch.failed)
+    parts.push(
+      t('downloads.batch.statFailed', {
+        defaultValue: '{{number}} failed',
+        number: batch.failed,
+      }),
+    );
+  if (batch.active)
+    parts.push(
+      t('downloads.batch.statActive', {
+        defaultValue: '{{number}} active',
+        number: batch.active,
+      }),
+    );
+  if (batch.queued)
+    parts.push(
+      t('downloads.batch.statQueued', {
+        defaultValue: '{{number}} queued',
+        number: batch.queued,
+      }),
+    );
   return parts.join(' · ');
 }
 
@@ -226,17 +312,29 @@ export interface TrackRowState {
 }
 
 /** The right-hand state marker on an expanded batch's track row. */
-export function trackRowState(track: AdlDownload, statusClassOf: string): TrackRowState {
+export function trackRowState(
+  track: AdlDownload,
+  statusClassOf: string,
+  t: TFunction = i18nT,
+): TrackRowState {
   const progress = track.progress || 0;
   if (track.status === 'downloading' && progress > 0) {
     return { text: `${Math.round(progress)}%`, spinner: false };
   }
   if (track.status === 'searching') return { text: null, spinner: true };
   if (track.status === 'post_processing')
-    return { text: 'proc', spinner: false, title: 'Processing' };
+    return {
+      text: t('downloads.batch.trackProc', { defaultValue: 'proc' }),
+      spinner: false,
+      title: t('downloads.batch.trackProcessing', { defaultValue: 'Processing' }),
+    };
   if (statusClassOf === 'completed') return { text: '✓', spinner: false };
   if (statusClassOf === 'failed') {
-    return { text: '✗', spinner: false, title: track.error || 'Failed' };
+    return {
+      text: '✗',
+      spinner: false,
+      title: track.error || t('downloads.batch.trackFailed', { defaultValue: 'Failed' }),
+    };
   }
   return { text: '·', spinner: false };
 }
@@ -247,14 +345,23 @@ export function showTrackProgressBar(track: AdlDownload): boolean {
 }
 
 /** `3d ago` / `5h ago` / `just now`; '' when there is no timestamp. */
-export function historyAgo(completedAt: string | undefined, now: number): string {
+export function historyAgo(
+  completedAt: string | undefined,
+  now: number,
+  t: TFunction = i18nT,
+): string {
   if (!completedAt) return '';
   const then = new Date(completedAt).getTime();
   if (!Number.isFinite(then)) return '';
   const hours = Math.floor((now - then) / 3_600_000);
-  if (hours < 1) return 'just now';
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  if (hours < 1) return t('downloads.batch.historyJustNow', { defaultValue: 'just now' });
+  if (hours < 24) {
+    return t('downloads.batch.historyHoursAgo', { defaultValue: '{{hours}}h ago', hours });
+  }
+  return t('downloads.batch.historyDaysAgo', {
+    defaultValue: '{{days}}d ago',
+    days: Math.floor(hours / 24),
+  });
 }
 
 /** Source → dot colour on a history row; unknown sources get plain white. */

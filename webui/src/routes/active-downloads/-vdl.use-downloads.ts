@@ -10,6 +10,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { VdlDownload, VdlFilter, VdlMeta, VdlView, VdlYtMeta } from './-vdl.types';
 
 import { videoDownloadsFeed } from './-dl.feed';
@@ -296,8 +298,14 @@ export function useVideoDownloads(): VdlDownloadsController {
   const retryOne = useCallback(
     async (id: number) => {
       const res = await retryVideoDownload(id);
-      if (okOf(res)) toast('Retrying', 'info');
-      else toast(res?.error || 'Retry failed', 'error');
+      if (okOf(res))
+        toast(i18nT('downloads.vdlDownloads.retrying', { defaultValue: 'Retrying' }), 'info');
+      else
+        toast(
+          res?.error ||
+            i18nT('downloads.vdlDownloads.retryFailed', { defaultValue: 'Retry failed' }),
+          'error',
+        );
       await refresh();
     },
     [refresh],
@@ -313,20 +321,33 @@ export function useVideoDownloads(): VdlDownloadsController {
     async (d: VdlDownload) => {
       const res = await blockVideoRelease(d.id);
       if (!okOf(res)) {
-        toast(res?.error || 'Could not block that release', 'error');
+        toast(
+          res?.error ||
+            i18nT('downloads.vdlDownloads.couldNotBlockRelease', {
+              defaultValue: 'Could not block that release',
+            }),
+          'error',
+        );
         await refresh();
         return;
       }
       if (d.status === 'failed') {
         const r2 = await retryVideoDownload(d.id, true);
         const msg = !okOf(r2)
-          ? 'Release blocked'
+          ? i18nT('downloads.vdlDownloads.releaseBlocked', { defaultValue: 'Release blocked' })
           : r2?.wishlist_search
-            ? 'Release blocked — searching for another release'
-            : 'Release blocked — retrying with another';
+            ? i18nT('downloads.vdlDownloads.releaseBlockedSearching', {
+                defaultValue: 'Release blocked — searching for another release',
+              })
+            : i18nT('downloads.vdlDownloads.releaseBlockedRetrying', {
+                defaultValue: 'Release blocked — retrying with another',
+              });
         toast(msg, 'success');
       } else {
-        toast('Release blocked', 'success');
+        toast(
+          i18nT('downloads.vdlDownloads.releaseBlocked', { defaultValue: 'Release blocked' }),
+          'success',
+        );
       }
       await refresh();
     },
@@ -339,14 +360,35 @@ export function useVideoDownloads(): VdlDownloadsController {
       const res = await removeVideoDownload(id, opts);
       if (okOf(res)) {
         const extra: string[] = [];
-        if (res?.files_deleted) extra.push('file deleted');
-        if (res?.blocked) extra.push('release blocked');
+        if (res?.files_deleted)
+          extra.push(
+            i18nT('downloads.vdlDownloads.extraFileDeleted', { defaultValue: 'file deleted' }),
+          );
+        if (res?.blocked)
+          extra.push(
+            i18nT('downloads.vdlDownloads.extraReleaseBlocked', {
+              defaultValue: 'release blocked',
+            }),
+          );
         toast(
-          extra.length ? `Removed from the list (${extra.join(', ')})` : 'Removed from the list',
+          extra.length
+            ? i18nT('downloads.vdlDownloads.removedFromListWith', {
+                defaultValue: 'Removed from the list ({{extra}})',
+                extra: extra.join(', '),
+              })
+            : i18nT('downloads.vdlDownloads.removedFromList', {
+                defaultValue: 'Removed from the list',
+              }),
           'success',
         );
       } else {
-        toast(res?.error || 'Could not remove that download', 'error');
+        toast(
+          res?.error ||
+            i18nT('downloads.vdlDownloads.couldNotRemoveDownload', {
+              defaultValue: 'Could not remove that download',
+            }),
+          'error',
+        );
       }
       await refresh();
     },
@@ -362,14 +404,43 @@ export function useVideoDownloads(): VdlDownloadsController {
         const n = Number(res?.removed) || 0;
         const extra: string[] = [];
         if (res?.files_deleted)
-          extra.push(`${res.files_deleted} file${res.files_deleted === 1 ? '' : 's'} deleted`);
-        if (res?.blocked) extra.push(`${res.blocked} blocked`);
+          extra.push(
+            i18nT('downloads.vdlDownloads.filesDeleted', {
+              count: res.files_deleted,
+              defaultValue_one: '{{count}} file deleted',
+              defaultValue_other: '{{count}} files deleted',
+            }),
+          );
+        if (res?.blocked)
+          extra.push(
+            i18nT('downloads.vdlDownloads.blockedCount', {
+              defaultValue: '{{number}} blocked',
+              number: res.blocked,
+            }),
+          );
         toast(
-          `Removed ${n} failed download${n === 1 ? '' : 's'}${extra.length ? ` (${extra.join(', ')})` : ''}`,
+          extra.length
+            ? i18nT('downloads.vdlDownloads.removedFailedWith', {
+                count: n,
+                defaultValue_one: 'Removed {{count}} failed download ({{extra}})',
+                defaultValue_other: 'Removed {{count}} failed downloads ({{extra}})',
+                extra: extra.join(', '),
+              })
+            : i18nT('downloads.vdlDownloads.removedFailed', {
+                count: n,
+                defaultValue_one: 'Removed {{count}} failed download',
+                defaultValue_other: 'Removed {{count}} failed downloads',
+              }),
           'success',
         );
       } else {
-        toast(res?.error || 'Could not remove selected downloads', 'error');
+        toast(
+          res?.error ||
+            i18nT('downloads.vdlDownloads.couldNotRemoveSelected', {
+              defaultValue: 'Could not remove selected downloads',
+            }),
+          'error',
+        );
       }
       await refresh();
     },
@@ -382,7 +453,11 @@ export function useVideoDownloads(): VdlDownloadsController {
     await stopVideoWishlistSearches();
     await Promise.all(ids.map((id) => cancelVideoDownload(id)));
     toast(
-      `Cancelled ${ids.length} download${ids.length === 1 ? '' : 's'}, wishlist searches stopped`,
+      i18nT('downloads.vdlDownloads.cancelledDownloads', {
+        count: ids.length,
+        defaultValue_one: 'Cancelled {{count}} download, wishlist searches stopped',
+        defaultValue_other: 'Cancelled {{count}} downloads, wishlist searches stopped',
+      }),
       'info',
     );
     await refresh();
@@ -395,7 +470,15 @@ export function useVideoDownloads(): VdlDownloadsController {
       const results = await Promise.all(ids.map((id) => retryVideoDownload(id)));
       const n = results.filter(okOf).length;
       toast(
-        n ? `Retrying ${n} download${n === 1 ? '' : 's'}` : 'Nothing could be retried',
+        n
+          ? i18nT('downloads.vdlDownloads.retryingDownloads', {
+              count: n,
+              defaultValue_one: 'Retrying {{count}} download',
+              defaultValue_other: 'Retrying {{count}} downloads',
+            })
+          : i18nT('downloads.vdlDownloads.nothingRetried', {
+              defaultValue: 'Nothing could be retried',
+            }),
         n ? 'info' : 'error',
       );
     } finally {
@@ -409,23 +492,41 @@ export function useVideoDownloads(): VdlDownloadsController {
       (d) => d.status === 'failed' && d.kind !== 'youtube',
     ).length;
     const ok = await window.showConfirmDialog?.({
-      title: 'Block and retry failed',
-      message:
-        `Block the release of all ${n} failed download${n === 1 ? '' : 's'} and grab the next ` +
-        'best release for each? The titles are searched one at a time in the background.',
-      confirmText: 'Block and retry',
-      cancelText: 'Cancel',
+      title: i18nT('downloads.vdlDownloads.blockRetryTitle', {
+        defaultValue: 'Block and retry failed',
+      }),
+      message: i18nT('downloads.vdlDownloads.blockRetryMessage', {
+        count: n,
+        defaultValue_one:
+          'Block the release of all {{count}} failed download and grab the next best release for each? The titles are searched one at a time in the background.',
+        defaultValue_other:
+          'Block the release of all {{count}} failed downloads and grab the next best release for each? The titles are searched one at a time in the background.',
+      }),
+      confirmText: i18nT('downloads.vdlDownloads.blockRetryConfirm', {
+        defaultValue: 'Block and retry',
+      }),
+      cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
     });
     if (!ok) return;
     setRetryAllPending(true);
     try {
       const res = await blockAndRetryFailedVideoDownloads();
-      if (!okOf(res)) toast(res?.error || 'Could not block and retry', 'error');
+      if (!okOf(res))
+        toast(
+          res?.error ||
+            i18nT('downloads.vdlDownloads.couldNotBlockAndRetry', {
+              defaultValue: 'Could not block and retry',
+            }),
+          'error',
+        );
       else
         toast(
-          `Blocked ${Number(res?.blocked) || 0}, searching for ${Number(res?.searching) || 0} ` +
-            'replacement' +
-            (Number(res?.searching) === 1 ? '' : 's'),
+          i18nT('downloads.vdlDownloads.blockedSearching', {
+            count: Number(res?.searching) || 0,
+            defaultValue_one: 'Blocked {{blocked}}, searching for {{count}} replacement',
+            defaultValue_other: 'Blocked {{blocked}}, searching for {{count}} replacements',
+            blocked: Number(res?.blocked) || 0,
+          }),
           'success',
         );
     } finally {
@@ -436,7 +537,12 @@ export function useVideoDownloads(): VdlDownloadsController {
 
   const clearFinished = useCallback(async () => {
     await clearVideoDownloads();
-    toast('Cleared finished downloads', 'success');
+    toast(
+      i18nT('downloads.vdlDownloads.clearedFinished', {
+        defaultValue: 'Cleared finished downloads',
+      }),
+      'success',
+    );
     await refresh();
   }, [refresh]);
 
@@ -447,14 +553,42 @@ export function useVideoDownloads(): VdlDownloadsController {
       if (res) {
         const extra: string[] = [];
         if (res.files_deleted)
-          extra.push(`${res.files_deleted} file${res.files_deleted === 1 ? '' : 's'} deleted`);
-        if (res.blocked) extra.push(`${res.blocked} blocked`);
+          extra.push(
+            i18nT('downloads.vdlDownloads.filesDeleted', {
+              count: res.files_deleted,
+              defaultValue_one: '{{count}} file deleted',
+              defaultValue_other: '{{count}} files deleted',
+            }),
+          );
+        if (res.blocked)
+          extra.push(
+            i18nT('downloads.vdlDownloads.blockedCount', {
+              defaultValue: '{{number}} blocked',
+              number: res.blocked,
+            }),
+          );
         toast(
-          `Cleared ${n} failed download${n === 1 ? '' : 's'}${extra.length ? ` (${extra.join(', ')})` : ''}`,
+          extra.length
+            ? i18nT('downloads.vdlDownloads.clearedFailedWith', {
+                count: n,
+                defaultValue_one: 'Cleared {{count}} failed download ({{extra}})',
+                defaultValue_other: 'Cleared {{count}} failed downloads ({{extra}})',
+                extra: extra.join(', '),
+              })
+            : i18nT('downloads.vdlDownloads.clearedFailed', {
+                count: n,
+                defaultValue_one: 'Cleared {{count}} failed download',
+                defaultValue_other: 'Cleared {{count}} failed downloads',
+              }),
           'success',
         );
       } else {
-        toast('Could not clear failed downloads', 'error');
+        toast(
+          i18nT('downloads.vdlDownloads.couldNotClearFailed', {
+            defaultValue: 'Could not clear failed downloads',
+          }),
+          'error',
+        );
       }
       await refresh();
     },
@@ -464,8 +598,22 @@ export function useVideoDownloads(): VdlDownloadsController {
   const clearEverything = useCallback(async () => {
     const res = await clearEverythingVideoDownloads();
     const n = Number(res?.cleared) || 0;
-    if (res) toast(`Cleared ${n} download${n === 1 ? '' : 's'}`, 'success');
-    else toast('Could not clear downloads', 'error');
+    if (res)
+      toast(
+        i18nT('downloads.vdlDownloads.clearedDownloads', {
+          count: n,
+          defaultValue_one: 'Cleared {{count}} download',
+          defaultValue_other: 'Cleared {{count}} downloads',
+        }),
+        'success',
+      );
+    else
+      toast(
+        i18nT('downloads.vdlDownloads.couldNotClearDownloads', {
+          defaultValue: 'Could not clear downloads',
+        }),
+        'error',
+      );
     await refresh();
   }, [refresh]);
 

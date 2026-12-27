@@ -6,6 +6,8 @@
 
 import { useCallback, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { VdlBlockEntry, VdlRecycleBin, VdlReviewSub } from '../-vdl.types';
 
 import {
@@ -65,6 +67,7 @@ export interface VdlReviewController {
 }
 
 export function useVdlReview(): VdlReviewController {
+  const { t } = useTranslation();
   const [bin, setBin] = useState<VdlRecycleBin | null>(null);
   const [binError, setBinError] = useState<string | null>(null);
   const [blocklist, setBlocklist] = useState<VdlBlockEntry[]>([]);
@@ -83,10 +86,14 @@ export function useVdlReview(): VdlReviewController {
       setBin(recycle);
       setBinError(null);
     } else {
-      setBinError("The recycle bin couldn't be read.");
+      setBinError(
+        t('downloads.vdlReview.binReadError', {
+          defaultValue: "The recycle bin couldn't be read.",
+        }),
+      );
     }
     setBlocklist(blk);
-  }, []);
+  }, [t]);
 
   return {
     bin,
@@ -112,6 +119,7 @@ function RecycleRows({
   onRestore: (trashDir: string | null | undefined, name: string) => void;
   onPurge: (trashDir: string | null | undefined, name: string) => void;
 }) {
+  const { t } = useTranslation();
   const items = bin.items || [];
   const total = items.reduce((n, e) => n + (Number(e.size) || 0), 0);
   return (
@@ -119,16 +127,25 @@ function RecycleRows({
       <BinStrip
         size={vdlFmtBytes(total) || '0 B'}
         count={items.length}
-        countLabel={vdlBinCountLabel(items)}
-        line={`Files removed by upgrades, retention and dismissed imports, and titles deleted from their page, land here first. Restore puts one back where it was; anything older than the tracker restores into _restored. Kept for ${bin.keep_days ?? 7} days.`}
+        countLabel={vdlBinCountLabel(items, t)}
+        line={t('downloads.vdlReview.binLine', {
+          defaultValue:
+            'Files removed by upgrades, retention and dismissed imports, and titles deleted from their page, land here first. Restore puts one back where it was; anything older than the tracker restores into _restored. Kept for {{days}} days.',
+          days: bin.keep_days ?? 7,
+        })}
         warn={
           bin.recycle_enabled === false
-            ? 'Recycling is off in organization settings, so deletes are permanent right now.'
+            ? t('downloads.vdlReview.binWarn', {
+                defaultValue:
+                  'Recycling is off in organization settings, so deletes are permanent right now.',
+              })
             : undefined
         }
       />
       {items.length === 0 ? (
-        <div className="dlc-empty-line">The bin is empty.</div>
+        <div className="dlc-empty-line">
+          {t('downloads.vdlReview.binEmpty', { defaultValue: 'The bin is empty.' })}
+        </div>
       ) : (
         <div className="dlc-list">
           {items.map((e, i) => (
@@ -137,27 +154,40 @@ function RecycleRows({
               <div className="dlc-main">
                 <div className="dlc-title">{vdlBinDisplayName(e.name)}</div>
                 <div className="dlc-sub dlc-mono">
-                  {e.original_path || 'original location unknown, restores into _restored'}
+                  {e.original_path ||
+                    t('downloads.vdlReview.binNoOriginal', {
+                      defaultValue: 'original location unknown, restores into _restored',
+                    })}
                 </div>
               </div>
               <div className="dlc-meta">
                 {e.reason ? <span className="dlc-tag">{e.reason}</span> : null}
                 <span>{vdlFmtBytes(e.size) || '—'}</span>
-                <span className="dlc-when">{vdlFmtAge(e.age_seconds)}</span>
+                <span className="dlc-when">{vdlFmtAge(e.age_seconds, t)}</span>
               </div>
               <div className="dlc-acts">
                 <DlButton
                   primary
-                  title={e.is_folder ? 'Put this folder back' : 'Put this file back'}
+                  title={
+                    e.is_folder
+                      ? t('downloads.vdlReview.restoreFolderTitle', {
+                          defaultValue: 'Put this folder back',
+                        })
+                      : t('downloads.vdlReview.restoreFileTitle', {
+                          defaultValue: 'Put this file back',
+                        })
+                  }
                   onClick={() => onRestore(e.trash_dir, e.name)}
                 >
-                  Restore
+                  {t('downloads.vdlReview.restore', { defaultValue: 'Restore' })}
                 </DlButton>
                 <DlMore
                   items={[
                     {
                       key: 'purge',
-                      label: 'Delete forever',
+                      label: t('downloads.vdlReview.deleteForever', {
+                        defaultValue: 'Delete forever',
+                      }),
                       danger: true,
                       onSelect: () => onPurge(e.trash_dir, e.name),
                     },
@@ -209,18 +239,27 @@ function BlocklistRows({
   blocklist: VdlBlockEntry[];
   onUnblock: (id: number | string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <p className="dlc-explain">
-        <b>Releases and uploaders the search will never pick again.</b> Unblock one to make it
-        eligible.
+        <b>
+          {t('downloads.vdlReview.blocklistIntroBold', {
+            defaultValue: 'Releases and uploaders the search will never pick again.',
+          })}
+        </b>{' '}
+        {t('downloads.vdlReview.blocklistIntroRest', {
+          defaultValue: 'Unblock one to make it eligible.',
+        })}
       </p>
       {blocklist.length === 0 ? (
-        <div className="dlc-empty-line">Nothing blocked.</div>
+        <div className="dlc-empty-line">
+          {t('downloads.vdlReview.blocklistEmpty', { defaultValue: 'Nothing blocked.' })}
+        </div>
       ) : (
         <div className="dlc-list">
           {blocklist.map((b) => {
-            const what = vdlBlockWhat(b);
+            const what = vdlBlockWhat(b, t);
             const sxe = vdlBlockSxe(b);
             const uploader = !b.filename;
             return (
@@ -234,7 +273,11 @@ function BlocklistRows({
                   <div className="dlc-sub">
                     {[
                       b.title,
-                      uploader ? 'every file from this uploader is skipped' : b.username,
+                      uploader
+                        ? t('downloads.vdlReview.uploaderSkipped', {
+                            defaultValue: 'every file from this uploader is skipped',
+                          })
+                        : b.username,
                       b.reason,
                     ]
                       .filter(Boolean)
@@ -245,15 +288,28 @@ function BlocklistRows({
                   <span
                     className={`dlc-tag${uploader ? ' dlc-tag-bad' : ''}`}
                     title={
-                      uploader ? 'Every file from this uploader is skipped' : 'This exact release'
+                      uploader
+                        ? t('downloads.vdlReview.uploaderSkippedTitle', {
+                            defaultValue: 'Every file from this uploader is skipped',
+                          })
+                        : t('downloads.vdlReview.releaseTagTitle', {
+                            defaultValue: 'This exact release',
+                          })
                     }
                   >
-                    {uploader ? 'Whole uploader' : 'Release'}
+                    {uploader
+                      ? t('downloads.vdlReview.uploaderTag', { defaultValue: 'Whole uploader' })
+                      : t('downloads.vdlReview.releaseTag', { defaultValue: 'Release' })}
                   </span>
                 </div>
                 <div className="dlc-acts">
-                  <DlButton title="Allow this release again" onClick={() => onUnblock(b.id)}>
-                    Unblock
+                  <DlButton
+                    title={t('downloads.vdlReview.allowAgainTitle', {
+                      defaultValue: 'Allow this release again',
+                    })}
+                    onClick={() => onUnblock(b.id)}
+                  >
+                    {t('downloads.vdlReview.unblock', { defaultValue: 'Unblock' })}
                   </DlButton>
                 </div>
               </div>
@@ -272,6 +328,7 @@ export function VdlReviewPane({
   review: VdlReviewController;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [sub, setSubState] = useState<VdlReviewSub>(vdlReviewSubStore.sub);
   const setSub = useCallback((s: VdlReviewSub) => {
     vdlReviewSubStore.sub = s;
@@ -282,9 +339,16 @@ export function VdlReviewPane({
   const onRestore = async (trashDir: string | null | undefined, name: string) => {
     const r = await restoreVideoRecycleEntry(trashDir, name);
     const ok = Boolean(r && (r.success ?? r.ok));
-    const dest = typeof r?.restored_to === 'string' ? r.restored_to : 'library';
+    const dest =
+      typeof r?.restored_to === 'string'
+        ? r.restored_to
+        : t('downloads.vdlReview.restoreDestLibrary', { defaultValue: 'library' });
     toast(
-      ok ? `Restored to ${dest}` : String(r?.error || 'Restore failed'),
+      ok
+        ? t('downloads.vdlReview.restoredTo', { defaultValue: 'Restored to {{dest}}', dest })
+        : String(
+            r?.error || t('downloads.vdlReview.restoreFailed', { defaultValue: 'Restore failed' }),
+          ),
       ok ? 'success' : 'error',
     );
     onChanged();
@@ -292,14 +356,26 @@ export function VdlReviewPane({
 
   const onPurge = async (trashDir: string | null | undefined, name: string) => {
     const go = await confirmed({
-      title: 'Delete permanently',
-      message: `Delete "${name}" from the bin for good?`,
-      confirmText: 'Delete',
+      title: t('downloads.vdlReview.deletePermanentlyTitle', {
+        defaultValue: 'Delete permanently',
+      }),
+      message: t('downloads.vdlReview.deletePermanentlyMessage', {
+        defaultValue: 'Delete "{{name}}" from the bin for good?',
+        name,
+      }),
+      confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
     });
     if (!go) return;
     const r = await purgeVideoRecycleEntry(trashDir, name);
     const ok = Boolean(r && (r.success ?? r.ok));
-    toast(ok ? 'Deleted' : String(r?.error || 'Delete failed'), ok ? 'info' : 'error');
+    toast(
+      ok
+        ? t('downloads.vdlReview.deleted', { defaultValue: 'Deleted' })
+        : String(
+            r?.error || t('downloads.vdlReview.deleteFailed', { defaultValue: 'Delete failed' }),
+          ),
+      ok ? 'info' : 'error',
+    );
     onChanged();
   };
 
@@ -307,8 +383,21 @@ export function VdlReviewPane({
     const r = await restoreAllVideoRecycle();
     const n = Number(r?.restored ?? 0);
     const failed = Number(r?.failed ?? 0);
+    const failedPart = failed
+      ? t('downloads.vdlReview.restoredFailedPart', {
+          count: failed,
+          defaultValue_one: ', {{count}} failed',
+          defaultValue_other: ', {{count}} failed',
+        })
+      : '';
     toast(
-      r ? `Restored ${n} file(s)${failed ? `, ${failed} failed` : ''}` : 'Restore failed',
+      r
+        ? `${t('downloads.vdlReview.restoredFiles', {
+            count: n,
+            defaultValue_one: 'Restored {{count}} file',
+            defaultValue_other: 'Restored {{count}} files',
+          })}${failedPart}`
+        : t('downloads.vdlReview.restoreFailed', { defaultValue: 'Restore failed' }),
       'success',
     );
     onChanged();
@@ -316,13 +405,24 @@ export function VdlReviewPane({
 
   const onEmpty = async () => {
     const go = await confirmed({
-      title: 'Empty bin',
-      message: 'Permanently delete everything in the recycle bin?',
-      confirmText: 'Empty bin',
+      title: t('downloads.vdlReview.emptyBinTitle', { defaultValue: 'Empty bin' }),
+      message: t('downloads.vdlReview.emptyBinMessage', {
+        defaultValue: 'Permanently delete everything in the recycle bin?',
+      }),
+      confirmText: t('downloads.vdlReview.emptyBinTitle', { defaultValue: 'Empty bin' }),
     });
     if (!go) return;
     const r = await emptyVideoRecycle();
-    toast(r ? `Deleted ${Number(r.purged ?? 0)} file(s)` : 'Failed', 'info');
+    toast(
+      r
+        ? t('downloads.vdlReview.deletedFiles', {
+            count: Number(r.purged ?? 0),
+            defaultValue_one: 'Deleted {{count}} file',
+            defaultValue_other: 'Deleted {{count}} files',
+          })
+        : t('downloads.vdlReview.failedShort', { defaultValue: 'Failed' }),
+      'info',
+    );
     onChanged();
   };
 
@@ -333,9 +433,11 @@ export function VdlReviewPane({
 
   const onClearBlocklist = async () => {
     const go = await confirmed({
-      title: 'Clear blocklist',
-      message: 'Every blocked release becomes pickable again. Clear it?',
-      confirmText: 'Clear',
+      title: t('downloads.vdlReview.clearBlocklistTitle', { defaultValue: 'Clear blocklist' }),
+      message: t('downloads.vdlReview.clearBlocklistMessage', {
+        defaultValue: 'Every blocked release becomes pickable again. Clear it?',
+      }),
+      confirmText: t('downloads.vdlReview.clearConfirm', { defaultValue: 'Clear' }),
     });
     if (!go) return;
     await clearVideoBlocklist();
@@ -345,14 +447,28 @@ export function VdlReviewPane({
   const binMenu =
     sub === 'recycle' && binN > 0
       ? [
-          { key: 'restore', label: `Restore all (${binN})`, onSelect: () => void onRestoreAll() },
-          { key: 'empty', label: 'Empty bin', danger: true, onSelect: () => void onEmpty() },
+          {
+            key: 'restore',
+            label: t('downloads.vdlReview.restoreAllLabel', {
+              defaultValue: 'Restore all ({{n}})',
+              n: binN,
+            }),
+            onSelect: () => void onRestoreAll(),
+          },
+          {
+            key: 'empty',
+            label: t('downloads.vdlReview.emptyBinTitle', { defaultValue: 'Empty bin' }),
+            danger: true,
+            onSelect: () => void onEmpty(),
+          },
         ]
       : sub === 'blocklist' && review.blocklist.length > 0
         ? [
             {
               key: 'clear',
-              label: 'Clear blocklist',
+              label: t('downloads.vdlReview.clearBlocklistTitle', {
+                defaultValue: 'Clear blocklist',
+              }),
               danger: true,
               onSelect: () => void onClearBlocklist(),
             },
@@ -363,17 +479,30 @@ export function VdlReviewPane({
     <div data-vdl-pane="review" className="dlc-stack">
       <div className="dlc-subbar">
         <DlSegmented
-          label="Review"
+          label={t('downloads.vdlReview.reviewLabel', { defaultValue: 'Review' })}
           value={sub}
           onChange={(v) => setSub(v as VdlReviewSub)}
           segments={[
-            { value: 'recycle', label: 'Recycle bin', count: binN },
-            { value: 'blocklist', label: 'Blocklist', count: review.blocklist.length },
+            {
+              value: 'recycle',
+              label: t('downloads.vdlReview.tabRecycleBin', { defaultValue: 'Recycle bin' }),
+              count: binN,
+            },
+            {
+              value: 'blocklist',
+              label: t('downloads.vdlReview.tabBlocklist', { defaultValue: 'Blocklist' }),
+              count: review.blocklist.length,
+            },
           ]}
         />
         <div className="dlc-subbar-side">
           <span className="dlh-more">
-            <DlMore items={binMenu} label="Review actions" />
+            <DlMore
+              items={binMenu}
+              label={t('downloads.vdlReview.reviewActionsLabel', {
+                defaultValue: 'Review actions',
+              })}
+            />
           </span>
         </div>
       </div>
@@ -382,7 +511,7 @@ export function VdlReviewPane({
         <div className="dlc-empty-line dlc-empty-error" role="alert">
           {review.binError}{' '}
           <button type="button" className="dlc-btn" onClick={() => void review.loadReview()}>
-            Try again
+            {t('downloads.vdlReview.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : null}
@@ -391,11 +520,13 @@ export function VdlReviewPane({
         review.bin ? (
           <RecycleRows
             bin={review.bin}
-            onRestore={(t, n) => void onRestore(t, n)}
-            onPurge={(t, n) => void onPurge(t, n)}
+            onRestore={(trashDir, name) => void onRestore(trashDir, name)}
+            onPurge={(trashDir, name) => void onPurge(trashDir, name)}
           />
         ) : review.binError ? null : (
-          <div className="dlc-loading">Loading…</div>
+          <div className="dlc-loading">
+            {t('downloads.vdlReview.loading', { defaultValue: 'Loading…' })}
+          </div>
         )
       ) : (
         <BlocklistRows blocklist={review.blocklist} onUnblock={(id) => void onUnblock(id)} />

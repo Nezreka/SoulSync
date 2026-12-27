@@ -6,8 +6,11 @@
  * same whichever side it's on.
  */
 
+import type { TFunction } from 'i18next';
+
 import { useEffect, useRef } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useProfile } from '@/platform/shell/route-controllers';
 
 import type { VdlDownload, VdlFilter, VdlMeta, VdlYtMeta } from '../-vdl.types';
@@ -88,6 +91,20 @@ function clampPct(v: number | null | undefined): number {
   return Math.max(0, Math.min(100, Number(v) || 0));
 }
 
+/** The filter's own word, for the empty-state sentence ("Nothing active right now"). */
+function vdlFilterWord(filter: string, t: TFunction): string {
+  switch (filter) {
+    case 'active':
+      return t('downloads.vdlList.filterWordActive', { defaultValue: 'active' });
+    case 'completed':
+      return t('downloads.vdlList.filterWordCompleted', { defaultValue: 'completed' });
+    case 'failed':
+      return t('downloads.vdlList.filterWordFailed', { defaultValue: 'failed' });
+    default:
+      return filter;
+  }
+}
+
 export interface VdlCardActions {
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
@@ -99,19 +116,23 @@ export interface VdlCardActions {
 }
 
 /** where "open" goes for this row: the title page, the channel, or youtube. */
-function openTarget(d: VdlDownload): { label: string; run: () => void } | null {
+function openTarget(
+  d: VdlDownload,
+  t: TFunction = i18nT,
+): { label: string; run: () => void } | null {
   if (!d.media_id) return null;
   const ctx = vdlParseCtx(d);
+  const openShow = t('downloads.vdlList.openShow', { defaultValue: 'Open show' });
   if (vdlRowType(d) === 'youtube') {
     // a channel is the show on the youtube side; its page is the show page
     if (ctx.channel_id) {
       return {
-        label: 'Open show',
+        label: openShow,
         run: () => vdlOpenDetail('channel', ctx.channel_id as string, 'youtube'),
       };
     }
     return {
-      label: 'Open on YouTube',
+      label: t('downloads.vdlList.openOnYoutube', { defaultValue: 'Open on YouTube' }),
       run: () =>
         window.open(
           `https://www.youtube.com/watch?v=${encodeURIComponent(String(d.media_id))}`,
@@ -122,7 +143,7 @@ function openTarget(d: VdlDownload): { label: string; run: () => void } | null {
   }
   const movie = d.kind === 'movie';
   return {
-    label: movie ? 'Open movie' : 'Open show',
+    label: movie ? t('downloads.vdlList.openMovie', { defaultValue: 'Open movie' }) : openShow,
     run: () =>
       vdlOpenDetail(
         movie ? 'movie' : 'show',
@@ -139,41 +160,61 @@ function rowSub(
   d: VdlDownload,
   importElapsedMs: number,
   inGroup: boolean,
+  t: TFunction = i18nT,
 ): { text: string; tone?: 'bad' | 'live' } {
   const ctx = vdlParseCtx(d);
   const status = d.status;
   if (vdlIsFail(status))
     return { text: plainError(d.error) || vdlStatusOf(status).label, tone: 'bad' };
-  if (status === 'searching') return { text: 'Trying another release', tone: 'live' };
-  if (status === 'queued') return { text: 'Waiting for a free slot', tone: 'live' };
+  if (status === 'searching')
+    return {
+      text: t('downloads.vdlList.searchingAnother', { defaultValue: 'Trying another release' }),
+      tone: 'live',
+    };
+  if (status === 'queued')
+    return {
+      text: t('downloads.vdlList.queuedWaiting', { defaultValue: 'Waiting for a free slot' }),
+      tone: 'live',
+    };
   if (status === 'importing') {
     const iprog = clampPct(d.import_progress);
     let text =
       d.import_phase === 'merging'
-        ? 'Merging video and audio'
+        ? t('downloads.vdlList.importMerging', { defaultValue: 'Merging video and audio' })
         : d.import_phase === 'moving' && iprog > 0
-          ? `Moving into your library · ${Math.round(iprog)}%`
-          : 'Moving into your library';
+          ? t('downloads.vdlList.importMovingPct', {
+              defaultValue: 'Moving into your library · {{pct}}%',
+              pct: Math.round(iprog),
+            })
+          : t('downloads.vdlList.importMoving', { defaultValue: 'Moving into your library' });
     if (importElapsedMs > 2000) text += ` · ${vdlFmtElapsed(importElapsedMs)}`;
     return { text, tone: 'live' };
   }
   if (status === 'downloading' && clampPct(d.progress) === 0 && !d.speed_bps) {
     // nothing has moved yet: "0 MB of 0.9 GB" read as stalled, not starting
-    return { text: ['Connecting', vdlFrom(d)].filter(Boolean).join(' · '), tone: 'live' };
+    return {
+      text: [t('downloads.vdlList.connecting', { defaultValue: 'Connecting' }), vdlFrom(d)]
+        .filter(Boolean)
+        .join(' · '),
+      tone: 'live',
+    };
   }
   if (vdlIsActive(status)) {
     const pct = clampPct(d.progress);
     const got = d.size_bytes
-      ? `${vdlFmtSize((d.size_bytes * pct) / 100)} of ${vdlFmtSize(d.size_bytes)}`
+      ? t('downloads.format.bytesOf', {
+          defaultValue: '{{got}} of {{total}}',
+          got: vdlFmtSize((d.size_bytes * pct) / 100),
+          total: vdlFmtSize(d.size_bytes),
+        })
       : '';
     return { text: [vdlFrom(d), got].filter(Boolean).join(' · '), tone: 'live' };
   }
   const channel = vdlRowType(d) === 'youtube' ? ctx.channel || ctx.channel_title : '';
   if (status === 'completed') {
+    const inLibrary = t('downloads.vdlList.inLibrary', { defaultValue: 'In your library' });
     return {
-      text:
-        [channel, inGroup ? '' : 'In your library'].filter(Boolean).join(' · ') ||
-        'In your library',
+      text: [channel, inGroup ? '' : inLibrary].filter(Boolean).join(' · ') || inLibrary,
     };
   }
   return { text: channel || d.release_title || '' };
@@ -200,6 +241,7 @@ function VdlCard({
   /** whether this failed row is ticked for bulk removal (#2337) */
   selected?: boolean;
 }) {
+  const { t } = useTranslation();
   const info = vdlStatusOf(d.status);
   const cls = info.cls;
   const active = vdlIsActive(d.status);
@@ -220,40 +262,67 @@ function VdlCard({
 
   const ctx = vdlParseCtx(d);
   const vt = vdlRowType(d);
-  const target = openTarget(d);
+  const target = openTarget(d, t);
   // blocking writes the household's blocklist: admin only, like the server
   const canBlock = canImport && vdlCanBlock(d);
   const needsImport = d.status === 'import_failed' && canImport;
   const downloading = d.status === 'downloading';
-  const sub = rowSub(d, importElapsed, Boolean(inGroup));
+  const sub = rowSub(d, importElapsed, Boolean(inGroup), t);
   const tag = formatTag(d.quality_label);
   const langs = vdlLangLabel(d.release_langs);
   const when = d.status === 'completed' ? clockTime(parseStamp(d.completed_at)) : '';
 
-  const title = inGroup && ctx.episode != null ? `Episode ${ctx.episode}` : vdlCardTitle(d);
+  const title =
+    inGroup && ctx.episode != null
+      ? t('downloads.vdlList.episodeTitle', {
+          defaultValue: 'Episode {{number}}',
+          number: ctx.episode,
+        })
+      : vdlCardTitle(d);
 
   const menu = [
     ...(target ? [{ key: 'open', label: target.label, onSelect: target.run }] : []),
     ...(needsImport
-      ? [{ key: 'import', label: 'Manual import', onSelect: vdlGotoVideoImport }]
+      ? [
+          {
+            key: 'import',
+            label: t('downloads.vdlList.manualImport', { defaultValue: 'Manual import' }),
+            onSelect: vdlGotoVideoImport,
+          },
+        ]
       : []),
     ...(d.dest_path
       ? [
           {
             key: 'copy',
-            label: 'Copy path',
-            onSelect: () => copyText(d.dest_path as string, 'Path copied'),
+            label: t('downloads.vdlList.copyPath', { defaultValue: 'Copy path' }),
+            onSelect: () =>
+              copyText(
+                d.dest_path as string,
+                t('downloads.vdlList.pathCopied', { defaultValue: 'Path copied' }),
+              ),
           },
         ]
       : []),
     ...((vdlIsRemovable(d.status) || d.status === 'import_failed') && canImport
-      ? [{ key: 'remove', label: 'Remove from list', onSelect: () => actions.onRemove(d.id) }]
+      ? [
+          {
+            key: 'remove',
+            label: t('downloads.vdlList.removeFromList', { defaultValue: 'Remove from list' }),
+            onSelect: () => actions.onRemove(d.id),
+          },
+        ]
       : []),
     ...(canBlock
       ? [
           {
             key: 'block',
-            label: d.status === 'failed' ? 'Block release and retry' : 'Block release',
+            label:
+              d.status === 'failed'
+                ? t('downloads.vdlList.blockReleaseAndRetry', {
+                    defaultValue: 'Block release and retry',
+                  })
+                : t('downloads.vdlList.blockRelease', { defaultValue: 'Block release' }),
             danger: true,
             onSelect: () => actions.onBlock(d),
           },
@@ -267,9 +336,9 @@ function VdlCard({
   const pickable = Boolean(failed && canImport && actions.onSelectFailed);
 
   const onRowClick = (e: React.MouseEvent) => {
-    const t = e.target as HTMLElement;
+    const el = e.target as HTMLElement;
     // clicks on controls, checkboxes or inside the open sheet don't toggle
-    if (t.closest('[data-vdl-drawer]') || t.closest('button, a, input, label')) return;
+    if (el.closest('[data-vdl-drawer]') || el.closest('button, a, input, label')) return;
     actions.onToggle(d.id);
   };
 
@@ -296,7 +365,10 @@ function VdlCard({
             type="checkbox"
             className="dlc-row-check"
             checked={Boolean(selected)}
-            aria-label={`Select failed download ${title}`}
+            aria-label={t('downloads.vdlList.selectFailedAria', {
+              defaultValue: 'Select failed download {{title}}',
+              title,
+            })}
             onChange={() => actions.onSelectFailed?.(d.id)}
             style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
           />
@@ -316,9 +388,11 @@ function VdlCard({
             {d.status === 'completed' && d.upgrade_watch ? (
               <span
                 className="dlc-tag dlc-tag-watch"
-                title="Below your quality cutoff, still watching for a better copy"
+                title={t('downloads.vdlList.upgradeWatchTitle', {
+                  defaultValue: 'Below your quality cutoff, still watching for a better copy',
+                })}
               >
-                upgrade watch
+                {t('downloads.vdlList.upgradeWatchTag', { defaultValue: 'upgrade watch' })}
               </span>
             ) : null}
           </div>
@@ -334,7 +408,12 @@ function VdlCard({
                 <span className={`dlc-tag${isHighQuality(tag) ? ' dlc-tag-hq' : ''}`}>{tag}</span>
               ) : null}
               {langs ? (
-                <span className="dlc-tag dlc-tag-lang" title="Languages the release name tags">
+                <span
+                  className="dlc-tag dlc-tag-lang"
+                  title={t('downloads.vdlList.langsTitle', {
+                    defaultValue: 'Languages the release name tags',
+                  })}
+                >
                   {langs}
                 </span>
               ) : null}
@@ -345,7 +424,12 @@ function VdlCard({
               {/* says DOWNLOADING in words: a lone "0%" didn't read as anything */}
               <span className="dlc-live-pill">
                 <span className="dlc-live-dot" aria-hidden="true" />
-                {pct === 0 && !d.speed_bps ? 'Starting' : `Downloading · ${Math.round(pct)}%`}
+                {pct === 0 && !d.speed_bps
+                  ? t('downloads.vdlList.starting', { defaultValue: 'Starting' })
+                  : t('downloads.vdlList.downloadingPct', {
+                      defaultValue: 'Downloading · {{pct}}%',
+                      pct: Math.round(pct),
+                    })}
               </span>
               {d.speed_bps ? <span className="dlc-speed">{vdlFmtSpeed(d.speed_bps)}</span> : null}
               {vdlFmtEta(d.eta_seconds) ? <span>{vdlFmtEta(d.eta_seconds)}</span> : null}
@@ -365,8 +449,10 @@ function VdlCard({
             <button
               type="button"
               className="dlc-icon-btn dlc-hover dlc-cancel"
-              title="Cancel"
-              aria-label="Cancel download"
+              title={t('common.action.cancel', { defaultValue: 'Cancel' })}
+              aria-label={t('downloads.vdlList.cancelDownloadAria', {
+                defaultValue: 'Cancel download',
+              })}
               onClick={(e) => {
                 e.stopPropagation();
                 actions.onCancel(d.id);
@@ -379,19 +465,21 @@ function VdlCard({
             <DlButton
               primary
               icon={DlIcon.import}
-              title="File it by hand on the Import page"
+              title={t('downloads.vdlList.importFileTitle', {
+                defaultValue: 'File it by hand on the Import page',
+              })}
               onClick={vdlGotoVideoImport}
             >
-              Import
+              {t('downloads.vdlList.importAction', { defaultValue: 'Import' })}
             </DlButton>
           ) : failed ? (
             <DlButton
               primary
               icon={DlIcon.retry}
-              title="Retry"
+              title={t('common.action.retry', { defaultValue: 'Retry' })}
               onClick={() => actions.onRetry(d.id)}
             >
-              Retry
+              {t('common.action.retry', { defaultValue: 'Retry' })}
             </DlButton>
           ) : null}
           <DlMore items={menu} />
@@ -454,6 +542,7 @@ function CastRow({ meta }: { meta: VdlMeta }) {
 
 /** the art + story band at the top of the sheet: who, what, which episode, who's in it. */
 function VdlHero({ d, meta }: { d: VdlDownload; meta: VdlMeta | VdlYtMeta | null | undefined }) {
+  const { t } = useTranslation();
   const isYt = vdlRowType(d) === 'youtube';
   const ctx = vdlParseCtx(d);
   const loading = meta === null || meta === undefined;
@@ -465,7 +554,12 @@ function VdlHero({ d, meta }: { d: VdlDownload; meta: VdlMeta | VdlYtMeta | null
     const bits = [
       ctx.channel || ctx.channel_title,
       ym.duration,
-      ym.view_count ? `${vdlFmtViews(ym.view_count)} views` : '',
+      ym.view_count
+        ? t('downloads.vdlList.views', {
+            defaultValue: '{{views}} views',
+            views: vdlFmtViews(ym.view_count),
+          })
+        : '',
       ctx.published_at ? String(ctx.published_at).slice(0, 10) : '',
     ].filter(Boolean);
     return (
@@ -477,7 +571,11 @@ function VdlHero({ d, meta }: { d: VdlDownload; meta: VdlMeta | VdlYtMeta | null
           <div className="dlc-still" style={{ backgroundImage: `url('${thumb}')` }} />
         ) : null}
         <div className="dlc-hero-body">
-          <div className="dlc-hero-title">{d.title || ym.title || 'Video'}</div>
+          <div className="dlc-hero-title">
+            {d.title ||
+              ym.title ||
+              t('downloads.vdlList.heroFallbackVideo', { defaultValue: 'Video' })}
+          </div>
           {bits.length ? <div className="dlc-hero-line">{bits.join(' · ')}</div> : null}
           {ctx.description ? <p className="dlc-hero-text">{ctx.description}</p> : null}
         </div>
@@ -514,7 +612,11 @@ function VdlHero({ d, meta }: { d: VdlDownload; meta: VdlMeta | VdlYtMeta | null
         {m.logo ? (
           <img className="dlc-hero-logo" src={m.logo} alt={String(m.title || d.title || '')} />
         ) : (
-          <div className="dlc-hero-title">{m.title || d.title || 'Download'}</div>
+          <div className="dlc-hero-title">
+            {m.title ||
+              d.title ||
+              t('downloads.vdlList.heroFallbackDownload', { defaultValue: 'Download' })}
+          </div>
         )}
         {bits.length ? <div className="dlc-hero-line">{bits.join(' · ')}</div> : null}
         {ep ? (
@@ -531,7 +633,9 @@ function VdlHero({ d, meta }: { d: VdlDownload; meta: VdlMeta | VdlYtMeta | null
         {ep?.overview ? (
           <p className="dlc-hero-text">{ep.overview}</p>
         ) : loading ? (
-          <p className="dlc-hero-text dlc-muted">Loading…</p>
+          <p className="dlc-hero-text dlc-muted">
+            {t('downloads.vdlList.loading', { defaultValue: 'Loading…' })}
+          </p>
         ) : m.overview ? (
           <p className="dlc-hero-text">{m.overview}</p>
         ) : null}
@@ -547,12 +651,14 @@ function VdlHero({ d, meta }: { d: VdlDownload; meta: VdlMeta | VdlYtMeta | null
                 onClick={(e) => e.stopPropagation()}
               >
                 {DlIcon.play}
-                Trailer
+                {t('downloads.vdlList.trailer', { defaultValue: 'Trailer' })}
               </a>
             ) : null}
             {provs.length ? (
               <span className="dlc-provs">
-                <span className="dlc-provs-t">Watch on</span>
+                <span className="dlc-provs-t">
+                  {t('downloads.vdlList.watchOn', { defaultValue: 'Watch on' })}
+                </span>
                 {provs.map((p, i) =>
                   p.logo ? (
                     <img
@@ -589,19 +695,29 @@ function VdlSheet({
   canImport: boolean;
   actions: VdlCardActions;
 }) {
+  const { t } = useTranslation();
   const isYt = vdlRowType(d) === 'youtube';
   const ctx = vdlParseCtx(d);
   const m = (meta || {}) as VdlMeta;
   const active = vdlIsActive(d.status);
   const failed = vdlIsFail(d.status);
-  const target = openTarget(d);
+  const target = openTarget(d, t);
   const peer = ctx.peer;
   const backups = vdlBackups(d);
   const note = vdlImportNote(d.import_note);
   const availability = peer
     ? [
-        peer.slots != null ? (peer.slots > 0 ? 'free slot' : 'no free slot') : '',
-        peer.queue != null ? `queue ${peer.queue}` : '',
+        peer.slots != null
+          ? peer.slots > 0
+            ? t('downloads.vdlList.slotFree', { defaultValue: 'free slot' })
+            : t('downloads.vdlList.slotNone', { defaultValue: 'no free slot' })
+          : '',
+        peer.queue != null
+          ? t('downloads.vdlList.queuePos', {
+              defaultValue: 'queue {{number}}',
+              number: peer.queue,
+            })
+          : '',
         vdlFmtSpeed(peer.speed),
       ]
         .filter(Boolean)
@@ -610,25 +726,69 @@ function VdlSheet({
 
   const facts: DlFact[] = isYt
     ? [
-        ['Channel', ctx.channel || ctx.channel_title || ''],
-        ['Quality', d.quality_label || ''],
-        ['Size', d.size_bytes ? vdlFmtSize(d.size_bytes) : ''],
-        ['Path', d.dest_path || '', { mono: true, copy: d.dest_path || undefined }],
+        [
+          t('downloads.vdlList.factChannel', { defaultValue: 'Channel' }),
+          ctx.channel || ctx.channel_title || '',
+        ],
+        [t('downloads.vdlList.factQuality', { defaultValue: 'Quality' }), d.quality_label || ''],
+        [
+          t('downloads.vdlList.factSize', { defaultValue: 'Size' }),
+          d.size_bytes ? vdlFmtSize(d.size_bytes) : '',
+        ],
+        [
+          t('downloads.vdlList.factPath', { defaultValue: 'Path' }),
+          d.dest_path || '',
+          { mono: true, copy: d.dest_path || undefined },
+        ],
       ]
     : [
-        ['Release', d.release_title || '', { mono: true }],
-        ['Source', vdlFrom(d)],
-        ['Format', [d.resolution, d.codec].filter(Boolean).join(' · ')],
-        ['Target', d.quality_label || ''],
-        ['Languages', vdlLangLabel(d.release_langs)],
-        ['Size', d.size_bytes ? vdlFmtSize(d.size_bytes) : ''],
-        ['Peer', availability],
-        ['Backups', backups ? `${backups} release${backups === 1 ? '' : 's'} to fall back on` : ''],
-        ['Attempts', Number(d.attempts) > 1 ? `${d.attempts}` : ''],
-        [vdlRowType(d) === 'movie' ? 'Director' : 'Creator', m.director || ''],
-        ['Path', d.dest_path || '', { mono: true, copy: d.dest_path || undefined }],
+        [
+          t('downloads.vdlList.factRelease', { defaultValue: 'Release' }),
+          d.release_title || '',
+          { mono: true },
+        ],
+        [t('downloads.vdlList.factSource', { defaultValue: 'Source' }), vdlFrom(d)],
+        [
+          t('downloads.vdlList.factFormat', { defaultValue: 'Format' }),
+          [d.resolution, d.codec].filter(Boolean).join(' · '),
+        ],
+        [t('downloads.vdlList.factTarget', { defaultValue: 'Target' }), d.quality_label || ''],
+        [
+          t('downloads.vdlList.factLanguages', { defaultValue: 'Languages' }),
+          vdlLangLabel(d.release_langs),
+        ],
+        [
+          t('downloads.vdlList.factSize', { defaultValue: 'Size' }),
+          d.size_bytes ? vdlFmtSize(d.size_bytes) : '',
+        ],
+        [t('downloads.vdlList.factPeer', { defaultValue: 'Peer' }), availability],
+        [
+          t('downloads.vdlList.factBackups', { defaultValue: 'Backups' }),
+          backups
+            ? t('downloads.vdlList.backupsLine', {
+                count: backups,
+                defaultValue_one: '{{count}} release to fall back on',
+                defaultValue_other: '{{count}} releases to fall back on',
+              })
+            : '',
+        ],
+        [
+          t('downloads.vdlList.factAttempts', { defaultValue: 'Attempts' }),
+          Number(d.attempts) > 1 ? `${d.attempts}` : '',
+        ],
+        [
+          vdlRowType(d) === 'movie'
+            ? t('downloads.vdlList.factDirector', { defaultValue: 'Director' })
+            : t('downloads.vdlList.factCreator', { defaultValue: 'Creator' }),
+          m.director || '',
+        ],
+        [
+          t('downloads.vdlList.factPath', { defaultValue: 'Path' }),
+          d.dest_path || '',
+          { mono: true, copy: d.dest_path || undefined },
+        ],
         // how it went in (#2763) and, for a pack, what went where (#2764)
-        ['Placed', vdlTransferLine(note)],
+        [t('downloads.vdlList.factPlaced', { defaultValue: 'Placed' }), vdlTransferLine(note)],
         ...vdlPackFacts(note).map(([k, v]): DlFact => [k, v]),
       ];
 
@@ -638,15 +798,25 @@ function VdlSheet({
   return (
     <DlSheet
       hero={<VdlHero d={d} meta={meta} />}
-      stepsTitle={failed ? 'What happened' : d.status === 'completed' ? 'Journey' : 'Progress'}
+      stepsTitle={
+        failed
+          ? t('downloads.vdlList.stepsWhatHappened', { defaultValue: 'What happened' })
+          : d.status === 'completed'
+            ? t('downloads.vdlList.stepsJourney', { defaultValue: 'Journey' })
+            : t('downloads.vdlList.stepsProgress', { defaultValue: 'Progress' })
+      }
       steps={videoJourney(d, Date.now())}
-      factsTitle={isYt ? 'Video' : 'Release'}
+      factsTitle={
+        isYt
+          ? t('downloads.vdlList.factsTitleVideo', { defaultValue: 'Video' })
+          : t('downloads.vdlList.factsTitleRelease', { defaultValue: 'Release' })
+      }
       facts={facts}
       actions={
         <>
           {needsImport ? (
             <DlButton primary icon={DlIcon.import} onClick={vdlGotoVideoImport}>
-              Manual import
+              {t('downloads.vdlList.manualImport', { defaultValue: 'Manual import' })}
             </DlButton>
           ) : null}
           {failed ? (
@@ -655,7 +825,7 @@ function VdlSheet({
               icon={DlIcon.retry}
               onClick={() => actions.onRetry(d.id)}
             >
-              Retry
+              {t('common.action.retry', { defaultValue: 'Retry' })}
             </DlButton>
           ) : null}
           {target ? (
@@ -666,19 +836,28 @@ function VdlSheet({
           {d.dest_path ? (
             <DlButton
               icon={DlIcon.copy}
-              onClick={() => copyText(d.dest_path as string, 'Path copied')}
+              onClick={() =>
+                copyText(
+                  d.dest_path as string,
+                  t('downloads.vdlList.pathCopied', { defaultValue: 'Path copied' }),
+                )
+              }
             >
-              Copy path
+              {t('downloads.vdlList.copyPath', { defaultValue: 'Copy path' })}
             </DlButton>
           ) : null}
           <span className="dlc-spacer" />
           {canBlock ? (
             <DlButton icon={DlIcon.block} onClick={() => actions.onBlock(d)}>
-              {d.status === 'failed' ? 'Block and retry' : 'Block release'}
+              {d.status === 'failed'
+                ? t('downloads.vdlList.blockAndRetry', { defaultValue: 'Block and retry' })
+                : t('downloads.vdlList.blockRelease', { defaultValue: 'Block release' })}
             </DlButton>
           ) : null}
           {active && mayCancel(d) ? (
-            <DlButton onClick={() => actions.onCancel(d.id)}>Cancel download</DlButton>
+            <DlButton onClick={() => actions.onCancel(d.id)}>
+              {t('downloads.vdlList.cancelDownloadAria', { defaultValue: 'Cancel download' })}
+            </DlButton>
           ) : null}
         </>
       }
@@ -705,6 +884,7 @@ function VdlGroup({
   onCancel: (ids: number[]) => void;
   renderCard: (d: VdlDownload, inGroup?: boolean) => React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const { pack, episodes, otherPacks } = vdlSplitGroup(members);
   const rows = vdlGroupRows(members);
   const first = pack || members[0];
@@ -751,12 +931,16 @@ function VdlGroup({
   const failW = total ? (fail / total) * 100 : 0;
 
   const tally = total
-    ? `${done} of ${total} imported`
+    ? t('downloads.vdlList.importedOf', {
+        defaultValue: '{{done}} of {{total}} imported',
+        done,
+        total: total,
+      })
     : packActive
       ? pack?.status === 'importing'
-        ? 'Season pack importing'
-        : 'Season pack downloading'
-      : 'Season pack';
+        ? t('downloads.vdlList.packImporting', { defaultValue: 'Season pack importing' })
+        : t('downloads.vdlList.packDownloading', { defaultValue: 'Season pack downloading' })
+      : t('downloads.vdlList.packLabel', { defaultValue: 'Season pack' });
 
   const visibleEps = rows.filter((d) => vdlMatchesFilter(d.status, filter));
   const headVisible = pack ? vdlMatchesFilter(pack.status, filter) : false;
@@ -773,14 +957,16 @@ function VdlGroup({
   const cancellable =
     [...episodes, ...otherPacks].some((d) => vdlIsActive(d.status) && mayCancel(d)) ||
     Boolean(pack && packActive && mayCancel(pack));
-  const target = openTarget(first);
+  const target = openTarget(first, t);
   const menu = [
     ...(target ? [{ key: 'open', label: target.label, onSelect: target.run }] : []),
     ...((act || packActive) && cancellable
       ? [
           {
             key: 'cancel',
-            label: 'Cancel all in this season',
+            label: t('downloads.vdlList.cancelAllSeason', {
+              defaultValue: 'Cancel all in this season',
+            }),
             danger: true,
             onSelect: onGroupCancel,
           },
@@ -819,28 +1005,50 @@ function VdlGroup({
         )}
         <div className="dlc-main">
           <div className="dlc-eyebrow">
-            TV ·{' '}
+            {t('downloads.vdlList.tvPrefix', { defaultValue: 'TV' })} ·{' '}
             {c0.season != null
-              ? `Season ${c0.season}`
+              ? t('downloads.vdlList.seasonNumber', {
+                  defaultValue: 'Season {{number}}',
+                  number: c0.season,
+                })
               : c0.scope === 'series'
-                ? 'Complete Series'
-                : 'Episodes'}
+                ? t('downloads.vdlList.completeSeries', { defaultValue: 'Complete Series' })
+                : t('downloads.vdlList.episodes', { defaultValue: 'Episodes' })}
           </div>
           <div className="dlc-gtitle">
-            {first.title || 'Show'}
+            {first.title || t('downloads.vdlList.showFallback', { defaultValue: 'Show' })}
             {first.year ? <span className="dlc-gyear"> ({first.year})</span> : null}
           </div>
           <div className="dlc-gsub">
             <span>{tally}</span>
-            {act ? <span>{act} downloading</span> : null}
-            {fail ? <span className="dlc-gbad">{fail} failed</span> : null}
+            {act ? (
+              <span>
+                {t('downloads.vdlList.downloadingCount', {
+                  count: act,
+                  defaultValue_one: '{{count}} downloading',
+                  defaultValue_other: '{{count}} downloading',
+                })}
+              </span>
+            ) : null}
+            {fail ? (
+              <span className="dlc-gbad">
+                {t('downloads.vdlList.failedCount', {
+                  count: fail,
+                  defaultValue_one: '{{count}} failed',
+                  defaultValue_other: '{{count}} failed',
+                })}
+              </span>
+            ) : null}
             {speed ? <span>{vdlFmtSpeed(speed)}</span> : null}
             {(act || packActive) && vdlFmtEta(eta) ? <span>{vdlFmtEta(eta)}</span> : null}
           </div>
         </div>
         <div className="dlc-gside">
           {target ? <DlButton onClick={target.run}>{target.label}</DlButton> : null}
-          <DlMore items={menu} label="Season actions" />
+          <DlMore
+            items={menu}
+            label={t('downloads.vdlList.seasonActions', { defaultValue: 'Season actions' })}
+          />
           <span
             className={`dlc-icon-btn dlc-chev${open ? ' dlc-chev-open' : ''}`}
             aria-hidden="true"
@@ -922,6 +1130,7 @@ export function VdlList({
   onCancelGroup,
   selectedFailed,
 }: VdlListProps) {
+  const { t } = useTranslation();
   const canImport = useVdlCanImport();
 
   if (!loaded) {
@@ -1039,22 +1248,39 @@ export function VdlList({
           {downloads.length === 0 ? (
             <>
               <div className="vdpg-empty-ic">📥</div>
-              <div className="vdpg-empty-t">No downloads yet</div>
+              <div className="vdpg-empty-t">
+                {t('downloads.vdlList.emptyTitle', { defaultValue: 'No downloads yet' })}
+              </div>
               <div className="vdpg-empty-s">
-                Hit <strong>Grab</strong> on a search result — or add something to the wishlist and
-                let the automations fetch it — and it&apos;ll show up here.
+                {t('downloads.vdlList.emptyHintLead', { defaultValue: 'Hit' })}{' '}
+                <strong>{t('downloads.vdlList.emptyHintGrab', { defaultValue: 'Grab' })}</strong>{' '}
+                {t('downloads.vdlList.emptyHintRest', {
+                  defaultValue:
+                    "on a search result — or add something to the wishlist and let the automations fetch it — and it'll show up here.",
+                })}
               </div>
             </>
           ) : (
             <>
               <div className="vdpg-empty-ic">{filter === 'failed' ? '🎉' : '📂'}</div>
               <div className="vdpg-empty-t">
-                Nothing {filter === 'all' ? 'here' : filter} right now
+                {filter === 'all'
+                  ? t('downloads.vdlList.emptyNothingHere', {
+                      defaultValue: 'Nothing here right now',
+                    })
+                  : t('downloads.vdlList.emptyNothingFilter', {
+                      defaultValue: 'Nothing {{filter}} right now',
+                      filter: vdlFilterWord(filter, t),
+                    })}
               </div>
               <div className="vdpg-empty-s">
                 {filter === 'failed'
-                  ? 'No failures — everything went through clean.'
-                  : 'Switch filters to see the rest of the queue.'}
+                  ? t('downloads.vdlList.emptyNoFailures', {
+                      defaultValue: 'No failures — everything went through clean.',
+                    })
+                  : t('downloads.vdlList.emptySwitchFilters', {
+                      defaultValue: 'Switch filters to see the rest of the queue.',
+                    })}
               </div>
             </>
           )}
