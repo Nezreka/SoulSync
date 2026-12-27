@@ -48,7 +48,7 @@
 
     // ── seasons + reason sheets (shared with the detail page) ───────────────
     var MONITOR_CHOICES = [
-        { id: 'all', label: 'All seasons', hint: 'Everything that has aired, and what comes next' },
+        { id: 'all', label: 'All seasons', hint: 'Everything that has aired' },
         { id: 'first_season', label: 'First season', hint: 'Try it out before committing' },
         { id: 'latest_season', label: 'Latest season', hint: 'Catch up on the newest one' },
         { id: 'future', label: 'Only new episodes', hint: 'Nothing old, just what airs from now' }

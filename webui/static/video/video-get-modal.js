@@ -357,7 +357,7 @@
             // nothing picked but the watchlist ticked: only what comes next
             var aw = modalEl.querySelector('[data-vgm-add-watch]');
             var onlyNew = n === 0 && !!(aw && aw.checked);
-            if (addLbl) addLbl.textContent = onlyNew ? 'Only watch for new episodes' : '+ Add ' + n + ' to Wishlist';
+            if (addLbl) addLbl.textContent = onlyNew ? 'Only new episodes' : '+ Add ' + n + ' to Wishlist';
             if (add) add.disabled = n === 0 && !onlyNew;
         } else if (modalState && modalState.kind === 'movie' && modalState.owned) {
             // Already owned — the action is a re-grab, not a new want.
@@ -865,8 +865,8 @@
 
     // Airing show you don't follow yet → offer to start watching it (default on),
     // so grabbing episodes also keeps you current; unticked, it stays just what
-    // was picked (#3082). Hidden for ended shows (can't
-    // "watch" for new) and shows you already follow.
+    // was picked (#3082). Hidden for ended shows (can't "watch" for new) and
+    // shows you already follow.
     function maybeFollow(d) {
         var fw = modalEl.querySelector('[data-vgm-follow]'); if (!fw) return;
         if (!d.tmdb_id || !isAiring(d.status)) { fw.hidden = true; return; }

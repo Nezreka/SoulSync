@@ -77,7 +77,7 @@ describe('the show dialog: wishlist, watchlist or both (#3082)', () => {
   it('only what comes next: nothing picked, nothing wishlisted', async () => {
     const { box, add, label, posts, tick, pickNone } = await dialog();
     pickNone();
-    expect(label()).toBe('Only watch for new episodes');
+    expect(label()).toBe('Only new episodes');
     expect(add.disabled).toBe(false);
     tick(box, false);
     expect(add.disabled).toBe(true);
