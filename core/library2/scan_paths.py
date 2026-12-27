@@ -28,6 +28,9 @@ logger = get_logger("library2.scan_paths")
 MAX_FOLDERS = 25
 # a learned root needs this many files agreeing before it is trusted
 MIN_VOTES = 3
+# rows older than the cutoff in a row before the newest-first walk of the
+# file rows stops looking for added ones (see changed_folders)
+OLDER_RUN_STOP = 2000
 
 _SPLIT = re.compile(r"[\\/]+")
 
@@ -116,21 +119,42 @@ def changed_folders(conn, since_utc: str, limit: int = MAX_FOLDERS + 1,
     files another way (updated_at moves with background work too)."""
     folders: List[str] = []
     seen = set()
-    changed = "added_at >= ?" if added_only else "(added_at >= ? OR updated_at >= ?)"
-    for (path,) in conn.execute(
-            "SELECT path FROM lib2_track_files"
-            f" WHERE {changed} AND path IS NOT NULL AND TRIM(path) <> ''"  # noqa: S608
-            "   AND COALESCE(file_state, 'active') = 'active'",
-            (since_utc,) if added_only else (since_utc, since_utc)):
-        text = str(path)
+
+    def take(path) -> bool:
+        """add the file's folder; True once the limit is reached"""
+        text = str(path or "")
+        if not text.strip():
+            return False
         folder = text[:max(text.rfind("/"), text.rfind("\\"))]
         key = _fold(_parts(folder))
-        if not folder or key in seen:
+        if folder and key not in seen:
+            seen.add(key)
+            folders.append(folder)
+        return len(folders) >= limit
+
+    # added_at has no index: "added_at >= ?" read every file row (42 s on a
+    # library of 1.2M files, before each scan). A row's added_at is its
+    # insert time and ids only grow, so the new rows are the newest ids: walk
+    # back from the newest and stop after a long run of older rows (a long
+    # run, not the first one, since a row can be inserted with an older date)
+    older = 0
+    for path, added, state in conn.execute(
+            "SELECT path, added_at, COALESCE(file_state, 'active') FROM lib2_track_files"
+            " ORDER BY rowid DESC"):
+        if added is None or str(added) < since_utc:
+            older += 1
+            if older >= OLDER_RUN_STOP:
+                break
             continue
-        seen.add(key)
-        folders.append(folder)
-        if len(folders) >= limit:
-            break
+        older = 0
+        if state == "active" and take(path):
+            return folders
+    if not added_only:
+        for (path,) in conn.execute(
+                "SELECT path FROM lib2_track_files WHERE updated_at >= ?"
+                " AND COALESCE(file_state, 'active') = 'active'", (since_utc,)):
+            if take(path):
+                break
     return folders
 
 
