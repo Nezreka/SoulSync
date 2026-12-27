@@ -226,7 +226,7 @@ Findings opens with one health score and sorts every kind of finding by what fix
 
 | Section | What's in it |
 |---------|--------------|
-| **Safe to fix** | Fixes that only write tags and data. **Fix all safe** runs them in the background. |
+| **Safe to fix** | Fixes that only write tags and data. **Fix all safe** runs them in the background. Its number is what a run takes: a row's **need you** ones stay open, like a tag that isn't blank but differs from your library, or a photo found by name alone. |
 | **Needs your call** | Fixes that move, delete or replace files, start downloads, or decide something only you should (merging artists, picking an edition). Each asks first. |
 | **Review only** | Things worth a look that have no automatic fix. |
 

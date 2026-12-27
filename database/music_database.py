@@ -10288,6 +10288,12 @@ class MusicDatabase:
                 "CREATE INDEX IF NOT EXISTS idx_rf_manual_conflict "
                 "ON repair_findings (finding_type) WHERE status = 'pending' "
                 "AND json_extract(details_json, '$.has_manual_conflict') = 1")
+            # the open ones Fix all safe leaves for a person (#3085)
+            from core.repair_fix_kinds import LEFT_FOR_YOU_SQL
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_rf_left_for_you "
+                "ON repair_findings (finding_type, job_id, severity) "
+                f"WHERE status = 'pending' AND {LEFT_FOR_YOU_SQL}")
         except Exception as e:
             logger.error(f"Error migrating repair worker columns: {e}")
 

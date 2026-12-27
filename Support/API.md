@@ -3285,7 +3285,7 @@ A run's `source` is `queue` (filled on its own), `job` (the Library Re-tag job) 
 
 Every fixable music finding type says what approving it does (`core/repair_fix_kinds.py`). `GET /api/repair/finding-types` sends it per type: `nature` (`data`, `tags`, `files`, `acquires`, `decision` or `destructive`), the flags `destructive`, `acquires`, `moves_files`, `writes_tags`, `needs_decision`, `safe` (data or tags only), `auto_fix` (it fixes itself), `auto_fix_default` and `auto_fix_switch` (a person may switch it). Video's catalog sends `safe` and `auto_fix` by the same rule, with no switch.
 
-**Fix all safe** (`POST /api/repair/findings/bulk-fix-start` with `safe_only: true`) and the **Run Maintenance Job** automation's *apply fixes when the scan ends* both run the types with `auto_fix` on: data and tags unless switched off, downloads and file moves only when switched on, decisions and deletions never.
+**Fix all safe** (`POST /api/repair/findings/bulk-fix-start` with `safe_only: true`) and the **Run Maintenance Job** automation's *apply fixes when the scan ends* both run the types with `auto_fix` on: data and tags unless switched off, downloads and file moves only when switched on, decisions and deletions never. Of those types it still leaves the open findings a person has to settle: a re-tag where no tag is blank, only different, and a guess (an artist photo found by name alone, a split release whose artist only most files name). `GET /api/repair/findings/groups` has them as `needs_you` per type, so a run takes `pending - needs_you`.
 
 ### Path Mismatch moves (#2829)
 

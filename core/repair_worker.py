@@ -31,6 +31,7 @@ from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
 from core.repair_fix_kinds import (
     AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, MUSIC_FIX_NATURE,
     DIRECTION_WORDS as FIX_DIRECTION_WORDS, OPPOSITE_DIRECTIONS as FIX_OPPOSITES,
+    IS_A_GUESS_SQL, LEFT_FOR_YOU_SQL, RETAG_ONLY_DIFFERS_SQL,
     auto_fix_on, can_switch as can_switch_auto_fix,
     clean_auto_fix_choices, is_safe_flags, load_auto_fix_choices, music_nature,
     nature_flags,
@@ -125,26 +126,10 @@ def _retag_difference_flags(settings) -> tuple:
             settings.get('flag_year_differences') is True)
 
 
-# a tag-scan finding a bulk run has something to do with: at least one tag
-# blank in the file. (a re-tag job's own finding carries a reviewed diff or
-# its options and is not judged here.) see RepairWorker._fix_library_retag
-# a guess is never applied by a run nobody looks at: a photo found by name
-# alone can be a namesake's (#2888), and a split release whose artist only the
-# files' majority names is filed under them as a whole (#2072; a finding from
-# before that was marked counts as one)
-_NOT_A_GUESS = (
-    "NOT (finding_type = 'missing_artist_art'"
-    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)"
-    " AND NOT (finding_type = 'album_tag_inconsistency'"
-    " AND COALESCE(json_extract(details_json, '$.guessed_owner'),"
-    " json_extract(details_json, '$.folder_split'), 0) = 1)")
-
-_RETAG_HAS_A_BLANK = (
-    "NOT (finding_type = 'library_retag' AND json_valid(COALESCE(details_json, '')) "
-    "AND json_extract(details_json, '$.retag_options') IS NULL "
-    "AND json_extract(details_json, '$.diff') IS NULL "
-    "AND json_extract(details_json, '$.validation.checks') IS NOT NULL "
-    "AND json_extract(details_json, '$.validation.checks') NOT LIKE '%\"missing\"%')")
+# what a run nobody looks at takes (core/repair_fix_kinds.py says why). see
+# RepairWorker._fix_library_retag for the re-tags
+_NOT_A_GUESS = f"NOT {IS_A_GUESS_SQL}"
+_RETAG_HAS_A_BLANK = f"NOT {RETAG_ONLY_DIFFERS_SQL}"
 
 
 # #2046: what a bulk fix answers for a finding on something reviewed and locked
@@ -3820,23 +3805,25 @@ class RepairWorker:
             # let the user tell them apart BEFORE clicking — which it cannot
             # do if the client has to walk every finding's diff to find out.
             # Restricted to pending because that is all a bulk apply touches.
-            manual_by_type: Dict[str, int] = {}
-            # the partial index holds exactly these rows. named, because the
-            # planner would rather walk every open row by status and parse
-            # its json (17 seconds on 83k); without the index, asked plainly
-            manual_sql = (
-                "SELECT finding_type, COUNT(*) FROM repair_findings {hint}"
-                "WHERE status = 'pending' "
-                "AND json_extract(details_json, '$.has_manual_conflict') = 1 "
-                f"AND {library}{narrow} "
-                "GROUP BY finding_type")
-            for hint in ("INDEXED BY idx_rf_manual_conflict ", ""):
-                try:
-                    cursor.execute(manual_sql.format(hint=hint), narrow_params)
-                    manual_by_type = {row[0]: row[1] for row in cursor.fetchall()}
-                    break
-                except Exception as e:  # noqa: BLE001 - a count is not worth a 500
-                    logger.debug("manual-conflict count unavailable: %s", e)
+            def open_by_type(index: str, which: str) -> Dict[str, int]:
+                # the partial index holds exactly these rows. named, because the
+                # planner would rather walk every open row by status and parse
+                # its json (17 seconds on 83k); without the index, asked plainly
+                for hint in (f"INDEXED BY {index} ", ""):
+                    try:
+                        cursor.execute(
+                            f"SELECT finding_type, COUNT(*) FROM repair_findings {hint}"
+                            f"WHERE status = 'pending' AND {which} AND {library}{narrow} "
+                            "GROUP BY finding_type", narrow_params)
+                        return {row[0]: row[1] for row in cursor.fetchall()}
+                    except Exception as e:  # noqa: BLE001 - a count is not worth a 500
+                        logger.debug("%s count unavailable: %s", index, e)
+                return {}
+
+            manual_by_type = open_by_type(
+                "idx_rf_manual_conflict", "json_extract(details_json, '$.has_manual_conflict') = 1")
+            # and how many Fix all safe leaves alone: its button counted them (#3085)
+            left_by_type = open_by_type("idx_rf_left_for_you", LEFT_FOR_YOU_SQL)
 
             # a few covers per type, off its newest open rows, so a row in
             # the inbox shows what it is about and not only a number
@@ -3911,6 +3898,8 @@ class RepairWorker:
         for finding_type, group in groups.items():
             group['job_ids'] = sorted(jobs_by_type.get(finding_type, ()))
             group['manual_conflicts'] = manual_by_type.get(finding_type, 0)
+            if left_by_type.get(finding_type):
+                group['needs_you'] = left_by_type[finding_type]
             group['art'] = art_by_type.get(finding_type, [])
 
         # Worst first, then biggest — the order you would actually work in.
@@ -9501,8 +9490,9 @@ class RepairWorker:
         ``safe_only`` keeps only the types that fix themselves
         (``auto_fix_types``, #2789): by default the ones that write data or
         tags, plus any download or file type the person switched on, never a
-        decision or a destructive type. the Tools page counts the same set
-        from the catalog's ``auto_fix``, so the count and the run agree.
+        decision or a destructive type. the Tools page counts the catalog's
+        ``auto_fix`` types without each group's ``needs_you``, the rows left
+        out below, so the count and the run agree (#3085).
         """
         conn = None
         try:

@@ -36,7 +36,9 @@ export interface FindingGroup {
    *  edits" are two different requests, and the choice has to be made before
    *  the click — not after walking every finding's diff. */
   manual_conflicts?: number;
-  /** #2179: open duplicates a Keep Best all leaves for a person */
+  /** open findings a bulk run leaves for a person: duplicates Keep Best can't
+   *  settle (#2179), and what Fix all safe skips: a tag that's only different,
+   *  a guess (#3085) */
   needs_you?: number;
   /** rows per status per severity, e.g. {pending: {warning: 3, error: 1}}.
    *  what the severity filter reads: severity_max is the worst pending row
@@ -377,6 +379,11 @@ export function visibleGroups(
   });
 }
 
+/** open findings of this type a run would take: the ones for a person stay */
+export function takenByRun(group: FindingGroup): number {
+  return Math.max(0, (group.pending || 0) - (group.needs_you || 0));
+}
+
 /**
  * How many pending findings "Fix all safe" would actually touch.
  *
@@ -391,7 +398,7 @@ export function safeFixablePending(
 ): number {
   let total = 0;
   for (const group of groups) {
-    if (isAutoFixType(infoOf(group.finding_type))) total += Math.max(0, group.pending || 0);
+    if (isAutoFixType(infoOf(group.finding_type))) total += takenByRun(group);
   }
   return total;
 }
@@ -412,20 +419,21 @@ export function fixAllSafePlan(
   infoOf: (findingType: string) => FindingTypeInfo | undefined,
   video = false,
 ): { total: number; message: string; confirmText: string; chosen: string[] } {
-  const rows = groups
-    .map((group) => ({ group, info: infoOf(group.finding_type) }))
-    .filter(({ group, info }) => isAutoFixType(info) && (group.pending || 0) > 0)
-    .sort((a, b) => (b.group.pending || 0) - (a.group.pending || 0));
-  const total = rows.reduce((sum, { group }) => sum + (group.pending || 0), 0);
-  const line = ({ group, info }: (typeof rows)[number]) =>
-    `${(group.pending || 0).toLocaleString()}  ${info?.label || group.finding_type.replace(/_/g, ' ')}${
+  const own = groups
+    .map((group) => ({ group, info: infoOf(group.finding_type), count: takenByRun(group) }))
+    .filter(({ info }) => isAutoFixType(info));
+  const rows = own.filter(({ count }) => count > 0).sort((a, b) => b.count - a.count);
+  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const left = own.reduce((sum, { group, count }) => sum + (group.pending || 0) - count, 0);
+  const line = ({ group, info, count }: (typeof rows)[number]) =>
+    `${count.toLocaleString()}  ${info?.label || group.finding_type.replace(/_/g, ' ')}${
       info?.verb ? ` (${info.verb})` : ''
     }`;
   const shown = rows.slice(0, SAFE_PLAN_MAX);
   const rest = rows.slice(SAFE_PLAN_MAX);
   const lines = shown.map(line);
   if (rest.length) {
-    const restTotal = rest.reduce((sum, { group }) => sum + (group.pending || 0), 0);
+    const restTotal = rest.reduce((sum, { count }) => sum + count, 0);
     lines.push(
       `${restTotal.toLocaleString()}  in ${rest.length} more type${rest.length === 1 ? '' : 's'}`,
     );
@@ -445,6 +453,9 @@ export function fixAllSafePlan(
   const paragraphs = [
     `This applies the default fix to ${total.toLocaleString()} finding${total === 1 ? '' : 's'}:`,
     lines.join('\n'),
+    left
+      ? `${left.toLocaleString()} more stay${left === 1 ? 's' : ''} open for you to decide: a tag that isn't blank, only different from your library, or a guess.`
+      : '',
     video
       ? "These only change SoulSync's own data. Nothing on disk is touched and nothing is downloaded."
       : chosen.length

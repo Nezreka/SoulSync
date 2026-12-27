@@ -48,15 +48,23 @@ describe('finding prompts', () => {
   });
 
   it('a group re-tag offers to fill, and replacing is the quieter second choice', async () => {
-    render(<Harness open={(p) => p.promptRetag(83574, 0, true)} />);
+    render(<Harness open={(p) => p.promptRetag(83574, 0, true, 83533)} />);
     fireEvent.click(screen.getByText('open'));
     const dialog = screen.getByRole('dialog', { name: 'Apply Tags (83,574)' });
     // says what a bulk run does and does not do before anything is pressed
     expect(dialog.textContent).toContain('fills the tags that are blank');
     expect(dialog.textContent).toContain('left as it is');
     expect(dialog.textContent).toContain('can be undone');
-    fireEvent.click(screen.getByRole('button', { name: 'Fill blank tags' }));
+    // only the ones with a blank tag (#3085)
+    fireEvent.click(screen.getByRole('button', { name: 'Fill blank tags (41)' }));
     await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('safe'));
+  });
+
+  it('a group with no blank tag anywhere has nothing to fill (#3085)', () => {
+    render(<Harness open={(p) => p.promptRetag(306, 0, true, 306)} />);
+    fireEvent.click(screen.getByText('open'));
+    expect(screen.queryByRole('button', { name: /Fill blank tags/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Also replace/ })).toBeInTheDocument();
   });
 
   it('replacing in bulk is its own answer, never the default', async () => {
@@ -71,7 +79,7 @@ describe('finding prompts', () => {
   it('one finding keeps the question it always had', async () => {
     render(<Harness open={(p) => p.promptRetag(1, 1)} />);
     fireEvent.click(screen.getByText('open'));
-    expect(screen.queryByRole('button', { name: 'Fill blank tags' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Fill blank tags/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Keep My Edits/ })).toBeInTheDocument();
   });
 

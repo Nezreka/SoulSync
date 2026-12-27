@@ -569,18 +569,22 @@ function RetagPrompt({
   bulk,
   count,
   manualCount,
+  onlyDiffer,
   resolve,
 }: {
   /** a whole group, not the one finding in front of the person */
   bulk: boolean;
   count: number;
   manualCount: number;
+  /** how many have no blank tag, so filling skips them (#3085) */
+  onlyDiffer: number;
   resolve: (value: RetagFixAction | null) => void;
 }) {
   const safeCount = Math.max(count - manualCount, 0);
   if (bulk) {
     // a bulk run fills and does not replace: the safe answer is the big one,
     // and the one that throws tags away is a quiet link that asks again
+    const fills = Math.max(count - onlyDiffer, 0);
     return (
       <PromptOverlay
         maxWidth={480}
@@ -590,9 +594,11 @@ function RetagPrompt({
         onCancel={() => resolve(null)}
       >
         <div style={ROW_WRAP}>
-          <button id="_retag-safe" type="button" style={GREEN} onClick={() => resolve('safe')}>
-            Fill blank tags
-          </button>
+          {fills ? (
+            <button id="_retag-safe" type="button" style={GREEN} onClick={() => resolve('safe')}>
+              {`Fill blank tags (${fills.toLocaleString()})`}
+            </button>
+          ) : null}
           <button
             id="_retag-replace"
             type="button"
@@ -1024,6 +1030,7 @@ type PendingPrompt =
       bulk: boolean;
       count: number;
       manualCount: number;
+      onlyDiffer: number;
       resolve: (value: RetagFixAction | null) => void;
     }
   | { kind: 'witness'; count: number; resolve: (value: boolean) => void }
@@ -1051,6 +1058,7 @@ export interface FindingPrompts {
     count: number,
     manualCount: number,
     bulk?: boolean,
+    onlyDiffer?: number,
   ) => Promise<RetagFixAction | null>;
   promptWitnessMe: (count: number) => Promise<boolean>;
   /** #2179: Keep Best over many duplicates. `pairs` only for a selection,
@@ -1124,9 +1132,9 @@ export function useFindingPrompts(): FindingPrompts {
     [],
   );
   const promptRetag = useCallback(
-    (count: number, manualCount: number, bulk = false) =>
+    (count: number, manualCount: number, bulk = false, onlyDiffer = 0) =>
       new Promise<RetagFixAction | null>((resolve) => {
-        setPending({ kind: 'retag', bulk, count, manualCount, resolve });
+        setPending({ kind: 'retag', bulk, count, manualCount, onlyDiffer, resolve });
       }),
     [],
   );
@@ -1195,6 +1203,7 @@ export function useFindingPrompts(): FindingPrompts {
         bulk={pending.bulk}
         count={pending.count}
         manualCount={pending.manualCount}
+        onlyDiffer={pending.onlyDiffer}
         resolve={(v) => settle(pending.resolve as never, v)}
       />
     );

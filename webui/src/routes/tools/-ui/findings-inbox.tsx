@@ -41,6 +41,16 @@ import { useToolsMedia } from '../-tools.media';
 import { FindingArtMosaic } from './finding-art';
 import { STUDIO_CONFIG } from './operations-studio';
 
+/** why a bulk run leaves some of a type for a person, on its "need you" mark */
+const NEEDS_YOU_WHY: Record<string, string> = {
+  native_duplicate_tracks:
+    "Keep Best all can't act on these by itself: copies named differently, or every other copy protected. They stay open, marked Needs you.",
+  library_retag:
+    'No tag is blank in these, some only differ from your library. Fix all fills blank tags and leaves the rest, so you decide which value is right.',
+};
+const NEEDS_YOU_GUESS =
+  'These are guesses, like a photo found by name alone. Fix all safe leaves them for you to check.';
+
 export interface FindingsInboxProps {
   /** Already filtered by the toolbar; ordering is this component's job. */
   groups: readonly FindingGroup[];
@@ -205,11 +215,11 @@ export function FindingsInbox({
                   touches files
                 </span>
               ) : null}
-              {/* #2179: the ones Keep Best all leaves for a person */}
+              {/* the ones a bulk run leaves for a person (#2179, #3085) */}
               {group.needs_you && showsPending ? (
                 <span
                   className="repair-inbox-risk needs-you"
-                  title="Keep Best all can't act on these by itself: copies named differently, or every other copy protected. They stay open, marked Needs you."
+                  title={NEEDS_YOU_WHY[group.finding_type] || NEEDS_YOU_GUESS}
                 >
                   {group.needs_you.toLocaleString()} need{group.needs_you === 1 ? 's' : ''} you
                 </span>
