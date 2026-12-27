@@ -1170,7 +1170,11 @@ def _share_link_answer(response):
         if rule.startswith("/api/player/"):
             response.set_data(json.dumps(share_links.tidy(rule, json.loads(response.get_data() or b"null"))))
     elif request.path.startswith("/api/player/") and (response.is_streamed or response.direct_passthrough):
-        response.response = share_links.while_open(response.response, get_database(), visit["id"])
+        # a standing link's download stops at its own visit's end, not the
+        # last visit the link ever made; a one-time link's row already
+        # carries its only visit's hours, so it needs no saying
+        until = visit.get("visit_until") if visit.get("mode") is not None else None
+        response.response = share_links.while_open(response.response, get_database(), visit["id"], until=until)
     response.headers.pop("Set-Cookie", None)
     return response
 

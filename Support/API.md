@@ -1302,10 +1302,15 @@ A film, show, season, episode, album or song for someone with no account. Making
 - `POST /api/share-links` with `{kind, id, season?}`: `kind` is `movie`, `show`, `season`, `episode`, `album` or `track`; a season is its show's `id` with the `season` number. `201 {link, url, path, reach, no_login}`. `url` is said once and never again: only its hash is kept. `reach` is `anywhere`, `maybe` (an outside address nobody has tried from outside) or `home` (this network only); `no_login` means the address leads to a server that asks nobody to sign in. `404 nothing_to_play` when there's no file you can see, `429 too_many` past the limit of links going at once.
 - `DELETE /api/share-links/<id>`: end it. What is playing from it stops.
 
+A playlist's link stands until it's ended. `POST /api/share-links` with `{kind: "playlist", id, mode}`: your own playlist's id, and `mode` `mirror` (the list only, the default) or `stream` (it plays from here). Making one where one stands ends the old one. In a link, `persistent` is true and `mode` set only for these; their `state` is `live`, `open` while someone's 24 hours run, or `ended`, and their `open_by` says nothing.
+
+- `POST /api/share-links/<id>/rotate`: a new address for a playlist link, answered like a new link. It takes the old one's place with a new `id`; the old address, its visits, and every play and picture address handed out under it stop for good.
+
 For the page at `/share/<token>` (no sign-in):
 
 - `GET /api/shared/<token>`: what it is, with `by` and `open_by`. Never uses the link up.
-- `POST /api/shared/<token>/open`: uses it up. `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
+- `GET /api/shared/<token>/tracks`: a playlist link's songs as they are now, for either mode: `{name, count, mode, tracks: [{title, artist, album, duration_ms, ids}]}`. `ids` are the ones the playlist's own source gave, like `{spotify: "..."}`. Nothing in it plays.
+- `POST /api/shared/<token>/open`: uses it up (a `stream` playlist link opens again and again, 24 hours each time; a `mirror` one is `400 view_only`). `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
 - With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
 
 #### Album order

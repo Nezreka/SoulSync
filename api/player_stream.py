@@ -744,8 +744,29 @@ def _signed_url(url, item_type: str, item_id: str):
         return None
     args = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "ct"]
     part = next((v for k, v in args if k == "part"), None) or None
-    ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id())
+    # the visit cap is said only when there is one: everyone else's call is
+    # the call it always was
+    cap = _share_visit_end(int(pid))
+    if cap is None:
+        ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id())
+    else:
+        ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id(), expires=cap)
     return path + "?" + urlencode(args + [("ct", ct)], quote_via=quote, safe="")
+
+
+def _share_visit_end(pid: int):
+    """the end of the visit this answer is minted under, when that visit is
+    a standing playlist link's: the signed address dies with its own visit,
+    not when the last visit the link ever made runs out. None for anyone
+    else — a one-time link's visitor included, whose addresses already die
+    with the link's one visit — so their tokens keep the plain lifetime"""
+    from core.player import share_links
+    if share_links.link_id_of(pid) is None:
+        return None
+    visit = share_links.current()
+    if not visit or visit.get("mode") is None or not visit.get("visit_until"):
+        return None
+    return visit["visit_until"]
 
 
 def _request_device_id():
@@ -1332,18 +1353,24 @@ def _parse_cast_declaration(body: dict) -> dict | None:
 
 
 def _sign_cast_token(profile_id: int, item_type: str, item_id: str, part: str | None,
-                     device_id: int | None = None, cast_decl: dict | None = None) -> str:
+                     device_id: int | None = None, cast_decl: dict | None = None,
+                     expires: int | None = None) -> str:
     import base64
     import hashlib
     import hmac
     import json
     import time
+    # the token's own end, or sooner when what minted it ends sooner: a
+    # share visit's day, said by the caller, never stretches the token
+    end = int(time.time()) + _CAST_TOKEN_TTL
+    if expires is not None:
+        end = min(end, int(expires))
     claims: dict = {
         "p": int(profile_id),
         "t": item_type,
         "i": str(item_id),
         "r": part or "",
-        "e": int(time.time()) + _CAST_TOKEN_TTL,
+        "e": end,
     }
     if device_id is not None:
         # minted for a paired device: it plays only while that device does

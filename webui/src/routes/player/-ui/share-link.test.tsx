@@ -100,6 +100,37 @@ describe('Share a one-time link', () => {
   });
 });
 
+describe('Share a playlist link', () => {
+  it('asks which kind, mirror unless said, and makes a standing link', async () => {
+    wrap(<ShareLinkHost />);
+    act(() =>
+      openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix', subtitle: '4 songs' }),
+    );
+    expect(await screen.findByText('Share this playlist')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /List only/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    expect(sent).toEqual([
+      ['POST', '/api/share-links', { kind: 'playlist', id: '9', mode: 'mirror' }],
+    ]);
+  });
+
+  it('sends stream when that kind is picked', async () => {
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Play from here/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    expect(sent).toEqual([
+      ['POST', '/api/share-links', { kind: 'playlist', id: '9', mode: 'stream' }],
+    ]);
+    expect(screen.getByText(/Each person who opens it gets 24 hours/)).toBeTruthy();
+  });
+});
+
 describe('Shared links', () => {
   it('lists them with what became of each, and ends one', async () => {
     links = [
@@ -121,6 +152,60 @@ describe('Shared links', () => {
     expect(screen.queryByRole('button', { name: 'End the link to Old' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'End the link to Heat' }));
     await waitFor(() => expect(sent).toEqual([['DELETE', '/api/share-links/5', null]]));
+  });
+
+  it('shows a standing playlist link with its kind, and turns it', async () => {
+    links = [
+      {
+        ...LINK,
+        id: 7,
+        kind: 'playlist',
+        title: 'Admin Mix',
+        subtitle: '4 songs',
+        state: 'live',
+        mode: 'mirror',
+        persistent: true,
+      },
+    ];
+    wrap(<ShareLinksSection />);
+    expect(await screen.findByText(/Standing · list only, nothing plays from here/)).toBeTruthy();
+    links = [{ ...(links[0] as object), id: 8 }];
+    made = { ...made, link: links[0] };
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Turn the link to Admin Mix for a new one' }),
+    );
+    await waitFor(() => expect(sent).toEqual([['POST', '/api/share-links/7/rotate', null]]));
+    // the server hands back a new link in its place, and the address is under that one
+    expect(await screen.findByDisplayValue('https://me.example/share/abc')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'End the link to Admin Mix' }));
+    await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/api/share-links/8', null]));
+  });
+
+  it('copies the address of its own row when two were turned, on plain http too', async () => {
+    const row = { ...LINK, kind: 'playlist', state: 'live', mode: 'mirror', persistent: true };
+    links = [
+      { ...row, id: 7, title: 'One' },
+      { ...row, id: 8, title: 'Two' },
+    ];
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    let copied: string | undefined;
+    document.execCommand = vi.fn(() => {
+      copied = (document.activeElement as HTMLInputElement).value;
+      return true;
+    });
+    wrap(<ShareLinksSection />);
+    for (const [title, id] of [
+      ['One', 7],
+      ['Two', 8],
+    ] as const) {
+      made = { ...made, link: { ...row, id, title }, url: `https://me.example/share/${title}` };
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Turn the link to ${title} for a new one` }),
+      );
+      await screen.findByDisplayValue(`https://me.example/share/${title}`);
+    }
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy the link' })[1]);
+    await waitFor(() => expect(copied).toBe('https://me.example/share/Two'));
   });
 
   it('is a section only for people who may share', () => {

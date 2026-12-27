@@ -5,8 +5,16 @@ import type { ItemType, PlayItem } from '@/routes/player/-engine/types';
 import { startShareVisit, SHARE_HEADER } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
+/** one song of a playlist link, as a list shows it: a name, never a file */
+export interface ShareTrackMeta {
+  title: string;
+  artist: string;
+  album: string;
+  duration_ms: number;
+}
+
 export interface ShareCard {
-  kind: 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track';
+  kind: 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track' | 'playlist';
   title: string;
   subtitle: string;
   overview: string;
@@ -15,6 +23,10 @@ export interface ShareCard {
   wide: string | null;
   /** who sent it */
   by: string;
+  /** a playlist link's kind: the list only, or playing from the server */
+  mode?: 'mirror' | 'stream';
+  /** a playlist link's songs, named */
+  tracks?: ShareTrackMeta[];
 }
 
 export interface ShareVisitAnswer extends ShareCard {

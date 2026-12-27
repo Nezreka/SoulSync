@@ -1,17 +1,38 @@
 /**
- * Shared links: the one-time links someone has made, what's become of each,
- * and a way to end it. an admin sees everyone's.
+ * Shared links: the links someone has made, what's become of each, and a
+ * way to end it. a playlist's link stands: it can also be turned, which
+ * gives it a new address and kills the old one. an admin sees everyone's.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 
-import { endShareLink, leftWords, type ShareLink, shareLinksQuery } from '../../-lib/share-links';
+import {
+  endShareLink,
+  leftWords,
+  type NewShareLink,
+  rotateShareLink,
+  type ShareLink,
+  shareLinksQuery,
+} from '../../-lib/share-links';
 import { notifyError } from '../notice';
+import { CopyLink } from '../share-link';
 import c from '../share-link.module.css';
 import { Card, Row } from './kit';
 import p from './settings.module.css';
 
 function stateWords(link: ShareLink): string {
+  if (link.persistent) {
+    if (link.state === 'ended') return 'Ended';
+    const how =
+      link.mode === 'stream' ? 'plays from your server' : 'list only, nothing plays from here';
+    const now = link.playing
+      ? ` · playing ${link.playing}`
+      : link.state === 'open'
+        ? ' · open now'
+        : '';
+    return `Standing · ${how}${now}`;
+  }
   if (link.state === 'waiting')
     return `Not opened yet · ${leftWords(link.open_by)} left to open it`;
   if (link.state === 'ended') return link.opened_at ? 'Ended' : 'Ended without being opened';
@@ -22,10 +43,21 @@ function stateWords(link: ShareLink): string {
 export function ShareLinksSection() {
   const queryClient = useQueryClient();
   const links = useQuery(shareLinksQuery());
+  const refresh = () => queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+  const [turned, setTurned] = useState<Record<number, NewShareLink>>({});
   const end = useMutation({
     mutationFn: endShareLink,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey }),
+    onSuccess: () => void refresh(),
     onError: notifyError("Couldn't end that link"),
+  });
+  const rotate = useMutation({
+    mutationFn: rotateShareLink,
+    onSuccess: (made) => {
+      // it comes back as a new link in the old one's place
+      setTurned((t) => ({ ...t, [made.link.id]: made }));
+      void refresh();
+    },
+    onError: notifyError("Couldn't turn that link"),
   });
   if (links.isLoading) return <div className={p.card} aria-busy="true" />;
   if (!links.data?.length)
@@ -36,7 +68,7 @@ export function ShareLinksSection() {
           help={
             links.isError
               ? 'Try again in a moment.'
-              : 'Open the ⋯ menu on a movie, show, season, episode, album or song and pick Share a one-time link.'
+              : 'Open the ⋯ menu on a movie, show, season, episode, album or song and pick Share a one-time link, or open one of your playlists and pick Share a link.'
           }
         >
           <span />
@@ -46,36 +78,65 @@ export function ShareLinksSection() {
   return (
     <Card label="Shared links">
       {links.data.map((link) => (
-        <div key={link.id} className={c.link} data-state={link.state}>
-          {link.art ? (
-            <img className={c.art} src={link.art} alt="" loading="lazy" />
-          ) : (
-            <span className={c.art} />
-          )}
-          <span className={c.text}>
-            <span className={c.name}>
-              {link.title}
-              {link.subtitle ? <span className={c.about}> · {link.subtitle}</span> : null}
+        <div key={link.id} className={c.linkWrap}>
+          <div className={c.link} data-state={link.state}>
+            {link.art ? (
+              <img className={c.art} src={link.art} alt="" loading="lazy" />
+            ) : (
+              <span className={c.art} />
+            )}
+            <span className={c.text}>
+              <span className={c.name}>
+                {link.title}
+                {link.subtitle ? <span className={c.about}> · {link.subtitle}</span> : null}
+              </span>
+              <span className={c.about}>
+                {stateWords(link)}
+                {link.by ? ` · from ${link.by}` : ''}
+              </span>
             </span>
-            <span className={c.about}>
-              {stateWords(link)}
-              {link.by ? ` · from ${link.by}` : ''}
-            </span>
-          </span>
-          {link.state === 'ended' ? (
-            <span />
-          ) : (
-            <button
-              type="button"
-              className={c.end}
-              disabled={end.isPending && end.variables === link.id}
-              onClick={() => end.mutate(link.id)}
-              aria-label={`End the link to ${link.title}`}
-              data-nav
-            >
-              End
-            </button>
-          )}
+            {link.state === 'ended' ? (
+              <span />
+            ) : (
+              <span className={c.actions}>
+                {link.persistent ? (
+                  <button
+                    type="button"
+                    className={c.end}
+                    disabled={rotate.isPending && rotate.variables === link.id}
+                    onClick={() => rotate.mutate(link.id)}
+                    aria-label={`Turn the link to ${link.title} for a new one`}
+                    data-nav
+                  >
+                    {rotate.isPending && rotate.variables === link.id ? 'Turning…' : 'Turn'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={c.end}
+                  disabled={end.isPending && end.variables === link.id}
+                  onClick={() => end.mutate(link.id)}
+                  aria-label={`End the link to ${link.title}`}
+                  data-nav
+                >
+                  End
+                </button>
+              </span>
+            )}
+          </div>
+          {turned[link.id] && link.state !== 'ended' ? (
+            <div className={c.turned}>
+              <input
+                className={c.url}
+                value={turned[link.id].url}
+                readOnly
+                aria-label={`The new link to ${link.title}`}
+                onFocus={(ev) => ev.currentTarget.select()}
+                data-share-url
+              />
+              <CopyLink url={turned[link.id].url} title={link.title} />
+            </div>
+          ) : null}
         </div>
       ))}
     </Card>
