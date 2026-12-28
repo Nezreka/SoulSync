@@ -62,9 +62,6 @@ _WHOLE_ALBUM_REASONS = ('has missing tracks', 'has unmatched tracks', 'has fewer
                         'album match is not close enough', 'worst track match',
                         'album release not requested')
 
-# how far two lengths of the same recording may be apart
-_LENGTH_TOLERANCE_SECONDS = 5
-
 
 def album_folder(folder: str) -> str:
     """The album's folder for one of its per-disc folders ("Album/Disc 2"),
@@ -1400,6 +1397,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
     def _judge_track(self, path: str, item: Dict[str, Any], state: Dict[str, Any]) -> Tuple[str, Any]:
         """('owned', path in Lidarr), ('import', track id) or ('keep', why)."""
         from core.library.file_tags import read_embedded_tags
+        from core.matching.recording_length import durations_compatible, same_length
         read = read_embedded_tags(path)
         if not read.get('available'):
             return 'keep', ''
@@ -1409,7 +1407,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             return 'keep', ''
         title = track.get('title', '')
         expected = float(track.get('duration') or 0) / 1000
-        if expected and abs(expected - length) > _LENGTH_TOLERANCE_SECONDS:
+        if not durations_compatible(expected * 1000, length * 1000):
             return 'keep', f"{length:.0f} s long, '{title}' is {expected:.0f} s"
 
         quality_id = ((item.get('quality') or {}).get('quality') or {}).get('id')
@@ -1421,7 +1419,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             existing = read_embedded_tags(final) if os.path.isfile(final) else {}
             if not existing.get('available'):
                 return 'keep', f"Lidarr has '{title}', but SoulSync cannot read {final or 'its file'}"
-            if abs(float(existing.get('duration') or 0) - length) > _LENGTH_TOLERANCE_SECONDS:
+            if not same_length(float(existing.get('duration') or 0) * 1000, length * 1000):
                 return 'keep', f"Lidarr's file of '{title}' has another length"
             have_rank = state['ranks'].get(((have.get('quality') or {}).get('quality') or {}).get('id'))
             if rank is None or have_rank is None:
