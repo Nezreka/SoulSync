@@ -842,7 +842,10 @@ def _validate_visual(value: Any, *, duration: float, is_movie: bool) -> Optional
             raise InvalidResult(f"the visual result's {key} is not a number")
         out[key] = float(v)
     start, end = out["start"], out["end"]
-    if not (0.0 <= start < end <= duration):
+    # the scan's end of file is max(the probed duration, the last
+    # frame it decoded) and it decodes 5 s past the span it was asked
+    # for, so a real end can sit a little past the probed duration
+    if not (0.0 <= start < end <= duration + 5.0):
         raise InvalidResult("the visual result's span is outside the file")
     # find_credits only reports credits starting in the tail: at or
     # after 60% of the file for a movie, 55% for an episode. the
@@ -855,12 +858,15 @@ def _validate_visual(value: Any, *, duration: float, is_movie: bool) -> Optional
     # (30 s movie, 15 s episode), less the same sharpen slack
     if end - start < (30.0 if is_movie else 15.0) - 10.0:
         raise InvalidResult("the visual result's credits span is too short")
-    if out.get("confidence") is not None:
-        c = out["confidence"]
-        if isinstance(c, bool) or not isinstance(c, (int, float)) \
-                or not math.isfinite(float(c)) or not (0.0 <= float(c) <= 0.9):
-            raise InvalidResult("the visual result's confidence is out of range")
-        out["confidence"] = float(c)
+    # the scan always reports a confidence, and its own arithmetic
+    # puts it in [0.55, 0.9]: 0.55 plus a share for the credits'
+    # length, capped at 0.9. a result without one, or outside that
+    # range, is not one the scan produced
+    c = out.get("confidence")
+    if isinstance(c, bool) or not isinstance(c, (int, float)) \
+            or not math.isfinite(float(c)) or not (0.55 <= float(c) <= 0.9):
+        raise InvalidResult("the visual result's confidence is out of range")
+    out["confidence"] = float(c)
     post = out.get("post_credits")
     if post is not None:
         if (not isinstance(post, list) or len(post) != 2
@@ -868,8 +874,26 @@ def _validate_visual(value: Any, *, duration: float, is_movie: bool) -> Optional
                        or not math.isfinite(float(x)) for x in post)):
             raise InvalidResult("the visual result's post_credits is not a span")
         out["post_credits"] = [float(post[0]), float(post[1])]
-        if not (0.0 <= out["post_credits"][0] < out["post_credits"][1] <= duration):
+        post_start, post_end = out["post_credits"]
+        # in both branches that emit it, find_credits sets the visual
+        # end to post_credits[0] exactly: the credits run to the scene
+        # after them, and the scene runs from there to post_credits[1]
+        # (the later block's start, or the end of file). a post_credits
+        # detached from the visual end is fabricated — and believed, it
+        # becomes the credits segment's end in detect.credits. the
+        # end-of-file tolerance above applies to post_credits[1] too:
+        # in one branch it IS that end of file
+        if abs(post_start - end) > 1.0:
+            raise InvalidResult(
+                "the visual result's post_credits does not start where its credits end")
+        if not (end < post_end <= duration + 5.0) or not (post_start < post_end):
             raise InvalidResult("the visual result's post_credits is outside the file")
+    else:
+        # no post-credits scene: the scan's end is the end of the file
+        # itself, so it lands at the probed duration give or take the
+        # probe's own slack — never well before it
+        if not (duration - 2.0 <= end <= duration + 5.0):
+            raise InvalidResult("the visual result's end is not the end of the file")
     if "sharpened" in out and not isinstance(out["sharpened"], bool):
         raise InvalidResult("the visual result's sharpened is not a flag")
     return out
@@ -1289,7 +1313,14 @@ def _expected_sheets(params: dict, duration: float) -> tuple[int, int, int, int]
 def _check_sheet_geometry(path, width: int, cols: int, rows: int, heights: set) -> None:
     """one staged sheet as the local generator makes them: a JPEG
     exactly width*cols across, its height (the same for every sheet,
-    gathered in ``heights``) a whole number of tile rows."""
+    gathered in ``heights``) a whole number of tile rows, each tile a
+    real picture's height. the generator scales the stream to the
+    tile width (chapter_thumbs' scale=320:-2), so a tile is the
+    stream's own aspect at that width — the media row carries no
+    usable dimensions to pin it from (media_files keeps only a
+    bucketed aspect label and a bucketed resolution), so the check
+    is the sanity bound a real stream's tile lands inside: a strip
+    sheet of 1 px tiles is not one the generator can make."""
     try:
         from PIL import Image
         with Image.open(path) as im:
@@ -1304,6 +1335,8 @@ def _check_sheet_geometry(path, width: int, cols: int, rows: int, heights: set) 
         raise InvalidResult("a sheet is not the width the job's geometry makes")
     if h % rows:
         raise InvalidResult("a sheet's height is not a whole number of tile rows")
+    if not (16 <= h // rows <= 1024):
+        raise InvalidResult("a sheet's tile height is not one the generator makes")
     heights.add(h)
 
 
