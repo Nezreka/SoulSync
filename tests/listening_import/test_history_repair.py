@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.listening_import.dedup import canonical_played_at, insert_import_events
+from core.listening_import.dedup import canonical_played_at, ensure_import_events_table, insert_import_events
 from core.listening_import.history_repair import DONE_KEY, repair_once
 from core.listening_scope import SHARED_OWNER
 from database.music_database import MusicDatabase
@@ -47,6 +47,19 @@ def _lastfm(db, title, artist, played_at, source='lastfm', owner=SHARED_OWNER):
     return insert_import_events(db, [{'title': title, 'artist': artist, 'album': 'Album',
                                       'played_at': played_at, 'track_id': f'{source}-{title}'}],
                                 source, profile_id=owner)
+
+
+def _old_echo(db, title, artist, played_at):
+    """a copy and its link as an importer left them that took two plays
+    seconds apart for two (the one of today doesn't)"""
+    row = _raw(db, title, artist, played_at, 'lastfm', track_id=f'lastfm-{played_at}')
+    conn = db._get_connection()
+    ensure_import_events_table(conn)
+    conn.execute("INSERT INTO listening_import_events (source, title, artist, listened_at, history_id, profile_id) "
+                 "VALUES ('lastfm', ?, ?, CAST(strftime('%s', ?) AS INTEGER), ?, ?)",
+                 (title.casefold(), artist.casefold(), played_at, row, SHARED_OWNER))
+    conn.commit()
+    conn.close()
 
 
 def _rows(db):
@@ -133,8 +146,8 @@ def test_two_plays_of_a_song_each_keep_one_echo(db):
     one play swallowing both"""
     a = _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:00', 'plex', track_id='rk-roar')
     b = _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:08', 'plex', track_id='rk-roar')
-    _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:00')
-    _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:08')
+    _old_echo(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:00')
+    _old_echo(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:08')
     repair_once(db)
     assert sorted(r[0] for r in _rows(db)) == sorted([a, b])
     assert _aliases(db, a) == ['lastfm'] and _aliases(db, b) == ['lastfm']
@@ -146,8 +159,8 @@ def test_two_echoes_nearest_one_play_still_split_across_both_plays(db):
     play two copies and leave the second's copy behind as a double"""
     a = _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:00', 'plex', track_id='rk-roar')
     b = _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:08', 'plex', track_id='rk-roar')
-    _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:03')
-    _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:04')
+    _old_echo(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:03')
+    _old_echo(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:04')
     repair_once(db)
     assert sorted(r[0] for r in _rows(db)) == sorted([a, b])
     assert _aliases(db, a) == ['lastfm'] and _aliases(db, b) == ['lastfm']
@@ -172,9 +185,9 @@ def test_a_local_row_landing_on_its_own_utc_twin_folds_into_it(db):
     assert counts['dropped'] == 1
 
 
-def test_an_echo_whose_link_cant_move_stays(db):
-    """the play already holds a last.fm link. dropping a second copy along
-    with its link would let the next import bring it straight back"""
+def test_an_echo_moves_its_link_to_a_play_that_has_one(db):
+    """the play already holds a last.fm link. the copy's own comes along: lost,
+    the next import would bring the copy straight back"""
     play = _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:00', 'plex')
     conn = db._get_connection()
     conn.execute("INSERT INTO listening_import_events (source, title, artist, listened_at, history_id, profile_id) "
@@ -183,7 +196,8 @@ def test_an_echo_whose_link_cant_move_stays(db):
     conn.close()
     _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:00')
     repair_once(db)
-    assert len(_rows(db)) == 2
+    assert [r[0] for r in _rows(db)] == [play]
+    assert _aliases(db, play) == ['lastfm', 'lastfm']
 
 
 def test_it_runs_once_and_backs_up_first(db, tmp_path):

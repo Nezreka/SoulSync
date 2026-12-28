@@ -340,8 +340,9 @@ class ListeningStatsWorker:
 
     def _repair_history_once(self):
         try:
-            from core.listening_import.history_repair import repair_once
+            from core.listening_import.history_repair import one_play_once, repair_once
             repair_once(self.db)
+            one_play_once(self.db)
         except Exception as e:
             logger.warning(f"Listening history repair failed, will retry next poll: {e}")
 

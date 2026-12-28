@@ -1,10 +1,19 @@
 """Atomic event ingestion with durable, one-to-one source provenance."""
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Optional
 
 from core.listening_scope import SHARED_OWNER
+from core.matching.artist_credit import split_names
 
 CROSS_SOURCE_TOLERANCE_SECONDS = 10
+
+# the same song twice within this is one play that was told twice. nobody
+# starts a song over that fast, and these two services don't take one that was
+# only heard for seconds. with plex scrobbling on its own and us too, last.fm
+# holds every play twice, a second or two apart
+ONE_PLAY_SECONDS = 10
+SCROBBLE_SOURCES = ("lastfm", "listenbrainz")
 
 # profile_id is in the key because two profiles can scrobble the same song at
 # the same second (same household, same listenbrainz). without it the second
@@ -17,31 +26,35 @@ IMPORT_EVENTS_DDL = """
         listened_at INTEGER NOT NULL,
         history_id INTEGER NOT NULL REFERENCES listening_history(id) ON DELETE CASCADE,
         profile_id INTEGER NOT NULL DEFAULT 1,
-        PRIMARY KEY (profile_id, source, title, artist, listened_at),
-        UNIQUE (history_id, source)
+        PRIMARY KEY (profile_id, source, title, artist, listened_at)
     )
 """
 
 
 def ensure_import_events_table(conn):
-    """create the alias table, or rebuild a pre-#1293 one that has no pile.
+    """create the alias table, or rebuild an older one.
 
-    every old alias points at a shared-pile row, because that was the only
-    pile, so they all come across as owner 1."""
+    a pre-#1293 one has no pile: every alias points at a shared-pile row,
+    because that was the only pile, so they all come across as owner 1. one
+    after that let a play hold a single link per service, and last.fm can hold
+    one play twice: the second link was lost and looked like a missed listen."""
     cols = [r[1] for r in conn.execute("PRAGMA table_info(listening_import_events)").fetchall()]
-    if cols and "profile_id" not in cols:
+    ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='listening_import_events'").fetchone()
+    if cols and ("profile_id" not in cols or "UNIQUE" in str(ddl[0]).upper()):
+        owner = "profile_id" if "profile_id" in cols else str(SHARED_OWNER)
         conn.execute("ALTER TABLE listening_import_events RENAME TO listening_import_events_old")
         conn.execute(IMPORT_EVENTS_DDL)
         conn.execute(f"""
             INSERT OR IGNORE INTO listening_import_events
                 (source, title, artist, listened_at, history_id, profile_id)
-            SELECT source, title, artist, listened_at, history_id, {SHARED_OWNER}
+            SELECT source, title, artist, listened_at, history_id, {owner}
             FROM listening_import_events_old
         """)
         conn.execute("DROP TABLE listening_import_events_old")
     else:
         conn.execute(IMPORT_EVENTS_DDL)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_listening_import_source_time ON listening_import_events(source, listened_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_listening_import_play ON listening_import_events(history_id, source)")
 
 
 def _text(value):
@@ -79,9 +92,48 @@ def _timestamp(value):
     return int(dt.timestamp())
 
 
+class _Heard:
+    """the plays of this pile around an import, to find the one an event is"""
+
+    def __init__(self, source):
+        self.source = source
+        self.by_title = {}
+
+    def add(self, history_id, title, artist, timestamp, source, account=None):
+        self.by_title.setdefault(_text(title), []).append(
+            (timestamp, history_id, _names(artist), source, str(account or "")))
+
+    def same_play(self, key, account=None):
+        """the play this event is a second word of, or None. the artist may be
+        written another way ("HitKidd" and "HitKidd, GloRilla"), so one shared
+        name is enough; the album isn't asked, services file it differently"""
+        title, artist, timestamp = key
+        names = _names(artist)
+        best = None
+        for at, history_id, others, source, who in self.by_title.get(title, ()):
+            delta = abs(at - timestamp)
+            if delta > ONE_PLAY_SECONDS or not (names & others):
+                continue
+            if source == self.source and source not in SCROBBLE_SOURCES:
+                continue  # a server or an export says exactly what it played
+            if who and account and who != str(account):
+                continue  # two people, the same song at once
+            if best is None or (delta, history_id) < best:
+                best = (delta, history_id)
+        return best[1] if best else None
+
+
+@lru_cache(maxsize=4096)
+def _names(artist):
+    return frozenset(_text(name) for name in split_names(str(artist or ""), conjunctions=False)) - {""}
+
+
 def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
                          tolerance_seconds=CROSS_SOURCE_TOLERANCE_SECONDS):
-    """Keep repeats; link only exact same-source or close cross-source events.
+    """Keep repeats; link events that are the same play.
+
+    the exact pairs first (the song as written, its album, the closest time),
+    then whatever is within ONE_PLAY_SECONDS of a play of that song.
 
     tolerance_seconds is how far apart a play and its copy from another
     service may sit. a source that only knows the minute (a spotify account
@@ -119,8 +171,9 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
         # doesn't record who played
         has_account = "server_account_id" in history_columns
         tolerance = max(0, int(tolerance_seconds))
-        low = min(key[2] for key in incoming) - tolerance
-        high = max(key[2] for key in incoming) + tolerance
+        around = max(tolerance, ONE_PLAY_SECONDS)
+        low = min(key[2] for key in incoming) - around
+        high = max(key[2] for key in incoming) + around
         # Clean only this window on connections without foreign-key enforcement.
         conn.execute("""
             DELETE FROM listening_import_events
@@ -133,9 +186,10 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
         """, (owner, source, low, high)).fetchall()
         known = {(title, artist, ts): history_id for title, artist, ts, history_id in aliases}
         pending = {key: ev for key, ev in incoming.items() if key not in known}
-        rows = conn.execute("""
+        account = "h.server_account_id" if has_account else "NULL"
+        rows = conn.execute(f"""
             SELECT h.id, h.title, h.artist, h.album, h.played_at, h.server_source,
-                   a.listened_at
+                   a.listened_at, {account}
             FROM listening_history h
             LEFT JOIN listening_import_events a ON a.history_id = h.id AND a.source = ?
             WHERE h.played_at >= datetime(?, 'unixepoch')
@@ -143,10 +197,12 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
               AND +h.profile_id = ?
         """, (source, low, high, owner)).fetchall()
         candidates = []
+        heard = _Heard(source)
         by_track = {}
         for key, event in pending.items():
             by_track.setdefault(key[:2], []).append((key, event))
-        for history_id, title, artist, album, played_at, existing_source, alias_ts in rows:
+        for history_id, title, artist, album, played_at, existing_source, alias_ts, who in rows:
+            heard.add(history_id, title, artist, _timestamp(played_at), existing_source, who)
             if alias_ts is not None:
                 continue  # This row already represents a play from this source.
             name = (_text(title), _text(artist))
@@ -173,8 +229,9 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
                 used.add(history_id)
         inserted = 0
         placed = []
-        for key, event in pending.items():
-            history_id = matches.get(key)
+        # in the order they were heard: the second of a pair meets the first
+        for key, event in sorted(pending.items(), key=lambda item: item[0][2]):
+            history_id = matches.get(key) or heard.same_play(key, event.get("server_account_id"))
             if history_id is None:
                 values = [event.get("track_id"), event["title"], event.get("artist", ""),
                           event.get("album", ""), event["played_at"], event.get("duration_ms", 0),
@@ -191,6 +248,8 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
                 if cursor.rowcount:
                     inserted += 1
                     history_id = cursor.lastrowid
+                    heard.add(history_id, event["title"], event.get("artist"), key[2], source,
+                              event.get("server_account_id"))
                 else:
                     row = conn.execute("""
                         SELECT id FROM listening_history
