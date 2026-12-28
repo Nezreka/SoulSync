@@ -191,7 +191,7 @@
   width: calc(var(--u) * 1.1);
   height: calc(var(--u) * 1.1);
   margin-top: 0.15em;
-  accent-color: var(--pl-accent);
+  accent-color: var(--accent);
 }
 
 .catalogRow small {
