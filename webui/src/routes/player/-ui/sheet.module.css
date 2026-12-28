@@ -132,7 +132,7 @@
 }
 
 .btnPrimary:hover {
-  background: var(--elev-a85);
+  background: color-mix(in srgb, var(--pl-text) 85%, transparent);
 }
 
 .btnDanger {

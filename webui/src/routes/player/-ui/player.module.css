@@ -1416,7 +1416,7 @@
 }
 
 .btnPrimary:hover {
-  background: var(--elev-a85);
+  background: color-mix(in srgb, var(--pl-text) 85%, transparent);
 }
 
 /* play affordances before playback exists: laid out, visibly not live */

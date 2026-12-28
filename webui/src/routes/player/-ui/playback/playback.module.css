@@ -1139,7 +1139,7 @@ a.nowTitle:hover {
 
 .askChoice[data-primary='true']:hover,
 .askChoice[data-primary='true']:focus-visible {
-  background: var(--elev-a85);
+  background: color-mix(in srgb, var(--pl-text) 85%, transparent);
 }
 
 /* skip markers on the seek bar: quiet accent bands */
