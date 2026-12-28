@@ -330,13 +330,13 @@ def scan_source() -> Source:
 
 LIBRARY_LINK = {"href": "/library", "label": "Open Library"}
 _UPGRADE_STAGE = {"wanted": "Wanted tracks", "tags": "File tags", "artist_rollup": "Artist list",
-                  "tracklists": "Album tracklists"}
+                  "tracklists": "Album tracklists", "files": "Checking your files"}
 
 
 def _upgrade_stage(stage: Any) -> str:
-    """a stage's id in words. finalize:* is one step"""
+    """a stage's id in words. finalizing:* is one step"""
     stage = str(stage or "")
-    return "Finishing" if stage.startswith("finalize") else _UPGRADE_STAGE.get(
+    return "Finishing" if stage.startswith("finaliz") else _UPGRADE_STAGE.get(
         stage, stage.replace("_", " ").capitalize())
 
 
