@@ -431,6 +431,9 @@ ALBUM_SORT_INDEXES = {
     "idx_lib2_albums_added_order": "lib2_albums(added_at DESC, id)",
     # not a sort: a genre page reads every release's genres and artist
     "idx_lib2_albums_genre": "lib2_albums(primary_artist_id, genres)",
+    # nor this: the few files that are gone, which the count of formats takes off
+    "idx_lib2_track_files_gone":
+        "lib2_track_files(path) WHERE COALESCE(file_state, 'active') <> 'active'",
 }
 
 

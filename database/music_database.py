@@ -9597,7 +9597,11 @@ class MusicDatabase:
             # The labels are what the page renders, so the extension keeps
             # deciding them — `lib2_track_files.format` is free text a provider
             # or a tag wrote, and is not always set.
-            cursor.execute(f"""
+            # counted off the path index, then the files that are gone taken
+            # off again (a few, in an index of their own). asking both of
+            # every row read the whole table, half a minute of disk each half
+            # hour on a 312k library
+            by_format = """
                 SELECT
                     CASE
                         WHEN LOWER(f.path) LIKE '%.flac' THEN 'FLAC'
@@ -9610,15 +9614,18 @@ class MusicDatabase:
                     END as fmt,
                     COUNT(*) as count
                 FROM lib2_track_files f
-                WHERE f.path IS NOT NULL AND f.path != '' AND {_LIVE_FILE}
+                WHERE {which} f.path IS NOT NULL AND TRIM(f.path) <> ''
                 -- `fmt`, not `format`: lib2_track_files HAS a `format` column,
                 -- and a bare alias of that name is resolved to the column in
                 -- GROUP BY — which silently grouped the whole library into one
                 -- (empty) bucket.
                 GROUP BY fmt
-                ORDER BY count DESC
-            """)
-            format_breakdown = {row[0]: row[1] for row in cursor.fetchall()}
+            """
+            counts = dict(cursor.execute(by_format.replace("{which}", "")).fetchall())
+            for fmt, gone in cursor.execute(by_format.replace(
+                    "{which}", "COALESCE(f.file_state, 'active') <> 'active' AND")).fetchall():
+                counts[fmt] = counts.get(fmt, 0) - gone
+            format_breakdown = {fmt: n for fmt, n in sorted(counts.items(), key=lambda kv: -kv[1]) if n > 0}
 
             # Enrichment coverage: how much of the catalogue each service has
             # matched. Only Spotify and MusicBrainz have promoted columns in v2;
