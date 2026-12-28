@@ -18248,7 +18248,24 @@ def _build_task_worker_deps():
         recover_worker_slot=_recover_worker_slot,
         try_version_mismatch_fallback=_try_version_mismatch_fallback_for_worker,
         evaluate_candidates=evaluate_candidates,
+        try_waiting_file=_try_waiting_file,
     )
+
+
+def _try_waiting_file(task_id, batch_id, track):
+    """the song's own file, held while AcoustID couldn't be asked: see
+    core/downloads/waiting_file.py"""
+    from core.downloads.waiting_file import try_waiting_file
+    try:
+        folder = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
+        return try_waiting_file(
+            task_id, batch_id, track,
+            quarantine_dir=os.path.join(folder, 'ss_quarantine'), restore_dir=os.path.join(folder, 'Transfer'),
+            post_process=_post_process_matched_download_with_verification,
+            on_download_completed=lambda b, t, success: _on_download_completed(b, t, success=success))
+    except Exception as exc:  # noqa: BLE001 - the usual search still runs
+        logger.warning("waiting file of task %s skipped: %s", task_id, exc)
+        return False
 
 
 def _download_track_worker(task_id, batch_id=None):

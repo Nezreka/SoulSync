@@ -322,6 +322,17 @@ def test_staging_match_hit_returns_immediately():
     assert rec.calls == []
 
 
+def test_a_song_whose_file_waits_for_acoustid_is_not_searched():
+    """core/downloads/waiting_file.py: the file is here, it isn't fetched again"""
+    _seed_task()
+    client = _FakeClient(results=['should-not-search'])
+    deps, rec = _build_deps(soulseek=client, matching=_FakeMatchEngine(queries=['q']))
+    asked = []
+    deps.try_waiting_file = lambda *a: asked.append(a[:2]) or True
+    tw.download_track_worker('t1', 'b1', deps)
+    assert asked == [('t1', 'b1')] and rec.calls == [] and client.search_calls == []
+
+
 def test_private_torrent_album_staging_miss_skips_per_track_search():
     _seed_task(track_info={
         'id': 'sp-1', 'name': 'Money Trees', 'artists': ['Kendrick Lamar'],

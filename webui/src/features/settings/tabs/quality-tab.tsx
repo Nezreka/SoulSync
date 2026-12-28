@@ -1271,8 +1271,9 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
                 those are quarantined, so expect to approve many by hand. Nothing is lost
                 (quarantined files can be approved). Leave it <strong>off</strong> to keep the safer
                 default: unconfirmed tracks import with the "unverified" badge. A track AcoustID
-                could not be asked about (a rate limit, an outage) is held in quarantine too, and no
-                other candidate is fetched for it. Needs AcoustID switched on.
+                could not be asked about (a rate limit, an outage) waits in quarantine. When its
+                song comes up again in the wishlist, the same file is checked again, so nothing is
+                downloaded twice. Needs AcoustID switched on.
               </>
             }
           >

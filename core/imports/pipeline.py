@@ -2147,6 +2147,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             try:
                 from core.acoustid_verification import AcoustIDVerification, VerificationResult
 
+                # the last file's, or this one's from when it was held
+                context.pop('_acoustid_not_asked', None)
                 verifier = AcoustIDVerification()
                 available, available_reason = verifier.quick_check_available()
                 if available:
@@ -2198,8 +2200,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         # is treated like a FAIL: quarantine + try the next
                         # candidate, instead of importing an unverified file.
                         # ERROR (rate-limit / infra) says nothing about the file:
-                        # it is held for the person, and no other candidate is
-                        # fetched, that one could be asked about just as little.
+                        # it is held, and no other candidate is fetched, that one
+                        # could be asked about just as little. the next try of the
+                        # song asks again (core/downloads/waiting_file.py).
                         require_verified = _acoustid_required(context)
                         _skip_as_fail = raw_result == 'skip' and require_verified
                         # #2870: a file that only passed the length check on

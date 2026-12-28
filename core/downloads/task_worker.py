@@ -465,6 +465,7 @@ class TaskWorkerDeps:
     # (results, spotify_track, query, profile_id=None) -> [(row, Decision)]. When
     # set, the worker keeps why each hit was taken or passed over (decision_log).
     evaluate_candidates: Optional[Callable] = None
+    try_waiting_file: Optional[Callable] = None   # (task_id, batch_id, track) -> bool, waiting_file.py
 
 
 def _judge(deps, results, track, query, profile_id, pool):
@@ -934,6 +935,10 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                 _seed_from_preflight_pool(task_id, batch_id, track)
             except Exception as _seed_err:  # noqa: BLE001 - a missed seed just means a fresh search
                 logger.debug("preflight pool seed failed for %s: %s", task_id, _seed_err)
+        # its file may be here already, waiting for AcoustID to answer again
+        waits = getattr(deps, 'try_waiting_file', None)
+        if waits is not None and waits(task_id, batch_id, track):
+            return
         if not cached_first and (_try_friend_copy(task_id, batch_id, track, deps)
                                  or _try_source_video(task_id, batch_id, track, deps)):
             with tasks_lock:
