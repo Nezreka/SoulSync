@@ -169,6 +169,23 @@ def test_the_routes(client):
     assert client.put("/api/player/track-pick/episode/1", json=["audio"]).status_code == 400
 
 
+def test_your_language_is_named_first():
+    assert C.yours_first("it, eng,fr", "en") == "eng,it,fr"
+    assert C.yours_first("en", "en") == "en"
+    for said, language in (("it,fr", "en"), ("it,en", None), (None, "en"), ("", "en")):
+        assert C.yours_first(said, language) == said
+
+
+def test_the_language_a_title_is_heard_in(client, monkeypatch):
+    import core.player.sources.video as V
+    monkeypatch.setattr(V, "track_title", lambda t, i: "show:tmdb:9")
+    assert client.routes.wanted_sound("episode", "2") == "en"
+    client.put("/api/player/track-pick/episode/1", json={"audio": 0})
+    assert client.routes.wanted_sound("episode", "2") == "it", "picked by hand for the show"
+    monkeypatch.setattr(V, "track_title", lambda t, i: 1 / 0)
+    assert client.routes.wanted_sound("episode", "2") is None
+
+
 def test_a_4k_film_nobody_may_convert_isnt_converted_for_its_subtitles(client, monkeypatch):
     import api.player_stream as PS
     found = {"audio": [a(0, "jpn")], "subtitles": [s("s0", "eng", "image")], "video": {"codec": "hevc"}}

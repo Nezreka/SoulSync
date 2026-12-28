@@ -38,6 +38,16 @@ def _track_title(kind: str, title: Dict[str, Any]) -> Optional[str]:
     return f"show:{title['show_id']}" if title.get("show_id") else None
 
 
+def track_title(kind: str, item_id: Any) -> Optional[str]:
+    """what a hand's pick of a track is kept for, without looking for a file"""
+    from api.video import get_video_db
+    conn = get_video_db()._get_connection()
+    try:
+        return _track_title(kind, _title(conn, kind, int(item_id)) or {})
+    finally:
+        conn.close()
+
+
 def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
     import sqlite3
     column = "movie_id" if kind == "movie" else "episode_id"
