@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3108, with android app 1.0.27 and roku 0.3.27.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3109, with android app 1.0.27 and roku 0.3.27.
 
 ## before you update
 
@@ -136,6 +136,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **the first page** loads 384 kb less. the guides come when you open help.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
+- **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
 - **playlists on the web** only redraw the row that changed (#3102), and a cover that several devices ask for at once is made once.
 
 **the guide and music channels**

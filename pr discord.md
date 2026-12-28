@@ -14,10 +14,10 @@
 
 **Your server.** Any side can be turned off for everyone, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa in place (#2966), and Spotify signs in again (#3060).
 
-**Faster and lighter.** Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new no longer reads 7,000 songs, checks don't hold 6 GB, and the guide, stats, matching and song analysis all got quicker.
+**Faster and lighter.** Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new no longer reads 7,000 songs, checks don't hold 6 GB, and the guide, stats, games, matching and song analysis all got quicker.
 
 **Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
 
-**Fixes.** #3004 to #3108. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1 and @imanhaikal for PRs, and everyone who reported.
+**Fixes.** #3004 to #3109. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1 and @imanhaikal for PRs, and everyone who reported.
 
 With Android app 1.0.27 and Roku 0.3.27. Full notes on GitHub.

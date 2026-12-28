@@ -111,6 +111,7 @@ export const RELEASES: Release[] = [
       'Faster stats: counting your file formats takes a second instead of half a minute of disk every half hour, genres and listening heatmaps take half their time, and the artists on your server are counted in a tenth of it (#3102, #3103).',
       "Faster guide and music channels: Top Tracks are found 88 times faster, a show's answer is a third of its size, and a channel is made new before it runs out, so nobody waits (#3091, #3094, #3102).",
       'Faster playing: a song that has to be converted starts in seconds on a busy drive instead of half a minute, two devices on one song check it once, and a stream nobody watches is closed right away (#3084, #3094).',
+      'Faster games pages: the library opens in half the time on 74,000 titles, and the dashboard, recent imports and IGDB search no longer look up every game one by one (#3109).',
       'Faster library updates: a Plex update with nothing new read 6,997 songs again and wrote 600 MB, now it reads and writes nothing, thanks to @DCFrost (#3009, #3014). Rescans open each file once, and folder watching waits for a busy server (#3057, #3063).',
       'Faster matching: 2,500 Soulseek results are scored in 1.1 seconds instead of 2.1. That part, like waveforms, tempo, key and skip markers, runs natively in Docker and is optional everywhere else (#3057, #3063, #3072).',
       "Faster song analysis: what's next is found in half a second instead of 5 on 350,000 songs, a waveform in half the time with a ninth of the memory, and the first song after an update takes 4 seconds, not 49 (#2936, #3057, #3103).",
@@ -209,7 +210,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3108).',
+        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3109).',
         page: 'tools',
       },
     ],
