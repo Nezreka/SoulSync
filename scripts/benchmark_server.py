@@ -32,6 +32,18 @@ def _compare(label, before, after):
     print(f"{label:24s} {1000*before[1]:8.2f} ms before  {1000*after[1]:8.2f} ms after  {before[1]/after[1]:.2f}x")
 
 
+def _moods(db):
+    sql = ("SELECT t.album_id, t.mood, COUNT(*) FROM lib2_tracks t "
+           "WHERE t.mood IS NOT NULL AND t.mood != '' AND " + owned_sql("track", "t", scope=ANY_OWNER)
+           + " GROUP BY t.album_id, t.mood")
+    times = []
+    for _ in range(5):
+        start = perf_counter()
+        rows = [tuple(row) for row in db.execute(sql)]
+        times.append(perf_counter() - start)
+    return rows, median(times)
+
+
 def ownership(path, n=30000):
     with closing(sqlite3.connect(path)) as db:
         db.row_factory = sqlite3.Row
@@ -56,6 +68,11 @@ def ownership(path, n=30000):
         print(f"Index build and analysis {(perf_counter()-start)*1000:.2f} ms")
         for label, old, scope in zip(("all owners", "single owner"), before, (ANY_OWNER, 2), strict=True):
             _compare(f"{n} files, {label}", old, _count(db, scope))
+        db.execute("UPDATE lib2_tracks SET mood='Happy' WHERE id % 97 = 0")
+        moods = _moods(db)
+        schema._ensure_track_mood_index(db.cursor())
+        db.commit()
+        _compare("sparse track moods", moods, _moods(db))
 
 
 def segments(root, reuse, n=1000):
