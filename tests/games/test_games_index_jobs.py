@@ -806,3 +806,30 @@ def test_windows_paths_are_one_collection_whatever_their_case(lib) -> None:
     a = get_or_create(lib, "C:\\Roms\\Batocera")
     assert get_or_create(lib, "c:/roms/batocera/")["id"] == a["id"]
     assert get_or_create(lib, "\\\\NAS\\Games")["id"] == get_or_create(lib, "\\\\nas\\games")["id"]
+
+
+def test_resume_between_cancel_check_and_row_read(tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch) -> None:
+    job_id = _paused_job(lib, tmp_path, monkeypatch)
+    # Let the old worker leave the live map after writing "paused".
+    deadline = time.monotonic() + 5
+    while job_id in jobs._live and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert job_id not in jobs._live
+    gate, reached, _calls = _gate(monkeypatch, after=0)
+    store = lib.db.jobs
+    read = store.get_job
+
+    def resume_before_read(jid):
+        # Cancel saw no worker. Resume registers one and updates the row
+        # before cancel can read it. Hold it at the first file.
+        monkeypatch.setattr(store, "get_job", read)
+        jobs.resume(lib, jid)
+        assert reached.wait(5)
+        return read(jid)
+
+    monkeypatch.setattr(store, "get_job", resume_before_read)
+    try:
+        jobs.cancel(lib, job_id)
+    finally:
+        gate.set()
+    assert _wait(lib, job_id)["state"] == "cancelled"
