@@ -545,6 +545,20 @@ def live_claimed_media_ids(conn: sqlite3.Connection, job_type: str, *,
     return {int(r[0]) for r in rows}
 
 
+def claimed_media_ids(job_type: str, *, now: Optional[float] = None) -> set[int]:
+    """live_claimed_media_ids on the app's own music database, for
+    callers that live somewhere the music database is not theirs to
+    import (core/video keeps its hands off the music side entirely).
+    fail-open like the local jobs expect: any trouble at all reads as
+    no claims, because workers are an accelerator, never a dependency."""
+    try:
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            return live_claimed_media_ids(conn, job_type, now=now)
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def live_job_for_worker(db, worker_id: int, *, now: float) -> Optional[sqlite3.Row]:
     """the one job this worker currently holds a live lease on, if any
     (design §5.2: a worker holds one job at a time; asking again gets

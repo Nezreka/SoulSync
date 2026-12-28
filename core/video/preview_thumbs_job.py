@@ -105,10 +105,8 @@ def claimed_media_ids() -> set:
     accelerator, never a dependency: any trouble reading the claims
     reads as no claims."""
     try:
-        from core.workers.store import live_claimed_media_ids
-        from database.music_database import get_database
-        with get_database()._get_connection() as conn:
-            return live_claimed_media_ids(conn, "thumbnails")
+        from core.workers.store import claimed_media_ids as _claimed_media_ids
+        return _claimed_media_ids("thumbnails")
     except Exception:  # noqa: BLE001
         return set()
 
