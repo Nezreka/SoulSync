@@ -14,6 +14,7 @@ import {
   GridIcon,
   GuideIcon,
   InfoIcon,
+  LanguageIcon,
   LinkIcon,
   ListIcon,
   MusicIcon,
@@ -26,6 +27,7 @@ import {
 
 export type SectionId =
   | 'playback'
+  | 'languages'
   | 'picture'
   | 'subtitles'
   | 'music'
@@ -60,6 +62,7 @@ export interface SectionInfo {
 
 export const SECTION_IDS: readonly SectionId[] = [
   'playback',
+  'languages',
   'picture',
   'subtitles',
   'music',
@@ -91,6 +94,15 @@ const YOU: SectionInfo[] = [
     inside: 'Autoplay, still watching, sharing',
     description:
       'What happens when an episode ends, and whether others can see what you are playing.',
+    scope: 'All screens',
+  },
+  {
+    id: 'languages',
+    group: 'you',
+    icon: <LanguageIcon />,
+    title: 'Languages',
+    inside: 'Audio and subtitles',
+    description: 'What films and shows are spoken in, and when subtitles come on by themselves.',
     scope: 'All screens',
   },
   {

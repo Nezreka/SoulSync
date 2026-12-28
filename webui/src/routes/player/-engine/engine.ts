@@ -70,7 +70,7 @@ import {
   showsChip,
 } from './resume';
 import { bookTime, creditsStart, locate, nextChapterStart, previousChapterStart } from './timeline';
-import { pickAudio, pickSubtitle } from './tracks';
+import { startWith } from './tracks';
 import { LONG_FORM, MEDIA_KIND } from './types';
 import { parseVtt } from './vtt';
 
@@ -218,6 +218,11 @@ export interface EngineDeps {
   subtitle: (item: PlayItem, id: string) => Promise<string>;
   /** save this profile's delay for one subtitle file on the server (the app reads it too) */
   saveSubtitleDelay?: (item: PlayItem, id: string, ms: number) => Promise<void>;
+  /** remember an audio track or subtitle picked by hand, for the film or the whole show */
+  saveTrackPick?: (
+    item: PlayItem,
+    pick: { audio?: number; subtitle?: string | null },
+  ) => Promise<void>;
   progress: (item: PlayItem) => Promise<SavedPosition | null>;
   /**
    * where a converted stream with copied video really starts if asked for
@@ -1208,11 +1213,29 @@ export class PlayerEngine {
     return { audio: this.deps.store.get('audioLang'), subtitle: this.deps.store.get('subLang') };
   }
 
+  /** a pick by hand: with the profile, for the show; in this browser when there's none */
+  private rememberPick(
+    pick: { audio?: number; subtitle?: string | null },
+    key: 'audioLang' | 'subLang',
+    language: string | null | undefined,
+  ) {
+    const item = this.copy ?? this.state.item;
+    if (this.deps.saveTrackPick && item) {
+      // an older pick of this browser's no longer speaks for every film
+      this.deps.store.set(key, '');
+      void this.deps.saveTrackPick(item, pick).catch(() => {
+        if (language) this.deps.store.set(key, language);
+      });
+    } else if (language) {
+      this.deps.store.set(key, language);
+    }
+  }
+
   /** another audio track: through the converter (a browser plays the first only), same spot */
   setAudioTrack(index: number) {
     const track = this.state.tracks?.audio.find((t) => t.index === index);
     if (!track || index === this.state.audioTrack) return;
-    if (track.language) this.deps.store.set('audioLang', track.language);
+    this.rememberPick({ audio: index }, 'audioLang', track.language);
     this.pick = { ...this.pick, audio: index };
     this.set({ audioTrack: index });
     void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
@@ -1223,7 +1246,11 @@ export class PlayerEngine {
     const subs = this.state.tracks?.subtitles ?? [];
     const pick = id ? subs.find((s) => s.id === id) : null;
     if (id && !pick) return;
-    this.deps.store.set('subLang', pick?.language ?? 'off');
+    this.rememberPick(
+      { subtitle: pick?.id ?? null },
+      'subLang',
+      pick ? (pick.language ?? 'off') : 'off',
+    );
     const burn = pick?.kind === 'image' && !pick.external ? Number(pick.id.slice(1)) : null;
     const reload = burn !== this.pick.burn;
     this.pick = { ...this.pick, burn };
@@ -1320,13 +1347,10 @@ export class PlayerEngine {
     }
   }
 
-  /** these are the tracks of what plays: the saved languages pick among them */
+  /** these are the tracks of what plays, and what to start with among them */
   private takeTracks(tracks: Tracks, copy: PlayItem) {
     this.copy = copy;
-    const prefs = this.prefs();
-    const audio = pickAudio(tracks.audio, prefs);
-    const audioLang = tracks.audio.find((t) => t.index === audio)?.language ?? null;
-    const subtitle = pickSubtitle(tracks.subtitles, prefs, audioLang);
+    const { audio, subtitle } = startWith(tracks, this.prefs(), !this.deps.saveTrackPick);
     const sub = tracks.subtitles.find((t) => t.id === subtitle);
     this.pick = {
       ...this.pick,

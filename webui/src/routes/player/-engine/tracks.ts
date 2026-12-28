@@ -46,6 +46,18 @@ export interface Tracks {
   markers?: Marker[];
   /** the file version these were read from */
   file_id?: number | null;
+  /** what this profile starts with: its languages, and what it picked for the show */
+  pick?: ServerPick | null;
+}
+
+/** the server's choice (core/player/track_choice): the same one on every device */
+export interface ServerPick {
+  audio: number;
+  subtitle: string | null;
+  /** its number when it's a picture the converter may draw in. null: it may not */
+  burn?: number | null;
+  /** the subtitle was picked by hand for this film or show (off counts) */
+  by_hand?: boolean;
 }
 
 /** 'off', or a language code ('en', 'eng'); null: never picked */
@@ -132,6 +144,36 @@ export function pickSubtitle(
     (s) => s.forced && (!audioLanguage || sameLanguage(s.language, audioLanguage)),
   );
   return forced?.id ?? null;
+}
+
+/**
+ * what a video starts with. the server picks; this browser only does for an
+ * older server, and for somebody without a profile, whose picks stay here
+ */
+export function startWith(
+  tracks: Tracks,
+  prefs: TrackPrefs,
+  local: boolean,
+): { audio: number; subtitle: string | null } {
+  const said = tracks.pick;
+  const speaks = (index: number) => tracks.audio.find((t) => t.index === index)?.language ?? null;
+  if (said && !(local && (prefs.audio || prefs.subtitle))) {
+    const audio = tracks.audio.some((t) => t.index === said.audio)
+      ? said.audio
+      : pickAudio(tracks.audio, { audio: null, subtitle: null });
+    const sub = tracks.subtitles.find((t) => t.id === said.subtitle);
+    // a picture nobody may draw in can't show here
+    const subtitle = sub && !(sub.kind === 'image' && said.burn === null) ? sub.id : null;
+    // subtitles somebody had turned on here before the server kept them stay on
+    if (!said.by_hand && prefs.subtitle && prefs.subtitle !== 'off')
+      return {
+        audio,
+        subtitle: pickSubtitle(tracks.subtitles, prefs, speaks(audio)) ?? subtitle,
+      };
+    return { audio, subtitle };
+  }
+  const audio = pickAudio(tracks.audio, prefs);
+  return { audio, subtitle: pickSubtitle(tracks.subtitles, prefs, speaks(audio)) };
 }
 
 const NAMES =

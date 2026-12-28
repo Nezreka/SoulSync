@@ -41,6 +41,7 @@ import { ShareLinksSection } from './-ui/settings/share-links';
 import { SharingSection } from './-ui/settings/sharing';
 import { WatchlistSyncSection } from './-ui/settings/watchlist-sync';
 import {
+  LanguagesSection,
   LookSection,
   MusicSection,
   PictureSection,
@@ -64,6 +65,8 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
           <DiscordCard />
         </>
       );
+    case 'languages':
+      return <LanguagesSection />;
     case 'picture':
       return <PictureSection />;
     case 'subtitles':

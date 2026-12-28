@@ -180,6 +180,12 @@ export const GridIcon = () => (
   </Icon>
 );
 
+export const LanguageIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18M12 3c3 2.6 4.4 5.6 4.4 9S15 18.4 12 21c-3-2.6-4.4-5.6-4.4-9S9 5.6 12 3z" />
+  </Icon>
+);
 export const ListIcon = () => (
   <Icon>
     <path d="M9 6h11M9 12h11M9 18h11" />

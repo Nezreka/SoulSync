@@ -156,7 +156,9 @@ def _shared(path: str) -> bool:
 
 def _theirs(row, path: str):
     from core.connect.server_key import server_identity
-    query = request.query_string.decode("latin-1")
+    # which languages to start in is this profile's to say, and the friend only
+    # knows its own: the tracks answer below gets this side's choice instead
+    query = re.sub(r"(^|&)pick=[^&]*", "", request.query_string.decode("latin-1")).strip("&")
     full = path + (f"?{query}" if query else "")
     pid = _pid()
     profile = get_database().get_profile(pid) if pid is not None else None
@@ -185,6 +187,8 @@ def _theirs(row, path: str):
     if path == "/api/player/video-catalog" and resp.status == 200 and "guide=1" not in query:
         # your checks and bars on their titles, from what is kept here
         return _with_your_checks(row, resp, pid)
+    if path.startswith("/api/player/tracks/") and resp.status == 200:
+        return _with_your_languages(resp, path, row["id"])
     headers = {k: v for k, v in resp.headers.items() if k.lower() in P.PASS_HEADERS}
     if refused is not None:
         resp.release_conn()
@@ -221,6 +225,19 @@ def _gone_there(row, path, status, refused, pid) -> None:
 
 def _said(resp, name: str):
     return next((v for k, v in resp.headers.items() if k.lower() == name.lower()), None)
+
+
+def _with_your_languages(resp, path: str, friend_id):
+    from api.player_tracks import pick_for
+    from core.player.playable import Source
+    try:
+        data = json.loads(resp.read())
+    finally:
+        resp.release_conn()
+    if isinstance(data, dict) and data.get("success"):
+        kind, _, ident = path[len("/api/player/tracks/"):].partition("/")
+        data["pick"] = pick_for(f"f{friend_id}_{kind}", ident, Source("relay", ""), data)
+    return jsonify(data)
 
 
 def _with_your_checks(row, resp, pid):

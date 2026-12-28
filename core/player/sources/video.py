@@ -32,6 +32,12 @@ def _title(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
             "runtime_minutes": r[4], "show_id": r[5]} if r else None
 
 
+def _track_title(kind: str, title: Dict[str, Any]) -> Optional[str]:
+    if title.get("tmdb_id"):
+        return f"{'movie' if kind == 'movie' else 'show'}:tmdb:{title['tmdb_id']}"
+    return f"show:{title['show_id']}" if title.get("show_id") else None
+
+
 def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
     import sqlite3
     column = "movie_id" if kind == "movie" else "episode_id"
@@ -45,7 +51,7 @@ def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
         where += " AND id = ?"
     full_sql = (f"SELECT id, relative_path, size_bytes, video_codec, audio_codec, runtime_seconds, "  # noqa: S608
                 f"resolution, dynamic_range, audio_channels, atmos, "
-                f"bit_depth, pix_fmt, interlaced, video_bitrate_kbps "
+                f"bit_depth, pix_fmt, interlaced, video_bitrate_kbps, audio_languages "
                 f"FROM media_files {where} ORDER BY COALESCE(size_bytes, 0) DESC LIMIT 1")
     try:
         r = conn.execute(full_sql, args).fetchone()
@@ -64,7 +70,7 @@ def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
     if has_facts:
         out.update({"bit_depth": r[10], "pix_fmt": r[11],
                     "interlaced": None if r[12] is None else bool(r[12]),
-                    "video_bitrate_kbps": r[13]})
+                    "video_bitrate_kbps": r[13], "audio_languages": r[14]})
     return out
 
 
@@ -151,6 +157,8 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
                                           "runtime_seconds": duration or f["runtime"]}}
     private = {"video_codec": f["video_codec"], "audio_codec": f["audio_codec"],
                "height": f["height"], "dynamic_range": f["dynamic_range"],
+               # what a hand's pick of a track is kept for: the show, in every library it's in
+               "track_title": _track_title(kind, title), "audio_languages": f.get("audio_languages"),
                # the player's quality badges (core/player/quality_badges)
                "resolution": f["resolution"], "audio_channels": f["audio_channels"], "atmos": f["atmos"],
                # its loudness is kept by file name + size (core/video/loudness)

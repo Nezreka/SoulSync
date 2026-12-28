@@ -9,6 +9,12 @@
                                                            a chapter's picture
     PUT /api/player/subtitle-delay/<item_type>/<item_id>?part=&sub=x0
         {"delay_ms": -1200}                                {delay_ms}
+    PUT /api/player/track-pick/<item_type>/<item_id>?part=
+        {"audio": 1} and / or {"subtitle": "s2" or null}   {pick}
+
+``pick`` in the tracks answer is what to start with: {audio, subtitle, burn}
+from core/player/track_choice (the profile's languages, and what it picked
+by hand for this film or show, which the last route remembers).
 
 each subtitle in the tracks answer carries this profile's saved ``delay_ms``
 for that subtitle file (the web player and the app both use it), ``ai`` for
@@ -166,6 +172,49 @@ def _profile():
         return None
 
 
+def pick_for(item_type, item_id, source, found):
+    """what this profile starts with: {audio, subtitle, burn}, or None when
+    that can't be said (the player then takes the file's own)"""
+    from core.player import settings
+    from core.player import track_choice as C
+    try:
+        from api.player import player_db
+        pid, db = _profile(), player_db()
+        prefs = settings.get(db, pid) if pid else settings.defaults()
+        out = C.choose(found, C.settled(prefs), C.kept_for(db, pid, C.title_of(item_type, item_id, source)))
+        if out["burn"] is not None and found.get("video") is not None:
+            from api.player_stream import _four_k_refused
+            if _four_k_refused(source, "original", out["audio"], out["burn"]) is not None:
+                out["burn"] = None      # a 4K picture nobody may convert, just to draw words on it
+        return out
+    except Exception:  # noqa: BLE001 - it plays regardless
+        logger.debug("track choice for %s %s failed", item_type, item_id, exc_info=True)
+        return None
+
+
+def start_pick(item_type, item_id, source):
+    """the same for the answer that starts a video, before its tracks were
+    asked for. the file is only read when it matters: one spoken in your
+    language alone starts at once, and None lets the tracks answer say the rest"""
+    from core.player import settings
+    from core.player import track_choice as C
+    langs = [x for x in str((source.private or {}).get("audio_languages") or "").split(",") if x.strip()]
+    if len(langs) == 1:
+        try:
+            from api.player import player_db
+            pid, db = _profile(), player_db()
+            prefs = C.settled(settings.get(db, pid) if pid else settings.defaults())
+            if (prefs["audio_language"] == C.FILE or C.same(langs[0], prefs["audio_language"])) \
+                    and prefs["subtitles"] != "always" \
+                    and not C.kept_for(db, pid, C.title_of(item_type, item_id, source)):
+                return None
+        except Exception:  # noqa: BLE001 - it plays regardless
+            logger.debug("track choice for %s %s failed", item_type, item_id, exc_info=True)
+            return None
+    found = source_tracks(source)
+    return pick_for(item_type, item_id, source, found[0]) if found else None
+
+
 def _decorate(source, subs) -> None:
     """this profile's delay per subtitle, and the ai confidence flag"""
     pid = _profile()
@@ -214,6 +263,7 @@ def tracks(item_type, item_id):
     if out.get("chapters"):
         out["chapters"] = _with_thumbs(item_type, item_id, source, out["chapters"])
     # which file these are from: a player that got another copy asks for that one's
+    out["pick"] = pick_for(item_type, item_id, source, dict(found[0], subtitles=subs))
     return jsonify({"success": True, **out, "markers": found_markers,
                     "file_id": source.extra.get("file_id")})
 
@@ -247,6 +297,36 @@ def subtitle_delay(item_type, item_id):
     from api.video import get_video_db
     stored = get_video_db().subtitle_delay_set(pid, _video_key(source), key, delay, sig)
     return jsonify({"success": True, "delay_ms": stored})
+
+
+@bp.route("/api/player/track-pick/<item_type>/<path:item_id>", methods=["PUT"])
+@requires_any(*SECTIONS)
+@device_playback
+def track_pick(item_type, item_id):
+    """remember the audio track or subtitle this profile picked, for the film
+    or the whole show"""
+    from api.player import player_db
+    from core.player import track_choice as C
+    from core.player.playable import Refused
+    try:
+        source = _resolve(item_type, item_id)
+    except Refused as e:
+        return _refused(e)
+    pid = _profile()
+    if not pid:
+        return jsonify({"success": False, "error": "no_profile", "message": "Pick a profile first."}), 400
+    body = request.get_json(silent=True)
+    changes = {k: body[k] for k in ("audio", "subtitle") if k in body} if isinstance(body, dict) else {}
+    if not changes:
+        return jsonify({"success": False, "error": "nothing", "message": "Nothing to remember."}), 400
+    found = source_tracks(source)
+    if found is None:
+        return jsonify({"success": False, "error": "no_ffmpeg", "message": "SoulSync can't find ffmpeg."}), 503
+    try:
+        C.keep(player_db(), pid, C.title_of(item_type, item_id, source), found[0], changes)
+    except ValueError as e:
+        return jsonify({"success": False, "error": "not_found", "message": str(e)}), 404
+    return jsonify({"success": True, "pick": pick_for(item_type, item_id, source, found[0])})
 
 
 def _thumb_key(item_type, source):
