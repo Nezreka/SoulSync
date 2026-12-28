@@ -13010,7 +13010,8 @@ class MusicDatabase:
         except Exception as exc:  # noqa: BLE001 - history never fails a scan
             logger.debug("history logging: %s", exc)
 
-    def insert_or_update_media_track(self, track_obj, album_id: str, artist_id: str, server_source: str = 'plex'):
+    def insert_or_update_media_track(self, track_obj, album_id: str, artist_id: str, server_source: str = 'plex',
+                                     *, _taken_in: bool = False):
         """Map a server song ID/technical facts onto an imported track.
 
         ``album_id``/``artist_id`` are the SERVER's ids; both are resolved to
@@ -13146,11 +13147,12 @@ class MusicDatabase:
                                 "SELECT t.id,t.album_id,al.primary_artist_id FROM lib2_tracks t "
                                 "JOIN lib2_albums al ON al.id=t.album_id WHERE t.id=?", (_twin,)).fetchall()
                     if len(candidates) != 1:
-                        if adopt_scanned_file(cursor, file_path, server_path, server_source,
-                                              server_info=server_track_names(track_obj)):
+                        if not _taken_in and adopt_scanned_file(
+                                cursor, file_path, server_path, server_source,
+                                server_info=server_track_names(track_obj)):
                             self._log_scanned_import(track_obj, file_path, server_source)
                             return self.insert_or_update_media_track(
-                                track_obj, album_id, artist_id, server_source)
+                                track_obj, album_id, artist_id, server_source, _taken_in=True)
                         logger.warning(
                             "Track %s skipped: unresolved server album/artist and no unique imported identity", title)
                         return False
@@ -13231,11 +13233,12 @@ class MusicDatabase:
                     follow_played_file(cursor, server_source, server_track_id,
                                        file_path, file_size, bitrate)
                 if catalogue_track_id is None:
-                    if adopt_scanned_file(cursor, file_path, server_path, server_source,
-                                          server_info=server_track_names(track_obj)):
+                    if not _taken_in and adopt_scanned_file(
+                            cursor, file_path, server_path, server_source,
+                            server_info=server_track_names(track_obj)):
                         self._log_scanned_import(track_obj, file_path, server_source)
                         return self.insert_or_update_media_track(
-                            track_obj, album_id, artist_id, server_source)
+                            track_obj, album_id, artist_id, server_source, _taken_in=True)
                     logger.info("Media track %s skipped: no active imported file row", title)
                     return False
                 recognize_track_artists(cursor, catalogue_track_id, track_obj, server_source)

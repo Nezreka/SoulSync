@@ -328,6 +328,24 @@ def _edition_fallback(cursor, server_source: str, server_id: Any, artist_id: int
     return None if taken else (hits[0][0],)
 
 
+def _year_it_lacks(cursor, album_id: int, year) -> Optional[int]:
+    """the server's year for an album that has none, None when it stays as it is.
+    an album read off a server on another machine has no tags to get one from,
+    so the scan is the only one who knows it (#3099). a year that is there
+    stays, a locked album too, and one somebody took back doesn't return"""
+    try:
+        year = int(year or 0)
+    except (TypeError, ValueError):
+        return None
+    row = cursor.execute("SELECT year FROM lib2_albums WHERE id=?", (album_id,)).fetchone()
+    if year <= 0 or row is None or row[0]:
+        return None
+    from core.library2.field_history import refused
+    if refused(cursor, "album", album_id, "year", year) or _held(cursor, "album", album_id):
+        return None
+    return year
+
+
 def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
                  title: str, year=None, image_url: Optional[str] = None,
                  genres_json: Optional[str] = None,
@@ -380,11 +398,13 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     else:
         album_id = int(row[0])
         if not allow_create or _held(cursor, "album", album_id):
+            year = None if allow_create else _year_it_lacks(cursor, album_id, year)
             cursor.execute(
-                "UPDATE lib2_albums SET track_count=COALESCE(?,track_count),"
+                "UPDATE lib2_albums SET year=COALESCE(?,year),"
+                "track_count=COALESCE(?,track_count),"
                 "duration=COALESCE(?,duration),"
                 "updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                (track_count, duration, album_id))
+                (year, track_count, duration, album_id))
             upsert_mapping(cursor, "album", album_id, server_source, server_id)
             return album_id
         genres_json = _server_genres(cursor, "lib2_albums", album_id, server_source, genres_json)
