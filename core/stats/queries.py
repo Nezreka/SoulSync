@@ -76,22 +76,31 @@ _ALBUM_BY_TITLE_SQL = """
      LIMIT 1
 """
 
-_TRACK_BY_TITLE_AND_ARTIST_SQL = """
-    SELECT al.image_url, t.id, COALESCE(ar.canonical_artist_id, ar.id), al.id
-      FROM lib2_tracks t
-      JOIN lib2_albums al ON al.id = t.album_id
-      JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-     WHERE LOWER(t.title) = LOWER(?) AND ar.name_key = ?
-     ORDER BY t.id
-     LIMIT 1
-"""
-
 # INT-03: a play resolves on the TRACK's artist. Matching only the album's
 # primary artist meant a Muse track on a Various Artists compilation could not
 # be resolved from a listening event that correctly named Muse — the local file
 # was there and the stats view could not find it. The album artist stays as the
 # fallback it always was; it is simply no longer the only credit consulted.
-_PLAYABLE_TRACK_SQL = """
+#
+# a play of a song by three names has all three in one line, "Ada, Bo, Cy", and
+# no artist is called that: the song's own artist line is the match. without it
+# such a song had no cover in your top songs and a tap on it did nothing.
+_BY_THIS_ARTIST = """(ar.name_key = ? OR LOWER(t.track_artist) = LOWER(?)
+            OR EXISTS (SELECT 1 FROM lib2_track_artists ta
+                        JOIN lib2_artists credit ON credit.id = ta.artist_id
+                       WHERE ta.track_id = t.id AND credit.name_key = ?))"""
+
+_TRACK_BY_TITLE_AND_ARTIST_SQL = f"""
+    SELECT al.image_url, t.id, COALESCE(ar.canonical_artist_id, ar.id), al.id
+      FROM lib2_tracks t
+      JOIN lib2_albums al ON al.id = t.album_id
+      JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+     WHERE LOWER(t.title) = LOWER(?) AND {_BY_THIS_ARTIST}
+     ORDER BY (ar.name_key = ?) DESC, t.id
+     LIMIT 1
+"""
+
+_PLAYABLE_TRACK_SQL = f"""
     SELECT t.id, t.title, f.path, f.bitrate, t.duration,
            ar.name, al.title, al.image_url,
            COALESCE(ar.canonical_artist_id, ar.id), al.id
@@ -100,10 +109,7 @@ _PLAYABLE_TRACK_SQL = """
       JOIN lib2_artists ar ON ar.id = al.primary_artist_id
       JOIN lib2_track_files f ON f.track_id = t.id
      WHERE LOWER(t.title) = LOWER(?)
-       AND (ar.name_key = ?
-            OR EXISTS (SELECT 1 FROM lib2_track_artists ta
-                        JOIN lib2_artists credit ON credit.id = ta.artist_id
-                       WHERE ta.track_id = t.id AND credit.name_key = ?))
+       AND {_BY_THIS_ARTIST}
        AND f.path IS NOT NULL AND f.path != ''
        AND COALESCE(f.file_state, 'active') = 'active'
      ORDER BY (ar.name_key = ?) DESC, f.is_primary DESC, f.id
@@ -350,8 +356,9 @@ def get_top_tracks(database, image_url_fixer: ImageUrlFixer, time_range: str, li
             conn = database._get_connection()
             try:
                 cursor = conn.cursor()
+                by = _name_key(track['artist'])
                 cursor.execute(_TRACK_BY_TITLE_AND_ARTIST_SQL,
-                               (track['name'], _name_key(track['artist'])))
+                               (track['name'], by, track['artist'], by, by))
                 row = cursor.fetchone()
                 if row:
                     track['image_url'] = image_url_fixer(row[0]) if row[0] else None
@@ -772,7 +779,7 @@ def resolve_track(database, image_url_fixer: ImageUrlFixer, title: str, artist: 
         artist_key = _name_key(artist)
         cursor.execute(
             _PLAYABLE_TRACK_SQL,
-            (title.strip(), artist_key, artist_key, artist_key))
+            (title.strip(), artist_key, artist.strip(), artist_key, artist_key))
         row = cursor.fetchone()
     finally:
         conn.close()
