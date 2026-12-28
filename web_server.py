@@ -27627,6 +27627,11 @@ _cfg_follows(get_database=get_database, config_manager=config_manager, automatio
              get_automation_deps=lambda: _automation_deps)
 app.register_blueprint(_bp_follows())
 
+# published playlists in the metasync catalog (api/playlist_catalog.py)
+from api.playlist_catalog import configure as _cfg_catalog, create_blueprint as _bp_catalog
+_cfg_catalog(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_catalog())
+
 # processync workers (api/workers.py): pairing claims, heartbeats and
 # the song-analysis job exchange for paired helper machines
 from api.workers import configure as _cfg_workers, create_blueprint as _bp_workers
