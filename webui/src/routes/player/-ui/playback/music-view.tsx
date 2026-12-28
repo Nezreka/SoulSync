@@ -10,10 +10,13 @@
  * playing, so you can browse.
  *
  * keys: space play/pause, arrows 10s (shift: volume), n / p next and
- * previous, l lyrics, q queue, v next visual, escape back to the bar.
+ * previous, l lyrics, q queue, v next visual, s skins, escape back to the bar.
+ *
+ * a skin (-skins/) changes what's in the middle, what's behind it and every
+ * colour. the first one, cover, is this page as it has always been.
  */
 
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useState } from 'react';
 
 import { visiting } from '@/platform/share-visit';
 
@@ -32,8 +35,12 @@ import { LONG_FORM } from '../../-engine/types';
 import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
 import { roomLine, useListening } from '../../-lib/listening';
-import { itemLine } from '../../-lib/missing-songs';
 import { isFollowedSong } from '../../-lib/playlist-follows';
+import { useCover } from '../../-skins/cover';
+import { lookOf, lookStyle } from '../../-skins/look';
+import { DEFAULT_SKIN } from '../../-skins/shelf';
+import { drawable } from '../../-skins/stages';
+import { useSkins } from '../../-skins/store';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
@@ -51,6 +58,7 @@ import {
   ForwardSecondsIcon,
   LyricsIcon,
   QueueIcon,
+  SkinsIcon,
 } from './icons';
 import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
@@ -59,12 +67,16 @@ import { OutputMenu } from './output-menu';
 import { PlayOnMenu } from './play-on-menu';
 import { QueueActions, QueueList } from './queue-list';
 import { RepeatButton } from './repeat-button';
-import { SeekBar } from './seek-bar';
+import { SeekBar, type SeekShape } from './seek-bar';
+import { SkinBackdrop } from './skins/skin-backdrop';
+import { SkinPicker } from './skins/skin-picker';
+import { SkinStage } from './skins/skin-stage';
+import sk from './skins/skins.module.css';
 import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
 import { getEngine, usePlayer, useVideoOpen } from './use-player';
-import { cycleVisual, stepMilkdrop, Visuals, VisualsMenu } from './visuals';
+import { cycleVisual, stepMilkdrop, useVisual, Visuals, VisualsMenu } from './visuals';
 
 type Tab = 'lyrics' | 'queue' | 'chapters';
 
@@ -174,6 +186,19 @@ export function useWakeLock(on: boolean): void {
   }, [on]);
 }
 
+/** a visual's own ground */
+const NIGHT = { kind: 'flat', colors: ['#07080E'], dim: 1, grain: false };
+
+/** the song's loudness as a skin draws it: 0 to 1 in even slices, never quite nothing */
+export function levels(waveform: readonly number[], slices = 120): number[] {
+  const n = Math.min(slices, waveform.length);
+  return Array.from({ length: n }, (_, i) => {
+    const from = Math.floor((i * waveform.length) / n);
+    const to = Math.max(from + 1, Math.floor(((i + 1) * waveform.length) / n));
+    return Math.min(1, Math.max(0.06, Math.max(...waveform.slice(from, to)) / 255));
+  });
+}
+
 function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const engine = getEngine();
   const item = state.item!;
@@ -203,7 +228,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const reducedMotion =
     typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const playing = state.status === 'playing' || state.status === 'buffering';
-  const resting = useScreenSaver(music && playing);
+  const [picking, setPicking] = useState(false);
+  const resting = useScreenSaver(music && playing && !picking);
   useWakeLock(playing);
   const spacePresses = useSpacePressesButton();
   const chapterIndex = long ? chapterAt(state.chapters, state.position) : -1;
@@ -231,10 +257,11 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         l: () => music && setTab('lyrics'),
         q: () => setTab('queue'),
         v: () => music && cycleVisual(),
+        s: () => music && setPicking((on) => !on),
         h: () => music && stepMilkdrop(false),
         H: () => music && stepMilkdrop(true),
         m: () => engine.setMuted(!v.muted),
-        Escape: onClose,
+        Escape: () => (picking ? setPicking(false) : onClose()),
       };
       const fn = act[e.key];
       if (!fn) return;
@@ -245,7 +272,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [engine, music, onClose, spacePresses]);
+  }, [engine, music, onClose, picking, spacePresses]);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     ...(music ? [{ id: 'lyrics' as const, label: 'Lyrics', icon: <LyricsIcon /> }] : []),
@@ -257,14 +284,37 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
 
   // the big cover and the background want the full picture, not a card's thumb
   const art = fullArt(item.artwork ?? item.backdrop ?? null);
+
+  const { on } = useSkins();
+  const skinned = music && on !== DEFAULT_SKIN && drawable(on);
+  const visual = useVisual();
+  // a visual behind a skin is dark, whatever the skin's own background was
+  const dark = skinned && visual !== 'none';
+  const cover = useCover(art, skinned || picking, reducedMotion);
+  const look = useMemo(
+    () => (skinned ? lookOf(dark ? { ...on, back: NIGHT } : on, cover.colors) : null),
+    [skinned, dark, on, cover.colors],
+  );
+  const waveform = music ? state.trackAnalysis?.waveform : null;
+  const wave = useMemo(() => (waveform ? levels(waveform) : []), [waveform]);
+  /** the second a hand on the skin holds the song at */
+  const [held, setHeld] = useState<number | null>(null);
+  const stage = look && on.stage !== 'cover' ? on.stage : null;
   return inPlayer(
     <div
-      className={s.view}
+      className={look ? `${s.view} ${sk.skinned}` : s.view}
+      style={look ? (lookStyle(look) as CSSProperties) : undefined}
       role="dialog"
       aria-label={`Now playing ${item.title}`}
       data-resting={resting ? 'true' : undefined}
+      data-skin={look ? on.id : undefined}
+      data-stage={stage ?? undefined}
     >
-      <Visuals art={art} music={music} title={item.title} />
+      {look && !dark ? (
+        <SkinBackdrop look={look} art={art} moving={playing && !reducedMotion} />
+      ) : (
+        <Visuals art={art} music={music} title={item.title} />
+      )}
 
       <header className={s.top}>
         <button
@@ -291,6 +341,19 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         </div>
         <div className={s.topEnd}>
           {visiting() || item.missing || state.room ? null : <PlayOnMenu state={state} />}
+          {music ? (
+            <button
+              type="button"
+              className={s.round}
+              aria-label="Skins"
+              title="Skins (s)"
+              aria-expanded={picking}
+              onClick={() => setPicking((v) => !v)}
+              data-nav
+            >
+              <SkinsIcon />
+            </button>
+          ) : null}
           {music ? <VisualsMenu /> : null}
           <button
             type="button"
@@ -308,26 +371,60 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         <StatsOverlay state={state} video={null} onClose={() => setStatsOpen(false)} />
       ) : null}
       {eqOpen ? <EqPanel onClose={() => setEqOpen(false)} /> : null}
+      {picking ? (
+        <SkinPicker
+          song={{
+            title: item.title,
+            artist: item.subtitle ?? '',
+            duration: state.duration,
+            wave,
+            cover,
+          }}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
 
       <main className={s.stage}>
         <section className={s.now}>
-          <div className={s.art} data-playing={playing ? 'true' : undefined}>
-            {item.animatedArtwork && !reducedMotion ? (
-              <video
-                className={s.artVideo}
-                src={item.animatedArtwork}
-                poster={art ?? undefined}
-                autoPlay
-                loop
-                muted
-                playsInline
-              />
-            ) : art ? (
-              <RetryImg src={art} alt="" />
-            ) : (
-              <span className={s.artBlank} />
-            )}
-          </div>
+          {look && stage === 'poster' ? (
+            <div className={sk.gap} />
+          ) : look && stage ? (
+            <SkinStage
+              state={state}
+              look={look}
+              art={cover.img}
+              artist={item.subtitle ?? ''}
+              wave={wave}
+              still={reducedMotion}
+              onHold={setHeld}
+            />
+          ) : (
+            <div
+              className={s.art}
+              data-playing={playing ? 'true' : undefined}
+              style={
+                look
+                  ? { borderRadius: `calc(var(--u) * ${Math.round((on.corner / 16) * 100) / 100})` }
+                  : undefined
+              }
+            >
+              {item.animatedArtwork && !reducedMotion ? (
+                <video
+                  className={s.artVideo}
+                  src={item.animatedArtwork}
+                  poster={art ?? undefined}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                />
+              ) : art ? (
+                <RetryImg src={art} alt="" />
+              ) : (
+                <span className={s.artBlank} />
+              )}
+            </div>
+          )}
           <div className={s.meta}>
             <div className={s.titles}>
               <h1 className={s.title}>{item.title}</h1>
@@ -380,12 +477,13 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           <div className={s.seek}>
             <SeekBar
               size="large"
-              position={state.position}
+              shape={look ? (on.seek as SeekShape) : undefined}
+              position={held ?? state.position}
               duration={state.duration}
               buffered={state.buffered}
               chapters={state.chapters}
               marks={marks}
-              waveform={music ? state.trackAnalysis?.waveform : null}
+              waveform={waveform}
               mixOutAt={
                 music && state.transitionPlan && state.transitionPlan.fadeSec > 0
                   ? state.transitionPlan.mixOutSec

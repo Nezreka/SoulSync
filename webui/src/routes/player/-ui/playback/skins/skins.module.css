@@ -1,0 +1,468 @@
+/* the skins of now playing: the stage, what's behind it, the list and the editor */
+
+/* everything in the view in the skin's own colours. the four it's made from
+   come from the look (look.ts, lookStyle) */
+.skinned {
+  --sk-ink: 255, 255, 255;
+  --sk-ground: 7, 8, 14;
+  --sk-accent: 255, 255, 255;
+  --sk-bright: 255, 255, 255;
+  --sk-on-ink: 7, 8, 14;
+  --sk-raise: 24, 25, 32;
+  --sk-font: inherit;
+  --pl-bg: rgb(var(--sk-ground));
+  --pl-panel: rgba(var(--sk-raise), 0.9);
+  --pl-panel-solid: rgb(var(--sk-raise));
+  --bg-raised: rgb(var(--sk-raise));
+  --pl-text: rgb(var(--sk-ink));
+  --text-1: rgb(var(--sk-ink));
+  --pl-text-2: rgba(var(--sk-ink), 0.76);
+  --pl-text-3: rgba(var(--sk-ink), 0.62);
+  --pl-line: rgba(var(--sk-ink), 0.12);
+  --pl-focus: rgb(var(--sk-bright));
+  --pl-accent: rgb(var(--sk-bright));
+  --accent-rgb: var(--sk-bright);
+  --accent-light-rgb: var(--sk-bright);
+  --accent: rgb(var(--sk-bright));
+  --accent-light: rgb(var(--sk-bright));
+  --accent-ink: rgb(var(--sk-bright));
+  --accent-light-ink: rgb(var(--sk-bright));
+  --seek-played: rgb(var(--sk-accent));
+  --fg-a25: rgba(var(--sk-ink), 0.25);
+  --fg-a30: rgba(var(--sk-ink), 0.26);
+  --fg-a40: rgba(var(--sk-ink), 0.42);
+  --fg-a50: rgba(var(--sk-ink), 0.55);
+  --fg-a70: rgba(var(--sk-ink), 0.72);
+  --fg-a85: rgba(var(--sk-ink), 0.86);
+  --elev-a04: rgba(var(--sk-ink), 0.04);
+  --elev-a05: rgba(var(--sk-ink), 0.05);
+  --elev-a06: rgba(var(--sk-ink), 0.06);
+  --elev-a08: rgba(var(--sk-ink), 0.08);
+  --elev-a10: rgba(var(--sk-ink), 0.1);
+  --elev-a12: rgba(var(--sk-ink), 0.12);
+  --elev-a15: rgba(var(--sk-ink), 0.15);
+  --elev-a16: rgba(var(--sk-ink), 0.16);
+  --elev-a20: rgba(var(--sk-ink), 0.2);
+  --elev-a25: rgba(var(--sk-ink), 0.25);
+  --elev-a50: rgba(var(--sk-ink), 0.5);
+  --elev-a85: rgba(var(--sk-ink), 0.85);
+  --line-a06: rgba(var(--sk-ink), 0.06);
+  --line-a08: rgba(var(--sk-ink), 0.08);
+  --line-a10: rgba(var(--sk-ink), 0.1);
+  --line-a12: rgba(var(--sk-ink), 0.12);
+  --line-a14: rgba(var(--sk-ink), 0.14);
+  --line-a15: rgba(var(--sk-ink), 0.15);
+  --line-a20: rgba(var(--sk-ink), 0.2);
+  --line-a22: rgba(var(--sk-ink), 0.22);
+  --line-a25: rgba(var(--sk-ink), 0.25);
+  --line-a40: rgba(var(--sk-ink), 0.4);
+  --line-a50: rgba(var(--sk-ink), 0.5);
+  /* the time under the pointer: on the raised colour, or dark words sat on black */
+  --black-a85: rgba(var(--sk-raise), 0.97);
+}
+
+.skinned h1 {
+  font-family: var(--sk-font);
+}
+
+/* the big letters are the title already */
+.skinned[data-stage='type'] h1 {
+  font-size: calc(var(--u) * 1.15);
+}
+
+/* ── what's behind ───────────────────────────────────────────────────── */
+
+.behind {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  background: var(--pl-bg);
+  pointer-events: none;
+}
+
+.behind > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.behind .blur {
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(calc(var(--u) * 5)) saturate(1.25);
+}
+
+.whole {
+  object-fit: cover;
+}
+
+/* the cover from the top down, running out before the words beside and under it */
+.behind .poster {
+  width: 58%;
+  object-fit: cover;
+  object-position: top;
+  mask-image:
+    linear-gradient(to right, black 46%, transparent 94%),
+    linear-gradient(to bottom, black 38%, transparent 68%);
+  mask-composite: intersect;
+}
+
+.grain {
+  opacity: 0.05;
+}
+
+/* ── the stage ───────────────────────────────────────────────────────── */
+
+.stage {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.stage[data-hands='true'] {
+  touch-action: none;
+}
+
+/* the poster's picture is the background: this is only its room */
+.gap {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+/* ── the list, beside the player ─────────────────────────────────────── */
+
+.picker {
+  position: absolute;
+  top: calc(var(--u) * 5);
+  right: calc(var(--u) * 1.6);
+  bottom: calc(var(--u) * 1.6);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  width: min(calc(var(--u) * 27), calc(100vw - var(--u) * 3.2));
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-xl);
+  background: var(--pl-panel-solid);
+  box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3.4) var(--shadow-a60);
+  color: var(--pl-text);
+  animation: pickerIn var(--dur-moderate) var(--pl-ease) both;
+}
+
+@keyframes pickerIn {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--u) * 1.4));
+  }
+}
+
+.pickerTop {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+  padding: calc(var(--u) * 0.9) calc(var(--u) * 0.8) calc(var(--u) * 0.6) calc(var(--u) * 1.2);
+}
+
+.pickerName {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: calc(var(--u) * 1.15);
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.word {
+  flex: none;
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.7);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.86);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.word:hover {
+  background: var(--elev-a08);
+  color: var(--pl-text);
+}
+
+.close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--u) * 2.2);
+  height: calc(var(--u) * 2.2);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-circle);
+  background: none;
+  color: var(--pl-text);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--elev-a10);
+}
+
+.close svg {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 1.15);
+}
+
+.pickerBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 calc(var(--u) * 1.2) calc(var(--u) * 1);
+}
+
+.group + .group {
+  margin-top: calc(var(--u) * 1.4);
+}
+
+.groupName {
+  margin: 0 0 calc(var(--u) * 0.6);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.78);
+  font-weight: 700;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 7), 1fr));
+  gap: calc(var(--u) * 0.9);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pl-text-2);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.cardPicture {
+  width: 100%;
+  border-radius: var(--radius-lg);
+  aspect-ratio: 4 / 5;
+  transition: transform var(--dur-fast) var(--pl-ease);
+}
+
+.card:hover .cardPicture {
+  transform: translateY(calc(var(--u) * -0.2));
+}
+
+.card[aria-pressed='true'] .cardPicture {
+  outline: 2px solid var(--pl-text);
+  outline-offset: 3px;
+}
+
+.card[aria-pressed='true'] {
+  color: var(--pl-text);
+}
+
+.cardName {
+  overflow: hidden;
+  margin-top: calc(var(--u) * 0.5);
+  font-size: calc(var(--u) * 0.8);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardLine {
+  overflow: hidden;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.72);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickerFoot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 1.2);
+  border-top: 1px solid var(--pl-line);
+}
+
+.pill {
+  height: calc(var(--u) * 2.1);
+  padding: 0 calc(var(--u) * 0.9);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pill:hover {
+  background: var(--elev-a16);
+}
+
+.pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pill[aria-pressed='true'],
+.small[aria-pressed='true'] {
+  background: var(--pl-text);
+  color: var(--pl-panel-solid);
+}
+
+/* ── the editor ──────────────────────────────────────────────────────── */
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.2);
+}
+
+.note {
+  margin: 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.86);
+}
+
+.lineName {
+  display: block;
+  margin-bottom: calc(var(--u) * 0.45);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.78);
+  font-weight: 700;
+}
+
+.lineBody {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+}
+
+.name {
+  width: 100%;
+  height: calc(var(--u) * 2.4);
+  padding: 0 calc(var(--u) * 0.8);
+  border: 1px solid var(--line-a15);
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.95);
+}
+
+.colour {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.35);
+  width: 100%;
+}
+
+.colourPick {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: calc(var(--u) * 0.65);
+  min-width: 0;
+  min-height: calc(var(--u) * 2.1);
+  font-size: calc(var(--u) * 0.88);
+  cursor: pointer;
+}
+
+.colourPick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.chip {
+  flex: none;
+  width: calc(var(--u) * 1.8);
+  height: calc(var(--u) * 1.8);
+  border: 1px solid var(--line-a25);
+  border-radius: var(--radius-circle);
+}
+
+.colourPick input:focus-visible + .chip {
+  outline: 2px solid var(--pl-text);
+  outline-offset: 2px;
+}
+
+.small {
+  height: calc(var(--u) * 1.7);
+  padding: 0 calc(var(--u) * 0.65);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.small:hover {
+  color: var(--pl-text);
+}
+
+.small[aria-pressed='true']:hover {
+  color: var(--pl-panel-solid);
+}
+
+/* a phone, or a narrow window: the list comes up from the bottom, the player stays in sight */
+@media (max-width: 900px) {
+  .picker {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: 52%;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  @keyframes pickerIn {
+    from {
+      transform: translateY(100%);
+    }
+  }
+
+  .behind .poster {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 0.84;
+    mask-image: linear-gradient(to bottom, black 52%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picker,
+  .cardPicture {
+    animation: none;
+    transition: none;
+  }
+}

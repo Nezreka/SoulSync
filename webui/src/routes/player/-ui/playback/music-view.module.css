@@ -190,7 +190,7 @@ a.fromName:hover {
   background: var(--elev-a06);
   box-shadow:
     0 calc(var(--u) * 1.5) calc(var(--u) * 4) var(--shadow-a60),
-    0 0 calc(var(--u) * 6) rgba(var(--amb), 0.25);
+    0 0 calc(var(--u) * 6) rgba(var(--amb), calc(var(--glow, 0.55) * 0.45));
   transform: scale(0.94);
   transition:
     transform var(--dur-slow) var(--pl-ease),
@@ -471,7 +471,7 @@ a.fromName:hover {
 
 .lyricsLine[data-state='now'] {
   color: var(--pl-text);
-  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(var(--amb), 0.55);
+  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(var(--amb), var(--glow, 0.55));
   transform: scale(1.03);
 }
 
