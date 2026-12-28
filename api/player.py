@@ -2142,7 +2142,7 @@ def player_playlist(playlist_id):
     from core.player.sources.music import _scope, hides_explicit
     try:
         out = playlists.detail(get_database(), pid, playlist_id, scope=_scope(),
-                               hide_explicit=hides_explicit())
+                               hide_explicit=hides_explicit(), guide=request.args.get("view") == "guide")
     except Exception:  # noqa: BLE001
         return _failed("playlist", "Couldn't load that playlist.")
     if out is None:
@@ -3333,6 +3333,8 @@ def _guide_fetch():
             # drops the caller's Cookie header, and every read went out
             # signed out (a browser session's guide came back empty).
             # buffered: the answer is read whole and its response closed
+            if path.startswith(("/api/player/playlists/", "/api/video/detail/show/")):
+                path += "?view=guide"
             resp = in_process_client(app, use_cookies=False).get(
                 path, headers=headers, environ_base=environ, buffered=True)
         except Exception:  # noqa: BLE001 - a missing input is left out, as the page does
@@ -3343,7 +3345,9 @@ def _guide_fetch():
                 return {"busy": True}
             if resp.status_code != 200:
                 return None
-            return resp.get_json(silent=True)
+            from core.player.guide.service import WireInput
+            data = resp.get_json(silent=True)
+            return WireInput(data, resp.get_data()) if isinstance(data, dict) else data
         except Exception:  # noqa: BLE001
             return None
         finally:

@@ -448,7 +448,7 @@ def _report(name: str, database, compute: Callable[[], Any], *, scoped: bool,
         scope = "any" if resolved is ANY_OWNER else repr(resolved)
     key = (name, str(path), scope)
     version = _files_version(database) if versioned else None
-    now = time.monotonic()
+    now = time.perf_counter()
     start = False
     with _report_lock:
         hit = _reports.get(key)
@@ -479,12 +479,12 @@ def _report(name: str, database, compute: Callable[[], Any], *, scoped: bool,
                 at = _files_version(database) if versioned else None
                 value = compute()
                 with _report_lock:
-                    _reports[key] = (time.monotonic(), at, value)
+                    _reports[key] = (time.perf_counter(), at, value)
                     _report_failed.pop(key, None)
             except Exception as exc:  # noqa: BLE001 - the old result stays
                 logger.warning("stats report %s failed: %s", name, exc)
                 with _report_lock:
-                    _report_failed[key] = time.monotonic()
+                    _report_failed[key] = time.perf_counter()
             finally:
                 with _report_lock:
                     _report_jobs.pop(key, None)

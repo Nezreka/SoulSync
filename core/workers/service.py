@@ -19,12 +19,13 @@ the song is not blamed for a worker's bad arithmetic.
 from __future__ import annotations
 
 import base64
-import contextlib
 import json
 import math
 import os
 import sqlite3
+import threading
 import time
+from contextlib import closing
 from typing import Any, Iterator, Optional
 
 from core.workers import store
@@ -38,6 +39,7 @@ _MAX_UNRESOLVABLE_SKIPS = 25
 _REACH_AGAIN_S = 3600
 _MAX_REMEMBERED = 20000
 _out_of_reach: dict[int, float] = {}
+_feeder_lock = threading.Lock()
 
 # nothing to do is a walk over the whole library: not on every ask
 _REST_S = 60
@@ -87,29 +89,34 @@ def _candidates(db, *, now: float) -> Iterator[dict]:
     list comes first (just played, in a playlist), then the backlog, newest
     first and never from the top again."""
     from core.analysis import worker as analysis
-    for fid in [f for f, at in _out_of_reach.items() if at < now - _REACH_AGAIN_S]:
-        _out_of_reach.pop(fid, None)
-    with db._get_connection() as conn:
-        store.expire_leases(conn, now=now)
-        conn.commit()
-        taken = store.live_claimed_file_ids(conn, now=now) | analysis.busy_with() | set(_out_of_reach)
-        for file_id in analysis.wanted_files(conn, skip=taken):
+    with _feeder_lock:
+        for fid in [f for f, at in _out_of_reach.items() if at < now - _REACH_AGAIN_S]:
+            _out_of_reach.pop(fid, None)
+        taken = set(_out_of_reach)
+    # Never suspend the generator holding a connection. Resolving the path
+    # can block on a NAS. claim_job rechecks and expires leases atomically.
+    with closing(db._get_connection()) as conn:
+        if conn.execute("SELECT 1 FROM worker_jobs WHERE state='claimed' "
+                        "AND lease_expires_at <= ? LIMIT 1", (now,)).fetchone():
+            store.expire_leases(conn, now=now)
+            conn.commit()
+        taken.update(store.live_claimed_file_ids(conn, now=now))
+        taken.update(analysis.busy_with())
+        wanted = analysis.wanted_files(conn, skip=taken)
+    for file_id in wanted:
+        with closing(db._get_connection()) as conn:
             row = analysis.MusicAnalysisWorker._if_needed(conn, int(file_id))
-            if row is not None:
-                taken.add(int(row["id"]))
-                yield row
-        below = None
-        while True:
-            row = analysis.next_file(conn, below=below, skip=taken)
-            if row is None:
-                return
-            below = int(row["id"])
+        if row is not None:
+            taken.add(int(row["id"]))
             yield row
-
-
-def _newest_file(db) -> Any:
-    with db._get_connection() as conn:
-        return conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
+    below = None
+    while True:
+        with closing(db._get_connection()) as conn:
+            row = analysis.next_file(conn, below=below, skip=taken)
+        if row is None:
+            return
+        below = int(row["id"])
+        yield row
 
 
 def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optional[dict[str, Any]]:
@@ -118,15 +125,24 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
     the worker's own switch off, or the backlog empty/resolved."""
     if not worker_effective_enabled(config_manager, worker_row):
         return None
-    if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
-        return None  # §5.2: it already holds a job; finish that one first
-    top = _newest_file(db)
-    if _caught_up["db"] is db and _caught_up["top"] == top and now < _caught_up["until"]:
+    from core.background_work.governor import playback_under_pressure
+    if playback_under_pressure():
         return None
-    with contextlib.closing(_candidates(db, now=now)) as rows:
+    with closing(db._get_connection()) as conn:
+        # A paired worker already has the schema. Check the cheap idle
+        # marker before walking history or taking any writer lock.
+        top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
+        with _feeder_lock:
+            if _caught_up["db"] is db and _caught_up["top"] == top and now < _caught_up["until"]:
+                return None
+        if conn.execute("SELECT 1 FROM worker_jobs WHERE worker_id=? AND state='claimed' "
+                        "AND lease_expires_at > ? LIMIT 1", (int(worker_row["id"]), now)).fetchone():
+            return None
+    with closing(_candidates(db, now=now)) as rows:
         job, looked = _lease_first(db, config_manager, worker_row, rows, now)
     if job is None and not looked:
-        _caught_up.update(db=db, top=top, until=now + _REST_S)
+        with _feeder_lock:
+            _caught_up.update(db=db, top=top, until=now + _REST_S)
     return job
 
 
@@ -139,8 +155,9 @@ def _lease_first(db, config_manager, worker_row, rows, now: float) -> tuple[Opti
         looked = True
         local = resolve_lib2_path(row["path"], config_manager)
         if not local:
-            if len(_out_of_reach) < _MAX_REMEMBERED:
-                _out_of_reach[int(row["id"])] = now
+            with _feeder_lock:
+                if len(_out_of_reach) < _MAX_REMEMBERED:
+                    _out_of_reach[int(row["id"])] = now
             skipped += 1
             if skipped > _MAX_UNRESOLVABLE_SKIPS:
                 return None, True

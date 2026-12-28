@@ -767,3 +767,53 @@ def test_a_missing_bpm_goes_into_the_file_as_after_a_local_run(admin, tmp_path, 
     with DB._get_connection() as conn:
         assert conn.execute("SELECT tags_written FROM lib2_music_analysis WHERE track_id = ?",
                             (track_id,)).fetchone()[0] == 1
+
+
+def test_playback_pressure_defers_only_new_transfers(admin, tmp_path, monkeypatch):
+    from core.background_work import governor
+    from types import SimpleNamespace
+    import time
+
+    seed_song(tmp_path)
+    worker = pair(admin, "pressure", enable=True)
+    sample = SimpleNamespace(at=time.time(), games=0, cpu_transcodes=1)
+    monitor = SimpleNamespace(pressure=sample, mode=lambda: "auto")
+    monkeypatch.setattr(governor, "current_governor", lambda: monitor)
+    assert ask(worker).status_code == 204
+    sample.at -= 3 * governor.SAMPLE_SECONDS
+    assert ask(worker).status_code == 200
+
+
+def test_empty_feeder_does_not_sweep_leases(admin, monkeypatch):
+    from core.workers import store
+    worker = pair(admin, "idle", enable=True)
+    sweeps = []
+    monkeypatch.setattr(store, "expire_leases", lambda *a, **k: sweeps.append(1))
+    assert ask(worker).status_code == 204
+    assert sweeps == []
+
+
+def test_feeder_releases_database_before_checking_storage(admin, tmp_path, monkeypatch):
+    from contextlib import closing
+    import sqlite3
+    import time
+
+    from core.workers import service
+
+    seed_song(tmp_path, "local")
+    worker = pair(admin, "storage", enable=True)
+    original = DB._get_connection
+    opened = []
+
+    def connect():
+        conn = original()
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(DB, "_get_connection", connect)
+    with closing(service._candidates(DB, now=time.time())) as rows:
+        assert next(rows)["path"]
+        for conn in opened:
+            with pytest.raises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+    assert ask(worker).status_code == 200

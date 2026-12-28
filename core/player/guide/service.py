@@ -19,6 +19,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.player import timings
@@ -37,6 +38,9 @@ KEEP_BUILDS = 24
 IDLE_SECONDS = 48 * 3600.0
 # the inputs read side by side (in-process requests, mostly waiting on the db)
 FETCH_WORKERS = 6
+# Multiple profiles can open the guide at once. Share the input workers
+# across builds, leaving request threads and the database pool room.
+_input_pool = ThreadPoolExecutor(max_workers=FETCH_WORKERS, thread_name_prefix="guide-input")
 _lock = threading.Lock()
 
 # an input that fails to load: the guide is built without it (a profile that
@@ -48,6 +52,28 @@ class InputsUnreadable(RuntimeError):
     """the catalog could not be read: no guide rather than an empty one"""
 
 
+# only these parts of an answer decide whether the guide changed. premieres say
+# what time it is, so their bytes are new on every read, and a playlist's card
+# has a cover and an edit date no channel shows
+_ASKED: Dict[str, Callable[[dict], Any]] = {
+    "/api/player/guide/premieres": lambda a: a.get("premieres"),
+    "/api/player/playlists": lambda a: [(p.get("id"), p.get("name")) for p in A.first_playlists(a.get("yours") or [])],
+}
+
+
+class WireInput(dict):
+    """Keep a digest of the authorized bytes without re-encoding large JSON arrays."""
+
+    def __init__(self, value: dict, raw: bytes):
+        super().__init__(value)
+        self.revision = hashlib.sha256(raw).hexdigest()
+
+
+def _isolated_read(fetch: Fetch, path: str):
+    # The worker can serve a different profile on its next request.
+    return Context().run(fetch, path)
+
+
 def _fetch_all(fetch: Fetch, paths: List[str]) -> List[Optional[Any]]:
     """the reads side by side, answers in the order asked. each is an
     in-process request with its own test client, so they run on worker
@@ -56,9 +82,7 @@ def _fetch_all(fetch: Fetch, paths: List[str]) -> List[Optional[Any]]:
     if len(paths) <= 1:
         return [fetch(p) for p in paths]
     # a read that raises fails the build, as it did one after another
-    with ThreadPoolExecutor(max_workers=min(FETCH_WORKERS, len(paths)),
-                            thread_name_prefix="guide-input") as pool:
-        return list(pool.map(fetch, paths))
+    return list(_input_pool.map(_isolated_read, [fetch] * len(paths), paths))
 
 
 def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
@@ -66,17 +90,30 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
     is the one input the guide cannot do without: unreadable (signed out,
     an error), the build fails and the apps schedule the guide themselves,
     where an empty build would have been kept and shown as no channels"""
+    revisions = []
+
+    def read(paths):
+        answers = dict(zip(paths, _fetch_all(fetch, paths), strict=True))
+        for path, answer in answers.items():
+            # A missing response must invalidate the previous profile view.
+            part = _ASKED.get(path)
+            revisions.append((path, None if answer is None else _fingerprint(part(answer) if part else answer)))
+        return answers
+
     first = ["/api/player/video-catalog?guide=1", "/api/player/playlists", "/api/player/collections",
              "/api/player/commercials/config?guide=1", "/api/player/guide/premieres",
              "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels",
              "/api/player/guide/seasons"]
+    music_on = not sides.is_off("music")
+    paths = [p for p in first if music_on or p not in ("/api/player/playlists", "/api/player/music-channels")]
+    answers = read(paths)
     (wire, playlists_wire, collections, commercials, premieres, lineup_wire, made,
-     music_channels, seasons) = _fetch_all(fetch, first)
+     music_channels, seasons) = (answers.get(p) for p in first)
     if wire is None:
         raise InputsUnreadable("the video catalog could not be read")
     # music turned off for the server (#3051): its reads still answer, and the
     # guide went on having channels of it
-    music_ok = playlists_wire is not None and not sides.is_off("music")
+    music_ok = music_on and playlists_wire is not None
     out: Dict[str, Any] = {
         "catalog_wire": wire if wire.get("success", True) else {},
         "clock": wire.get("clock"),
@@ -113,7 +150,7 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         second.append(pool_path)
     second += [f"/api/video/detail/show/{sid}" for sid in shows]
     second += [f"/api/player/guide/people/{pid}" for pid in person_ids]
-    answers = dict(zip(second, _fetch_all(fetch, second), strict=True))
+    answers = read(second)
 
     for p in picked:
         detail = answers.get(f"/api/player/playlists/{p['id']}") or {}
@@ -134,7 +171,7 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         titles = answers.get(f"/api/player/guide/people/{pid}")
         if titles:
             out["people"][pid] = titles
-    return out
+    return WireInput(out, json.dumps(revisions).encode())
 
 
 def build(inputs: Dict[str, Any], now_ms: Optional[float] = None) -> Dict[str, Any]:
@@ -255,7 +292,9 @@ def favorites_now(built: Dict[str, Any], favorites: List[str], now_ms: float,
     return {**got, "total": len(out), "now": int(now_ms), "channels": out}
 
 
-def _fingerprint(inputs: Dict[str, Any]) -> str:
+def _fingerprint(inputs: Any) -> str:
+    if isinstance(inputs, WireInput):
+        return inputs.revision
     return hashlib.sha1(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 
 

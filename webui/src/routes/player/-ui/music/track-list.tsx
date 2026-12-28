@@ -379,7 +379,7 @@ export function TrackList({
     [given, visiting],
   );
   const { count, more, end } = useStretch(rows.length);
-  const player = usePlayer();
+  const player = usePlayer('now-playing');
   const queryClient = useQueryClient();
   const playingId = player.item?.type === 'track' ? player.item.id : null;
   const hasActivePlayback = !!player.item;

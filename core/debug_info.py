@@ -399,6 +399,8 @@ def collect_debug_info(log_lines=20, log_source='app'):
     from core.diagnostics.memory_tracker import cache_counts
     from core.player import timings
     info['playback_timings'] = timings.snapshot()
+    from database import timings as database_timings
+    info['database_timings'] = database_timings.snapshot()
     info['playback_cache_counts'] = cache_counts()
 
     # Log lines. read as a tail (never the whole 10 MB file) and each line

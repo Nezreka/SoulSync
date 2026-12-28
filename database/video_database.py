@@ -10253,7 +10253,7 @@ class VideoDatabase:
             f"WHERE lt.{owner_col}=? ORDER BY g.name", (owner_id,)).fetchall()
         return [r["name"] for r in rows]
 
-    def show_detail(self, show_id: int, watcher=None) -> dict | None:
+    def show_detail(self, show_id: int, watcher=None, *, guide=False) -> dict | None:
         """Full TV-show detail: the show + its seasons → episodes tree, with
         owned/total roll-ups. Drives the (isolated) video show-detail page.
         ``watcher``: whose watch state to read (see _watch_cols)."""
@@ -10263,12 +10263,13 @@ class VideoDatabase:
             show = conn.execute("SELECT * FROM shows WHERE id=?", (show_id,)).fetchone()
             if not show:
                 return None
-            genres = self._genres_for(conn, "show_genres", "show_id", show_id)
-            credits = self._credits_for(conn, "show_id", show_id)
-            seasons = conn.execute(
-                "SELECT id, season_number, title, overview, "
-                "(poster_url IS NOT NULL AND poster_url<>'') AS has_poster "
-                "FROM seasons WHERE show_id=? ORDER BY season_number", (show_id,)).fetchall()
+            if not guide:
+                genres = self._genres_for(conn, "show_genres", "show_id", show_id)
+                credits = self._credits_for(conn, "show_id", show_id)
+                seasons = conn.execute(
+                    "SELECT id, season_number, title, overview, "
+                    "(poster_url IS NOT NULL AND poster_url<>'') AS has_poster "
+                    "FROM seasons WHERE show_id=? ORDER BY season_number", (show_id,)).fetchall()
             # the same show split in two by the media server (Plex keeps
             # "Big Brother (AU)" and "Big.Brother.(AU)" on two drives as two
             # shows): one tmdb id, two rows. each page counts the other's
@@ -10281,17 +10282,26 @@ class VideoDatabase:
                     (show["tmdb_id"], show_id)).fetchall()]
             ids = [show_id] + siblings
             marks = ",".join("?" * len(ids))
-            rows = conn.execute(
-                "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
-                "e.runtime_minutes, e.rating, e.monitored, e.has_file, e.added_at, "
-                f"{pc} AS play_count, {lv} AS last_viewed_at, {vo} AS view_offset_ms, "
-                "(e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
-                # A server may hold several COPIES of one episode — surface them.
-                "(SELECT COUNT(*) FROM media_files f WHERE f.episode_id=e.id) AS versions, "
-                "(SELECT f.resolution FROM media_files f WHERE f.episode_id=e.id "
-                "  ORDER BY f.size_bytes DESC LIMIT 1) AS resolution "
-                f"FROM episodes e{join} WHERE e.show_id IN ({marks}) "  # noqa: S608 - placeholders only
-                "ORDER BY e.season_number, e.episode_number", tuple(ids)).fetchall()
+            if guide:
+                # Marathons use the same sibling selection as the detail
+                # page but need no watch state or per-episode file queries.
+                from database.packed_rows import packed_dicts
+                rows = packed_dicts(conn,
+                    "SELECT id, show_id, season_number, episode_number, title, runtime_minutes, has_file "
+                    f"FROM episodes WHERE show_id IN ({marks}) "  # noqa: S608
+                    "ORDER BY season_number, episode_number", tuple(ids))
+            else:
+                rows = conn.execute(
+                    "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
+                    "e.runtime_minutes, e.rating, e.monitored, e.has_file, e.added_at, "
+                    f"{pc} AS play_count, {lv} AS last_viewed_at, {vo} AS view_offset_ms, "
+                    "(e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
+                    # A server may hold several COPIES of one episode — surface them.
+                    "(SELECT COUNT(*) FROM media_files f WHERE f.episode_id=e.id) AS versions, "
+                    "(SELECT f.resolution FROM media_files f WHERE f.episode_id=e.id "
+                    "  ORDER BY f.size_bytes DESC LIMIT 1) AS resolution "
+                    f"FROM episodes e{join} WHERE e.show_id IN ({marks}) "  # noqa: S608 - placeholders only
+                    "ORDER BY e.season_number, e.episode_number", tuple(ids)).fetchall()
         finally:
             conn.close()
 
@@ -10312,6 +10322,16 @@ class VideoDatabase:
         eps = sorted(picked.values(), key=lambda r: (r["season_number"], r["episode_number"]))
 
         by_season: dict = {}
+        if guide:
+            for e in eps:
+                if e["has_file"]:
+                    by_season.setdefault(e["season_number"], []).append({
+                        "id": e["id"], "episode_number": e["episode_number"],
+                        "title": e["title"], "runtime_minutes": e["runtime_minutes"], "owned": True})
+            return {"id": show["id"], "title": show["title"], "tmdb_id": show["tmdb_id"],
+                    "content_rating": show["content_rating"], "has_poster": bool(show["poster_url"]),
+                    "seasons": [{"season_number": no, "episodes": items} for no, items in by_season.items()]}
+
         for e in eps:
             by_season.setdefault(e["season_number"], []).append({
                 "id": e["id"], "episode_number": e["episode_number"],

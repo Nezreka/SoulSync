@@ -569,3 +569,24 @@ def test_there_is_room_for_every_database_the_app_keeps_open():
     """music, video, games and the image index. with 16 for all of them they
     pushed each other's out, and music reopened three times as often"""
     assert cp.MAX_IDLE_TOTAL >= 4 * cp.MAX_IDLE
+
+
+def test_pool_and_wal_timings_are_bounded_and_anonymous(db, monkeypatch):
+    from collections import deque
+    from contextlib import closing
+    from database import timings
+
+    monkeypatch.setattr(timings, "_samples", {k: deque(maxlen=256) for k in timings._samples})
+    with closing(db._get_connection()) as conn:
+        with conn:
+            conn.execute("INSERT INTO metadata(key,value) VALUES ('private', 'secret')")
+        timings.checkpoint(conn, "PASSIVE")
+    for _ in range(260):
+        db._get_connection().close()
+    report = timings.snapshot()
+    assert report["checkout"]["samples"] == 256
+    assert report["transaction"]["samples"] == 1
+    assert report["checkpoint_passive"]["samples"] == 1
+    for stage in report.values():
+        assert set(stage) == {"samples", "p50_ms", "p95_ms", "max_ms"}
+        assert 0 <= stage["p50_ms"] <= stage["p95_ms"] <= stage["max_ms"]

@@ -129,3 +129,28 @@ def test_a_show_that_is_nothing_but_specials_counts_them(tmp_path):
     db = _db(tmp_path)
     sid = _with_specials(db, regular=0)
     assert _numbers(db.show_detail(sid)) == (1, 3, 0, 0)
+
+
+def test_guide_matches_marathon_without_watch_or_file_details(tmp_path):
+    from core.player.guide.channels import marathon_items, marathon_seasons
+    db = _db(tmp_path)
+    sid = _ahsoka(db)
+    full, small = db.show_detail(sid), db.show_detail(sid, guide=True)
+    assert marathon_items(small) == marathon_items(full)
+    assert marathon_seasons(small) == marathon_seasons(full) == [1, 1]
+    assert "versions" not in small["seasons"][0]["episodes"][0]
+
+
+def test_marathon_uses_owned_sibling_once(tmp_path):
+    from core.player.guide.channels import marathon_items
+    db = _db(tmp_path)
+    sid = _ahsoka(db)
+    sibling = db.upsert_show_tree("plex", {"server_id": "other", "title": "Ahsoka HD",
+        "tmdb_id": 114461, "seasons": [{"season_number": 2, "server_id": "other2",
+        "episodes": [{"episode_number": 1, "server_id": "other21", "title": "On disk",
+                      "file": {"relative_path": "s2e1.mkv"}}]}]})
+    assert sibling != sid
+    for show in (sid, sibling):
+        full = marathon_items(db.show_detail(show))
+        assert len(full) == 3
+        assert marathon_items(db.show_detail(show, guide=True)) == full

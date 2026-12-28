@@ -272,7 +272,7 @@ def _register_sql_functions(connection) -> None:
             connection.create_function(name, 1, fn)
 
 
-_CONNECTION_PLUMBING = frozenset({'_open_connection', '_get_connection', 'acquire'})
+_CONNECTION_PLUMBING = frozenset({'_open_connection', '_get_connection', 'acquire', '_checkout'})
 
 
 def _calling_functions(depth: int = 3) -> str:
@@ -8386,6 +8386,38 @@ class MusicDatabase:
     # played_at in the server's local time ('localtime'). the drill-down in
     # core/stats/queries.py must read it the same way or a cell's plays
     # won't match its count.
+
+    def get_listening_clocks(self, profile_id=None):
+        """Build the cache's four heatmaps with one local-time conversion per play."""
+        from contextlib import closing
+        from core.listening_scope import STATS_CACHE_RANGES, range_start_sql
+
+        where = self._listening_time_filter("all", owner=self._listening_owner(profile_id))
+        columns = ", ".join(
+            f"COUNT(*) FILTER (WHERE played_at >= {range_start_sql(r)})" if range_start_sql(r)
+            else "COUNT(*)" for r in STATS_CACHE_RANGES)
+        with closing(self._get_connection()) as conn:
+            rows = conn.execute(f"""
+                SELECT strftime('%w%H', played_at, 'localtime') AS cell, {columns}
+                FROM listening_history {where}
+                GROUP BY cell ORDER BY cell
+            """).fetchall()
+        clocks = {r: {"grid": [[0] * 24 for _ in range(7)], "total": 0,
+                      "peak": {"weekday": None, "hour": None, "plays": 0}}
+                  for r in STATS_CACHE_RANGES}
+        for cell, *counts in rows:
+            if cell is None:
+                continue
+            day, hour = int(cell[0]), int(cell[1:])
+            if hour >= 24:
+                continue
+            for r, count in zip(STATS_CACHE_RANGES, counts, strict=True):
+                clock = clocks[r]
+                clock["grid"][day][hour] = count
+                clock["total"] += count
+                if count > clock["peak"]["plays"]:
+                    clock["peak"] = {"weekday": day, "hour": hour, "plays": count}
+        return clocks
 
     def get_listening_clock(self, time_range='all', profile_id=None):
         """Plays by weekday x hour — the shape of a listening week.
