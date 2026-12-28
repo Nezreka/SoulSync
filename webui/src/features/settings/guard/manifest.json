@@ -11439,15 +11439,15 @@
       "sides": ["music", "video"],
       "scenario": "music",
       "from": "cid",
-      "to": "cid-guard",
+      "to": "guard-secret",
       "saves": {
         "settings": {
           "spotify": {
-            "client_id": "cid-guard"
+            "client_id": "guard-secret"
           }
         }
       },
-      "asked": "cid-guard",
+      "asked": "guard-secret",
       "shows": ["spotify.client_id"]
     },
     "#spotify-client-secret": {
@@ -11529,15 +11529,15 @@
       "sides": ["music", "video"],
       "scenario": "music",
       "from": "dz",
-      "to": "dz-guard",
+      "to": "guard-secret",
       "saves": {
         "settings": {
           "deezer": {
-            "app_id": "dz-guard"
+            "app_id": "guard-secret"
           }
         }
       },
-      "asked": "dz-guard",
+      "asked": "guard-secret",
       "shows": ["deezer.app_id"]
     },
     "#deezer-app-secret": {
@@ -11619,15 +11619,15 @@
       "sides": ["music", "video"],
       "scenario": "music",
       "from": "tid",
-      "to": "tid-guard",
+      "to": "guard-secret",
       "saves": {
         "settings": {
           "tidal": {
-            "client_id": "tid-guard"
+            "client_id": "guard-secret"
           }
         }
       },
-      "asked": "tid-guard",
+      "asked": "guard-secret",
       "shows": ["tidal.client_id"]
     },
     "#tidal-client-secret": {

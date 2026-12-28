@@ -5770,8 +5770,7 @@ def handle_settings():
             # sentinel so decrypted credentials never reach the browser/devtools/
             # HAR captures (#832 follow-up). Deep copy — safe to mutate below.
             data = config_manager.redacted_config()
-            # Also drop the Spotify OAuth token payload — not a settings field
-            # and not in the sensitive-paths list.
+            # Also drop the Spotify OAuth token payload, it's no settings field
             if isinstance(data.get('spotify'), dict) and 'token_info' in data['spotify']:
                 data['spotify'] = {k: v for k, v in data['spotify'].items() if k != 'token_info'}
             # Include which download sources are configured so the UI can auto-disable unconfigured ones
@@ -6983,11 +6982,11 @@ def _oauth_callback_allowed(key, profile_id=None) -> bool:
 def _complete_profile_spotify_auth(profile_id, auth_code):
     """exchange a code for one profile's own spotify token. the result page,
     or None when the server has no spotify app to exchange with."""
+    from core.metadata.spotify_signin import exchange_code
     auth_manager = _profile_spotify_oauth(profile_id)
     if not auth_manager:
         return None
-    token_info = auth_manager.get_access_token(auth_code)
-    if not token_info:
+    if not exchange_code(auth_manager, auth_code):
         raise Exception("Failed to exchange authorization code for access token")
     metadata_registry.clear_cached_profile_spotify_client(profile_id)
     profile_client = metadata_registry.get_spotify_client_for_profile(profile_id)
@@ -7003,6 +7002,52 @@ def _complete_profile_spotify_auth(profile_id, auth_code):
     add_activity_item("", "Spotify Auth Warning", f"Profile {profile_id} completed OAuth but Spotify did not confirm an authenticated session", "Now")
     return _spotify_auth_result_page(
         "Spotify authorization completed, but SoulSync could not confirm an authenticated Spotify session for this profile. You can close this window and try Authenticate again.",
+        authenticated=False,
+    )
+
+
+def _complete_spotify_auth(auth_code):
+    """exchange a code for the install-wide spotify token. the result page;
+    a refused code raises. both callback ports end here."""
+    global spotify_client
+    from core.metadata.spotify_signin import exchange_code
+    from core.spotify_client import SpotifySignIn, forget_refusals, normalize_spotify_oauth_config
+    from core.spotify_token_cache import DatabaseTokenCache
+    config = normalize_spotify_oauth_config(config_manager.get_spotify_config())
+    configured_uri = config.get('redirect_uri') or "http://127.0.0.1:8888/callback"
+    logger.info(f"Using redirect_uri for token exchange: {configured_uri}")
+    # the store the client reads, not the old file: a token written there never reached it
+    auth_manager = SpotifySignIn(
+        client_id=config['client_id'],
+        client_secret=config['client_secret'],
+        redirect_uri=configured_uri,
+        scope=SPOTIFY_OAUTH_SCOPE,
+        cache_handler=DatabaseTokenCache(config_manager)
+    )
+    if not exchange_code(auth_manager, auth_code):
+        raise Exception("Failed to exchange authorization code for access token")
+
+    # what spotify held against the last sign in (a ban, an app without
+    # premium) isn't this one's, and the check below reads it as signed out
+    forget_refusals()
+    clear_cached_metadata_client("spotify")
+    spotify_client = get_spotify_client()
+    spotify_client._invalidate_auth_cache()
+    if spotify_client.is_spotify_authenticated():
+        # Invalidate status cache so next poll picks up the new connection
+        invalidate_metadata_status_caches()
+        # Refresh enrichment worker's client so it picks up new auth
+        if spotify_enrichment_worker and hasattr(spotify_enrichment_worker, 'client'):
+            spotify_enrichment_worker.client.reload_config()
+            spotify_enrichment_worker.client._invalidate_auth_cache()
+        add_activity_item("", "Spotify Auth Complete", "Successfully authenticated with Spotify", "Now")
+        return _spotify_auth_result_page("You can close this window.", authenticated=True)
+    logger.warning("Spotify OAuth token exchange succeeded but authentication validation failed")
+    spotify_client._invalidate_auth_cache()
+    invalidate_metadata_status_caches()
+    add_activity_item("", "Spotify Auth Warning", "OAuth completed, but Spotify did not confirm an authenticated session", "Now")
+    return _spotify_auth_result_page(
+        "Spotify authorization completed, but SoulSync could not confirm an authenticated Spotify session. You can close this window and try Authenticate again.",
         authenticated=False,
     )
 
@@ -7441,7 +7486,6 @@ def spotify_callback():
     This is the recommended callback for reverse proxy / Docker setups.
     The dedicated HTTPServer on port 8888 continues to work for direct/local access.
     """
-    global spotify_client
     auth_code = request.args.get('code')
 
     if not auth_code:
@@ -7472,10 +7516,6 @@ def spotify_callback():
             pass
 
     try:
-        from core.spotify_client import SpotifyClient, normalize_spotify_oauth_config
-        from spotipy.oauth2 import SpotifyOAuth
-        from core.settings import config_manager
-
         # Per-profile callback: the profile's own account via the shared app.
         # a member binds only their own profile; a state naming somebody else
         # needs that profile's own start (or an admin)
@@ -7491,52 +7531,7 @@ def spotify_callback():
         # Global callback (admin): the install-wide account
         if not _oauth_callback_allowed("spotify:global"):
             return "<h1>Spotify Authentication Failed</h1><p>Admin access required.</p>", 403
-        config = normalize_spotify_oauth_config(config_manager.get_spotify_config())
-        configured_uri = config.get('redirect_uri', "http://127.0.0.1:8888/callback")
-        logger.info(f"Using redirect_uri for token exchange: {configured_uri}")
-
-        # Write the freshly-exchanged token to the SAME store the client reads
-        # (DatabaseTokenCache), not the legacy file — otherwise a re-auth never reaches the
-        # client and "validation failed" even though the exchange succeeded.
-        from core.spotify_token_cache import DatabaseTokenCache
-        auth_manager = SpotifyOAuth(
-            client_id=config['client_id'],
-            client_secret=config['client_secret'],
-            redirect_uri=configured_uri,
-            scope=SPOTIFY_OAUTH_SCOPE,
-            cache_handler=DatabaseTokenCache(config_manager)
-        )
-
-        token_info = auth_manager.get_access_token(auth_code)
-
-        if token_info:
-            clear_cached_metadata_client("spotify")
-            spotify_client = get_spotify_client()
-            if spotify_client.is_spotify_authenticated():
-                # Clear any active rate limit ban and post-ban cooldown
-                # so Spotify is immediately usable after re-auth
-                from core.spotify_client import _clear_rate_limit
-                _clear_rate_limit()
-                spotify_client._invalidate_auth_cache()
-                # Invalidate status cache so next poll picks up the new connection
-                invalidate_metadata_status_caches()
-                # Refresh enrichment worker's client so it picks up new auth
-                if spotify_enrichment_worker and hasattr(spotify_enrichment_worker, 'client'):
-                    spotify_enrichment_worker.client.reload_config()
-                    spotify_enrichment_worker.client._invalidate_auth_cache()
-                add_activity_item("", "Spotify Auth Complete", "Successfully authenticated with Spotify", "Now")
-                return _spotify_auth_result_page("You can close this window.", authenticated=True)
-            else:
-                logger.warning("Spotify OAuth token exchange succeeded but authentication validation failed")
-                spotify_client._invalidate_auth_cache()
-                invalidate_metadata_status_caches()
-                add_activity_item("", "Spotify Auth Warning", "OAuth completed, but Spotify did not confirm an authenticated session", "Now")
-                return _spotify_auth_result_page(
-                    "Spotify authorization completed, but SoulSync could not confirm an authenticated Spotify session. You can close this window and try Authenticate again.",
-                    authenticated=False,
-                )
-        else:
-            raise Exception("Failed to exchange authorization code for access token")
+        return _complete_spotify_auth(auth_code)
     except Exception as e:
         why = _spotify_refused(e)
         logger.error(f"Spotify OAuth callback error on port 8008: {e} ({why})")
@@ -24167,12 +24162,15 @@ def start_oauth_callback_servers():
                         try:
                             page = _complete_profile_spotify_auth(_state_pid, auth_code)
                         except Exception as e:
-                            _oauth_logger.error(f"Spotify profile token processing error: {e}")
-                            page = None
+                            why = _spotify_refused(e)
+                            _oauth_logger.error(f"Spotify profile token processing error: {e} ({why})")
+                            page, failed = None, _auth_failed_page("Spotify", why)
+                        else:
+                            failed = _auth_failed_page("Spotify", "Spotify isn't set up on this server.")
                         self.send_response(200 if page else 400)
                         self.send_header('Content-type', 'text/html')
                         self.end_headers()
-                        self.wfile.write((page or '<h1>Spotify Authentication Failed</h1>').encode('utf-8'))
+                        self.wfile.write((page or failed).encode('utf-8'))
                         return
                     if not oauth_pending.consume("spotify:global"):
                         self.send_response(403)
@@ -24181,69 +24179,12 @@ def start_oauth_callback_servers():
                         self.wfile.write(b'<h1>Spotify Authentication Failed</h1><p>Start the connect again from SoulSync Settings.</p>')
                         return
 
-                    # Manually trigger the token exchange using spotipy's auth manager
                     try:
-                        from spotipy.oauth2 import SpotifyOAuth
-                        from core.settings import config_manager
-                        from core.spotify_client import normalize_spotify_oauth_config
-
-                        # Get Spotify config
-                        config = normalize_spotify_oauth_config(config_manager.get_spotify_config())
-                        configured_uri = config.get('redirect_uri', "http://127.0.0.1:8888/callback")
-                        _oauth_logger.info(f"Using redirect_uri for token exchange: {configured_uri}")
-
-                        # Create auth manager and exchange code for token. Use the SAME store
-                        # the client reads (DatabaseTokenCache), not the legacy file — a re-auth
-                        # written to the file never reaches the DB-backed client, so it would
-                        # report "validation failed" despite a successful exchange.
-                        from core.spotify_token_cache import DatabaseTokenCache
-                        auth_manager = SpotifyOAuth(
-                            client_id=config['client_id'],
-                            client_secret=config['client_secret'],
-                            redirect_uri=configured_uri,
-                            scope=SPOTIFY_OAUTH_SCOPE,
-                            cache_handler=DatabaseTokenCache(config_manager)
-                        )
-
-                        # Extract the authorization code and exchange it for tokens
-                        token_info = auth_manager.get_access_token(auth_code)
-
-                        if token_info:
-                            # Reinitialize the global client with new tokens
-                            global spotify_client
-                            clear_cached_metadata_client("spotify")
-                            spotify_client = get_spotify_client()
-
-                            if spotify_client.is_spotify_authenticated():
-                                # Clear rate limit ban + post-ban cooldown so Spotify is usable immediately
-                                from core.spotify_client import _clear_rate_limit
-                                _clear_rate_limit()
-                                spotify_client._invalidate_auth_cache()
-                                # Invalidate status cache so next poll picks up the new connection
-                                invalidate_metadata_status_caches()
-                                # Refresh enrichment worker's client so it picks up new auth
-                                if spotify_enrichment_worker and hasattr(spotify_enrichment_worker, 'client'):
-                                    spotify_enrichment_worker.client.reload_config()
-                                    spotify_enrichment_worker.client._invalidate_auth_cache()
-                                add_activity_item("", "Spotify Auth Complete", "Successfully authenticated with Spotify", "Now")
-                                self.send_response(200)
-                                self.send_header('Content-type', 'text/html')
-                                self.end_headers()
-                                self.wfile.write(_spotify_auth_result_page("You can close this window.", authenticated=True).encode("utf-8"))
-                            else:
-                                _oauth_logger.warning("Spotify token exchange succeeded but authentication validation failed")
-                                spotify_client._invalidate_auth_cache()
-                                invalidate_metadata_status_caches()
-                                add_activity_item("", "Spotify Auth Warning", "OAuth completed, but Spotify did not confirm an authenticated session", "Now")
-                                self.send_response(200)
-                                self.send_header('Content-type', 'text/html')
-                                self.end_headers()
-                                self.wfile.write(_spotify_auth_result_page(
-                                    "Spotify authorization completed, but SoulSync could not confirm an authenticated Spotify session. You can close this window and try Authenticate again.",
-                                    authenticated=False,
-                                ).encode("utf-8"))
-                        else:
-                            raise Exception("Failed to exchange authorization code for access token")
+                        page = _complete_spotify_auth(auth_code)
+                        self.send_response(200)
+                        self.send_header('Content-type', 'text/html')
+                        self.end_headers()
+                        self.wfile.write(page.encode("utf-8"))
                     except Exception as e:
                         why = _spotify_refused(e)
                         _oauth_logger.error(f"Spotify token processing error: {e} ({why})")

@@ -37,18 +37,14 @@ _SENSITIVE_KEYS = {
 
 
 def _is_secret(full_key):
-    """this route's own list (matched by prefix, as it always was), and every
-    secret the config keeps encrypted (ConfigManager._SENSITIVE_PATHS): the
+    """this route's own list (matched by prefix, as it always was), every
+    secret the config keeps encrypted, and whatever its name calls one: the
     deezer arl, torrent/usenet passwords and the rest used to go out to any
     api key here because only the short list above was checked"""
     if any(full_key.startswith(s) for s in _SENSITIVE_KEYS):
         return True
-    try:
-        from core.settings import ConfigManager
-        paths = ConfigManager._SENSITIVE_PATHS
-    except Exception:  # noqa: BLE001 - the short list still holds
-        return False
-    return any(full_key == p or full_key.startswith(p + ".") for p in paths)
+    from core.settings_directory import is_secret
+    return is_secret(full_key)
 
 
 def register_routes(bp):
