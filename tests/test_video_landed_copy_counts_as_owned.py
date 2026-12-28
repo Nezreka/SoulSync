@@ -121,6 +121,19 @@ def test_movies_too(db, tmp_path):
     assert m["owned"] == 1 and "720p" in m["owned_resolutions"]
 
 
+def test_a_grab_finds_its_title_by_id_not_by_reading_them_all(db):
+    from database.video_database import _landed_copies
+    asked = []
+    conn = db._get_connection()
+    conn.set_trace_callback(asked.append)
+    _landed_copies(conn, "movie"), _landed_copies(conn, "episode")
+    conn.set_trace_callback(None)
+    plans = [r[3] for sql in asked if sql.startswith("SELECT") for r in conn.execute("EXPLAIN QUERY PLAN " + sql)]
+    conn.close()
+    titles = [p for p in plans if p.split()[1] in ("m", "s")]
+    assert len(titles) == 2 and all("INTEGER PRIMARY KEY" in p for p in titles), plans
+
+
 def test_a_failed_download_is_not_a_copy(db, tmp_path):
     f = tmp_path / "ep.mkv"
     f.write_bytes(b"x")
