@@ -7,6 +7,7 @@ _api_delete), so these run without a Lidarr instance.
 
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,7 +58,7 @@ class FakeLidarr:
         self.track_files = {}           # track id -> track file id
         self.turned_down = set()        # paths Lidarr rejects while importing
 
-    def get(self, endpoint, params=None):
+    def get(self, endpoint, params=None, timeout=15):
         params = params or {}
         if endpoint == 'album/lookup':
             return self.lookup.get(params['term'], [])
@@ -83,7 +84,7 @@ class FakeLidarr:
             return {'records': list(self.queue)}
         if endpoint == 'manualimport':
             self.manual_folders.append(params['folder'])
-            return [m for m in self.manual if m['path'].startswith(params['folder'] + '/')]
+            return [m for m in self.manual if m['path'].startswith(params['folder'] + os.sep)]
         if endpoint == 'trackfile':
             return [{'path': p} for p in self.files] + list(self.landed)
         if endpoint == 'track':
@@ -127,7 +128,7 @@ class FakeLidarr:
                         continue
                     file_id = 500 + len(self.landed)
                     self.landed.append({'id': file_id, 'dateAdded': '2026-11-22T00:22:52Z',
-                                        'path': '/music/PISS/album/' + f['path'].rsplit('/', 1)[1]})
+                                        'path': '/music/PISS/album/' + os.path.basename(f['path'])})
                     for track_id in f['trackIds']:
                         self.track_files[track_id] = file_id
                 return {'id': 77, 'status': 'queued', 'queued': '2026-11-22T00:22:52.100Z'}
@@ -823,7 +824,7 @@ def test_lidarr_imports_the_files_it_matches(client, tmp_path):
     assert command['replaceExistingFiles'] is False
     assert [f['path'] for f in command['files']] == [files[0]]
     assert command['files'][0]['trackIds'] == [900] and command['files'][0]['albumReleaseId'] == 5
-    assert fake.manual_folders == [str(tmp_path / 'music/PISS/album')]
+    assert fake.manual_folders == [os.path.normpath(tmp_path / 'music/PISS/album')]
 
 
 def test_a_playlist_track_does_not_make_lidarr_fetch_its_album(client, tmp_path):
@@ -868,3 +869,237 @@ def test_a_file_lidarr_turns_down_while_importing_is_not_reported_imported(clien
         out = client.import_files(files)
     assert out['paths'] == {files[0]: '/music/PISS/album/01.flac'}
     assert out['rejected'] == {files[1]: 'Lidarr did not import it (see History in Lidarr)'}
+
+
+# ── files Lidarr's whole-album rules turn down ────────────────────────────────
+
+PARTIAL = ['Has fewer tracks than existing release', 'Has missing tracks']
+_QUALITY_ID = {'FLAC': 6, 'ALAC': 7, 'MP3-320': 4}
+
+
+class AlbumLidarr(FakeLidarr):
+    """A Lidarr that has album 100 on release 5; ``tracks`` is its track list:
+    (id, title, recording, seconds, path of the file it has, quality)."""
+
+    def __init__(self, tracks, lossy_allowed=False, upgrades=True):
+        super().__init__({'PISS you made me / skin on linen': [PISS]})
+        self.titles = {t[0]: t[1] for t in tracks}
+        self.album_tracks = tracks
+        self.profile = {'id': 4, 'upgradeAllowed': upgrades, 'items': [
+            {'quality': {'id': 4, 'name': 'MP3-320'}, 'items': [], 'allowed': lossy_allowed},
+            {'name': 'Lossless', 'allowed': True, 'items': [
+                {'quality': {'id': 6}, 'allowed': True}, {'quality': {'id': 7}, 'allowed': True}]}]}
+        for t in tracks:
+            if t[4]:
+                self.track_files[t[0]] = t[0] + 1000
+
+    def get(self, endpoint, params=None, timeout=15):
+        if endpoint == 'manualimport':
+            assert timeout > 60     # a big album takes long to list
+        if endpoint == 'album/100':
+            return {'id': 100, 'title': 'Album', 'foreignAlbumId': 'rg-1',
+                    'artist': {'id': 1, 'qualityProfileId': 4},
+                    'releases': [{'id': 4, 'monitored': False}, {'id': 5, 'monitored': True}]}
+        if endpoint == 'qualityprofile':
+            return [self.profile]
+        if endpoint == 'track':
+            return [{'id': t[0], 'title': t[1], 'foreignRecordingId': t[2], 'duration': t[3] * 1000,
+                     'trackFileId': self.track_files.get(t[0], 0)} for t in self.album_tracks]
+        if endpoint == 'trackfile':
+            return [{'id': t[0] + 1000, 'path': t[4], 'dateAdded': '2026-11-01T10:00:00Z',
+                     'quality': {'quality': {'id': _QUALITY_ID[t[5]]}}}
+                    for t in self.album_tracks if t[4]] + list(self.landed)
+        return super().get(endpoint, params)
+
+    def offer(self, path, title, reasons=PARTIAL, quality='FLAC', release=5):
+        # as Lidarr does: the match may be on another release, so its track
+        # ids are not the current release's
+        item = _listed(path, reasons, track=7000 + len(self.manual))
+        item['albumReleaseId'] = release
+        item['tracks'][0]['title'] = title
+        item['quality'] = {'quality': {'id': _QUALITY_ID[quality], 'name': quality}}
+        self.manual.append(item)
+
+
+@contextmanager
+def _audio_info(info):
+    """path -> (title, recording id, seconds[, more tags]) in place of real audio tags."""
+    def read(path):
+        if path not in info:
+            return {'available': False}
+        title, recording, seconds, *more = info[path]
+        return {'available': True, 'duration': seconds,
+                'tags': {'title': title, 'musicbrainz_trackid': recording, 'album': 'Album', **(more[0] if more else {})}}
+    with patch('core.library.file_tags.read_embedded_tags', side_effect=read):
+        yield
+
+
+def _sent(fake):
+    return [(f['path'], f['albumReleaseId'], f['trackIds'])
+            for c in fake.commands if c['name'] == 'ManualImport' for f in c['files']]
+
+
+def test_a_part_of_an_album_lidarr_has_is_owned_not_refused_for_ever(client, tmp_path):
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.m4a')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC'), (2, 'Cinch', 'rec-2', 86, '', '')])
+    fake.offer(waiting, 'Raver')
+    with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-1', 140.03), have: ('Raver', '', 140.0)}):
+        out = client.import_files([waiting])
+    assert out['paths'] == {waiting: have} and out['rejected'] == {}
+    assert out['owned'] == [waiting] and out['imported'] == 0
+    assert not fake.commands
+
+
+def test_a_track_lidarr_lacks_is_imported_without_the_rest_of_its_album(client, tmp_path):
+    waiting, = _audio(tmp_path, 'PISS/album/04.flac')
+    fake = AlbumLidarr([(1, 'Starry Eyes', 'rec-1', 206, '', ''), (2, 'Other', 'rec-2', 86, '', '')])
+    fake.offer(waiting, 'Starry Eyes', ['Has missing tracks', 'Album release not requested'], release=4)
+    with _wired(client, fake), _audio_info({waiting: ('Starry Eyes', 'REC-1', 203.5)}):
+        out = client.import_files([waiting])
+    assert out['paths'] == {waiting: '/music/PISS/album/04.flac'} and out['imported'] == 1
+    assert _sent(fake) == [(waiting, 5, [1])]   # the current release, not the one it matched
+    assert fake.commands[0]['files'][0]['disableReleaseSwitching'] is False
+
+
+@pytest.mark.parametrize('tags, reasons, quality, why', [
+    (('XAllegroX', 'rec-1', 301), PARTIAL, 'FLAC', "301 s long, 'XAllegroX' is 369 s"),
+    (('XAllegroX', 'rec-1', 369), PARTIAL, 'MP3-320', "the quality is not in the artist's profile"),
+    (('XAllegroX', 'rec-1', 369), ['Not enough free space'], 'FLAC', ''),
+    (('XAllegroX', 'rec-1', 369), [*PARTIAL, 'Not enough free space'], 'FLAC', ''),
+    (('Another title', 'rec-9', 369), PARTIAL, 'FLAC', ''),
+])
+def test_a_file_that_is_not_surely_a_wanted_track_stays(client, tmp_path, tags, reasons, quality, why):
+    waiting, = _audio(tmp_path, 'PISS/album/01.flac')
+    fake = AlbumLidarr([(1, 'XAllegroX', 'rec-1', 369, '', '')])
+    fake.offer(waiting, 'XAllegroX', reasons, quality)
+    with _wired(client, fake), _audio_info({waiting: tags}):
+        out = client.import_files([waiting])
+    assert out['paths'] == {} and not fake.commands
+    assert out['rejected'] == {waiting: '; '.join(reasons + ([why] if why else []))}
+
+
+@pytest.mark.parametrize('existing', [None, ('Raver', '', 95.0)])
+def test_a_copy_is_only_given_up_for_a_file_that_was_read(client, tmp_path, existing):
+    """Lidarr's record may name a file that is gone, or that is another song."""
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.m4a')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC')])
+    fake.offer(waiting, 'Raver')
+    info = {waiting: ('Raver', 'rec-1', 140.0)}
+    if existing:
+        info[have] = existing
+    else:
+        Path(have).unlink()
+    with _wired(client, fake), _audio_info(info):
+        out = client.import_files([waiting])
+    assert out['paths'] == {} and list(out['rejected']) == [waiting] and not fake.commands
+
+
+@pytest.mark.parametrize('upgrades', [True, False])
+def test_a_better_quality_replaces_a_worse_one_when_the_profile_upgrades(client, tmp_path, upgrades):
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.mp3')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'MP3-320')], lossy_allowed=True, upgrades=upgrades)
+    fake.offer(waiting, 'Raver')
+    with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-1', 140), have: ('Raver', '', 140)}):
+        out = client.import_files([waiting])
+    assert out['imported'] == (1 if upgrades else 0)
+    # a better copy is never given up for a worse one: it waits, and says why
+    assert out['owned'] == [] and list(out['rejected']) == ([] if upgrades else [waiting])
+    if not upgrades:
+        assert out['rejected'][waiting].endswith("better than Lidarr's, but the artist's profile does not upgrade")
+
+
+def test_a_better_quality_the_profile_does_not_allow_is_kept(client, tmp_path):
+    waiting, have, worse = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.mp3', 'in/PISS/album/07.mp3')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'MP3-320'), (2, 'Cinch', 'rec-2', 86, have, 'ALAC')],
+                       lossy_allowed=True)
+    fake.profile['items'][1]['allowed'] = False
+    fake.offer(waiting, 'Raver')
+    fake.offer(worse, 'Cinch', quality='MP3-320')
+    info = {waiting: ('Raver', 'rec-1', 140), worse: ('Cinch', 'rec-2', 140), have: ('Raver', '', 140)}
+    fake.album_tracks[1] = (2, 'Cinch', 'rec-2', 140, have, 'ALAC')
+    with _wired(client, fake), _audio_info(info):
+        out = client.import_files([waiting, worse])
+    assert out['owned'] == [worse] and not fake.commands
+    assert out['rejected'][waiting].endswith("the quality is not in the artist's profile")
+
+
+@pytest.mark.parametrize('bits, rate, taken', [(24, 44100, True), (16, 48000, True), (16, 44100, False), (None, None, False)])
+def test_more_bits_in_the_same_quality_group_are_not_thrown_away(client, tmp_path, bits, rate, taken):
+    """Lidarr's profile puts CD and 24-bit lossless in one group, so its rank says equal. the copy
+    was deleted, and SoulSync's own quality upgrade fetched it again, for ever."""
+    from core.quality.model import AudioQuality
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.m4a')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC')])
+    fake.offer(waiting, 'Raver')
+    read = {waiting: AudioQuality(format='flac', bit_depth=bits, sample_rate=rate) if bits else None,
+            have: AudioQuality(format='alac', bit_depth=16, sample_rate=44100)}
+    with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-1', 140), have: ('Raver', '', 140)}), \
+            patch('core.imports.file_ops.probe_audio_quality', side_effect=read.get):
+        out = client.import_files([waiting])
+    assert (out['imported'], out['owned']) == ((1, []) if taken else (0, [waiting]))
+
+
+@pytest.mark.parametrize('tags, same', [
+    ({}, True), ({'album': 'album (Deluxe Edition)'}, True), ({'album': 'Album (Live)'}, False), ({'album': ''}, False),
+    ({'album': 'Something else', 'musicbrainz_releasegroupid': 'RG-1'}, True),
+    ({'musicbrainz_releasegroupid': 'rg-of-the-single'}, False)])
+def test_a_title_alone_counts_only_on_the_same_album(client, tmp_path, tags, same):
+    """a live version is as long as the studio one now and then, and Lidarr matches to the nearest album it has."""
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.m4a')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC')])
+    fake.offer(waiting, 'Raver')
+    with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-live', 141, tags), have: ('Raver', '', 140)}):
+        out = client.import_files([waiting])
+    assert out['owned'] == ([waiting] if same else []) and not fake.commands
+
+
+def test_a_file_without_a_known_recording_goes_by_title_and_length(client, tmp_path):
+    a, b = _audio(tmp_path, 'PISS/album/01.flac', 'PISS/album/02.flac')
+    fake = AlbumLidarr([(1, 'Mi ami?', 'rec-1', 170, '', ''), (2, 'Noia', 'rec-2', 0, '', '')])
+    fake.offer(a, 'Mi ami?')
+    fake.offer(b, 'Noia')       # MusicBrainz has no length: a title alone is not enough
+    with _wired(client, fake), _audio_info({a: ('Mi Ami', '', 170.4), b: ('Noia', '', 210)}):
+        out = client.import_files([a, b])
+    assert _sent(fake) == [(a, 5, [1])]
+    assert list(out['rejected']) == [b]
+
+
+def test_two_files_of_one_track_are_not_both_imported(client, tmp_path):
+    a, b = _audio(tmp_path, 'PISS/album/01.flac', 'PISS/album/01 (1).flac')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, '', '')])
+    fake.offer(a, 'Raver')
+    fake.offer(b, 'Raver')
+    with _wired(client, fake), _audio_info({a: ('Raver', 'rec-1', 140), b: ('Raver', 'rec-1', 140)}):
+        out = client.import_files([a, b])
+    assert _sent(fake) == [(a, 5, [1])]
+    assert out['rejected'][b].endswith('another waiting file is the same track')
+
+
+def test_a_complete_album_lidarr_has_is_not_written_again(client, tmp_path):
+    waiting, have = _audio(tmp_path, 'in/PISS/album/01.flac', 'lib/01.m4a')
+    info = {waiting: ('Raver', 'rec-1', 140), have: ('Raver', '', 140)}
+    for release, sent in ((5, 0), (4, 1)):      # moving to another release is Lidarr's decision
+        fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC')])
+        fake.offer(waiting, 'Raver', [], release=release)
+        with _wired(client, fake), _audio_info(info):
+            out = client.import_files([waiting])
+        assert len(_sent(fake)) == sent and len(out['owned']) == 1 - sent
+
+
+def test_the_discs_of_an_album_are_listed_together(client, tmp_path):
+    files = _audio(tmp_path, 'PISS/album/Disc 1/01.flac', 'PISS/album/Disc 2/01.flac')
+    fake = FakeLidarr({})
+    fake.manual = [_listed(files[0], track=901), _listed(files[1], track=902)]
+    with _wired(client, fake):
+        out = client.import_files(files)
+    assert fake.manual_folders == [os.path.normpath(tmp_path / 'music/PISS/album')]
+    assert out['imported'] == 2
+
+
+def test_a_joint_credit_lidarr_does_not_know_goes_by_the_tags(client, tmp_path):
+    files = _audio(tmp_path, 'PISS/album/01.flac')
+    fake = FakeLidarr({})
+    fake.manual = [_listed(files[0])]
+    with _wired(client, fake):
+        out = client.import_into_library(files, 'Album', 'PISS, Somebody & Else')
+    assert out['imported'] == 1 and out['error'] is None and not [p for p in fake.posts if p[0] != 'command']
