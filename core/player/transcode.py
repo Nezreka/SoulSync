@@ -615,16 +615,22 @@ def _own_level(p: Plan) -> bool:
     return (p.gain != volume.FULL or not p.picture) and p.out_channels <= 2
 
 
-def sound_args(p: Plan, fill: float = 0.0) -> List[str]:
+def sound_args(p: Plan, fill: float = 0.0, begin: Optional[float] = None) -> List[str]:
     """the sound's share of a command: copied as it is, or moved (audio
     sync), turned up or down (core/player/volume) and made AAC. fill: a
-    song that ends sooner goes on in silence to this many seconds"""
+    song that ends sooner goes on in silence to this many seconds. begin:
+    where a copied picture's first frame is, for sound that comes with
+    some from before it"""
     if p.copy_audio and not p.delay_ms and p.gain == volume.FULL:
         return ["-c:a", "copy"]
     chain = []
+    if begin is not None:
+        chain.append(f"atrim=start={begin + max(0, -p.delay_ms) / 1000:.3f}")
     if p.delay_ms > 0:
         # audio sync, later: silence in front (a muxer would undo a timestamp shift)
         chain.append(f"adelay={p.delay_ms}:all=1")
+    elif p.delay_ms < 0 and begin is not None:
+        chain.append(f"asetpts=PTS-{-p.delay_ms / 1000:.3f}/TB")
     elif p.delay_ms < 0:
         # earlier: the first part of the sound cut off
         chain.append(f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS")

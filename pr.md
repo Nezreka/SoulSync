@@ -46,6 +46,7 @@
 - **subtitles come on by themselves** when it's spoken in a language that isn't yours. always and never are there too.
 - **a track you pick is kept** for that film or show, on every device.
 - **a film that plays as it is stays that way.** three minutes in, and after every skip, the rest was converted for no reason.
+- **a film or show joined halfway has its sound on a roku.** a guide show with dolby sound played silent until you picked its track again.
 - **the better picture wins.** a 1080p copy was passed over for the 720p one when only its sound had to be converted.
 
 ## anime (thanks @PapaBearDoes, #3015 to #3024)
