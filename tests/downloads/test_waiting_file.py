@@ -30,10 +30,14 @@ def _held(folder, name="20260101_010101_song", track=SONG, not_asked=True, **mor
                     "original_search_result": {"username": "peer", "filename": "a/song.flac"}, **more}}))
 
 
-def _try(folder, monkeypatch, says, task="t1"):
+def _try(folder, monkeypatch, says, task="t1", on=True, only_verified=True):
     asked, imported, over = [], [], []
+    monkeypatch.setattr("core.imports.pipeline._acoustid_required", lambda _context: only_verified)
 
     class Client:
+        def is_available(self):
+            return on, ""
+
         def lookup_with_status(self, path):
             asked.append(path)
             return says
@@ -83,6 +87,22 @@ def test_only_the_songs_own_waiting_file(folder, monkeypatch, held):
     assert _try(folder, monkeypatch, {"status": "ok"}) == (False, [], [], [])
 
 
+@pytest.mark.parametrize("since", [{"on": False}, {"only_verified": False}])
+def test_it_is_let_in_once_nobody_asks_for_the_check(folder, monkeypatch, since):
+    """turned off after the outage it would have waited forever, and kept its song away"""
+    _held(folder)
+    took, asked, imported, _ = _try(folder, monkeypatch, {"status": "error"}, **since)
+    assert took and asked == [] and len(imported) == 1
+
+
+def test_one_that_can_never_be_asked_about_blocks_nothing(folder, monkeypatch):
+    _held(folder)
+    took, asked, imported, over = _try(folder, monkeypatch, {"status": "fingerprint_error", "error": "no audio"})
+    assert (took, imported, over) == (False, [], []) and len(asked) == 1
+    # it stays for the person, and the search takes another file
+    assert len(list(folder.iterdir())) == 2 and state.download_tasks["t1"]["used_sources"] == {"peer_a/song.flac"}
+
+
 def test_a_file_picked_by_hand_is_fetched(folder, monkeypatch):
     _held(folder)
     state.download_tasks["t1"]["_user_manual_pick"] = True
@@ -107,3 +127,6 @@ def test_holding_it_is_no_mark_against_its_source(tmp_path, monkeypatch, not_ask
         context["_acoustid_not_asked"] = True
     guards.move_to_quarantine(str(song), context, "held", trigger="acoustid_unverified")
     assert len(rows) == blocked
+    # and what the guard wrote is what the next try reads
+    assert [entry["source"] for entry in waiting_file.waiting_for(str(tmp_path / "ss_quarantine"), SONG)] == (
+        ["peer_a/song.flac"] if not_asked else [])

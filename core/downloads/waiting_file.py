@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.runtime_state import download_tasks, matched_context_lock, matched_downloads_context, tasks_lock
 from utils.logging_config import get_logger
@@ -62,11 +62,12 @@ def _what_waits(sidecar_path: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def waiting_for(quarantine_dir: str, track_info: Any, profile_id: Any = None) -> Optional[Dict[str, Any]]:
-    """the newest file that waits for this very song, ``{"id", "source"}``"""
+def waiting_for(quarantine_dir: str, track_info: Any, profile_id: Any = None) -> List[Dict[str, Any]]:
+    """the files that wait for this very song, newest first, ``{"id", "source"}`` each"""
     song = _which_song(track_info)
     if song is None or not os.path.isdir(quarantine_dir):
-        return None
+        return []
+    found = []
     names = {name for name in os.listdir(quarantine_dir) if name.endswith(".json")}
     for gone in [path for path in list(_read) if os.path.basename(path) not in names]:
         _read.pop(gone, None)
@@ -76,23 +77,39 @@ def waiting_for(quarantine_dir: str, track_info: Any, profile_id: Any = None) ->
             _read[path] = _what_waits(path)
         its = _read[path]
         if its and its["song"] == song and (its["profile"] or 1) == (profile_id or 1):
-            return {"id": name[:-len(".json")], "source": its["source"]}
-    return None
+            found.append({"id": name[:-len(".json")], "source": its["source"]})
+    return found
 
 
-def _answers(file_path: str) -> Optional[str]:
-    """None when AcoustID says something about the file, whatever it says, else
-    why it couldn't be asked"""
+def _still_waits(file_path: str, sidecar_path: str) -> Optional[str]:
+    """why the import would only hold the file again, None when it wouldn't.
+    raises ValueError for a file AcoustID can never be asked about"""
     global _rests_until
+    from core.acoustid_client import AcoustIDClient
+    from core.imports.pipeline import _acoustid_required
+    client = AcoustIDClient()
+    with open(sidecar_path, encoding="utf-8") as f:
+        context = json.load(f).get("context") or {}
+    # switched off since: it's let in like every other file
+    if not client.is_available()[0] or not _acoustid_required(context):
+        return None
     if time.monotonic() < _rests_until:
         return "AcoustID didn't answer a moment ago"
-    from core.acoustid_client import AcoustIDClient
-    lookup = AcoustIDClient().lookup_with_status(file_path) or {}
-    if lookup.get("status") in ("error", "no_backend", "fingerprint_error", "unavailable"):
-        if lookup["status"] != "fingerprint_error":     # that one is about this file alone
-            _rests_until = time.monotonic() + _REST_S
-        return str(lookup.get("error") or "AcoustID lookup failed")
-    return None
+    lookup = client.lookup_with_status(file_path) or {}
+    why = str(lookup.get("error") or "AcoustID lookup failed")
+    if lookup.get("status") == "fingerprint_error":
+        raise ValueError(why)
+    if lookup.get("status") not in ("error", "no_backend", "unavailable"):
+        return None
+    _rests_until = time.monotonic() + _REST_S
+    return why
+
+
+def _not_again(task_id: str, source: str) -> None:
+    with tasks_lock:
+        if task_id in download_tasks:
+            its = download_tasks[task_id]
+            its["used_sources"] = set(its.get("used_sources") or ()) | {source}
 
 
 def try_waiting_file(task_id: str, batch_id: Optional[str], track: Any, *, quarantine_dir: str, restore_dir: str,
@@ -108,13 +125,21 @@ def try_waiting_file(task_id: str, batch_id: Optional[str], track: Any, *, quara
         if not task or task.get("_user_manual_pick") or task.get("_waiting_file_tried"):
             return False
         task["_waiting_file_tried"] = True
-    entry = waiting_for(quarantine_dir, track_info, import_profile_id({"track_info": track_info, "batch_id": batch_id}))
-    held = get_quarantine_entry_stream_info(quarantine_dir, entry["id"]) if entry else None
-    if not held:
+    name, still = getattr(track, "name", ""), None
+    for entry in waiting_for(quarantine_dir, track_info,
+                             import_profile_id({"track_info": track_info, "batch_id": batch_id})):
+        held = get_quarantine_entry_stream_info(quarantine_dir, entry["id"])
+        try:
+            still = held and _still_waits(held[0], os.path.join(quarantine_dir, f"{entry['id']}.json"))
+        except ValueError as exc:
+            logger.info("'%s' is here, but AcoustID can't read that file, looking for another: %s", name, exc)
+            _not_again(task_id, entry["source"])
+            continue
+        if held:
+            break
+    else:
         return False
 
-    name = getattr(track, "name", "")
-    still = _answers(held[0])
     if still:
         logger.info("'%s' is here and waits, AcoustID still can't be asked: %s", name, still)
         with tasks_lock:
@@ -138,10 +163,8 @@ def try_waiting_file(task_id: str, batch_id: Optional[str], track: Any, *, quara
     context_key = f"waiting_{task_id}"
     with tasks_lock:
         if task_id in download_tasks:
-            its = download_tasks[task_id]
-            its.update(status="post_processing", filename=path)
-            # the file isn't the song after all: the next one is another file
-            its["used_sources"] = set(its.get("used_sources") or ()) | {entry["source"]}
+            download_tasks[task_id].update(status="post_processing", filename=path)
+    _not_again(task_id, entry["source"])    # not the song after all: the next one is another file
     with matched_context_lock:
         matched_downloads_context[context_key] = context
     post_process(context_key, context, path, task_id, batch_id)
