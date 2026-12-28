@@ -237,7 +237,7 @@ function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLi
             It becomes public: anyone with a SoulSync server can find it, and sees its songs, your
             name here, and this server's name and address.
             {link.mode === 'stream' ? (
-              <b> This link plays, so anyone who finds it can listen from your server.</b>
+              <b> The link you made plays, so anyone who finds it can listen from your server.</b>
             ) : null}
           </small>
         </span>

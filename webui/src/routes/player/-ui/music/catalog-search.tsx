@@ -57,9 +57,9 @@ function EntryRow({ entry }: { entry: CatalogEntry }) {
             </button>
           ) : null}
           {entry.from_here ? (
-            <span className={f.about}>From this server</span>
+            <span className={f.state}>From this server</span>
           ) : entry.already_followed ? (
-            <span className={f.about}>Following</span>
+            <span className={f.state}>Following</span>
           ) : (
             <button
               type="button"
