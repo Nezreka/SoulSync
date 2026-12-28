@@ -572,6 +572,19 @@ describe('arrow keys on the stars', () => {
     expect(ownsArrow(null, 'left')).toBe(false);
   });
 
+  it('a dial has left and right, a dot that goes everywhere has all four', () => {
+    const at = document.createElement('div');
+    at.dataset.ownArrows = 'sideways';
+    expect(['left', 'right', 'up', 'down'].map((d) => ownsArrow(at, d))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    at.dataset.ownArrows = '';
+    expect(['left', 'right', 'up', 'down'].every((d) => ownsArrow(at, d))).toBe(true);
+  });
+
   it('the remote navigation asks before taking an arrow', async () => {
     const src = (await import('../use-spatial-nav.ts?raw')).default;
     expect(src).toMatch(/^\s*if \(ownsArrow\(active, dir\)\) return;\s*$/m);

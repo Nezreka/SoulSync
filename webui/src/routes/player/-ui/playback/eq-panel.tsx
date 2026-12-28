@@ -40,6 +40,7 @@ import {
   parsePeq,
   peqText,
 } from '../../-engine/peq';
+import { EffectDials } from './effect-dials';
 import { EqGraph } from './eq-graph';
 import { Headphones } from './eq-headphones';
 import s from './eq-panel.module.css';
@@ -569,6 +570,7 @@ export function EqPanel({ onClose, className }: { onClose: () => void; className
           This curve is only on this device for now. {unsaved}
         </p>
       ) : null}
+      <EffectDials set={profile.effects} />
     </section>
   );
 }

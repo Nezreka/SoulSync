@@ -288,6 +288,17 @@ Your curves are kept with your profile, so they're in the list in every browser 
 
 **Preamp** turns the whole song down first, so what the bands turn up has room. **Prevent clipping** does it for you: it turns down by as much as the loudest part of the curve turns up.
 
+**Effects** are the dials at the bottom of the panel, for what bands can't do. They work with the equalizer off too, and each profile keeps its own. Pull a dial up or down, use the mouse wheel or the left and right arrow keys, or click it to turn it off and on.
+
+- **Deep bass**: fuller at the bottom, with overtones, so small speakers let you hear bass they can't play.
+- **Punch**: drums and plucks hit harder. Held notes stay as they are.
+- **Air**: brings back the shine at the top that small files lose.
+- **Width**: spreads the song out. The bass stays in the middle.
+- **Room**: puts the song in a room around you.
+- **Balance**: which side is louder.
+
+However far you turn them, the song doesn't clip. **All off** puts every dial back.
+
 ## Headphones or speakers
 
 **The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.

@@ -4,13 +4,16 @@
  * both. the panel is loaded the first time it's opened.
  */
 
+import { NO_EFFECTS } from '@/routes/player/-engine/effects';
 import {
   adoptEqualizer,
   applyEqToChain,
   buildEqChain,
   type EqAudioChain,
+  eqHeard,
   eqName,
   getActiveEqProfile,
+  setEffects,
   setEqEnabled,
   subscribeEq,
 } from '@/routes/player/-engine/eq';
@@ -48,9 +51,15 @@ export const dockEqualizer = {
   adopt: adoptEqualizer,
   attach,
   close,
+  /** is there anything of it to hear? the effects work with the bands off */
+  isHeard: () => eqHeard(),
   isOn: () => getActiveEqProfile().enabled,
   isOpen: () => shut !== null,
   name: () => eqName(),
+  reset: () => {
+    setEqEnabled(false);
+    setEffects(NO_EFFECTS);
+  },
   setOn: setEqEnabled,
   subscribe: subscribeEq,
   toggle,

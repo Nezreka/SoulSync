@@ -37,6 +37,7 @@ import {
   getActiveEqProfile,
   subscribeEq,
   type EqAudioChain,
+  eqHeard,
 } from './eq';
 import { wantedKbps } from './song-size';
 
@@ -355,7 +356,7 @@ function ensureEqSubscription() {
   eqSubscribed = true;
   subscribeEq(() => {
     const profile = getActiveEqProfile();
-    if (profile.enabled) for (const el of heard) graph(el);
+    if (eqHeard(profile)) for (const el of heard) graph(el);
     for (const g of activeGraphs) {
       try {
         applyEqToChain(g.eq, g.ctx, profile, false);
@@ -468,7 +469,7 @@ function level(el: HTMLMediaElement, linear: number, instant: boolean): boolean 
 function equalize(el: HTMLMediaElement) {
   heard.add(el);
   ensureEqSubscription();
-  if (getActiveEqProfile().enabled) graph(el);
+  if (eqHeard()) graph(el);
 }
 
 /** where a sound joins the song on ``main``, so it goes through its equalizer

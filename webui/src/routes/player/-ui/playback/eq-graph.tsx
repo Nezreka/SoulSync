@@ -141,6 +141,7 @@ export function EqGraph({ filters, on, onBand, picked, onPick }: Props) {
               onPointerMove={drag(i)}
               onDoubleClick={() => onBand(i, { gain: 0 })}
               onKeyDown={keys(i)}
+              data-own-arrows
             >
               {i + 1}
             </button>

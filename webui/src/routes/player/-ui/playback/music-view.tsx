@@ -29,7 +29,7 @@ import {
   formatMixLabel,
   useAutoMixMode,
 } from '../../-engine/automix';
-import { useEqState } from '../../-engine/eq';
+import { eqHeard, useEqState } from '../../-engine/eq';
 import { upcoming } from '../../-engine/queue';
 import { chapterAt, clock } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
@@ -37,6 +37,7 @@ import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
 import { roomLine, useListening } from '../../-lib/listening';
 import { isFollowedSong } from '../../-lib/playlist-follows';
+import { directionForKey } from '../../-lib/spatial';
 import { useCover } from '../../-skins/cover';
 import { lookOf, lookStyle } from '../../-skins/look';
 import { DEFAULT_SKIN } from '../../-skins/shelf';
@@ -219,7 +220,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const [statsOpen, setStatsOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
   const eqState = useEqState();
-  const eqEnabled = eqState.profiles[eqState.device].enabled;
+  const eqEnabled = eqHeard(eqState.profiles[eqState.device]);
   const qualityChip = music
     ? formatAudioQualityChip(
         state.source?.audio,
@@ -252,6 +253,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         )
       )
         return;
+      // a dial or a band of the equalizer is moved with them
+      if (directionForKey(e.key) && (e.target as Element).closest?.('[data-own-arrows]')) return;
       if (!picking && !eqOpen && ownKeys.current?.(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
