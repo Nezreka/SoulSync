@@ -166,3 +166,17 @@ def test_atomic_verification_failure_keeps_existing_snapshot_and_cleans_partial(
     assert dbi.quick_check(good) == "ok"
     assert not os.path.exists(failed + ".partial")
     assert not os.path.exists(failed + ".verified")
+
+
+def test_a_background_backup_that_fails_says_why():
+    """the reason was in the answer before; as a job it only said to read the log"""
+    from core import backup_jobs, db_integrity as dbi
+
+    def full(_report):
+        raise OSError("Not enough room in the backup folder.")
+
+    answer, code = backup_jobs.start("video", full)
+    assert code == 202 and dbi.backup_lock.acquire(timeout=10)
+    dbi.backup_lock.release()
+    job = backup_jobs.status("video", answer["job_id"])
+    assert job["result"] == {"success": False, "error": "Not enough room in the backup folder."}

@@ -44,6 +44,10 @@ def start(side: str, work: Callable) -> tuple[dict, int]:
         result = {"success": False, "error": "Backup failed. See the server log."}
         try:
             result = work(progress)
+        except OSError as exc:
+            # no room, or a folder that went away: the person can do something about it
+            logger.exception("%s backup failed", side)
+            result = {"success": False, "error": str(exc)}
         except Exception:
             logger.exception("%s backup failed", side)
         finally:
