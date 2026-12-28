@@ -181,6 +181,12 @@ a.fromName:hover {
   justify-self: center;
 }
 
+/* a low window: the picture gives way, the buttons under it stay in sight */
+.now > :first-child {
+  align-self: center;
+  width: min(100%, max(calc(var(--u) * 10), calc(100dvh - var(--u) * 28)));
+}
+
 .art {
   position: relative;
   width: 100%;
@@ -756,6 +762,10 @@ a.fromName:hover {
 
   .now {
     max-width: calc(var(--u) * 24);
+  }
+
+  .now > :first-child {
+    width: 100%;
   }
 
   .panel {

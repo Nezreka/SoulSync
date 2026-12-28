@@ -261,7 +261,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         h: () => music && stepMilkdrop(false),
         H: () => music && stepMilkdrop(true),
         m: () => engine.setMuted(!v.muted),
-        Escape: () => (picking ? setPicking(false) : onClose()),
+        Escape: () => (picking ? setPicking(false) : eqOpen ? setEqOpen(false) : onClose()),
       };
       const fn = act[e.key];
       if (!fn) return;
@@ -272,7 +272,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [engine, music, onClose, picking, spacePresses]);
+  }, [engine, eqOpen, music, onClose, picking, spacePresses]);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     ...(music ? [{ id: 'lyrics' as const, label: 'Lyrics', icon: <LyricsIcon /> }] : []),

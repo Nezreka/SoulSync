@@ -149,10 +149,10 @@
   background: var(--pl-panel-solid);
   box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3.4) var(--shadow-a60);
   color: var(--pl-text);
-  animation: pickerIn var(--dur-moderate) var(--pl-ease) both;
+  animation: pickerSide var(--dur-moderate) var(--pl-ease) both;
 }
 
-@keyframes pickerIn {
+@keyframes pickerSide {
   from {
     opacity: 0;
     transform: translateX(calc(var(--u) * 1.4));
@@ -443,9 +443,10 @@
     width: auto;
     height: 52%;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    animation-name: pickerUp;
   }
 
-  @keyframes pickerIn {
+  @keyframes pickerUp {
     from {
       transform: translateY(100%);
     }
@@ -456,6 +457,14 @@
     height: auto;
     aspect-ratio: 0.84;
     mask-image: linear-gradient(to bottom, black 52%, transparent);
+  }
+}
+
+/* wider than a phone the words start higher, against the width of the picture */
+@media (min-width: 560px) and (max-width: 900px) {
+  .behind .poster {
+    height: calc(var(--u) * 36);
+    aspect-ratio: auto;
   }
 }
 
