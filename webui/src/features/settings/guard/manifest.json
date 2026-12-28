@@ -12380,6 +12380,26 @@
       },
       "asked": true
     },
+    "input[type=\"checkbox\"][role=\"switch\"][aria-label=\"Let workers take jobs\"]": {
+      "sel": "input[type=\"checkbox\"][role=\"switch\"][aria-label=\"Let workers take jobs\"]",
+      "weak": "context",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/workers"
+    },
     "#video-server-pick": {
       "sel": "#video-server-pick",
       "kind": "radiogroup",
@@ -18994,6 +19014,13 @@
     },
     "#friends-make": {
       "id": "friends-make",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-workers \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-devices-workers",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

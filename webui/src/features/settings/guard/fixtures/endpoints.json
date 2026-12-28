@@ -4500,6 +4500,15 @@
     "success": true,
     "units": "fahrenheit"
   },
+  "/api/workers": {
+    "enabled": true,
+    "success": true,
+    "workers": []
+  },
+  "/api/workers/claims": {
+    "claims": [],
+    "success": true
+  },
   "/api/library/v2/lyrics/whisper/status": {
     "active_model": "base",
     "available": true,
