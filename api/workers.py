@@ -187,8 +187,14 @@ def create_blueprint() -> Blueprint:
         if not store.revoke(_db(), worker_id, now=time.time()):
             return _refuse(404, "no_such_worker", "no live worker by that id")
         # revocation ends the worker's leases in the store; its staged
-        # sheets are filesystem, so the sweep takes them with it
-        service.sweep_staging(_db(), now=time.time())
+        # sheets are filesystem, so the sweep takes them with it. the
+        # revocation has already committed: a sweep that fails (the
+        # cache root, the database) must not report it as failed —
+        # the sheets are swept again on the next claim
+        try:
+            service.sweep_staging(_db(), now=time.time())
+        except Exception:  # noqa: BLE001 - housekeeping, never the answer
+            logger.exception("staging sweep failed after revoking worker %s", worker_id)
         return jsonify({"success": True})
 
     @bp.patch("/api/workers/settings")
@@ -244,8 +250,13 @@ def create_blueprint() -> Blueprint:
         if not isinstance(types, list):
             types = [store.JOB_ANALYSIS]
         # leases lapse lazily, and a lapsed (or revoked) thumbnails
-        # job's staged sheets go with the sweep that runs here
-        service.sweep_staging(_db(), now=time.time())
+        # job's staged sheets go with the sweep that runs here. the
+        # sweep is housekeeping: if it fails (the cache root, the
+        # database), claims for every job type must still answer
+        try:
+            service.sweep_staging(_db(), now=time.time())
+        except Exception:  # noqa: BLE001 - housekeeping, never the answer
+            logger.exception("staging sweep failed on the claim route")
         # the worker's order is the server's order: the first type that
         # leases wins; a type this worker may not have is skipped
         for job_type in types:
