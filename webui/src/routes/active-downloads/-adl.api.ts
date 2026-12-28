@@ -429,7 +429,39 @@ export function quarantineDelete(
 
 /** Delete exactly these entries: the review menu's "Delete all <group>". */
 export function quarantineDeleteMany(ids: string[]): Promise<QuarantineDeleteResult> {
-  return readJson<QuarantineDeleteResult>(apiClient.post('quarantine/delete', { json: { ids } }));
+  // thousands of files on a small machine take longer than ky's 10s
+  return readJson<QuarantineDeleteResult>(
+    apiClient.post('quarantine/delete', { json: { ids }, timeout: 300000 }),
+  );
+}
+
+/**
+ * The ids of everything held, from one look at the folder, or only of what one
+ * check stopped or what one click can approve. Throws when the server says no.
+ */
+export async function quarantineIds(
+  only: { trigger?: string; approvable?: boolean } = {},
+): Promise<string[]> {
+  const data = await readJson<AdlResult & { ids?: string[] }>(
+    apiClient.get('quarantine/ids', {
+      timeout: 60000,
+      searchParams: {
+        ...(only.trigger ? { trigger: only.trigger } : {}),
+        ...(only.approvable ? { approvable: 1 } : {}),
+      },
+    }),
+  );
+  if (!data.success || !Array.isArray(data.ids)) throw new Error(data.error || '');
+  return data.ids;
+}
+
+/** Which of these entries (500 at most) hold a song the library has. */
+export async function quarantineIdsInLibrary(ids: string[]): Promise<string[]> {
+  const data = await readJson<AdlResult & { ids?: string[] }>(
+    apiClient.post('quarantine/in-library', { timeout: 60000, json: { ids } }),
+  );
+  if (!data.success || !Array.isArray(data.ids)) throw new Error(data.error || '');
+  return data.ids;
 }
 
 export function quarantineClear(): Promise<AdlResult> {

@@ -600,6 +600,9 @@ function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Con
     messageEl.textContent = message;
     confirmBtn.textContent = confirmText;
     cancelBtn.textContent = cancelText;
+    // a check that was still running when this opened (showConfirmAfterCheck)
+    confirmBtn.disabled = false;
+    messageEl.classList.remove('is-checking');
 
     // Toggle destructive (red) vs primary (accent) confirm button
     confirmBtn.className = destructive
@@ -616,6 +619,36 @@ function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Con
 /** a confirm with a second way to go on: 'confirm', 'alt', or null when cancelled */
 function showChoiceDialog(options) {
     return showConfirmDialog(options).then(answer => (answer === 'alt' ? 'alt' : answer ? 'confirm' : null));
+}
+
+/**
+ * a confirm that opens at once, while what it asks about is still being looked
+ * up (#3104: a minute of nothing after the click). `check` gets `say(text)` to
+ * tell how far it is and `open()`, false once the user is gone, and answers
+ * with the finished `{ message, confirmText }`, or null to close the dialog.
+ * confirm can't be pressed before that.
+ */
+function showConfirmAfterCheck(options, check) {
+    const answer = showConfirmDialog(options);
+    const mine = _confirmResolver;
+    const open = () => _confirmResolver === mine;
+    const messageEl = document.getElementById('confirm-modal-message');
+    const confirmBtn = document.getElementById('confirm-modal-confirm');
+    messageEl.classList.add('is-checking');
+    confirmBtn.disabled = true;
+    const say = text => { if (open()) messageEl.textContent = text; };
+    Promise.resolve().then(() => check({ say, open })).catch(error => {
+        console.error('the check behind a confirm failed', error);
+        return null;
+    }).then(found => {
+        if (!open()) return;
+        if (!found) { resolveConfirmDialog(false); return; }
+        messageEl.classList.remove('is-checking');
+        messageEl.textContent = found.message;
+        confirmBtn.textContent = found.confirmText || confirmBtn.textContent;
+        confirmBtn.disabled = false;
+    });
+    return answer;
 }
 
 function resolveConfirmDialog(result) {

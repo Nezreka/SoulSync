@@ -158,6 +158,44 @@ def list_quarantine():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@bp.route('/api/quarantine/ids', methods=['GET'])
+@requires("music.access")
+def quarantine_ids():
+    """The ids of everything held, or with ``trigger`` / ``approvable=1`` of
+    that part. "Delete all <kind>" and "Approve all" work from this one look at
+    the folder: paging the whole list for it read the library for every entry
+    before anything showed, and gave up when a file came in meanwhile (#3104)."""
+    try:
+        from core.imports.quarantine import quarantine_entry_ids
+        ids = quarantine_entry_ids(
+            _get_quarantine_dir(), trigger=str(request.args.get('trigger') or ''),
+            approvable=str(request.args.get('approvable', '')).lower() in ('1', 'true', 'yes'))
+        return jsonify({"success": True, "ids": ids})
+    except Exception as e:
+        logger.error(f"[Quarantine] Error listing ids: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/quarantine/in-library', methods=['POST'])
+@admin_only
+def quarantine_ids_in_library():
+    """Which of these entries (500 at most) hold a song the library has. A few
+    at a time, so the page can say how far it is and a slow machine answers."""
+    body = request.get_json(silent=True)
+    ids = body.get('ids') if isinstance(body, dict) else None
+    if not isinstance(ids, list) or len(ids) > 500 or not all(isinstance(i, str) for i in ids):
+        return jsonify({"success": False, "error": "ids must be a list of at most 500"}), 400
+    try:
+        from core.imports.quarantine import quarantine_entries_by_id
+        from core.imports.quarantine_library import annotate_quarantine_library
+        entries = quarantine_entries_by_id(_get_quarantine_dir(), ids)
+        annotate_quarantine_library(entries, _get_quarantine_dir(), config_manager)
+        return jsonify({"success": True, "ids": [e['id'] for e in entries if e.get('library_status') == 'present']})
+    except Exception as e:
+        logger.error(f"[Quarantine] Error looking entries up in the library: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @bp.route('/api/review-queue/summary', methods=['GET'])
 @requires("music.access")
 def review_queue_summary():
