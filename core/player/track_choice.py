@@ -172,6 +172,7 @@ def choose(found: Dict[str, Any], prefs: Dict[str, Any], kept: Optional[Dict[str
             "audio_language": base(heard), "subtitle_language": base((row or {}).get("language")),
             # somebody said so for this film or show (off counts), not the settings
             "by_hand": bool((kept or {}).get("subtitle")),
+            "audio_by_hand": bool((kept or {}).get("audio")),
             "forced": bool((row or {}).get("forced")),
             # what a device that asks nobody plays first
             "file_audio": pick_audio(audio, FILE), "audio_count": len(audio)}

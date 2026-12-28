@@ -192,14 +192,16 @@ def pick_for(item_type, item_id, source, found):
         return None
 
 
-def start_pick(item_type, item_id, source):
+def start_pick(item_type, item_id, source, converted=False):
     """the same for the answer that starts a video, before its tracks were
     asked for. the file is only read when it matters: one spoken in your
-    language alone starts at once, and None lets the tracks answer say the rest"""
+    language alone starts at once, and None lets the tracks answer say the rest.
+    not for a converted one: its picture subtitles are drawn in from the start,
+    or the converter starts over a second later"""
     from core.player import settings
     from core.player import track_choice as C
     langs = [x for x in str((source.private or {}).get("audio_languages") or "").split(",") if x.strip()]
-    if len(langs) == 1:
+    if len(langs) == 1 and not converted:
         try:
             from api.player import player_db
             pid, db = _profile(), player_db()

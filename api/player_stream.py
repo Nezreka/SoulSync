@@ -1125,10 +1125,10 @@ def _follow_pick(out, plain, source, item_type, item_id, part, quality, plays):
     from api.player_tracks import start_pick
     if _int_arg("audio") is not None or _int_arg("burn") is not None:
         return None     # asked for these, so nothing to pick
-    pick = start_pick(item_type, item_id, source)
+    converted = "transcode" in out
+    pick = start_pick(item_type, item_id, source, converted)
     if not pick:
         return None
-    converted = "transcode" in out
     if pick["burn"] is not None and pick.get("forced") and not converted and not pick.get("by_hand"):
         pick["burn"] = None     # a film that plays as it is isn't converted for a few lines
     audio, burn, delay_ms = pick["audio"], pick["burn"], _int_arg("delay") or 0
