@@ -14,7 +14,7 @@
  *
  * a skin (-skins/) changes what's in the middle, what's behind it and every
  * colour. the first one, cover, is this page as it has always been. some are
- * the whole player, keys and all (skins/desktop).
+ * the whole player, keys and all (skins/desktop, skins/pocket).
  */
 
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
@@ -71,6 +71,7 @@ import { QueueActions, QueueList } from './queue-list';
 import { RepeatButton } from './repeat-button';
 import { SeekBar, type SeekShape } from './seek-bar';
 import { DesktopPlayer } from './skins/desktop/desktop-player';
+import { PocketPlayer } from './skins/pocket/pocket-player';
 import { SkinBackdrop } from './skins/skin-backdrop';
 import { SkinPicker } from './skins/skin-picker';
 import { SkinStage } from './skins/skin-stage';
@@ -267,7 +268,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         l: () => music && setTab('lyrics'),
         q: () => setTab('queue'),
         v: () => music && cycleVisual(),
-        s: () => music && setPicking((on) => !on),
+        s: () => (music || ownKeys.current) && setPicking((on) => !on),
         h: () => music && stepMilkdrop(false),
         H: () => music && stepMilkdrop(true),
         m: () => engine.setMuted(!v.muted),
@@ -296,10 +297,11 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const art = fullArt(item.artwork ?? item.backdrop ?? null);
 
   const { on } = useSkins();
-  const skinned = music && on !== DEFAULT_SKIN && drawable(on);
+  // the pocket player has your books and podcasts in it too
+  const skinned = on !== DEFAULT_SKIN && drawable(on) && (music || on.stage === 'pocket');
   const visual = useVisual();
   // a visual behind a skin is dark, whatever the skin's own background was
-  const dark = skinned && visual !== 'none';
+  const dark = skinned && music && visual !== 'none';
   const cover = useCover(art, skinned || picking, reducedMotion);
   const look = useMemo(
     () => (skinned ? lookOf(dark ? { ...on, back: NIGHT } : on, cover.colors) : null),
@@ -311,8 +313,9 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const [held, setHeld] = useState<number | null>(null);
   const stage = look && on.stage !== 'cover' ? on.stage : null;
   const whole = look && WHOLE.has(on.stage) ? look : null;
+  const Whole = on.stage === 'pocket' ? PocketPlayer : DesktopPlayer;
   const heading = whole ? (
-    <DesktopPlayer
+    <Whole
       state={state}
       look={whole}
       art={cover.img}

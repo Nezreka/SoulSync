@@ -13,6 +13,7 @@ import { QrImage } from '@/platform/qr/qr-image';
 import { visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
+import type { PlayerState } from '../../-engine/engine';
 import type { PlayItem } from '../../-engine/types';
 import type { PartyAdds, PartySong, PartySound } from '../../-player.api';
 import type { SocialPerson } from '../../-player.types';
@@ -747,6 +748,34 @@ export function ListenTogetherHost() {
 
 /** start a room with the queue, or open the one you're in. ``className``: in
  *  place of its own look, or (``beside``) added to it */
+/** a room for what plays, or the one you're in. null: not here, or not for this */
+export function useTogether({
+  queue,
+  item,
+  position,
+}: Pick<PlayerState, 'queue' | 'item' | 'position'>): {
+  label: string;
+  on: boolean;
+  open: () => void;
+} | null {
+  const room = useListening();
+  // a guest's page is the room itself
+  if (visiting()) return null;
+  if (room) {
+    const n = peopleHere(room).length;
+    const label = room.party.music?.sound === 'host' ? 'Jukebox' : 'Together';
+    return { label: n > 1 ? `${label} · ${n}` : label, on: true, open: () => showListeningRoom() };
+  }
+  if (item?.type !== 'track' || !canListenTogether()) return null;
+  const items = queue.items.filter((x) => x.type === 'track');
+  const index = Math.max(0, items.indexOf(item));
+  return {
+    label: 'Listen together',
+    on: false,
+    open: () => openListenTogether({ items, index, position }),
+  };
+}
+
 export function ListenTogetherButton({
   className = '',
   beside,
@@ -755,41 +784,17 @@ export function ListenTogetherButton({
   beside?: boolean;
 }) {
   const look = className && !beside ? className : `${s.pill} ${className}`;
-  const state = usePlayer();
-  const room = useListening();
-  // a guest's page is the room itself
-  if (visiting()) return null;
-  if (room) {
-    const n = peopleHere(room).length;
-    return (
-      <button
-        type="button"
-        className={look}
-        data-on="true"
-        onClick={() => showListeningRoom()}
-        data-nav
-      >
-        {room.party.music?.sound === 'host' ? 'Jukebox' : 'Together'}
-        {n > 1 ? ` · ${n}` : ''}
-      </button>
-    );
-  }
-  const { queue, item, position } = state;
-  if (item?.type !== 'track' || !canListenTogether()) return null;
+  const together = useTogether(usePlayer());
+  if (!together) return null;
   return (
     <button
       type="button"
       className={look}
-      onClick={() =>
-        openListenTogether({
-          items: queue.items.filter((x) => x.type === 'track'),
-          index: Math.max(0, queue.items.filter((x) => x.type === 'track').indexOf(item)),
-          position,
-        })
-      }
+      data-on={together.on ? 'true' : undefined}
+      onClick={together.open}
       data-nav
     >
-      Listen together
+      {together.label}
     </button>
   );
 }

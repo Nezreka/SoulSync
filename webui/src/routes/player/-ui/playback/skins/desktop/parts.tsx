@@ -12,6 +12,7 @@ import {
 
 import type { OldLook } from '../../../../-skins/desktop/look';
 import type { Motor } from '../../../../-skins/desktop/motor';
+import type { Choice } from '../choices';
 
 import { type IconName, oldIcon } from '../../../../-skins/desktop/icons';
 import s from './desktop.module.css';
@@ -230,25 +231,6 @@ export function Lamp({ on }: { on: boolean }) {
   return <span className={s.lamp} data-on={on ? 'true' : undefined} aria-hidden="true" />;
 }
 
-/** a line of a menu */
-export interface OldChoice {
-  key: string;
-  label: string;
-  /** on the right: what it's set to */
-  detail?: string;
-  /** a word more, under the pointer */
-  title?: string;
-  on?: boolean;
-  disabled?: boolean;
-  /** it stays open after this one: a switch you may want to see change */
-  keepOpen?: boolean;
-  /** a line pressed in above it */
-  line?: boolean;
-  /** opens a menu of its own beside it */
-  more?: OldChoice[];
-  onPick?: () => void;
-}
-
 const rowsOf = (el: HTMLElement | null) =>
   [...(el?.children ?? [])]
     .map((row) => row.querySelector<HTMLElement>(':scope > button'))
@@ -266,7 +248,7 @@ export function OldMenu({
   onBeside,
 }: {
   label: string;
-  choices: OldChoice[];
+  choices: Choice[];
   /** it's beside a line of another one */
   nested?: boolean;
   /** everything shuts. ``back``: only this one, by its key */

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubCtx } from '@/lib/visualizer/test-ctx';
 
 import type { PlayerState } from '../../../../-engine/engine';
+import type { WholeProps } from '../whole';
 
 import { OURS } from '../../../../-skins/color';
 import { forgetDesk, readDesk } from '../../../../-skins/desktop/desk';
@@ -15,7 +16,7 @@ import { Motor } from '../../../../-skins/desktop/motor';
 import { lookOf } from '../../../../-skins/look';
 import { findSkin, SHELF } from '../../../../-skins/shelf';
 import { skins } from '../../../../-skins/store';
-import { DesktopPlayer, shapeOf, type WholeProps } from './desktop-player';
+import { DesktopPlayer, shapeOf } from './desktop-player';
 
 const engine = vi.hoisted(() => ({
   toggle: vi.fn(),
@@ -49,7 +50,10 @@ vi.mock('../../queue-list', () => ({
   QueueActions: () => null,
   QueueList: () => <div>the usual queue</div>,
 }));
-vi.mock('../../../social/listen-together', () => ({ ListenTogetherButton: () => null }));
+vi.mock('../../../social/listen-together', () => ({
+  ListenTogetherButton: () => null,
+  useTogether: () => null,
+}));
 const like = vi.hoisted(() => ({
   song: { title: 'x' },
   isLiked: false,

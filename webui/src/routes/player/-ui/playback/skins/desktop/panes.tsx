@@ -15,6 +15,7 @@ import {
   COLOURS,
   type Colours,
   fromImage,
+  glass,
   paint,
   toImage,
 } from '../../../../-skins/desktop/colours';
@@ -29,7 +30,7 @@ import { Signal, useDots } from './gauges';
 import { OldCheck, OldGroup, OldImage, OldRadio, useOld } from './parts';
 
 /** ``img`` as ``w`` x ``h`` dots, the middle of it. null: its pixels are nobody's to read */
-function readDots(img: HTMLImageElement, w: number, h: number): Uint32Array | null {
+export function readDots(img: HTMLImageElement, w: number, h: number): Uint32Array | null {
   const el = document.createElement('canvas');
   el.width = w;
   el.height = h;
@@ -141,18 +142,31 @@ const WALLS: ReadonlySet<Show> = new Set(['maze', 'covers']);
 const FALLS: ReadonlySet<Show> = new Set(['lamps', 'scope']);
 
 /** one of the moving pictures, dot for dot */
-export function Glass({ show, covers }: { show: Show; covers: readonly string[] }) {
+export function Glass({
+  show,
+  covers,
+  paints,
+  ends,
+}: {
+  show: Show;
+  covers: readonly string[];
+  /** what it's painted with, when that isn't the desktop's */
+  paints?: readonly number[];
+  /** a glass of two colours, and which they are */
+  ends?: { dark: number; lit: number };
+}) {
   const { look, dot, motor } = useOld();
   const pictures = usePictures(WALLS.has(show) ? covers : []);
   const canvas = useRef<HTMLCanvasElement>(null);
   const screen = useRef<OldScreen | null>(null);
   const colours = useMemo(
     () =>
+      paints ??
       [look.title, look.titleEnd, look.lamp, look.ahead, look.played, look.near].map(plainNumber),
-    [look],
+    [look, paints],
   );
-  const now = useRef({ pictures, colours });
-  now.current = { pictures, colours };
+  const now = useRef({ pictures, colours, ends });
+  now.current = { pictures, colours, ends };
 
   useEffect(() => {
     const el = canvas.current;
@@ -188,7 +202,14 @@ export function Glass({ show, covers }: { show: Show; covers: readonly string[] 
         if (!drawn) for (let i = 0; i < 90; i++) on.step(motor.sound, 1 / 30);
       } else on.step(motor.sound, dt);
       drawn += 1;
-      toImage(on.px, image.data);
+      const two = now.current.ends;
+      let { px } = on;
+      if (two) {
+        // on a copy: some of them go on from the picture before
+        px = px.slice();
+        glass(px, on.w, two.dark, two.lit);
+      }
+      toImage(px, image.data);
       g.putImageData(image, 0, 0);
     };
     screen.current = null;
