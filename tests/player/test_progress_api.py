@@ -556,6 +556,15 @@ def test_dismiss_preserves_progress_and_is_scoped_to_signed_in_profile(client, d
     assert progress.continue_list(db, 1)[0]["position_seconds"] == 240
 
 
+def test_an_episodes_card_takes_its_show_along(client, db, monkeypatch):
+    _as(client, 1)
+    monkeypatch.setattr(progress, "show_of", lambda _db, eid: "5" if str(eid) == "71" else None)
+    for kind, iid in (("episode", 71), ("episode", 72), ("movie", 71)):
+        assert client.delete(f"/api/player/progress?item_type={kind}&item_id={iid}&dismiss=1").get_json()["dismissed"]
+    assert set(progress.dismissed_at(db, 1)) == {("episode", "71"), ("show", "5"), ("episode", "72"), ("movie", "71")}
+    assert progress.dismissed_at(db, 2) == {}
+
+
 def test_server_only_dismissal_without_a_local_progress_row(client, db):
     _as(client, 1)
     assert client.delete("/api/player/progress?item_type=movie&item_id=9230&dismiss=1").get_json()["dismissed"]

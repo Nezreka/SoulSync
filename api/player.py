@@ -285,7 +285,8 @@ def delete_progress():
     try:
         kind, iid = request.args.get("item_type"), request.args.get("item_id")
         if request.args.get("dismiss") == "1":
-            progress.dismiss(player_db(), pid, kind, iid)
+            progress.dismiss(player_db(), pid, kind, iid,
+                             show_id=progress.show_of(get_video_db(), iid) if kind == "episode" else None)
             return jsonify({"success": True, "removed": True, "dismissed": True})
         removed = progress.remove(player_db(), pid, kind, iid)
     except progress.ProgressError as e:
@@ -305,7 +306,8 @@ def continue_rail():
     raw = request.args.get("item_type") or ""
     types = [t for t in raw.split(",") if t.strip()]
     try:
-        items = progress.continue_list(player_db(), pid, types, request.args.get("limit"))
+        # all of them first: thirteen episodes of one show are one card, and kept the rest out
+        items = progress.continue_list(player_db(), pid, types, progress.CONTINUE_MAX)
         from core.video.watch_scope import current_watcher
         items = progress.merge_media_server_continue(
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),

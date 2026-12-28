@@ -278,17 +278,39 @@ def finish(db: Any, profile_id: int, item_type: Any, item_id: Any, duration: Any
                 finished=True, meta=meta, now=now)
 
 
-def dismiss(db: Any, profile_id: int, item_type: Any, item_id: Any) -> None:
-    """Hide this profile's card without deleting the resume point or marking it watched."""
+def dismiss(db: Any, profile_id: int, item_type: Any, item_id: Any, *, show_id: Any = None) -> None:
+    """Hide this profile's card without deleting the resume point or marking it watched.
+    a show has one card, so its episode takes the show along (``show_id``): the
+    episode before it would only take its place."""
     kind, iid = clean_item_type(item_type), clean_item_id(item_id)
     ensure_schema(db)
+    gone = [(kind, iid)] + ([("show", clean_item_id(show_id))] if show_id else [])
+    stamp = time.time()
     with db._get_connection() as conn:
-        conn.execute("""
+        conn.executemany("""
             INSERT INTO player_continue_dismissals (profile_id, item_type, item_id, dismissed_at)
             VALUES (?, ?, ?, ?)
             ON CONFLICT(profile_id, item_type, item_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
-            """, (int(profile_id), kind, iid, time.time()))
+            """, [(int(profile_id), k, i, stamp) for k, i in gone])
         conn.commit()
+
+
+def shows_of(conn: Any, episode_ids: Iterable[Any]) -> Dict[str, tuple]:
+    """episode id -> (show id, show title), as the video library has them."""
+    ids = [int(i) for i in episode_ids if str(i).isdigit()][:LOOKUP_MAX]
+    if not ids:
+        return {}
+    return {str(r[0]): (str(r[1]), r[2] or "") for r in conn.execute(
+        "SELECT e.id, e.show_id, s.title FROM episodes e JOIN shows s ON s.id = e.show_id "
+        f"WHERE e.id IN ({','.join('?' * len(ids))})", ids)}
+
+
+def show_of(video_db: Any, episode_id: Any) -> Optional[str]:
+    try:
+        with video_db._get_connection() as conn:
+            return shows_of(conn, [episode_id]).get(str(episode_id), (None, ""))[0]
+    except Exception:  # noqa: BLE001 - the episode's own card goes in any case
+        return None
 
 
 def dismissed_at(db: Any, profile_id: int) -> Dict[tuple, float]:
@@ -296,14 +318,18 @@ def dismissed_at(db: Any, profile_id: int) -> Dict[tuple, float]:
     with db._get_connection() as conn:
         return {(kind, iid): stamp for kind, iid, stamp in conn.execute(
             "SELECT item_type, item_id, dismissed_at FROM player_continue_dismissals "
-            "WHERE profile_id = ? AND item_type IN ('movie', 'episode')", (int(profile_id),))}
+            "WHERE profile_id = ? AND item_type IN ('movie', 'episode', 'show')", (int(profile_id),))}
 
 
 def visible_server_cards(items, dismissed):
     """Dashboard show cards use the playable episode id, just like the player rail."""
-    return [row for row in items if not _hidden(
-        dismissed, ("episode" if row.get("kind") == "show" else row.get("kind"), str(row.get("id"))),
-        row.get("last_viewed_at"))]
+    def gone(row):
+        show = row.get("kind") == "show"
+        keys = [("episode" if show else row.get("kind"), str(row.get("id")))]
+        if show and row.get("show_id"):
+            keys.append(("show", str(row["show_id"])))
+        return any(_hidden(dismissed, key, row.get("last_viewed_at")) for key in keys)
+    return [row for row in items if not gone(row)]
 
 
 def _hidden(dismissed, key, viewed_at):
@@ -478,15 +504,15 @@ def merge_media_server_continue(
     kept pulling a finished episode back into the rail."""
     finished_here = finished_here or {}
     dismissed = dismissed or {}
+    cap = clamp_limit(limit)
     if video_db is None:
-        return items
+        return items[:cap]
     types = {clean_item_type(t) for t in (item_types or []) if str(t or "").strip()}
     want_movies = (not types) or ("movie" in types)
     want_episodes = (not types) or ("episode" in types)
     if not want_movies and not want_episodes:
-        return items
+        return items[:cap]
 
-    cap = clamp_limit(limit)
     merged: Dict[tuple, tuple] = {}
     for row in items:
         # Ignore <15s accidental opens on movies/episodes/youtube so brief test taps
@@ -528,6 +554,16 @@ def merge_media_server_continue(
                     srv_ts = _parse_ts(r[2])
                     if pc > 0 and off == 0 and srv_ts > local_ts:
                         merged.pop(key, None)
+
+            # the players save an episode's place without its show, and then a show had a
+            # card for every episode somebody had looked into
+            mine = shows_of(conn, [iid for itype, iid in merged if itype == "episode"])
+            for key, (sid, show_title) in ((("episode", e), show) for e, show in mine.items()):
+                ts, row = merged[key]
+                meta = dict(row.get("meta") or {})
+                meta["parent_id"] = sid
+                meta.setdefault("parent_title", show_title)
+                merged[key] = (ts, {**row, "meta": meta})
 
             # 2. Pull in-progress movies from Plex/Jellyfin
             if want_movies:
@@ -743,6 +779,10 @@ def merge_media_server_continue(
                     srv_ts = _parse_ts(viewed_at)
                     key = ("episode", str(eid))
                     if key in merged:
+                        # begun already. it's still what comes next, so it is the show's card
+                        # and not an older one you never finished
+                        if merged[key][0] < srv_ts:
+                            merged[key] = (srv_ts, merged[key][1])
                         continue
                     # never offer as up next an episode already finished in the player
                     if key in finished_here or _hidden(dismissed, key, srv_ts):
@@ -781,13 +821,15 @@ def merge_media_server_continue(
     # Collapse duplicate episodes of the same show so each show appears once (most recent wins)
     deduped: List[Dict[str, Any]] = []
     seen_shows: set = set()
-    for _, row in ranked:
+    for ts, row in ranked:
         if row.get("item_type") == "episode":
             pid_str = (row.get("meta") or {}).get("parent_id")
             if pid_str:
                 if pid_str in seen_shows:
                     continue
                 seen_shows.add(pid_str)
+                if dismissed.get(("show", str(pid_str)), 0.0) >= ts:
+                    continue
         deduped.append(row)
         if len(deduped) >= cap:
             break
