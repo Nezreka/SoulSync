@@ -63,7 +63,8 @@ def test_subtitles_come_on_when_it_is_spoken_in_another_language():
 def test_the_whole_choice_and_what_has_to_be_drawn_in():
     found = {"audio": [a(0, "jpn")], "subtitles": [s("s0", "fre"), s("s1", "eng", "image")]}
     assert C.choose(found, EN) == {"audio": 0, "subtitle": "s1", "burn": 1, "audio_language": "ja",
-                                   "subtitle_language": "en", "by_hand": False, "forced": False,
+                                   "subtitle_language": "en", "by_hand": False, "audio_by_hand": False,
+                                   "forced": False,
                                    "file_audio": 0, "audio_count": 1}
 
 
@@ -77,6 +78,7 @@ def test_a_pick_by_hand_is_kept_for_the_show(db):
     # the next episode has its tracks the other way round
     turned = {"audio": [a(0, "jpn"), a(1, "eng", default=True)], "subtitles": SUBS}
     assert C.choose(turned, EN, kept)["audio"] == 0
+    assert C.choose(turned, EN, kept)["audio_by_hand"] and not C.choose(turned, EN, kept)["by_hand"]
     assert C.choose(turned, EN, kept)["subtitle"] == "s3", "japanese again, so its subtitles come on"
     C.keep(db, 2, title, found, {"subtitle": None})
     kept = C.kept_for(db, 2, title)
@@ -181,6 +183,8 @@ def test_a_start_reads_the_file_only_when_there_is_a_choice(client):
     client.reads.clear()
     client.src.private["audio_languages"] = "en"
     assert client.routes.start_pick("episode", "1", client.src) is None and not client.reads
+    assert client.routes.start_pick("episode", "1", client.src, True) and client.reads, "drawn in from the start"
+    client.reads.clear()
     client.src.private["audio_languages"] = "ja"
     assert client.routes.start_pick("episode", "1", client.src) and client.reads, "it may need its subtitles"
     client.src.private["audio_languages"] = None

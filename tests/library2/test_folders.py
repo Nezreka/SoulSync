@@ -85,6 +85,18 @@ def test_everything_below_in_order_from_any_place(lib):
     assert sorted(F.below(lib, music, mixed=True)[0]) == sorted(want)
 
 
+def test_a_file_twice_doesnt_bring_a_second_page(lib):
+    """8 doubles in the first 500 and a tap on Play queued 992 songs"""
+    music = _at(lib, "Music")["path"]
+    lib.execute("INSERT INTO lib2_track_files (track_id, path) VALUES (?, ?)", (SONGS[PATHS[8]], "H:/Music/00 - again.flac"))
+    lib.commit()
+    want = [SONGS[p] for p in (PATHS[8], PATHS[9], *PATHS[:3])]
+    ids, after = F.below(lib, music, count=5)
+    assert ids == want
+    more, _ = F.below(lib, music, after=after, count=5)
+    assert more[0] == SONGS[PATHS[3]]
+
+
 def test_one_music_folder_opens_at_once(tmp_path):
     c = lib2_seed.row_conn(str(tmp_path / "one.db"))
     ensure_library_v2_schema(c)
