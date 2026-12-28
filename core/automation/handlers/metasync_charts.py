@@ -30,6 +30,13 @@ def auto_refresh_metasync_charts(config: Dict[str, Any], deps: AutomationDeps) -
     # (DESIGN-METADATA §5): subjects the node no longer holds die in
     # the depot, live ones refresh. Best effort: a depot failure
     # never fails the charts refresh.
+    # published playlists re-push to the catalog on the same daily pass,
+    # in its own guard so neither refresh can break the other
+    try:
+        from core.player import playlist_catalog
+        playlist_catalog.refresh_published(deps.get_database(), deps.config_manager)
+    except Exception as e:  # noqa: BLE001 - best effort by design
+        logger.debug(f"catalog refresh skipped: {e}")
     if isinstance(result, dict) and result.get('status') not in ('error', 'skipped'):
         try:
             from core import metasync_depot

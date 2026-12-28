@@ -6547,6 +6547,8 @@ class MusicDatabase:
             worker_store.ensure_tables(cursor)
             from core.player import playlist_follows
             playlist_follows.ensure_tables(cursor)
+            from core.player import playlist_catalog
+            playlist_catalog.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:
