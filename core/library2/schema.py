@@ -1810,6 +1810,18 @@ def repair_object_labels(cursor: Any) -> int:
     return fixed
 
 
+def _ensure_track_mood_index(cursor: Any) -> bool:
+    """Group tagged tracks without reading every track's metadata."""
+    if cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name='idx_lib2_tracks_channel_mood'").fetchone():
+        return False
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lib2_tracks_channel_mood "
+        "ON lib2_tracks(album_id, mood) WHERE mood IS NOT NULL AND mood != ''")
+    return True
+
+
 def _ensure_live_file_index(cursor: Any) -> bool:
     """Build and analyze the ownership index once, off the startup path."""
     if cursor.execute(
@@ -1884,6 +1896,13 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                 _commit()
         except Exception as exc:  # noqa: BLE001 - optional, as on an older schema
             logger.warning("Could not prepare the library ownership index: %s", exc)
+
+    if not _stopped():
+        try:
+            if _ensure_track_mood_index(cursor):
+                _commit()
+        except Exception as exc:  # noqa: BLE001 - optional on an older schema
+            logger.warning("Could not prepare the track mood index: %s", exc)
 
     if not _stopped():
         try:

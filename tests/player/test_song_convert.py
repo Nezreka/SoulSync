@@ -774,3 +774,31 @@ def test_a_wav_plays_as_it_is_only_when_every_browser_can_2417():
                   Facts("pcm_s16le", bits=16, channels=6), Facts("adpcm_ima_wav", channels=2)):
         plan = plan_from(".wav", facts)
         assert plan is not NATIVE and plan.target in ("flac", "m4a"), facts
+
+def test_one_new_probe_does_not_flush_every_playing_song(monkeypatch):
+    facts = SC.Facts(codec="mp3")
+    monkeypatch.setattr(SC, "_memo", {})
+    monkeypatch.setattr(SC, "MEMO_SIZE", 2)
+    monkeypatch.setattr(SC, "_remembered", lambda *_: (facts, None))
+    for path in ("old", "playing", "new"):
+        assert SC._facts(path, 1, 1, path) is facts
+    assert set(SC._memo) == {"playing", "new"}
+
+
+def test_a_stalled_share_can_only_tie_up_the_read_ahead_budget(monkeypatch):
+    readers = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(SC, "_readers", readers)
+    monkeypatch.setattr(SC, "PIECE", 8)
+    opened = []
+
+    def broken(*args, **kwargs):
+        opened.append(1)
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(SC, "open", broken, raising=False)
+    with readers:
+        SC._read_ahead("busy", threading.Event())
+        assert not opened
+    SC._read_ahead("missing", threading.Event())
+    assert opened == [1]
+    assert readers.acquire(blocking=False)
