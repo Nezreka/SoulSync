@@ -1,0 +1,855 @@
+/* the pocket player: a case, a glass and a wheel. --u is a measure of the
+   case, --g one of the glass (on the old glass: one dot of it). the colours
+   are the skin's (-skins/pocket/look.ts) */
+
+.place {
+  /* round is round, whatever corners the theme likes */
+  --radius-wheel: 50%;
+  --radius-case: calc(var(--u) * 34);
+  --radius-frame: calc(var(--u) * 9);
+  --radius-glass: calc(var(--u) * 5);
+  --radius-slot: calc(var(--u) * 7);
+
+  position: absolute;
+  inset: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0)
+    env(safe-area-inset-left, 0);
+  overflow: hidden;
+  cursor: default;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.place button {
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+/* ── the case ────────────────────────────────────────────────────────── */
+
+.case {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  border-radius: var(--radius-case);
+  background: linear-gradient(
+    135deg,
+    rgb(var(--p-body-top)),
+    rgb(var(--p-body)) 50%,
+    rgb(var(--p-body-end))
+  );
+  box-shadow:
+    inset 0 calc(var(--u) * 1.6) calc(var(--u) * 1) rgba(var(--p-rim), 0.75),
+    inset 0 calc(var(--u) * -1.6) calc(var(--u) * 1.4) rgba(var(--p-groove), 0.6),
+    0 calc(var(--u) * 8) calc(var(--u) * 26) var(--shadow-a60);
+  color: rgb(var(--p-words));
+}
+
+.case[data-shape='wide'] {
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 0 calc(var(--u) * 18) 0 calc(var(--u) * 16);
+}
+
+.front {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.case[data-shape='wide'] .front {
+  align-self: flex-start;
+}
+
+.edge {
+  display: flex;
+  align-items: center;
+  height: var(--edge);
+}
+
+.edge button {
+  height: 100%;
+  cursor: pointer;
+}
+
+.away {
+  width: calc(var(--u) * 56);
+  padding: 0;
+  text-align: left;
+}
+
+.away svg {
+  display: block;
+  width: calc(var(--u) * 22);
+  height: calc(var(--u) * 22);
+}
+
+.name {
+  flex: 1;
+  font-size: calc(var(--u) * 13);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.edge .hold {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: calc(var(--u) * 4);
+  width: calc(var(--u) * 56);
+  padding: 0;
+  font-size: calc(var(--u) * 8);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.slot {
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * 26);
+  height: calc(var(--u) * 13);
+  border-radius: var(--radius-slot);
+  background: rgb(var(--p-slot));
+}
+
+/* the knob, with its three ribs */
+.slot span {
+  position: absolute;
+  inset: calc(var(--u) * 1) auto calc(var(--u) * 1) calc(var(--u) * 1);
+  width: 48%;
+  border-radius: var(--radius-slot);
+  background:
+    repeating-linear-gradient(
+        90deg,
+        rgba(var(--p-frame), 0.45) 0 calc(var(--u) * 1),
+        transparent 0 calc(var(--u) * 2)
+      )
+      center / calc(var(--u) * 5) 46% no-repeat,
+    linear-gradient(rgb(var(--p-knob)), rgb(var(--p-knob-end)));
+  transition: transform 0.14s ease-out;
+}
+
+.hold[aria-checked='true'] .slot {
+  background: rgb(var(--p-on));
+}
+
+.hold[aria-checked='true'] .slot span {
+  transform: translateX(96%);
+}
+
+.frame {
+  padding: var(--rim);
+  border-radius: var(--radius-frame);
+  background: rgb(var(--p-frame));
+}
+
+/* ── the glass ───────────────────────────────────────────────────────── */
+
+.glass {
+  overflow: hidden;
+  border-radius: var(--radius-glass);
+  background: linear-gradient(rgb(var(--p-paper)), rgb(var(--p-paper-end)));
+}
+
+.inside {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: rgb(var(--p-ink));
+  font-family: var(--p-font);
+  font-size: calc(var(--g) * 15);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+
+.inside[data-dots='true'] {
+  font-family: 'SoulSync Pixel', Tahoma, 'Segoe UI', sans-serif;
+  font-size: calc(var(--g) * 16);
+  line-height: 1;
+  -webkit-font-smoothing: none;
+}
+
+.inside canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.words {
+  display: inline-block;
+}
+
+.words[data-runs='true'] {
+  animation: runs linear 1.2s infinite;
+}
+
+.words[data-runs='true'] > span:first-child {
+  padding-right: calc(var(--g) * 28);
+}
+
+@keyframes runs {
+  to {
+    transform: translateX(var(--far));
+  }
+}
+
+.bold {
+  font-weight: 700;
+}
+
+.soft {
+  color: rgb(var(--p-soft));
+}
+
+.small,
+.times {
+  font-size: calc(var(--g) * 12);
+}
+
+.inside[data-dots='true'] .small,
+.inside[data-dots='true'] .times {
+  font-size: calc(var(--g) * 16);
+}
+
+.sign {
+  flex: none;
+  display: block;
+  shape-rendering: crispedges;
+}
+
+.charge {
+  fill: rgb(var(--p-full));
+}
+
+.charge[data-low='true'] {
+  fill: rgb(var(--p-low));
+}
+
+.inside[data-dots='true'] .charge {
+  fill: currentcolor;
+}
+
+.head {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--g) * 4);
+  box-sizing: border-box;
+  height: calc(var(--g) * 28);
+  padding: 0 calc(var(--g) * 10);
+  border-bottom: calc(var(--g) * 1) solid rgb(var(--p-line));
+  background: rgb(var(--p-head));
+}
+
+.inside[data-dots='true'] .head {
+  height: calc(var(--g) * 17);
+  padding: 0 calc(var(--g) * 3);
+}
+
+.head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* as wide as the sign on the other side, so the name stays in the middle */
+.none {
+  width: calc(var(--g) * 11);
+}
+
+.pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.page {
+  position: absolute;
+  inset: 0;
+}
+
+.page[data-goes] {
+  animation: inOn 210ms ease-out both;
+}
+
+.page[data-goes='out-on'] {
+  animation-name: outOn;
+}
+
+.page[data-goes='in-back'] {
+  animation-name: inBack;
+}
+
+.page[data-goes='out-back'] {
+  animation-name: outBack;
+}
+
+@keyframes inOn {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes outOn {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes inBack {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes outBack {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* ── the lists ───────────────────────────────────────────────────────── */
+
+.rowsPage {
+  display: flex;
+  height: 100%;
+}
+
+.rows {
+  /* the line you're on shows where the focus is */
+  --pl-ring: none;
+
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  touch-action: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--g) * 6);
+  box-sizing: border-box;
+  height: calc(var(--g) * 30);
+  padding: 0 calc(var(--g) * 10);
+  font-weight: 700;
+}
+
+.inside[data-dots='true'] .row {
+  gap: calc(var(--g) * 4);
+  height: calc(var(--g) * 16);
+  padding: 0 calc(var(--g) * 3);
+  font-weight: 400;
+}
+
+.row > .line:first-child {
+  flex: 1 1 auto;
+}
+
+.row[aria-selected='true'] {
+  background: linear-gradient(rgb(var(--p-bar-light)), rgb(var(--p-bar)));
+  color: rgb(var(--p-bar-ink));
+}
+
+.row[aria-selected='true'] .soft {
+  color: inherit;
+}
+
+.value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+.row[aria-selected='true'] .value,
+.inside[data-dots='true'] .value {
+  opacity: 1;
+}
+
+/* where in the list you are */
+.where {
+  position: relative;
+  flex: none;
+  width: calc(var(--g) * 4);
+  margin: calc(var(--g) * 1);
+  background: rgba(var(--p-line), 0.45);
+}
+
+.inside[data-dots='true'] .where {
+  width: calc(var(--g) * 3);
+  background: none;
+}
+
+.where span {
+  position: absolute;
+  right: 0;
+  left: 0;
+  background: rgb(var(--p-soft));
+}
+
+/* the cover beside a menu: a strip out of its middle */
+.beside {
+  position: relative;
+  flex: none;
+  width: calc(var(--g) * 112);
+  overflow: hidden;
+  background: rgb(var(--p-line));
+}
+
+.beside img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.beside::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--g) * 14);
+  background: linear-gradient(90deg, rgba(var(--p-frame), 0.45), transparent);
+}
+
+.waits {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  color: rgb(var(--p-soft));
+}
+
+.waitDots {
+  overflow: hidden;
+  animation: waits 1.4s steps(4, jump-none) infinite;
+}
+
+@keyframes waits {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0);
+  }
+}
+
+.bigLetter {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  width: calc(var(--g) * 74);
+  height: calc(var(--g) * 74);
+  margin: auto;
+  background: rgba(var(--p-frame), 0.78);
+  color: rgb(var(--p-knob));
+  font-size: calc(var(--g) * 42);
+  font-weight: 700;
+}
+
+.inside[data-dots='true'] .bigLetter {
+  width: calc(var(--g) * 32);
+  height: calc(var(--g) * 32);
+  background: rgb(var(--p-ink));
+  color: rgb(var(--p-paper));
+  font-size: calc(var(--g) * 16);
+}
+
+/* ── the song ────────────────────────────────────────────────────────── */
+
+.song {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: calc(var(--g) * 14);
+}
+
+.view[data-tall='true'] {
+  flex-direction: column;
+  gap: calc(var(--g) * 10);
+}
+
+.inside[data-dots='true'] .view {
+  gap: calc(var(--g) * 5);
+}
+
+.inside[data-dots='true'] .view[data-tall='true'] {
+  gap: calc(var(--g) * 3);
+}
+
+.place .cover {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  overflow: hidden;
+  background: rgba(var(--p-line), 0.6);
+}
+
+.inside[data-dots='true'] .cover {
+  background: none;
+}
+
+.cover > svg {
+  width: 34%;
+  height: 34%;
+  color: rgb(var(--p-soft));
+}
+
+.cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cover canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.names {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--g) * 3);
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
+
+.names[data-beside='true'] {
+  flex: 1;
+  text-align: left;
+}
+
+.inside[data-dots='true'] .names {
+  gap: 0;
+}
+
+/* the keys of a channel of the guide */
+.place .channel {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(var(--g) * 26);
+  height: calc(var(--g) * 22);
+  padding: 0;
+  cursor: pointer;
+}
+
+.channel svg {
+  width: calc(var(--g) * 16);
+  height: calc(var(--g) * 16);
+}
+
+.sung {
+  flex: 1;
+  min-width: 0;
+  max-height: 100%;
+  overflow: hidden;
+  color: rgb(var(--p-soft));
+  text-align: center;
+}
+
+.place .sung button {
+  display: block;
+  width: 100%;
+  padding: calc(var(--g) * 5) 0;
+}
+
+.inside[data-dots='true'] .sung button {
+  padding: calc(var(--g) * 1) 0;
+}
+
+.place .sung button[data-now='true'] {
+  color: rgb(var(--p-ink));
+  font-weight: 700;
+}
+
+.plain {
+  flex: 1;
+  align-self: stretch;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  text-align: center;
+  white-space: pre-line;
+}
+
+.plain p {
+  margin: 0 0 1em;
+}
+
+.foot {
+  flex: none;
+  padding-top: calc(var(--g) * 8);
+}
+
+.inside[data-dots='true'] .foot {
+  padding-top: calc(var(--g) * 2);
+}
+
+.track {
+  touch-action: none;
+}
+
+.bar {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  height: calc(var(--g) * 13);
+  border: calc(var(--g) * 1) solid rgb(var(--p-ink));
+  background: rgb(var(--p-paper));
+}
+
+.inside[data-dots='true'] .bar {
+  height: calc(var(--g) * 8);
+}
+
+.bar span {
+  position: relative;
+  display: block;
+  height: 100%;
+  background: linear-gradient(rgb(var(--p-bar-light)), rgb(var(--p-bar)));
+}
+
+.bar[data-handle='true'] span::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--g) * -1) calc(var(--g) * -3) calc(var(--g) * -1) auto;
+  width: calc(var(--g) * 5);
+  background: rgb(var(--p-ink));
+}
+
+.times {
+  display: flex;
+  justify-content: space-between;
+  padding-top: calc(var(--g) * 1);
+  font-variant-numeric: tabular-nums;
+}
+
+.inside[data-dots='true'] .times {
+  padding-top: 0;
+}
+
+/* ── what moves ──────────────────────────────────────────────────────── */
+
+.moving {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+
+.moving canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.over {
+  position: absolute;
+  right: calc(var(--g) * 8);
+  bottom: calc(var(--g) * 8);
+  left: calc(var(--g) * 8);
+  padding: calc(var(--g) * 6);
+  background: rgb(var(--p-paper));
+}
+
+.inside[data-dots='true'] .over {
+  right: calc(var(--g) * 3);
+  bottom: calc(var(--g) * 3);
+  left: calc(var(--g) * 3);
+  padding: calc(var(--g) * 2);
+}
+
+.says {
+  position: relative;
+  margin-top: 24%;
+  padding: calc(var(--g) * 3) calc(var(--g) * 8);
+  background: rgba(var(--p-paper), 0.9);
+  color: rgb(var(--p-ink));
+}
+
+/* ── the wheel ───────────────────────────────────────────────────────── */
+
+.wheel {
+  position: relative;
+  flex: none;
+  width: var(--wheel);
+  height: var(--wheel);
+  margin-top: var(--gap);
+  border-radius: var(--radius-wheel);
+  /* the groove around it, lit from above */
+  background: linear-gradient(rgb(var(--p-groove)), rgb(var(--p-rim)));
+  touch-action: none;
+}
+
+.case[data-shape='wide'] .wheel {
+  margin-top: 0;
+}
+
+.ring,
+.wedge {
+  position: absolute;
+  inset: 0.6%;
+  border-radius: var(--radius-wheel);
+}
+
+.ring {
+  background: linear-gradient(
+    rgb(var(--p-wheel-dark)),
+    rgb(var(--p-wheel)) 50%,
+    rgb(var(--p-wheel-light))
+  );
+}
+
+/* the quarter that's held goes in a little */
+.wheel[data-under] .wedge {
+  background: conic-gradient(from var(--from), rgba(var(--p-frame), 0.09) 25%, transparent 0);
+}
+
+.wheel[data-under='next'] {
+  --from: 45deg;
+}
+
+.wheel[data-under='play'] {
+  --from: 135deg;
+}
+
+.wheel[data-under='previous'] {
+  --from: 225deg;
+}
+
+.wheel[data-under='menu'] {
+  --from: 315deg;
+}
+
+.wheel[data-under='pick'] .wedge {
+  background: none;
+}
+
+.hub {
+  position: absolute;
+  border: calc(var(--u) * 1) solid transparent;
+  border-radius: var(--radius-wheel);
+  background:
+    linear-gradient(rgb(var(--p-key-light)), rgb(var(--p-key-dark))) padding-box,
+    linear-gradient(rgb(var(--p-hub-light)), rgb(var(--p-hub-dark))) border-box;
+}
+
+.wheel[data-under='pick'] .hub {
+  background:
+    linear-gradient(rgb(var(--p-key-in)), rgb(var(--p-key))) padding-box,
+    linear-gradient(rgb(var(--p-hub-light)), rgb(var(--p-hub-dark))) border-box;
+}
+
+.thumb {
+  position: absolute;
+  width: 24%;
+  height: 24%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgba(var(--p-frame), 0.16), transparent);
+  pointer-events: none;
+}
+
+.place .key {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 22%;
+  height: 18%;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  color: rgb(var(--p-signs));
+  font-size: calc(var(--wheel) * 0.056);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.place .key[data-key='menu'] {
+  top: 15.5%;
+}
+
+.place .key[data-key='play'] {
+  top: 84.5%;
+}
+
+.place .key[data-key='previous'] {
+  left: 15.5%;
+}
+
+.place .key[data-key='next'] {
+  left: 84.5%;
+}
+
+.place .key[data-key='pick'] {
+  width: 36%;
+  height: 36%;
+  border-radius: var(--radius-wheel);
+}
+
+.key svg {
+  width: calc(var(--wheel) * 0.1);
+  height: calc(var(--wheel) * 0.1);
+}
+
+.key[data-key='play'] svg {
+  width: calc(var(--wheel) * 0.085);
+  height: calc(var(--wheel) * 0.085);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page[data-goes],
+  .waitDots,
+  .words[data-runs='true'] {
+    animation: none;
+  }
+
+  .slot span {
+    transition: none;
+  }
+}

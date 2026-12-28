@@ -6,6 +6,7 @@ import type { Skin } from './skin';
 import { desktopStage } from './stages/desktop';
 import { coverStage, polaroidStage, posterStage, typeStage } from './stages/flat';
 import { metersStage, tunerStage } from './stages/meters';
+import { pocketStage } from './stages/pocket';
 import { discStage, globeStage, orbitStage } from './stages/round';
 import { cassetteStage, reelStage } from './stages/tape';
 import { vinylStage } from './stages/vinyl';
@@ -24,6 +25,7 @@ export const DRAWN: Readonly<Record<string, Stage>> = {
   type: typeStage,
   globe: globeStage,
   desktop: desktopStage,
+  pocket: pocketStage,
 };
 
 /** can this player show it? a skin file may be for a stage only the app has */

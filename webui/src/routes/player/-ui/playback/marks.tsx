@@ -20,7 +20,7 @@ import s from './playback.module.css';
 import { getEngine } from './use-player';
 
 /** the kinds a mark can sit on */
-const MARKABLE = new Set(['movie', 'episode', 'track', 'audiobook', 'youtube']);
+export const MARKABLE = new Set(['movie', 'episode', 'track', 'audiobook', 'youtube']);
 
 export function useMarks(item: PlayItem | null): SeekMark[] {
   const ok = !!item && MARKABLE.has(item.type) && !visiting();

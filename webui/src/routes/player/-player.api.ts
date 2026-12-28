@@ -179,6 +179,8 @@ export const artistsQuery = (opts: {
   limit?: number;
   sort?: string;
   search?: string;
+  /** a to z, or # for whatever starts with something else */
+  letter?: string;
 }) =>
   queryOptions({
     queryKey: ['player', 'music', 'artists', opts],
@@ -190,6 +192,7 @@ export const artistsQuery = (opts: {
             limit: opts.limit ?? 120,
             sort: opts.sort ?? 'name',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.letter ? { letter: opts.letter } : {}),
           },
         })
         .json<{ artists?: LibArtist[]; pagination?: Pagination }>(),
@@ -203,6 +206,7 @@ export const albumsQuery = (opts: {
   search?: string;
   genre?: string;
   label?: string;
+  letter?: string;
 }) =>
   queryOptions({
     queryKey: ['player', 'music', 'albums', opts],
@@ -216,6 +220,7 @@ export const albumsQuery = (opts: {
             ...(opts.search ? { search: opts.search } : {}),
             ...(opts.genre ? { genre: opts.genre } : {}),
             ...(opts.label ? { label: opts.label } : {}),
+            ...(opts.letter ? { letter: opts.letter } : {}),
           },
         })
         .json<{ albums?: LibAlbum[]; pagination?: Pagination }>()

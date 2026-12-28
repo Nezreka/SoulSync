@@ -9,9 +9,7 @@ import {
   type CSSProperties,
   type PointerEvent,
   type ReactNode,
-  type RefObject,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,107 +18,34 @@ import {
 import { visiting } from '@/platform/share-visit';
 
 import type { PlayerState } from '../../../../-engine/engine';
-import type { QualityChipInfo } from '../../../../-lib/audio-quality';
 import type { IconName } from '../../../../-skins/desktop/icons';
-import type { Look } from '../../../../-skins/look';
-import type { SeekMark } from '../../seek-bar';
 
-import {
-  AUTOMIX_MODES,
-  autoMixModeLabel,
-  setAutoMixMode,
-  useAutoMixMode,
-} from '../../../../-engine/automix';
-import { useEqState } from '../../../../-engine/eq';
 import { upcoming } from '../../../../-engine/queue';
 import { setDesk, type Tab, TABS, useDesk } from '../../../../-skins/desktop/desk';
 import { dotSize, oldLook, oldStyle } from '../../../../-skins/desktop/look';
-import { Motor } from '../../../../-skins/desktop/motor';
 import { showOf, SHOWS } from '../../../../-skins/desktop/shows';
 import { clockWords } from '../../../../-skins/desktop/text';
 import { DEFAULT_SKIN } from '../../../../-skins/shelf';
 import { skins } from '../../../../-skins/store';
 import { PlayerLink } from '../../../kit';
-import { openAddToPlaylist } from '../../../music/add-to-playlist';
-import { startsJourneys, useFetchSong, useLike } from '../../../music/song-actions';
-import { openAdventure, startRadio } from '../../../music/sonic-adventure';
+import { useLike } from '../../../music/song-actions';
 import { ListenTogetherButton } from '../../../social/listen-together';
-import { sleepLeft, sleepOptions } from '../../controls';
+import { sleepLeft } from '../../controls';
 import { useKeepMark } from '../../marks';
-import { useOutputs } from '../../output-menu';
-import { usePlayOn } from '../../play-on-menu';
 import { QueueActions, QueueList } from '../../queue-list';
 import { repeatLabel } from '../../repeat-button';
 import { ChannelButtons } from '../../tuner';
 import { getEngine } from '../../use-player';
 import { useVisualOptions } from '../../visuals';
+import { type Choice, choiceOf, useChoices } from '../choices';
 import sk from '../skins.module.css';
+import { useCovers, useMotor, useRoom, type WholeProps } from '../whole';
 import s from './desktop.module.css';
 import { BlockWave, Clocks, volumeKey, VolumeRail } from './gauges';
 import { AboutPane, Glass, Monitor, MonitorPane, PicturePane, WordsPane } from './panes';
-import {
-  CornerKey,
-  Lamp,
-  OldCheck,
-  type OldChoice,
-  OldImage,
-  OldKey,
-  OldMenu,
-  OldProvider,
-  useOld,
-} from './parts';
-
-export interface WholeProps {
-  state: PlayerState;
-  look: Look;
-  /** the cover, once it's here */
-  art: HTMLImageElement | null;
-  /** how loud the song is along its length, 0 to 1 */
-  wave: readonly number[];
-  marks: readonly SeekMark[];
-  quality: QualityChipInfo | null;
-  /** what it's doing, when that's more than playing: finding a file, an error, who's listening too */
-  word: string | null;
-  /** less motion was asked for */
-  still: boolean;
-  /** nobody has touched anything for a while */
-  resting: boolean;
-  /** the second a hand holds the song at */
-  held: number | null;
-  onHold: (seconds: number | null) => void;
-  /** it gets every key first, and says whether it took it */
-  keys: RefObject<((e: KeyboardEvent) => boolean) | null>;
-  onClose: () => void;
-  onSkins: () => void;
-  onEq: () => void;
-  onStats: () => void;
-}
+import { CornerKey, Lamp, OldCheck, OldImage, OldKey, OldMenu, OldProvider, useOld } from './parts';
 
 type Over = 'list' | 'queue' | 'leave' | 'mark';
-
-/** the room there is, in css pixels, and how sharp the screen is */
-function useRoom(ref: RefObject<HTMLElement | null>) {
-  const [room, setRoom] = useState({ w: 0, h: 0, sharp: 1 });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const read = () => {
-      const w = el.clientWidth || window.innerWidth;
-      const h = el.clientHeight || window.innerHeight;
-      const sharp = window.devicePixelRatio || 1;
-      setRoom((r) => (r.w === w && r.h === h && r.sharp === sharp ? r : { w, h, sharp }));
-    };
-    read();
-    const seen = new ResizeObserver(read);
-    seen.observe(el);
-    window.addEventListener('resize', read);
-    return () => {
-      seen.disconnect();
-      window.removeEventListener('resize', read);
-    };
-  }, [ref]);
-  return room;
-}
 
 /** the window's place and shape on a screen of ``w`` x ``h`` dots */
 export function shapeOf(w: number, h: number, full: boolean) {
@@ -138,35 +63,15 @@ export function shapeOf(w: number, h: number, full: boolean) {
 }
 
 export function DesktopPlayer(props: WholeProps) {
-  const { state, look, still, resting, wave } = props;
-  const engine = getEngine();
+  const { state, look, still, resting } = props;
   const screen = useRef<HTMLDivElement>(null);
   const { w, h, sharp } = useRoom(screen);
   const desk = useDesk();
-  const motor = useRef<Motor>(null);
-  motor.current ??= new Motor(engine);
-  const playing = state.status === 'playing' || state.status === 'buffering';
+  const motor = useMotor(props);
+  const covers = useCovers(state);
   const dot = w ? dotSize(w, h, sharp) : 1;
   const colours = useMemo(() => oldLook(look), [look]);
-  const old = useMemo(() => ({ look: colours, dot, motor: motor.current! }), [colours, dot]);
-
-  useEffect(() => {
-    const m = motor.current!;
-    const at = state.duration > 0 ? state.position / state.duration : 0;
-    m.playing = playing;
-    m.still = still;
-    m.quiet = wave.length ? wave[Math.min(wave.length - 1, Math.floor(at * wave.length))] : 0.5;
-    if (playing) return;
-    m.wake();
-  });
-  useEffect(() => motor.current!.wake(), [playing, still]);
-
-  const covers = useMemo(() => {
-    const { items, index } = state.queue;
-    const all = [state.item!, ...items.slice(index + 1), ...items.slice(0, Math.max(0, index))];
-    const urls = all.map((i) => i.artwork).filter((u): u is string => !!u);
-    return [...new Set(urls)].slice(0, 8);
-  }, [state.queue, state.item]);
+  const old = useMemo(() => ({ look: colours, dot, motor }), [colours, dot, motor]);
 
   return (
     <div
@@ -509,133 +414,14 @@ function useMenus(
     setOver: (over: Over | null) => void;
     mayMark: boolean;
   },
-): [string, OldChoice[]][] {
-  const { state } = p;
-  const item = state.item!;
-  const engine = getEngine();
+): [string, Choice[]][] {
   const desk = useDesk();
-  const eq = useEqState();
-  const mix = useAutoMixMode();
-  const missing = useFetchSong(item);
-  const alone = !visiting() && !state.room;
-  const playOn = usePlayOn(state, alone && !item.missing);
-  const outputs = useOutputs();
   const visuals = useVisualOptions();
-  const { song, isLiked, busy, toggle } = w.like;
-  const own = !visiting() && !item.barred && !!song;
-  const eqOn = eq.profiles[eq.device].enabled;
-  const curve = (o: ReturnType<typeof sleepOptions>[number]): OldChoice => ({
-    key: o.key,
-    label: o.label,
-    detail: o.hint,
-    title: o.detail,
-    on: o.selected ?? false,
-    keepOpen: o.keepOpen,
-    onPick: o.onSelect,
+  const { song, sound } = useChoices(p, {
+    like: w.like,
+    onMark: w.mayMark ? () => w.setOver('mark') : null,
   });
-  const { repeat } = state.queue;
-  const songMenu: (OldChoice | false)[] = [
-    own && {
-      key: 'like',
-      label: 'Liked',
-      on: isLiked,
-      keepOpen: true,
-      disabled: busy,
-      onPick: () => void toggle(),
-    },
-    own && { key: 'add', label: 'Add to playlist...', onPick: () => openAddToPlaylist([song]) },
-    own &&
-      startsJourneys(item) && {
-        key: 'radio',
-        label: 'Start radio',
-        line: true,
-        onPick: () => void startRadio(item),
-      },
-    own &&
-      startsJourneys(item) && {
-        key: 'trip',
-        label: 'Sonic adventure...',
-        onPick: () => openAdventure(item),
-      },
-    own &&
-      missing.offered && {
-        key: 'get',
-        label: 'Get it for your library',
-        disabled: missing.asked,
-        onPick: missing.fetch,
-      },
-    w.mayMark && {
-      key: 'mark',
-      label: 'Mark this moment...',
-      detail: 'B',
-      line: true,
-      onPick: () => w.setOver('mark'),
-    },
-    { key: 'stats', label: 'Stats for nerds', line: !w.mayMark, onPick: p.onStats },
-    { key: 'stop', label: 'Stop and close', line: true, onPick: () => engine.stop() },
-  ];
-  const soundMenu: (OldChoice | false)[] = [
-    {
-      key: 'shuffle',
-      label: 'Shuffle',
-      on: state.queue.shuffle,
-      keepOpen: true,
-      disabled: state.room,
-      onPick: () => engine.toggleShuffle(),
-    },
-    {
-      key: 'repeat',
-      label: 'Repeat',
-      detail: { off: 'Off', all: 'All', one: 'This song', endless: 'Endless' }[repeat],
-      title: repeatLabel(state),
-      on: repeat !== 'off',
-      keepOpen: true,
-      disabled: state.room,
-      onPick: () => engine.cycleRepeat(),
-    },
-    alone && {
-      key: 'mix',
-      label: 'AutoMix',
-      detail: autoMixModeLabel(mix),
-      more: AUTOMIX_MODES.map((m) => ({
-        key: m,
-        label: autoMixModeLabel(m),
-        on: m === mix,
-        onPick: () => {
-          setAutoMixMode(m);
-          engine.refreshTransitionPlan();
-        },
-      })),
-    },
-    {
-      key: 'eq',
-      label: 'Equalizer...',
-      detail: eqOn ? 'On' : 'Off',
-      line: true,
-      onPick: p.onEq,
-    },
-    {
-      key: 'sleep',
-      label: 'Sleep timer',
-      detail: sleepLeft(state) ?? 'Off',
-      more: sleepOptions(state).map(curve),
-    },
-    alone &&
-      !item.missing && {
-        key: 'on',
-        label: 'Play on',
-        detail: playOn.handedTo ?? undefined,
-        line: true,
-        more: playOn.options.map(curve),
-      },
-    !!outputs && {
-      key: 'out',
-      label: 'Play through',
-      line: !alone || !!item.missing,
-      more: outputs.options.map(curve),
-    },
-  ];
-  const viewMenu: OldChoice[] = [
+  const viewMenu: Choice[] = [
     ...TABS.map((t) => ({
       key: t.key,
       label: t.label,
@@ -669,14 +455,13 @@ function useMenus(
       keepOpen: true,
       onPick: () => setDesk({ saver: !desk.saver }),
     },
-    { key: 'visuals', label: 'Behind the window', line: true, more: visuals.map(curve) },
+    { key: 'visuals', label: 'Behind the window', line: true, more: visuals.map(choiceOf) },
     { key: 'queue', label: 'Queue', detail: 'Q', onPick: () => w.setOver('queue') },
     { key: 'skins', label: 'Skins...', detail: 'S', onPick: p.onSkins },
   ];
-  const real = (all: (OldChoice | false)[]) => all.filter((c): c is OldChoice => !!c);
   return [
-    ['Song', real(songMenu)],
-    ['Sound', real(soundMenu)],
+    ['Song', song],
+    ['Sound', sound],
     ['View', viewMenu],
   ];
 }
