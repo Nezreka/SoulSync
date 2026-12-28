@@ -341,6 +341,31 @@ def test_wire_revisions_skip_reencoding_and_invalidate_on_lost_access(src, monke
     assert not state["inputs"]["playlists"]
 
 
+def test_the_time_in_an_answer_is_no_change(src, monkeypatch):
+    """premieres carry the clock and a playlist its edit date. with their bytes in the
+    fingerprint every look at the guide built all of it again"""
+    state = {"built": None, "thread": None, "dirty": 0}
+    monkeypatch.setattr(service, "_state", {"one": state})
+    read = _fetch_from(src["inputs"])
+    ticks = iter(range(1000))
+    more = {}
+
+    def fetch(path):
+        value = read(path)
+        if value is None:
+            return None
+        if path == "/api/player/guide/premieres":
+            value = {**value, "now": next(ticks), **more}
+        if path == "/api/player/playlists":
+            value = {"yours": [{**p, "updated_at": next(ticks)} for p in value["yours"]]}
+        return service.WireInput(value, json.dumps(value).encode())
+
+    assert service._build_once("one", fetch, src["now"])
+    assert service._build_once("one", fetch, src["now"]) is None
+    more["premieres"] = src["inputs"]["premieres"][1:]
+    assert service._build_once("one", fetch, src["now"])
+
+
 def test_input_pool_does_not_carry_context_across_reads():
     from contextvars import ContextVar
     key = ContextVar("profile", default=None)

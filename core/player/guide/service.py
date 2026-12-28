@@ -52,6 +52,15 @@ class InputsUnreadable(RuntimeError):
     """the catalog could not be read: no guide rather than an empty one"""
 
 
+# only these parts of an answer decide whether the guide changed. premieres say
+# what time it is, so their bytes are new on every read, and a playlist's card
+# has a cover and an edit date no channel shows
+_ASKED: Dict[str, Callable[[dict], Any]] = {
+    "/api/player/guide/premieres": lambda a: a.get("premieres"),
+    "/api/player/playlists": lambda a: [(p.get("id"), p.get("name")) for p in A.first_playlists(a.get("yours") or [])],
+}
+
+
 class WireInput(dict):
     """Keep a digest of the authorized bytes without re-encoding large JSON arrays."""
 
@@ -87,7 +96,8 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         answers = dict(zip(paths, _fetch_all(fetch, paths), strict=True))
         for path, answer in answers.items():
             # A missing response must invalidate the previous profile view.
-            revisions.append((path, _fingerprint(answer) if answer is not None else None))
+            part = _ASKED.get(path)
+            revisions.append((path, None if answer is None else _fingerprint(part(answer) if part else answer)))
         return answers
 
     first = ["/api/player/video-catalog?guide=1", "/api/player/playlists", "/api/player/collections",
