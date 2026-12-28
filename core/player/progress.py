@@ -151,6 +151,10 @@ def ensure_schema(db: Any) -> None:
                 dismissed_at REAL NOT NULL,
                 PRIMARY KEY (profile_id, item_type, item_id)
             )""")
+        # left open at their very end by save() before it had the last word
+        conn.execute(
+            f"UPDATE {TABLE} SET finished = 1 WHERE finished = 0 AND duration_seconds > 0 "
+            "AND position_seconds >= duration_seconds - MIN(duration_seconds * 0.05, 300.0)")
         conn.commit()
     _ready.add(key)
 
@@ -221,8 +225,11 @@ def lookup(db: Any, profile_id: int, item_type: Any, item_ids: Any) -> Dict[str,
 def save(db: Any, profile_id: int, item_type: Any, item_id: Any, position: Any,
          duration: Any = None, *, finished: Optional[bool] = None, meta: Any = None,
          now: Optional[float] = None) -> Dict[str, Any]:
-    """upsert this profile's position. finished follows the position unless
-    the caller says otherwise, so scrubbing back from the end reopens it.
+    """upsert this profile's position. finished follows the position, so
+    scrubbing back from the end reopens it. a caller can say it's finished
+    earlier (at the credits), never that the end isn't: the app and the roku
+    sent finished=false all the way through, and a tv switched off in the
+    credits left the title in continue watching for good.
     a missing duration or meta keeps what was stored."""
     item_type, item_id = clean_item_type(item_type), clean_item_id(item_id)
     position = clean_seconds(position, "position_seconds")
@@ -236,7 +243,7 @@ def save(db: Any, profile_id: int, item_type: Any, item_id: Any, position: Any,
             duration = old["duration_seconds"]
         if duration:
             position = min(position, duration)
-        done = is_effectively_finished(position, duration, item_type) if finished is None else bool(finished)
+        done = bool(finished) or is_effectively_finished(position, duration, item_type)
         meta_json = json.dumps(meta) if meta else (old["meta_json"] if old is not None else None)
         conn.execute(
             f"""INSERT INTO {TABLE} (profile_id, item_type, item_id, position_seconds,

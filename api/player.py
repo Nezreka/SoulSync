@@ -101,6 +101,7 @@ def put_progress():
     if finished is not None and not isinstance(finished, bool):
         return _bad("finished must be true or false")
     try:
+        before = progress.get(player_db(), pid, body.get("item_type"), body.get("item_id"))
         row = progress.save(player_db(), pid, body.get("item_type"), body.get("item_id"),
                             body.get("position_seconds"), body.get("duration_seconds"),
                             finished=finished, meta=body.get("meta"))
@@ -113,7 +114,9 @@ def put_progress():
     iid = body.get("item_id")
     if itype in ("movie", "episode") and _may_see_title(str(itype), str(iid or "")):
         if row.get("finished"):
-            watched.mark(itype, iid)
+            # once: the credits are saved every few seconds, and each one told plex it was played again
+            if not (before or {}).get("finished"):
+                watched.mark(itype, iid)
         else:
             watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
     _social_progress(pid, row, body)
