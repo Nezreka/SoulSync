@@ -7,6 +7,7 @@ import { installDockEqualizer } from '@/features/equalizer/dock';
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';
 import { mountHelpHost } from '@/features/help/host';
 import { mountOnboardingHost } from '@/features/onboarding/host';
+import { installOneAtATime } from '@/features/playback/one-at-a-time';
 import { mountAddToPlaylistHost } from '@/features/playlists/add-to-playlist';
 import { mountServerActivityHost } from '@/features/server-activity/host';
 import { mountSettingsHost } from '@/features/settings/host';
@@ -110,6 +111,8 @@ window.mountServerCollections = async (host, toast) => {
   host.replaceChildren();
   return mount(host, toast);
 };
+// the mini player and /player's: one of them at a time
+installOneAtATime();
 // which speakers the dock player plays through (window.SoulSyncAudioOutput)
 installDockOutput();
 // and how loud each song: /player's rules, on the same measurements

@@ -1008,6 +1008,12 @@ function togglePlayback() {
         return;
     }
 
+    // stopped while it was still loading: there's nothing in it to go on with
+    if (audioPlayer.paused && !audioPlayer.getAttribute('src') && npQueue[npQueueIndex]) {
+        void playQueueItem(npQueueIndex);
+        return;
+    }
+
     if (audioPlayer.paused) {
         audioPlayer.play()
             .then(() => {
@@ -1532,6 +1538,22 @@ window.cancelPendingPlayback = function () {
     npPlaybackAbort.abort();
     npPlaybackAbort = new AbortController();
     npLoadingQueueItem = false;
+};
+// something starts in the player app (/player lies over this page): this one
+// stops where it is, and a song still on its way doesn't start after all
+window.pauseLibraryPlayback = function () {
+    const waiting = npLoadingQueueItem;
+    window.cancelPendingPlayback();
+    npCancelCrossfade();
+    if (waiting) hideLoadingAnimation();
+    if (audioPlayer) audioPlayer.pause();
+    if (isPlaying) setPlayingState(false);
+};
+// ...and this one plays again after the player app had the media keys
+window.claimLibraryKeys = function () {
+    initMediaSession();
+    updateMediaSessionMetadata();
+    updateMediaSessionPlaybackState();
 };
 let npRadioMode = false;
 let npRadioFrom = null;       // the song this radio started from, '' for none
@@ -3788,6 +3810,8 @@ function handlePlayerKeyboardShortcuts(event) {
     if (event.key === 'Tab') npClickedControl = null;
     // ctrl+p, cmd+left and the like belong to the browser
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // the player app lies over this page: its keys aren't for the song down here
+    if (document.body.dataset.playerOpen !== undefined && !npModalOpen) return;
     const focused = document.activeElement;
     // a popover over the player (add to playlist) owns its own keys
     if (focused?.closest?.('[data-popover-layer]')) return;

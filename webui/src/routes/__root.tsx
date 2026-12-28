@@ -12,6 +12,7 @@ import { resolveShellPageFromPath } from '@/platform/shell/route-manifest';
 
 import { VideoDownloadsBadgePoller } from './active-downloads/-vdl.use-downloads';
 import { IssueDomainHost } from './issues/-ui/issue-domain-host';
+import { PlayerMiniHost } from './player/-ui/playback/player-mini';
 import { AutoSyncHost } from './sync/-ui/autosync-host';
 
 /** the music page an address opens, or null. /dashboard?media=video is the
@@ -59,6 +60,7 @@ export const Route = createRootRouteWithContext<AppRouterContext>()({
       {/* keeps the video sidebar's downloads badge live while the unified
           page's video view isn't mounted (its own poll owns the badge then) */}
       <VideoDownloadsBadgePoller />
+      <PlayerMiniHost />
     </>
   ),
 });

@@ -2599,6 +2599,13 @@ export class PlayerEngine {
 
   // ── the lock screen and media keys ───────────────────────────────────
 
+  /** the manager's mini player had the keys (features/playback/one-at-a-time.ts) */
+  claimKeys() {
+    const { item, kind } = this.state;
+    this.bindMediaSession(!!this.deps.iosPlays && kind === 'audio' && !this.isLongForm());
+    if (item) this.setMediaSessionMetadata(item);
+  }
+
   private bindMediaSession(iosSong = false) {
     const ms = this.deps.mediaSession;
     if (!ms) return;

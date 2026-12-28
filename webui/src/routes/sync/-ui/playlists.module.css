@@ -844,7 +844,7 @@ opened from Add) ---------- */
   cursor: pointer;
 }
 .sb:hover {
-  background: var(--elev-a90);
+  background: color-mix(in srgb, var(--bg-primary) 14%, transparent);
 }
 .sb:disabled {
   color: var(--text-3);

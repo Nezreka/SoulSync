@@ -266,6 +266,18 @@ declare global {
     cancelPendingPlayback?: () => void;
     /** media-player.js: pause what's loaded, or go on with it. */
     togglePlayback?: () => void;
+    /** media-player.js: the player app starts something, so this one stops. */
+    pauseLibraryPlayback?: () => void;
+    /** media-player.js: the media keys are for the mini player again. */
+    claimLibraryKeys?: () => void;
+    /** media-player.js: the queue's neighbours, and out with the song. */
+    playPreviousInQueue?: () => void;
+    playNextInQueue?: () => void;
+    handleStop?: () => Promise<void>;
+    openNowPlayingModal?: () => void;
+    /** init.js: this profile's start page, and opening it. */
+    getProfileHomePage?: () => string;
+    openProfileHomePage?: (page: string) => void;
     /** media-player.js — the queue's auto-download switch for missing rows. */
     isQueueAutoDownloadEnabled?: () => boolean;
     playTrackList?: (

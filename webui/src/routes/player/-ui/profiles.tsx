@@ -17,6 +17,7 @@ import type { PlayerProfile } from '../-player.types';
 
 import { currentProfileQuery, profilesQuery, selectProfile } from '../-player.api';
 import { ExitIcon, GearIcon, LockIcon } from './icons';
+import { ManagerLink } from './manager-link';
 import { getEngine } from './playback/use-player';
 import s from './player.module.css';
 import { inPlayer } from './trailer';
@@ -428,9 +429,9 @@ export function ProfileChip({
             >
               <GearIcon /> Player settings
             </Link>
-            <a role="menuitem" className={s.menuItem} href={appURL('/')} data-nav>
+            <ManagerLink role="menuitem" className={s.menuItem} data-nav>
               <ExitIcon /> Back to SoulSync
-            </a>
+            </ManagerLink>
             {loginMode ? (
               <button
                 type="button"
