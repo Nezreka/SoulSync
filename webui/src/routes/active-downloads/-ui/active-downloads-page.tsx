@@ -83,7 +83,6 @@ export function ActiveDownloadsPage() {
   const [checkedUnverified, setCheckedUnverified] = useState<ReadonlySet<string>>(new Set());
   const [unverifiedRenderLimit, setUnverifiedRenderLimit] = useState(UNVERIFIED_RENDER_STEP);
   const approveAllBusyRef = useRef(false);
-  const deleteKindBusyRef = useRef(false);
 
   // The downloads poll drives the quarantine refresh on its 7th tick, so the
   // review queue picks up entries created mid-batch without a click.
@@ -695,26 +694,7 @@ export function ActiveDownloadsPage() {
                 // a partial list would understate: the confirm counts the whole one
                 ({ kind, count }) => ({ kind, count: quarantineHasMore ? null : count }),
               )}
-              onQuarantineDeleteKind={async (kind) => {
-                if (deleteKindBusyRef.current) return;
-                deleteKindBusyRef.current = true;
-                try {
-                  const { entries: all, complete } = await verification.loadAllQuarantine();
-                  if (!complete) {
-                    toast(
-                      t('downloads.page.quarantineLoadFailedNothingDeleted', {
-                        defaultValue:
-                          "Couldn't load the full quarantine list, nothing was deleted. Try again in a moment.",
-                      }),
-                      'error',
-                    );
-                    return;
-                  }
-                  await deleteQuarantineKind(kind, all, refreshQuarantine);
-                } finally {
-                  deleteKindBusyRef.current = false;
-                }
-              }}
+              onQuarantineDeleteKind={(kind) => void deleteQuarantineKind(kind, refreshQuarantine)}
               onSubView={verification.setSubView}
               onApproveAll={() =>
                 void approveAllUnverified(reviewableHistoryIds(state.downloads), refresh)
@@ -727,18 +707,7 @@ export function ActiveDownloadsPage() {
                 if (approveAllBusyRef.current) return;
                 approveAllBusyRef.current = true;
                 try {
-                  const { entries: all, complete } = await verification.loadAllQuarantine();
-                  if (!complete) {
-                    toast(
-                      t('downloads.page.quarantineLoadFailedApproveCancelled', {
-                        defaultValue:
-                          "Couldn't load the full quarantine list — Approve All cancelled. Try again in a moment.",
-                      }),
-                      'error',
-                    );
-                    return;
-                  }
-                  await approveAllQuarantine(all, refreshQuarantine);
+                  await approveAllQuarantine(refreshQuarantine);
                 } finally {
                   approveAllBusyRef.current = false;
                 }

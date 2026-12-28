@@ -106,6 +106,25 @@ declare global {
       cancelText?: string;
       destructive?: boolean;
     }) => Promise<boolean>;
+    /**
+     * core.js: a confirm that opens at once, while what it asks about is still
+     * looked up. the check says how far it is, and answers with the finished
+     * question, or null to close the dialog.
+     */
+    showConfirmAfterCheck?: (
+      options: {
+        title: string;
+        message: string;
+        confirmText?: string;
+        cancelText?: string;
+        destructive?: boolean;
+      },
+      check: (dialog: {
+        say: (message: string) => void;
+        /** false once the user cancelled */
+        open: () => boolean;
+      }) => Promise<{ message: string; confirmText?: string } | null>,
+    ) => Promise<boolean>;
     /** core.js: the confirm dialog with a second way to go on. null is cancelled */
     showChoiceDialog?: (options: {
       title: string;

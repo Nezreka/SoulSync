@@ -478,16 +478,22 @@ _glock = threading.Lock()
 def yield_scan_batch() -> None:
     """A scan is itself a background hold. Use playback signals directly so
     it cannot wait on its own hold or stall indefinitely on a long stream."""
+    if playback_under_pressure():
+        time.sleep(0.05)
+
+
+def playback_under_pressure() -> bool:
+    """A fresh playback signal, independent of the background job's own holds."""
     monitor = current_governor()
     if monitor is None:
-        return
+        return False
     p = monitor.pressure
     if not 0 <= time.time() - p.at <= 2 * SAMPLE_SECONDS:
-        return
+        return False
     if (p.games or p.cpu_transcodes or (p.stalled_at and p.at - p.stalled_at < STALL_HOLD)
             or (p.playing and p.foreground_cpu >= PAUSE_AT[HEAVY])):
-        if monitor.mode() != "always":
-            time.sleep(0.05)
+        return monitor.mode() != "always"
+    return False
 
 
 def current_governor() -> Optional[Governor]:

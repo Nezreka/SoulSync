@@ -492,7 +492,8 @@ export function AdlQuarantineRow({
 
   // the track is already in the library: this copy is a spare, so Delete leads
   const primary = owned ? (
-    <DlButton primary onClick={handlers.onDelete}>
+    // never the green of Approve: it sits in the same place on the next row (#3105)
+    <DlButton danger onClick={handlers.onDelete}>
       {t('common.action.delete', { defaultValue: 'Delete' })}
     </DlButton>
   ) : (
@@ -756,8 +757,11 @@ export function AdlQuarantineList({
   onDeleteGroup?: (entry: AdlQuarantineEntry, count: number | null) => void;
 }) {
   const { t } = useTranslation();
+  // with a group in the list every track leaves room for the fold arrow, so the
+  // covers line up (#3105)
+  const folds = groups.some((group) => group.members.length > 1);
   return (
-    <div className="dlc-list">
+    <div className={`dlc-list dlc-qlist${folds ? ' dlc-qlist-folds' : ''}`}>
       {groups.map((group) => {
         const [first, ...rest] = group.members;
         if (!first) return null;
@@ -789,7 +793,7 @@ export function AdlQuarantineList({
               defaultValue_other: '{{count}} attempts',
             });
         return (
-          <div className="dlc-sub-group" key={groupKey}>
+          <div className="dlc-sub-group dlc-qgroup" key={groupKey}>
             <div
               className="dlc-qhead"
               role="button"
@@ -839,18 +843,18 @@ export function AdlQuarantineList({
                   >
                     {attemptsText}
                   </span>
+                  {owned ? (
+                    <span className="dlc-owned">
+                      {DlIcon.check}
+                      {t('downloads.review.inLibrary', { defaultValue: 'In your library' })}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="dlc-sub">
                   {[first.expected_artist, reasons].filter(Boolean).join(' · ')}
                 </div>
               </div>
               <div className="dlc-acts">
-                {owned ? (
-                  <span className="dlc-owned">
-                    {DlIcon.check}
-                    {t('downloads.review.inLibrary', { defaultValue: 'In your library' })}
-                  </span>
-                ) : null}
                 {onDeleteGroup ? (
                   <DlButton
                     data-group-key={groupKey}

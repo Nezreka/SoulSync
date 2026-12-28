@@ -141,5 +141,6 @@ export function usePageRows({
     </div>
   );
 
-  return { rows: layout.rows.filter((r) => r.on), editor, customize };
+  const rows = useMemo(() => layout.rows.filter((r) => r.on), [layout.rows]);
+  return { rows, editor, customize };
 }

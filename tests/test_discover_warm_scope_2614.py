@@ -117,3 +117,18 @@ def test_a_buffering_player_can_delay_warmup_but_never_forever(monkeypatch):
     assert not warm_scope.wait_for_quiet(sleep=sleep, clock=lambda: clock[0])
     assert set(checks) == {governor.HEAVY}
     assert 2 <= clock[0] <= 2 + warm_scope.BUSY_POLL_SECONDS
+
+
+def test_warmer_defers_once_per_sweep_with_a_deadline(monkeypatch):
+    from core.background_work import governor
+    elapsed = [0.0]
+
+    def sleep(seconds):
+        elapsed[0] += seconds
+
+    monkeypatch.setattr(governor, "playback_under_pressure", lambda: elapsed[0] < 1)
+    warm_scope.wait_for_playback(sleep=sleep, clock=lambda: elapsed[0])
+    assert elapsed[0] == governor.SAMPLE_SECONDS
+    monkeypatch.setattr(governor, "playback_under_pressure", lambda: True)
+    warm_scope.wait_for_playback(5, sleep=sleep, clock=lambda: elapsed[0])
+    assert elapsed[0] == governor.SAMPLE_SECONDS + 5

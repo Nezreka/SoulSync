@@ -2127,6 +2127,48 @@
     justify-self: center;
 }
 
+/* #3105: a single track and a group are the same kind of row. same ground, and
+   the cover starts where a group's does, past the room for its arrow */
+.dlc-qlist > .dlc-row {
+    background: var(--elev-a015);
+}
+
+.dlc-qlist > .dlc-row:hover,
+.dlc-qlist > .dlc-row-open {
+    background: var(--elev-a035);
+}
+
+.dlc-qlist-folds > .dlc-row {
+    padding-left: 40px;
+}
+
+/* the attempts hang under their track: further in than its cover, on the darker
+   ground, on a line that comes down from the cover */
+.dlc-qgroup > .dlc-row {
+    padding-left: 94px;
+}
+
+/* an open row's details keep under its text */
+.dlc-qgroup > .dlc-sheet {
+    position: relative;
+    padding-left: 78px;
+}
+
+.dlc-qlist-folds > .dlc-sheet {
+    padding-left: 24px;
+}
+
+.dlc-qgroup > .dlc-row::before,
+.dlc-qgroup > .dlc-sheet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 59px;
+    width: 2px;
+    background: var(--line-a12);
+}
+
 .dlc-compare {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
@@ -2214,8 +2256,33 @@
     }
 
     .dlc-qhead .dlc-acts {
-        grid-column: 2 / 4;
+        grid-column: 3 / 4;
         justify-content: flex-start;
+    }
+
+    /* the badges go under a long name instead of off the screen */
+    .dlc-qlist .dlc-title {
+        flex-wrap: wrap;
+        gap: 2px 8px;
+        white-space: normal;
+    }
+
+    .dlc-qgroup > .dlc-row {
+        padding-left: 58px;
+    }
+
+    .dlc-qgroup > .dlc-row::before {
+        left: 45px;
+    }
+
+    /* the details need the whole width of a phone */
+    .dlc-qgroup > .dlc-sheet,
+    .dlc-qlist-folds > .dlc-sheet {
+        padding-left: 0;
+    }
+
+    .dlc-qgroup > .dlc-sheet::before {
+        content: none;
     }
 
     .dlc-compare {

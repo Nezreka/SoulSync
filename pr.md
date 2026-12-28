@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. #3004 to #3101, with android app 1.0.27 and roku 0.3.27.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3105, with android app 1.0.27 and roku 0.3.27.
 
 ## before you update
 
@@ -82,6 +82,7 @@
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
+- **"delete all in your library"** in quarantine opens its dialog right away and counts in it, with a way to cancel, instead of a minute of nothing on a small machine (#3104). the covers line up, and the attempts hang under their song (#3105). thanks @lozog.
 - **a slash in a podcast's or audiobook's title** no longer makes folders, thanks @DaniilPak (#3004), and audiobook folders can carry the language with `$lang` and `$language` (#3098).
 - **a lossless copy that only has less silence at the end** isn't too short (#3028), a flac with a damaged last frame isn't downloaded over and over (#3029), and approving a song you have by now asks which copy stays (#3040).
 - **guests, brackets and two artists in one name.** (feat. x) and [feat. x] are left out of a search, a guest isn't added twice, and a name with a bracket in it isn't cut in half, thanks @dchaudhari7177 (#3033, #3038, #3041, #3042).
@@ -121,16 +122,81 @@
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
 - **russian** for the library, artist, wishlist, blocklist, downloads, import, stats and sample studio pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095).
 
-## memory and speed
+## speed and memory
 
-- **checks read a chunk at a time (#2936).** thirteen of them held every song's details until they were done: 6 gb for days on 312,000 songs.
-- **plex's played songs, not all of them.** every half hour every song was loaded to find the ones with a play, which took the server from 0.7 to 2.9 gb. the guide, chapter pictures and skip markers hold a fraction of what they did, and song analysis 135 mb between songs instead of 300 to 440.
-- **things that were never let go.** album groups, download locks, export jobs and more stayed in memory until a restart, thanks @Randomname653 (#3074 to #3080).
-- **rust where it counts.** matching, waveforms, tempo, key and skip markers run natively in docker, and everything still works without it (#3057, #3063, #3072).
-- **backups run in the background (#3091)** and make room for whoever is playing something, and so do scans (#3094).
-- **quicker pages.** a genre row on the music page took 2 to 5 seconds on 74,000 releases and takes 0.1 now, continue watching a fifth of its time, and the count of your formats, every half hour, about a second instead of 30.
-- **a library update** writes less, thanks @DCFrost (#3009, #3014), and **@rogerr90** keeps long jobs moving when musicbrainz doesn't answer (#3011, #3012).
+a big part of this release. **(real)** means measured on a real library: 350,000 songs, 74,000 releases and 226,000 episodes, or 430,000 songs for the plex updates. the other numbers come from generated test data, so yours will differ. matching, song analysis, markers and stats were compared with the old way and give the same answers.
+
+**pages**
+
+- **a genre row on the music page** opens in 0.1 seconds, it was 2 to 5 (real). search and the letter bar ask the library once instead of twice.
+- **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
+- **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
+- **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
+- **the first page** loads 384 kb less. the guides come when you open help.
+- **popular picks** on discover finds what you own through an index. it read every song before.
+- **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
+- **playlists on the web** only redraw the row that changed (#3102), and a cover that several devices ask for at once is made once.
+
+**the guide and music channels**
+
+- **top tracks** are found about 88 times faster, the rows of the guide 18 times and playlist matches 1.3 times (on a copy of a library, #3091).
+- **nobody waits for a refresh.** a channel you use is made new shortly before it runs out, and the saved answer is there until the new one is (#3091, #3094).
+- **the guide asks for less.** a show with 1,000 episodes is 88 kb instead of 299 and there in a third of the time, and a refresh with nothing new is noticed in 1 ms instead of 26 (#3102).
+- **mood channels** group their songs in 1 ms instead of 9 (#3094).
+- **it stays small.** a day points at its titles instead of copying 265,000 of them for one profile (#2936), a channel keeps eight days and not every day you looked at, and what discover saves is held to 32 mb (#3094).
+
+**playing**
+
+- **a song that has to be converted** starts in seconds on a busy drive, one took 33 (real).
+- **a film that can play as it is** is no longer converted after three minutes or a skip, so the server does next to nothing for it.
+- **a film with picture subtitles** doesn't start its converter twice.
+- **two devices on one song** look at the file once, and a full cache makes room 15 times faster (#3084).
+- **a stream nobody watches anymore** is closed right away, and slow shares can't pile up read ahead (#3094).
+- **a slow or metered connection** can get a song in a smaller size, made once and kept.
+
+**library updates and scans**
+
+- **an update with nothing new in plex** read 121 artists and 6,997 songs again and wrote 600 mb, every time. now it reads none and writes nothing (real), thanks @DCFrost (#3009, #3014).
+- **plex plays.** every half hour every song was loaded to find the ones with a play, which took the server from 0.7 to 2.9 gb. plex picks them out now, a page at a time (real, #2936).
+- **a rescan** opens a file once for its tags and loudness and asks the database less for each song, and the tag queue after an import holds 38 mb instead of 248 for 100,000 files (#3057, #3063).
+- **watching folders** takes 40 % less time, and a repeat look waits while the server is busy, an hour at most (#3063).
+- **artist pictures** use one connection for a whole round instead of a new one each time, with a fraction of the cpu (#3084).
+- **a match that was refused** isn't asked for again every few seconds.
+
+**search and matching**
+
+- **rust where it counts.** 2,500 soulseek results are scored in 1.1 seconds instead of 2.1. inside that, cleaning up 5,000 names went from 105 ms to 2, comparing 5,000 titles from 257 to 13 and 5,000 artists from 276 to 12 (#3057, #3063). it's in the docker image, optional everywhere else, and everything works without it.
+- **holiday music** is found with one search a word, not 34 a song.
+
+**song analysis**
+
+- **what to analyse next** is found in 0.5 seconds instead of 4.8 (real, #3103).
+- **it holds 135 mb between songs** instead of 300 to 440, and the first song after an update takes 4 seconds, not 49 (real, #2936).
+- **a waveform** of a ten minute song takes 0.6 seconds instead of 1, and 50 mb instead of 453. a 15 minute song is analysed with 426 mb instead of 575 (#3057).
+- **comparing a song with every key** is several hundred times faster, and tempo has a native part too (#3063).
+- **songs that sound alike** need 13 % less memory to line up (#3103).
+
+**skip markers, thumbnails and subtitles**
+
+- **finding a shared intro** is 5 times faster, recaps 3.5, credits 7 and picking subtitles 4 (#3072).
+- **a 45 minute episode** needs 168 mb instead of 364 while its recap is looked for (#3072), and 7 instead of 228 for its loudness (#2936).
+- **thumbnails and chapter pictures.** seeing that nothing is left takes 0.3 seconds instead of 2.7 with 20,000 films (#3072), and the library isn't listed again every minute while somebody watches.
+- **the video workers** find what's next in 0.14 seconds instead of 1.4 on 9,000 films (real).
+
+**maintenance and backups**
+
+- **thirteen checks** held every song's details until they were done, 6 gb for days on 312,000 songs. they read a few thousand at a time now (real, #2936).
+- **backups run in the background**, with their progress, and make room for whoever is playing something (#3091). they're quicker when nobody is, and moving a file to another drive takes half the memory (#3094).
+- **scans and discover's preparing** wait for somebody who's playing something (#3094, #3102).
+- **long jobs keep moving** when musicbrainz doesn't answer, and short ones don't wait for hours behind them, thanks @rogerr90 (#3011, #3012).
+
+**things that were never let go**
+
+- album groups, download locks, finished exports, beatport lookups, processed downloads and settled usenet jobs stayed in memory until a restart, thanks @Randomname653 (#3076 to #3080, #3087).
+- beatport saves each track once instead of twice, and you choose how long the discovery pool keeps a song. a shorter time makes backups smaller too, thanks @savemosca (#3068, #3069).
+
+**to see it yourself**, the debug info has timings for playing, the guide and the database, a slow database names who waited, and `docs/server-performance.md` says how to measure (#3084, #3091, #3102).
 
 ## thanks
 
-pull requests from **@PapaBearDoes**, **@nick2000713**, **@Randomname653**, **@fenihx**, **@savemosca**, **@rogerr90**, **@DCFrost**, **@dchaudhari7177**, **@edy80**, **@alex00010**, **@Aarpit688**, **@zuromu**, **@adityaanikam**, **@lucifer-135**, **@DaniilPak**, **@ds1s1s1** and **@imanhaikal**. reports from @PfannkuchenWolf, who filed more than anyone again, @the-hang-man, @acarlson33, @QT3496, @jeanpantaleon, @Aroy-Art, @MFMiki, @SeadogsBooty and everyone on discord.
+pull requests from **@PapaBearDoes**, **@nick2000713**, **@Randomname653**, **@fenihx**, **@savemosca**, **@rogerr90**, **@DCFrost**, **@dchaudhari7177**, **@edy80**, **@alex00010**, **@Aarpit688**, **@zuromu**, **@adityaanikam**, **@lucifer-135**, **@DaniilPak**, **@ds1s1s1** and **@imanhaikal**. reports from @PfannkuchenWolf, who filed more than anyone again, @the-hang-man, @acarlson33, @QT3496, @jeanpantaleon, @Aroy-Art, @MFMiki, @SeadogsBooty, @lozog and everyone on discord.

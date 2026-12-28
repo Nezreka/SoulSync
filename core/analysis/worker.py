@@ -143,13 +143,15 @@ def wanted_files(conn, *, limit: Optional[int] = None, now: Optional[float] = No
         return out
     # a playlist's link is the server's id or the catalogue's, by who wrote it
     # (discovery/sync). read the wrong way it names some other song of the
-    # library, which only has its turn early
+    # library, which only has its turn early.
+    # Keep songs on the outside of the join. Otherwise ORDER BY + LIMIT
+    # can walk every file backwards when the playlist is already analysed.
     rows = conn.execute(
         f"""WITH links AS (SELECT DISTINCT CAST(json_extract(extra_data, '$.library_track_id') AS TEXT) AS link
                              FROM mirrored_playlist_tracks WHERE json_valid(extra_data)),
                  songs AS (SELECT t.id FROM links JOIN lib2_tracks t ON t.legacy_track_id = links.link
                            UNION SELECT t.id FROM links JOIN lib2_tracks t ON t.id = CAST(links.link AS INTEGER))
-            SELECT f.id FROM songs JOIN lib2_track_files f ON f.track_id = songs.id
+            SELECT f.id FROM songs CROSS JOIN lib2_track_files f ON f.track_id = songs.id
               LEFT JOIN lib2_music_analysis a ON a.track_id = songs.id
              WHERE {need} ORDER BY f.id DESC LIMIT :limit""", params).fetchall()
     known = set(out)

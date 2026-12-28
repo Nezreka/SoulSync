@@ -9,6 +9,8 @@
 
 import { fireEvent, render } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdlQuarantineEntry } from '@/routes/active-downloads/-adl.types';
@@ -107,6 +109,23 @@ describe('the quarantine group row', () => {
     // One candidate is not a group; it already has a Delete of its own.
     const { container } = renderList([{ key: 'g', members: [entry('q1')] }], vi.fn());
     expect(container.querySelector('.dlc-qhead')).toBeNull();
+  });
+
+  it('leaves room for the fold arrow on every track once one of them has it (#3105)', () => {
+    const lone = renderList([{ key: 'a', members: [entry('q1')] }]).container;
+    expect(lone.querySelector('.dlc-list')?.className).toBe('dlc-list dlc-qlist');
+    const mixed = renderList([
+      { key: 'a', members: [entry('q1')] },
+      { key: 'b', members: [entry('q2'), entry('q3')] },
+    ]).container;
+    expect(mixed.querySelector('.dlc-list')?.className).toContain('dlc-qlist-folds');
+    // same distance from the edge: a head's padding, arrow and gap, a row's padding
+    const css = readFileSync(resolve(process.cwd(), 'static/downloads-premier.css'), 'utf8');
+    const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split('}')[0] ?? '';
+    expect(rule('.dlc-qhead')).toContain('grid-template-columns: 14px 40px');
+    expect(rule('.dlc-qhead')).toContain('gap: 14px');
+    expect(rule('.dlc-qhead')).toContain('padding: 12px 16px 12px 12px');
+    expect(rule('.dlc-qlist-folds > .dlc-row')).toContain('padding-left: 40px');
   });
 
   it('shows no group delete when the page does not wire one', () => {

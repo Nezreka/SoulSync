@@ -316,6 +316,35 @@ def count_quarantine_entries(quarantine_dir: str) -> int:
         return 0
 
 
+def _entry_names(quarantine_dir: str) -> Dict[str, str]:
+    """{entry id: file name} of what is held right now, from one look at the folder"""
+    if not quarantine_dir or not os.path.isdir(quarantine_dir):
+        return {}
+    return {_entry_id_from_filename(name): name for name in os.listdir(quarantine_dir)
+            if name.endswith(_QUARANTINE_SUFFIX) and os.path.isfile(os.path.join(quarantine_dir, name))}
+
+
+def quarantine_entry_ids(quarantine_dir: str, *, trigger: str = "", approvable: bool = False) -> List[str]:
+    """The ids of everything held, newest first: all of it, what one check
+    stopped, or what can be approved with one click.
+
+    For "delete all <kind>" and "approve all", which have to know the whole
+    list. All of it is a listdir and reads no sidecar."""
+    names = _entry_names(quarantine_dir)
+    ids = sorted(names, reverse=True)
+    if not trigger and not approvable:
+        return ids
+    held = (_build_quarantine_entry(quarantine_dir, names[entry_id]) for entry_id in ids)
+    return [entry["id"] for entry in held
+            if (not trigger or entry["trigger"] == trigger) and (not approvable or entry["has_full_context"])]
+
+
+def quarantine_entries_by_id(quarantine_dir: str, entry_ids: List[str]) -> List[Dict[str, Any]]:
+    """These entries, in this order. One that is gone by now is left out."""
+    names = _entry_names(quarantine_dir)
+    return [_build_quarantine_entry(quarantine_dir, names[entry_id]) for entry_id in entry_ids if entry_id in names]
+
+
 def _build_quarantine_entry(quarantine_dir: str, name: str) -> Dict[str, Any]:
     """Build one entry dict for a `.quarantined` file name."""
     full_path = os.path.join(quarantine_dir, name)

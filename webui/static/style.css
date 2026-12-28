@@ -6404,6 +6404,25 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
     white-space: pre-line;
 }
 
+/* what it asks about is still being looked up (showConfirmAfterCheck) */
+#confirm-modal-message.is-checking::before {
+    content: "";
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    margin-right: 10px;
+    vertical-align: -1px;
+    border: 2px solid var(--line-a15);
+    border-top-color: rgb(var(--accent-rgb));
+    border-radius: var(--radius-circle);
+    animation: spin 0.9s linear infinite;
+}
+
+#confirm-modal-confirm:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
 .confirm-modal-actions {
     padding: 16px 24px 20px 24px;
     border-top: 1px solid rgba(var(--accent-rgb), 0.1);

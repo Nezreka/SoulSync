@@ -10253,7 +10253,7 @@ class VideoDatabase:
             f"WHERE lt.{owner_col}=? ORDER BY g.name", (owner_id,)).fetchall()
         return [r["name"] for r in rows]
 
-    def show_detail(self, show_id: int, watcher=None) -> dict | None:
+    def show_detail(self, show_id: int, watcher=None, *, guide=False) -> dict | None:
         """Full TV-show detail: the show + its seasons → episodes tree, with
         owned/total roll-ups. Drives the (isolated) video show-detail page.
         ``watcher``: whose watch state to read (see _watch_cols)."""
@@ -10263,12 +10263,13 @@ class VideoDatabase:
             show = conn.execute("SELECT * FROM shows WHERE id=?", (show_id,)).fetchone()
             if not show:
                 return None
-            genres = self._genres_for(conn, "show_genres", "show_id", show_id)
-            credits = self._credits_for(conn, "show_id", show_id)
-            seasons = conn.execute(
-                "SELECT id, season_number, title, overview, "
-                "(poster_url IS NOT NULL AND poster_url<>'') AS has_poster "
-                "FROM seasons WHERE show_id=? ORDER BY season_number", (show_id,)).fetchall()
+            if not guide:
+                genres = self._genres_for(conn, "show_genres", "show_id", show_id)
+                credits = self._credits_for(conn, "show_id", show_id)
+                seasons = conn.execute(
+                    "SELECT id, season_number, title, overview, "
+                    "(poster_url IS NOT NULL AND poster_url<>'') AS has_poster "
+                    "FROM seasons WHERE show_id=? ORDER BY season_number", (show_id,)).fetchall()
             # the same show split in two by the media server (Plex keeps
             # "Big Brother (AU)" and "Big.Brother.(AU)" on two drives as two
             # shows): one tmdb id, two rows. each page counts the other's
@@ -10281,17 +10282,26 @@ class VideoDatabase:
                     (show["tmdb_id"], show_id)).fetchall()]
             ids = [show_id] + siblings
             marks = ",".join("?" * len(ids))
-            rows = conn.execute(
-                "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
-                "e.runtime_minutes, e.rating, e.monitored, e.has_file, e.added_at, "
-                f"{pc} AS play_count, {lv} AS last_viewed_at, {vo} AS view_offset_ms, "
-                "(e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
-                # A server may hold several COPIES of one episode — surface them.
-                "(SELECT COUNT(*) FROM media_files f WHERE f.episode_id=e.id) AS versions, "
-                "(SELECT f.resolution FROM media_files f WHERE f.episode_id=e.id "
-                "  ORDER BY f.size_bytes DESC LIMIT 1) AS resolution "
-                f"FROM episodes e{join} WHERE e.show_id IN ({marks}) "  # noqa: S608 - placeholders only
-                "ORDER BY e.season_number, e.episode_number", tuple(ids)).fetchall()
+            if guide:
+                # Marathons use the same sibling selection as the detail
+                # page but need no watch state or per-episode file queries.
+                from database.packed_rows import packed_dicts
+                rows = packed_dicts(conn,
+                    "SELECT id, show_id, season_number, episode_number, title, runtime_minutes, has_file "
+                    f"FROM episodes WHERE show_id IN ({marks}) "  # noqa: S608
+                    "ORDER BY season_number, episode_number", tuple(ids))
+            else:
+                rows = conn.execute(
+                    "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
+                    "e.runtime_minutes, e.rating, e.monitored, e.has_file, e.added_at, "
+                    f"{pc} AS play_count, {lv} AS last_viewed_at, {vo} AS view_offset_ms, "
+                    "(e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
+                    # A server may hold several COPIES of one episode — surface them.
+                    "(SELECT COUNT(*) FROM media_files f WHERE f.episode_id=e.id) AS versions, "
+                    "(SELECT f.resolution FROM media_files f WHERE f.episode_id=e.id "
+                    "  ORDER BY f.size_bytes DESC LIMIT 1) AS resolution "
+                    f"FROM episodes e{join} WHERE e.show_id IN ({marks}) "  # noqa: S608 - placeholders only
+                    "ORDER BY e.season_number, e.episode_number", tuple(ids)).fetchall()
         finally:
             conn.close()
 
@@ -10312,6 +10322,16 @@ class VideoDatabase:
         eps = sorted(picked.values(), key=lambda r: (r["season_number"], r["episode_number"]))
 
         by_season: dict = {}
+        if guide:
+            for e in eps:
+                if e["has_file"]:
+                    by_season.setdefault(e["season_number"], []).append({
+                        "id": e["id"], "episode_number": e["episode_number"],
+                        "title": e["title"], "runtime_minutes": e["runtime_minutes"], "owned": True})
+            return {"id": show["id"], "title": show["title"], "tmdb_id": show["tmdb_id"],
+                    "content_rating": show["content_rating"], "has_poster": bool(show["poster_url"]),
+                    "seasons": [{"season_number": no, "episodes": items} for no, items in by_season.items()]}
+
         for e in eps:
             by_season.setdefault(e["season_number"], []).append({
                 "id": e["id"], "episode_number": e["episode_number"],
@@ -16386,15 +16406,17 @@ class VideoDatabase:
                         sargs = list(seasons)
                     base = ("FROM video_wishlist WHERE kind='episode' AND profile_id=? AND tmdb_id=?"
                             + sfilter)
-                    wanted = conn.execute(
-                        f"SELECT COUNT(*) {base} AND {open_} AND NOT {has_ep_file}",
-                        [pid, tid, *sargs]).fetchone()[0]
-                    upgrading = conn.execute(
-                        f"SELECT COUNT(*) {base} AND {open_} AND {has_ep_file}",
-                        [pid, tid, *sargs]).fetchone()[0]
-                    failed = conn.execute(
-                        f"SELECT COUNT(*) {base} AND status='failed' AND NOT {has_ep_file}",
-                        [pid, tid, *sargs]).fetchone()[0]
+                    # One scan of this profile's wishes, checking the library
+                    # once per outstanding episode even for upgrade searches.
+                    wanted, upgrading, failed = conn.execute(
+                        f"""WITH wishes AS MATERIALIZED (
+                                SELECT status, {has_ep_file} AS owned
+                                {base} AND status != 'downloaded'
+                            )
+                            SELECT COUNT(*) FILTER (WHERE {open_} AND NOT owned),
+                                   COUNT(*) FILTER (WHERE {open_} AND owned),
+                                   COUNT(*) FILTER (WHERE status='failed' AND NOT owned)
+                            FROM wishes""", [pid, tid, *sargs]).fetchone()
                     efilter = (" AND e.season_number IN (%s)" % ",".join("?" * len(seasons))
                                if seasons else "")
                     owned = conn.execute(
@@ -16444,36 +16466,68 @@ class VideoDatabase:
 
     def request_search_state(self, kind, tmdb_id, *, profile_id, season_number=None,
                              episode_number=None) -> dict:
-        """one request's wishlist rows that are still wanted, summed up for the
-        Requests page (#2467): how many, how many aren't out yet, the most
-        fruitless searches in a row, the last search, and the newest reason a
-        found release was turned down."""
-        wk = "movie" if kind == "movie" else "episode"
-        where = ("kind=? AND tmdb_id=? AND profile_id=? AND awaiting_selection=0 "
-                 "AND status NOT IN ('downloaded','failed')")
-        args: list = [wk, int(tmdb_id), int(profile_id)]
-        if kind == "episode":
-            where += " AND season_number=? AND episode_number=?"
-            args += [int(season_number or 0), int(episode_number or 0)]
+        """Search progress for a single title, using the same rules as the page."""
+        return self.request_search_states([{
+            "kind": kind, "tmdb_id": tmdb_id, "profile_id": profile_id,
+            "season_number": season_number, "episode_number": episode_number,
+        }])[0]
+
+    def request_search_states(self, rows) -> list:
+        """One checkout per page. Keep the request position, including duplicates.
+
+        Separate the three shapes so SQLite can use the movie and episode
+        partial indexes, including both episode coordinates for a single ask.
+        A show's search history, as before, covers the whole show's open wishes.
+        """
+        groups = {"movie": [], "show": [], "episode": []}
+        results = []
+        for i, row in enumerate(rows):
+            results.append({})
+            kind = row["kind"] if row["kind"] in ("movie", "episode") else "show"
+            groups[kind].append((i, int(row.get("profile_id") or 1), int(row["tmdb_id"]),
+                                 int(row.get("season_number") or 0) if kind == "episode" else 0,
+                                 int(row.get("episode_number") or 0) if kind == "episode" else 0))
+        if not results:
+            return results
         conn = self._get_connection()
         try:
-            row = conn.execute(
-                "SELECT COUNT(*) AS wanted, "
-                "COALESCE(SUM(CASE WHEN status='monitored' OR (kind='episode' AND air_date IS NOT NULL "
-                "  AND air_date != '' AND date(air_date) > date('now')) THEN 1 ELSE 0 END), 0) AS unreleased, "
-                "COALESCE(MAX(search_attempts), 0) AS searches, MAX(last_search_at) AS last_search_at "
-                "FROM video_wishlist WHERE " + where, args).fetchone()
-            why = conn.execute(
-                "SELECT last_refusal FROM video_wishlist WHERE " + where +
-                " AND COALESCE(last_refusal, '') != '' ORDER BY last_search_at DESC LIMIT 1", args).fetchone()
-            out = dict(row) if row else {}
-            out["refusal"] = why[0] if why else None
-            return out
+            for kind, group in groups.items():
+                if not group:
+                    continue
+                media = "movie" if kind == "movie" else "episode"
+                match = (f"w.kind='{media}' AND w.tmdb_id=q.tid AND w.profile_id=q.pid "
+                         "AND w.awaiting_selection=0 AND w.status NOT IN ('downloaded','failed')")
+                if kind == "episode":
+                    match += " AND w.season_number=q.sn AND w.episode_number=q.en"
+                # The latest refusal can be older than the latest search.
+                # Keep the indexed lookup independent of the aggregate.
+                # Five binds per request. Stay below SQLite's older 999 limit.
+                for start in range(0, len(group), 128):
+                    batch = group[start:start + 128]
+                    values = ",".join(["(?,?,?,?,?)"] * len(batch))
+                    query = f"""
+                        WITH q(pos,pid,tid,sn,en) AS (VALUES {values})
+                        SELECT q.pos, COUNT(w.id) AS wanted,
+                               SUM(CASE WHEN w.status='monitored' OR
+                                   (w.kind='episode' AND date(w.air_date)>date('now'))
+                                   THEN 1 ELSE 0 END) AS unreleased,
+                               COALESCE(MAX(w.search_attempts), 0) AS searches,
+                               MAX(w.last_search_at) AS last_search_at,
+                               (SELECT w.last_refusal FROM video_wishlist w
+                                 WHERE {match} AND COALESCE(w.last_refusal,'')!=''
+                                 ORDER BY w.last_search_at DESC LIMIT 1) AS refusal
+                          FROM q LEFT JOIN video_wishlist w ON {match}
+                         GROUP BY q.pos
+                    """
+                    for found in conn.execute(query, [v for key in batch for v in key]):
+                        state = dict(found)
+                        pos = state.pop("pos")
+                        results[pos] = state
         except sqlite3.Error:
-            logger.exception("request_search_state failed")
-            return {}
+            logger.exception("request_search_states failed")
         finally:
             conn.close()
+        return results
 
     # ── approved requests held for a release pick (#2199) ───────────────
     # video_requests.acquisition = 'manual' on the approved rows, and their

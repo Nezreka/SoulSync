@@ -495,8 +495,8 @@ def live_claimed_file_ids(conn: sqlite3.Connection, *, now: Optional[float] = No
 
 def live_job_for_worker(db, worker_id: int, *, now: float) -> Optional[sqlite3.Row]:
     """the one job this worker currently holds a live lease on, if any
-    (design §5.2: a worker holds one job at a time; the server never
-    offers it a second until the first is finished or released)."""
+    (design §5.2: a worker holds one job at a time; asking again gets
+    it that same one until it is finished or released)."""
     with db._get_connection() as conn:
         ensure_tables(conn.cursor())
         return conn.execute(

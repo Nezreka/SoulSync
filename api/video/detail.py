@@ -481,17 +481,20 @@ def register_routes(bp):
         from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
         from core.video.watch_scope import current_watcher
         watcher = current_watcher()
-        data = get_video_db().show_detail(show_id, watcher=watcher.rows)
+        db = get_video_db()
+        guide = request.args.get("view") == "guide"
+        data = db.show_detail(show_id, guide=True) if guide else db.show_detail(show_id, watcher=watcher.rows)
         if not data:
             return jsonify({"error": "not found"}), 404
-        data["hands_off"] = get_video_db().is_hands_off("show", show_id)
-        data = _mark_anime(get_video_db(), data, data.get("tmdb_id"))
-        _mark_wanted_episodes(get_video_db(), data)
+        if not guide:
+            data["hands_off"] = db.is_hands_off("show", show_id)
+            data = _mark_anime(db, data, data.get("tmdb_id"))
+            _mark_wanted_episodes(db, data)
         from .library import _display_titles
-        _display_titles(get_video_db(), "show", [data])
-        # a profile with no watch state of its own gets no watched toggle (#1941)
-        data["can_mark_watched"] = watcher.can_mark
-        _episode_places(data, watcher)
+        _display_titles(db, "show", [data])
+        if not guide:
+            data["can_mark_watched"] = watcher.can_mark
+            _episode_places(data, watcher)
         # kids profiles: over the cap (or unrated) is a hard no. an anime show
         # is held to the anime rows
         cap = video_cap()

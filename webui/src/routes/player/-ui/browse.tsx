@@ -83,10 +83,6 @@ function todays<T>(items: readonly T[], salt: string): T[] {
   return seededShuffle(items, hashSeed(`${salt}|${dayKey(new Date())}`));
 }
 
-function topGenres(items: readonly { genres: string[] }[], n: number): string[] {
-  return genresOf(items).slice(0, n);
-}
-
 function TmdbRail({
   title,
   items,
@@ -217,9 +213,9 @@ export function titleIdOf(card: { href?: string }): number | null {
 }
 
 /** is this card one of these titles (a library page's own) */
-export function inTitles(card: { href?: string }, titles: readonly { id: number }[]): boolean {
+export function inTitles(card: { href?: string }, titles: ReadonlyMap<number, unknown>): boolean {
   const id = titleIdOf(card);
-  return id !== null && titles.some((t) => t.id === id);
+  return id !== null && titles.has(id);
 }
 
 export function VideoForYou({
@@ -237,6 +233,8 @@ export function VideoForYou({
   library?: { id: number; name: string };
 }) {
   const items: (CatalogMovie | CatalogShow)[] = kind === 'movie' ? movies : shows;
+  const itemById = useMemo(() => new Map(items.map((x) => [x.id, x])), [items]);
+  const genres = useMemo(() => genresOf(items), [items]);
   const base = kind === 'movie' ? '/player/movies' : '/player/tv';
   // carried on every link back into this page's library tab
   const inLibrary = library ? `&library=${library.id}` : '';
@@ -244,16 +242,16 @@ export function VideoForYou({
     page: `${kind === 'movie' ? 'movies' : 'tv'}${library ? `:lib:${library.id}` : ''}`,
     name: library?.name ?? (kind === 'movie' ? 'Movies' : 'TV Shows'),
     fallback: kind === 'movie' ? MOVIE_ROWS : SHOW_ROWS,
-    movieGenres: kind === 'movie' ? genresOf(movies) : [],
-    showGenres: kind === 'show' ? genresOf(shows) : [],
+    movieGenres: kind === 'movie' ? genres : [],
+    showGenres: kind === 'show' ? genres : [],
   });
   const on = useMemo(() => new Set(rows.map((r) => r.id)), [rows]);
 
   const started = useContinueWatching(kind === 'movie' ? ['movie:'] : ['episode:', 'show:']);
   // a library's own page only goes on with what is in that library
   const continuing = useMemo(
-    () => (library ? started.filter((c) => inTitles(c, items)) : started),
-    [started, library, items],
+    () => (library ? started.filter((c) => inTitles(c, itemById)) : started),
+    [started, library, itemById],
   );
   const forYou = useQuery({
     ...discoverForYouQuery(),
@@ -268,7 +266,6 @@ export function VideoForYou({
     () => (library ? new Map() : titleCopies(movies, shows, libraries ?? [])),
     [library, movies, shows, libraries],
   );
-  const itemById = useMemo(() => new Map(items.map((x) => [x.id, x])), [items]);
   const card = (x: CatalogMovie | CatalogShow) =>
     kind === 'movie' ? movieCard(x as CatalogMovie) : showCard(x as CatalogShow);
 
@@ -306,10 +303,13 @@ export function VideoForYou({
         list.slice(0, 48).map((x) => ({ ...card(x), key: `${id}:${x.id}` })),
         copies,
       ).slice(0, 24);
-    const byAdded = items
-      .slice()
-      .sort((a, b) => ((a.added_at ?? '') < (b.added_at ?? '') ? 1 : -1));
-    const byRating = items.slice().sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    const byAdded = on.has('recent')
+      ? items.slice().sort((a, b) => ((a.added_at ?? '') < (b.added_at ?? '') ? 1 : -1))
+      : [];
+    const byRating =
+      on.has('top-rated') || on.has('top-10')
+        ? items.slice().sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
+        : [];
     out.recent = [
       {
         title: 'Recently added',
@@ -337,7 +337,9 @@ export function VideoForYou({
     ];
     // a year or more on the shelf: worth another look
     const cutoff = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const older = items.filter((x) => (x.added_at ?? '') && (x.added_at ?? '') < cutoff);
+    const older = on.has('rediscover')
+      ? items.filter((x) => (x.added_at ?? '') && (x.added_at ?? '') < cutoff)
+      : [];
     out.rediscover = [
       { title: 'Rediscover', cards: cards('again', todays(older, `${kind}-rediscover`)) },
     ];
@@ -352,13 +354,17 @@ export function VideoForYou({
       ),
       more: { to: `${base}?tab=library&genre=${encodeURIComponent(g)}${inLibrary}` },
     });
-    out.genres = topGenres(items, 3)
+    out.genres = (on.has('genres') ? genres.slice(0, 3) : [])
       .map(genreShelf)
       .filter((x) => x.cards.length >= 4);
-    for (const g of genresOf(items)) out[`genre:${kind}:${g}`] = [genreShelf(g)];
+    for (const g of genres) {
+      const id = `genre:${kind}:${g}`;
+      if (on.has(id)) out[id] = [genreShelf(g)];
+    }
 
     const year = new Date().getFullYear();
     for (const [id, title, test] of shelfRules(kind, year)) {
+      if (!on.has(id)) continue;
       const picked = items.filter(test);
       // the newest first where the row is about being new; a fresh handful a day otherwise
       const ordered =
@@ -372,7 +378,7 @@ export function VideoForYou({
       out[id] = [{ title, cards: cards(id, ordered) }];
     }
 
-    if (kind === 'movie') {
+    if (kind === 'movie' && on.has('decades')) {
       const decades = [...grouped(items, (x) => decadeOf(x.year)).entries()]
         .sort((a, b) => b[1].length - a[1].length)
         .slice(0, 3)
@@ -382,7 +388,7 @@ export function VideoForYou({
         cards: cards(`decade-${d}`, todays(group, `movie-decade-${d}`)),
         more: { to: `${base}?tab=library&decade=${d}${inLibrary}` },
       }));
-    } else {
+    } else if (kind === 'show' && on.has('top-network')) {
       const networks = [...grouped(shows, (x) => x.network).entries()].sort(
         (a, b) => b[1].length - a[1].length,
       );
@@ -404,7 +410,7 @@ export function VideoForYou({
     return out;
     // card and base follow kind
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, shows, kind, inLibrary, copies]);
+  }, [items, shows, kind, inLibrary, copies, on, genres]);
 
   const episodes = kind === 'show' && recentEpisodes ? recentEpisodeCards(recentEpisodes) : [];
 

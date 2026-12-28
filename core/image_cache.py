@@ -10,6 +10,7 @@ import re
 import sqlite3
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -166,7 +167,8 @@ class ImageCache:
         # arrives first flushes them.
         self._pending_registrations: dict[str, tuple[str, str, float]] = {}
         self._pending_registrations_since = 0.0
-        self._key_locks: dict[str, threading.RLock] = {}
+        # Only callers using or waiting for this key need to retain its lock.
+        self._key_locks = weakref.WeakValueDictionary()
         self._key_locks_lock = threading.Lock()
         # when the index was last rebuilt after corruption; a damaged file we
         # could not move aside must not have us rebuilding on every request
@@ -332,23 +334,35 @@ class ImageCache:
         if not row:
             raise ImageCacheError("Image cache key not found")
 
-        variant = _row_get(row, "variant")
-        if not variant:
+        if not _row_get(row, "variant"):
             if not row["original_url"]:
-                # re-indexed from disk after a rebuild: the file is known, the
-                # url is not until the page registers it again. serve the file.
                 return self._recovered(row, key)
+            # The lookup by key already read the original's index row.
+            if self.is_cacheable_url(row["original_url"]):
+                hit = self._fresh(row, key)
+                if hit:
+                    return hit
             return self.get_url(row["original_url"])
 
+        hit = self._fresh(row, key)
+        if hit:
+            return hit
+        with self._lock_for_key(key):
+            # A previous request can have finished the resize while we waited.
+            row = self._get_row(key)
+            if not row:
+                raise ImageCacheError("Image cache key not found")
+            return self._fresh(row, key) or self._build_variant(row, time.time())
+
+    def _fresh(self, row, key: str) -> Optional[CachedImage]:
         now = time.time()
-        if row["status"] == "ok" and row["file_path"]:
+        if row["status"] == "ok" and row["file_path"] and float(row["expires_at"] or 0) > now:
             path = Path(row["file_path"])
-            if path.exists() and float(row["expires_at"] or 0) > now:
+            if path.exists():
                 self._touch(key, now, row["last_accessed"])
                 return CachedImage(key, path, row["mime_type"] or "image/jpeg",
                                    int(row["size"] or 0), "hit")
-        with self._lock_for_key(key):
-            return self._build_variant(row, now)
+        return None
 
     def _recovered(self, row, key: str) -> CachedImage:
         path = Path(row["file_path"] or "")

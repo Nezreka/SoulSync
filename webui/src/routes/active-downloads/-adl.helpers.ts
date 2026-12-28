@@ -851,10 +851,13 @@ function triggerKind(trigger: string): QuarantineKind {
   };
 }
 
+/** the one kind that isn't what a check said, but what the library has by now */
+export const IN_LIBRARY_KIND = 'in_library';
+
 /** The copies already in the library, then one kind per trigger. */
 export const QUARANTINE_KINDS: QuarantineKind[] = [
   {
-    key: 'in_library',
+    key: IN_LIBRARY_KIND,
     get label() {
       return i18nT('downloads.helpers.kindInLibraryLabel', { defaultValue: 'in your library' });
     },

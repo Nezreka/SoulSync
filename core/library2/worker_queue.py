@@ -466,9 +466,11 @@ _READY_FROM_TEMP = {
     "artist": "NOT EXISTS (SELECT 1 FROM temp.lib2_q_unresolved u WHERE u.id = e.id)",
     "album": ("NOT EXISTS (SELECT 1 FROM temp.lib2_q_unresolved u "
               "WHERE u.id = e.primary_artist_id)"),
-    "track": ("NOT EXISTS (SELECT 1 FROM lib2_albums al "
-              "JOIN temp.lib2_q_unresolved u ON u.id = al.primary_artist_id "
-              "WHERE al.id = e.album_id)"),
+    # Walk only the unresolved artists' albums, once. A correlated
+    # NOT EXISTS looked up the parent album for every track in the library.
+    "track": ("(e.album_id IS NULL OR e.album_id NOT IN (SELECT al.id "
+              "FROM temp.lib2_q_unresolved u CROSS JOIN lib2_albums al "
+              "ON al.primary_artist_id = u.id))"),
 }
 
 
@@ -493,6 +495,7 @@ def _end_read(conn) -> None:
 
 def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
     from core.library2.artist_credit_gate import held_from_workers_sql
+    from core.library2.locks import unlocked_sql
 
     windows = tuple(sorted(_snapshot_windows))
     out: Dict[str, Dict[str, Any]] = {}
@@ -520,7 +523,7 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
             conn.execute(
                 f"INSERT INTO {ids} SELECT e.id FROM {table} e "
                 f"WHERE {owned_sql(entity_type, 'e', scope=ANY_OWNER)} "
-                f"{ready}AND {_unlocked(entity_type, 'e')}")
+                f"{ready}AND {unlocked_sql(entity_type, 'e', 'metadata', bulk=True)}")
             _end_read(conn)
             total = int(conn.execute(f"SELECT COUNT(*) FROM {ids}").fetchone()[0] or 0)
             # only picks the cheaper way to count below, both give the same

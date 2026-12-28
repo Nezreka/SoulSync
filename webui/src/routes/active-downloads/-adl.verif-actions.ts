@@ -23,6 +23,8 @@ import {
   quarantineDelete,
   quarantineDeleteMany,
   quarantineEntry,
+  quarantineIds,
+  quarantineIdsInLibrary,
   quarantinePlay,
   quarantineRecover,
   restoreDeletedFiles,
@@ -34,7 +36,7 @@ import {
   verificationPlay,
   verificationWrongSong,
 } from './-adl.api';
-import { type QuarantineKind, verificationHistoryId } from './-adl.helpers';
+import { IN_LIBRARY_KIND, type QuarantineKind, verificationHistoryId } from './-adl.helpers';
 import { ADL_DONE_STATUSES, ADL_REVIEW_STATUSES } from './-adl.types';
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
@@ -714,49 +716,72 @@ export async function quarantineDeleteGroup(
   }
 }
 
+const checkingQuarantine = () =>
+  i18nT('downloads.actions.checkingQuarantine', { defaultValue: 'Checking your quarantine…' });
+
 /** Stagger between bulk quarantine approvals — each spawns a re-import thread. */
 export const QUARANTINE_APPROVE_STAGGER_MS = 500;
 
 export async function approveAllQuarantine(
-  entries: AdlQuarantineEntry[],
   onDone: () => void,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<void> {
-  // Legacy sidecars cannot be one-click approved; say so rather than
-  // silently doing nothing.
-  const approvable = entries.filter((entry) => entry.has_full_context);
-  if (!approvable.length) {
-    toast(
-      i18nT('downloads.actions.noApprovableEntries', {
-        defaultValue: 'No one-click-approvable entries (legacy sidecars need Recover)',
+  let approvable: string[] = [];
+  const confirmed = await window.showConfirmAfterCheck?.(
+    {
+      title: i18nT('downloads.actions.approveQuarantinedFilesTitle', {
+        defaultValue: 'Approve Quarantined Files',
       }),
-      'info',
-    );
-    return;
-  }
-  const confirmed = await window.showConfirmDialog?.({
-    title: i18nT('downloads.actions.approveQuarantinedFilesTitle', {
-      defaultValue: 'Approve Quarantined Files',
-    }),
-    message: i18nT('downloads.actions.approveQuarantinedFilesMessage', {
-      count: approvable.length,
-      defaultValue_other:
-        'Approve and re-import all {{count}} quarantined files? They will be imported into the library marked human-verified. A song you have by now keeps the better of its two copies.',
-      defaultValue_one:
-        'Approve and re-import all {{count}} quarantined files? They will be imported into the library marked human-verified. A song you have by now keeps the better of its two copies.',
-    }),
-    confirmText: i18nT('downloads.actions.approveImportAll', {
-      defaultValue: 'Approve & Import All',
-    }),
-    cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
-  });
+      message: checkingQuarantine(),
+      confirmText: i18nT('downloads.actions.approveImportAll', {
+        defaultValue: 'Approve & Import All',
+      }),
+      cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
+    },
+    async ({ open }) => {
+      try {
+        approvable = await quarantineIds({ approvable: true });
+      } catch {
+        if (open())
+          toast(
+            i18nT('downloads.page.quarantineLoadFailedApproveCancelled', {
+              defaultValue:
+                "Couldn't load the full quarantine list — Approve All cancelled. Try again in a moment.",
+            }),
+            'error',
+          );
+        return null;
+      }
+      if (!approvable.length) {
+        // Legacy sidecars cannot be one-click approved; say so rather than
+        // silently doing nothing.
+        if (open())
+          toast(
+            i18nT('downloads.actions.noApprovableEntries', {
+              defaultValue: 'No one-click-approvable entries (legacy sidecars need Recover)',
+            }),
+            'info',
+          );
+        return null;
+      }
+      return {
+        message: i18nT('downloads.actions.approveQuarantinedFilesMessage', {
+          count: approvable.length,
+          defaultValue_other:
+            'Approve and re-import all {{count}} quarantined files? They will be imported into the library marked human-verified. A song you have by now keeps the better of its two copies.',
+          defaultValue_one:
+            'Approve and re-import all {{count}} quarantined files? They will be imported into the library marked human-verified. A song you have by now keeps the better of its two copies.',
+        }),
+      };
+    },
+  );
   if (!confirmed) return;
 
   let ok = 0;
   let kept = 0;
-  for (const entry of approvable) {
+  for (const id of approvable) {
     try {
-      const data = await quarantineApprove(entry.id);
+      const data = await quarantineApprove(id);
       if (data.success) ok += 1;
       if (data.kept_library_copy) kept += 1;
     } catch {
@@ -828,53 +853,98 @@ export async function clearAllQuarantine(
   onDone();
 }
 
+/** How many entries one library check asks about, so the dialog can count along. */
+export const LIBRARY_CHECK_SIZE = 100;
+
+/** The ids of one kind in the whole quarantine. Stops early once nobody waits for it. */
+async function idsOfKind(
+  kind: QuarantineKind,
+  say: (message: string) => void,
+  open: () => boolean,
+): Promise<string[]> {
+  if (kind.key !== IN_LIBRARY_KIND) return quarantineIds({ trigger: kind.key });
+  const all = await quarantineIds();
+  const found: string[] = [];
+  for (let i = 0; i < all.length && open(); i += LIBRARY_CHECK_SIZE) {
+    say(
+      i18nT('downloads.actions.checkingLibrary', {
+        defaultValue: 'Checking your library: {{done}} of {{total}} files…',
+        done: i,
+        total: all.length,
+      }),
+    );
+    found.push(...(await quarantineIdsInLibrary(all.slice(i, i + LIBRARY_CHECK_SIZE))));
+  }
+  return found;
+}
+
 /**
  * "Delete all <kind>" from the review menu: every entry of one kind in the
- * whole list. The confirm names the count, and exactly those ids go, so a file
- * quarantined while the dialog was open stays.
+ * whole list. The dialog opens at once and counts them (#3104), and exactly
+ * the ids it counted go, so a file quarantined since then stays.
  */
 export async function deleteQuarantineKind(
   kind: QuarantineKind,
-  entries: AdlQuarantineEntry[],
   onDone: () => void,
 ): Promise<void> {
-  const ids = entries.filter(kind.matches).map((entry) => entry.id);
-  if (!ids.length) {
-    toast(
-      i18nT('downloads.actions.noQuarantinedFileLeft', {
-        defaultValue: 'No quarantined file {{what}} is left',
-        what: kind.what,
+  let ids: string[] = [];
+  const confirmed = await window.showConfirmAfterCheck?.(
+    {
+      title: i18nT('downloads.review.deleteKind', {
+        defaultValue: 'Delete all {{label}}',
+        label: kind.label,
       }),
-      'info',
-    );
-    onDone();
-    return;
-  }
-  const n = ids.length;
-  const files = i18nT('downloads.actions.quarantinedFilesCount', {
-    count: n,
-    defaultValue_other: '{{count}} quarantined files',
-    defaultValue_one: '{{count}} quarantined file',
-  });
-  const confirmed = await window.showConfirmDialog?.({
-    title: i18nT('downloads.review.deleteKind', {
-      defaultValue: 'Delete all {{label}}',
-      label: kind.label,
-    }),
-    message: i18nT('downloads.actions.deleteKindMessage', {
-      defaultValue:
-        'This permanently deletes the {{files}} {{what}}, and their metadata sidecars. Cannot be undone.',
-      files,
-      what: kind.what,
-    }),
-    confirmText: i18nT('downloads.actions.deleteCount', {
-      defaultValue: 'Delete {{number}}',
-      number: n,
-    }),
-    cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
-    destructive: true,
-  });
+      message: checkingQuarantine(),
+      confirmText: i18nT('common.action.delete', { defaultValue: 'Delete' }),
+      cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
+      destructive: true,
+    },
+    async ({ say, open }) => {
+      try {
+        ids = await idsOfKind(kind, say, open);
+      } catch {
+        if (open())
+          toast(
+            i18nT('downloads.page.quarantineLoadFailedNothingDeleted', {
+              defaultValue:
+                "Couldn't load the full quarantine list, nothing was deleted. Try again in a moment.",
+            }),
+            'error',
+          );
+        return null;
+      }
+      if (!open()) return null;
+      if (!ids.length) {
+        toast(
+          i18nT('downloads.actions.noQuarantinedFileLeft', {
+            defaultValue: 'No quarantined file {{what}} is left',
+            what: kind.what,
+          }),
+          'info',
+        );
+        onDone();
+        return null;
+      }
+      return {
+        message: i18nT('downloads.actions.deleteKindMessage', {
+          defaultValue:
+            'This permanently deletes the {{files}} {{what}}, and their metadata sidecars. Cannot be undone.',
+          files: i18nT('downloads.actions.quarantinedFilesCount', {
+            count: ids.length,
+            defaultValue_other: '{{count}} quarantined files',
+            defaultValue_one: '{{count}} quarantined file',
+          }),
+          what: kind.what,
+        }),
+        confirmText: i18nT('downloads.actions.deleteCount', {
+          defaultValue: 'Delete {{number}}',
+          number: ids.length,
+        }),
+      };
+    },
+  );
   if (!confirmed) return;
+  const n = ids.length;
   try {
     const data = await quarantineDeleteMany(ids);
     if (data.success) {

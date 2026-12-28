@@ -15,6 +15,8 @@
       "approvedReimportingBulk": "Approved {{ok}}/{{total}} — re-importing as human-verified",
       "auditDataUnavailable": "Audit data not available",
       "auditLoadFailed": "Audit load failed",
+      "checkingLibrary": "Checking your library: {{done}} of {{total}} files…",
+      "checkingQuarantine": "Checking your quarantine…",
       "cleanOrphansMessage": "Remove review entries whose file no longer exists on disk (deleted, replaced, or re-downloaded elsewhere)? This removes only the stale log rows — it never deletes a file. It checks the filesystem first and refuses if your library looks offline.",
       "cleanOrphansTitle": "Clean orphaned entries",
       "cleanUp": "Clean up",

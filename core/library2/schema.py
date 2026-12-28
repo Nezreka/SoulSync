@@ -1810,6 +1810,34 @@ def repair_object_labels(cursor: Any) -> int:
     return fixed
 
 
+# The counters on the analysis and library pages should never read waveform
+# JSON or embedding blobs. The analysis tables are optional and migrate apart
+# from the library. Build their indexes here for populated installations.
+_ANALYSIS_INDEXES = (
+    ("sonic_embeddings", "idx_sonic_feature_version", "(feature_version)"),
+    ("lib2_music_analysis", "idx_analysis_success_version", "(feature_version) WHERE error IS NULL"),
+    ("lib2_music_analysis", "idx_analysis_failure_attempts", "(attempts) WHERE error IS NOT NULL"),
+)
+
+
+def ensure_analysis_indexes(cursor, *, empty_only=False, on_created=None, should_stop=None):
+    """Install on empty tables at creation, otherwise in the deferred backfill."""
+    for table, name, columns in _ANALYSIS_INDEXES:
+        if should_stop and should_stop():
+            return
+        if not cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                              (table,)).fetchone():
+            continue
+        if cursor.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                          (name,)).fetchone():
+            continue
+        if empty_only and cursor.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            continue
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {table}{columns}")
+        if on_created:
+            on_created()
+
+
 def _ensure_track_mood_index(cursor: Any) -> bool:
     """Group tagged tracks without reading every track's metadata."""
     if cursor.execute(
@@ -1903,6 +1931,24 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                 _commit()
         except Exception as exc:  # noqa: BLE001 - optional on an older schema
             logger.warning("Could not prepare the track mood index: %s", exc)
+
+    if not _stopped():
+        try:
+            # The existing partial play-count index omits the tracks this
+            # report needs most, those with zero or unknown play counts.
+            if not cursor.execute("SELECT 1 FROM sqlite_master WHERE type='index' "
+                                  "AND name='idx_lib2_tracks_album_plays'").fetchone():
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_lib2_tracks_album_plays "
+                               "ON lib2_tracks(album_id, play_count)")
+                _commit()
+        except Exception as exc:  # noqa: BLE001 - optional on older schemas
+            logger.warning("Could not prepare the album play-count index: %s", exc)
+
+    if not _stopped():
+        try:
+            ensure_analysis_indexes(cursor, on_created=_commit, should_stop=_stopped)
+        except Exception as exc:  # noqa: BLE001 - tables may predate feature versions
+            logger.warning("Could not prepare analysis count indexes: %s", exc)
 
     if not _stopped():
         try:

@@ -232,7 +232,7 @@ function PlaylistPage() {
   const [order, setOrder] = useState<number[] | null>(null);
   const [sort, setSort] = useState<SongSort>('order');
   // something playing: the songs can go next or at the end of its queue
-  const playing = !!usePlayer().item;
+  const playing = !!usePlayer('now-playing').item;
   const plays = usePlaysMissing();
   const mayGet = usePermMode('music') !== 'none' && currentPlace() === null;
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
@@ -299,8 +299,7 @@ function PlaylistPage() {
     useMemo(() => rows.map((r) => r.key), [rows]),
     useMemo(() => [...ids.values()], [ids]),
   );
-  // what you see is what plays: sorted, it plays in that order. all of this is
-  // kept between renders: while music plays there's one for every second of it
+  // What you see is what plays, including the current sort.
   const queue = useMemo(
     () => (p ? playlistItems({ ...p, songs: sorted }, undefined, plays) : []),
     [p, sorted, plays],
@@ -310,6 +309,10 @@ function PlaylistPage() {
     [sorted, ids, selection.picked],
   );
 
+  const hidden = useMemo(
+    () => p?.songs.filter((x) => x.unplayable === 'explicit').length ?? 0,
+    [p],
+  );
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (detail.isLoading)
     return <div className={k.skeleton} style={{ height: '50vh', marginTop: '2rem' }} />;
@@ -323,7 +326,6 @@ function PlaylistPage() {
   // on a friend's server nothing here is yours to change or keep
   const visiting = currentPlace() !== null;
   const canEdit = yours && role !== 'viewer' && !visiting;
-  const hidden = p.songs.filter((x) => x.unplayable === 'explicit').length;
   const missing = p.songs.length - p.playable_count - hidden;
   const from = sourceName(p.source);
   const refresh = async () => {
@@ -371,7 +373,8 @@ function PlaylistPage() {
   };
 
   const move = async (from: number, to: number) => {
-    const next = songs.map((x) => p.songs.indexOf(x));
+    // songs is already in this order. Copy its indices, including repeated tracks.
+    const next = order && order.length === p.songs.length ? [...order] : p.songs.map((_, i) => i);
     const [picked] = next.splice(from, 1);
     next.splice(to, 0, picked);
     setOrder(next);
