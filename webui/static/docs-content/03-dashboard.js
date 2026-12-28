@@ -637,7 +637,7 @@ Shows the bundle JSON in a preview pane, with:
 - **Include credentials** (checkbox, off by default) — "Embed real API keys/tokens/passwords. The file becomes plaintext credentials — keep it private." Checking it pops a destructive confirm ("Include credentials? — The exported file will contain your real API keys, tokens and passwords in plain text…").
 - **Copy JSON** and **Save .json** — saves \`soulsync-config-<stamp>[-with-secrets].json\`.
 
-The footer shows the section counts (\`<N> music sections\`, \`<N> video settings\`) and whether credentials are included (yellow) or redacted.
+The footer shows the section counts (\`<N> music sections\`, \`<N> video settings\`) and whether credentials are included (yellow) or redacted. Without them the file is safe to send to somebody: every key, password, token and sign-in of the music and the video side stays out of it, and so does a list that has one in it (a notification, for example).
 
 ## Import tab
 

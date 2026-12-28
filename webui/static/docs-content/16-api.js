@@ -3026,9 +3026,9 @@ Return the current server settings with sensitive values redacted. Safe to log o
 }
 \`\`\`
 
-**Redacted keys.** Redaction is recursive and prefix-based: any setting whose dot-path starts with one of these is redacted (so \`spotify.client_id\` and anything nested under such a path are covered):
+**Redacted keys.** Redaction is recursive and prefix-based: any setting whose dot-path starts with one of these is redacted (so \`spotify.client_id\` and anything nested under such a path are covered), and so is everything else whose name says it is a key, a password, a token, a cookie or a sign-in:
 
-\`spotify.client_id\`, \`spotify.client_secret\`, \`tidal.client_id\`, \`tidal.client_secret\`, \`tidal_tokens\`, \`tidal_download.session\`, \`qobuz.session\`, \`plex.token\`, \`jellyfin.api_key\`, \`navidrome.password\`, \`soulseek.api_key\`, \`listenbrainz.token\`, \`acoustid.api_key\`, \`acoustid.user_key\`, \`lastfm.api_key\`, \`genius.access_token\`, \`hydrabase.api_key\`
+\`spotify.client_id\`, \`spotify.client_secret\`, \`spotify.token_info\`, \`tidal.client_id\`, \`tidal.client_secret\`, \`tidal_tokens\`, \`tidal_download.session\`, \`qobuz.session\`, \`plex.token\`, \`jellyfin.api_key\`, \`navidrome.password\`, \`soulseek.api_key\`, \`listenbrainz.token\`, \`acoustid.api_key\`, \`acoustid.user_key\`, \`lastfm.api_key\`, \`genius.access_token\`, \`hydrabase.api_key\`
 
 **Example:**
 
