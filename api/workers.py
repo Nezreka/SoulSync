@@ -1,0 +1,267 @@
+"""the Processync worker channel: pairing claims, heartbeats and the
+job exchange, plus the admin surface Settings > Devices > Workers
+drives (design-worker.md §4).
+
+two doors, two credentials, never mixed:
+
+- the channel door is signed with the worker's own Ed25519 key and
+  checked by the web_server worker gate before any of these views run;
+  the gate leaves the paired worker on g.worker (or the pairing claim
+  on g.worker_claim for the poll). a session, a device token or an api
+  key gets nothing here.
+- the admin door is the owner's session (@admin_only), the same as the
+  rest of the devices surface.
+
+enrollment itself is unsigned: the claim a worker opens is bound to
+its key, shows its owner a short code, and does nothing until an admin
+approves it here. approving creates the worker switched OFF.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+
+from flask import Blueprint, g, jsonify, request, send_file
+
+from core.connect.identity import b64url_decode
+from core.permissions import public, worker_only
+from core.profile_context import admin_only
+from core.workers import service, store
+
+logger = logging.getLogger(__name__)
+
+_get_database = None
+_config_manager = None
+
+
+def configure(*, get_database, config_manager) -> None:
+    global _get_database, _config_manager
+    _get_database = get_database
+    _config_manager = config_manager
+
+
+def _db():
+    return _get_database()
+
+
+def _secret_hex() -> str:
+    from core.connect.server_key import server_identity
+    return server_identity(_db(), _config_manager).key
+
+
+def _body() -> dict:
+    return request.get_json(silent=True) or {}
+
+
+def _refuse(status: int, code: str, words: str):
+    return jsonify({"error": code, "message": words}), status
+
+
+def _worker_public(row) -> dict:
+    return {
+        "id": row["id"],
+        "name": row["name"] or row["lookup_id"][:12],
+        "fingerprint": row["lookup_id"][:12],
+        "platform": row["platform"],
+        "worker_version": row["worker_version"],
+        "enabled": bool(row["enabled"]),
+        "revoked": row["revoked_at"] is not None,
+        "jobs_completed": store.count_completed(_db(), int(row["id"])),
+        "jobs_failed": int(row["jobs_failed"] or 0),
+        "last_seen_at": row["last_seen_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def create_blueprint() -> Blueprint:
+    bp = Blueprint("workers_api", __name__)
+
+    # ── enrollment ────────────────────────────────────────────────
+
+    @bp.post("/api/workers/claims")
+    @public
+    def open_claim():
+        body = _body()
+        try:
+            public_key = b64url_decode(str(body.get("public_key") or ""))
+        except Exception:  # noqa: BLE001
+            public_key = b""
+        if len(public_key) != 32:
+            return _refuse(400, "bad_key", "that public key does not check out")
+        made = store.create_claim(
+            _db(), secret_hex=_secret_hex(), public_key=public_key,
+            hostname=str(body.get("hostname") or ""), platform=str(body.get("platform") or ""),
+            worker_version=str(body.get("worker_version") or ""), now=time.time())
+        if made is None:
+            return _refuse(429, "too_many_claims",
+                           "too many pairing asks are waiting on this server; "
+                           "approve or deny some in Settings first")
+        return jsonify({"claim_id": made["claim_id"], "short_code": made["code"],
+                        "expires_in": store.CLAIM_LIFETIME_S})
+
+    @bp.get("/api/workers/claims/<claim_id>")
+    @worker_only
+    def poll_claim(claim_id):
+        # the gate verified the signature against this claim's key and
+        # left the claim on g; anything else reaching here is refused
+        claim = getattr(g, "worker_claim", None)
+        if claim is None or claim["id"] != claim_id:
+            return _refuse(403, "not_your_claim", "that pairing ask is not this key's")
+        return jsonify({"status": store.claim_status(claim, now=time.time())})
+
+    # ── admin: pairing asks ───────────────────────────────────────
+
+    @bp.get("/api/workers/claims")
+    @admin_only
+    def list_claims():
+        return jsonify({"success": True,
+                        "claims": store.pending_claims(_db(), now=time.time())})
+
+    @bp.post("/api/workers/claims/<claim_id>/approve")
+    @admin_only
+    def approve_claim(claim_id):
+        worker = store.approve_claim(_db(), claim_id, now=time.time())
+        if worker is None:
+            return _refuse(404, "no_such_claim",
+                           "that pairing ask is gone, already answered, or expired")
+        return jsonify({"success": True, "worker": _worker_public(worker)})
+
+    @bp.post("/api/workers/claims/<claim_id>/deny")
+    @admin_only
+    def deny_claim(claim_id):
+        if not store.deny_claim(_db(), claim_id):
+            return _refuse(404, "no_such_claim",
+                           "that pairing ask is gone or already answered")
+        return jsonify({"success": True})
+
+    # ── admin: the workers themselves ─────────────────────────────
+
+    @bp.get("/api/workers")
+    @admin_only
+    def list_workers():
+        return jsonify({"success": True,
+                        "enabled": service.master_enabled(_config_manager),
+                        "workers": [_worker_public(r) for r in store.all_workers(_db())]})
+
+    @bp.patch("/api/workers/<int:worker_id>")
+    @admin_only
+    def change_worker(worker_id):
+        body = _body()
+        changed = False
+        if "enabled" in body:
+            changed = store.set_enabled(_db(), worker_id, bool(body.get("enabled"))) or changed
+        if "name" in body:
+            changed = store.rename(_db(), worker_id, str(body.get("name") or "")) or changed
+        row = store.worker_by_id(_db(), worker_id)
+        if row is None:
+            return _refuse(404, "no_such_worker", "no worker by that id")
+        return jsonify({"success": True, "changed": changed, "worker": _worker_public(row)})
+
+    @bp.delete("/api/workers/<int:worker_id>")
+    @admin_only
+    def revoke_worker(worker_id):
+        if not store.revoke(_db(), worker_id, now=time.time()):
+            return _refuse(404, "no_such_worker", "no live worker by that id")
+        return jsonify({"success": True})
+
+    @bp.patch("/api/workers/settings")
+    @admin_only
+    def change_settings():
+        body = _body()
+        if "enabled" in body and _config_manager is not None:
+            _config_manager.set("workers.enabled", bool(body.get("enabled")))
+        return jsonify({"success": True,
+                        "enabled": service.master_enabled(_config_manager)})
+
+    # ── the channel: heartbeat ────────────────────────────────────
+
+    @bp.post("/api/workers/heartbeat")
+    @worker_only
+    def heartbeat():
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        body = _body()
+        caps = body.get("capabilities")
+        store.touch(_db(), int(worker["id"]),
+                    worker_version=str(body.get("worker_version") or worker["worker_version"]),
+                    capabilities_json=json.dumps(caps)[:4000] if caps is not None else None,
+                    now=time.time())
+        return jsonify({
+            "enabled": service.worker_effective_enabled(_config_manager, worker),
+            "server_time": int(time.time()),
+        })
+
+    # ── the channel: jobs ─────────────────────────────────────────
+
+    @bp.post("/api/workers/jobs/claim")
+    @worker_only
+    def claim_job():
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        body = _body()
+        types = body.get("types") or [store.JOB_ANALYSIS]
+        if store.JOB_ANALYSIS not in types:
+            return "", 204
+        doc = service.offer_analysis_job(_db(), _config_manager, worker, now=time.time())
+        if doc is None:
+            return "", 204
+        return jsonify(doc)
+
+    @bp.get("/api/workers/jobs/<job_id>/input")
+    @worker_only
+    def job_input(job_id):
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        job = store.job_by_id(_db(), job_id)
+        if not store.job_held_by(job, int(worker["id"]), now=time.time()):
+            return _refuse(403, "not_your_job", "that job is not this worker's to read")
+        local = service.resolve_job_input(_db(), _config_manager, job)
+        if not local:
+            return _refuse(404, "input_gone", "that song's file is not on this server anymore")
+        return send_file(local, conditional=True)
+
+    @bp.post("/api/workers/jobs/<job_id>/heartbeat")
+    @worker_only
+    def job_heartbeat(job_id):
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        if not store.extend_lease(_db(), job_id, int(worker["id"]), now=time.time()):
+            return _refuse(403, "not_your_job", "that job's lease is not this worker's to extend")
+        return jsonify({"success": True})
+
+    @bp.post("/api/workers/jobs/<job_id>/result")
+    @worker_only
+    def job_result(job_id):
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        job = store.job_by_id(_db(), job_id)
+        if not store.job_held_by(job, int(worker["id"]), now=time.time()):
+            return _refuse(403, "not_your_job", "that job is not this worker's to finish")
+        try:
+            service.record_result(_db(), worker, job, _body(), now=time.time())
+        except service.InvalidResult as e:
+            return _refuse(400, "invalid_result", str(e))
+        return jsonify({"success": True})
+
+    @bp.post("/api/workers/jobs/<job_id>/fail")
+    @worker_only
+    def job_fail(job_id):
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        job = store.job_by_id(_db(), job_id)
+        if not store.job_held_by(job, int(worker["id"]), now=time.time()):
+            return _refuse(403, "not_your_job", "that job is not this worker's to finish")
+        service.record_failure(_db(), worker, job,
+                               str(_body().get("error") or "worker failed"),
+                               now=time.time())
+        return jsonify({"success": True})
+
+    return bp

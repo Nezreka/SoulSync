@@ -54,24 +54,24 @@ def worker_effective_enabled(config_manager, worker_row) -> bool:
 
 # ── the feeder ────────────────────────────────────────────────────────
 
-def _candidate_rows(db, *, now: float) -> list[sqlite3.Row]:
+def _candidate_rows(db, *, now: float) -> list[dict]:
     """backlog rows in offer order, live-claimed items left out. the
     wanted list comes first (just played, just added); the plain
     backlog behind it is walked newest-first, far enough that a few
     files this machine cannot resolve do not hide the rest."""
-    from core.analysis.worker import MusicAnalysisWorker
+    from core.analysis import worker as analysis
     with db._get_connection() as conn:
         store.expire_leases(conn, now=now)
         claimed = store.live_claimed_file_ids(conn)
-        rows: list[sqlite3.Row] = []
+        rows: list[dict] = []
         seen: set[int] = set(claimed)
-        for file_id in MusicAnalysisWorker.wanted_files(conn, skip=claimed):
-            row = MusicAnalysisWorker._if_needed(conn, int(file_id))
+        for file_id in analysis.wanted_files(conn, skip=claimed):
+            row = analysis.MusicAnalysisWorker._if_needed(conn, int(file_id))
             if row is not None and int(row["id"]) not in seen:
                 seen.add(int(row["id"]))
                 rows.append(row)
         for _ in range(_MAX_UNRESOLVABLE_SKIPS + 2):
-            row = MusicAnalysisWorker.next_file(conn, skip=seen)
+            row = analysis.next_file(conn, skip=seen)
             if row is None:
                 break
             seen.add(int(row["id"]))
@@ -88,7 +88,7 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
     from core.library2.paths import resolve_lib2_path
     skipped = 0
     for row in _candidate_rows(db, now=now):
-        local = resolve_lib2_path(row["file_path"], config_manager)
+        local = resolve_lib2_path(row["path"], config_manager)
         if not local:
             skipped += 1
             if skipped > _MAX_UNRESOLVABLE_SKIPS:
@@ -121,7 +121,7 @@ def resolve_job_input(db, config_manager, job_row) -> Optional[str]:
     """the local path a job's input bytes live at, or None."""
     from core.library2.paths import resolve_lib2_path
     with db._get_connection() as conn:
-        row = conn.execute("SELECT file_path FROM lib2_track_files WHERE id = ?",
+        row = conn.execute("SELECT path FROM lib2_track_files WHERE id = ?",
                            (int(job_row["file_id"]),)).fetchone()
     if row is None:
         return None
@@ -199,7 +199,7 @@ def record_result(db, worker_row, job_row, body: dict, *, now: float) -> None:
     """save one finished analysis. raises InvalidResult for a body the
     server will not save; in that case the lease is released and the
     song untouched."""
-    from core.analysis.worker import MusicAnalysisWorker
+    from core.analysis import worker as analysis
     try:
         result = validate_result(body.get("analysis"), body.get("embedding_b64"))
     except InvalidResult:
@@ -219,13 +219,12 @@ def record_result(db, worker_row, job_row, body: dict, *, now: float) -> None:
         prow = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?",
                             (track_id,)).fetchone()
         provider_bpm = prow[0] if prow else None
-        chosen = MusicAnalysisWorker.choose(result, tags, provider_bpm)
+        chosen = analysis.choose(result, tags, provider_bpm)
         # workers never write tags into files; the server-side writer
         # owns that decision exactly as it does for local runs
-        MusicAnalysisWorker.save(conn, track_id, file_id, result, chosen,
-                                 tags_written=False)
+        analysis.save(conn, track_id, file_id, result, chosen, tags_written=False)
         conn.commit()
-    MusicAnalysisWorker._invalidate_index()
+    analysis._invalidate_index()
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="done", error=None, now=now)
 
@@ -241,10 +240,10 @@ def record_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
         store.finish_job(db, job_row["id"], int(worker_row["id"]),
                          state="expired", error=str(error)[:500], now=now)
         return
-    from core.analysis.worker import MusicAnalysisWorker
+    from core.analysis import worker as analysis
     with db._get_connection() as conn:
-        MusicAnalysisWorker.save_failure(conn, track_id, file_id,
-                                         str(error or "worker failed")[:500])
+        analysis.save_failure(conn, track_id, file_id,
+                              str(error or "worker failed")[:500])
         conn.commit()
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="failed", error=str(error or "worker failed"), now=now)

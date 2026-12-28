@@ -6543,6 +6543,8 @@ class MusicDatabase:
             friend_shelf.ensure_tables(cursor)
             from core.player import share_links
             share_links.ensure_tables(cursor)
+            from core.workers import store as worker_store
+            worker_store.ensure_tables(cursor)
             from core.player import playlist_follows
             playlist_follows.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
