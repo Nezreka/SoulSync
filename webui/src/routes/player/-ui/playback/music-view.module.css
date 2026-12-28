@@ -181,6 +181,12 @@ a.fromName:hover {
   justify-self: center;
 }
 
+/* a low window: the picture gives way, the buttons under it stay in sight */
+.now > :first-child {
+  align-self: center;
+  width: min(100%, max(calc(var(--u) * 10), calc(100dvh - var(--u) * 28)));
+}
+
 .art {
   position: relative;
   width: 100%;
@@ -190,7 +196,7 @@ a.fromName:hover {
   background: var(--elev-a06);
   box-shadow:
     0 calc(var(--u) * 1.5) calc(var(--u) * 4) var(--shadow-a60),
-    0 0 calc(var(--u) * 6) rgba(var(--amb), 0.25);
+    0 0 calc(var(--u) * 6) rgba(var(--amb), calc(var(--glow, 0.55) * 0.45));
   transform: scale(0.94);
   transition:
     transform var(--dur-slow) var(--pl-ease),
@@ -471,7 +477,7 @@ a.fromName:hover {
 
 .lyricsLine[data-state='now'] {
   color: var(--pl-text);
-  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(var(--amb), 0.55);
+  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(var(--amb), var(--glow, 0.55));
   transform: scale(1.03);
 }
 
@@ -756,6 +762,10 @@ a.fromName:hover {
 
   .now {
     max-width: calc(var(--u) * 24);
+  }
+
+  .now > :first-child {
+    width: 100%;
   }
 
   .panel {

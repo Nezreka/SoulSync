@@ -30,7 +30,12 @@ export function stubCtx(): StubCtx {
     get(_t, p) {
       if (typeof p !== 'string') return undefined;
       if (p in props) return props[p];
-      if (p === 'createLinearGradient' || p === 'createRadialGradient') {
+      if (p === 'measureText')
+        return (text: string) => {
+          check(p, [text]);
+          return { width: text.length * 8 };
+        };
+      if (p.startsWith('create') && p.endsWith('Gradient')) {
         return (...args: unknown[]) => {
           check(p, args);
           calls.push({ name: p, args });

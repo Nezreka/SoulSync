@@ -151,7 +151,7 @@
 }
 
 .seekPlayed {
-  background: var(--pl-text);
+  background: var(--seek-played, var(--pl-text));
   transition: opacity 0.25s ease;
 }
 
@@ -222,7 +222,8 @@
   background: var(--black-a60);
 }
 
-.seekRail[data-waveform='true'] {
+/* over the large bar's own height, or the song was a flat line */
+.seek .seekRail[data-waveform='true'] {
   height: calc(var(--u) * 1.9);
   background: transparent;
 }
@@ -239,8 +240,48 @@
   fill: var(--fg-a30);
 }
 
+/* a skin's other shapes: dots as big as the song is loud, or a ruler with a pointer */
+.seekDots,
+.seekTicks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.seekDots i {
+  width: calc(var(--u) * 0.85 * var(--dot, 0.5));
+  height: calc(var(--u) * 0.85 * var(--dot, 0.5));
+  border-radius: var(--radius-circle);
+  background: var(--fg-a30);
+}
+
+.seekTicks {
+  align-items: flex-end;
+}
+
+.seekTicks i {
+  width: 1.5px;
+  height: 34%;
+  background: var(--fg-a30);
+}
+
+.seekTicks i[data-tall='half'] {
+  height: 56%;
+}
+
+.seekTicks i[data-tall='full'] {
+  height: 80%;
+}
+
+.seekDots i[data-on='true'],
+.seekTicks i[data-on='true'] {
+  background: var(--seek-played, var(--pl-text));
+}
+
 .seekWavePlayed {
-  fill: var(--pl-text);
+  fill: var(--seek-played, var(--pl-text));
 }
 
 .seekWaveMix {
@@ -281,6 +322,19 @@
     opacity var(--dur-fast) ease,
     transform var(--dur-fast) ease;
   pointer-events: none;
+}
+
+.seekKnob[data-shape='line'] {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(0.85);
+}
+
+.seekKnob[data-shape='ticks'] {
+  width: 2.5px;
+  height: calc(var(--u) * 1.9);
+  border-radius: var(--radius-pill);
+  opacity: 1;
+  transform: translate(-50%, -50%);
 }
 
 .seekTrack:hover .seekKnob,

@@ -8,7 +8,15 @@
  * (intro, recap, credits) are quiet bands on the rail, named in the hint.
  */
 
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  type CSSProperties,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 
 import type { Marker } from '../../-engine/timeline';
 import type { Chapter } from '../../-engine/types';
@@ -36,6 +44,11 @@ export interface SeekPeak {
   emoji: string;
   count: number;
 }
+
+/** how the large bar is drawn. a skin picks one */
+export type SeekShape = 'wave' | 'line' | 'dots' | 'ticks';
+const DOTS = 40;
+const TICKS = 60;
 
 /** the ridge's drawing box: 1000 wide, 100 high, stretched to the bar */
 const RIDGE_W = 1000;
@@ -104,6 +117,7 @@ export function SeekBar({
   mixFadeSec,
   mixLabel,
   wavy,
+  shape = 'wave',
 }: {
   position: number;
   duration: number;
@@ -130,14 +144,15 @@ export function SeekBar({
    * false lays it flat (pause), as do hover and drag so the exact spot reads.
    * left out: no wave at all */
   wavy?: boolean;
+  shape?: SeekShape;
 }) {
   const track = useRef<HTMLDivElement>(null);
   // an id fit for url(#...): react's own has characters a url can't hold
   const gradient = `heat-${useId().replace(/[^\w-]/g, '')}`;
   const ridge = useMemo(() => (heat ? ridgePath(heat) : null), [heat]);
   const waveBars = useMemo(() => {
-    if (size !== 'large' || !waveform || waveform.length < 4) return null;
-    const target = 96;
+    if (size !== 'large' || !waveform || waveform.length < 4 || shape === 'line') return null;
+    const target = shape === 'dots' ? DOTS : 96;
     const out: number[] = [];
     for (let i = 0; i < target; i++) {
       const lo = Math.floor((i * waveform.length) / target);
@@ -149,10 +164,11 @@ export function SeekBar({
       out.push(Math.max(0.1, Math.min(1, peak / 255)));
     }
     return out;
-  }, [size, waveform]);
+  }, [size, waveform, shape]);
   const [hover, setHover] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const known = duration > 0;
+  const drawn = size === 'large' && (shape === 'dots' || shape === 'ticks') ? shape : null;
   const hasMixPoint =
     known &&
     typeof mixOutAt === 'number' &&
@@ -241,8 +257,28 @@ export function SeekBar({
         onKeyDown={onKeyDown}
         data-nav
       >
-        <span className={s.seekRail} data-waveform={waveBars ? 'true' : undefined}>
-          {waveBars ? (
+        <span className={s.seekRail} data-waveform={waveBars || drawn ? 'true' : undefined}>
+          {drawn === 'dots' ? (
+            <span className={s.seekDots} aria-hidden="true">
+              {Array.from({ length: DOTS }, (_, i) => (
+                <i
+                  key={i}
+                  data-on={known && (i + 0.5) / DOTS <= shown / duration ? 'true' : undefined}
+                  style={{ '--dot': 0.35 + 0.5 * (waveBars?.[i] ?? 0.4) } as CSSProperties}
+                />
+              ))}
+            </span>
+          ) : drawn === 'ticks' ? (
+            <span className={s.seekTicks} aria-hidden="true">
+              {Array.from({ length: TICKS + 1 }, (_, i) => (
+                <i
+                  key={i}
+                  data-tall={i % 10 === 0 ? 'full' : i % 5 === 0 ? 'half' : undefined}
+                  data-on={known && i / TICKS <= shown / duration ? 'true' : undefined}
+                />
+              ))}
+            </span>
+          ) : waveBars ? (
             <svg
               className={s.seekWaveform}
               viewBox={`0 0 ${waveBars.length * 4} 32`}
@@ -363,7 +399,11 @@ export function SeekBar({
               .filter((p) => reaction(p.emoji) && p.at <= duration)
               .map((p) => <PeakButton key={p.at} peak={p} left={pct(p.at)} onSeek={onSeek} />)
           : null}
-        <span className={s.seekKnob} style={{ left: pct(shown) }} />
+        <span
+          className={s.seekKnob}
+          data-shape={size === 'large' && shape !== 'wave' ? shape : undefined}
+          style={{ left: pct(shown) }}
+        />
         {hint !== null && known ? (
           <span
             className={s.seekHint}

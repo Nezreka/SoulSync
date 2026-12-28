@@ -194,6 +194,14 @@ export const VisualsIcon = () => (
   </Icon>
 );
 
+export const SkinsIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="2.5" />
+    <path d="M12 6.5a5.5 5.5 0 0 1 5.5 5.5" />
+  </Icon>
+);
+
 export const ChevronDownBigIcon = () => (
   <Icon>
     <path d="m6 9 6 6 6-6" />

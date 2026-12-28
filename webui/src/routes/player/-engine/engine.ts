@@ -262,6 +262,8 @@ export interface EngineDeps {
   besides?: (main: HTMLMediaElement) => Beside | null;
   /** what's playing as sound, for visuals that follow it; absent or null: none */
   analyser?: (el: HTMLMediaElement) => AnalyserNode | null;
+  /** the same, left and right apart */
+  sides?: (el: HTMLMediaElement) => { left: AnalyserNode; right: AnalyserNode } | null;
   /** endless: a song made ready to go on by itself; null when it can't be
    *  (said by the one who couldn't), or when it isn't ``wanted`` any more */
   endless?: (ask: {
@@ -1042,6 +1044,13 @@ export class PlayerEngine {
   analyser(): AnalyserNode | null {
     const el = this.active();
     return el && this.deps.analyser ? this.deps.analyser(el) : null;
+  }
+
+  /** left and right as they're heard, and how far the element is turned down. null: no way to know */
+  levels(): { left: AnalyserNode; right: AnalyserNode; volume: number } | null {
+    const el = this.active();
+    const sides = el && this.deps.sides?.(el);
+    return sides ? { ...sides, volume: el.muted ? 1 : el.volume } : null;
   }
 
   /**

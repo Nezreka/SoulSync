@@ -340,6 +340,8 @@ interface Graph {
   eq: EqAudioChain;
   gain: GainNode;
   analyser: AnalyserNode;
+  /** left and right on their own, made when a skin with meters asks */
+  sides?: { left: AnalyserNode; right: AnalyserNode };
 }
 const graphs = new WeakMap<HTMLMediaElement, Graph>();
 const activeGraphs = new Set<Graph>();
@@ -528,6 +530,32 @@ function analyser(el: HTMLMediaElement): AnalyserNode | null {
   return graph(el)?.analyser ?? null;
 }
 
+/** left and right as they leave for the speakers, for meters with a needle a side */
+function sides(el: HTMLMediaElement): { left: AnalyserNode; right: AnalyserNode } | null {
+  const g = graph(el);
+  if (!g) return null;
+  if (g.sides) return g.sides;
+  try {
+    // a mono song has one channel: on two, or the right needle never moves
+    const both = g.ctx.createGain();
+    both.channelCount = 2;
+    both.channelCountMode = 'explicit';
+    both.channelInterpretation = 'speakers';
+    const split = g.ctx.createChannelSplitter(2);
+    const one = (channel: number) => {
+      const node = g.ctx.createAnalyser();
+      node.fftSize = 2048;
+      split.connect(node, channel);
+      return node;
+    };
+    g.gain.connect(both).connect(split);
+    g.sides = { left: one(0), right: one(1) };
+    return g.sides;
+  } catch {
+    return null;
+  }
+}
+
 /** where endless plays: in place of the element's own sound, before levelling and eq */
 function endlessOut(el: HTMLMediaElement): EndlessOut | null {
   const g = graph(el);
@@ -691,6 +719,7 @@ function everyoneDeps(): EngineDeps {
     equalize,
     besides,
     analyser,
+    sides,
     audioContext,
     blend,
     trackAnalysisBatch,
