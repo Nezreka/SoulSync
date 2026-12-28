@@ -1774,6 +1774,7 @@ class DatabaseUpdateWorker:
                                         self._touched_album_ids.add(str(album_id))
                                     
                                     # Process all tracks in this album
+                                    new_here = False
                                     for track in album_tracks:
                                         self._beat()
                                         if self.should_stop:
@@ -1795,9 +1796,14 @@ class DatabaseUpdateWorker:
                                                 # post-scan reconcile reads exactly these.
                                                 if track_success == 'inserted':
                                                     self._new_track_ids.add(str(track.ratingKey))
+                                                    new_here = True
                                                 logger.debug(f"Processed new track: {track.title}")
                                         except Exception as e:
                                             logger.warning(f"Failed to process track '{getattr(track, 'title', 'Unknown')}': {e}")
+                                    if new_here and not album_success and self._album_after_its_songs(
+                                            album, artist, artist_known=artist_success):
+                                        artist_success = True
+                                        total_processed_albums += 1
                         except Exception as e:
                             logger.warning(f"Failed to process album {album_id}: {e}")
                     
@@ -2302,6 +2308,19 @@ class DatabaseUpdateWorker:
                     # Emit progress signal
                     self._emit_signal('artist_processed', artist_name, success, details, album_count, track_count)
     
+    def _album_after_its_songs(self, album, artist, *, artist_known: bool) -> bool:
+        """an album the library only just got from its songs, asked about again.
+        before them there was no row for it, so what the server says about the
+        album (its year above all) waited for the next scan (#3099)"""
+        artist_id = str(artist.ratingKey)
+        if not artist_known and self.database.insert_or_update_media_artist(
+                artist, server_source=self.server_type):
+            self._touched_artist_ids.add(self._library_artist_id(artist_id))
+        if not self.database.insert_or_update_media_album(album, artist_id, server_source=self.server_type):
+            return False
+        self._touched_album_ids.add(str(album.ratingKey))
+        return True
+
     def _process_artist_with_content(self, media_artist, skip_existing_tracks=False, seen_track_ids=None) -> tuple[bool, str, int, int]:
         """Process an artist and all their albums and tracks with optimized API usage.
 
@@ -2383,6 +2402,7 @@ class DatabaseUpdateWorker:
                                 track_batch.append((track, album_id, artist_id))
 
                             # Process track batch
+                            new_here = False
                             for track, alb_id, art_id in track_batch:
                                 try:
                                     track_id_str = str(track.ratingKey)
@@ -2403,12 +2423,17 @@ class DatabaseUpdateWorker:
                                         self._touched_artist_ids.update(credit_ids)
                                     if track_success == 'inserted':
                                         self._new_track_ids.add(track_id_str)
+                                        new_here = True
                                     if is_existing:
                                         skipped_count += 1
                                     elif track_success:
                                         track_count += 1
                                 except Exception as e:
                                     logger.warning(f"Failed to process track '{getattr(track, 'title', 'Unknown')}': {e}")
+                            if new_here and not album_success and self._album_after_its_songs(
+                                    album, media_artist, artist_known=artist_success):
+                                artist_success = True
+                                album_count += 1
 
                         except Exception as e:
                             logger.warning(f"Could not get tracks for album '{getattr(album, 'title', 'Unknown')}': {e}")
