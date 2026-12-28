@@ -35,6 +35,12 @@ def _library(path, seed=7):
                 lib2_seed.track(c, artist, title, f"Song {t}", path=f"/m/{n}.flac")
     c.execute("UPDATE lib2_albums SET added_at = CASE WHEN id % 5 = 0 THEN NULL"
               " ELSE datetime('2026-01-01', '+' || (id % 4) || ' days') END")
+    # genres on some releases, on some artists, on both and on neither
+    some = ['["Pop"]', '["Dance Pop", "R&B"]', '["Drum \\"n\\" Bass"]', '["Hip-Hop/Rap", "pop"]',
+            '["\\u00e9lectro"]', '["électro"]', '[]']
+    for table in ("lib2_albums", "lib2_artists"):
+        for (row,) in c.execute(f"SELECT id FROM {table}").fetchall():
+            c.execute(f"UPDATE {table} SET genres = ? WHERE id = ?", (rng.choice(some), row))
     # some releases are not in the library: no file, no monitoring
     c.execute("UPDATE lib2_albums SET monitored = 0 WHERE id % 3 = 0")
     c.execute("UPDATE lib2_track_files SET file_state = 'deleted' WHERE id % 4 = 0")
@@ -54,7 +60,10 @@ def _pages(conn, **kw):
 
 @pytest.mark.parametrize("sort", ["title", "year_desc", "year_asc", "added"])
 @pytest.mark.parametrize("filters", [{}, {"search": "a"}, {"letter": "h"},
-                                     {"monitored": "unmonitored"}])
+                                     {"monitored": "unmonitored"},
+                                     {"genre": "Pop"}, {"genre": "r&b"}, {"genre": 'Drum "n" Bass'},
+                                     {"genre": "hip-hop/rap"}, {"genre": "électro"},
+                                     {"genre": "pop", "search": "a", "letter": "h"}])
 def test_the_walk_gives_the_old_querys_pages(tmp_path, sort, filters):
     old = _library(tmp_path / "a.db")
     # no counter table: the membership-in-the-query path, as before
@@ -86,6 +95,32 @@ def test_a_page_is_read_off_the_sort_index_without_membership_again(tmp_path, so
     for sql in walks:
         plan = " | ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql))
         assert "_order" in plan and "TEMP B-TREE FOR ORDER BY" not in plan, plan
+
+
+def test_a_genre_is_looked_up_once_and_off_the_index(tmp_path):
+    # 74k releases: their genres were read out of the rows for the count, and
+    # again for the page, 3 s for each genre row of the player's music page
+    conn = _library(tmp_path / "g.db")
+    Q.ensure_album_sort_indexes(conn)
+    member_version.clear()
+    seen: list = []
+    conn.set_trace_callback(seen.append)
+    albums, total = Q.list_albums(conn, sort="added", genre="Pop", limit=3)
+    conn.set_trace_callback(None)
+    assert total > len(albums) == 3
+    asked = [s for s in seen if "json_each(al.genres)" in s]
+    assert len(asked) == 1
+    plan = " | ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + asked[0]))
+    assert "SCAN al USING COVERING INDEX idx_lib2_albums_genre" in plan, plan
+    assert "CORRELATED LIST" not in plan, plan
+
+
+def test_a_page_past_the_end_is_empty(tmp_path):
+    conn = _library(tmp_path / "e.db")
+    Q.ensure_album_sort_indexes(conn)
+    member_version.clear()
+    albums, total = Q.list_albums(conn, genre="Pop", page=99)
+    assert albums == [] and total > 0
 
 
 def test_a_change_to_membership_shows_on_the_next_page(tmp_path):
