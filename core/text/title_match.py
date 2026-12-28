@@ -27,6 +27,8 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from typing import Generic, TypeVar
 
+from core.acceleration import ratio as _ratio
+
 T = TypeVar("T")
 
 # Articles / prepositions / conjunctions only. Deliberately NOT pronouns
@@ -450,10 +452,15 @@ _RECORDING_QUALIFIER_RE = re.compile(r"[(\[{「]([^)\]}」]*)[)\]}」]")
 _RECORDING_DASH_TAIL_RE = re.compile(r"\s[-–]\s|~")
 
 
+#: "Speed Up", "Speedup", "Sped-Up": one cut, spelled as everybody likes
+SPED_UP_RE = re.compile(r"\bspee?d[\s-]*up\b", re.IGNORECASE)
+
+
 def _recording_qualifier_segments(title: str) -> list[str]:
     """The bracketed/dashed qualifier substrings of a title, main title excluded."""
     if not title:
         return []
+    title = SPED_UP_RE.sub("Sped Up", title)
     segments = _RECORDING_QUALIFIER_RE.findall(title)
     m = _RECORDING_DASH_TAIL_RE.search(title)
     if m:
@@ -494,15 +501,109 @@ def recording_version_markers(title: str) -> frozenset[str]:
     return frozenset(markers)
 
 
+#: a guest is no version
+_GUEST_RE = re.compile(r"^\s*(?:feat|ft|featuring|with)\b", re.IGNORECASE)
+#: how fast it was made to run. the words beside these say how much
+_TEMPO_MARKERS = frozenset({"slowed", "sped", "nightcore"})
+
+
+def _qualifier_words(title: str) -> list[frozenset[str]]:
+    """the words of each bracket or version tail, without the guests"""
+    return [frozenset("version" if word == "ver" else word for word in re.findall(r"\w+", _fold(part)))
+            for part in _recording_qualifier_segments(title or "") if not _GUEST_RE.match(part)]
+
+
 def another_version(title: str, other: str) -> bool:
     """a live cut or a remix of the same name, or each says something else of
     itself: "(TV Ver.)" and "(YUC'e Remix)", "(TV Ver.)" and " - Movie Ver.".
-    one that only one side has ("(Deluxe Edition)") is still the same thing"""
-    if recording_version_markers(title or "") != recording_version_markers(other or ""):
+    one that only one side has ("(Deluxe Edition)") is still the same thing.
+    Of a slowed or sped up one every word counts: "(Ultra Slowed)" is another
+    file than "(Slowed)" """
+    markers = recording_version_markers(title or "")
+    if markers != recording_version_markers(other or ""):
         return True
-    mine, its = (frozenset(word for part in _recording_qualifier_segments(text or "")
-                           for word in re.findall(r"\w+", _fold(part))) for text in (title, other))
+    mine, its = (frozenset().union(*_qualifier_words(text)) for text in (title, other))
+    if markers & _TEMPO_MARKERS:
+        return mine - _RECORDING_NOISE_TOKENS != its - _RECORDING_NOISE_TOKENS
     return bool(mine and its) and not (mine <= its or its <= mine)
+
+
+def says_no_more(title: str, than: str) -> bool:
+    """``title`` only leaves out what the other says of its cut: "Song" for
+    "Song (Synthwave Arrangement)". but "(Slowed)" is not short for "(Ultra
+    Slowed)" """
+    said, wanted = (frozenset().union(*_qualifier_words(text)) for text in (title, than))
+    return said <= wanted and not recording_version_markers(title or "") & _TEMPO_MARKERS
+
+
+#: say which cut it is, or nothing at all: "(Album Version)", "(Radio Edit)"
+_MAYBE_A_CUT = frozenset({"mix", "version", "versions", "ver", "edit", "radio", "single", "album"})
+
+
+def maybe_another_cut(title: str, other: str) -> bool:
+    """only one of them names a mix, an edit or a version, or not the same one.
+    MusicBrainz and the stores leave that out as they like, so it is no more
+    than a doubt. with a length that doesn't fit either it is another cut"""
+    def cuts(text: str) -> set[frozenset[str]]:
+        return {words - _SAME_SOUND for words in _qualifier_words(text) if words & _MAYBE_A_CUT}
+    return cuts(title) != cuts(other)
+
+
+#: a remaster is the same cut, whatever word stands beside it
+_SAME_SOUND = frozenset({"remaster", "remastered", "explicit", "original", "the"})
+
+_ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9",
+          "x": "10"}
+_PART_RE = re.compile(r"\b(?:pts?|parts?|teil|partie|parte)\b\W*(\d+|[ivx]+)\b")
+_GUEST_TAIL_RE = re.compile(r"\s(?:feat|ft|featuring)\b.*$")
+_LAST_TAIL_RE = re.compile(r"(.+)\s[-–~]\s(.+)$")
+_FROM_TAIL_RE = re.compile(r"\s-\s*from\s.*$")
+
+
+def bare_name(title: str) -> str:
+    """the title without its brackets, version tails, guests and film"""
+    name = _RECORDING_QUALIFIER_RE.sub(" ", title or "").strip()
+    while (tail := _LAST_TAIL_RE.match(name)) and is_trailing_version_qualifier(tail[2].strip()):
+        name = tail[1].strip()
+    return _FROM_TAIL_RE.sub("", _GUEST_TAIL_RE.sub("", _fold(name))).strip()
+
+
+def _numbers_of_the_song(title: str) -> frozenset[str]:
+    """the numbers that say which one of a row it is: those in the name itself,
+    and a part's in the brackets too. not a year, a guest's or a film's, and
+    not a 1: the first one is as often called by the name alone"""
+    name = bare_name(title)
+    numbers = set(_title_numbers(name))
+    numbers.update(_ROMAN[word] for word in _TOKEN_RE.findall(name) if len(word) > 1 and word in _ROMAN)
+    for text in (name, *map(_fold, _RECORDING_QUALIFIER_RE.findall(title or ""))):
+        numbers.update(_ROMAN.get(number, number) for number in _PART_RE.findall(text))
+    return frozenset(numbers - {"1"})
+
+
+def _without_numbers(title: str) -> str:
+    return " ".join(word for word in re.findall(r"\w+", _PART_RE.sub(" ", bare_name(title)))
+                    if not word.isdigit() and not (len(word) > 1 and word in _ROMAN))
+
+
+def another_number(title: str, other: str) -> bool:
+    """"Song" and "Song 2", "Pt. I" and "Pt. II": two of a row of songs, that is
+    never a spelling. more numbers beside the same one ("Vol. 53/66") are. it
+    takes the same name around the number, "Track 8" is no name"""
+    mine, its = _numbers_of_the_song(title), _numbers_of_the_song(other)
+    return (mine != its and not (mine and its and (mine <= its or its <= mine))
+            and _ratio(_without_numbers(title), _without_numbers(other)) >= _NEAR_IDENTICAL)
+
+
+def names_apart(title: str, other: str) -> bool:
+    """each has a word that nothing in the other is like: "Cold Harbour" and
+    "Cold Lantern". a word more on one side, or one spelled another way, is
+    the same name"""
+    mine, its = (_content_tokens(bare_name(text)) for text in (title, other))
+    mine, its = mine - its, its - mine
+
+    def its_own(words: frozenset[str], others: frozenset[str]) -> bool:
+        return any(all(_ratio(word, one) < 0.5 for one in others) for word in words)
+    return bool(mine and its) and its_own(mine, its) and its_own(its, mine)
 
 
 def strip_subtitle_qualifiers(title: str, other_title: str) -> str:
@@ -760,5 +861,11 @@ __all__ = [
     "numbers_conflict",
     "base_title_before_dash",
     "choose_best_title_candidate",
+    "another_number",
+    "another_version",
+    "bare_name",
+    "maybe_another_cut",
+    "names_apart",
     "recording_version_markers",
+    "says_no_more",
 ]

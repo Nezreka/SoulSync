@@ -6,8 +6,8 @@ the writers, so nothing is reported that a refresh of today would still write:
 * ``look_at_song``: is what a source is matched to the recording on disk
   (``whose.its_recording``)? does the song still carry that stranger's title
   or length?
-* ``look_at_album``: did its title become another edition's, or its year a
-  later one (``names_another_version``, ``album_facts.takes_date``)? the
+* ``look_at_album``: did its title become another release's, or its year a
+  later one (``version_words.renames``, ``album_facts.takes_date``)? the
   history says what was there before.
 * ``mass_changes``: did one run replace a great many titles, lengths and dates
   at once? whatever each of them says by itself, that is worth a look.
@@ -116,15 +116,29 @@ def _strangers(conn: Any, held: HeldSong, track_id: int, claims: Mapping[str, An
     return found
 
 
-def _title_before(conn: Any, track_id: int, now: str) -> Optional[Dict[str, Any]]:
-    """the change that made another version of the title. one the scan made from
-    the file (``title_heals``) is on record and meant"""
-    from core.library2.native_enrich import names_another_version
-    if conn.execute("SELECT 1 FROM lib2_title_heals WHERE track_id=?", (track_id,)).fetchone():
+def _title_before(conn: Any, track_id: int, now: str, length: int, claims: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """the change that gave the song another name. one the scan made from the
+    file (``title_heals``) is on record and meant, unless that name had been
+    taken back before. a match made by hand names the song, and one stays that
+    a source with the file's length calls it by, while none with it has the old
+    name"""
+    from core.library2.hand_back import chosen_by_hand
+    from core.library2.version_words import drops_version_qualifier, renames
+    if (conn.execute("SELECT 1 FROM lib2_title_heals WHERE track_id=?", (track_id,)).fetchone()
+            and not field_history.refused(conn, "track", track_id, "title", now)):
         return None
     back = field_history.revert(conn, entity=("track", track_id), fields=["title"], dry_run=True,
-                                only=lambda change: names_another_version(change["before"], change["after"]))
-    return next((change for change in back["reverted"] if change["after"] == now), None)
+                                only=lambda change: renames(change["before"], change["after"]))
+    change = next((change for change in back["reverted"] if change["after"] == now), None)
+    if change and any(not renames(now, claim["title"]) and chosen_by_hand(conn, "track", track_id, service)
+                      for service, claim in claims.items() if isinstance(claim, dict) and claim.get("title")):
+        return None
+    if change is None or drops_version_qualifier(change["before"], now):
+        return change
+    fits = [claim["title"] for claim in claims.values() if isinstance(claim, dict) and claim.get("title")
+            and same_length(claim.get("duration_ms"), length)]
+    is_now, was = (any(not renames(name, title) for title in fits) for name in (now, change["before"]))
+    return None if is_now and not was else change
 
 
 def look_at_song(conn: Any, track_id: int) -> Optional[Dict[str, Any]]:
@@ -132,16 +146,22 @@ def look_at_song(conn: Any, track_id: int) -> Optional[Dict[str, Any]]:
 
     ``strangers`` are the matches to take off. ``title`` and ``duration`` are
     ``{"now", "was", "from"}``, there only when they need putting right."""
-    from core.library2.native_enrich import names_another_version
+    from core.library2.version_words import names_another_version
     held = held_song(conn, track_id)
     if held is None or not held.title:
         return None
     now, length = conn.execute("SELECT title, duration FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
     now, length = str(now or ""), number(length)
-    strangers = _strangers(conn, held, track_id, answers(conn, track_id))
+    claims = answers(conn, track_id)
+    before = _title_before(conn, track_id, now, held.length, claims)
+    if before and held.title == now:
+        # a re-tag wrote the wrong name into the file, and the isrc that came
+        # with it: neither vouches for anybody
+        held = held._replace(title=before["before"], codes=frozenset())
+        held = held._replace(vouched=any(vouches(held, claim) for claim in claims.values()))
+    strangers = _strangers(conn, held, track_id, claims)
     found: Dict[str, Any] = {"track_id": int(track_id), "strangers": [s for s in strangers if s.pop("stored")]}
 
-    before = _title_before(conn, track_id, now)
     if before:
         found["title"] = {"now": now, "was": before["before"], "from": "history", "change_id": before["id"]}
     elif its_recording(held, now, None, held.length) is False or (
@@ -200,11 +220,27 @@ def _back_to(conn: Any, kind: str, entity_id: int, field: str, change: Mapping[s
 def _broke_a_rule(change: Mapping[str, Any]) -> bool:
     """a change no refresh of today would make"""
     from core.library2.album_facts import takes_date
-    from core.library2.native_enrich import names_another_version
+    from core.library2.version_words import renames
     before, after = str(change["before"] or ""), str(change["after"] or "")
     if change["field"] == "title":
-        return names_another_version(before, after)
+        return renames(before, after)
     return bool(after) and after[:4] > before[:4] and not takes_date(before, None, None, after)
+
+
+def _its_name_now(conn: Any, album_id: int, change: Mapping[str, Any]) -> bool:
+    """somebody picked the release, or the new title is a song's on disk and the
+    old one was none's"""
+    from core.library2.hand_back import chosen_by_hand
+    from core.library2.version_words import renames
+    from core.library2.whose import json_object
+    ids = conn.execute("SELECT external_ids FROM lib2_albums WHERE id=?", (album_id,)).fetchone()[0]
+    if any(chosen_by_hand(conn, "album", album_id, service) for service in {*json_object(ids), "spotify", "musicbrainz"}):
+        return True
+    songs = [str(title or "") for (title,) in conn.execute(
+        "SELECT DISTINCT t.title FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id=t.id"
+        " WHERE t.album_id=? AND COALESCE(f.file_state,'active')='active'", (album_id,)) if title]
+    is_now, was = (any(not renames(change[side], song) for song in songs) for side in ("after", "before"))
+    return is_now and not was
 
 
 def look_at_album(conn: Any, album_id: int) -> Optional[Dict[str, Any]]:
@@ -217,7 +253,8 @@ def look_at_album(conn: Any, album_id: int) -> Optional[Dict[str, Any]]:
     back = field_history.revert(conn, entity=("album", album_id), fields=["title", "year", "release_date"],
                                 dry_run=True)
     changes = [{"field": c["field"], "now": c["after"], "was": c["before"], "source": c["source"]}
-               for c in back["reverted"] if c["field"] != "date_source" and _broke_a_rule(c)]
+               for c in back["reverted"] if c["field"] != "date_source" and _broke_a_rule(c)
+               and not (c["field"] == "title" and _its_name_now(conn, album_id, c))]
     return {"album_id": int(album_id), "changes": changes} if changes else None
 
 

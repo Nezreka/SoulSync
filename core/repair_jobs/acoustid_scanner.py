@@ -80,6 +80,20 @@ def _length_the_source_gave(subject: Dict[str, Any]) -> Optional[float]:
         return None
 
 
+def _length_at_the_sources(context: Any, expected: Dict[str, Any], runs: float) -> Optional[float]:
+    """seconds, the nearest to ``runs`` that the song's matches give"""
+    from core.library2.whose import length_at_sources
+    subject = expected.get('lib2_subject') or {}
+    if not subject.get('track_id'):
+        return None
+    try:
+        with closing(context.db._get_connection()) as conn:
+            return (length_at_sources(conn, int(subject['track_id']), runs * 1000) / 1000.0) or None
+    except Exception as e:  # noqa: BLE001 - without it the names decide, as before
+        logger.debug("length at the sources unknown for track %s: %s", subject.get('track_id'), e)
+        return None
+
+
 def _import_acoustid_result(subject: Dict[str, Any]) -> str:
     """What the import-time check concluded ('pass', 'skip', ...), or '' for a
     file imported before it was stored (#2886)."""
@@ -737,6 +751,7 @@ class AcoustIDScannerJob(RepairJob):
                 min_score=fp_threshold,
                 # the one kept from the import, never the library's (#3039)
                 expected_duration_s=expected.get('source_duration_s'),
+                source_length_s=lambda runs: _length_at_the_sources(context, expected, runs),
                 # a run started by hand scans with verification off (#2042)
                 require_enabled=not bool(getattr(context, 'manual', False)),
             )
@@ -819,7 +834,9 @@ class AcoustIDScannerJob(RepairJob):
         # identified when it was verified, the scan has learned nothing new
         # and has no standing to call it a wrong download. A fingerprint that
         # lands on a genuinely different recording IS new information and
-        # still fails below.
+        # still fails below. So does one that the length speaks against: a
+        # length is no string that reads another way, and the import may have
+        # let the file in before it asked for it.
         # Either record of the verdict will do. The tag is the one the import
         # writes onto the file; the catalogue column is the one that survives a
         # later retag or a copy that dropped the tag. They say the same thing,
@@ -833,7 +850,7 @@ class AcoustIDScannerJob(RepairJob):
             str(r.get('mbid')) for r in recordings if r.get('mbid')
         }
         same_recording_as_import = bool(import_mbids and (import_mbids & current_mbids))
-        if outcome.decision == Decision.FAIL and _stands_verified:
+        if outcome.decision == Decision.FAIL and _stands_verified and not outcome.by_length:
             if same_recording_as_import:
                 if context.report_progress:
                     context.report_progress(

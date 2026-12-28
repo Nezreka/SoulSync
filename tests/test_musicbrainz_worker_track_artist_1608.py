@@ -89,6 +89,22 @@ def test_a_normal_album_track_asks_once_like_before(db, track_artist):
     service.update_track_mbid.assert_called_once_with(track_id, None, "not_found")
 
 
+def test_the_file_says_how_long_the_song_is(db):
+    """a source had rounded the catalogue's length. the recording 2.6 s off that
+    was 3.2 s off the file: Metadata Check took the match off, and it was back
+    within seconds"""
+    track_id = _seed(db, None)
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_track_files SET tags_json=? WHERE track_id=?",
+                     ('{"title": "Tulou Tagaloa", "duration_ms": 52640}', track_id))
+        conn.commit()
+    worker, service = _worker(db, {})
+
+    worker._process_item(worker._get_next_item())
+
+    assert [c.kwargs["duration_ms"] for c in service.match_recording.call_args_list] == [52640]
+
+
 def test_track_match_artists_order():
     assert mbw.track_match_artists("Olivia Foa'i", "Lin-Manuel Miranda") == ["Olivia Foa'i", "Lin-Manuel Miranda"]
     assert mbw.track_match_artists(None, "Weezer") == ["Weezer"]

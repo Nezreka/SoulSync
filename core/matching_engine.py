@@ -21,7 +21,14 @@ from core.imports.context import is_placeholder_album
 from core.matching.artist_aliases import symbol_name_in, symbol_names_match
 from core.matching.script_compat import has_strong_nonlatin
 from core.imports.reassign_album import is_placeholder_title
-from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
+from core.text.title_match import (
+    another_number,
+    bare_name,
+    is_trailing_version_qualifier,
+    numbers_conflict,
+    strip_with_credits,
+    titles_plausibly_same,
+)
 from core.text.track_prefix import strip_track_prefix
 
 
@@ -2336,6 +2343,26 @@ class MusicMatchingEngine:
             if len(run) >= 2 and run in squashed:
                 return True, wanted_base, cand_base, best
         return False, wanted_base, cand_base, best
+
+    def title_is_the_song(self, wanted_name: str, candidate_title: str, artist: str = '') -> bool:
+        """Does a source's title name the wanted song by itself, whatever artist
+        and length say? Another song of the artist in the same length is what
+        those two let through. Alike without its brackets, guests and version
+        (and not by letters alone, #769), or all of it inside the longer title of
+        an upload; and not the next one of a row ("Song 2").
+
+        Of 5000 downloads from the stores the right ones were at 0.53 and more,
+        another song at 0.46 and less."""
+        if another_number(wanted_name, candidate_title):
+            return False
+        agree, _wanted, _found, alike = self.base_titles_agree(wanted_name, candidate_title, artist, floor=0.5)
+        if agree and alike < 0.5:       # the title in its own script stands in the candidate's
+            return True
+        wanted, found = bare_name(wanted_name), bare_name(candidate_title)
+        alike = max(alike, acceleration.ratio(wanted, found))
+        words = set(re.findall(r'\w+', wanted))
+        return (alike >= 0.5 and titles_plausibly_same(wanted, found, alike)
+                or bool(words) and words <= set(re.findall(r'\w+', found)))
 
     def preferred_match_ids(self, spotify_track, results, preferred: str) -> set:
         """ids of the candidates that really are the asked-for version OF THIS TRACK.

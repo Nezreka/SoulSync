@@ -192,6 +192,23 @@ def test_a_title_the_scan_took_from_the_file_is_meant(db):
     assert _look(db, integrity.look_at_song) is None
 
 
+def test_a_title_the_scan_brought_back_is_not(db):
+    """the wrong name was taken back and the scan took it from the file again"""
+    _library(db)
+    _song(db)
+    wrong = "Paper Boats (Speed Up)"
+    _poison(db, rows={("track", 1, "title"): wrong})
+    with closing(db._get_connection()) as conn, conn:
+        revert(conn, entity=("track", 1), fields=["title"])
+    _do(db, ("UPDATE lib2_track_files SET tags_json=json_set(tags_json, '$.title', ?)", wrong),
+        ("UPDATE lib2_tracks SET title=? WHERE id=1", wrong),
+        ("INSERT INTO lib2_title_heals(track_id, old_title, new_title) VALUES(1, 'Paper Boats', ?)", wrong))
+    found = _look(db, integrity.look_at_song)
+    assert found["title"]["was"] == "Paper Boats"
+    _fix(db, job.SONG, "lib2:1", found)
+    assert _row(db)["title"] == "Paper Boats" and _look(db, integrity.look_at_song) is None
+
+
 def test_somebody_approves_what_they_saw(db):
     _library(db)
     _song(db, claims={"deezer": DEEZER, "itunes": REMIX})

@@ -766,6 +766,16 @@ def _is_staging_task(task_id) -> bool:
         return bool(download_tasks.get(task_id, {}).get('staging_match'))
 
 
+#: "only verified" is on, and AcoustID said nothing about the file
+_NOT_ASKED = "AcoustID could not be asked about the file and 'require verified' is on ({})"
+
+
+def _acoustid_required(context) -> bool:
+    """does the item's quality profile let in only what AcoustID confirms?"""
+    return bool(_resolve_context_quality_profile(context).get(
+        'acoustid_required', config_manager.get('acoustid.require_verified', False)))
+
+
 def _remember_quarantine(task_id, reason) -> None:
     """if the retry this precedes finds nothing, the task says the file was
     quarantined and why, not "no match found" (#2001)"""
@@ -1646,6 +1656,37 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         if on_download_completed:
             on_download_completed(batch_id, task_id, success=success)
 
+    def _quarantine_after_acoustid(file_path, context, message, *, trigger):
+        try:
+            quarantine_path = move_to_quarantine(file_path, context, message, automation_engine, trigger=trigger)
+            _mark_task_quarantined(context, quarantine_path)
+            logger.error(f"File quarantined due to verification failure: {quarantine_path}")
+        except Exception as quarantine_error:
+            # Don't delete a file we couldn't quarantine — leave it for
+            # retry instead of forcing a re-download (data loss). The
+            # task is still marked failed / requeued below. See integrity.
+            logger.error(
+                f"Quarantine failed ({quarantine_error}) — leaving file "
+                f"in place for retry (not deleting): {file_path}"
+            )
+            _set_rejected_file_aside(file_path)
+
+        context['_acoustid_quarantined'] = True
+        context['_acoustid_failure_msg'] = message
+        with matched_context_lock:
+            if context_key in matched_downloads_context:
+                del matched_downloads_context[context_key]
+
+        task_id = context.get('task_id')
+        batch_id = context.get('batch_id')
+        if task_id:
+            with tasks_lock:
+                if task_id in download_tasks:
+                    download_tasks[task_id]['status'] = 'failed'
+                    download_tasks[task_id]['error_message'] = f"AcoustID verification failed: {message}"
+        if task_id and batch_id:
+            _notify_download_completed(batch_id, task_id, success=False)
+
     from core.imports.upgrade_intent import get_upgrade_intent
     _server_upgrade_intent = get_upgrade_intent(context)
     _upgrade_track_lock = None
@@ -2156,12 +2197,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         # confirm — no fingerprint match / cross-script metadata)
                         # is treated like a FAIL: quarantine + try the next
                         # candidate, instead of importing an unverified file.
-                        # ERROR (rate-limit / infra) is NOT blocked — that would
-                        # stall the whole pipeline during an outage; those still
-                        # import with their existing flag.
-                        require_verified = _resolve_context_quality_profile(context).get(
-                            'acoustid_required',
-                            config_manager.get('acoustid.require_verified', False))
+                        # ERROR (rate-limit / infra) says nothing about the file:
+                        # it is held for the person, and no other candidate is
+                        # fetched, that one could be asked about just as little.
+                        require_verified = _acoustid_required(context)
                         _skip_as_fail = raw_result == 'skip' and require_verified
                         # #2870: a file that only passed the length check on
                         # the longer-file allowance AND that AcoustID can't
@@ -2220,7 +2259,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         else:
                             check_status = 'error'
                             reason_code = 'acoustid_result_error'
-                            decision = 'error_allowed'
+                            decision = 'error_held' if require_verified else 'error_allowed'
+                            if require_verified:
+                                context['_acoustid_not_asked'] = True
+                                verification_msg = _NOT_ASKED.format(verification_msg)
+                                context['_acoustid_message'] = verification_msg
                         _journal_pipeline_check(
                             context,
                             check='acoustic_id',
@@ -2234,45 +2277,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                             },
                         )
 
-                        if verification_failed:
-                            try:
-                                quarantine_path = move_to_quarantine(
-                                    file_path,
-                                    context,
-                                    verification_msg,
-                                    automation_engine,
-                                    trigger='acoustid_unverified' if _skip_as_fail else 'acoustid',
-                                )
-                                _mark_task_quarantined(context, quarantine_path)
-                                logger.error(f"File quarantined due to verification failure: {quarantine_path}")
-                            except Exception as quarantine_error:
-                                # Don't delete a file we couldn't quarantine — leave it for
-                                # retry instead of forcing a re-download (data loss). The
-                                # task is still marked failed / requeued below. See integrity.
-                                logger.error(
-                                    f"Quarantine failed ({quarantine_error}) — leaving file "
-                                    f"in place for retry (not deleting): {file_path}"
-                                )
-                                _set_rejected_file_aside(file_path)
-
-                            context['_acoustid_quarantined'] = True
-                            context['_acoustid_failure_msg'] = verification_msg
-                            with matched_context_lock:
-                                if context_key in matched_downloads_context:
-                                    del matched_downloads_context[context_key]
-
-                            task_id = context.get('task_id')
-                            batch_id = context.get('batch_id')
-                            if task_id:
-                                with tasks_lock:
-                                    if task_id in download_tasks:
-                                        download_tasks[task_id]['status'] = 'failed'
-                                        download_tasks[task_id]['error_message'] = (
-                                            f"AcoustID verification failed: {verification_msg}"
-                                        )
-
-                            if task_id and batch_id:
-                                _notify_download_completed(batch_id, task_id, success=False)
+                        if verification_failed or context.get('_acoustid_not_asked'):
+                            _quarantine_after_acoustid(
+                                file_path, context, verification_msg,
+                                trigger='acoustid_unverified' if _skip_as_fail or not verification_failed
+                                else 'acoustid')
                             return
                     else:
                         logger.warning("AcoustID verification not run: missing track/artist info")
@@ -2299,17 +2308,24 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         payload={'decision': 'not_run'},
                     )
             except Exception as verify_error:
-                logger.error(f"AcoustID verification error (continuing normally): {verify_error}")
+                _held = _acoustid_required(context)
+                logger.error(f"AcoustID verification error ({'held' if _held else 'continuing normally'}): "
+                             f"{verify_error}")
                 context['_acoustid_result'] = 'error'
-                context['_acoustid_message'] = str(verify_error)
+                context['_acoustid_message'] = _NOT_ASKED.format(verify_error) if _held else str(verify_error)
                 _journal_pipeline_check(
                     context,
                     check='acoustic_id',
                     status='error',
                     reason_code='verification_error',
-                    message=str(verify_error),
-                    payload={'decision': 'error_allowed'},
+                    message=context['_acoustid_message'],
+                    payload={'decision': 'error_held' if _held else 'error_allowed'},
                 )
+                if _held:
+                    context['_acoustid_not_asked'] = True
+                    _quarantine_after_acoustid(
+                        file_path, context, context['_acoustid_message'], trigger='acoustid_unverified')
+                    return
 
         # Upgrade authority is a sealed process-local object, never source_info
         # or any other client-/wishlist-serialisable JSON field.  The exact
@@ -3639,7 +3655,8 @@ def post_process_matched_download_with_verification(context_key, context, file_p
             with matched_context_lock:
                 matched_downloads_context.pop(context_key, None)
             _remember_quarantine(task_id, f"verification failed: {failure_msg}")
-            if _requeue_quarantined_task_for_retry(task_id, batch_id, 'acoustid'):
+            _judged = not context.get('_acoustid_not_asked')     # else nothing speaks against the file
+            if _judged and _requeue_quarantined_task_for_retry(task_id, batch_id, 'acoustid'):
                 logger.info(
                     f"AcoustID mismatch for task {task_id} — retrying next-best candidate: {failure_msg}"
                 )
@@ -3647,10 +3664,11 @@ def post_process_matched_download_with_verification(context_key, context, file_p
             # Retries exhausted. Opt-in last resort: if every quarantined
             # candidate for this track failed the SAME version mismatch (e.g. all
             # instrumental), accept the best one rather than leaving it missing.
-            if _attempt_version_mismatch_fallback(context, task_id, batch_id, runtime, metadata_runtime):
+            if _judged and _attempt_version_mismatch_fallback(context, task_id, batch_id, runtime, metadata_runtime):
                 return
             logger.info(f"File was quarantined by AcoustID verification (task={task_id}): {failure_msg}")
-            _record_failed_download_blocklist(task_id, f"AcoustID verification failed: {failure_msg}")
+            if _judged:
+                _record_failed_download_blocklist(task_id, f"AcoustID verification failed: {failure_msg}")
             with tasks_lock:
                 if task_id in download_tasks:
                     download_tasks[task_id]['status'] = 'failed'

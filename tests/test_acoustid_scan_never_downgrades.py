@@ -70,7 +70,7 @@ class _ConfirmingClient:
 @pytest.fixture
 def scan(tmp_path, monkeypatch):
     """Run one file through the scanner and report what was persisted."""
-    def _run(*, db_status, tag_status, client=None, pipeline=None):
+    def _run(*, db_status, tag_status, client=None, pipeline=None, sources=None, runs=None):
         db_path = tmp_path / f"scan-{db_status}-{tag_status}.db"
         path = tmp_path / "02 - Apetitan.flac"
         path.write_bytes(b"audio")
@@ -90,8 +90,13 @@ def scan(tmp_path, monkeypatch):
             "verification_status, pipeline_result_json) VALUES (1, 42, ?, 'flac', 1, ?, ?)",
             (str(path), db_status, json.dumps(pipeline or {})),
         )
+        if sources:
+            conn.execute("UPDATE lib2_tracks SET external_ids=?, enrichment=? WHERE id=42", (
+                json.dumps({name: claim["provider_entity_id"] for name, claim in sources.items()
+                            if not claim.pop("taken_off", False)}), json.dumps(sources)))
         conn.commit()
         conn.close()
+        monkeypatch.setattr("core.acoustid_verification._file_duration_seconds", lambda _p: runs)
 
         class _DB:
             def _get_connection(self):
@@ -243,3 +248,44 @@ def test_a_song_approved_by_its_id_is_a_finding_when_it_is_another_song(scan):
 
     assert out.acoustid == "fail"
     assert len(out.findings) == 1
+
+
+# ── the length is no string ──────────────────────────────────────────────────
+
+class _SlowedClient:
+    """the same recording the import checked, by a title that is 100% alike
+    without its brackets"""
+
+    def lookup_with_status(self, path):
+        return {"status": "ok", "best_score": 1.0, "recording_mbids": ["mb-1"],
+                "recordings": [{"mbid": "mb-1", "title": "Apetitan (Slowed)",
+                                "artist": "Sawano Hiroyuki", "score": 1.0}]}
+
+
+def _at(service_id, title, ms, **more):
+    return {"provider_entity_id": service_id, "title": title, "duration_ms": ms, **more}
+
+
+CHECKED = {"acoustid_recording_mbids": ["mb-1"], "acoustid_result": "pass"}
+
+
+def test_a_verified_file_that_runs_another_cuts_length_is_a_finding(scan):
+    """the import let it in by the title alone. that the fingerprint still says
+    the same is no answer to the length: every source has the song at 331 s"""
+    out = scan(db_status="verified", tag_status="verified", client=_SlowedClient(), pipeline=CHECKED, runs=402,
+               sources={"deezer": _at("d1", "Apetitan", 331000), "itunes": _at("i1", "Apetitan", 331200)})
+    assert [f["finding_type"] for f in out.findings] == ["acoustid_mismatch"]
+    assert out.status == "verified"             # what to do with it is the person's choice
+
+
+@pytest.mark.parametrize("sources", [
+    {"deezer": _at("d1", "Apetitan", 401000)},                       # one source has it as long as the file
+    {"deezer": _at("d1", "Apetitan", 331000), "itunes": _at("i1", "Apetitan", 401500)},
+    None,                                                            # nobody knows
+    {"deezer": _at("d1", "Apetitan", 331000, taken_off=True)},       # a match that is gone says nothing
+    {"deezer": _at("d1", "Apetitan (Live)", 331000)},                # nor does one of another cut
+])
+def test_without_the_length_against_it_a_verified_file_stays(scan, sources):
+    out = scan(db_status="verified", tag_status="verified", client=_SlowedClient(), pipeline=CHECKED, runs=402,
+               sources=sources)
+    assert out.findings == [] and out.status == "verified"

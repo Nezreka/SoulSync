@@ -6,7 +6,8 @@ resets and travels with the file:
 
 - ``verified``       — clean AcoustID PASS at import time.
 - ``unverified``     — AcoustID SKIP (cross-script / ambiguous / no match in
-                       the AcoustID DB). Imported, but not hard-confirmed.
+                       the AcoustID DB), or a lookup that failed. Imported,
+                       but not hard-confirmed.
 - ``force_imported`` — accepted via the version-mismatch fallback after the
                        retry budget was exhausted (user opted in via
                        ``post_processing.accept_version_mismatch_fallback``).
@@ -37,10 +38,10 @@ TAG_NAME = 'SOULSYNC_VERIFICATION'
 
 def status_from_acoustid_result(result_value):
     """Map an AcoustID verification result string ('pass'/'skip'/...) to a
-    status. 'disabled'/'error'/unknown return None — no claim either way."""
+    status. 'disabled'/unknown return None — no claim either way."""
     if result_value == 'pass':
         return VERIFIED
-    if result_value == 'skip':
+    if result_value in ('skip', 'error'):
         return UNVERIFIED
     return None
 
