@@ -61,6 +61,18 @@ def test_the_inputs_come_from_the_routes_the_page_reads(src):
     assert got["music_pool"] == src["inputs"]["music_pool"]
 
 
+def test_music_off_leaves_no_channel_of_it(src, monkeypatch):
+    """#3051: the reads still answer while music is off, the guide doesn't ask further"""
+    monkeypatch.setattr(service.sides, "is_off", lambda side: side == "music")
+    calls = []
+    got = service.gather_inputs(_fetch_from(src["inputs"], calls))
+    assert got["playlists"] == got["music_channels"] == got["music_pool"] == []
+    assert not [c for c in calls if c.startswith(("/api/library/", "/api/player/playlists/"))]
+    assert got["catalog_wire"]
+    monkeypatch.setattr(service.sides, "is_off", lambda side: side == "video")
+    assert service.gather_inputs(_fetch_from(src["inputs"]))["music_pool"]
+
+
 def test_a_window_is_compact_and_pages_by_channel(src):
     built = service.build(src["inputs"], src["now"])
     whole = service.window(built, src["from"], src["to"])

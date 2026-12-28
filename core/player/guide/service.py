@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.player import timings
+from core import sides
 from core.player.guide import assembly as A
 from core.player.guide import channels as C
 from core.player.guide.schedule import GuideClock, programs_in_window
@@ -73,7 +74,9 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
      music_channels, seasons) = _fetch_all(fetch, first)
     if wire is None:
         raise InputsUnreadable("the video catalog could not be read")
-    music_ok = playlists_wire is not None
+    # music turned off for the server (#3051): its reads still answer, and the
+    # guide went on having channels of it
+    music_ok = playlists_wire is not None and not sides.is_off("music")
     out: Dict[str, Any] = {
         "catalog_wire": wire if wire.get("success", True) else {},
         "clock": wire.get("clock"),
