@@ -174,6 +174,7 @@ def test_get_recent_tracks_returns_full_shape(db):
         # No db_track_id on the row -> the album-art join misses -> None.
         'image_url': None,
         'artist_db_id': None,
+        'album_id': None,
     }]
 
 
@@ -190,6 +191,32 @@ def test_get_recent_tracks_joins_album_art_through_db_track_id(db, fix_url):
     rows = queries.get_recent_tracks(db, limit=1, image_url_fixer=fix_url)
     assert rows[0]['image_url'] == "FIXED::local://thumb.jpg"
     assert rows[0]['artist_db_id'] == aid
+
+
+def test_recent_tracks_ask_the_library_for_a_known_albums_cover(db, fix_url):
+    # plex gave the album a new cover id, and its old link was a grey tile
+    aid = _seed_artist(db, "Genesi")
+    alb = _seed_album(db, aid, "As Good as Bad", thumb="/library/metadata/511000/thumb/1743808340")
+    tid = _seed_track(db, alb, aid, "Home Sweet Hope", file_path="/music/h.flac", bitrate=1000, duration=278000)
+    _seed_history(db, "Home Sweet Hope", "Genesi", "", "2026-04-02 00:00:00", lib2_track_id=tid)
+    _seed_history(db, "Not Mine", "Somebody", "", "2026-04-01 00:00:00")
+    asked = []
+    known, unknown = queries.get_recent_tracks(
+        db, limit=2, image_url_fixer=fix_url, album_cover=lambda a, url: asked.append((a, url)) or f"/cover/{a}")
+    assert (known['image_url'], known['album_id']) == (f"/cover/{alb}", alb)
+    assert (unknown['image_url'], unknown['album_id']) == (None, None)
+    assert asked == [(alb, "/library/metadata/511000/thumb/1743808340")]
+
+
+def test_a_cover_link_only_where_there_can_be_one(db, monkeypatch):
+    from api import stats
+    from core.library2 import artwork
+    monkeypatch.setattr(stats, "get_database", lambda: db)
+    have = {7: 1700000000}
+    monkeypatch.setattr(artwork, "artwork_version", lambda _db, kind, eid: have.get(eid, 0))
+    assert stats._album_cover(7, None) == "/api/library/v2/artwork/album/7?v=1700000000"
+    assert stats._album_cover(8, "/library/metadata/1/thumb/2") == "/api/library/v2/artwork/album/8"
+    assert stats._album_cover(8, None) is None
 
 
 
