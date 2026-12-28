@@ -312,7 +312,8 @@ export function AudiobookNaming({ store }: { store: SettingsStore }) {
           <>
             Variables: <code>$author</code>, <code>$authorletter</code>, <code>$narrator</code>,{' '}
             <code>$title</code>, <code>$series</code>, <code>$seriespos</code> (01),{' '}
-            <code>$year</code>, <code>$asin</code>. Default:{' '}
+            <code>$year</code>, <code>$lang</code> (sv), <code>$LANG</code> (SV),{' '}
+            <code>$language</code> (Swedish), <code>$asin</code>. Default:{' '}
             <code>$author/$series/$seriespos - $title</code>. Use <code>{'${var}'}</code> to put
             text right after a variable.
           </>
