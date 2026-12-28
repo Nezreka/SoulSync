@@ -172,3 +172,25 @@
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.85);
 }
+
+/* publishing a playlist link to the metasync catalog */
+.catalog {
+  margin-top: calc(var(--u) * 1);
+}
+
+.catalogRow {
+  display: flex;
+  gap: calc(var(--u) * 0.7);
+  align-items: flex-start;
+  cursor: pointer;
+  color: var(--pl-text);
+}
+
+.catalogRow input {
+  margin-top: 0.2em;
+}
+
+.catalogRow small {
+  display: block;
+  color: var(--pl-text-2);
+}

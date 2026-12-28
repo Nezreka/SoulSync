@@ -7,12 +7,16 @@
  * by ShareLinkHost in the shell.
  */
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, useSyncExternalStore } from 'react';
+
+import { refusalText } from '@/app/api-client';
 
 import {
   createShareLink,
   endShareLink,
+  setCatalogPublished,
+  type ShareLink,
   type NewShareLink,
   type ShareLinkAsk,
   type ShareLinkKind,
@@ -87,6 +91,12 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
   });
   const made = make.data;
   const problem = make.error ?? end.error;
+  const links = useQuery({ ...shareLinksQuery(), enabled: playlist });
+  const standing =
+    made?.link ??
+    links.data?.find(
+      (l) => l.persistent && l.state !== 'ended' && String(l.ref_id ?? '') === ask.id,
+    );
 
   return (
     <Sheet
@@ -166,6 +176,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
         </div>
       ) : null}
       {made ? <Made made={made} once={!playlist} /> : null}
+      {playlist && standing ? <CatalogToggle playlistId={Number(ask.id)} link={standing} /> : null}
       {playlist ? (
         <ul className={c.rules}>
           <li>The link keeps working until you end it, or swap it for a new one, in Settings.</li>
@@ -189,6 +200,52 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
         </ul>
       )}
     </Sheet>
+  );
+}
+
+/** publish this playlist's standing link to the MetaSync catalog */
+function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLink }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const published = Boolean(link.catalog?.published);
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => setCatalogPublished(playlistId, on),
+    onSuccess: () => {
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+    },
+    onError: async (e) => {
+      setError(await refusalText(e, "Couldn't change the catalog listing."));
+    },
+  });
+  return (
+    <div className={c.catalog}>
+      <label className={c.catalogRow}>
+        <input
+          type="checkbox"
+          checked={published}
+          disabled={toggle.isPending}
+          onChange={(e) => toggle.mutate(e.target.checked)}
+        />
+        <span>
+          Publish to the MetaSync catalog
+          <small>
+            Other SoulSync servers can find this playlist in their catalog and follow it. The link
+            itself does not change.
+          </small>
+        </span>
+      </label>
+      {error ? (
+        <p className={c.warn} role="alert">
+          {error}
+        </p>
+      ) : link.catalog?.last_error ? (
+        <p className={c.warn} role="status">
+          The catalog could not be reached last time ({link.catalog.last_error}). It will be tried
+          again.
+        </p>
+      ) : null}
+    </div>
   );
 }
 

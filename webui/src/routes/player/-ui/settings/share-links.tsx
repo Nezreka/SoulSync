@@ -105,6 +105,8 @@ export function ShareLinksSection() {
               <span className={c.about}>
                 {stateWords(link)}
                 {link.by ? ` · from ${link.by}` : ''}
+                {link.catalog?.published ? ' · Published to the catalog' : ''}
+                {link.catalog?.last_error ? ` (catalog: ${link.catalog.last_error})` : ''}
                 {link.claim
                   ? ` · only server ${link.claim.fingerprint} can follow it, since ${new Date(
                       link.claim.at * 1000,

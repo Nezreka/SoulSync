@@ -20,6 +20,7 @@ import { songCount, sourceName } from '../-lib/playlists';
 import { discoverPlaylistsQuery, playlistEdits, playlistsQuery } from '../-player.api';
 import { LinkIcon, PlusIcon, SearchIcon } from '../-ui/icons';
 import { CardPlay, Empty, PageTitle, PlayerLink, Rail, styles as s } from '../-ui/kit';
+import { CatalogSearch } from '../-ui/music/catalog-search';
 import { DiscoverCard, discoverHref } from '../-ui/music/discover-card';
 import { AddByLink, FollowedPlaylists } from '../-ui/music/followed-playlists';
 import m from '../-ui/music/music.module.css';
@@ -237,6 +238,7 @@ function PlaylistsPage() {
     ...firstShelves,
     ...(mirrored.length ? [{ id: 'mirrored', label: 'Mirrored' }] : []),
     { id: 'shared', label: 'Shared' },
+    { id: 'catalog', label: 'Catalog' },
     ...lastShelf,
   ];
   const discoverRails = (list: typeof shelves) =>
@@ -431,6 +433,8 @@ function PlaylistsPage() {
             )
           ) : kind === 'shared' ? (
             <FollowedPlaylists needle={needle} onAdd={() => setAdding(true)} />
+          ) : kind === 'catalog' ? (
+            <CatalogSearch />
           ) : (
             discoverGrid(kind)
           )}
