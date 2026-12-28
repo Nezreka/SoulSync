@@ -73,36 +73,31 @@ def _resolve(name: str) -> Optional[str]:
     return find_backup(_db_path(), base)
 
 
-def create_now() -> Dict[str, Any]:
-    """One on-demand backup — same verified snapshot + pruning the scheduled
-    automation makes."""
-    from core.db_integrity import (DBIntegrityError, backup_lock, new_backup_path, room_for,
-                                   rotate_backups, safe_backup)
-    db_path = _db_path()
-    if not os.path.exists(db_path):
-        return {"ok": False, "error": "Database file not found."}
-    try:
-        # the backup folder the admin picked, else beside the database (#2588)
-        dest = new_backup_path(db_path, datetime.now().strftime("%Y%m%d_%H%M%S"))
-    except OSError as e:
-        return {"ok": False, "error": str(e)}
-    short = room_for(dest, os.path.getsize(db_path))
-    if short:
-        return {"ok": False, "error": short}
-    if not backup_lock.acquire(blocking=False):
+def create_now(*, progress=None, lock_held=False) -> Dict[str, Any]:
+    """The asynchronous worker already owns the shared lock. Synchronous
+    clients take it here and receive the original completed result."""
+    from core.backup_jobs import snapshot
+    from core.db_integrity import (DBIntegrityError, backup_lock, backups_to_keep,
+                                   new_backup_path, rotate_backups)
+    if not lock_held and not backup_lock.acquire(blocking=False):
         return {"ok": False, "error": "Another backup or restore is running. Try again when it finishes."}
     try:
-        safe_backup(db_path, dest)
+        db_path = _db_path()
+        if not os.path.exists(db_path):
+            return {"ok": False, "error": "Database file not found."}
+        dest = new_backup_path(db_path, datetime.now().strftime("%Y%m%d_%H%M%S"))
+        snapshot(db_path, dest, gentle=progress is not None, progress=progress)
+        if progress:
+            progress("rotate")
+        rotate_backups(db_path, backups_to_keep(), verified=dest)
+        return {"ok": True, "name": os.path.basename(dest), "size_bytes": os.path.getsize(dest)}
     except DBIntegrityError as e:
         return {"ok": False, "error": "Refused — the database failed its integrity check: %s" % e}
+    except OSError as e:
+        return {"ok": False, "error": str(e)}
     finally:
-        backup_lock.release()
-    # counted in backups, not in the -wal / -shm files beside them
-    # the same number the scheduled backup keeps (#2587)
-    from core.db_integrity import backups_to_keep
-    rotate_backups(db_path, backups_to_keep(), verified=dest)
-    return {"ok": True, "name": os.path.basename(dest),
-            "size_bytes": os.path.getsize(dest)}
+        if not lock_held:
+            backup_lock.release()
 
 
 def stage_restore(name: str) -> Dict[str, Any]:

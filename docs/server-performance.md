@@ -26,3 +26,15 @@ The JSON returned by `GET /api/debug-info` includes `playback_timings`. Each sta
 | `hls_store` | Successfully saving a segment, including any eviction |
 
 Stages overlap and can have different sample counts. Avoid adding their percentiles or using capped counts to calculate hit rates. Failed or interrupted operations may have no sample. Network transfer, decoder startup and client buffering need client measurements. In the server log, slow internal Discover requests use the label `Slow warmup`.
+
+## Music guide and playlist measurements
+
+In `playback_timings`, `guide_inputs` covers reads for the guide, `guide_fingerprint` covers change detection, and `guide_schedule` covers rebuilding the schedule when needed. `guide_build` covers the overall build. `channel_build` measures the channel reader and `channel_timeout` measures a caller reaching its wait limit. A build can finish after that caller leaves. `playback_cache_counts` reports counts for the guide and playlist caches. Compare counts with process memory over several refreshes to investigate growth.
+
+For repeatable comparisons, use the same read-only database, profile, explicit filter, playlist order and shuffle seeds. Compare track IDs and their order before comparing timings. Measure fetching guide rows separately from selecting the shuffle.
+
+## Rolling backups
+
+The web client requests a background job with `Prefer: respond-async` on `POST /api/database/backup` or `POST /api/video/backups`. Clients that omit the header still receive the completed result. On HTTP 202, append `/status/<job_id>` to the same path and poll with an authenticated admin GET. While `pending` is true, `stage` identifies the step. When available, `done` and `total` measure progress within that step. Read `result.success` at completion.
+
+The server keeps the latest eight jobs in memory across both libraries. Poll the same process that accepted the job. After a restart or missing status, check the backup list before starting another backup. The shared lock covers copying, verification, rotation and music companion backups. Scheduled and background copies can pause briefly under playback pressure in WAL mode. The extra pauses are capped at ten seconds per main database copy. The server log records stage durations, pause count and source WAL size after publication.

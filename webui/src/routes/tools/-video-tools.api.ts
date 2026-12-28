@@ -7,6 +7,8 @@
  * the card as it was instead of throwing it into an error state.
  */
 
+import { runBackup } from '@/app/backup-job';
+
 const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' } as const;
 
 async function getJson<T>(url: string): Promise<T | null> {
@@ -214,8 +216,10 @@ export async function fetchVideoBackups(): Promise<VideoBackupList | null> {
   return { success: true, backups: data.backups || [], pending_restore: !!data.pending_restore };
 }
 
-export function createVideoBackup(): Promise<{ success?: boolean; error?: string }> {
-  return sendJson('/api/video/backups', 'POST');
+export function createVideoBackup(
+  report?: (message: string) => void,
+): Promise<{ success?: boolean; error?: string }> {
+  return runBackup('/api/video/backups', report);
 }
 
 export function stageVideoRestore(name: string): Promise<{ success?: boolean; error?: string }> {

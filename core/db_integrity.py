@@ -376,9 +376,11 @@ def _copy_gently(src, dst, dst_path: str, report) -> None:
     def step(_status, remaining, total):
         nonlocal started
         os.fsync(fd)
+        elapsed = time.perf_counter() - started
         report("copy", (total - remaining) * page, total * page)
         if remaining:
-            time.sleep(min(time.perf_counter() - started, _GENTLE_MAX_PAUSE_SECONDS))
+            # The caller can already have yielded to a busy player in report.
+            time.sleep(min(elapsed, _GENTLE_MAX_PAUSE_SECONDS))
         started = time.perf_counter()
 
     try:
@@ -434,7 +436,9 @@ def _snapshot(src_path: str, dst_path: str, progress, report, gentle: bool = Fal
         dst = sqlite3.connect(dst_path)
         if gentle and _is_wal(src):
             _copy_gently(src, dst, dst_path, report)
-        elif progress is None:
+        elif progress is None or gentle:
+            # A non-WAL database must not pause between steps holding a read lock.
+            report("copy", 0, 0)
             src.backup(dst)
         else:
             page = src.execute("PRAGMA page_size").fetchone()[0]
@@ -576,7 +580,8 @@ def readable_copy(backup_path: str, beside: str):
 
 
 def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
-                verify_result: bool = True, progress=None, gentle: bool = False) -> None:
+                verify_result: bool = True, progress=None, gentle: bool = False,
+                atomic: bool = False) -> None:
     """Back up ``src_path`` to ``dst_path`` via the SQLite Online Backup API,
     refusing to produce a backup from (or keep a backup of) a corrupt DB.
 
@@ -600,6 +605,10 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
     copy time; for backups nobody waits for. only in WAL mode, where a long
     read holds no writer up.
     """
+    # Rolling snapshots never expose a half-written file to list/restore.
+    # The caller holds backup_lock across name selection, copy and rotation.
+    if atomic and os.path.lexists(dst_path):
+        raise FileExistsError("A backup with this timestamp already exists. Try again.")
     report = progress or (lambda *_: None)
     if verify_source:
         report("check", 0, 0)
@@ -621,7 +630,12 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
         else:
             logger.warning("Backup of %s made straight in the backup folder (no room beside the "
                            "database to check it first): %s", src_path, short)
-    work = staged or dst_path
+    partial = atomic and not staged
+    work = staged or (dst_path + _PARTIAL if partial else dst_path)
+    if partial:
+        # Reserve the name without reusing a previous SQLite file.
+        with open(work, "xb"):
+            pass
     try:
         _snapshot(src_path, work, progress, report, gentle)
         _make_self_contained(work)
@@ -636,10 +650,13 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
                 f"Backup produced a corrupt file and was discarded ({dst_path})"
             )
         digest = _transfer(staged, dst_path, report) if staged else None
+        if partial:
+            os.replace(work, dst_path)
     finally:
-        if staged:
-            with contextlib.suppress(OSError):
-                os.remove(staged)
+        if staged or partial:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                with contextlib.suppress(OSError):
+                    os.remove(work + suffix)
     if verify_result:
         _write_verified(dst_path, digest)
 

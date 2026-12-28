@@ -106,22 +106,30 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
     # safe_backup verifies source + result integrity, so an automated backup
     # can never silently snapshot a corrupt DB (the incident where every
     # rolling backup faithfully copied the corruption).
-    from core.db_integrity import (DBIntegrityError, backup_lock, new_backup_path, room_for,
-                                   rotate_backups, safe_backup)
+    from core.backup_jobs import snapshot
+    from core.db_integrity import DBIntegrityError, new_backup_path, rotate_backups
     try:
         # the backup folder the admin picked, else beside the database (#2588)
         backup_path = new_backup_path(db_path, timestamp)
     except OSError as e:
         deps.update_progress(automation_id, log_line=f'Backup SKIPPED: {e}', log_type='error')
         return {'status': 'error', 'reason': str(e)}
-    short = room_for(backup_path, os.path.getsize(db_path))
-    if short:
-        deps.update_progress(automation_id, log_line=f'Backup SKIPPED: {short}', log_type='error')
-        return {'status': 'error', 'reason': short}
+    last_stage, last_time = None, 0.0
+
+    def progress(stage, done=0, total=0):
+        nonlocal last_stage, last_time
+        now = time.monotonic()
+        if stage == last_stage and now - last_time < 5:
+            return
+        last_stage, last_time = stage, now
+        detail = f" ({done * 100 // total}%)" if total else ""
+        deps.update_progress(automation_id, phase=f"Backup {stage}{detail}")
+
     try:
-        # one backup or restore at a time; a restore in progress is waited for
-        with backup_lock:
-            safe_backup(db_path, backup_path, gentle=True)
+        snapshot(db_path, backup_path, gentle=True, progress=progress)
+    except OSError as exc:
+        deps.update_progress(automation_id, log_line=f'Backup failed: {exc}', log_type='error')
+        return {'status': 'error', 'reason': str(exc)}
     except DBIntegrityError as integ:
         deps.logger.error("Auto-backup refused — DB integrity check failed: %s", integ)
         # said where an admin will see it, not only in the log: a damaged
@@ -156,22 +164,24 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
 def auto_backup_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
     """Hot SQLite backup of the MUSIC database (``DATABASE_PATH``)."""
     db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
-    result = _backup_db_at(db_path, deps, config.get('_automation_id'))
-    if result.get('status') == 'completed':
-        # the player's and the audiobooks' databases ride along with it
-        from core.backup_companions import backup_companions
-        stamp = os.path.basename(result['backup_path']).rsplit('.backup_', 1)[-1]
-        from core.db_integrity import backups_to_keep
-        for also in backup_companions(stamp, backups_to_keep()):
-            deps.update_progress(
-                config.get('_automation_id'),
-                log_line=(f"Also backed up the {also['name']} database ({also['file']})"
-                          + (f", without {len(also['skipped'])} files that couldn't be read" if also.get('skipped') else "")
-                          if also['ok']
-                          else f"The {also['name']} database was NOT backed up: {also['error']}"),
-                log_type='success' if also['ok'] else 'error',
-            )
-    return result
+    from core.db_integrity import backup_lock
+    with backup_lock:
+        result = _backup_db_at(db_path, deps, config.get('_automation_id'))
+        if result.get('status') == 'completed':
+            # the player's and the audiobooks' databases ride along with it
+            from core.backup_companions import backup_companions
+            stamp = os.path.basename(result['backup_path']).rsplit('.backup_', 1)[-1]
+            from core.db_integrity import backups_to_keep
+            for also in backup_companions(stamp, backups_to_keep()):
+                deps.update_progress(
+                    config.get('_automation_id'),
+                    log_line=(f"Also backed up the {also['name']} database ({also['file']})"
+                              + (f", without {len(also['skipped'])} files that couldn't be read" if also.get('skipped') else "")
+                              if also['ok']
+                              else f"The {also['name']} database was NOT backed up: {also['error']}"),
+                    log_type='success' if also['ok'] else 'error',
+                )
+        return result
 
 
 def auto_backup_video_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
@@ -180,7 +190,9 @@ def auto_backup_video_database(config: Dict[str, Any], deps: AutomationDeps) -> 
     the two can't share one backup, so this is a video-specific action."""
     from core.data_dir import video_db_path
     db_path = video_db_path()
-    return _backup_db_at(db_path, deps, config.get('_automation_id'))
+    from core.db_integrity import backup_lock
+    with backup_lock:
+        return _backup_db_at(db_path, deps, config.get('_automation_id'))
 
 
 # ─── refresh_beatport_cache ──────────────────────────────────────────

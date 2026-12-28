@@ -106,3 +106,63 @@ def test_a_manual_backup_lands_in_the_picked_folder_and_restores_from_it(env, cl
     assert len(made) == 1
     listed = client.get("/api/database/backups").get_json()["backups"]
     assert [b["filename"] for b in listed] == made
+
+
+def test_async_music_backup_is_invisible_until_verified_and_keeps_the_lock(env, client, monkeypatch):
+    import threading
+    from core import backup_jobs
+    cfg, db, nas = env
+    cfg.values[dbi.BACKUP_FOLDER_KEY] = nas
+    real = dbi.is_healthy
+    verifying, release = threading.Event(), threading.Event()
+
+    def check(path):
+        if path != db:
+            verifying.set()
+            assert release.wait(10)
+        return real(path)
+
+    def companions(stamp, keep):
+        assert dbi.backup_lock.locked()
+        return []
+
+    monkeypatch.setattr(dbi, "is_healthy", check)
+    monkeypatch.setattr("core.backup_companions.backup_companions", companions)
+    headers = {"Prefer": "respond-async"}
+    response = client.post("/api/database/backup", headers=headers)
+    assert response.status_code == 202
+    ident = response.get_json()["job_id"]
+    url = "/api/database/backup/status/" + ident
+    try:
+        assert verifying.wait(10)
+        assert client.get(url).get_json()["stage"] == "verify"
+        assert dbi.list_backups(db) == []
+        assert client.post("/api/database/backup", headers=headers).status_code == 409
+        assert backup_jobs.status("video", ident) is None
+        assert backup_jobs.start("video", lambda report: {})[1] == 409
+    finally:
+        release.set()
+    assert dbi.backup_lock.acquire(timeout=10)
+    dbi.backup_lock.release()
+    job = client.get(url).get_json()
+    assert not job["pending"] and job["result"]["success"]
+    path, = dbi.list_backups(db)
+    assert dbi.is_healthy(path) and os.path.exists(path + ".verified")
+    assert not any(name.endswith(".partial") for name in os.listdir(nas))
+
+
+def test_atomic_verification_failure_keeps_existing_snapshot_and_cleans_partial(env, monkeypatch):
+    from core import backup_jobs
+    _, db, _ = env
+    good = db + ".backup_20260501_010100"
+    failed = db + ".backup_20260502_010100"
+    backup_jobs.snapshot(db, good, gentle=True)
+    with pytest.raises(FileExistsError):
+        backup_jobs.snapshot(db, good, gentle=True)
+    monkeypatch.setattr(dbi, "is_healthy", lambda path: path == db)
+    with pytest.raises(dbi.DBIntegrityError):
+        backup_jobs.snapshot(db, failed, gentle=True)
+    assert dbi.list_backups(db) == [good]
+    assert dbi.quick_check(good) == "ok"
+    assert not os.path.exists(failed + ".partial")
+    assert not os.path.exists(failed + ".verified")

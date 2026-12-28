@@ -83,7 +83,7 @@ def backup_companions(stamp: str, max_keep: int) -> List[Dict[str, Any]]:
             short = room_for(dest, os.path.getsize(path))
             if short:
                 raise OSError(short)
-            safe_backup(path, dest)
+            safe_backup(path, dest, atomic=True)
             rotate_backups(path, max_keep, verified=dest)
             results.append({"name": name, "ok": True, "file": os.path.basename(dest),
                             "size_bytes": os.path.getsize(dest)})

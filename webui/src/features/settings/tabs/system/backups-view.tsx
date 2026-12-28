@@ -440,6 +440,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
   const [others, setOthers] = useState<CompanionList | null>(null);
   const [video, setVideo] = useState<VideoBackupList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState('');
   const [kept, setKept] = useState(5);
 
   const load = useCallback(async () => {
@@ -465,6 +466,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
     } catch {
       toast('That did not go through. Try again in a moment.', 'error');
     } finally {
+      setProgress('');
       setBusy(null);
       await load();
     }
@@ -472,7 +474,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
 
   const backupMusic = () =>
     run('music', async () => {
-      const result = await createBackup();
+      const result = await createBackup(setProgress);
       if (result.success) toast(`Backed up (${result.size_mb} MB)`, 'success');
       else toast(`Backup failed: ${result.error}`, 'error');
     });
@@ -538,7 +540,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
 
   const backupVideo = () =>
     run('video', async () => {
-      const result = await createVideoBackup();
+      const result = await createVideoBackup(setProgress);
       if (result.success) toast('Video database backed up', 'success');
       else toast(`Backup failed: ${result.error}`, 'error');
     });
@@ -573,6 +575,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
           </Btn>
         }
       >
+        {busy === 'music' && progress ? <Note>{progress}</Note> : null}
         {music?.backups.length ? (
           music.backups.map((b) => (
             <Row
@@ -642,6 +645,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
           </Btn>
         }
       >
+        {busy === 'video' && progress ? <Note>{progress}</Note> : null}
         {video?.pending_restore ? (
           <Note>
             A restore is staged and will be applied at the next start.{' '}
