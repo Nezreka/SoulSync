@@ -201,11 +201,29 @@ class MarkerJob:
             out[kind] = int(lib["id"]) if lib else -1
         return out
 
-    def next_file(self, *, urgent_only: bool = False) -> Optional[int]:
+    def _claimed(self) -> set:
+        """media file ids a paired Processync worker holds a live
+        markers lease on (core/workers, in the music database). the
+        same file is never analyzed in two places at once; workers are
+        an accelerator, never a dependency: any trouble reading the
+        claims reads as no claims."""
+        try:
+            from core.workers.store import live_claimed_media_ids
+            from database.music_database import get_database
+            with get_database()._get_connection() as conn:
+                return live_claimed_media_ids(conn, "markers")
+        except Exception:  # noqa: BLE001
+            return set()
+
+    def next_file(self, *, urgent_only: bool = False, exclude: Any = None) -> Optional[int]:
         off = self._disabled_libraries()
         main = self._main_ids()
         where_off = ""
         args: List[Any] = [store.ANALYZER_VERSION]
+        skip = {int(x) for x in (exclude or ())} | self._claimed()
+        where_skip = ""
+        if skip:
+            where_skip = " AND f.id NOT IN (%s)" % ",".join("?" * len(skip))
         if off:
             # the file's own library (#2501): a 4K file of a movie that is
             # in Movies too follows Movies 4K's switch
@@ -213,6 +231,8 @@ class MarkerJob:
             where_off = (" AND " + lib + ", CASE WHEN f.movie_id "
                          "IS NOT NULL THEN ? ELSE ? END) NOT IN (%s)" % ",".join("?" * len(off)))
             args += [main["movie"], main["show"], *off]
+        if skip:
+            args += sorted(skip)
         urgent = (" AND (COALESCE(st.priority, 0) > 0 OR f.added_at >= datetime('now', '-2 days'))"
                   if urgent_only else "")
         with store.connect(self.db) as conn:
@@ -224,7 +244,7 @@ class MarkerJob:
                 "LEFT JOIN shows s ON s.id = e.show_id "
                 "WHERE f.video_id IS NULL AND (st.media_file_id IS NULL OR st.status = 'pending' "
                 "OR (st.status = 'done' AND COALESCE(st.analyzer_version, 0) < ?))"
-                + where_off + urgent +
+                + where_off + where_skip + urgent +
                 " ORDER BY COALESCE(st.priority, 0) DESC, "
                 "(f.added_at >= datetime('now', '-14 days')) DESC, "
                 "(COALESCE(m.play_count, s.watched_episodes, 0) > 0) DESC, f.added_at DESC, f.id DESC "
@@ -297,14 +317,7 @@ class MarkerJob:
                 result = service.analyze(self.db, ctx, ffmpeg, self.fpcalc(),
                                          recaps=bool(opts.get("markers_recaps")) and not ctx.is_movie,
                                          should_stop=self._stop.is_set)
-            store.mark(self.db, file_id, "markers", "done", result=result, file_sig=sig)
-            changed = service.match(self.db, ctx)
-            if file_id not in changed:
-                changed.append(file_id)
-            for fid in changed:
-                other = ctx if fid == file_id else service.file_ctx(self.db, fid)
-                if other is not None:
-                    service.write_sidecar(self.db, other)
+            changed = service.finish_analysis(self.db, ctx, result)
             self.stats["done"] += 1
             self.stats["markers_changed"] += len(changed)
         except InterruptedError:
@@ -312,6 +325,8 @@ class MarkerJob:
         except Exception as e:  # noqa: BLE001 - one bad file never stops the job
             msg = str(e)[:300] or e.__class__.__name__
             self.last_error = msg
+            # the attempt was already counted by the 'running' mark
+            # above, so the park check reads it back, as before
             st = store.state(self.db, file_id) or {}
             parked = int(st.get("attempts") or 0) >= MAX_ATTEMPTS
             store.mark(self.db, file_id, "markers", "failed" if parked else "pending", error=msg)

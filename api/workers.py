@@ -36,10 +36,12 @@ _get_database = None
 _config_manager = None
 
 
-def configure(*, get_database, config_manager) -> None:
+def configure(*, get_database, config_manager, get_video_database=None) -> None:
     global _get_database, _config_manager
     _get_database = get_database
     _config_manager = config_manager
+    if get_video_database is not None:
+        service.set_video_db_getter(get_video_database)
 
 
 def _db():
@@ -156,6 +158,13 @@ def create_blueprint() -> Blueprint:
                         "enabled": service.master_enabled(_config_manager),
                         # song analysis is switched off: nothing for them to do
                         "analysis_on": service.analysis_on(_config_manager),
+                        # the per-type switches (workers.<type>.enabled)
+                        "loudness_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_LOUDNESS),
+                        "markers_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_MARKERS),
+                        "thumbnails_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_THUMBNAILS),
                         "workers": [_worker_public(r) for r in store.all_workers(_db())]})
 
     @bp.patch("/api/workers/<int:worker_id>")
@@ -177,6 +186,9 @@ def create_blueprint() -> Blueprint:
     def revoke_worker(worker_id):
         if not store.revoke(_db(), worker_id, now=time.time()):
             return _refuse(404, "no_such_worker", "no live worker by that id")
+        # revocation ends the worker's leases in the store; its staged
+        # sheets are filesystem, so the sweep takes them with it
+        service.sweep_staging(_db(), now=time.time())
         return jsonify({"success": True})
 
     @bp.patch("/api/workers/settings")
@@ -185,8 +197,20 @@ def create_blueprint() -> Blueprint:
         body = _body()
         if "enabled" in body and _config_manager is not None:
             _config_manager.set("workers.enabled", bool(body.get("enabled")))
+        # one switch per job type, beside the master switch
+        for field, job_type in (("loudness_enabled", store.JOB_LOUDNESS),
+                                ("markers_enabled", store.JOB_MARKERS),
+                                ("thumbnails_enabled", store.JOB_THUMBNAILS)):
+            if field in body and _config_manager is not None:
+                _config_manager.set(f"workers.{job_type}.enabled", bool(body.get(field)))
         return jsonify({"success": True,
-                        "enabled": service.master_enabled(_config_manager)})
+                        "enabled": service.master_enabled(_config_manager),
+                        "loudness_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_LOUDNESS),
+                        "markers_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_MARKERS),
+                        "thumbnails_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_THUMBNAILS)})
 
     # ── the channel: heartbeat ────────────────────────────────────
 
@@ -217,12 +241,21 @@ def create_blueprint() -> Blueprint:
             return _refuse(401, "worker_unknown", "this worker is not paired with this server")
         body = _body()
         types = body.get("types") or [store.JOB_ANALYSIS]
-        if store.JOB_ANALYSIS not in types:
-            return "", 204
-        doc = service.offer_analysis_job(_db(), _config_manager, worker, now=time.time())
-        if doc is None:
-            return "", 204
-        return jsonify(doc)
+        if not isinstance(types, list):
+            types = [store.JOB_ANALYSIS]
+        # leases lapse lazily, and a lapsed (or revoked) thumbnails
+        # job's staged sheets go with the sweep that runs here
+        service.sweep_staging(_db(), now=time.time())
+        # the worker's order is the server's order: the first type that
+        # leases wins; a type this worker may not have is skipped
+        for job_type in types:
+            if job_type not in store.JOB_TYPES:
+                continue
+            doc = service.offer_job(_db(), _config_manager, worker, str(job_type),
+                                    now=time.time())
+            if doc is not None:
+                return jsonify(doc)
+        return "", 204
 
     @bp.get("/api/workers/jobs/<job_id>/input")
     @worker_only
@@ -247,6 +280,31 @@ def create_blueprint() -> Blueprint:
         if not store.extend_lease(_db(), job_id, int(worker["id"]), now=time.time()):
             return _refuse(403, "not_your_job", "that job's lease is not this worker's to extend")
         return jsonify({"success": True})
+
+    @bp.post("/api/workers/jobs/<job_id>/result-file/<name>")
+    @worker_only
+    def job_result_file(job_id, name):
+        """one sheet of a thumbnails job, posted raw before its result.
+        the sheets wait in the job's staging area until the result
+        checks them against its manifest. a refusal past the size
+        caps cleans the staging area up; a malformed name refuses
+        only that upload — the job and its earlier sheets stand."""
+        worker = getattr(g, "worker", None)
+        if worker is None:
+            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+        job = store.job_by_id(_db(), job_id)
+        if not store.job_held_by(job, int(worker["id"]), now=time.time()):
+            return _refuse(403, "not_your_job", "that job is not this worker's to finish")
+        if job["job_type"] != store.JOB_THUMBNAILS:
+            return _refuse(400, "wrong_job_type", "only a thumbnails job takes sheet uploads")
+        try:
+            size = service.save_result_file(job, name, request.get_data(cache=True) or b"")
+        except service.SheetTooLarge as e:
+            service.discard_staged(job_id)
+            return _refuse(413, "sheet_refused", str(e))
+        except service.InvalidResult as e:
+            return _refuse(413, "sheet_refused", str(e))
+        return jsonify({"success": True, "size_bytes": size})
 
     @bp.post("/api/workers/jobs/<job_id>/result")
     @worker_only

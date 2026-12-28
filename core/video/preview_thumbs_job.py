@@ -77,6 +77,42 @@ def _ts(v: Any) -> float:
         return 0.0
 
 
+def record_state(db: Any, name: str, size: int, status: str, *, location=None, nbytes=0,
+                 error=None, clock=None) -> None:
+    """one video_preview_thumbs row, with ThumbsJob._record's exact
+    semantics (attempts increments only on the failed transition). the
+    remote (Processync) path records through here too, so a worker's
+    outcome and a local one are the same row."""
+    now = (clock or time.time)()
+    with db._get_connection() as conn:
+        conn.execute(
+            """INSERT INTO video_preview_thumbs (file_name, size_bytes, status, location, bytes, attempts,
+                                                 error, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(file_name, size_bytes) DO UPDATE SET status = excluded.status,
+                   location = excluded.location, bytes = excluded.bytes, error = excluded.error,
+                   updated_at = excluded.updated_at,
+                   attempts = CASE WHEN excluded.status = 'failed' THEN attempts + 1 ELSE attempts END""",
+            (name, int(size), status, location, int(nbytes), 1 if status == "failed" else 0, error,
+             now))
+        conn.commit()
+
+
+def claimed_media_ids() -> set:
+    """media file ids a paired Processync worker holds a live
+    thumbnails lease on (core/workers, in the music database). the same
+    video is never thumbnailed in two places at once; workers are an
+    accelerator, never a dependency: any trouble reading the claims
+    reads as no claims."""
+    try:
+        from core.workers.store import live_claimed_media_ids
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            return live_claimed_media_ids(conn, "thumbnails")
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 class ThumbsJob:
     def __init__(self, db: Any, *, resolve=None, make=None, gate=None, modes=None, clock=None):
         self.db = db
@@ -201,18 +237,8 @@ class ThumbsJob:
         return out
 
     def _record(self, name: str, size: int, status: str, *, location=None, nbytes=0, error=None) -> None:
-        with self.db._get_connection() as conn:
-            conn.execute(
-                """INSERT INTO video_preview_thumbs (file_name, size_bytes, status, location, bytes, attempts,
-                                                     error, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(file_name, size_bytes) DO UPDATE SET status = excluded.status,
-                       location = excluded.location, bytes = excluded.bytes, error = excluded.error,
-                       updated_at = excluded.updated_at,
-                       attempts = CASE WHEN excluded.status = 'failed' THEN attempts + 1 ELSE attempts END""",
-                (name, int(size), status, location, int(nbytes), 1 if status == "failed" else 0, error,
-                 self._clock()))
-            conn.commit()
+        record_state(self.db, name, size, status, location=location, nbytes=nbytes,
+                     error=error, clock=self._clock)
 
     def fallback_used(self) -> int:
         with self.db._get_connection() as conn:
@@ -304,9 +330,10 @@ class ThumbsJob:
                 return {**dict(r), "_local": local}
         return None
 
-    def next_item(self) -> Optional[Dict[str, Any]]:
+    def next_item(self, *, exclude_ids: Any = None) -> Optional[Dict[str, Any]]:
         modes = self._library_modes()
         since = self.since()
+        skip = {int(x) for x in (exclude_ids or ())} | claimed_media_ids()
         with self.db._get_connection() as conn:
             # 1. a video someone started
             while True:
@@ -315,7 +342,7 @@ class ThumbsJob:
                         break
                     path, _ = self._bumped.popitem(last=False)
                 row = self._row_for_path(conn, path)
-                if row is None:
+                if row is None or int(row["id"]) in skip:
                     continue
                 key = (os.path.basename(path).lower(), int(row["size_bytes"]))
                 if (self._wanted(row, self.mode_for(row, modes), since, played=True)
@@ -330,6 +357,8 @@ class ThumbsJob:
                          int(r["size_bytes"])) for r in rows]
                 states = self._states(keys)
                 for r, k in zip(rows, keys, strict=True):
+                    if int(r["id"]) in skip:
+                        continue
                     if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k), k):
                         return r
                 self._offset += len(rows)

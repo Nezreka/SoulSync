@@ -12231,25 +12231,6 @@
       },
       "asked": true
     },
-    "#workers-enabled": {
-      "sel": "#workers-enabled",
-      "kind": "checkbox",
-      "sides": ["music", "video"],
-      "scenario": "music",
-      "from": true,
-      "to": false,
-      "saves": {
-        "requests": [
-          {
-            "method": "PATCH",
-            "url": "/api/workers/settings",
-            "body": "{\"enabled\":false}"
-          }
-        ]
-      },
-      "asked": false,
-      "showsEndpoint": "/api/workers"
-    },
     "#devices-remote-url": {
       "sel": "#devices-remote-url",
       "kind": "text",
@@ -12398,6 +12379,82 @@
         ]
       },
       "asked": true
+    },
+    "#workers-enabled": {
+      "sel": "#workers-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/workers"
+    },
+    "#workers-loudness_enabled": {
+      "sel": "#workers-loudness_enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"loudness_enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/workers"
+    },
+    "#workers-markers_enabled": {
+      "sel": "#workers-markers_enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"markers_enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/workers"
+    },
+    "#workers-thumbnails_enabled": {
+      "sel": "#workers-thumbnails_enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"thumbnails_enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/workers"
     },
     "#video-server-pick": {
       "sel": "#video-server-pick",
@@ -18709,6 +18766,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "\"Show what you typed\"": {
+      "label": "Show what you typed",
+      "anchor": "",
+      "count": 4,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "\"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "",
@@ -18771,13 +18835,6 @@
     "#lastfm-scrobble-actions \"Authorize scrobbling\"": {
       "label": "Authorize scrobbling",
       "anchor": "lastfm-scrobble-actions",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "\"Show what you typed\"": {
-      "label": "Show what you typed",
-      "anchor": "",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

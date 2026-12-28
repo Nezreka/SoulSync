@@ -19,11 +19,31 @@ import {
   getWorkers,
   revokeWorker,
   setWorkerEnabled,
+  setWorkersJobType,
   setWorkersMaster,
   type Worker,
   type WorkerClaim,
+  type WorkerJobTypeField,
   type Workers,
 } from './workers.api';
+
+const JOB_TYPE_ROWS: { field: WorkerJobTypeField; label: string; help: string }[] = [
+  {
+    field: 'loudness_enabled',
+    label: 'Measure loudness',
+    help: 'Workers measure the loudness of songs whose files carry no ReplayGain, so they can be levelled.',
+  },
+  {
+    field: 'markers_enabled',
+    label: 'Find intros and credits',
+    help: 'Workers fingerprint episodes and movies and scan their credits, so intros and credits can be skipped.',
+  },
+  {
+    field: 'thumbnails_enabled',
+    label: 'Make preview thumbnails',
+    help: 'Workers make the little pictures above the seek bar for videos that do not have them yet.',
+  },
+];
 
 type Shell = Window & {
   showToast?: (message: string, type?: string) => void;
@@ -124,6 +144,16 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
             onChange={(e) => void act(() => setWorkersMaster(e.target.checked))}
           />
         </Row>
+        {JOB_TYPE_ROWS.map((row) => (
+          <Row key={row.field} label={row.label} htmlFor={`workers-${row.field}`} help={row.help}>
+            <Switch
+              id={`workers-${row.field}`}
+              checked={data?.[row.field] ?? true}
+              disabled={!data || busy}
+              onChange={(e) => void act(() => setWorkersJobType(row.field, e.target.checked))}
+            />
+          </Row>
+        ))}
         <div className={css.pad}>
           {data?.analysis_on === false ? (
             <Note>

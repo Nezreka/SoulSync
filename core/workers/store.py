@@ -44,6 +44,10 @@ CLAIM_WINDOW_S = 3600
 CLAIM_KEEP_S = 24 * 3600
 
 JOB_ANALYSIS = "analysis"
+JOB_LOUDNESS = "loudness"
+JOB_MARKERS = "markers"
+JOB_THUMBNAILS = "thumbnails"
+JOB_TYPES = (JOB_ANALYSIS, JOB_LOUDNESS, JOB_MARKERS, JOB_THUMBNAILS)
 LEASE_SECONDS = 600
 
 # how long a spent nonce is remembered: a signed request is only ever
@@ -149,13 +153,35 @@ def ensure_tables(cursor: sqlite3.Cursor) -> None:
             lease_expires_at REAL NOT NULL,
             last_error TEXT,
             created_at REAL NOT NULL,
-            finished_at REAL
+            finished_at REAL,
+            media_file_id INTEGER,
+            item_key TEXT,
+            params_json TEXT
         )
     """)
-    # one live lease per item: the second claim of the same file loses
-    # on this index even if two asks land in the same moment
-    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_live_item "
-                   "ON worker_jobs (job_type, file_id) WHERE state = 'claimed'")
+    # Phase 2: video jobs name a media_files row instead of a lib2 file,
+    # and every job carries the one key its item is claimed under (the
+    # lib2 file id, or the media file id), so exclusivity is one rule
+    # for every type. params_json pins the job's parameters (a markers
+    # job's fingerprint algorithm, a thumbnails job's geometry) so the
+    # result can be checked against what was actually asked for.
+    _add_column(cursor, "worker_jobs", "media_file_id", "INTEGER")
+    _add_column(cursor, "worker_jobs", "item_key", "TEXT")
+    _add_column(cursor, "worker_jobs", "params_json", "TEXT")
+    cursor.execute("UPDATE worker_jobs SET item_key = CAST(file_id AS TEXT) "
+                   "WHERE item_key IS NULL")
+    # one live lease per item: the second claim of the same item loses
+    # on this index even if two asks land in the same moment. Phase 1's
+    # version of it keyed on (job_type, file_id) — but video jobs all
+    # carry file_id 0, so under it only one markers (and one
+    # thumbnails) job could be live server-wide. (job_type, item_key)
+    # governs now (item_key is backfilled from file_id above, so music
+    # exclusivity is unchanged), and the legacy index must go: CREATE
+    # ... IF NOT EXISTS would leave it in place forever otherwise.
+    cursor.execute("DROP INDEX IF EXISTS idx_worker_jobs_live_item")
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_live_item_key "
+                   "ON worker_jobs (job_type, item_key) "
+                   "WHERE state = 'claimed' AND item_key IS NOT NULL")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease "
                    "ON worker_jobs (state, lease_expires_at)")
     # one live lease per worker (§5.2), enforced by the database too;
@@ -473,7 +499,8 @@ def expire_leases(conn: sqlite3.Connection, *, now: float) -> int:
     return cur.rowcount
 
 
-def live_claimed_file_ids(conn: sqlite3.Connection, *, now: Optional[float] = None) -> set[int]:
+def live_claimed_file_ids(conn: sqlite3.Connection, *, now: Optional[float] = None,
+                          job_type: Optional[str] = None) -> set[int]:
     """the file ids a worker holds a live lease on right now. the local
     analysis worker skips these so the same song is never analyzed
     twice at once. a lease whose time has run out is not live, whether
@@ -481,13 +508,38 @@ def live_claimed_file_ids(conn: sqlite3.Connection, *, now: Optional[float] = No
     mid-song must not wedge that song out of local analysis forever
     just because nothing on the local path runs the sweep. a database
     without the workers tables yet (an analysis-only test database)
-    simply has no claims."""
+    simply has no claims. ``job_type`` narrows it to one kind of job:
+    an analysis claim must not hold a song out of the loudness queue,
+    nor the other way round."""
+    if now is None:
+        now = time.time()
+    try:
+        if job_type is None:
+            rows = conn.execute(
+                "SELECT file_id FROM worker_jobs "
+                "WHERE state = 'claimed' AND lease_expires_at > ?", (now,)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT file_id FROM worker_jobs WHERE state = 'claimed' "
+                "AND lease_expires_at > ? AND job_type = ?", (now, job_type)).fetchall()
+    except sqlite3.OperationalError:
+        return set()
+    return {int(r[0]) for r in rows}
+
+
+def live_claimed_media_ids(conn: sqlite3.Connection, job_type: str, *,
+                           now: Optional[float] = None) -> set[int]:
+    """the media_files ids a worker holds a live lease on for one video
+    job type (markers, thumbnails), so the local video jobs skip them.
+    same fail-open shape as live_claimed_file_ids: no workers tables
+    yet (or no media_file_id column yet) reads as no claims."""
     if now is None:
         now = time.time()
     try:
         rows = conn.execute(
-            "SELECT file_id FROM worker_jobs "
-            "WHERE state = 'claimed' AND lease_expires_at > ?", (now,)).fetchall()
+            "SELECT media_file_id FROM worker_jobs WHERE state = 'claimed' "
+            "AND lease_expires_at > ? AND job_type = ? AND media_file_id IS NOT NULL",
+            (now, job_type)).fetchall()
     except sqlite3.OperationalError:
         return set()
     return {int(r[0]) for r in rows}
@@ -505,12 +557,20 @@ def live_job_for_worker(db, worker_id: int, *, now: float) -> Optional[sqlite3.R
             (int(worker_id), now)).fetchone()
 
 
-def claim_job(db, *, worker_id: int, job_type: str, file_id: int, track_id: int,
+def claim_job(db, *, worker_id: int, job_type: str, file_id: int = 0, track_id: int = 0,
+              media_file_id: Optional[int] = None, item_key: Optional[str] = None,
+              params: Optional[dict] = None,
               now: float, lease_s: int = LEASE_SECONDS) -> Optional[str]:
     """lease one item to one worker. returns the job id, or None when
     another worker already holds the item (the live-item index is the
-    last word, so two simultaneous claims cannot both win)."""
+    last word, so two simultaneous claims cannot both win). music jobs
+    name a lib2 file/track; video jobs name a media file instead, and
+    the item_key (defaulted from whichever id the job carries) is what
+    the per-type live index holds exclusive."""
+    import json as _json
     job_id = uuid.uuid4().hex
+    if item_key is None:
+        item_key = str(int(media_file_id)) if media_file_id is not None else str(int(file_id))
     with db._get_connection() as conn:
         ensure_tables(conn.cursor())
         expire_leases(conn, now=now)
@@ -523,10 +583,14 @@ def claim_job(db, *, worker_id: int, job_type: str, file_id: int, track_id: int,
         try:
             conn.execute(
                 "INSERT INTO worker_jobs (id, job_type, file_id, track_id, worker_id, "
-                "state, claimed_at, lease_expires_at, created_at) "
-                "VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?)",
+                "state, claimed_at, lease_expires_at, created_at, media_file_id, "
+                "item_key, params_json) "
+                "VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?, ?, ?)",
                 (job_id, job_type, int(file_id), int(track_id), int(worker_id),
-                 now, now + lease_s, now))
+                 now, now + lease_s, now,
+                 int(media_file_id) if media_file_id is not None else None,
+                 str(item_key),
+                 _json.dumps(params) if params is not None else None))
             conn.commit()
             return job_id
         except sqlite3.IntegrityError:

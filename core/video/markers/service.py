@@ -342,6 +342,35 @@ def analyze(db, ctx: FileCtx, ffmpeg: str, fpcalc: Optional[str], *, recaps: boo
     return result
 
 
+def finish_analysis(db, ctx: FileCtx, result: Dict[str, Any]) -> List[int]:
+    """what job.process does once a file's analysis exists, local or
+    remote: the state row is marked done with the result and the file's
+    signature, the season (or movie) is matched again, and the .edl of
+    every file whose markers changed is rewritten. returns the changed
+    file ids."""
+    store.mark(db, ctx.file_id, "markers", "done", result=result, file_sig=file_sig(ctx))
+    changed = match(db, ctx)
+    if ctx.file_id not in changed:
+        changed.append(ctx.file_id)
+    for fid in changed:
+        other = ctx if fid == ctx.file_id else file_ctx(db, fid)
+        if other is not None:
+            write_sidecar(db, other)
+    return changed
+
+
+def land_remote_analysis(db, ctx: FileCtx, result: Dict[str, Any],
+                         prints: Dict[str, Any]) -> List[int]:
+    """a paired worker's analysis of one file, landed exactly as a
+    local analyze() lands: the prints go in through save_print, then
+    the shared post-analysis steps (finish_analysis) run — state,
+    match, sidecars — so the two paths cannot drift."""
+    for region, p in prints.items():
+        if p is not None:
+            store.save_print(db, ctx.file_id, region, p)
+    return finish_analysis(db, ctx, result)
+
+
 # ── the season / movie match ─────────────────────────────────────────────
 
 def season_files(db, show_id: int, seasons: List[int]) -> List[Dict[str, Any]]:
