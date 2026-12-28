@@ -10,6 +10,14 @@ import { useSyncExternalStore } from 'react';
 import { outputInUse, subscribeOutput } from '@/platform/audio-output';
 
 import {
+  anyEffect,
+  buildEffects,
+  cleanEffects,
+  type EffectRack,
+  type Effects,
+  NO_EFFECTS,
+} from './effects';
+import {
   cleanCurve,
   deleteCurve,
   type EqCurve,
@@ -25,6 +33,7 @@ import {
   peakDb,
   PREAMP_MAX,
   PREAMP_MIN,
+  responseDb,
   SHELF_Q,
 } from './peq';
 
@@ -195,6 +204,8 @@ export interface EqProfile {
   /** a curve instead of the ten sliders: its own copy, so it plays whatever
    *  the list on the server says */
   curve?: EqCurve | null;
+  /** the dials beside it. they work with the bands off too */
+  effects: Effects;
 }
 
 export interface EqState {
@@ -222,6 +233,7 @@ function defaultProfile(): EqProfile {
     preampDb: 0,
     autoPreamp: true,
     gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    effects: NO_EFFECTS,
   };
 }
 
@@ -255,6 +267,7 @@ function sanitizeProfile(raw: Partial<EqProfile> | undefined): EqProfile {
     preampDb: clamp(Number(raw.preampDb) || 0, MIN_PREAMP_DB, MAX_PREAMP_DB),
     autoPreamp: raw.autoPreamp !== false,
     gains,
+    effects: cleanEffects(raw.effects),
   };
 }
 
@@ -310,6 +323,10 @@ export function getEqState(): EqState {
 export function getActiveEqProfile(st: EqState = getEqState()): EqProfile {
   return st.profiles[st.device];
 }
+
+/** is there anything of it to hear? */
+export const eqHeard = (profile: EqProfile = getActiveEqProfile()): boolean =>
+  profile.enabled || anyEffect(profile.effects);
 
 export function subscribeEq(fn: () => void): () => void {
   listeners.add(fn);
@@ -369,6 +386,14 @@ export function setEqEnabled(enabled: boolean) {
   save({ ...st, profiles: { ...st.profiles, [st.device]: { ...prof, enabled } } });
 }
 
+/** turn a dial of the effects, or a few at once */
+export function setEffects(change: Partial<Effects>) {
+  const st = getEqState();
+  const prof = st.profiles[st.device];
+  const effects = cleanEffects({ ...prof.effects, ...change });
+  save({ ...st, profiles: { ...st.profiles, [st.device]: { ...prof, effects } } });
+}
+
 export function setEqAutoPreamp(autoPreamp: boolean) {
   const st = getEqState();
   const prof = st.profiles[st.device];
@@ -404,6 +429,31 @@ export function setEqBand(index: number, gainDb: number) {
       [st.device]: { ...prof, enabled: true, presetId: 'custom', gains },
     },
   });
+}
+
+/** where the ten sliders stand: for a curve, what it does at each of them */
+export function slidersOf(profile: EqProfile = getActiveEqProfile()): number[] {
+  const { curve } = profile;
+  if (!curve) return profile.gains;
+  const filters = curve.filters.filter((f) => f.on);
+  return EQ_BANDS.map((hz) => {
+    const db = clamp(responseDb(filters, hz), MIN_GAIN_DB, MAX_GAIN_DB);
+    return Math.round(db * 2) / 2 || 0;
+  });
+}
+
+/** one of the ten, whatever is on: a curve's shape goes on as ten sliders */
+export function slideEqBand(index: number, gainDb: number) {
+  const st = getEqState();
+  const prof = st.profiles[st.device];
+  if (prof.curve) {
+    const gains = slidersOf(prof);
+    save({
+      ...st,
+      profiles: { ...st.profiles, [st.device]: { ...prof, curve: null, preampDb: 0, gains } },
+    });
+  }
+  setEqBand(index, gainDb);
 }
 
 export function applyEqPreset(presetId: string) {
@@ -566,6 +616,11 @@ export interface EqAudioChain {
   /** the bands that play now */
   filters: AudioNode[];
   strip: Strip;
+  /** the song as the bands leave it */
+  bands: GainNode;
+  /** past the effects. it's how the song goes while every dial is at zero */
+  past: GainNode;
+  effects: { rack: EffectRack; heard: GainNode; off?: ReturnType<typeof setTimeout> } | null;
 }
 
 const SLIDERS = 'sliders';
@@ -629,9 +684,13 @@ export function buildEqChain(ctx: AudioContext): EqAudioChain {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const strip = sliders(ctx);
+  const bands = ctx.createGain();
+  const past = ctx.createGain();
   input.connect(strip.preamp);
-  strip.end.connect(output);
-  return { input, output, filters: strip.bands, strip };
+  strip.end.connect(bands);
+  bands.connect(past);
+  past.connect(output);
+  return { input, output, filters: strip.bands, strip, bands, past, effects: null };
 }
 
 const RAMP = 0.04;
@@ -649,7 +708,7 @@ function swap(chain: EqAudioChain, ctx: AudioContext, next: Strip, instant: bool
   chain.strip = next;
   chain.filters = next.bands;
   chain.input.connect(next.preamp);
-  next.end.connect(chain.output);
+  next.end.connect(chain.bands);
   const gone = () => {
     chain.input.disconnect(old.preamp);
     old.end.disconnect();
@@ -664,12 +723,46 @@ function swap(chain: EqAudioChain, ctx: AudioContext, next: Strip, instant: bool
   setTimeout(gone, SWAP * 16 * 1000);
 }
 
+/** the effects come in and go out over the plain song. they're not there at
+ *  all while every dial is at zero */
+function applyEffects(chain: EqAudioChain, ctx: AudioContext, set: Effects, instant: boolean) {
+  const any = anyEffect(set);
+  if (!any && !chain.effects) return;
+  const now = ctx.currentTime;
+  const quick = instant || ctx.state !== 'running';
+  const fade = (node: GainNode, value: number) =>
+    quick ? node.gain.setValueAtTime(value, now) : node.gain.setTargetAtTime(value, now, SWAP);
+  if (!chain.effects) {
+    const heard = ctx.createGain();
+    heard.gain.setValueAtTime(0, now);
+    const rack = buildEffects(ctx);
+    rack.turn(set, true);
+    chain.bands.connect(rack.input);
+    rack.output.connect(heard).connect(chain.output);
+    chain.effects = { rack, heard };
+  } else chain.effects.rack.turn(set, quick);
+  const { effects } = chain;
+  clearTimeout(effects.off);
+  effects.off = undefined;
+  fade(chain.past, any ? 0 : 1);
+  fade(effects.heard, any ? 1 : 0);
+  if (any) return;
+  const gone = () => {
+    chain.bands.disconnect(effects.rack.input);
+    effects.heard.disconnect();
+    chain.effects = null;
+  };
+  if (quick) gone();
+  else effects.off = setTimeout(gone, SWAP * 16 * 1000);
+}
+
 export function applyEqToChain(
   chain: EqAudioChain,
   ctx: AudioContext,
   profile: EqProfile = getActiveEqProfile(),
   instant = false,
 ) {
+  applyEffects(chain, ctx, profile.effects, instant);
   const preamp = Math.pow(10, effectivePreampDb(profile) / 20);
   const bands = profile.enabled && profile.curve ? profile.curve.filters.filter((f) => f.on) : null;
   const shape = bands ? shapeOf(bands) : SLIDERS;

@@ -138,11 +138,13 @@ Click the sidebar player to open the **Now Playing modal** — a full-screen exp
 
 **MilkDrop** is one of them, the Winamp classic with 470 presets. It moves to another preset by itself on the beat: every 15 or 30 seconds, every minute, with each song, or never. **H** is the next preset and **Shift+H** the one before. Mark the ones you like and turn on **Only favourites** to stay with those. It's downloaded the first time you pick it (about 0.8 MB) and needs WebGL 2; without that you see Aurora. Some presets flash, so pick another visual if that bothers you. With reduced motion on it runs slower and calmer.
 
-**Skins** change what Now Playing looks like in the web player: the disc button at the top, or **S**. There are 42: turntables, cassettes, tape machines, CDs, level meters, radio dials, instant photos, posters, a snow globe, big letters or the plain cover. A click puts one on, and the player beside the list shows it with your song. Most of them can be used: lift the arm and put it down somewhere else on the record, wind the tape, turn the dial. A click beside that plays and pauses, and everything stands still when the music does, or when reduced motion is on.
+**Skins** change what Now Playing looks like in the web player: the disc button at the top, or **S**. There are 47: turntables, cassettes, tape machines, CDs, level meters, radio dials, instant photos, posters, a snow globe, big letters or the plain cover. A click puts one on, and the player beside the list shows it with your song. Most of them can be used: lift the arm and put it down somewhere else on the record, wind the tape, turn the dial. A click beside that plays and pauses, and everything stands still when the music does, or when reduced motion is on.
 
 **Desktop 95** and the four after it turn the whole player into a 1995 window. The tabs are **Picture** (the cover in 2, 16 or 256 colours), **Monitor** (lamps, a scope, stars, a maze, pipes or your covers, all moving to the music; a click on it fills the window), **Lyrics** and **About**. Everything else is in the **Song**, **Sound** and **View** menus. Drag the window by its title bar, double-click it to fill the screen. When you leave the mouse alone the monitor becomes a screen saver, which **View** can turn off.
 
 **Pocket Chalk** and the four after it are a small player with a wheel. Go round it with a finger, a mouse or the mouse wheel: in a list that moves the line, on the song it's the volume, and after a press of the middle key it finds a place in the song. The middle key also goes on to the big cover and the words; hold it for what the song can do, like adding it to a playlist or starting radio. **MENU** goes back, and held it goes to the first list. From there you reach your playlists, artists, albums, mixes and stations, books and podcasts, what's up next, **Extras** (the moving pictures and a game of bricks) and **Settings** (shuffle, repeat, AutoMix, sleep timer, a clicker for the wheel). **Hold** at the top turns the wheel off. On a keyboard the arrows are the wheel, **Enter** is the middle key and **Backspace** is MENU. The last two have the old glass of two colours. These five stay on for audiobooks and podcasts too.
+
+**Silver Stack** and the four after it are a stack of hi-fi. The **disc deck** has the cover going round behind its window and a display you can drag to another place in the song. Click the time for how much is left, **LIKED** to like the song, **SLEEP** for the sleep timer, and press **DISP** for the line being sung, what the file is, or the time of day. The **equalizer** is SoulSync's own: the ten sliders are its bands, the lamps beside them show how loud each part of the song is, the two arrows go through the presets and your own curves, and **MORE** opens all of it. If a curve is on, moving a slider turns its shape into ten sliders; the curve itself stays in your list. On the **amplifier** the needles are the left and right of the song, the small knobs are the effects, and the big one is the volume (the marks after 100% light up in another colour). Pull a knob up or down, turn the mouse wheel over it, or use the arrow keys. **SPEAKERS** plays it on something else, **MENU** has everything a song can do, and **POWER** puts the player away while the music goes on. The triangle on the deck (or **Q**) brings out what's next, and **L** the words.
 
 **Change this one** sets a skin's background, colours, letters, corners and seek bar. The first change to one of ours makes a copy that's yours, kept in this browser. **Save as a file** and **Open a file** take a skin to another browser or to the phone app, and **Share with everyone here** puts it in everybody's list on this server; whoever leaves the list with your skin on keeps a copy. A few skins only work in the app so far, and the list says so when you open the file of one.
 
@@ -287,6 +289,17 @@ A mute ends when you close the player. While it lasts, the small player says **M
 Your curves are kept with your profile, so they're in the list in every browser you sign in to. Which one is on is each browser's own, and there's a profile each for headphones, speakers, car and studio.
 
 **Preamp** turns the whole song down first, so what the bands turn up has room. **Prevent clipping** does it for you: it turns down by as much as the loudest part of the curve turns up.
+
+**Effects** are the dials at the bottom of the panel, for what bands can't do. They work with the equalizer off too, and each profile keeps its own. Pull a dial up or down, use the mouse wheel or the left and right arrow keys, or click it to turn it off and on.
+
+- **Deep bass**: fuller at the bottom, with overtones, so small speakers let you hear bass they can't play.
+- **Punch**: drums and plucks hit harder. Held notes stay as they are.
+- **Air**: brings back the shine at the top that small files lose.
+- **Width**: spreads the song out. The bass stays in the middle.
+- **Room**: puts the song in a room around you.
+- **Balance**: which side is louder.
+
+However far you turn them, the song doesn't clip. **All off** puts every dial back.
 
 ## Headphones or speakers
 

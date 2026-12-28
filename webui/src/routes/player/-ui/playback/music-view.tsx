@@ -29,7 +29,7 @@ import {
   formatMixLabel,
   useAutoMixMode,
 } from '../../-engine/automix';
-import { useEqState } from '../../-engine/eq';
+import { eqHeard, useEqState } from '../../-engine/eq';
 import { upcoming } from '../../-engine/queue';
 import { chapterAt, clock } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
@@ -37,6 +37,7 @@ import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
 import { roomLine, useListening } from '../../-lib/listening';
 import { isFollowedSong } from '../../-lib/playlist-follows';
+import { directionForKey } from '../../-lib/spatial';
 import { useCover } from '../../-skins/cover';
 import { lookOf, lookStyle } from '../../-skins/look';
 import { DEFAULT_SKIN } from '../../-skins/shelf';
@@ -72,6 +73,7 @@ import { RepeatButton } from './repeat-button';
 import { SeekBar, type SeekShape } from './seek-bar';
 import { DesktopPlayer } from './skins/desktop/desktop-player';
 import { PocketPlayer } from './skins/pocket/pocket-player';
+import { RackPlayer } from './skins/rack/rack-player';
 import { SkinBackdrop } from './skins/skin-backdrop';
 import { SkinPicker } from './skins/skin-picker';
 import { SkinStage } from './skins/skin-stage';
@@ -219,7 +221,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const [statsOpen, setStatsOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
   const eqState = useEqState();
-  const eqEnabled = eqState.profiles[eqState.device].enabled;
+  const eqEnabled = eqHeard(eqState.profiles[eqState.device]);
   const qualityChip = music
     ? formatAudioQualityChip(
         state.source?.audio,
@@ -252,6 +254,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         )
       )
         return;
+      // a dial or a band of the equalizer is moved with them
+      if (directionForKey(e.key) && (e.target as Element).closest?.('[data-own-arrows]')) return;
       if (!picking && !eqOpen && ownKeys.current?.(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -297,8 +301,9 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const art = fullArt(item.artwork ?? item.backdrop ?? null);
 
   const { on } = useSkins();
-  // the pocket player has your books and podcasts in it too
-  const skinned = on !== DEFAULT_SKIN && drawable(on) && (music || on.stage === 'pocket');
+  // a pocket player and a hi-fi play your books and podcasts too
+  const spoken = on.stage === 'pocket' || on.stage === 'rack';
+  const skinned = on !== DEFAULT_SKIN && drawable(on) && (music || spoken);
   const visual = useVisual();
   // a visual behind a skin is dark, whatever the skin's own background was
   const dark = skinned && music && visual !== 'none';
@@ -313,7 +318,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const [held, setHeld] = useState<number | null>(null);
   const stage = look && on.stage !== 'cover' ? on.stage : null;
   const whole = look && WHOLE.has(on.stage) ? look : null;
-  const Whole = on.stage === 'pocket' ? PocketPlayer : DesktopPlayer;
+  const Whole =
+    on.stage === 'pocket' ? PocketPlayer : on.stage === 'rack' ? RackPlayer : DesktopPlayer;
   const heading = whole ? (
     <Whole
       state={state}

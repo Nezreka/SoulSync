@@ -382,6 +382,104 @@
   font-size: calc(var(--u) * 0.68);
 }
 
+/* ── the effects ── */
+
+.effects {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.4);
+  padding-top: calc(var(--u) * 0.75);
+  border-top: 1px solid var(--pl-line);
+}
+
+.effects .head {
+  min-height: calc(var(--u) * 1.85);
+}
+
+.dials {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: calc(var(--u) * 0.35);
+}
+
+.dial {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 0.2);
+  padding: calc(var(--u) * 0.35) 0;
+  border-radius: var(--radius-control);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.74);
+  text-align: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+.dial svg {
+  width: min(100%, calc(var(--u) * 4));
+}
+
+.dial:hover {
+  background: var(--elev-a06);
+}
+
+.dials .dial:focus-visible {
+  outline: 2px solid var(--pl-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.dial[data-on='true'],
+.dial[data-held='true'] {
+  color: var(--pl-text);
+}
+
+.dial[data-held='true'] {
+  cursor: grabbing;
+}
+
+.dialWay,
+.dialAt,
+.dialMark {
+  fill: none;
+  stroke: var(--pl-line);
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.dialAt {
+  stroke: var(--pl-accent);
+}
+
+.dialMark {
+  stroke: var(--pl-text-3);
+  stroke-width: 6;
+}
+
+.dial[data-on='true'] .dialMark {
+  stroke: var(--pl-text);
+}
+
+.dialCap {
+  fill: var(--elev-a08);
+}
+
+.dialText {
+  fill: currentcolor;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  dominant-baseline: central;
+  text-anchor: middle;
+}
+
+@media (width <= 640px) {
+  .dials {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 /* ── below ── */
 
 .preamp {

@@ -3027,7 +3027,7 @@ function npv2SyncEqualizer() {
         ['eq-on', 'eq-preset', 'eq-gains'].forEach((k) => localStorage.removeItem(npv2Key(k)));
     } catch (e) {}
     eq.subscribe(() => {
-        if (eq.isOn()) npv2AttachAudioGraph();
+        if (eq.isHeard()) npv2AttachAudioGraph();
         npv2RenderSoundUI();
     });
     npv2RenderSoundUI();
@@ -3571,8 +3571,9 @@ function npv2RenderSoundUI() {
     if (name && eq) name.textContent = eq.name();
     const btn = document.getElementById('np-v2-eq-btn');
     if (btn) {
-        btn.classList.toggle('active', on);
-        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        const heard = !!(eq && eq.isHeard()); // an effect alone, too
+        btn.classList.toggle('active', heard);
+        btn.setAttribute('aria-pressed', heard ? 'true' : 'false');
     }
 }
 
@@ -3640,7 +3641,7 @@ function npv2OnTrackChanged(track) {
         if (NPV2.vizAutocycle === 'track' && npv2ModalOpen() && NPV2.bgOn) npv2CycleTheme(true);
         // The Web Audio context is created lazily on first play; if EQ was
         // switched on before that, this is where the graph finally exists.
-        if (window.SoulSyncEqualizer?.isOn() || NPV2.eq.compress) npv2AttachAudioGraph();
+        if (window.SoulSyncEqualizer?.isHeard() || NPV2.eq.compress) npv2AttachAudioGraph();
         // Palette follows the album-art glow v1 extracts (may lag one frame).
         setTimeout(npv2RefreshPalette, 350);
     } catch (e) {}
@@ -3752,7 +3753,7 @@ function npv2WireTransport() {
                 if (k && k.indexOf('soulsync-npv2-') === 0) drop.push(k);
             }
             drop.forEach((k) => localStorage.removeItem(k));
-            window.SoulSyncEqualizer?.setOn(false);
+            window.SoulSyncEqualizer?.reset();
         } catch (e) {}
         location.reload();
     });
@@ -4012,7 +4013,7 @@ function npv2Init() {
         const eqPoll = setInterval(() => {
             try {
                 eqPollTries++;
-                if (NPV2.eq.attached || (!window.SoulSyncEqualizer?.isOn() && !NPV2.eq.compress) || eqPollTries > 60) {
+                if (NPV2.eq.attached || (!window.SoulSyncEqualizer?.isHeard() && !NPV2.eq.compress) || eqPollTries > 60) {
                     clearInterval(eqPoll);
                     return;
                 }

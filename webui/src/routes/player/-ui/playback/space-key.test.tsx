@@ -11,6 +11,7 @@ const engine = vi.hoisted(() => ({
   toggle: vi.fn(),
   next: vi.fn(),
   previous: vi.fn(),
+  skip: vi.fn(),
   getState: () => ({ volume: 1, muted: false }),
 }));
 const state = {
@@ -76,6 +77,23 @@ describe('shortcuts in now playing', () => {
       expect(engine.next).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe('the arrows in now playing', () => {
+  it('skip, except on what is moved with them', () => {
+    render(<MusicView />);
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+    expect(engine.skip).toHaveBeenCalledWith(-10);
+    const dial = document.createElement('div');
+    dial.dataset.ownArrows = 'sideways';
+    document.body.append(dial);
+    const heard = vi.fn();
+    dial.addEventListener('keydown', heard);
+    fireEvent.keyDown(dial, { key: 'ArrowLeft' });
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(engine.skip).toHaveBeenCalledTimes(1);
+    dial.remove();
+  });
 });
 
 describe('escape in now playing', () => {

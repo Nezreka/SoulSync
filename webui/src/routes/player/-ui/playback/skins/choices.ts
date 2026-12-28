@@ -14,7 +14,7 @@ import {
   setAutoMixMode,
   useAutoMixMode,
 } from '../../../-engine/automix';
-import { useEqState } from '../../../-engine/eq';
+import { eqHeard, useEqState } from '../../../-engine/eq';
 import { chapterAt, clock } from '../../../-engine/timeline';
 import { LONG_FORM } from '../../../-engine/types';
 import { openAddToPlaylist } from '../../music/add-to-playlist';
@@ -73,7 +73,7 @@ export function useChoices(
   const own = !visiting() && !item.barred && !!song;
   const music = item.type === 'track';
   const long = LONG_FORM.has(item.type);
-  const eqOn = eq.profiles[eq.device].enabled;
+  const eqOn = eqHeard(eq.profiles[eq.device]);
   const { repeat } = state.queue;
   const { chapters, rate } = state;
   const songMenu: (Choice | false)[] = [

@@ -138,3 +138,59 @@ describe('the equalizer panel', () => {
     document.body.removeEventListener('keydown', under);
   });
 });
+
+describe('the dials below it', () => {
+  const dial = (name: string) => screen.getByRole('slider', { name });
+  const at = () => getActiveEqProfile().effects;
+
+  it('turn with the arrow keys and the wheel, and the player doesn’t hear the keys', () => {
+    show();
+    const heard = vi.fn();
+    window.addEventListener('keydown', heard);
+    fireEvent.keyDown(dial('Room'), { key: 'ArrowUp' });
+    fireEvent.keyDown(dial('Room'), { key: 'ArrowUp' });
+    expect(at().room).toBe(10);
+    fireEvent.keyDown(dial('Room'), { key: 'End' });
+    expect(dial('Room').getAttribute('aria-valuetext')).toBe('100');
+    fireEvent.wheel(dial('Room'), { deltaY: 100 });
+    expect(at().room).toBe(98);
+    window.removeEventListener('keydown', heard);
+    expect(heard).not.toHaveBeenCalled();
+    expect(getActiveEqProfile().enabled).toBe(false);
+  });
+
+  it('come up with a pull, and a click is off or half way', () => {
+    show();
+    const punch = dial('Punch');
+    const go = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', clientY: number) =>
+      fireEvent[type](punch, { pointerId: 1, button: 0, clientX: 20, clientY });
+    go('pointerDown', 200);
+    go('pointerMove', 200 - 51);
+    go('pointerUp', 200 - 51);
+    expect(at().punch).toBe(30);
+    go('pointerDown', 200);
+    go('pointerUp', 200);
+    expect(at().punch).toBe(0);
+    go('pointerDown', 200);
+    go('pointerUp', 200);
+    expect(at().punch).toBe(50);
+  });
+
+  it('has a balance that stays in the middle, and one button for all of them', () => {
+    show();
+    const balance = dial('Balance');
+    expect(balance.getAttribute('aria-valuetext')).toBe('Middle');
+    fireEvent.keyDown(balance, { key: 'ArrowLeft' });
+    expect(balance.getAttribute('aria-valuetext')).toBe('10% to the left');
+    fireEvent.pointerDown(balance, { pointerId: 1, button: 0, clientX: 0, clientY: 100 });
+    fireEvent.pointerMove(balance, { pointerId: 1, clientX: 0, clientY: 100 - 7 });
+    fireEvent.pointerUp(balance, { pointerId: 1, clientX: 0, clientY: 100 - 7 });
+    expect(at().balance).toBe(0);
+    expect(screen.queryByRole('button', { name: 'All off' })).toBeNull();
+    fireEvent.click(dial('Air'));
+    fireEvent.keyDown(dial('Air'), { key: 'Enter' });
+    expect(at().air).toBe(50);
+    fireEvent.click(screen.getByRole('button', { name: 'All off' }));
+    expect(at()).toMatchObject({ air: 0, balance: 0 });
+  });
+});

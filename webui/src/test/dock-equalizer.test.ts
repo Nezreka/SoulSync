@@ -2,7 +2,12 @@ import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { close, dockEqualizer, installDockEqualizer } from '../features/equalizer/dock';
-import { getActiveEqProfile, resetEqForTests, setEqBand } from '../routes/player/-engine/eq';
+import {
+  getActiveEqProfile,
+  resetEqForTests,
+  setEffects,
+  setEqBand,
+} from '../routes/player/-engine/eq';
 import { loadDock } from './dock-player';
 
 /**
@@ -60,6 +65,17 @@ describe('the dock’s equalizer', () => {
     setEqBand(0, 3);
     expect(on.checked).toBe(true);
     expect(document.getElementById('np-v2-eq-name')!.textContent).toBe('Custom');
+  });
+
+  it('shows it’s on for an effect alone, and the reset puts that back too', () => {
+    start();
+    setEffects({ room: 40 });
+    expect(dockEqualizer.isHeard()).toBe(true);
+    expect(button().getAttribute('aria-pressed')).toBe('true');
+    expect((document.getElementById('np-v2-eq-toggle') as HTMLInputElement).checked).toBe(false);
+    dockEqualizer.reset();
+    expect(dockEqualizer.isHeard()).toBe(false);
+    expect(button().getAttribute('aria-pressed')).toBe('false');
   });
 
   it.each([true, false])('carries over the sliders it had, once', (dockFirst) => {
