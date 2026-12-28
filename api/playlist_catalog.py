@@ -18,8 +18,8 @@ import math
 
 from flask import Blueprint, g, jsonify, request
 
-from core.connect.device_access import device_playback
 from core.permissions import requires, signed_in
+from core.player import follow_origin as O
 from core.player import playlist_catalog as CAT
 from core.player import playlist_follows as F
 from core.player import share_links as SL
@@ -91,7 +91,7 @@ def _clean_entry(db, pid, raw):
     share_url = raw.get("share_url")
     if not isinstance(share_url, str):
         return None
-    origin, token = F.parse_link(share_url)
+    origin, token = O.parse_link(share_url)
     if not origin or not token:
         return None
     mode = raw.get("mode") if raw.get("mode") in SL.MODES else "mirror"
@@ -113,12 +113,11 @@ def _clean_entry(db, pid, raw):
             "tracks": tracks, "share_url": f"{origin}/share/{token}",
             "published_at": _stamp(raw.get("published_at")),
             "updated_at": _stamp(raw.get("updated_at")),
-            "already_followed": F.by_key(db, pid, F.follow_key(origin, token)) is not None if pid else False}
+            "already_followed": F.by_key(db, pid, O.link_key(origin, token)) is not None if pid else False}
 
 
 @bp.route("/api/playlist-catalog/publish", methods=["POST"])
 @requires(SL.PERMISSION)
-@device_playback
 def publish():
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
@@ -147,7 +146,6 @@ def publish():
 
 @bp.route("/api/playlist-catalog/search", methods=["GET"])
 @signed_in
-@device_playback
 def search():
     if not CAT.configured(config_manager):
         return jsonify({"success": True, "configured": False, "results": []})

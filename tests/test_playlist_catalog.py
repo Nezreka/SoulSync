@@ -13,6 +13,7 @@ import json
 
 import pytest
 
+from core.player import follow_origin as O
 from core.player import playlist_catalog as CAT
 from core.player import playlist_follows as F
 from core.player import share_links as SL
@@ -297,10 +298,12 @@ def test_search_entries_are_sanitized_and_annotated(db, shelf):
     assert cleaned["tracks"] == [{"title": "First", "artist": "Band", "album": "Album",
                                   "duration_ms": 1000}]
     # following that link (the ordinary flow) flips the annotation
-    origin, token = F.parse_link(cleaned["share_url"])
-    F.add(db, pid, origin=origin, token=token, mode="stream", name="Road Songs", source=None,
-          origin_fingerprint=None, claimed=False, playlist_id=None,
-          follow_key=F.follow_key(origin, token), track_count=1)
+    origin, token = O.parse_link(cleaned["share_url"])
+    found = {"name": "Road Songs", "mode": "stream",
+             "songs": [{"title": "First", "artist": "Band", "album": "Album", "duration_ms": 1000,
+                        "ids": {}, "id": None}],
+             "description": "for driving", "source": None, "server": None}
+    F.add(db, pid, origin=origin, token=token, found=found, claimed=False)
     assert _clean_entry(db, pid, _entry())["already_followed"] is True
 
 
