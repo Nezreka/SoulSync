@@ -45,11 +45,55 @@ def worker(request, db):
     return request.param(db, SimpleNamespace(get=lambda key, default=None: default))
 
 
-def test_same_source_short_repeats_survive_across_batches_and_reimports(worker, db):
+def test_a_song_on_repeat_is_kept_across_batches_and_reimports(worker, db):
     assert worker._insert_events_deduped([event()]) == 1
-    assert worker._insert_events_deduped([event(1), event(90)]) == 2
-    assert worker._insert_events_deduped([event(), event(1), event(90)]) == 0
+    assert worker._insert_events_deduped([event(40), event(90)]) == 2
+    assert worker._insert_events_deduped([event(), event(40), event(90)]) == 0
     assert count(db) == 3
+
+
+def test_a_play_the_service_holds_twice_is_one_play(worker, db):
+    """plex scrobbles on its own and so do we: every play is there twice"""
+    assert worker._insert_events_deduped([event(1), event(), event(200), event(202)]) == 2
+    assert worker._insert_events_deduped([event(), event(1), event(200), event(202)]) == 0
+    assert count(db) == 2
+
+
+def test_the_second_copy_can_come_with_a_later_import(worker, db):
+    insert_import_events(db, [event()], "plex")
+    assert worker._insert_events_deduped([event()]) == 0
+    assert worker._insert_events_deduped([event(2)]) == 0
+    assert count(db) == 1
+
+
+def test_an_artist_line_written_another_way_is_the_same_play(worker, db):
+    insert_import_events(db, [event(artist="HitKidd")], "plex")
+    assert worker._insert_events_deduped([event(1, artist="HitKidd, GloRilla, Latto")]) == 0
+    assert worker._insert_events_deduped([event(1, artist="Someone Else")]) == 1
+    assert count(db) == 2
+
+
+def test_a_name_with_a_comma_in_it_is_still_one_play(worker, db):
+    insert_import_events(db, [event(artist="Earth, Wind & Fire")], "plex")
+    assert worker._insert_events_deduped([event(1, artist="Earth, Wind & Fire")]) == 0
+    assert count(db) == 1
+
+
+def test_a_server_says_exactly_what_it_played(db):
+    insert_import_events(db, [event()], "plex")
+    assert insert_import_events(db, [event(5)], "plex") == 1
+    assert count(db) == 2
+
+
+def test_two_people_with_the_same_song_at_once_are_two_plays(db):
+    conn = db._get_connection()
+    conn.execute("ALTER TABLE listening_history ADD COLUMN server_account_id TEXT")
+    conn.commit()
+    conn.close()
+    insert_import_events(db, [event(server_account_id="1", album="A")], "plex")
+    assert insert_import_events(db, [event(2, server_account_id="2", album="B")], "jellyfin") == 1
+    assert insert_import_events(db, [event(3, album="C")], "lastfm") == 0
+    assert count(db) == 2
 
 
 def test_duplicate_payload_and_changed_recording_id_are_idempotent(worker, db):
@@ -58,10 +102,10 @@ def test_duplicate_payload_and_changed_recording_id_are_idempotent(worker, db):
     assert count(db) == 1
 
 
-def test_one_server_play_cannot_absorb_two_source_plays(worker, db):
+def test_one_server_play_cannot_absorb_a_song_played_again(worker, db):
     insert_import_events(db, [event(5)], "plex")
-    assert worker._insert_events_deduped([event(9), event(5)]) == 1
-    assert worker._insert_events_deduped([event(5), event(9)]) == 0
+    assert worker._insert_events_deduped([event(45), event(5)]) == 1
+    assert worker._insert_events_deduped([event(5), event(45)]) == 0
     assert count(db) == 2
 
 
@@ -70,14 +114,20 @@ def test_matches_are_persistent_across_worker_instances_and_pages(worker, db):
     assert worker._insert_events_deduped([event()]) == 0
     restarted = type(worker)(db, worker.config_manager)
     assert restarted._insert_events_deduped([event()]) == 0
-    assert restarted._insert_events_deduped([event(9)]) == 1
+    assert restarted._insert_events_deduped([event(60)]) == 1
     assert count(db) == 2
 
 
-def test_large_clock_differences_and_different_albums_are_not_guessed(worker, db):
+def test_a_large_clock_difference_is_not_guessed(worker, db):
     insert_import_events(db, [event()], "plex")
-    assert worker._insert_events_deduped([event(90), event(5, album="Live")]) == 2
-    assert count(db) == 3
+    assert worker._insert_events_deduped([event(90)]) == 1
+    assert count(db) == 2
+
+
+def test_services_file_a_song_under_another_album(worker, db):
+    insert_import_events(db, [event()], "plex")
+    assert worker._insert_events_deduped([event(5, album="Album (Deluxe)")]) == 0
+    assert count(db) == 1
 
 
 def test_trimmed_unicode_case_variants_match(worker, db):
