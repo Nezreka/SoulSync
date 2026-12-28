@@ -26,31 +26,35 @@ IMPORT_EVENTS_DDL = """
         listened_at INTEGER NOT NULL,
         history_id INTEGER NOT NULL REFERENCES listening_history(id) ON DELETE CASCADE,
         profile_id INTEGER NOT NULL DEFAULT 1,
-        PRIMARY KEY (profile_id, source, title, artist, listened_at),
-        UNIQUE (history_id, source)
+        PRIMARY KEY (profile_id, source, title, artist, listened_at)
     )
 """
 
 
 def ensure_import_events_table(conn):
-    """create the alias table, or rebuild a pre-#1293 one that has no pile.
+    """create the alias table, or rebuild an older one.
 
-    every old alias points at a shared-pile row, because that was the only
-    pile, so they all come across as owner 1."""
+    a pre-#1293 one has no pile: every alias points at a shared-pile row,
+    because that was the only pile, so they all come across as owner 1. one
+    after that let a play hold a single link per service, and last.fm can hold
+    one play twice: the second link was lost and looked like a missed listen."""
     cols = [r[1] for r in conn.execute("PRAGMA table_info(listening_import_events)").fetchall()]
-    if cols and "profile_id" not in cols:
+    ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='listening_import_events'").fetchone()
+    if cols and ("profile_id" not in cols or "UNIQUE" in str(ddl[0]).upper()):
+        owner = "profile_id" if "profile_id" in cols else str(SHARED_OWNER)
         conn.execute("ALTER TABLE listening_import_events RENAME TO listening_import_events_old")
         conn.execute(IMPORT_EVENTS_DDL)
         conn.execute(f"""
             INSERT OR IGNORE INTO listening_import_events
                 (source, title, artist, listened_at, history_id, profile_id)
-            SELECT source, title, artist, listened_at, history_id, {SHARED_OWNER}
+            SELECT source, title, artist, listened_at, history_id, {owner}
             FROM listening_import_events_old
         """)
         conn.execute("DROP TABLE listening_import_events_old")
     else:
         conn.execute(IMPORT_EVENTS_DDL)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_listening_import_source_time ON listening_import_events(source, listened_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_listening_import_play ON listening_import_events(history_id, source)")
 
 
 def _text(value):

@@ -185,9 +185,9 @@ def test_a_local_row_landing_on_its_own_utc_twin_folds_into_it(db):
     assert counts['dropped'] == 1
 
 
-def test_an_echo_whose_link_cant_move_stays(db):
-    """the play already holds a last.fm link. dropping a second copy along
-    with its link would let the next import bring it straight back"""
+def test_an_echo_moves_its_link_to_a_play_that_has_one(db):
+    """the play already holds a last.fm link. the copy's own comes along: lost,
+    the next import would bring the copy straight back"""
     play = _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:00', 'plex')
     conn = db._get_connection()
     conn.execute("INSERT INTO listening_import_events (source, title, artist, listened_at, history_id, profile_id) "
@@ -196,7 +196,8 @@ def test_an_echo_whose_link_cant_move_stays(db):
     conn.close()
     _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:00')
     repair_once(db)
-    assert len(_rows(db)) == 2
+    assert [r[0] for r in _rows(db)] == [play]
+    assert _aliases(db, play) == ['lastfm', 'lastfm']
 
 
 def test_it_runs_once_and_backs_up_first(db, tmp_path):
