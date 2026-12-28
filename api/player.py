@@ -1136,6 +1136,8 @@ _music_cache: dict = {}
 # a library's genres move slowly; a cold read is a pass over every owned track
 # (seconds on a 300k-track library), so a profile pays it a few times a day
 _MUSIC_CACHE_SECONDS = 6 * 3600
+_MUSIC_REFRESH_AHEAD = 15 * 60
+_music_cache_lock = threading.Lock()
 _music_disk_lock = threading.Lock()
 
 
@@ -1152,8 +1154,8 @@ def _music_disk_get(key):
         with _music_disk_lock:
             data = _json.loads(_music_disk_path().read_text(encoding="utf-8"))
         hit = data.get(_json.dumps(list(key)))
-        if hit and time.time() - float(hit[0]) < _MUSIC_CACHE_SECONDS:
-            return hit[1]
+        if hit and 0 <= (age := time.time() - float(hit[0])) < _MUSIC_CACHE_SECONDS:
+            return time.monotonic() - age, hit[1]
     except Exception:  # noqa: BLE001 - no file, or a bad one: read the library
         return None
     return None
@@ -1195,7 +1197,9 @@ def music_channels():
         return jsonify({"success": True, "channels": []})
     from core.player.sources.music import hides_explicit
     clean = hides_explicit()
-    key = (pid, str(_session_scope()), clean)
+    from core import holiday_music
+    from core.library_scope import current_library_scope
+    key = (pid, str(_session_scope()), clean, str(current_library_scope()), holiday_music.policy().allows_holiday)
     # one build per profile and scope at a time, off the request thread: a
     # request waits for it a bounded time, never the whole pass (#2816)
     try:
@@ -1233,36 +1237,53 @@ def _season_music(key, clean):
         return []
 
 
+def _remember_channels(key, entry):
+    with _music_cache_lock:
+        if key not in _music_cache and len(_music_cache) >= 32:
+            del _music_cache[min(_music_cache, key=lambda k: _music_cache[k][0])]
+        _music_cache[key] = entry
+
+
 def _music_kept(key, read, wait):
-    """``read(conn)``'s channels, kept in memory and on disk for hours. a cold
-    one is built off the request, waited for ``wait`` seconds: StillBuilding
-    after"""
+    """Refresh a popular channel set before it expires. Never extend the
+    lifetime of an old disk copy or serve one after its original deadline."""
     from contextlib import closing
-    now = time.monotonic()
-    hit = _music_cache.get(key)
-    if hit and now - hit[0] < _MUSIC_CACHE_SECONDS:
+    from core.player import timings
+    with _music_cache_lock:
+        hit = _music_cache.get(key)
+    if not hit or time.monotonic() - hit[0] >= _MUSIC_CACHE_SECONDS:
+        hit = _music_disk_get(key)
+        if hit:
+            _remember_channels(key, hit)
+    if hit and time.monotonic() - hit[0] < _MUSIC_CACHE_SECONDS - _MUSIC_REFRESH_AHEAD:
         return hit[1]
-    kept = _music_disk_get(key)
-    if kept is not None:
-        _music_cache[key] = (now, kept)
-        return kept
     # the build runs off the request: it reads through the caller's library
     # scope (#1199), caught here, as a streamed body does
     from core.library_scope import current_library_scope, reset_library_scope, set_library_scope
     scope = current_library_scope()
 
     def build():
+        started = timings.perf_counter()
         token = set_library_scope(scope)
         try:
             with closing(get_database()._get_connection()) as conn:
                 built = read(conn)
         finally:
             reset_library_scope(token)
-        _music_cache[key] = (time.monotonic(), built)
+            timings.record("channel_build", started)
+        _remember_channels(key, (time.monotonic(), built))
         _music_disk_put(key, built)
         return built
 
-    return _music_builds.run(key, build, wait)
+    if hit and time.monotonic() - hit[0] < _MUSIC_CACHE_SECONDS:
+        _music_builds.start(key, build)
+        return hit[1]
+    started = timings.perf_counter()
+    try:
+        return _music_builds.run(key, build, wait)
+    except StillBuilding:
+        timings.record("channel_timeout", started)
+        raise
 
 
 _music_builds = SingleFlight("player-music-channels")
@@ -3302,6 +3323,8 @@ def _guide_fetch():
             logger.debug("guide input %s unreadable", path, exc_info=True)
             return None
         try:
+            if path == "/api/player/music-channels" and resp.status_code == 503:
+                return {"busy": True}
             if resp.status_code != 200:
                 return None
             return resp.get_json(silent=True)

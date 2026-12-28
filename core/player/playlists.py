@@ -14,9 +14,13 @@ greyed out instead of failing when it comes up.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import threading
+import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
+from core.single_flight import SingleFlight, StillBuilding
 from utils.logging_config import get_logger
 
 logger = get_logger("player.playlists")
@@ -165,32 +169,51 @@ def _facts(conn, ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
 _MATCH_TTL = 600.0
 _MATCH_MAX = 32
 _matches: Dict[Any, Any] = {}
+_match_reads = SingleFlight("playlist-match")
+_match_lock = threading.Lock()
 
 
 def _forget_matches() -> None:
-    _matches.clear()
+    with _match_lock:
+        _matches.clear()
 
 
 def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: bool, playlist_id: int,
              strict: bool = False):
     """``strict``: a lookup that fails raises, for a caller that acts on
     what's missing"""
-    import time
-    key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
-           tuple((r.get("track_name"), r.get("artist_name"), r.get("album_name"),
-                       r.get("extra_data") if isinstance(r.get("extra_data"), str) else json.dumps(
-                           r.get("extra_data"), sort_keys=True, default=str)) for r in rows))
-    from core.subsonic.library import Library
+    # The key used to retain every extra_data blob for up to 32 playlists.
+    # Hash one row at a time, preserving order, duplicate songs and stamps.
+    content = hashlib.sha256()
+    for r in rows:
+        content.update(json.dumps([r.get("track_name"), r.get("artist_name"),
+                                   r.get("album_name"), r.get("extra_data")],
+                                  sort_keys=True, default=str).encode())
     with db._get_connection() as conn:
-        # a new file in the library (a download landing) is a new answer
         newest = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
-        key = key + (newest,)
-        hit = _matches.get(key)
-        if hit and time.monotonic() - hit[0] < _MATCH_TTL:
-            return hit[1]
+    key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
+           newest, content.digest())
+
+    def read():
+        with _match_lock:
+            hit = _matches.get(key)
+            if hit and time.monotonic() - hit[0] < _MATCH_TTL:
+                return hit[1]
+        return _read_matches(db, rows, scope, hide_explicit, playlist_id, strict, key)
+
+    # A strict caller must never join a best-effort lookup that can return
+    # a partial answer. No follower holds a connection while waiting.
+    try:
+        return _match_reads.lead_or_join((key, strict), read, timeout=30)
+    except StillBuilding:
+        return read()
+
+
+def _read_matches(db, rows, scope, hide_explicit, playlist_id, strict, key):
+    from core.subsonic.library import Library, stamped_tracks
+    with db._get_connection() as conn:
         lib = Library(conn, db_key=str(getattr(db, "database_path", id(db))), scope=scope,
                       hide_explicit=hide_explicit)
-        from core.subsonic.library import stamped_tracks
         ids: List[Optional[int]] = stamped_tracks(conn, rows)
         whole = True
         # the rest by name, in a few batched lookups
@@ -218,6 +241,7 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
                 again = open_lib.find_tracks([(rows[n].get("track_name") or "", rows[n].get("artist_name") or "",
                                                rows[n].get("album_name") or "") for n in off])
             except Exception:  # noqa: BLE001
+                whole = False
                 again = [None] * len(off)
             maybe = {n: ids[n] or tid for n, tid in zip(off, again, strict=True)}
             open_ok = playable_ids(conn, [t for t in maybe.values() if t], scope=scope, hide_explicit=False)
@@ -227,9 +251,13 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
     if not whole:
         # half an answer isn't kept: the next open asks again
         return out
-    if len(_matches) >= _MATCH_MAX:
-        _matches.pop(next(iter(_matches)))
-    _matches[key] = (time.monotonic(), out)
+    with _match_lock:
+        now = time.monotonic()
+        for old in [k for k, (at, _) in _matches.items() if now - at >= _MATCH_TTL]:
+            del _matches[old]
+        if len(_matches) >= _MATCH_MAX and key not in _matches:
+            _matches.pop(next(iter(_matches)))
+        _matches[key] = (now, out)
     return out
 
 
@@ -327,11 +355,11 @@ def top_tracks(conn, artist_id: int, *, scope: Any, hide_explicit: bool,
             f"al.id, al.title, t.play_count, t.explicit FROM lib2_tracks t "
             f"JOIN lib2_albums al ON al.id = t.album_id "
             f"LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-            # their own albums, and the songs they're credited on (track credits,
-            # indexed). a LIKE on the track artist string scanned every track
-            # and matched "U2" inside other names
-            f"WHERE (al.primary_artist_id = ? OR t.id IN "
-            f"(SELECT ta.track_id FROM lib2_track_artists ta WHERE ta.artist_id = ?)) "
+            # Two indexed searches. An OR across credits and album artist
+            # made SQLite scan the album catalogue before applying the limit.
+            f"WHERE t.id IN (SELECT own.id FROM lib2_albums albums "
+            f"JOIN lib2_tracks own ON own.album_id = albums.id WHERE albums.primary_artist_id = ? "
+            f"UNION SELECT track_id FROM lib2_track_artists WHERE artist_id = ?) "
             f"AND {owned_sql('track', 't')}{hidden} "
             f"ORDER BY t.play_count DESC, COALESCE(al.year, 0) DESC, t.id DESC LIMIT ?",
             (int(artist_id), int(artist_id), max(1, min(int(limit), 50)) * 3)).fetchall()

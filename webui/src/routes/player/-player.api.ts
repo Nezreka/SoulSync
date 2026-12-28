@@ -267,8 +267,10 @@ export const seededSongsQuery = (seed: string, count: number) =>
     queryKey: ['player', 'music', 'songs', 'seeded', seed, count],
     queryFn: () =>
       apiClient
-        .get('library/v2/songs/shuffle', { searchParams: { count, seed } })
-        .json<{ songs?: LibSong[] }>(),
+        .get('library/v2/songs/shuffle', { searchParams: { count, seed, view: 'guide' } })
+        .json<{
+          songs?: Pick<LibSong, 'id' | 'title' | 'artist_name' | 'duration' | 'album_id'>[];
+        }>(),
     staleTime: 30 * MINUTE,
   });
 
@@ -1858,7 +1860,10 @@ export const musicChannelsQuery = () =>
     queryFn: async () =>
       (
         await apiClient
-          .get('player/music-channels')
+          .get('player/music-channels', {
+            timeout: 32_000,
+            retry: { limit: 1, statusCodes: [503] },
+          })
           .json<{ channels?: import('./-lib/channels').ServerMusicChannel[] }>()
       ).channels ?? [],
     staleTime: 5 * MINUTE,
