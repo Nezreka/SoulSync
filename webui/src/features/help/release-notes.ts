@@ -67,7 +67,7 @@ export const RELEASES: Release[] = [
     headline:
       'Skins for Now Playing, a jukebox, films in your language, anime as its own library and a way back for every metadata change',
     summary:
-      "Now Playing has 47 looks, and fifteen of them are a whole player. One device can be the jukebox while everybody picks, people without an account join by link, and playlists can be shared and followed. Films and shows start in your language. Anime is a library of its own. Every change to your library's metadata is written down and can be taken back, and a source can't turn a song into its remix anymore. The first start cleans up plays that were counted twice, after a backup.",
+      "Now Playing has 47 looks, and fifteen of them are a whole player. One device can be the jukebox while everybody picks, people without an account join by link, and playlists can be shared and followed. Films and shows start in your language. Anime is a library of its own. Every change to your library's metadata is written down and can be taken back, and a source can't turn a song into its remix anymore. The first start cleans up plays that were counted twice, after a backup. Pages, stats, the guide, Plex updates, song analysis and backups are faster and lighter.",
     features: [
       'Skins for Now Playing: 47 looks in the web player, the same ones the phone and the TV have. A desktop from 1995, a pocket player with a click wheel and a stack of hi-fi are whole players. Make your own and share it with everyone on your server.',
       'Jukebox: one phone, TV or computer plays, everybody else picks the songs from their own and takes turns. The host plays, pauses and skips.',
@@ -105,8 +105,17 @@ export const RELEASES: Release[] = [
       'Spotify signs in again after a new app (#3060), a Last.fm key without Pro keeps scrobbling (#3054), and live updates work behind an HTTPS proxy (#3025).',
       'The library upgrade stays finished and one unreadable file no longer fails it (#2542), the managed preset switches its jobs on, thanks to @adityaanikam (#3035), and Fix all safe counts what it takes (#3085).',
       'A settings export without credentials really has none in it, and the diagnostics file hides your location, account names and sign-in links.',
-      'Memory: thirteen checks read a chunk at a time (#2936), the Plex poll reads only played songs, and lists that grew until a restart are let go, thanks to @Randomname653 (#3074 to #3080).',
-      'Speed: matching, waveforms, tempo and skip markers run natively in Docker (#3057, #3063, #3072), backups run in the background (#3091), and genre rows and Continue Watching open much faster.',
+      'Faster pages: a genre row opens in 0.1 seconds instead of 2 to 5 on 74,000 releases, Continue Watching takes a fifth of its time, playlists only redraw the row that changed, and the first page loads 384 KB less.',
+      'Faster stats: counting your file formats takes a second instead of half a minute of disk every half hour, genres and listening heatmaps take half their time, and the artists on your server are counted in a tenth of it (#3102, #3103).',
+      "Faster guide and music channels: Top Tracks are found 88 times faster, a show's answer is a third of its size, and a channel is made new before it runs out, so nobody waits (#3091, #3094, #3102).",
+      'Faster playing: a song that has to be converted starts in seconds on a busy drive instead of half a minute, two devices on one song check it once, and a stream nobody watches is closed right away (#3084, #3094).',
+      'Faster library updates: a Plex update with nothing new read 6,997 songs again and wrote 600 MB, now it reads and writes nothing, thanks to @DCFrost (#3009, #3014). Rescans open each file once, and folder watching waits for a busy server (#3057, #3063).',
+      'Faster matching: 2,500 Soulseek results are scored in 1.1 seconds instead of 2.1. That part, like waveforms, tempo, key and skip markers, runs natively in Docker and is optional everywhere else (#3057, #3063, #3072).',
+      "Faster song analysis: what's next is found in half a second instead of 5 on 350,000 songs, a waveform in half the time with a ninth of the memory, and the first song after an update takes 4 seconds, not 49 (#2936, #3057, #3103).",
+      'Faster skip markers, thumbnails and subtitles: shared intros 5 times, credits 7 times, subtitles 4 times, and the video workers find what is next in a tenth of the time (#3072).',
+      'Less memory: thirteen checks held 6 GB for days on 312,000 songs and read a few thousand at a time now, the Plex poll no longer takes 2 GB every half hour, and song analysis holds 135 MB between songs instead of up to 440 (#2936).',
+      'Less memory: a recap search takes half, the guide keeps eight days a channel, Discover is held to 32 MB, and lists that grew until a restart are let go, thanks to @Randomname653 (#3072, #3076 to #3080, #3094).',
+      'Quieter background work: backups run in the background with their progress, and backups, scans and Discover make room for whoever is playing something (#3091, #3094, #3102).',
       'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
     ],
     items: [
@@ -191,7 +200,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Lighter and faster',
         icon: 'pulse',
-        desc: 'Checks on a big library take a fraction of the memory (#2936), and genre rows and Continue Watching open much faster.',
+        desc: 'Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new reads no song again, and checks no longer fill the memory (#2936).',
         page: 'dashboard',
       },
       {

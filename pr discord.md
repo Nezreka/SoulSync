@@ -12,7 +12,9 @@
 
 **Your library.** Every change to your metadata is written down and can be taken back, and a source can't turn a song into its remix anymore, thanks to @nick2000713 (#3056).
 
-**Your server.** Any side can be turned off for everyone, music too (#3051). Collections move over from Kometa in place (#2966). Spotify signs in again (#3060), and checks on big libraries need far less memory (#2936).
+**Your server.** Any side can be turned off for everyone, music too (#3051). Collections move over from Kometa in place (#2966), and Spotify signs in again (#3060).
+
+**Faster and lighter.** Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new no longer reads 7,000 songs, checks don't hold 6 GB, and the guide, stats, matching and song analysis all got quicker.
 
 **Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
 
