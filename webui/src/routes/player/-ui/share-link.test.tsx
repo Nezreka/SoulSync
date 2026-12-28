@@ -237,3 +237,35 @@ describe('Shared links', () => {
     expect(leftWords(NOW - 5, NOW)).toBe('1 min');
   });
 });
+
+describe('Publish to the catalog', () => {
+  it('offers the toggle on a standing playlist link and flips it', async () => {
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: false, last_error: null },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    const box = (await screen.findByLabelText(
+      /Publish to the MetaSync catalog/,
+    )) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await waitFor(() =>
+      expect(sent).toContainEqual([
+        'POST',
+        '/api/playlist-catalog/publish',
+        { playlist_id: 9, published: true },
+      ]),
+    );
+  });
+});
