@@ -546,3 +546,36 @@ def test_v1_reports_the_genres_lock(tmp_path):
         conn.commit()
 
     assert serialize_artist(db.api_get_artist(artist))["genres_locked"] is True
+
+
+def test_server_scan_fills_missing_album_year_without_overwriting_existing(cur):
+    artist, album, _track, _file = _imported(cur)
+
+    def scan(year):
+        upsert_album(
+            cur, server_source="navidrome", server_id="al-1", artist_id=artist,
+            title="Absolution", year=year, allow_create=False,
+        )
+        return cur.execute("SELECT year FROM lib2_albums WHERE id=?", (album,)).fetchone()[0]
+
+    assert scan(0) is None
+    assert scan(2003) == 2003
+    assert scan(2020) == 2003
+
+    cur.execute("UPDATE lib2_albums SET year=0 WHERE id=?", (album,))
+    assert scan(2003) == 2003
+
+
+def test_server_scan_leaves_locked_album_year_unchanged(cur):
+    from core.library2 import locks
+
+    artist, album, _track, _file = _imported(cur)
+    locks.set_lock(cur.connection, "album", album, ["metadata"])
+    try:
+        upsert_album(
+            cur, server_source="navidrome", server_id="al-locked", artist_id=artist,
+            title="Absolution", year=2003, allow_create=False,
+        )
+        assert cur.execute("SELECT year FROM lib2_albums WHERE id=?", (album,)).fetchone()[0] is None
+    finally:
+        locks.reset_for_tests()
