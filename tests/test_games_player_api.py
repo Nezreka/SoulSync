@@ -260,3 +260,23 @@ def test_player_catalog_enforces_access_and_rating_cap(tmp_path):
     assert [c["game_id"] for c in data["continue_playing"]] == [chrono_id]
     assert data["systems"][0]["owned_games"] == 1
     assert data["readiness"]["owned_games"] == 1
+
+
+def test_joined_catalog_keeps_shared_rows_private(tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    from api.games import library as routes
+
+    lib = _make_library(tmp_path, configured=True)
+    gid = _mark_owned(lib, "Chrono Trigger (USA)", tmp_path)
+    lib.saves.write_sram(1, gid, b"save")
+    shared = lib.player_catalog(profile_id=1)
+    original = deepcopy(shared)
+    monkeypatch.setattr(routes._catalog_builds, "lead_or_join", lambda *a, **kw: shared)
+    app = _make_app(lib)
+    with patch("api.games.get_games_library", return_value=lib):
+        a = app.test_client().get("/api/games/player/catalog").get_json()
+        b = app.test_client().get("/api/games/player/catalog").get_json()
+    assert a == b and a["games"] and a["continue_playing"]
+    assert "boxart_path" not in a["games"][0] and "snap_path" not in a["continue_playing"][0]
+    assert shared == original

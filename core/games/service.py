@@ -1966,7 +1966,6 @@ class GamesLibrary:
             _DISCS_TOTAL_SQL,
             _IS_OWNED_SQL,
             _ONE_ROW_PER_SET,
-            _ROMS_OWNED_SQL,
             _ROMS_TOTAL_SQL,
         )
 
@@ -1985,7 +1984,6 @@ class GamesLibrary:
                 "m.max_players_offline, m.max_players_online, "
                 "m.coop, m.splitscreen, m.cover_url, "
                 f"{_ROMS_TOTAL_SQL} AS roms_total, "
-                f"{_ROMS_OWNED_SQL} AS roms_owned, "
                 f"{_DISCS_TOTAL_SQL} AS disc_count, "
                 "(CASE WHEN g.disc_set IS NULL THEN (SELECT MAX(o.imported_at) FROM game_roms r "
                 " JOIN game_owned_files o ON o.rom_id = r.id WHERE r.game_id = g.id) "
@@ -2079,7 +2077,8 @@ class GamesLibrary:
                 "cover_url": r["cover_url"],
                 "boxart_path": r["boxart_path"],
                 "backdrop_path": r["backdrop_path"],
-                "roms_owned": int(r["roms_owned"]),
+                # The query only returns complete sets.
+                "roms_owned": int(r["roms_total"]),
                 "roms_total": int(r["roms_total"]),
                 "imported_at": r["imported_at"],
                 "has_sram": bool(r["has_sram"]),
@@ -2337,18 +2336,15 @@ class GamesLibrary:
         is_set = len(discs) > 1
         roms = []
         disc_rows = []
+        files = self.db.roms_with_files([d["id"] for d in discs])
         for disc in discs:
-            filed = True
-            any_rom = False
-            for rom in self.db.roms_for_game(int(disc["id"])):
-                any_rom = True
-                owned_file = self.db.owned_file_for_rom(rom["id"])
-                filed = filed and owned_file is not None
-                roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file,
-                             "disc_number": int(disc["disc_number"] or 0)})
+            disc_roms = files.get(disc["id"], [])
+            for rom in disc_roms:
+                rom["disc_number"] = int(disc["disc_number"] or 0)
+                roms.append(rom)
             if is_set:
                 disc_rows.append({"number": int(disc["disc_number"] or 0), "game_id": int(disc["id"]),
-                                  "name": disc["name"], "owned": bool(any_rom and self.db.disc_is_owned(int(disc["id"])))})
+                                  "name": disc["name"], "owned": bool(disc_roms and self.db.disc_is_owned(int(disc["id"])))})
         # owned by the library's rule (a set's discs, one of a cart's byte
         # orders): this counted every rom, so GoldenEye filed as .z64 was in
         # the library and "not in library" here, with no Play button

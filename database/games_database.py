@@ -631,6 +631,30 @@ class GamesDatabase:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def roms_with_files(self, game_ids: list[int]) -> dict[int, list[dict]]:
+        """Physical ROMs in DAT order, including missing and alternative files."""
+        by_game = {}
+        if not game_ids:
+            return by_game
+        with self.connect() as conn:
+            for start in range(0, len(game_ids), 400):
+                page = game_ids[start:start + 400]
+                marks = ",".join("?" * len(page))
+                for row in conn.execute(
+                    "SELECT r.id, r.game_id, r.name, r.size, r.crc32, r.md5, r.sha1, "
+                    "o.id AS file_id, o.path, o.size AS file_size, o.sha1 AS file_sha1, o.imported_at "
+                    "FROM game_roms r LEFT JOIN game_owned_files o ON o.rom_id = r.id "
+                    f"WHERE r.game_id IN ({marks}) ORDER BY r.game_id, r.id", page):
+                    owned_file = None
+                    if row["file_id"] is not None:
+                        owned_file = {"id": row["file_id"], "rom_id": row["id"], "path": row["path"],
+                                      "size": row["file_size"], "sha1": row["file_sha1"],
+                                      "imported_at": row["imported_at"]}
+                    rom = {key: row[key] for key in ("id", "game_id", "name", "size", "crc32", "md5", "sha1")}
+                    rom.update(owned=owned_file is not None, owned_file=owned_file)
+                    by_game.setdefault(row["game_id"], []).append(rom)
+        return by_game
+
     def list_systems(self) -> list[dict]:
         """Every catalog system, in code order."""
         with self.connect() as conn:
