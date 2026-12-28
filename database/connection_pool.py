@@ -61,6 +61,8 @@ import weakref
 from collections import OrderedDict, deque
 from typing import Any, Callable, List, Optional
 
+from database import timings
+
 ENABLED = os.environ.get("SOULSYNC_DB_POOL", "1").strip().lower() not in ("0", "false", "no", "off")
 try:
     MAX_IDLE = max(1, int(os.environ.get("SOULSYNC_DB_POOL_MAX", "8")))
@@ -189,7 +191,7 @@ def _note_slow(sql: Any, elapsed: float) -> None:
         return
     text = " ".join(str(sql or "").split())
     key = text[:300]
-    now = time.monotonic()
+    now = time.perf_counter()
     with _slow_sql_lock:
         last = _slow_sql_seen.get(key)
         if last is not None and now - last < SLOW_SQL_REPEAT_SECONDS:
@@ -242,7 +244,7 @@ def _about_to_commit(proxy: Any) -> None:
     raw = proxy._slot.raw
     if hook is not None and raw.in_transaction:
         since = proxy._tx_since
-        hook(raw, time.monotonic() - since if since is not None else 0.0)
+        hook(raw, time.perf_counter() - since if since is not None else 0.0)
 
 
 def _statement_ends(cur: sqlite3.Cursor, proxy: Any, sql: Any, started: float) -> None:
@@ -261,6 +263,8 @@ def _statement_ends(cur: sqlite3.Cursor, proxy: Any, sql: Any, started: float) -
                 object.__setattr__(proxy, "_tx_since", started)
                 object.__setattr__(proxy, "_tx_sql", " ".join(str(sql or "").split())[:120])
         else:
+            if proxy._tx_since is not None:
+                timings.record("transaction", proxy._tx_since)
             object.__setattr__(proxy, "_tx_since", None)
     except Exception:  # noqa: BLE001, S110 - bookkeeping never breaks a query
         pass
@@ -273,7 +277,7 @@ class _TimedCursor(sqlite3.Cursor):
     began, for the lock watchdog."""
 
     def execute(self, *args: Any, **kwargs: Any) -> "_TimedCursor":
-        started = time.monotonic()
+        started = time.perf_counter()
         sql = args[0] if args else kwargs.get("sql")
         proxy = _statement_starts(self, sql, started)
         if proxy is not None and str(sql or "").lstrip()[:6].upper().startswith(_COMMITS):
@@ -283,18 +287,18 @@ class _TimedCursor(sqlite3.Cursor):
         finally:
             _statement_ends(self, proxy, sql, started)
             self._sql = sql
-            self._exec_s = time.monotonic() - started
+            self._exec_s = time.perf_counter() - started
             _note_slow(self._sql, self._exec_s)
 
     def executemany(self, *args: Any, **kwargs: Any) -> "_TimedCursor":
-        started = time.monotonic()
+        started = time.perf_counter()
         sql = args[0] if args else kwargs.get("sql")
         proxy = _statement_starts(self, sql, started)
         try:
             return super().executemany(*args, **kwargs)
         finally:
             _statement_ends(self, proxy, sql, started)
-            _note_slow(sql, time.monotonic() - started)
+            _note_slow(sql, time.perf_counter() - started)
 
     def executescript(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
         # python commits what is open before it runs a script
@@ -304,11 +308,11 @@ class _TimedCursor(sqlite3.Cursor):
         return super().executescript(*args, **kwargs)
 
     def fetchall(self) -> list:
-        started = time.monotonic()
+        started = time.perf_counter()
         try:
             return super().fetchall()
         finally:
-            spent = time.monotonic() - started
+            spent = time.perf_counter() - started
             # the work of a big SELECT can land here rather than in execute
             if spent >= SLOW_SQL_SECONDS:
                 _note_slow(getattr(self, "_sql", "?"), spent + getattr(self, "_exec_s", 0.0))
@@ -329,7 +333,7 @@ class PooledConnection:
         # the thread itself, weakly, then whichever thread last ran a statement
         # on it: a transaction whose thread has ended is never finished (#2626)
         object.__setattr__(self, "_owner_thread", weakref.ref(threading.current_thread()))
-        object.__setattr__(self, "_since", time.monotonic())
+        object.__setattr__(self, "_since", time.perf_counter())
         # set by _TimedCursor: when the open transaction began and the
         # statement that began it, and the statement running right now
         object.__setattr__(self, "_tx_since", None)
@@ -427,6 +431,8 @@ class PooledConnection:
             in_tx = False
         object.__setattr__(self, "_in_tx", in_tx)
         if not in_tx:
+            if self._tx_since is not None:
+                timings.record("transaction", self._tx_since)
             object.__setattr__(self, "_tx_since", None)
 
     # -- release ---------------------------------------------------------------
@@ -577,6 +583,14 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
     p = _poolable_path(path)
     if p is None:
         return opener(True)
+    started = time.perf_counter()
+    try:
+        return _checkout(p, opener)
+    finally:
+        timings.record("checkout", started)
+
+
+def _checkout(p, opener):
     _drain_deferred()
     ident = _file_ident(p)
     slot = _take_idle(p, ident)
@@ -590,8 +604,10 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
     # thread that waited takes a connection someone gave back meanwhile.
     # the gate it took is the one it gives back, even if the module's was swapped
     gate = _open_gate
+    waiting = time.perf_counter()
     gated = gate.acquire(timeout=OPEN_GATE_WAIT)
     try:
+        timings.record("open_gate", waiting)
         if gated:
             _drain_deferred()
             slot = _take_idle(p, ident)
@@ -600,7 +616,11 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
                 stats["gate_reused"] += 1
                 return PooledConnection(slot, p)
         stats["misses"] += 1
-        raw = opener(False)
+        opening = time.perf_counter()
+        try:
+            raw = opener(False)
+        finally:
+            timings.record("open", opening)
     finally:
         if gated:
             gate.release()
@@ -635,7 +655,7 @@ def open_transactions(min_age: float = 0.0, path: Any = None) -> List[dict]:
 
     ``path`` asks about one database only: every file has a write lock of its
     own, so nothing on another one is what its writers wait for."""
-    now = time.monotonic()
+    now = time.perf_counter()
     wanted = os.fspath(path) if path is not None else None
     found = []
     for proxy in list(_checked_out):
@@ -714,7 +734,7 @@ def reclaim_abandoned(min_age: float = ABANDONED_MIN_AGE, *, collect: bool = Tru
         import gc
         stats["gc_collected"] += gc.collect()
         _drain_deferred()
-    now = time.monotonic()
+    now = time.perf_counter()
     reclaimed: List[dict] = []
     for proxy in list(_checked_out):
         try:

@@ -25109,7 +25109,8 @@ def _discover_warm_sweep(paths=None, recompute=True):
                     # otherwise finds every answer still valid and refreshes
                     # nothing, so every other sweep was a no-op
                     with (refresh_discover_caches() if recompute else contextlib.nullcontext()):
-                        status = client.get(p).status_code
+                        with client.get(p) as response:
+                            status = response.status_code
                 except Exception as e:
                     logger.debug(f"discover warmup {p} as profile {pid} failed: {e}")
                     status = 'error'
@@ -25155,6 +25156,8 @@ def _start_discover_warmer():
             # music off nobody opens one (#3051)
             while upgrade_running() or _sides.is_off("music"):
                 _t.sleep(60)
+            from core.discovery import warm_scope
+            warm_scope.wait_for_playback()
             started = _t.time()
             # library first: it's the page people open first. a cache hit when
             # nothing changed, so it costs nothing on a quiet library

@@ -230,3 +230,40 @@ def test_the_fetch_timeout_is_configurable_and_short_by_default(tmp_path):
 
     assert seen["timeout"] == 2.5, "the configured timeout never reached the request"
 
+
+def test_concurrent_cold_grid_requests_resize_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    cache = _cache(tmp_path)
+    key = cache.cache_url_for(URL, variant="grid").rsplit("/", 1)[-1]
+    cache._flush_registrations()
+    lock, build = cache._lock_for_key, cache._build_variant
+    ready = Barrier(8, timeout=10)
+    builds = []
+
+    def synchronize(k):
+        if k == key:
+            ready.wait()
+        return lock(k)
+
+    def counted(*args):
+        builds.append(1)
+        return build(*args)
+
+    monkeypatch.setattr(cache, "_lock_for_key", synchronize)
+    monkeypatch.setattr(cache, "_build_variant", counted)
+    with ThreadPoolExecutor(8) as pool:
+        images = list(pool.map(cache.get, [key] * 8))
+    assert len({i.path for i in images}) == len(builds) == len(cache.calls) == 1
+    assert not cache._key_locks
+
+
+def test_original_hit_reads_one_row(tmp_path, monkeypatch):
+    cache = _cache(tmp_path)
+    key = cache.get_url(URL).key
+    reads = []
+    get_row = cache._get_row
+    monkeypatch.setattr(cache, "_get_row", lambda k: reads.append(k) or get_row(k))
+    assert cache.get(key).path.exists()
+    assert reads == [key]

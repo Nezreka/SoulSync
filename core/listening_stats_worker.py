@@ -7,6 +7,7 @@ Runs every 30 minutes (configurable). Detects the active server type
 """
 
 import json
+from contextlib import closing
 import threading
 import time
 from typing import Dict, Any
@@ -507,14 +508,7 @@ class ListeningStatsWorker:
                     logger.error(f"Failed to build stats cache for pile {owner}: {e}")
 
             health = self.db.get_library_health()
-            conn = self.db._get_connection()
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-                ('stats_cache_health', json.dumps(health))
-            )
-            conn.commit()
-            conn.close()
+            self._publish_stats([("stats_cache_health", json.dumps(health))])
 
             logger.info("Stats cache rebuilt for all time ranges")
         except Exception as e:
@@ -528,8 +522,25 @@ class ListeningStatsWorker:
         with stats_view(self.db):
             self._build_owner_stats_cache_view(owner)
 
+    def _publish_stats(self, entries):
+        # Serialize before taking the writer lock. Retain unchanged pages and
+        # their timestamps, publish the changed ranges together or none at all.
+        with closing(self.db._get_connection()) as conn, conn:
+            conn.executemany("""
+                INSERT OR REPLACE INTO metadata (key, value)
+                SELECT ?1, ?2 WHERE NOT EXISTS (
+                    SELECT 1 FROM metadata WHERE key = ?1 AND value = ?2
+                )
+            """, entries)
+
     def _build_owner_stats_cache_view(self, owner):
         from core.listening_scope import STATS_CACHE_RANGES, owner_key, stats_owner_clause
+        entries = []
+        try:
+            clocks = self.db.get_listening_clocks(profile_id=owner)
+        except Exception:
+            logger.warning("Could not batch listening clocks, using individual windows", exc_info=True)
+            clocks = None
         for time_range in STATS_CACHE_RANGES:
             granularity = 'month' if time_range in ('12m', 'all') else 'day'
             cache = {
@@ -547,7 +558,7 @@ class ListeningStatsWorker:
                 'genres': self.db.get_genre_breakdown(time_range, profile_id=owner),
                 # When you listen, and whether you keep listening — the
                 # first stats that are about a person rather than a total.
-                'clock': self.db.get_listening_clock(time_range, profile_id=owner),
+                'clock': clocks[time_range] if clocks else self.db.get_listening_clock(time_range, profile_id=owner),
                 'rhythm': self.db.get_listening_rhythm(time_range, profile_id=owner),
                 # The one thing only SoulSync can answer: what you own
                 # against what you actually play.
@@ -558,31 +569,17 @@ class ListeningStatsWorker:
             # Enrich with images/IDs so the endpoint doesn't have to
             self._enrich_stats_items(cache)
 
-            conn = self.db._get_connection()
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-                (owner_key(f'stats_cache_{time_range}', owner), json.dumps(cache))
-            )
-            conn.commit()
-            conn.close()
+            entries.append((owner_key(f'stats_cache_{time_range}', owner), json.dumps(cache)))
 
-        # Cache recent plays separately
-        conn = self.db._get_connection()
-        cursor = conn.cursor()
-        cursor.execute(f"""
-            SELECT title, artist, album, played_at, duration_ms
-            FROM listening_history WHERE {stats_owner_clause(owner)}
-            ORDER BY played_at DESC LIMIT 20
-        """)
+        with closing(self.db._get_connection()) as conn:
+            rows = conn.execute(f"""
+                SELECT title, artist, album, played_at, duration_ms
+                FROM listening_history WHERE {stats_owner_clause(owner)}
+                ORDER BY played_at DESC LIMIT 20
+            """).fetchall()
         recent = [{'title': r[0], 'artist': r[1], 'album': r[2], 'played_at': r[3], 'duration_ms': r[4]}
-                  for r in cursor.fetchall()]
-        cursor.execute(
-            "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-            (owner_key('stats_cache_recent', owner), json.dumps(recent))
-        )
-        conn.commit()
-        conn.close()
+                  for r in rows]
+        entries.append((owner_key('stats_cache_recent', owner), json.dumps(recent)))
 
         # Year in Listening — cached ONCE, not per range. It is a fixed
         # period rather than a filter, so it has no business inside the
@@ -592,14 +589,8 @@ class ListeningStatsWorker:
         # Same enrichment the per-range caches get. Without it the story
         # renders name-only — and this surface is carried by its artwork.
         self._enrich_stats_items(year)
-        conn = self.db._get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-            (owner_key('stats_cache_year', owner), json.dumps(year))
-        )
-        conn.commit()
-        conn.close()
+        entries.append((owner_key('stats_cache_year', owner), json.dumps(year)))
+        self._publish_stats(entries)
 
     def _enrich_stats_items(self, cache):
         """Delegates to the shared enricher — see core/stats/enrich.py.

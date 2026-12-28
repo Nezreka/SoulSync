@@ -93,6 +93,8 @@ def test_show_detail_and_extras_over_cap_are_refused(client, monkeypatch):
     assert c.get(f"/api/video/detail/show/{sid}", headers=_as(KID)).status_code == 403
     assert c.get(f"/api/video/detail/show/{ok}", headers=_as(KID)).status_code == 200
     assert c.get(f"/api/video/detail/show/{sid}").status_code == 200
+    assert c.get(f"/api/video/detail/show/{sid}?view=guide", headers=_as(KID)).status_code == 403
+    assert c.get(f"/api/video/detail/show/{ok}?view=guide", headers=_as(KID)).status_code == 200
 
     import core.video.enrichment.engine as eng_mod
 

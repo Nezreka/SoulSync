@@ -68,6 +68,7 @@ def test_music_off_leaves_no_channel_of_it(src, monkeypatch):
     got = service.gather_inputs(_fetch_from(src["inputs"], calls))
     assert got["playlists"] == got["music_channels"] == got["music_pool"] == []
     assert not [c for c in calls if c.startswith(("/api/library/", "/api/player/playlists/"))]
+    assert not set(calls).intersection({"/api/player/playlists", "/api/player/music-channels"})
     assert got["catalog_wire"]
     monkeypatch.setattr(service.sides, "is_off", lambda side: side == "video")
     assert service.gather_inputs(_fetch_from(src["inputs"]))["music_pool"]
@@ -317,3 +318,36 @@ def test_a_year_of_browsing_keeps_only_a_week_plus_the_overnight_and_replays_ide
         browse(day)
         assert len(days) <= 8
     assert browse(0) == first
+
+
+def test_wire_revisions_skip_reencoding_and_invalidate_on_lost_access(src, monkeypatch):
+    import json
+    state = {"built": None, "thread": None, "dirty": 0}
+    monkeypatch.setattr(service, "_state", {"one": state})
+    read = _fetch_from(src["inputs"])
+    allowed = True
+
+    def fetch(path):
+        if not allowed and path == "/api/player/playlists":
+            return None
+        value = read(path)
+        return service.WireInput(value, json.dumps(value).encode()) if value is not None else None
+
+    assert service._build_once("one", fetch, src["now"])
+    assert service._build_once("one", fetch, src["now"]) is None
+    assert state["inputs"]["playlists"]
+    allowed = False
+    assert service._build_once("one", fetch, src["now"])
+    assert not state["inputs"]["playlists"]
+
+
+def test_input_pool_does_not_carry_context_across_reads():
+    from contextvars import ContextVar
+    key = ContextVar("profile", default=None)
+
+    def fetch(path):
+        previous = key.get()
+        key.set(path)
+        return previous
+
+    assert service._fetch_all(fetch, ["one", "two"] * 20) == [None] * 40

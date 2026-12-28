@@ -45,7 +45,8 @@ def checkpoint_wal(connection: Any, mode: str = CHECKPOINT_TRUNCATE) -> Optional
         logger.debug("wal checkpoint skipped: connection is inside a transaction")
         return None
     try:
-        row = connection.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+        from database import timings
+        row = timings.checkpoint(connection, mode)
     except Exception as exc:  # noqa: BLE001 - never fail the caller's work
         logger.debug("wal checkpoint (%s) skipped: %s", mode, exc)
         return None

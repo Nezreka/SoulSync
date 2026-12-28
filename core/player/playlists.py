@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Set
@@ -189,12 +190,13 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
     """``strict``: a lookup that fails raises, for a caller that acts on
     what's missing"""
     # The key used to retain every extra_data blob for up to 32 playlists.
-    # Hash one row at a time, preserving order, duplicate songs and stamps.
+    # Bounded chunks preserve order, duplicate songs and stamps without
+    # starting a JSON encoder and hashing separately for every song.
     content = hashlib.sha256()
-    for r in rows:
-        content.update(json.dumps([r.get("track_name"), r.get("artist_name"),
-                                   r.get("album_name"), r.get("extra_data")],
-                                  sort_keys=True, default=str).encode())
+    for offset in range(0, len(rows), 128):
+        batch = [(r.get("track_name"), r.get("artist_name"), r.get("album_name"), r.get("extra_data"))
+                 for r in rows[offset:offset + 128]]
+        content.update(json.dumps(batch, sort_keys=True, default=str).encode())
     with db._get_connection() as conn:
         newest = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
     key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
@@ -276,8 +278,43 @@ def in_library(db: Any, rows: List[Dict[str, Any]], *, playlist_id: int) -> List
     return [tid is not None and tid in ok for tid in ids]
 
 
+def _guide_rows(conn, playlist_id: int, owner: int):
+    """Fetch all rows in one SQLite step without quoting the JSON stamps again.
+
+    The ordered subquery feeds both aggregates. Byte lengths preserve empty,
+    null and multi-byte stamps, even for old, malformed JSON. On databases
+    with blobs or a low SQLite value limit, read the same rows individually.
+    """
+    sql = """
+        SELECT track_name, artist_name, album_name, duration_ms, extra_data
+        FROM mirrored_playlist_tracks WHERE playlist_id = ? AND playlist_id IN
+            (SELECT id FROM mirrored_playlists WHERE profile_id = ?)
+        ORDER BY position"""
+    args = (playlist_id, owner)
+    try:
+        names, stamps = conn.execute("""
+            SELECT json_group_array(json_array(track_name, artist_name, album_name, duration_ms,
+                       CASE WHEN extra_data IS NOT NULL THEN length(CAST(extra_data AS BLOB)) END,
+                       typeof(extra_data) = 'blob')),
+                   CAST(group_concat(extra_data, '') AS BLOB)
+            FROM (""" + sql + ")", args).fetchone()
+        rows = []
+        offset = 0
+        for title, artist, album, duration, size, blob in json.loads(names):
+            extra = None
+            if size is not None:
+                raw = stamps[offset:offset + size]
+                extra = raw if blob else raw.decode()
+                offset += size
+            rows.append({"track_name": title, "artist_name": artist, "album_name": album,
+                         "duration_ms": duration, "extra_data": extra})
+        return rows
+    except (sqlite3.DatabaseError, UnicodeDecodeError):
+        return [dict(row) for row in conn.execute(sql, args)]
+
+
 def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
-           hide_explicit: bool) -> Optional[Dict[str, Any]]:
+           hide_explicit: bool, guide: bool = False) -> Optional[Dict[str, Any]]:
     """one of the profile's playlists with its songs, each with the library
     track it plays (or none) and whether this profile can play it. None:
     not this profile's playlist."""
@@ -293,7 +330,13 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
     if p.get("is_request_list"):
         return None
     owner = int(p.get("profile_id") or 1)
-    rows = db.get_mirrored_playlist_tracks(int(playlist_id), profile_id=owner) or []
+    if guide:
+        # Keep the same owner check, stamps and explicit masking as detail,
+        # without loading artwork, edit keys or cover fallback metadata.
+        with db._get_connection() as conn:
+            rows = _guide_rows(conn, int(playlist_id), owner)
+    else:
+        rows = db.get_mirrored_playlist_tracks(int(playlist_id), profile_id=owner) or []
     if role and hide_explicit:
         # the owner's explicit songs don't even show by name to a kids member
         collab.mask_explicit(db, rows)
@@ -305,6 +348,12 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
         playable = tid is not None and tid in ok
         f = facts.get(tid) if tid in ok else None
         length = (f or {}).get("duration_ms") or int(r.get("duration_ms") or 0)
+        if guide:
+            songs.append({"track_id": tid if playable else None,
+                          "title": (f or {}).get("title") or r.get("track_name") or "",
+                          "artist": (f or {}).get("artist") or r.get("artist_name") or "",
+                          "duration_ms": length, "album_id": (f or {}).get("album_id")})
+            continue
         total_ms += length
         songs.append({
             # 1-based, in order: what the edit routes (remove, reorder) take
@@ -324,6 +373,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
             # why it can't play: "explicit" (hidden for this profile) or "missing"
             "unplayable": None if playable else ("explicit" if (n - 1) in explicit else "missing"),
         })
+    if guide:
+        return {"songs": songs}
     if role:
         with db._get_connection() as conn:
             face = collab._profiles(conn, [owner]).get(owner) or {}

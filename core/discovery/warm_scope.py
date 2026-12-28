@@ -68,6 +68,17 @@ def people_busy(now: Optional[float] = None) -> bool:
         return any(now - began <= BUSY_REQUEST_SECONDS for began in _in_flight.values())
 
 
+def wait_for_playback(max_wait: float = 60.0, sleep=time.sleep, clock=time.monotonic) -> None:
+    """Give a busy player a head start once per sweep, never once per shelf."""
+    from core.background_work.governor import SAMPLE_SECONDS, playback_under_pressure
+    deadline = clock() + max_wait
+    while playback_under_pressure():
+        left = deadline - clock()
+        if left <= 0:
+            return
+        sleep(min(left, SAMPLE_SECONDS))
+
+
 def wait_for_quiet(max_wait: float = BUSY_WAIT_SECONDS, sleep=time.sleep,
                    clock=time.monotonic) -> bool:
     """Wait briefly for foreground requests and playback pressure to subside."""

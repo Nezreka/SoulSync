@@ -296,3 +296,28 @@ def test_failed_match_retries_and_large_metadata_is_not_retained(mdb, lib, monke
     assert len(repr(next(iter(P._matches)))) < 2000
     rows[0]["track_name"] = "missing"
     assert read()[0] == [None]
+
+
+@pytest.mark.parametrize("hide", [True, False])
+def test_guide_reads_only_playout_fields(mdb, lib, hide):
+    pid = create_playlist(mdb, 1, "Mix")
+    add_tracks(mdb, mdb.get_mirrored_playlist(pid, profile_id=1), [
+        {"title": name, "artist": "Mitski", "lib2_track_id": lib[name]}
+        for name in ("Geyser", "Gone", "Nobody")])
+    full = P.detail(mdb, 1, pid, scope="shared", hide_explicit=hide)
+    P._forget_matches()
+    small = P.detail(mdb, 1, pid, scope="shared", hide_explicit=hide, guide=True)
+    fields = ("track_id", "title", "artist", "album_id", "duration_ms")
+    assert small == {"songs": [{k: song[k] for k in fields} for song in full["songs"]]}
+    assert P.detail(mdb, 2, pid, scope="shared", hide_explicit=hide, guide=True) is None
+
+
+def test_guide_metadata_keeps_byte_boundaries_and_positions(mdb):
+    pid = create_playlist(mdb, 1, "Mix")
+    stamps = [None, "", "broken", '{"artist":"caf\u00e9"}', "a\x00b", b"blob", "", "last"]
+    with mdb._get_connection() as conn:
+        conn.executemany("""INSERT INTO mirrored_playlist_tracks
+            (playlist_id, position, track_name, artist_name, extra_data) VALUES (?, ?, 't', 'a', ?)""",
+                         [(pid, i, value) for i, value in reversed(list(enumerate(stamps, 1)))])
+        assert [r["extra_data"] for r in P._guide_rows(conn, pid, 1)] == stamps
+        assert P._guide_rows(conn, pid, 2) == []
