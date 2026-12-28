@@ -182,3 +182,36 @@ def test_music_and_books_keep_to_the_limit(tmp_path):
     assert len(progress.merge_media_server_continue(rows, None, None, [], 5)) == 5
     vdb = _video_db(tmp_path, ep_viewed_at=None, movie_viewed_at=None)
     assert len(progress.merge_media_server_continue(rows, vdb, None, ["audiobook"], 5)) == 5
+
+
+def test_the_rail_never_reads_every_episode(tmp_path):
+    """what's begun and what comes next are a few hundred rows. it read all 226,000
+    episodes for them, twice, at every opening of a home page"""
+    from database.video_database import VideoDatabase
+    db = VideoDatabase(str(tmp_path / "video.db"))
+    conn = db._get_connection()
+    conn.execute("INSERT INTO shows (id, server_source, server_id, title) VALUES (1, 'plex', 's1', 'Big Brother')")
+    conn.execute("INSERT INTO seasons (id, show_id, season_number) VALUES (10, 1, 1)")
+    conn.executemany(
+        "INSERT INTO episodes (show_id, season_id, server_source, server_id, season_number, episode_number, title, has_file, "
+        "play_count, view_offset_ms, last_viewed_at) VALUES (1, 10, 'plex', ?, 1, ?, 'Day', 1, ?, ?, ?)",
+        [("e1", 1, 1, 0, "2026-11-27 20:00:00"), ("e2", 2, 0, 0, None)])
+    conn.execute("INSERT INTO movies (id, server_source, server_id, title, year, runtime_minutes, has_file, "
+                 "view_offset_ms, last_viewed_at) VALUES (7, 'plex', 'm7', 'Spy Kids', 2001, 88, 1, 1800000, "
+                 "'2026-11-27 22:00:00')")
+    conn.commit()
+    asked, connect = [], db._get_connection
+
+    def tracing():
+        c = connect()
+        c.set_trace_callback(asked.append)
+        return c
+    db._get_connection = tracing
+    items = progress.merge_media_server_continue([], db, None)
+    assert [i["meta"]["title"] for i in items] == ["Spy Kids", "Day"]
+    whole = [(sql, step[3]) for sql in asked if sql.lstrip().startswith(("SELECT", "WITH"))
+             for step in conn.execute("EXPLAIN QUERY PLAN " + sql)
+             if step[3].startswith("SCAN ") and step[3].split()[1] in ("e", "e2", "episodes", "movies", "m")
+             and "_begun" not in step[3] and "_seen" not in step[3]]
+    conn.close()
+    assert len(asked) >= 3 and not whole

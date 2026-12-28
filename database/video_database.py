@@ -1439,6 +1439,12 @@ class VideoDatabase:
         "youtube_id, ryd_status, sb_status, dearrow_status)",
         "CREATE INDEX IF NOT EXISTS idx_episodes_with_still ON episodes(show_id) "
         "WHERE still_url IS NOT NULL AND still_url<>''",
+        # continue watching asks at every opening of a home page what's begun and what
+        # comes next: a few hundred rows, found by reading every episode (0.4s of 226k)
+        "CREATE INDEX IF NOT EXISTS idx_episodes_begun ON episodes(last_viewed_at) WHERE view_offset_ms > 0",
+        "CREATE INDEX IF NOT EXISTS idx_movies_begun ON movies(last_viewed_at) WHERE view_offset_ms > 0",
+        "CREATE INDEX IF NOT EXISTS idx_episodes_seen ON episodes("
+        "show_id, last_viewed_at DESC, season_number DESC, episode_number DESC, play_count) WHERE play_count > 0",
     )
 
     @classmethod
