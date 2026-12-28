@@ -305,6 +305,8 @@ class VideoLibraryScanner:
             known_shows = self.db.server_ids("shows", server) if (quick and do_shows) else set()
             known_eps = self.db.server_ids("episodes", server) if (quick and do_shows) else set()
 
+            from core.background_work.governor import yield_scan_batch
+
             # ── Movies ── (skipped entirely on a TV-only scan)
             seen_movies: set[str] = set()
             movie_paths: set[str] = set()
@@ -313,7 +315,10 @@ class VideoLibraryScanner:
             if do_movies:
                 self._set(phase="scanning movies", total=total, percent=pct())
                 consec = 0
-                for item in source.iter_movies(incremental=incremental, since=since):
+                stream = source.iter_movies(incremental=incremental, since=since)
+                for position, item in enumerate(stream):
+                    if position and position % 64 == 0:
+                        yield_scan_batch()
                     if self._cancel:
                         return self._finish_cancelled(movies, 0, 0)
                     sid = str(item["server_id"])
@@ -390,7 +395,10 @@ class VideoLibraryScanner:
             if do_shows:
                 self._set(phase="scanning shows")
                 consec = 0
-                for show in source.iter_shows(incremental=incremental, since=since):
+                stream = source.iter_shows(incremental=incremental, since=since)
+                for position, show in enumerate(stream):
+                    if position and position % 64 == 0:
+                        yield_scan_batch()
                     if self._cancel:
                         return self._finish_cancelled(movies, shows, episodes, anime)
                     sid = str(show["server_id"])

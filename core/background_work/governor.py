@@ -475,6 +475,21 @@ _governor: Optional[Governor] = None
 _glock = threading.Lock()
 
 
+def yield_scan_batch() -> None:
+    """A scan is itself a background hold. Use playback signals directly so
+    it cannot wait on its own hold or stall indefinitely on a long stream."""
+    monitor = current_governor()
+    if monitor is None:
+        return
+    p = monitor.pressure
+    if not 0 <= time.time() - p.at <= 2 * SAMPLE_SECONDS:
+        return
+    if (p.games or p.cpu_transcodes or (p.stalled_at and p.at - p.stalled_at < STALL_HOLD)
+            or (p.playing and p.foreground_cpu >= PAUSE_AT[HEAVY])):
+        if monitor.mode() != "always":
+            time.sleep(0.05)
+
+
 def current_governor() -> Optional[Governor]:
     """The running governor, without starting a sampler for a directory check."""
     with _glock:
