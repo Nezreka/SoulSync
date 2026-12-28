@@ -34,7 +34,11 @@ export class Motor {
   private last = 0;
   private rest = 0;
 
-  constructor(private readonly engine: Hears) {}
+  /** ``every``: the least milliseconds between two pictures. 0 is all the screen can show */
+  constructor(
+    private readonly engine: Hears,
+    private readonly every = EVERY,
+  ) {}
 
   /** ``paint`` for every picture, until what it gives back is called */
   add(paint: (dt: number) => void): () => void {
@@ -55,7 +59,7 @@ export class Motor {
 
   private readonly tick = (at: number) => {
     this.frame = 0;
-    if (!this.still && this.last && at - this.last < EVERY) {
+    if (!this.still && this.last && at - this.last < this.every) {
       this.frame = requestAnimationFrame(this.tick);
       return;
     }

@@ -1,0 +1,895 @@
+/* the hi-fi stack: three plates of metal between two boards of wood.
+   the colours come from the skin (look.ts, rackStyle), and every measure is so
+   many --m, or --dot on the display (--u is the player's own) */
+
+.place {
+  /* the player's own ring isn't seen on metal. what has the focus gets a line */
+  --pl-ring: 0 0;
+
+  /* round is round, whatever corners the theme likes */
+  --radius-round: 50%;
+  --radius-plate: calc(var(--m) * 2);
+  --radius-key: calc(var(--m) * 3);
+  --radius-well: calc(var(--m) * 4);
+  --radius-lit: calc(var(--m) * 1);
+
+  position: absolute;
+  inset: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0)
+    env(safe-area-inset-left, 0);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-family: var(--r-font);
+  cursor: default;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* the queue and the words bring their own */
+:where(.key, .time, button.word, .menu button) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.place :is(.key, .time, .word, .way, .band, .turn, .menu button):focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 2px;
+}
+
+.stack {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, var(--deck)) minmax(0, var(--eq)) minmax(0, var(--amp)) / minmax(0, 1fr);
+  gap: calc(var(--m) * 3);
+  box-sizing: border-box;
+  padding: 0 var(--wood);
+  overflow: hidden;
+  background:
+    linear-gradient(
+        90deg,
+        rgb(var(--r-wood-dark)),
+        rgb(var(--r-wood-light)) 45%,
+        rgb(var(--r-wood)) 70%,
+        rgb(var(--r-wood-dark))
+      )
+      left / var(--wood) 100% no-repeat,
+    linear-gradient(
+        90deg,
+        rgb(var(--r-wood-dark)),
+        rgb(var(--r-wood)) 30%,
+        rgb(var(--r-wood-light)) 55%,
+        rgb(var(--r-wood-dark))
+      )
+      right / var(--wood) 100% no-repeat,
+    rgb(var(--r-black));
+}
+
+.stack[data-kind='stack'] {
+  border-radius: var(--radius-well);
+  box-shadow: 0 calc(var(--m) * 10) calc(var(--m) * 34) var(--shadow-a60);
+}
+
+.stack[data-kind='pair'] {
+  grid-template: minmax(0, var(--deck)) minmax(0, var(--eq)) / minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.under {
+  display: contents;
+}
+
+/* ── a plate, and what's on every one ────────────────────────────────── */
+
+.plate {
+  --pl-ring:
+    inset 0 1px 0 rgba(var(--r-white), 0.45), inset 0 -1px 0 rgba(var(--r-black), 0.4);
+
+  position: relative;
+  display: grid;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--pad) calc(var(--m) * 14);
+  border-radius: var(--radius-plate);
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(var(--r-white), 0.06) 0 1px,
+      rgba(var(--r-black), 0) 1px 2px,
+      rgba(var(--r-black), 0.035) 2px 3px,
+      rgba(var(--r-black), 0) 3px 5px
+    ),
+    linear-gradient(
+      100deg,
+      rgba(var(--r-white), 0) 20%,
+      rgba(var(--r-white), 0.16) 42%,
+      rgba(var(--r-white), 0) 60%
+    ),
+    linear-gradient(rgb(var(--r-metal-light)), rgb(var(--r-metal)) 45%, rgb(var(--r-metal-dark)));
+  box-shadow: var(--pl-ring);
+  color: rgb(var(--r-ink));
+}
+
+.screw {
+  position: absolute;
+  width: calc(var(--m) * 6);
+  height: calc(var(--m) * 6);
+  border-radius: var(--radius-round);
+  background:
+    linear-gradient(
+      var(--turned, 35deg),
+      rgba(var(--r-black), 0) 42%,
+      rgba(var(--r-black), 0.65) 42% 58%,
+      rgba(var(--r-black), 0) 58%
+    ),
+    linear-gradient(135deg, rgb(var(--r-metal-light)), rgb(var(--r-screw)));
+  box-shadow: 0 0 0 0.5px rgba(var(--r-black), 0.5);
+}
+
+.screw[data-at='0'] {
+  top: calc(var(--m) * 3);
+  left: calc(var(--m) * 3);
+}
+
+.screw[data-at='1'] {
+  --turned: 80deg;
+
+  top: calc(var(--m) * 3);
+  right: calc(var(--m) * 3);
+}
+
+.screw[data-at='2'] {
+  --turned: 120deg;
+
+  bottom: calc(var(--m) * 3);
+  left: calc(var(--m) * 3);
+}
+
+.screw[data-at='3'] {
+  --turned: 10deg;
+
+  right: calc(var(--m) * 3);
+  bottom: calc(var(--m) * 3);
+}
+
+/* what's printed on the metal */
+.print {
+  margin: 0;
+  overflow: hidden;
+  font-size: calc(var(--m) * 8.5);
+  font-weight: 700;
+  line-height: calc(var(--m) * 14);
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* black glass, let into the plate */
+.well {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius-well);
+  background: rgb(var(--r-glass));
+  box-shadow:
+    0 0 0 calc(var(--m) * 1) rgba(var(--r-black), 0.55),
+    0 calc(var(--m) * 1.6) 0 rgba(var(--r-white), 0.35),
+    inset 0 calc(var(--m) * 3) calc(var(--m) * 7) rgba(var(--r-black), 0.8);
+  color: rgb(var(--r-glow));
+}
+
+.key {
+  --pl-ring:
+    0 0 0 calc(var(--m) * 0.8) rgba(var(--r-black), 0.6),
+    0 calc(var(--m) * 2) calc(var(--m) * 2.5) rgba(var(--r-black), 0.45),
+    inset 0 calc(var(--m) * 1) 0 rgba(var(--r-white), 0.5);
+
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+  border-radius: var(--radius-key);
+  background: linear-gradient(
+    rgb(var(--r-key-light)),
+    rgb(var(--r-key)) 30%,
+    rgb(var(--r-key-shade))
+  );
+  box-shadow: var(--pl-ring);
+  color: rgb(var(--r-key-ink));
+  font-size: calc(var(--m) * 9);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.key:hover:not(:disabled) {
+  background: linear-gradient(rgb(var(--r-shine)), rgb(var(--r-key-light)) 30%, rgb(var(--r-key)));
+}
+
+.key:active:not(:disabled) {
+  background: linear-gradient(rgb(var(--r-key-shade)), rgb(var(--r-key)));
+  box-shadow:
+    0 0 0 calc(var(--m) * 0.8) rgba(var(--r-black), 0.6),
+    inset 0 calc(var(--m) * 1.5) calc(var(--m) * 2.5) rgba(var(--r-black), 0.45);
+}
+
+.key:active:not(:disabled) > svg {
+  transform: translateY(calc(var(--m) * 0.8));
+}
+
+.key:disabled {
+  cursor: default;
+}
+
+.key:disabled > svg {
+  opacity: 0.4;
+}
+
+.key > svg {
+  width: calc(var(--m) * 17);
+  height: calc(var(--m) * 17);
+}
+
+.lamp {
+  position: absolute;
+  top: calc(var(--m) * 3);
+  right: calc(var(--m) * 3);
+  width: calc(var(--m) * 4.5);
+  height: calc(var(--m) * 4.5);
+  border-radius: var(--radius-round);
+  background: rgb(var(--r-lamp-out));
+  box-shadow: 0 0 0 calc(var(--m) * 0.6) rgba(var(--r-black), 0.5);
+}
+
+.lamp[data-on='true'] {
+  background: radial-gradient(circle at 40% 35%, rgba(var(--r-white), 0.85), rgb(var(--r-glow)) 55%);
+  box-shadow:
+    0 0 0 calc(var(--m) * 0.6) rgba(var(--r-black), 0.35),
+    0 0 calc(var(--m) * 6) calc(var(--m) * 1) rgba(var(--r-glow), 0.75);
+}
+
+.keys,
+.low {
+  display: flex;
+  gap: calc(var(--m) * 5);
+  min-width: 0;
+}
+
+.low {
+  height: var(--low);
+}
+
+/* ── the deck ────────────────────────────────────────────────────────── */
+
+.deck {
+  grid-area: 1 / 1;
+  grid-template: minmax(0, 1fr) var(--keys) / var(--disc) minmax(0, 1fr);
+  gap: calc(var(--m) * 8) calc(var(--m) * 9);
+}
+
+.keys {
+  grid-column: 1 / -1;
+}
+
+.stack[data-kind='stack'] .window {
+  grid-row: 1 / -1;
+}
+
+.stack[data-kind='stack'] .keys {
+  grid-column: 2;
+}
+
+.window {
+  display: grid;
+  place-items: center;
+  width: var(--disc);
+  height: var(--disc);
+}
+
+.disc {
+  position: relative;
+  width: 92%;
+  height: 92%;
+  overflow: hidden;
+  border-radius: var(--radius-round);
+  box-shadow: 0 0 0 1px rgba(var(--r-white), 0.2);
+}
+
+.disc canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-round);
+  will-change: transform;
+}
+
+/* the light on it stays where it is */
+.gloss {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-round);
+  background: conic-gradient(
+    from 20deg,
+    rgba(var(--r-white), 0),
+    rgba(var(--r-white), 0.26) 9%,
+    rgba(var(--r-white), 0) 19% 48%,
+    rgba(var(--r-white), 0.2) 58%,
+    rgba(var(--r-white), 0) 69%
+  );
+}
+
+.hub {
+  position: absolute;
+  inset: 38%;
+  border-radius: var(--radius-round);
+  background: radial-gradient(
+    circle,
+    rgb(var(--r-metal-light)) 0 22%,
+    rgb(var(--r-black)) 24% 62%,
+    rgb(var(--r-metal)) 64% 78%,
+    rgba(var(--r-black), 0.6) 80%
+  );
+}
+
+.display {
+  --d: var(--dot);
+
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: calc(var(--dot) * 3);
+  padding: calc(var(--m) * 6) calc(var(--m) * 8);
+}
+
+.numbers {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.time {
+  display: block;
+  cursor: pointer;
+}
+
+.big {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: calc(var(--dot) * 6) calc(var(--dot) * 14);
+}
+
+.big .names {
+  grid-row: 1 / 3;
+  min-width: 0;
+}
+
+.big .numbers {
+  --d: calc(var(--dot) * 2);
+
+  flex-direction: row-reverse;
+  gap: calc(var(--dot) * 20);
+  grid-area: 1 / 2;
+}
+
+.big .words {
+  gap: calc(var(--m) * 12);
+  justify-content: flex-end;
+  grid-area: 2 / 2;
+}
+
+/* one line of the display's own letters, 16 dots high */
+.run {
+  display: block;
+  overflow: hidden;
+  font-family: 'SoulSync Pixel', Tahoma, 'Segoe UI', sans-serif;
+  font-size: calc(var(--dot) * 16);
+  line-height: 1;
+  white-space: nowrap;
+  -webkit-font-smoothing: none;
+}
+
+.run[data-big='true'] {
+  font-size: calc(var(--dot) * 32);
+}
+
+.run[data-faint='true'] {
+  opacity: 0.6;
+}
+
+.runs {
+  display: inline-flex;
+}
+
+.runs[data-runs='true'] {
+  /* there's time to read how it starts */
+  animation: goes linear 1.6s infinite;
+}
+
+.runs[data-runs='true'] > span {
+  flex: none;
+  width: var(--one);
+}
+
+.runs[data-runs='true'] > span:first-child {
+  width: auto;
+  min-width: var(--one);
+}
+
+@keyframes goes {
+  to {
+    transform: translateX(var(--far));
+  }
+}
+
+.words {
+  display: flex;
+  justify-content: space-between;
+}
+
+.word {
+  font-size: calc(var(--m) * 7.6);
+  font-weight: 700;
+  line-height: calc(var(--m) * 12);
+  letter-spacing: 0.06em;
+  opacity: 0.24;
+}
+
+button.word {
+  cursor: pointer;
+}
+
+button.word:hover {
+  opacity: 0.6;
+}
+
+.word[data-on='true'] {
+  opacity: 1;
+  text-shadow: 0 0 calc(var(--m) * 5) rgba(var(--r-glow), 0.6);
+}
+
+/* the song. a finger may be a bit beside it */
+.way {
+  position: relative;
+  flex: 1 1 0;
+  min-height: calc(var(--dot) * 8);
+  max-height: calc(var(--dot) * 22);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.way::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--m) * -6) calc(var(--m) * -8);
+}
+
+.way canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+/* ── the equalizer ───────────────────────────────────────────────────── */
+
+.eq {
+  grid-area: 2 / 1;
+  grid-template-rows: minmax(0, 1fr) var(--low);
+  gap: calc(var(--m) * 6);
+}
+
+.bands {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  min-height: 0;
+}
+
+.band {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.band:active {
+  cursor: grabbing;
+}
+
+.slot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: linear-gradient(rgba(var(--r-ink), 0.38) 0 1px, rgba(var(--r-ink), 0) 1px) 0 0 / 84%
+    25% repeat-y;
+}
+
+/* the groove it goes up and down in */
+.slot::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 42%;
+  width: calc(var(--m) * 3.4);
+  margin-left: calc(var(--m) * -1.7);
+  border-radius: var(--radius-key);
+  background: rgb(var(--r-black));
+  box-shadow: 1px 0 0 rgba(var(--r-white), 0.4);
+}
+
+.slide {
+  position: absolute;
+  left: 42%;
+  width: min(54%, calc(var(--m) * 34));
+  height: calc(var(--m) * 11);
+  border-radius: var(--radius-key);
+  background: linear-gradient(
+    rgb(var(--r-key-light)),
+    rgb(var(--r-key)) 40%,
+    rgb(var(--r-key-dark)) 46% 54%,
+    rgb(var(--r-key-light)) 60%,
+    rgb(var(--r-key-shade))
+  );
+  box-shadow:
+    0 0 0 0.6px rgba(var(--r-black), 0.6),
+    0 calc(var(--m) * 2.5) calc(var(--m) * 3) rgba(var(--r-black), 0.5);
+  transform: translate(-50%, -50%);
+}
+
+/* the line on it is lit while the equalizer is on */
+.slide[data-on='true']::after {
+  content: '';
+  position: absolute;
+  inset: 44% 12%;
+  background: rgb(var(--r-glow));
+  box-shadow: 0 0 calc(var(--m) * 3) rgba(var(--r-glow), 0.9);
+}
+
+.band .print {
+  flex: none;
+  width: 84%;
+  margin-top: calc(var(--m) * 3);
+}
+
+.lamps {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--m) * 17);
+  pointer-events: none;
+}
+
+.sound {
+  display: grid;
+  flex: 3 1 0;
+  place-items: center;
+  padding: 0 calc(var(--m) * 8);
+  font-size: calc(var(--m) * 10);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ── the amplifier ───────────────────────────────────────────────────── */
+
+.amp {
+  grid-area: 3 / 1;
+  grid-template: minmax(0, 1fr) auto var(--low) / minmax(0, 1fr) var(--big);
+  gap: calc(var(--m) * 8) calc(var(--m) * 10);
+}
+
+.stack[data-kind='pair'] .amp {
+  grid-area: 1 / 2 / -1 / 3;
+}
+
+.meters {
+  position: relative;
+  grid-column: 1 / -1;
+  min-height: 0;
+}
+
+.meters canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.knobs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: space-evenly;
+}
+
+.loud {
+  display: grid;
+  place-items: center;
+}
+
+.amp .low {
+  grid-column: 1 / -1;
+}
+
+/* there's room for them all in a row, and the volume beside the needles */
+.stack[data-kind='stack'] .amp {
+  column-gap: calc(var(--m) * 26);
+}
+
+.stack[data-kind='stack'] .meters {
+  grid-column: 1;
+}
+
+.stack[data-kind='stack'] .knobs {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.stack[data-kind='stack'] .loud {
+  grid-area: 1 / 2 / 3 / 3;
+}
+
+.knob {
+  --size: var(--small);
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.knob[data-big='true'] {
+  --size: var(--big);
+}
+
+.turn {
+  position: relative;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: var(--radius-round);
+  cursor: grab;
+  touch-action: none;
+}
+
+.turn:active {
+  cursor: grabbing;
+}
+
+.ticks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ticks path {
+  stroke: rgba(var(--r-ink), 0.4);
+  stroke-width: 2.6;
+}
+
+.knob[data-big='true'] .ticks path {
+  stroke-width: 1.7;
+}
+
+.ticks path[data-lit='true'] {
+  stroke: rgb(var(--r-tick));
+}
+
+.ticks path[data-lit='true'][data-over='true'] {
+  stroke: rgb(var(--r-tick-over));
+}
+
+.cap,
+.grip,
+.top,
+.hand {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-round);
+}
+
+.cap {
+  inset: 11%;
+  box-shadow:
+    0 0 0 calc(var(--m) * 0.8) rgba(var(--r-black), 0.5),
+    0 calc(var(--m) * 4) calc(var(--m) * 6) rgba(var(--r-black), 0.5);
+}
+
+/* the ribs on its side turn with it, the light on top doesn't */
+.grip {
+  background: repeating-conic-gradient(rgb(var(--r-key-dark)) 0 4deg, rgb(var(--r-key)) 4deg 8deg);
+}
+
+.top {
+  inset: 9%;
+  background: conic-gradient(
+    from 18deg,
+    rgb(var(--r-turned)),
+    rgb(var(--r-shine)) 9%,
+    rgb(var(--r-turned)) 21% 32%,
+    rgb(var(--r-key-light)) 41%,
+    rgb(var(--r-turned)) 50%,
+    rgb(var(--r-shine)) 59%,
+    rgb(var(--r-turned)) 71% 82%,
+    rgb(var(--r-key-light)) 91%,
+    rgb(var(--r-turned))
+  );
+  box-shadow: 0 0 0 0.6px rgba(var(--r-black), 0.45);
+}
+
+.hand::after {
+  content: '';
+  position: absolute;
+  top: 13%;
+  left: 47%;
+  width: 6%;
+  height: 20%;
+  border-radius: var(--radius-lit);
+  background: rgb(var(--r-needle));
+}
+
+.knob .print {
+  max-width: 100%;
+}
+
+.says {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  padding: calc(var(--m) * 2) calc(var(--m) * 6);
+  border-radius: var(--radius-key);
+  background: rgb(var(--r-glass));
+  color: rgb(var(--r-glow));
+  font-size: calc(var(--m) * 10);
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+/* ── the tray ────────────────────────────────────────────────────────── */
+
+.tray {
+  z-index: 2;
+  grid-area: 2 / 1 / -1 / 2;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: calc(var(--m) * 7);
+  animation: comesOut 240ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.stack[data-kind='pair'] .tray {
+  grid-area: 1 / 2 / -1 / 3;
+}
+
+.place .tray:focus-visible {
+  outline: none;
+}
+
+@keyframes comesOut {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.trayTop {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--m) * 8);
+  height: calc(var(--m) * 30);
+}
+
+.trayTop .print {
+  flex: 1;
+  font-size: calc(var(--m) * 11);
+  text-align: left;
+}
+
+.trayTop .key {
+  flex: none;
+  width: calc(var(--m) * 66);
+}
+
+.sheet {
+  --radius-sm: var(--radius-key);
+
+  padding: calc(var(--m) * 8);
+  overflow: hidden auto;
+  scrollbar-color: rgba(var(--sk-ink), 0.4) rgb(var(--r-glass));
+  color: rgb(var(--sk-ink));
+}
+
+/* the words find their own place in it */
+.sheet[data-kind='lyrics'] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet .menu {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu li[data-line='true'] {
+  margin-top: calc(var(--m) * 5);
+  padding-top: calc(var(--m) * 5);
+  border-top: 1px solid rgba(var(--r-glow), 0.25);
+}
+
+.menu button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 10px 0 28px;
+  border-radius: var(--radius-key);
+  color: rgb(var(--r-glow));
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: rgba(var(--r-glow), 0.14);
+}
+
+.menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.menu button > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu em {
+  max-width: 45%;
+  overflow: hidden;
+  font-style: normal;
+  opacity: 0.75;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu .lamp {
+  top: calc(50% - var(--m) * 2.25);
+  right: auto;
+  left: 10px;
+}
+
+.queueTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.none {
+  margin: 0;
+  padding: 24px 0;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tray {
+    animation: none;
+  }
+}

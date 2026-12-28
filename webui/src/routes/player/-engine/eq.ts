@@ -33,6 +33,7 @@ import {
   peakDb,
   PREAMP_MAX,
   PREAMP_MIN,
+  responseDb,
   SHELF_Q,
 } from './peq';
 
@@ -428,6 +429,31 @@ export function setEqBand(index: number, gainDb: number) {
       [st.device]: { ...prof, enabled: true, presetId: 'custom', gains },
     },
   });
+}
+
+/** where the ten sliders stand: for a curve, what it does at each of them */
+export function slidersOf(profile: EqProfile = getActiveEqProfile()): number[] {
+  const { curve } = profile;
+  if (!curve) return profile.gains;
+  const filters = curve.filters.filter((f) => f.on);
+  return EQ_BANDS.map((hz) => {
+    const db = clamp(responseDb(filters, hz), MIN_GAIN_DB, MAX_GAIN_DB);
+    return Math.round(db * 2) / 2 || 0;
+  });
+}
+
+/** one of the ten, whatever is on: a curve's shape goes on as ten sliders */
+export function slideEqBand(index: number, gainDb: number) {
+  const st = getEqState();
+  const prof = st.profiles[st.device];
+  if (prof.curve) {
+    const gains = slidersOf(prof);
+    save({
+      ...st,
+      profiles: { ...st.profiles, [st.device]: { ...prof, curve: null, preampDb: 0, gains } },
+    });
+  }
+  setEqBand(index, gainDb);
 }
 
 export function applyEqPreset(presetId: string) {

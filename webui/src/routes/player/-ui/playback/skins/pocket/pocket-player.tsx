@@ -4,7 +4,7 @@
  * key on it is a real one. upright, and on its side where a screen is low.
  */
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   type CSSProperties,
   useEffect,
@@ -16,8 +16,6 @@ import {
 
 import { visiting } from '@/platform/share-visit';
 
-import { parseLrc, stanzas } from '../../../../-lib/lyrics';
-import { lyricsQuery } from '../../../../-player.api';
 import { oldLook } from '../../../../-skins/desktop/look';
 import { clockWords } from '../../../../-skins/desktop/text';
 import {
@@ -35,25 +33,13 @@ import { ChevronDownBigIcon } from '../../icons';
 import { MARKABLE, useKeepMark } from '../../marks';
 import { useChoices } from '../choices';
 import { OldProvider } from '../desktop/parts';
-import { useCovers, useMotor, useRoom, type WholeProps } from '../whole';
+import { useCovers, useMotor, useRoom, useSung, type WholeProps } from '../whole';
 import { PocketGlass } from './glass';
 import { PocketHands } from './hands';
 import { PocketLibrary } from './library';
 import { PocketProvider } from './parts';
 import { PocketWheel } from './pocket-wheel';
 import s from './pocket.module.css';
-
-/** the words of the song, for the glass */
-function useSung(item: NonNullable<WholeProps['state']['item']>) {
-  const { data } = useQuery({
-    ...lyricsQuery(item.id, item.missing ? item : null),
-    enabled: item.type === 'track',
-  });
-  return useMemo(() => {
-    const lines = data?.success ? parseLrc(data.enhanced || data.synced) : [];
-    return { lines, letter: lines.length || !data?.success ? [] : stanzas(data.plain) };
-  }, [data]);
-}
 
 export function PocketPlayer(props: WholeProps) {
   const { state, still, onClose, onSkins, onEq, onStats, keys } = props;

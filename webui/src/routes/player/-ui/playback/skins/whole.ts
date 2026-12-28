@@ -1,6 +1,7 @@
 /** what the skins that are the whole player have in common: what they're given,
  *  the room they have, and the clock everything on them moves by */
 
+import { useQuery } from '@tanstack/react-query';
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PlayerState } from '../../../-engine/engine';
@@ -8,6 +9,8 @@ import type { QualityChipInfo } from '../../../-lib/audio-quality';
 import type { Look } from '../../../-skins/look';
 import type { SeekMark } from '../seek-bar';
 
+import { parseLrc, stanzas } from '../../../-lib/lyrics';
+import { lyricsQuery } from '../../../-player.api';
 import { Motor } from '../../../-skins/desktop/motor';
 import { getEngine } from '../use-player';
 
@@ -61,14 +64,13 @@ export function useRoom(ref: RefObject<HTMLElement | null>) {
   return room;
 }
 
-/** the clock of what moves to the song */
-export function useMotor({
-  state,
-  wave,
-  still,
-}: Pick<WholeProps, 'state' | 'wave' | 'still'>): Motor {
+/** the clock of what moves to the song. ``every``: see the motor */
+export function useMotor(
+  { state, wave, still }: Pick<WholeProps, 'state' | 'wave' | 'still'>,
+  every?: number,
+): Motor {
   const kept = useRef<Motor>(null);
-  kept.current ??= new Motor(getEngine());
+  kept.current ??= new Motor(getEngine(), every);
   const motor = kept.current;
   const playing = state.status === 'playing' || state.status === 'buffering';
   useEffect(() => {
@@ -91,4 +93,16 @@ export function useCovers({ queue, item }: PlayerState): readonly string[] {
     const urls = all.map((i) => i.artwork).filter((u): u is string => !!u);
     return [...new Set(urls)].slice(0, 8);
   }, [queue, item]);
+}
+
+/** the words of the song */
+export function useSung(item: NonNullable<WholeProps['state']['item']>) {
+  const { data } = useQuery({
+    ...lyricsQuery(item.id, item.missing ? item : null),
+    enabled: item.type === 'track',
+  });
+  return useMemo(() => {
+    const lines = data?.success ? parseLrc(data.enhanced || data.synced) : [];
+    return { lines, letter: lines.length || !data?.success ? [] : stanzas(data.plain) };
+  }, [data]);
 }
