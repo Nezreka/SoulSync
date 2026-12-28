@@ -41,13 +41,24 @@ beforeEach(() => {
       const path = new URL(req?.url ?? String(input), 'http://x').pathname;
       const body = init?.body ?? (method === 'POST' && req ? await req.clone().text() : null);
       if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
-      return new Response(
-        JSON.stringify(method === 'GET' ? { links } : { success: true, ...made }),
-        {
-          status: method === 'POST' ? 201 : 200,
-          headers: { 'content-type': 'application/json' },
-        },
-      );
+      const parsed = body ? JSON.parse(String(body)) : null;
+      const reply =
+        method === 'GET'
+          ? { links }
+          : path.endsWith('/playlist-catalog/publish')
+            ? {
+                success: true,
+                catalog: {
+                  published: Boolean(parsed?.published),
+                  last_error: null,
+                  user_tags: parsed?.user_tags ?? [],
+                },
+              }
+            : { success: true, ...made };
+      return new Response(JSON.stringify(reply), {
+        status: method === 'POST' ? 201 : 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }),
   );
 });
@@ -265,6 +276,124 @@ describe('Publish to the catalog', () => {
         'POST',
         '/api/playlist-catalog/publish',
         { playlist_id: 9, published: true },
+      ]),
+    );
+  });
+
+  it('says the catalog cap in its own words, not as a reachability failure', async () => {
+    const cap =
+      'that server already has 10 playlists in the catalog, the limit for one server. unpublish one to make room.';
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: true, last_error: cap, user_tags: [] },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    expect((await screen.findByRole('status')).textContent).toContain(cap);
+    expect(screen.queryByText(/could not be reached/)).toBeNull();
+  });
+
+  it('cannot add a second tag while a tag save is still in flight', async () => {
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: true, last_error: null, user_tags: [] },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    // the publish endpoint hangs on a tags save: the save stays pending
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Request | string, init?: RequestInit) => {
+        const req = typeof input === 'string' ? null : input;
+        const method = init?.method ?? req?.method ?? 'GET';
+        const path = new URL(req?.url ?? String(input), 'http://x').pathname;
+        const body = init?.body ?? (method === 'POST' && req ? await req.clone().text() : null);
+        const parsed = body ? JSON.parse(String(body)) : null;
+        if (method !== 'GET') sent.push([method, path, parsed]);
+        if (method === 'POST' && path.endsWith('/playlist-catalog/publish') && parsed?.user_tags)
+          return new Promise<Response>(() => {});
+        const reply =
+          method === 'GET'
+            ? { links }
+            : path.endsWith('/playlist-catalog/publish')
+              ? {
+                  success: true,
+                  catalog: {
+                    published: Boolean(parsed?.published),
+                    last_error: null,
+                    user_tags: parsed?.user_tags ?? [],
+                  },
+                }
+              : { success: true, ...made };
+        return new Response(JSON.stringify(reply), {
+          status: method === 'POST' ? 201 : 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    const input = (await screen.findByLabelText('Add a tag')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'one' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // while that save is pending the input is disabled, and Enter on it
+    // (or a click that slips through) sends nothing more
+    expect(input.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: 'two' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('shows the saved tags, and adds and removes them through the publish endpoint', async () => {
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: true, last_error: null, user_tags: ['workout'] },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    expect(await screen.findByText('workout')).toBeTruthy();
+    expect(screen.getByText(/Up to 8 tags, 24 characters each/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Add a tag'), { target: { value: 'Christmas' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await waitFor(() =>
+      expect(sent).toContainEqual([
+        'POST',
+        '/api/playlist-catalog/publish',
+        { playlist_id: 9, user_tags: ['workout', 'christmas'] },
+      ]),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tag workout' }));
+    await waitFor(() =>
+      expect(sent).toContainEqual([
+        'POST',
+        '/api/playlist-catalog/publish',
+        { playlist_id: 9, user_tags: [] },
       ]),
     );
   });

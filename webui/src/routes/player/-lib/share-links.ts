@@ -38,6 +38,8 @@ export interface ShareLinkAsk {
 export interface ShareLinkCatalog {
   published: boolean;
   last_error: string | null;
+  /** the maker's own tags for the catalog: lowercased, at most 8 */
+  user_tags: string[];
 }
 
 /** the one server that may follow a playlist link. its page still opens for
@@ -119,6 +121,13 @@ export const rotateShareLink = async (id: number) =>
 export const setCatalogPublished = async (playlistId: number, published: boolean) =>
   apiClient
     .post('playlist-catalog/publish', { json: { playlist_id: playlistId, published } })
+    .json<{ catalog: ShareLinkCatalog }>()
+    .then((d) => d.catalog);
+
+/** save the maker's own catalog tags for a playlist, published or not */
+export const setCatalogUserTags = async (playlistId: number, userTags: string[]) =>
+  apiClient
+    .post('playlist-catalog/publish', { json: { playlist_id: playlistId, user_tags: userTags } })
     .json<{ catalog: ShareLinkCatalog }>()
     .then((d) => d.catalog);
 
