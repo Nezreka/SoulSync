@@ -9,6 +9,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import tempfile
 import time
 import uuid
 
@@ -22,15 +24,34 @@ from core.workers import store
 from tests import lib2_seed as seed
 
 client = web_server.app.test_client()
-DB = web_server.get_database()
 CFG = web_server.config_manager
+
+# this file mixes route calls with direct reads and writes of the same
+# database (backdating a claim, seeding songs), so the two sides must
+# agree on ONE file. the routes resolve get_database() per request from
+# DATABASE_PATH, and sibling modules in this suite point that variable
+# at their own temp database at import time: a DB captured at import
+# here would be whichever module collected before this one chose, while
+# the routes would land in whichever module collected after it chose
+# (in CI's chunked run that split cost 19 tests: claims piled up in the
+# routes' file past the pairing caps while the fixture cleaned another,
+# and the routes' file never got its analysis tables). so this file
+# keeps its own database and pins the variable for the length of each
+# test; the fixture resolves DB inside the pin, the same way the routes
+# resolve it during the test.
+_TMP = tempfile.mkdtemp(prefix="soulsync-testdb-workers-")
+_DB_PATH = os.path.join(_TMP, "workers.db")
+DB = None  # bound per test by _clean_workers, under the pin
 
 
 @pytest.fixture(autouse=True)
-def _clean_workers():
+def _clean_workers(monkeypatch):
     """each test starts from: no workers, no claims, no jobs, and every
     track anyone seeded earlier already analyzed, so the only songs on
     offer are the ones the test itself seeds."""
+    global DB
+    monkeypatch.setenv("DATABASE_PATH", _DB_PATH)
+    DB = web_server.get_database()
     from core.analysis.music_analysis import ensure_tables
     ensure_tables(DB)
     with DB._get_connection() as conn:
