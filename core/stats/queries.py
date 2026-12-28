@@ -575,7 +575,8 @@ def get_library_disk_usage(database) -> dict:
 
 @_drawing_stats
 def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFixer] = None,
-                      profile_id: Optional[int] = None) -> list[dict]:
+                      profile_id: Optional[int] = None,
+                      album_cover: Optional[Callable[[int, Optional[str]], Optional[str]]] = None) -> list[dict]:
     """Recently played tracks from listening_history.
 
     Joins album art through lib2_track_id when the play was matched to a
@@ -583,6 +584,7 @@ def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFi
     couldn't match leave it NULL, and those rows come back with image_url
     None). Art passes through ``image_url_fixer`` because server-synced thumb
     URLs need auth and die in the browser — same treatment as resolve_track.
+    ``album_cover(album id, stored url)`` goes first where the album is known.
     """
     scope = stats_owner_clause(listening_owner(database, profile_id), 'lh')
     conn = database._get_connection()
@@ -592,7 +594,7 @@ def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFi
             f"""
             SELECT lh.title, lh.artist, lh.album, lh.played_at, lh.duration_ms,
                    lh.server_source, al.image_url,
-                   COALESCE(ar.canonical_artist_id, ar.id)
+                   COALESCE(ar.canonical_artist_id, ar.id), al.id
             FROM listening_history lh
             -- Upstream's 50cd0aa4e added CAST(lh.db_track_id AS TEXT) here: its
             -- tracks.id is TEXT (plex rating keys) against an INTEGER history
@@ -622,10 +624,12 @@ def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFi
             'played_at': row[3],
             'duration_ms': row[4],
             'server_source': row[5],
-            'image_url': (image_url_fixer(row[6]) if image_url_fixer else row[6]) if row[6] else None,
+            'image_url': (album_cover(row[8], row[6]) if album_cover and row[8]
+                          else image_url_fixer(row[6]) if image_url_fixer and row[6] else row[6] or None),
             # The library artist PK when the play was matched — lets the
             # dashboard band jump straight to the artist page, no name lookup.
             'artist_db_id': row[7],
+            'album_id': row[8],
         }
         for row in rows
     ]

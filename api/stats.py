@@ -304,6 +304,15 @@ def stats_library_disk_usage():
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+def _album_cover(album_id, stored):
+    """the library's own cover: from the file, the folder, then the server. the media
+    server's link is dead once it matched the album again, and half the row had no picture"""
+    from core.library2.artwork import artwork_version
+    version = artwork_version(get_database(), "album", album_id)
+    if not version and not stored:
+        return None
+    return f"/api/library/v2/artwork/album/{int(album_id)}" + (f"?v={version}" if version else "")
+
 @bp.route('/api/stats/recent', methods=['GET'])
 @device_playback
 @requires("music.access")
@@ -312,7 +321,8 @@ def stats_recent():
     try:
         limit = int(request.args.get('limit', 20))
         tracks = _stats_queries.get_recent_tracks(get_database(), limit, fix_artist_image_url,
-                                                  profile_id=get_current_profile_id())
+                                                  profile_id=get_current_profile_id(),
+                                                  album_cover=_album_cover)
         return jsonify({'success': True, 'tracks': tracks})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

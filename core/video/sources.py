@@ -1134,6 +1134,15 @@ class PlexVideoSource:
                 logger.debug("Plex: fetchItem %s failed for collection op", i)
         return items
 
+    @staticmethod
+    def _in_section(items, section_id):
+        """Plex takes a title into a collection of its own library only. one film from the
+        4K library in the batch and it refused all of it, the new ones too, every night."""
+        mine = [i for i in items if str(getattr(i, "librarySectionID", None) or section_id) == str(section_id)]
+        if len(mine) < len(items):
+            logger.debug("Plex: %d titles are in another library than the collection", len(items) - len(mine))
+        return mine
+
     def find_collection(self, kind: str, name: str, library=None):
         sec = self._collection_section(kind, library)
         if not sec:
@@ -1153,6 +1162,9 @@ class PlexVideoSource:
         items = self._fetch_items(member_ids)
         if not items:
             return {"ok": False, "error": "no resolvable items for the collection"}
+        items = self._in_section(items, sec.key)
+        if not items:
+            return {"ok": False, "error": f"none of its titles are in the {sec.title} library on Plex"}
         try:
             col = sec.createCollection(title=name, items=items)
             return {"ok": True, "server_id": str(col.ratingKey)}
@@ -1175,10 +1187,10 @@ class PlexVideoSource:
     def collection_add(self, collection_id, ids) -> dict:
         try:
             col = self._server.fetchItem(int(collection_id))
-            items = self._fetch_items(ids)
+            items = self._in_section(self._fetch_items(ids), getattr(col, "librarySectionID", None))
             if items:
                 col.addItems(items)
-            return {"ok": True}
+            return {"ok": True, "added": len(items)}
         except Exception as e:   # noqa: BLE001
             logger.exception("Plex: collection_add failed")
             return {"ok": False, "error": str(e)}

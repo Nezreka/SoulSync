@@ -55,6 +55,54 @@ def test_near_the_end_counts_as_finished(db):
     assert progress.save(db, 1, "episode", "e1", 100)["finished"] is False
 
 
+def test_a_player_that_says_not_finished_is_not_believed_at_the_end(db):
+    # a tv switched off in the credits: the last word is a save with finished=false
+    assert progress.save(db, 1, "episode", "e1", 1441, 1489, finished=False)["finished"] is True
+    assert progress.continue_list(db, 1) == []
+    # it still says so earlier than the rule does
+    assert progress.save(db, 1, "movie", "m1", 5600, 6000, finished=True)["finished"] is True
+    assert progress.save(db, 1, "movie", "m1", 3000, 6000, finished=False)["finished"] is False
+
+
+def test_titles_left_open_at_their_end_are_closed_once(tmp_path):
+    from database.player_database import PlayerDatabase
+    path = str(tmp_path / "player.db")
+    old = PlayerDatabase(path)
+    progress.save(old, 1, "movie", "half", 3000, 6000, now=100)
+    progress.save(old, 1, "movie", "end", 3000, 6000, now=100)
+    progress.save(old, 1, "audiobook", "hour-left", 68400, 72000, now=100)
+    progress.save(old, 1, "movie", "no-length", 5000, now=100)
+    with old._get_connection() as conn:
+        conn.execute("UPDATE watch_progress SET position_seconds = 5990 WHERE item_id = 'end'")
+        conn.commit()
+    progress._ready.clear()     # the next start
+    again = PlayerDatabase(path)
+    assert {r["item_id"] for r in progress.continue_list(again, 1)} == {"half", "hour-left", "no-length"}
+    row = progress.get(again, 1, "movie", "end")
+    assert row["finished"] is True and row["updated_at"] == progress.get(again, 1, "movie", "half")["updated_at"]
+
+
+def test_the_credits_mark_a_title_watched_once(client, monkeypatch):
+    marked, places = [], []
+    monkeypatch.setattr(player_api.watched, "mark", lambda t, i: marked.append((t, i)) or True)
+    monkeypatch.setattr(player_api.watched, "sync_progress", lambda t, i, p, d: places.append(p))
+    monkeypatch.setattr(player_api, "_may_see_title", lambda t, i: True)
+    _as(client, 2)
+
+    def at(seconds):
+        body = {"item_type": "episode", "item_id": "7", "position_seconds": seconds,
+                "duration_seconds": 1000, "finished": False}
+        assert client.put("/api/player/progress", json=body).status_code == 200
+
+    for seconds in (900, 960, 970, 980, 990):
+        at(seconds)
+    assert marked == [("episode", "7")] and places == [900]
+    # watched again from the start: that's another time
+    for seconds in (30, 960, 970):
+        at(seconds)
+    assert marked == [("episode", "7")] * 2
+
+
 def test_long_items_are_not_finished_an_hour_early(db):
     twenty_hours = 72000
     assert progress.save(db, 1, "audiobook", "b1", twenty_hours - 3600, twenty_hours)["finished"] is False
@@ -506,6 +554,15 @@ def test_dismiss_preserves_progress_and_is_scoped_to_signed_in_profile(client, d
     stamp = progress.dismissed_at(db, 1)[("movie", "9230")]
     progress.save(db, 1, "movie", 9230, 240, 6000, now=stamp + 1)
     assert progress.continue_list(db, 1)[0]["position_seconds"] == 240
+
+
+def test_an_episodes_card_takes_its_show_along(client, db, monkeypatch):
+    _as(client, 1)
+    monkeypatch.setattr(progress, "show_of", lambda _db, eid: "5" if str(eid) == "71" else None)
+    for kind, iid in (("episode", 71), ("episode", 72), ("movie", 71)):
+        assert client.delete(f"/api/player/progress?item_type={kind}&item_id={iid}&dismiss=1").get_json()["dismissed"]
+    assert set(progress.dismissed_at(db, 1)) == {("episode", "71"), ("show", "5"), ("episode", "72"), ("movie", "71")}
+    assert progress.dismissed_at(db, 2) == {}
 
 
 def test_server_only_dismissal_without_a_local_progress_row(client, db):

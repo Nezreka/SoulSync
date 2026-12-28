@@ -101,6 +101,7 @@ def put_progress():
     if finished is not None and not isinstance(finished, bool):
         return _bad("finished must be true or false")
     try:
+        before = progress.get(player_db(), pid, body.get("item_type"), body.get("item_id"))
         row = progress.save(player_db(), pid, body.get("item_type"), body.get("item_id"),
                             body.get("position_seconds"), body.get("duration_seconds"),
                             finished=finished, meta=body.get("meta"))
@@ -113,7 +114,9 @@ def put_progress():
     iid = body.get("item_id")
     if itype in ("movie", "episode") and _may_see_title(str(itype), str(iid or "")):
         if row.get("finished"):
-            watched.mark(itype, iid)
+            # once: the credits are saved every few seconds, and each one told plex it was played again
+            if not (before or {}).get("finished"):
+                watched.mark(itype, iid)
         else:
             watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
     _social_progress(pid, row, body)
@@ -282,7 +285,8 @@ def delete_progress():
     try:
         kind, iid = request.args.get("item_type"), request.args.get("item_id")
         if request.args.get("dismiss") == "1":
-            progress.dismiss(player_db(), pid, kind, iid)
+            progress.dismiss(player_db(), pid, kind, iid,
+                             show_id=progress.show_of(get_video_db(), iid) if kind == "episode" else None)
             return jsonify({"success": True, "removed": True, "dismissed": True})
         removed = progress.remove(player_db(), pid, kind, iid)
     except progress.ProgressError as e:
@@ -302,7 +306,8 @@ def continue_rail():
     raw = request.args.get("item_type") or ""
     types = [t for t in raw.split(",") if t.strip()]
     try:
-        items = progress.continue_list(player_db(), pid, types, request.args.get("limit"))
+        # all of them first: thirteen episodes of one show are one card, and kept the rest out
+        items = progress.continue_list(player_db(), pid, types, progress.CONTINUE_MAX)
         from core.video.watch_scope import current_watcher
         items = progress.merge_media_server_continue(
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),

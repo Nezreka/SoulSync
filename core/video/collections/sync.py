@@ -292,7 +292,7 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
             if not r.get("ok"):
                 return {"ok": False, "definition_id": did, "name": name,
                         "error": r.get("error") or "add failed"}
-            added = len(to_add)
+            added = r.get("added", len(to_add))
         if to_remove:
             r = source.collection_remove(collection_id, to_remove)
             if not r.get("ok"):

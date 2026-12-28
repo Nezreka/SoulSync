@@ -153,7 +153,10 @@ def test_a_mark_starts_every_title_it_covers_over(env, route, kind, watched):
     if kind in ("season", "episode"):
         other = env["eps"]["e21"]
         assert _hero(env, "episode", other) == 1200
-        assert ("episode", str(other)) in rail
+        # and the show its one card, with an episode that still has a place
+        left = ("e21",) if kind == "season" else ("e2", "e21")
+        cards = [i for k, i in rail if k == "episode"]
+        assert len(cards) == 1 and cards[0] in {str(env["eps"][e]) for e in left}
 
 
 @pytest.mark.parametrize("watched", [True, False])
