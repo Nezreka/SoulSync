@@ -70,6 +70,15 @@ _AUDIO = [
 # 'S01 bis S05' (german) (#2748)
 _RANGE_TO = r"(?:\s*[-–]\s*|[\s._]+(?:to|a|à|au|bis|al)[\s._]+)"
 _RANGE = re.compile(r"\bS(\d{1,2})" + _RANGE_TO + r"S?(\d{1,2})\b", re.I)
+# 'Spy x Family S2 - 05 (1080p)': fansub naming, one episode of season 2. never a
+# resolution ('S2 - 1080p', 'S2 - 720') or more than one ('S2 - 01-12', 'S1 - 03 + OVA')
+_SEASON_DASH_EP = re.compile(
+    r"\bS(\d{1,2})\s+[-–]\s+(?!(?:480|576|720)\b)(\d{1,3})(?:v\d)?"
+    r"(?![\dA-Za-z]|\.\d\b|\s*(?:[-–~&]|to\b)\s*\d{1,3}\b|\s*\+)", re.I)
+# a release group's tag, not the site a torrent came from ('[ www.Site.com ]')
+_LEADING_TAG = re.compile(r"^\s*\[(?![^\]]*\.[a-z]{2,6}\s*\])", re.I)
+_DISC_WORD = re.compile(r"\b(?:bd(?:-?rip|remux)?|blu-?ray|brrip|dvd(?:-?rip)?)\b", re.I)
+_PACK_WORD = re.compile(r"\b(?:batch|pack|box[ ._-]?set|seasons)\b", re.I)
 # Season allows 3 digits — long-running dailies really do reach S277 (House Hunters).
 _SXXEXX = re.compile(r"\bS(\d{1,3})[\s.]?E(\d{1,3})\b", re.I)        # S02E03 / S277E05
 # Multi-episode file (Sonarr's S01E01E02 shapes): E01E02[E03…], E01-E02, or E01-02.
@@ -258,6 +267,7 @@ def parse_release(title: Any) -> dict:
         "season_end": None,
         "episode": None,
         "episode_end": None,
+        "dash_episode": False,
         "air_date": None,
         "is_season_pack": False,
         "is_series_pack": False,
@@ -277,13 +287,17 @@ def parse_release(title: Any) -> dict:
     if ad:
         out["air_date"] = ad.group(1) + "-" + ad.group(2) + "-" + ad.group(3)
 
-    rng = _season_range(t)
+    dash = _dash_episode(t)
+    rng = None if dash else _season_range(t)
     span = _SXXEXX_SPAN.search(t)
     m = _SXXEXX.search(t)
     nx = _NXNN.search(t)
     if rng:
         out["season"], out["season_end"] = rng
         out["is_series_pack"] = True
+    elif dash:
+        out["season"], out["episode"] = dash
+        out["dash_episode"] = True
     elif span:
         first, last = int(span.group(2)), int(re.findall(r"\d+", span.group(3))[-1])
         out["season"] = int(span.group(1))
@@ -329,6 +343,24 @@ def parse_release(title: Any) -> dict:
             out["is_series_pack"] = True
             out["is_season_pack"] = False
     return out
+
+
+def _dash_episode(t: str):
+    """(season, episode) of 'S2 - 05', or None. 'Show S01 - 05' can also be a pack
+    of seasons 1 to 5, so it takes a sign of one episode: a video file's
+    extension, a number that can't end the range, or a group's [tag] up front
+    (not on a disc rip, those come in packs, nor on a bare 'S1 - 5')."""
+    m = _SEASON_DASH_EP.search(t)
+    if not m or _COMPLETE.search(t) or _PACK_WORD.search(t):
+        return None
+    rng = _RANGE.search(t)
+    if rng and rng.start() < m.start():      # 'S01-S02 - 05'
+        return None
+    season, episode = int(m.group(1)), int(m.group(2))
+    tagged = _LEADING_TAG.match(t) and len(m.group(2)) > 1 and not _DISC_WORD.search(t)
+    if episode and (tagged or _VIDEO_EXT.search(t) or episode <= season):
+        return season, episode
+    return None
 
 
 def _season_range(t: str):

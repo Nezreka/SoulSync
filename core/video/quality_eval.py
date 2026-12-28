@@ -329,6 +329,7 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
         # the scene's own (TVDB) numbering for this episode, when it differs
         # from TMDB's: a release named by it is this episode too
         alt_ok = exclusive = False
+        a_s = None
         if want_alt:
             try:
                 a_s, a_e = int(want_alt[0]), int(want_alt[1])
@@ -336,6 +337,9 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
                 exclusive = len(want_alt) > 2 and bool(want_alt[2])
             except (TypeError, ValueError, IndexError):
                 alt_ok = False
+        # some groups count 'S2 - 17' from the show's first episode
+        if parsed.get("dash_episode") and want_absolute and season in (want_season, a_s):
+            alt_ok = alt_ok or str(episode) == str(want_absolute)
         if exclusive and not alt_ok:
             # the TMDB number names a different episode in the scene's
             # numbering, so only the scene number (or the air date) is this one

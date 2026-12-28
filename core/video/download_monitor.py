@@ -1041,11 +1041,12 @@ def _only_season_missing(skipped) -> bool:
 
 
 def _any_sxxeyy(files) -> bool:
-    """does any file in the pack name its episode as SxxEyy (or 1x02)"""
+    """does any file in the pack name its episode as SxxEyy (or 1x02). 'S2 - 05'
+    doesn't count: the rest of such a pack can still go by absolute numbers"""
     from core.video.release_parse import parse_release
     for f in files or []:
         p = parse_release(os.path.basename(str((f or {}).get("path") or "")))
-        if p.get("season") is not None and p.get("episode") is not None:
+        if p.get("season") is not None and p.get("episode") is not None and not p.get("dash_episode"):
             return True
     return False
 
