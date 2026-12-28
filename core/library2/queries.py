@@ -429,6 +429,8 @@ ALBUM_SORT_INDEXES = {
     "idx_lib2_albums_year_asc_order":
         "lib2_albums(COALESCE(year, 0) = 0, year, title COLLATE NOCASE, id)",
     "idx_lib2_albums_added_order": "lib2_albums(added_at DESC, id)",
+    # not a sort: a genre page reads every release's genres and artist
+    "idx_lib2_albums_genre": "lib2_albums(primary_artist_id, genres)",
 }
 
 
@@ -446,19 +448,29 @@ def _album_membership(conn) -> str:
     return " AND ".join(clauses)
 
 
-def _album_page_ids(conn, members: set, frm: str, where: str, order: str,
-                    params: Dict[str, Any], offset: int, limit: int) -> List[int]:
-    """One page of member releases in ``order``, read off the sort index a
-    batch at a time and checked against the member set in Python. Nearly every
-    release is a member, so the first batch is usually the page."""
-    want = offset + limit
+def _genre_sql(row: str, genre: str) -> str:
+    """``row``'s genres hold ``:genre``. a plain word is looked for in the text
+    first, most lists don't have it and needn't be taken apart"""
+    exact = (f"EXISTS (SELECT 1 FROM json_each({row}.genres) gg"
+             " WHERE LOWER(gg.value) = :genre)")
+    # json writes these another way than they're read (a quote, an accent)
+    plain = genre.isascii() and genre.isprintable() and not set(genre) & set('"\\/')
+    return f"INSTR(LOWER({row}.genres), :genre) AND {exact}" if plain and genre else exact
+
+
+def _album_page_ids(conn, members: set, order: str, offset: int, limit: int) -> List[int]:
+    """One page of ``members`` in ``order``, read off the sort index a batch at
+    a time and checked against the set in Python. Without a filter nearly every
+    release is one, so the first batch is usually the page."""
+    want = min(offset + limit, len(members))
+    if offset >= want:
+        return []
     found: List[int] = []
     skip, batch = 0, max(want, 100)
     while len(found) < want:
         rows = [r[0] for r in conn.execute(
-            f"SELECT al.id {frm}{' WHERE ' + where if where else ''}"
-            f" ORDER BY {order}, al.id LIMIT :batch OFFSET :skip",
-            {**params, "batch": batch, "skip": skip})]
+            f"SELECT al.id FROM lib2_albums al ORDER BY {order}, al.id LIMIT ? OFFSET ?",
+            (batch, skip))]
         found.extend(i for i in rows if i in members)
         if len(rows) < batch:
             break
@@ -500,12 +512,13 @@ def list_albums(conn, *, search: str = "", sort: str = "title", monitored: str =
     elif monitored == "unmonitored":
         filters.append(f"{album_monitored} = 0")
     if genre:
-        # the player's genre pages: the release's own genres, else its artist's
+        # the player's genre pages: the release's own genres, else its artist's.
+        # the artists are looked up once, not again for every release, and
+        # idx_lib2_albums_genre hands both columns over without the rows
         params["genre"] = str(genre).strip().lower()[:80]
-        filters.append("(EXISTS (SELECT 1 FROM json_each(al.genres) gg"
-                       " WHERE LOWER(gg.value) = :genre)"
-                       " OR EXISTS (SELECT 1 FROM lib2_artists ga, json_each(ga.genres) gg"
-                       " WHERE ga.id = al.primary_artist_id AND LOWER(gg.value) = :genre))")
+        filters.append(f"(al.primary_artist_id IN (SELECT ga.id FROM lib2_artists ga"
+                       f" WHERE {_genre_sql('ga', params['genre'])})"
+                       f" OR ({_genre_sql('al', params['genre'])}))")
     if label:
         # the player's label pages: releases on that label
         params["label"] = str(label).strip().lower()[:120]
@@ -566,11 +579,11 @@ def list_albums(conn, *, search: str = "", sort: str = "title", monitored: str =
         frm = joined if search else "FROM lib2_albums al"
         where = " AND ".join(filters)
         if where:
-            total = sum(1 for r in conn.execute(f"SELECT al.id {frm} WHERE {where}", params)
-                        if r[0] in members)
-        else:
-            total = len(members)
-        page_ids = _album_page_ids(conn, members, frm, where, order, params, offset, limit)
+            members &= {r[0] for r in conn.execute(f"SELECT al.id {frm} WHERE {where}", params)}
+        total = len(members)
+        # what the filters left is known now: the page is a walk down the index
+        # and doesn't ask them again
+        page_ids = _album_page_ids(conn, members, order, offset, limit)
         page_sql = (f"SELECT al.id, al.title, al.album_type, al.year, al.image_url, al.added_at,"
                     f" al.spotify_id, al.musicbrainz_id, al.external_ids,"
                     f" {album_monitored} AS monitored,"
