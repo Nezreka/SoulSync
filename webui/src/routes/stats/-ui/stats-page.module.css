@@ -70,6 +70,7 @@
 
 .headActs {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
@@ -367,24 +368,22 @@
   font-weight: 600;
 }
 
+/* even columns, but never narrower than the number in them: "1 ч 50 мин" ran
+   into the next one. what doesn't fit goes to the next line. a line's first
+   divider sits left of the edge, cut off */
 .figures {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.figuresFour {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 16px;
+  margin-left: -19px;
+  clip-path: inset(0 0 0 19px);
 }
 
 .figure {
-  min-width: 0;
-  padding: 0 18px;
+  flex: 1 1 0;
+  min-width: min-content;
+  padding: 0 10px 0 18px;
   border-left: 1px solid var(--line-a08);
-}
-
-.figure:first-child {
-  padding-left: 0;
-  border-left: 0;
 }
 
 .figure b {
@@ -1262,14 +1261,9 @@
     min-height: 220px;
   }
 
-  .figures {
-    grid-template-columns: repeat(2, 1fr);
-    row-gap: 16px;
-  }
-
-  .figure:nth-child(odd) {
-    padding-left: 0;
-    border-left: 0;
+  .figure {
+    flex-basis: 34%;
+    padding-right: 6px;
   }
 
   .rhythm {

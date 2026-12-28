@@ -49,7 +49,7 @@ describe('stats page responsiveness', () => {
       /@media \(max-width: 860px\)[\s\S]*?\.hero\s*\{[^}]*grid-template-columns:\s*1fr;/,
     );
     expect(statsCss).toMatch(
-      /@media \(max-width: 860px\)[\s\S]*?\.figures\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*1fr\);/,
+      /@media \(max-width: 860px\)[\s\S]*?\.figure\s*\{[^}]*flex-basis:\s*34%;/,
     );
   });
 

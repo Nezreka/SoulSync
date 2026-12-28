@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { YearInListening } from './-year.types';
 
 import { type YearCardModel, drawYearCard } from './-year.card';
@@ -61,8 +63,8 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   scenes.push({
     kind: 'title',
     kicker: label,
-    title: 'Your Year in Listening',
-    sub: 'Made with SoulSync',
+    title: i18nT('stats.year.video.title', { defaultValue: 'Your Year in Listening' }),
+    sub: i18nT('stats.year.video.madeWith', { defaultValue: 'Made with SoulSync' }),
     accent: '#22c55e',
     ms: SCENE_MS,
   });
@@ -72,10 +74,14 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   }
   scenes.push({
     kind: 'totals',
-    kicker: 'You pressed play',
-    title: year.totals.plays.toLocaleString(),
+    kicker: i18nT('stats.year.video.kickerPlays', { defaultValue: 'You pressed play' }),
+    title: year.totals.plays.toLocaleString(dateLocale()),
     count: year.totals.plays,
-    sub: `times · ${describeListeningTime(year.totals.minutes)} of music`,
+    sub: i18nT('stats.year.video.playsSub', {
+      count: year.totals.plays,
+      time: describeListeningTime(year.totals.minutes),
+      defaultValue: 'times · {{time}} of music',
+    }),
     accent: '#38bdf8',
     ms: SCENE_MS,
   });
@@ -83,9 +89,14 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
     const busiest = year.months.reduce((best, m) => (m.plays > best.plays ? m : best));
     scenes.push({
       kind: 'months',
-      kicker: 'Month by month',
+      kicker: i18nT('stats.year.video.kickerMonths', { defaultValue: 'Month by month' }),
       title: busiest.label,
-      sub: `Your loudest month${busiest.top_artist ? ` · led by ${busiest.top_artist}` : ''}`,
+      sub: busiest.top_artist
+        ? i18nT('stats.year.video.monthsSubLed', {
+            artist: busiest.top_artist,
+            defaultValue: 'Your loudest month · led by {{artist}}',
+          })
+        : i18nT('stats.year.video.monthsSub', { defaultValue: 'Your loudest month' }),
       accent: '#f59e0b',
       ms: SCENE_MS,
     });
@@ -94,9 +105,13 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if (artist) {
     scenes.push({
       kind: 'artist',
-      kicker: 'Your number one',
+      kicker: i18nT('stats.year.video.kickerNumberOne', { defaultValue: 'Your number one' }),
       title: artist.name,
-      sub: `${artist.plays.toLocaleString()} plays`,
+      sub: i18nT('stats.year.video.plays', {
+        count: artist.plays,
+        formatted: artist.plays.toLocaleString(dateLocale()),
+        defaultValue: '{{formatted}} plays',
+      }),
       art: artist.image_url ?? null,
       accent: '#f43f5e',
       ms: SCENE_MS,
@@ -105,8 +120,8 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if ((year.top_artists ?? []).length >= 3) {
     scenes.push({
       kind: 'top5',
-      kicker: 'Your top artists',
-      title: 'The Heavy Rotation',
+      kicker: i18nT('stats.year.video.kickerTopArtists', { defaultValue: 'Your top artists' }),
+      title: i18nT('stats.year.video.heavyRotation', { defaultValue: 'The Heavy Rotation' }),
       accent: '#a855f7',
       ms: 3_200,
     });
@@ -115,7 +130,7 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if (track) {
     scenes.push({
       kind: 'track',
-      kicker: 'On repeat',
+      kicker: i18nT('stats.year.video.kickerOnRepeat', { defaultValue: 'On repeat' }),
       title: track.name,
       sub: track.artist ?? undefined,
       art: track.image_url ?? null,
@@ -127,9 +142,12 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if (genre) {
     scenes.push({
       kind: 'genre',
-      kicker: 'Your sound',
+      kicker: i18nT('stats.year.video.kickerSound', { defaultValue: 'Your sound' }),
       title: genre.genre,
-      sub: `${Math.round(genre.share * 100)}% of what you played`,
+      sub: i18nT('stats.year.video.genreSub', {
+        percent: Math.round(genre.share * 100),
+        defaultValue: '{{percent}}% of what you played',
+      }),
       accent: '#ec4899',
       ms: SCENE_MS,
     });
@@ -137,10 +155,13 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if ((year.streak?.days ?? 0) >= 2) {
     scenes.push({
       kind: 'streak',
-      kicker: 'Your longest streak',
-      title: `${year.streak!.days} days`,
+      kicker: i18nT('stats.year.video.kickerStreak', { defaultValue: 'Your longest streak' }),
+      title: i18nT('stats.year.video.streakDays', {
+        count: year.streak!.days,
+        defaultValue: '{{count}} days',
+      }),
       count: year.streak!.days,
-      sub: 'in a row with music',
+      sub: i18nT('stats.year.video.streakSub', { defaultValue: 'in a row with music' }),
       accent: '#fb923c',
       ms: SCENE_MS,
     });
@@ -149,11 +170,20 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if (day) {
     scenes.push({
       kind: 'day',
-      kicker: 'Your biggest day',
+      kicker: i18nT('stats.year.video.kickerPeakDay', { defaultValue: 'Your biggest day' }),
       title: day,
-      sub: `${year.peak_day.plays.toLocaleString()} plays${
-        year.peak_day.top_artist ? ` · mostly ${year.peak_day.top_artist}` : ''
-      }`,
+      sub: year.peak_day.top_artist
+        ? i18nT('stats.year.video.dayPlaysArtist', {
+            count: year.peak_day.plays,
+            formatted: year.peak_day.plays.toLocaleString(dateLocale()),
+            artist: year.peak_day.top_artist,
+            defaultValue: '{{formatted}} plays · mostly {{artist}}',
+          })
+        : i18nT('stats.year.video.plays', {
+            count: year.peak_day.plays,
+            formatted: year.peak_day.plays.toLocaleString(dateLocale()),
+            defaultValue: '{{formatted}} plays',
+          }),
       accent: '#e879f9',
       ms: SCENE_MS,
     });
@@ -161,8 +191,12 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
   if ((year.days ?? []).length) {
     scenes.push({
       kind: 'calendar',
-      kicker: 'Every day of it',
-      title: `${year.totals.active_days.toLocaleString()} days with music`,
+      kicker: i18nT('stats.year.video.kickerCalendar', { defaultValue: 'Every day of it' }),
+      title: i18nT('stats.year.video.calendarTitle', {
+        count: year.totals.active_days,
+        formatted: year.totals.active_days.toLocaleString(dateLocale()),
+        defaultValue: '{{formatted}} days with music',
+      }),
       accent: '#34d399',
       ms: SCENE_MS,
     });
@@ -171,7 +205,7 @@ export function buildReelScenes(year: YearInListening): ReelScene[] {
     const persona = deriveListeningPersona(year);
     scenes.push({
       kind: 'persona',
-      kicker: 'Your listening DNA',
+      kicker: i18nT('stats.year.video.kickerPersona', { defaultValue: 'Your listening DNA' }),
       title: persona.title,
       sub: persona.tagline,
       accent: persona.accent,
@@ -299,7 +333,10 @@ export function drawReelFrame(
   const scene = scenes[index];
   const sec = t / 1000;
   const pulse = beatPulseAt(sec, beat?.bpm ?? 116, beat?.offset ?? 0);
-  const accent = palette.label === 'Paper' ? palette.accent : (scene.accent ?? palette.accent);
+  const accent =
+    palette.label === i18nT('stats.year.card.palette.paper', { defaultValue: 'Paper' })
+      ? palette.accent
+      : (scene.accent ?? palette.accent);
 
   if (scene.kind === 'card') {
     ctx.clearRect(0, 0, W, H);
@@ -409,7 +446,10 @@ export function drawReelFrame(
   let title = scene.title;
   if (scene.count !== undefined) {
     const shown = Math.round(scene.count * ease(progress * 1.55));
-    title = scene.kind === 'streak' ? `${shown} days` : shown.toLocaleString();
+    title =
+      scene.kind === 'streak'
+        ? i18nT('stats.year.video.streakDays', { count: shown, defaultValue: '{{count}} days' })
+        : shown.toLocaleString(dateLocale());
   }
   const big =
     scene.kind === 'totals' || scene.kind === 'streak' ? 156 : scene.kind === 'persona' ? 86 : 94;
@@ -675,11 +715,19 @@ function drawTop5Scene(
   ctx.fillStyle = accent;
   ctx.font = `700 ${Math.round(28 * s)}px Inter, system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText('YOUR TOP ARTISTS', W / 2, H * 0.16);
+  ctx.fillText(
+    i18nT('stats.year.video.kickerTopArtists', { defaultValue: 'Your top artists' }).toUpperCase(),
+    W / 2,
+    H * 0.16,
+  );
 
   ctx.fillStyle = palette.text;
   ctx.font = `800 ${Math.round(74 * s)}px Inter, system-ui, sans-serif`;
-  ctx.fillText('The Heavy Rotation', W / 2, H * 0.23);
+  ctx.fillText(
+    i18nT('stats.year.video.heavyRotation', { defaultValue: 'The Heavy Rotation' }),
+    W / 2,
+    H * 0.23,
+  );
 
   const rowX = 84 * s;
   const rowW = W - rowX * 2;
@@ -737,7 +785,7 @@ function drawTop5Scene(
     ctx.fillStyle = palette.muted;
     ctx.font = `700 ${Math.round(30 * s)}px Inter, system-ui, sans-serif`;
     ctx.textAlign = 'right';
-    ctx.fillText(`${a.plays.toLocaleString()}`, rowX + rowW - 28 * s, y + rowH * 0.62);
+    ctx.fillText(`${a.plays.toLocaleString(dateLocale())}`, rowX + rowW - 28 * s, y + rowH * 0.62);
     ctx.restore();
   });
 }
@@ -825,7 +873,11 @@ function drawReelWatermark(
   ctx.fillStyle = muted;
   ctx.font = `700 ${Math.round(22 * s)}px Inter, system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText('SOULSYNC · YEAR IN LISTENING', W / 2, H - 30 * s);
+  ctx.fillText(
+    i18nT('stats.year.video.watermark', { defaultValue: 'SOULSYNC · YEAR IN LISTENING' }),
+    W / 2,
+    H - 30 * s,
+  );
   ctx.restore();
 }
 
@@ -883,7 +935,13 @@ export function recordReel(opts: RecordOptions): Promise<{ blob: Blob; ext: stri
   return new Promise((resolve, reject) => {
     const format = pickVideoFormat((m) => MediaRecorder.isTypeSupported(m));
     if (!format) {
-      reject(new Error('This browser cannot record video'));
+      reject(
+        new Error(
+          i18nT('stats.year.video.errCannotRecord', {
+            defaultValue: 'This browser cannot record video',
+          }),
+        ),
+      );
       return;
     }
     const canvas = document.createElement('canvas');
@@ -891,7 +949,7 @@ export function recordReel(opts: RecordOptions): Promise<{ blob: Blob; ext: stri
     canvas.height = opts.card.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      reject(new Error('No canvas'));
+      reject(new Error(i18nT('stats.year.video.errNoCanvas', { defaultValue: 'No canvas' })));
       return;
     }
     const stream = canvas.captureStream(30);

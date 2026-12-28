@@ -17,6 +17,7 @@ from urllib.parse import quote, urlparse
 from flask import Blueprint, jsonify, request
 
 from core.connect.device_access import device_playback
+from core.i18n import tr
 from core.metadata import is_internal_image_host
 from core.profile_context import get_current_profile_id, is_admin_request
 from utils.logging_config import get_logger
@@ -122,7 +123,7 @@ def stats_year_playlist():
         return jsonify({'success': False, 'error': str(e)}), 400
     except Exception as e:
         logger.error("saving the year playlist failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not save the playlist'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.savePlaylistFailed')}), 500
 
 
 @bp.route('/api/stats/year/soundtrack', methods=['GET'])
@@ -630,7 +631,7 @@ def listening_stats_sync():
     """Trigger an immediate listening stats poll."""
     try:
         if not _listening_stats_worker():
-            return jsonify({'success': False, 'error': 'Listening stats worker not initialized'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.syncWorkerMissing')}), 400
         _stats_queries.trigger_listening_sync(_listening_stats_worker())
         return jsonify({'success': True, 'message': 'Sync started'})
     except Exception as e:
@@ -678,8 +679,7 @@ def _run_shared_as_member(worker, body, service):
     if asked and asked.casefold() != configured.casefold():
         label = _SERVICE_LABEL.get(service, service)
         return jsonify({'success': False,
-                        'error': f"The shared history's {label} account is the admin's to change. "
-                                 f"Connect your own {label} in My Accounts."}), 403
+                        'error': tr('stats.server.sharedHistoryLocked', service=label)}), 403
     result = worker.start_import(username=configured or None, full=bool(body.get('full')))
     ok = result.get('status') not in ('error',)
     return jsonify({'success': ok, **result}), 200 if ok else 400
@@ -719,7 +719,7 @@ def lastfm_listening_import_status():
     """Get Last.fm listening-history import status."""
     try:
         if not _lastfm_import_worker():
-            return jsonify({'success': False, 'enabled': False, 'error': 'Last.fm importer unavailable'})
+            return jsonify({'success': False, 'enabled': False, 'error': tr('stats.server.importerUnavailable', service='Last.fm')})
         next_run = _automation_engine().get_system_automation_next_run_seconds('import_lastfm_listening') if _automation_engine() else 0
         kind, worker = _import_target('lastfm', _lastfm_import_worker, _lastfm_import_workers)
         if kind == 'none':
@@ -754,11 +754,11 @@ def lastfm_listening_import_run():
     """Start or update the Last.fm listening-history import."""
     try:
         if not _lastfm_import_worker():
-            return jsonify({'success': False, 'error': 'Last.fm importer unavailable'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.importerUnavailable', service='Last.fm')}), 400
         body = request.get_json(silent=True) or {}
         kind, worker = _import_target('lastfm', _lastfm_import_worker, _lastfm_import_workers)
         if kind == 'none':
-            return jsonify({'success': False, 'error': 'Connect your Last.fm in My Accounts first'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.connectLastfm')}), 400
         if kind == 'own':
             return _run_own(worker, body)
         if not is_admin_request():
@@ -780,7 +780,7 @@ def lastfm_listening_import_cancel():
     """Cancel the active Last.fm listening-history import."""
     try:
         if not _lastfm_import_worker():
-            return jsonify({'success': False, 'error': 'Last.fm importer unavailable'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.importerUnavailable', service='Last.fm')}), 400
         kind, worker = _import_target('lastfm', _lastfm_import_worker, _lastfm_import_workers)
         if kind == 'none':
             return jsonify(_NOT_YOUR_CARD)
@@ -796,7 +796,7 @@ def listenbrainz_listening_import_status():
     """Get ListenBrainz listening-history import status."""
     try:
         if not _listenbrainz_import_worker():
-            return jsonify({'success': False, 'enabled': False, 'error': 'ListenBrainz importer unavailable'})
+            return jsonify({'success': False, 'enabled': False, 'error': tr('stats.server.importerUnavailable', service='ListenBrainz')})
         next_run = _automation_engine().get_system_automation_next_run_seconds('import_listenbrainz_listening') if _automation_engine() else 0
         kind, worker = _import_target('listenbrainz', _listenbrainz_import_worker, _listenbrainz_import_workers)
         if kind == 'none':
@@ -828,11 +828,11 @@ def listenbrainz_listening_import_run():
     """Start or update the ListenBrainz listening-history import."""
     try:
         if not _listenbrainz_import_worker():
-            return jsonify({'success': False, 'error': 'ListenBrainz importer unavailable'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.importerUnavailable', service='ListenBrainz')}), 400
         body = request.get_json(silent=True) or {}
         kind, worker = _import_target('listenbrainz', _listenbrainz_import_worker, _listenbrainz_import_workers)
         if kind == 'none':
-            return jsonify({'success': False, 'error': 'Connect your ListenBrainz in My Accounts first'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.connectListenbrainz')}), 400
         if kind == 'own':
             return _run_own(worker, body)
         if not is_admin_request():
@@ -855,7 +855,7 @@ def listenbrainz_listening_import_cancel():
     """Cancel the active ListenBrainz listening-history import."""
     try:
         if not _listenbrainz_import_worker():
-            return jsonify({'success': False, 'error': 'ListenBrainz importer unavailable'}), 400
+            return jsonify({'success': False, 'error': tr('stats.server.importerUnavailable', service='ListenBrainz')}), 400
         kind, worker = _import_target('listenbrainz', _listenbrainz_import_worker, _listenbrainz_import_workers)
         if kind == 'none':
             return jsonify(_NOT_YOUR_CARD)
@@ -901,7 +901,7 @@ def spotify_history_status():
         return jsonify(_spotify_summary_payload())
     except Exception as e:
         logger.error("spotify history status failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not read the imported history'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.historyReadFailed')}), 500
 
 
 @bp.route('/api/listening-import/spotify/batch', methods=['POST'])
@@ -912,10 +912,10 @@ def spotify_history_batch():
     body = request.get_json(silent=True) or {}
     rows = body.get('rows')
     if not isinstance(rows, list):
-        return jsonify({'success': False, 'error': 'rows must be a list'}), 400
+        return jsonify({'success': False, 'error': tr('stats.server.rowsNotList')}), 400
     if len(rows) > spotify_export.MAX_BATCH:
         return jsonify({'success': False,
-                        'error': f'send at most {spotify_export.MAX_BATCH} plays at a time'}), 400
+                        'error': tr('stats.server.sendTooMany', limit=spotify_export.MAX_BATCH)}), 400
     include = body.get('include_in_stats')
     try:
         result = spotify_export.import_batch(
@@ -924,7 +924,7 @@ def spotify_history_batch():
         return jsonify({'success': True, **result})
     except Exception as e:
         logger.error("spotify history batch failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not store these plays'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.storePlaysFailed')}), 500
 
 
 @bp.route('/api/listening-import/spotify/finish', methods=['POST'])
@@ -937,7 +937,7 @@ def spotify_history_finish():
         return jsonify(_spotify_summary_payload())
     except Exception as e:
         logger.error("spotify history finish failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not finish the import'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.finishImportFailed')}), 500
 
 
 @bp.route('/api/listening-import/spotify/settings', methods=['POST'])
@@ -947,17 +947,17 @@ def spotify_history_settings():
     from core.listening_import import spotify_export
     body = request.get_json(silent=True) or {}
     if 'include_in_stats' not in body:
-        return jsonify({'success': False, 'error': 'include_in_stats is required'}), 400
+        return jsonify({'success': False, 'error': tr('stats.server.includeInStatsRequired')}), 400
     try:
         profile_id = get_current_profile_id()
         if not spotify_export.set_include_in_stats(get_database(), profile_id,
                                                    bool(body.get('include_in_stats'))):
-            return jsonify({'success': False, 'error': 'Nothing imported yet'}), 404
+            return jsonify({'success': False, 'error': tr('stats.server.nothingImportedYet')}), 404
         _rebuild_pile_cache(spotify_export.import_owner(profile_id))
         return jsonify(_spotify_summary_payload())
     except Exception as e:
         logger.error("spotify history settings failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not save that'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.saveThatFailed')}), 500
 
 
 # ── youtube music history from a google takeout (core/listening_import/youtube_takeout) ──
@@ -976,7 +976,7 @@ def youtube_history_status():
         return jsonify(_youtube_summary_payload())
     except Exception as e:
         logger.error("youtube history status failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not read the imported history'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.historyReadFailed')}), 500
 
 
 @bp.route('/api/listening-import/youtube/batch', methods=['POST'])
@@ -987,10 +987,10 @@ def youtube_history_batch():
     body = request.get_json(silent=True) or {}
     rows = body.get('rows')
     if not isinstance(rows, list):
-        return jsonify({'success': False, 'error': 'rows must be a list'}), 400
+        return jsonify({'success': False, 'error': tr('stats.server.rowsNotList')}), 400
     if len(rows) > youtube_takeout.MAX_BATCH:
         return jsonify({'success': False,
-                        'error': f'send at most {youtube_takeout.MAX_BATCH} plays at a time'}), 400
+                        'error': tr('stats.server.sendTooMany', limit=youtube_takeout.MAX_BATCH)}), 400
     include = body.get('include_in_stats')
     try:
         result = youtube_takeout.import_batch(
@@ -999,7 +999,7 @@ def youtube_history_batch():
         return jsonify({'success': True, **result})
     except Exception as e:
         logger.error("youtube history batch failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not store these plays'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.storePlaysFailed')}), 500
 
 
 @bp.route('/api/listening-import/youtube/finish', methods=['POST'])
@@ -1011,7 +1011,7 @@ def youtube_history_finish():
         return jsonify(_youtube_summary_payload())
     except Exception as e:
         logger.error("youtube history finish failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not finish the import'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.finishImportFailed')}), 500
 
 
 @bp.route('/api/listening-import/youtube/settings', methods=['POST'])
@@ -1020,17 +1020,17 @@ def youtube_history_settings():
     from core.listening_import import spotify_export, youtube_takeout
     body = request.get_json(silent=True) or {}
     if 'include_in_stats' not in body:
-        return jsonify({'success': False, 'error': 'include_in_stats is required'}), 400
+        return jsonify({'success': False, 'error': tr('stats.server.includeInStatsRequired')}), 400
     try:
         profile_id = get_current_profile_id()
         if not youtube_takeout.set_include_in_stats(get_database(), profile_id,
                                                     bool(body.get('include_in_stats'))):
-            return jsonify({'success': False, 'error': 'Nothing imported yet'}), 404
+            return jsonify({'success': False, 'error': tr('stats.server.nothingImportedYet')}), 404
         _rebuild_pile_cache(spotify_export.import_owner(profile_id))
         return jsonify(_youtube_summary_payload())
     except Exception as e:
         logger.error("youtube history settings failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not save that'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.saveThatFailed')}), 500
 
 
 @bp.route('/api/listening-import/youtube', methods=['DELETE'])
@@ -1044,7 +1044,7 @@ def youtube_history_remove():
         return jsonify({'success': True, 'removed': removed})
     except Exception as e:
         logger.error("youtube history remove failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not remove the import'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.removeImportFailed')}), 500
 
 
 @bp.route('/api/listening-import/spotify', methods=['DELETE'])
@@ -1059,4 +1059,4 @@ def spotify_history_remove():
         return jsonify({'success': True, 'removed': removed})
     except Exception as e:
         logger.error("spotify history remove failed: %s", e)
-        return jsonify({'success': False, 'error': 'Could not remove the import'}), 500
+        return jsonify({'success': False, 'error': tr('stats.server.removeImportFailed')}), 500

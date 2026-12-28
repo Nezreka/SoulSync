@@ -1,0 +1,1020 @@
+{
+  "stats": {
+    "api": {
+      "lastfmImportFailed": "Last.fm import failed",
+      "listenbrainzImportFailed": "ListenBrainz import failed",
+      "loadDbStorageFailed": "Failed to load database storage",
+      "loadDiskUsageFailed": "Failed to load library disk usage",
+      "loadListeningDetailsFailed": "Failed to load listening details",
+      "loadListeningStatsFailed": "Failed to load listening stats",
+      "removeImportFailed": "Could not remove the import",
+      "sendPlaysFailed": "Could not send these plays",
+      "spotifyHistoryFailed": "Spotify history request failed",
+      "syncFailed": "Sync failed",
+      "trackNotFound": "Track not found in library or any source"
+    },
+    "helpers": {
+      "bytesZero": "0 B",
+      "dbValueKb": "{{size}} KB",
+      "dbValueMb": "{{size}} MB",
+      "dbValueRows": "{{n}} rows",
+      "hourAm": "{{h}}am",
+      "hourMidnight": "12am",
+      "hourNoon": "12pm",
+      "hourPm": "{{h}}pm",
+      "peakSlot": "{{day}} {{hour}}",
+      "periodArtists_one": "{{formatted}} artist",
+      "periodArtists_other": "{{formatted}} artists",
+      "periodBy": " by ",
+      "periodDayAroundHour": "{{day}} around {{hour}}",
+      "periodDaysActive": "{{count}} of the {{days}} days",
+      "periodDaysHadMusic": " had music in them",
+      "periodFor": " for ",
+      "periodLeadAnd": ", and ",
+      "periodLeadComma": ", ",
+      "periodMostOftenOn": "most often on ",
+      "periodMostly": "mostly ",
+      "periodTracks_one": "{{formatted}} song",
+      "periodTracks_other": "{{formatted}} songs",
+      "periodYouPlayed": "You played ",
+      "playedDaysAgo": "{{n}}d ago",
+      "playedHoursAgo": "{{n}}h ago",
+      "playedMinutesAgo": "{{n}}m ago",
+      "playedMonthsAgo": "{{n}}mo ago",
+      "range12m": "12 Months",
+      "range30d": "30 Days",
+      "range7d": "7 Days",
+      "rangeAll": "All Time",
+      "rangePhrase12m": "in the last 12 months",
+      "rangePhrase30d": "in the last 30 days",
+      "rangePhrase7d": "in the last 7 days",
+      "rangePhraseAll": "all time",
+      "storageOther": "Other",
+      "timeHours": "{{hours}}h",
+      "timeHoursMinutes": "{{hours}}h {{minutes}}m",
+      "timeMinutes": "{{minutes}}m",
+      "timeZero": "0h",
+      "bytesB": "{{size}} B",
+      "bytesKb": "{{size}} KB",
+      "bytesMb": "{{size}} MB",
+      "bytesGb": "{{size}} GB",
+      "bytesTb": "{{size}} TB"
+    },
+    "import": {
+      "spotify": {
+        "artistsCount_one": "{{formatted}} artist",
+        "artistsCount_other": "{{formatted}} artists",
+        "leftOut": "Left out: {{parts}}.",
+        "leftPodcast_one": "{{formatted}} podcast or video",
+        "leftPodcast_other": "{{formatted}} podcasts and videos",
+        "leftPrivate_one": "{{formatted}} private session play",
+        "leftPrivate_other": "{{formatted}} private session plays",
+        "leftShort_one": "{{formatted}} play under 30 seconds",
+        "leftShort_other": "{{formatted}} plays under 30 seconds",
+        "playsCount_one": "{{formatted}} play",
+        "playsCount_other": "{{formatted}} plays",
+        "summaryLine": "{{plays}}, {{artists}}, {{matched}} matched to your library",
+        "summaryLineSpan": "{{plays}} from {{first}} to {{last}}, {{artists}}, {{matched}} matched to your library",
+        "summaryLineYear": "{{plays}} in {{year}}, {{artists}}, {{matched}} matched to your library",
+        "zipDamaged": "This zip looks damaged.",
+        "zipNotZip": "This is not a zip file.",
+        "zipTooLarge": "This zip is too large to read here: pick the history json file inside it instead."
+      },
+      "spotifyUi": {
+        "currentTitle": "Your {{name}} history",
+        "dialogTitle": "Import {{name}} history",
+        "filesPicked": "{{count}} files picked",
+        "importButton": "Import",
+        "importStopped": "The import stopped.",
+        "imported": "Imported",
+        "importing": "Importing…",
+        "includeInStats": "Count these plays in Stats and Your Year. Off keeps them for your mixes and recommendations only.",
+        "linkedNote": "{{formatted}} were already in your history from ListenBrainz or Last.fm, so they were linked, not added twice.",
+        "noPlays": "No music plays to import.",
+        "noSpotifyHistory": "No Spotify history found in these files.",
+        "noWatchHistory": "No watch-history.json found in these files.",
+        "progressAria": "{{name}} history import progress",
+        "reading": "Reading the export…",
+        "removeButton": "Remove this import",
+        "removeConfirmBody": "Every play this import added comes out of your history. Plays ListenBrainz or Last.fm brought in stay.",
+        "removeConfirmButton": "Remove",
+        "removeConfirmTitle": "Remove the {{name}} history?",
+        "removeFailed": "Could not remove the import",
+        "removedToast_one": "Removed {{formatted}} imported play",
+        "removedToast_other": "Removed {{formatted}} imported plays",
+        "saveFailed": "Could not save that",
+        "sending": "Sending plays · {{sent}} of {{total}}",
+        "spotifyDrop": "Drop the zip or json files here, or choose them",
+        "spotifyLead": "Ask Spotify for your data under Account, Privacy settings, then pick the zip it sends you (or the StreamingHistory and Streaming_History_Audio files inside it). The file is read here on this device. Only music plays of 30 seconds or more are sent: podcasts, audiobooks and private session plays stay out.",
+        "youtubeDrop": "Drop the takeout zip or watch-history.json here, or choose it",
+        "youtubeLead": "At takeout.google.com, pick only YouTube and YouTube Music, set the history format to JSON, then pick the zip Google sends you (or the watch-history.json inside it, which is quicker for a big export). The file is read here on this device. Only YouTube Music plays are sent: videos, searches and removed videos stay out. Takeout doesn't say how long you listened, so each play counts once."
+      },
+      "youtube": {
+        "leftOut": "Left out: {{parts}}.",
+        "leftRemoved_one": "{{formatted}} removed video",
+        "leftRemoved_other": "{{formatted}} removed videos",
+        "leftVideos_one": "{{formatted}} YouTube video",
+        "leftVideos_other": "{{formatted}} YouTube videos"
+      }
+    },
+    "page": {
+      "activity": {
+        "barAria": "{{date}}: {{n}} plays",
+        "busiest": "Busiest: ",
+        "empty": "Nothing to chart yet.",
+        "readoutPlays": ", {{formatted}} plays"
+      },
+      "album": {
+        "noTracks": "No owned tracks for {{name}} yet",
+        "playAria": "Play {{name}}",
+        "playFailed": "Could not play that album",
+        "topNote": "A cover plays the album",
+        "topTitle": "Top albums"
+      },
+      "artist": {
+        "globalListenersWorldwide": "{{formatted}} listeners worldwide",
+        "listeners": "{{formatted}} listeners",
+        "mostPlayed": "Most played artist",
+        "openAria": "Open artist detail for {{name}}",
+        "topNote": "An artist opens their page",
+        "topTitle": "Top artists"
+      },
+      "card": {
+        "activity": "Listening activity",
+        "activityNote": "Plays over time. Click a bar to see what you played.",
+        "clock": "When you listen",
+        "clockNote": "Hour by weekday",
+        "dbStorage": "Database storage",
+        "diskUsage": "Library disk usage",
+        "neverPlayed": "Never played",
+        "neverPlayedNote": "The biggest albums you own and have not started",
+        "ownVsPlay": "What you own and what you play",
+        "ownVsPlayNote": "By genre, as a share of each",
+        "recent": "Recently played"
+      },
+      "clock": {
+        "busiestDay": "busiest day",
+        "cellAria": "{{weekday}} {{hour}}: {{n}} plays",
+        "cellTitle_one": "{{weekday}} {{hour}} - {{count}} play",
+        "cellTitle_other": "{{weekday}} {{hour}} - {{count}} plays",
+        "dayStreak_one": "day in a row",
+        "dayStreak_other": "days in a row",
+        "empty": "No plays in this range yet.",
+        "longestStreak": "longest streak",
+        "peakSlot": "peak slot"
+      },
+      "coverage": {
+        "note": "Share of your tracks each source has matched",
+        "title": "Metadata coverage"
+      },
+      "db": {
+        "measuring": "Measuring tables…",
+        "reportFailed": "Couldn’t measure tables",
+        "total": "Total Size"
+      },
+      "delta": {
+        "change": "{{direction}} {{pct}}% {{period}}",
+        "down": "down",
+        "flat": "no change {{period}}",
+        "new": "new {{period}}",
+        "up": "up"
+      },
+      "detail": {
+        "empty": "No plays found",
+        "eyebrow": "Listening Details",
+        "loading": "Loading listening details...",
+        "loadingSummary": "Finding the matching plays...",
+        "modalAria": "Listening details",
+        "noSelection": "No listening detail selected",
+        "selectedDay": "Selected day",
+        "showingLatest": "Showing latest {{formatted}} plays",
+        "totalPlays_one": "{{formatted}} play",
+        "totalPlays_other": "{{formatted}} plays",
+        "unknownArtist": "Unknown artist"
+      },
+      "disk": {
+        "deepScanPending": "Run a Deep Scan to populate ({{pending}} tracks pending)",
+        "empty": "No tracks in library yet",
+        "measured": "{{measured}} tracks measured",
+        "measuredPending": "{{measured}} tracks measured (+{{pending}} pending next Deep Scan)",
+        "measuring": "Measuring your library…",
+        "reportFailed": "Couldn’t measure your library just now. Try again in a minute."
+      },
+      "duration": {
+        "hours": "{{n}}h",
+        "hoursMinutes": "{{hours}}h {{minutes}}m",
+        "minutes": "{{n}}m"
+      },
+      "empty": {
+        "description": "Enable \"Listening Stats\" in Settings to start tracking your listening activity from your media server.",
+        "noData": "No data yet",
+        "title": "No Listening Data Yet"
+      },
+      "error": {
+        "unknown": "Unknown error"
+      },
+      "figure": {
+        "albums": "albums",
+        "artists": "artists",
+        "listeningTime": "listening time",
+        "plays": "plays",
+        "tracks": "tracks"
+      },
+      "format": {
+        "barTitle": "{{fmt}}: {{n}} tracks ({{pct}}%)",
+        "note": "By track count",
+        "title": "Formats"
+      },
+      "health": {
+        "aria": "Library health",
+        "database": "database",
+        "neverPlayed": "never played",
+        "ofMusic": "of music",
+        "yearsEndToEnd": "{{years}} years end to end"
+      },
+      "hero": {
+        "aria": "This period"
+      },
+      "history": {
+        "accountFallback": "Account from Settings",
+        "aria": {
+          "resume": "Resume {{service}} history",
+          "retry": "Retry {{service}} history",
+          "sync": "Sync {{service}} history",
+          "syncing": "Syncing {{service}} history"
+        },
+        "checkAccount": "Check your account in Settings and retry.",
+        "checking": "Checking settings…",
+        "configure": "Configure in Settings",
+        "configureService": "Configure {{service}} in Settings",
+        "detail": "{{phase}} · {{added}} added",
+        "groupAria": "{{service}} history sync",
+        "lastSynced": "Last synced {{when}}",
+        "lastSyncedNext": "Last synced {{when}} · next check in {{next}}",
+        "manageAccount": "Manage this account in Settings",
+        "paused": "Sync paused",
+        "progressAria": "{{service}} sync progress",
+        "ready": "Ready to sync",
+        "resume": "Resume sync",
+        "retry": "Retry sync",
+        "settingsHint": "Uses your account from Settings. Sync once to enable hourly updates.",
+        "starting": "Starting sync",
+        "syncingProgress": "Syncing · {{progress}}%",
+        "upToDate": "Up to date"
+      },
+      "import": {
+        "spotify": "Import Spotify history",
+        "spotifyTitle": "Import your streaming history from Spotify's privacy export",
+        "youtube": "Import YouTube Music history",
+        "youtubeTitle": "Import your YouTube Music history from a Google Takeout"
+      },
+      "loadFailed": "Failed to load listening stats",
+      "loading": "Loading listening stats...",
+      "neverPlayed": {
+        "empty": "Nothing you own is unplayed.",
+        "trackCount": "{{n}} tracks"
+      },
+      "ownVsPlay": {
+        "empty": "Not enough tagged artists to compare yet.",
+        "gapMoreOwned": "You own this more than you play it",
+        "gapMorePlayed": "You play this more than you own it",
+        "legendGap": "The number is the gap, in points",
+        "legendOwned": "Share of your library",
+        "legendPlayed": "Share of your plays",
+        "mostPlayed": "Most played:",
+        "ownedTitle": "{{pct}}% of your library ({{tracks}} tracks)",
+        "playedTitle": "{{pct}}% of your plays ({{n}})"
+      },
+      "play": {
+        "notFound": "Track not found in library or any source",
+        "searching": "Searching for {{title}}..."
+      },
+      "playButton": "Play",
+      "plays": "{{formatted}} plays",
+      "previous12m": "vs previous 12 months",
+      "previous30d": "vs previous 30 days",
+      "previous7d": "vs previous 7 days",
+      "rangeAria": "Listening stats range",
+      "recent": {
+        "empty": "No recent plays"
+      },
+      "showAll": "Show all {{total}}",
+      "showFewer": "Show fewer",
+      "standalone": {
+        "mode": "Standalone mode: manual sync unavailable",
+        "title": "SoulSync standalone does not use an external media server, so manual listening stats sync is unavailable."
+      },
+      "sub": {
+        "empty": "Your listening, once there is some",
+        "library": "What is in your library today",
+        "listening": "{{formatted}} plays {{range}}"
+      },
+      "sync": {
+        "aria": "Sync listening stats",
+        "failed": "Sync failed",
+        "lastSynced": "Last synced: {{when}}",
+        "notSynced": "Not synced yet",
+        "now": "Sync now",
+        "syncing": "Syncing…"
+      },
+      "tab": {
+        "library": "Library",
+        "listening": "Listening"
+      },
+      "tabsAria": "Stats section",
+      "title": "Stats",
+      "toast": {
+        "lastfmFailed": "Last.fm import failed",
+        "lastfmStarted": "Last.fm listening import started",
+        "listenbrainzFailed": "ListenBrainz import failed",
+        "listenbrainzStarted": "ListenBrainz listening import started",
+        "synced": "Listening stats updated",
+        "syncing": "Syncing listening data..."
+      },
+      "track": {
+        "topTitle": "Top tracks"
+      },
+      "tracksCount": "{{formatted}} tracks",
+      "year": "Your Year"
+    },
+    "year": {
+      "api": {
+        "albumFailed": "Could not load that album",
+        "loadFailed": "Failed to load your year in listening",
+        "savePlaylistFailed": "Could not save the playlist"
+      },
+      "card": {
+        "aspect": {
+          "post": "Post",
+          "square": "Square",
+          "story": "Story"
+        },
+        "badge": {
+          "withAge": "{{persona}}  ·  Listening Age {{age}}",
+          "withStatus": "{{persona}}  ·  {{status}}"
+        },
+        "festival": {
+          "guests": "WITH SPECIAL GUESTS & ANTHEMS",
+          "headliner": "★  HEADLINING ALL YEAR  ★",
+          "presents": "SOULSYNC PRESENTS"
+        },
+        "highlight": {
+          "label": "Your number one",
+          "onRepeat": "On repeat: {{track}}",
+          "plays_one": "{{formatted}} play",
+          "plays_other": "{{formatted}} plays"
+        },
+        "layout": {
+          "festival": {
+            "blurb": "Music festival headliner lineup poster",
+            "label": "Festival"
+          },
+          "minimal": {
+            "blurb": "Type only, no art",
+            "label": "Minimal"
+          },
+          "mosaic": {
+            "blurb": "A wall of everything",
+            "label": "Mosaic"
+          },
+          "poster": {
+            "blurb": "One cover, full bleed",
+            "label": "Poster"
+          },
+          "receipt": {
+            "blurb": "Itemized thermal-paper listening receipt",
+            "label": "Receipt"
+          },
+          "stack": {
+            "blurb": "Art grid over your numbers",
+            "label": "Stack"
+          },
+          "trading": {
+            "blurb": "Collectible foil artist trading card",
+            "label": "Holo Card"
+          },
+          "vinyl": {
+            "blurb": "12-inch vinyl record peeking out of your #1 sleeve",
+            "label": "Vinyl"
+          }
+        },
+        "palette": {
+          "aurora": "Aurora",
+          "chrome": "Liquid Chrome",
+          "crimson": "Crimson",
+          "editorial": "Editorial Cream",
+          "ink": "Ink",
+          "midnight": "Midnight",
+          "neon": "Cyber Neon",
+          "paper": "Paper",
+          "sunset": "Sunset",
+          "vinyl": "Vinyl Gold"
+        },
+        "receipt": {
+          "columns": "QTY  ITEM",
+          "playsColumn": "PLAYS",
+          "records": "SOULSYNC RECORDS",
+          "thanks": "THANK YOU FOR LISTENING",
+          "topArtist": "#1 ARTIST"
+        },
+        "stat": {
+          "activeDays": "Days with music",
+          "albums": "Albums",
+          "artists": "Artists",
+          "minutes": "Listening time",
+          "plays": "Plays",
+          "tracks": "Tracks"
+        },
+        "texture": {
+          "grid": "Studio Grid",
+          "halftone": "Halftone",
+          "smooth": "Smooth",
+          "topo": "Topographic"
+        },
+        "title": {
+          "line1": "Your Year",
+          "line2": "in Listening"
+        },
+        "trading": {
+          "footer": "SOULSYNC COLLECTOR SERIES  ·  {{edition}}",
+          "power": "PWR {{power}}",
+          "rarityEdition": "★  {{rarity}} EDITION",
+          "signatureTrack": "SIGNATURE TRACK: {{track}}"
+        }
+      },
+      "cinema": {
+        "aroundHour": "Around {{hour}}",
+        "centerPlays": "{{formatted}} plays",
+        "clockAria": "24-hour listening clock peaking around {{hour}}",
+        "closeReelAria": "Close reel preview",
+        "dnaKicker": "Your listening DNA",
+        "downloadVideo": "Download video",
+        "favoriteHour": "your favorite hour",
+        "hourPlaysTitle": "{{hour}}: {{formatted}} plays",
+        "listeningPlace": "Listening Place: {{value}}",
+        "liveCinemaReel": "Live Cinema Reel",
+        "passport": "SOULSYNC SONIC PASSPORT · {{year}}",
+        "pause": "Pause",
+        "peakDayLede": "{{day}}s were your loudest days.",
+        "peakHourLede": "More than any other hour, that's when you pressed play.",
+        "play": "Play",
+        "quiet": "quiet",
+        "reelPreviewAria": "Your Year Reel Preview",
+        "replay": "Replay",
+        "restart": "Restart",
+        "rhythmTitle": "Your 24-hour rhythm",
+        "soundStatus": "Sound Status: {{value}}",
+        "tick12a": "12a",
+        "tick12p": "12p",
+        "tick6a": "6a",
+        "tick6p": "6p",
+        "verified": "VERIFIED",
+        "weekdayAria": "Listening by day of week",
+        "weekendShare": "{{share}}% weekends",
+        "weeklyPulse": "Weekly Pulse",
+        "whenYouListened": "When you listened"
+      },
+      "helpers": {
+        "hourAm": "{{h}}am",
+        "hourMidnight": "midnight",
+        "hourNoon": "noon",
+        "hourPm": "{{h}}pm",
+        "timeDays_one": "{{n}} day",
+        "timeDays_other": "{{n}} days",
+        "timeMinutes": "{{n}} minutes",
+        "timeZero": "0 minutes"
+      },
+      "interactive": {
+        "ageDialLabel": "LISTENING AGE",
+        "ageEra": "Era {{year}}",
+        "ageKicker": "Musical time machine",
+        "bookChapters": "{{count}} Chapters · SoulSync Press",
+        "bookCloseAria": "Close your year book",
+        "bookFootnoteClose": "Tap the cover again to close it.",
+        "bookFootnoteOpen": "Tap the hardcover to crack it open and read your year’s synopsis.",
+        "bookKicker": "If your year were a book",
+        "bookOpenAria": "Open your year book to read the blurb",
+        "bookTapClose": "Tap to close",
+        "bookTapOpen": "Tap to open →",
+        "bookendFirst": "First play of the year",
+        "bookendLatest": "Latest spin",
+        "bookendsTitle": "Bookends of your year",
+        "cardAria": "{{name}} {{rarity}} trading card. Press to flip for stats.",
+        "cardFlipHint": "Tap to flip ↻",
+        "cardMvPreviewing": "🎬 Previewing MV",
+        "cardMvWatch": "🎬 Watch Official MV",
+        "cardPlays": "{{formatted}} plays",
+        "cardPower": "PWR {{power}}",
+        "cardRankStats": "#{{rank}} STATS",
+        "cardShare": "{{pct}}% SHARE",
+        "cardStatMonthsAtOne": "Months at #1",
+        "cardStatPlays": "Plays",
+        "cardStatSignatureTrack": "Signature Track",
+        "cardsFlipAll": "↻ Flip All Cards",
+        "cardsKicker": "Collector's edition",
+        "cardsLede": "Tilt for holographic foil, tap any card to flip for deep stats, or press Play MV to sync their official music video on stage.",
+        "cardsShowFronts": "↻ Show Fronts",
+        "cardsTitle": "Your Top 5 Trading Cards",
+        "placeKicker": "Your listening place",
+        "quizFeedbackClose": "Close! It was \"{{name}}\" with {{formatted}} plays.",
+        "quizFeedbackCorrect": "Nailed it! \"{{name}}\" ran away with {{formatted}} plays.",
+        "quizKicker": "Quick check before the reveal",
+        "quizOptionPlays": "{{formatted}} plays",
+        "quizPick": "Pick",
+        "quizSeeReveal": "See your #1 song →",
+        "quizTitle": "Guess your #1 song",
+        "receiptAria": "Your year listening receipt",
+        "receiptColPlays": "PLAYS",
+        "receiptColQtyItem": "QTY   ITEM",
+        "receiptDiscoveriesValue": "{{formatted}} ACTS",
+        "receiptKicker": "Itemized summary",
+        "receiptNewDiscoveries": "NEW DISCOVERIES",
+        "receiptOrder": "ORDER #{{order}}",
+        "receiptSavePng": "⬇ Save receipt PNG",
+        "receiptSaved": "Receipt saved!",
+        "receiptSoundStatus": "SOUND STATUS",
+        "receiptSubtotalTime": "SUBTOTAL TIME",
+        "receiptThanks": "OWNED BY YOU · PLAYED ON SOULSYNC",
+        "receiptTitle": "Your Listening Receipt",
+        "receiptTotalPlays": "TOTAL PLAYS",
+        "sprintFinalStandings": "🏁 FINAL STANDINGS",
+        "sprintJumpAria": "Jump race to {{month}}",
+        "sprintKicker": "Top artist sprint",
+        "sprintLeadChange": "⚡ LEAD CHANGE",
+        "sprintLeadMargin": "Lead margin:",
+        "sprintLeadMarginOver": "over",
+        "sprintLeadMarginValue": "+{{formatted}} plays",
+        "sprintLeaderLede": "{{name}} leads the pack with {{formatted}} cumulative plays.",
+        "sprintLede": "Watch how your top five artists battled across the year.",
+        "sprintMonth": "Month {{month}} of {{total}}",
+        "sprintMonthsAria": "Race months",
+        "sprintPause": "⏸ Pause race",
+        "sprintRaceAria": "Top artist sprint race",
+        "sprintReplay": "↻ Replay race",
+        "sprintResume": "▶ Resume",
+        "sprintTitle": "The Race for #1",
+        "statusKicker": "Your sound status"
+      },
+      "persona": {
+        "age": {
+          "analog": {
+            "blurb": "Warm tape saturation, timeless grooves, and golden-era studio craft.",
+            "title": "Analog Vinyl Legend"
+          },
+          "eighty": {
+            "blurb": "Big synths, iconic hooks, and high-voltage eighties energy.",
+            "title": "Neon Cassette Classic"
+          },
+          "nineties": {
+            "blurb": "Your soundtrack is anchored in raw, era-defining nineties records.",
+            "title": "90s Golden Era Soul"
+          },
+          "now": {
+            "blurb": "Your ears live on the bleeding edge of brand-new releases.",
+            "title": "Right-Now Wave"
+          },
+          "tens": {
+            "blurb": "Festival peaks, genre-blending classics, and peak 2010s replay value.",
+            "title": "2010s Peak Nostalgia"
+          },
+          "y2k": {
+            "blurb": "Burned CDs, iconic 2000s anthems, and zero skips from that decade.",
+            "title": "Y2K Time Traveler"
+          }
+        },
+        "albumPurist": {
+          "desc": "\"{{album}}\" anchored your shelves with {{plays}} plays across your year.",
+          "tagline": "Track one to the closing fade. You listen the way records were meant to be heard.",
+          "title": "The Album Purist"
+        },
+        "book": {
+          "albumPurist": {
+            "subtitle": "Living Inside Full Records",
+            "title": "Side A to the Run-Out Groove"
+          },
+          "blurb": "Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}}.",
+          "blurbEra": "Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}}. Its ears stayed tuned to the {{decade}} ({{era}}).",
+          "blurbTrack": "Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}} and the undeniable pull of \"{{track}}\".",
+          "blurbTrackEra": "Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}} and the undeniable pull of \"{{track}}\". Its ears stayed tuned to the {{decade}} ({{era}}).",
+          "dawnChaser": {
+            "subtitle": "Morning Rituals & {{artist}}",
+            "title": "First Light, Loud Speakers"
+          },
+          "edition": "FIRST EDITION · {{year}}",
+          "fallbackArtist": "Sound",
+          "fallbackGenre": "Eclectic Cuts",
+          "fallbackSubtitle": "Featuring {{artist}}",
+          "fallbackTitle": "The Sound of {{year}}",
+          "firstListenScout": {
+            "subtitle": "{{n}} New Worlds Discovered",
+            "title": "The Crate Digger's Almanac"
+          },
+          "goldenHour": {
+            "subtitle": "Owned, Played, and Remembered",
+            "title": "The Curated Shelf"
+          },
+          "ironStreaker": {
+            "subtitle": "A {{n}}-Day Unbroken Signal",
+            "title": "Never Off Air"
+          },
+          "loopAlchemist": {
+            "subtitle": "And Other Songs You Refused to Skip",
+            "title": "The Gospel of {{artist}}"
+          },
+          "midnightDevotee": {
+            "subtitle": "Late-Night Frequencies in {{genre}}",
+            "title": "Notes After Midnight"
+          },
+          "sonicNomad": {
+            "subtitle": "{{n}} Voices in One Year",
+            "title": "Passport to Nowhere"
+          }
+        },
+        "dawnChaser": {
+          "desc": "Morning sessions led your clock.",
+          "descArtist": "Morning sessions led your clock, with {{artist}} soundtracking your starts.",
+          "tagline": "You set the tone of the day before the first coffee cools.",
+          "title": "The Dawn Chaser"
+        },
+        "daypart": {
+          "afternoon": "Afternoon",
+          "evening": "Evening",
+          "lateNight": "Late Night",
+          "morning": "Morning"
+        },
+        "firstListenScout": {
+          "desc": "You welcomed {{n}} brand-new artists into your listening history, feeding {{pct}}% of your year's plays.",
+          "tagline": "Always chasing the next obsession before anyone else catches on.",
+          "title": "The Crate-Digging Scout"
+        },
+        "goldenHour": {
+          "desc": "{{plays}} plays across {{artists}} artists, every song living right in your own library.",
+          "tagline": "A balanced shelf, owned on your own terms, played with intent.",
+          "title": "The Curated Collector"
+        },
+        "ironStreaker": {
+          "desc": "You kept the needle down for {{days}} days this year.",
+          "descStreak": "You kept the needle down for {{days}} days this year, peaking with a {{streak}}-day unbroken streak.",
+          "tagline": "Music is not background noise to you. It is the pulse of the day.",
+          "title": "The Unstoppable Rhythm"
+        },
+        "loopAlchemist": {
+          "descArtist": "{{artist}} claimed {{pct}}% of your entire year.",
+          "descFallback": "You go deep on the songs that matter most.",
+          "descTrack": "{{artist}} claimed {{pct}}% of your entire year, with \"{{track}}\" spun {{plays}} times.",
+          "tagline": "When a record hits your soul, you live inside it.",
+          "title": "The True Devotee"
+        },
+        "midnightDevotee": {
+          "desc": "Late-night hours carried your soundtrack.",
+          "descArtist": "Late-night hours carried your soundtrack, with {{artist}} guiding the after-hours sessions.",
+          "tagline": "Your best records come alive after the rest of the world signs off.",
+          "title": "The Midnight Architect"
+        },
+        "mood": {
+          "artistCountdown": "Top Artists",
+          "artistSprint": "Artist Race",
+          "busiestDay": "Biggest Day",
+          "calendar": "Year Calendar",
+          "card": "Keepsake Studio",
+          "discoveries": "Discoveries",
+          "listeningAge": "Time Machine",
+          "listeningPlace": "Listening Place",
+          "months": "Musical Eras",
+          "opening": "Opening",
+          "persona": "Listening DNA",
+          "receipt": "Your Receipt",
+          "songCountdown": "Top Songs",
+          "songQuiz": "Top Song Quiz",
+          "soundStatus": "Sound Status",
+          "streak": "Streak",
+          "topAlbums": "Top Albums",
+          "topArtist": "Number One",
+          "topGenre": "Your Sound",
+          "topTrack": "On Repeat",
+          "totals": "Your Volume",
+          "tradingCards": "Trading Cards",
+          "when": "Sound Clock",
+          "yearBook": "Your Year as a Book"
+        },
+        "placeDetail": {
+          "backstageStrobe": {
+            "atmosphere": "A {{streak}}-day unbroken streak with {{artist}} headlining — pure front-row mainstage devotion.",
+            "coordinates": "34.0522° N · MAIN STAGE",
+            "subtitle": "Sub-bass rumbling through the floor, lasers cutting the haze.",
+            "title": "Backstage Soundcheck Arena"
+          },
+          "fallbackArtist": "your #1 artist",
+          "fallbackGenre": "your favorite records",
+          "neonRain": {
+            "atmosphere": "Your after-hours rotation of {{genre}} and {{artist}} sounds like cruising through sodium streetlights at 1 AM.",
+            "coordinates": "35.6762° N · AFTER HOURS",
+            "subtitle": "Wet asphalt, neon reflections, and zero speed limits.",
+            "title": "Midnight Rain-Lit Highway"
+          },
+          "rooftopSunset": {
+            "atmosphere": "Anchored by {{genre}} and {{artist}}, your year lived in that sweet spot where afternoon turns to electric evening.",
+            "coordinates": "40.7128° N · GOLDEN HOUR",
+            "subtitle": "City skyline glowing violet, speakers wide open at dusk.",
+            "title": "Golden-Hour Rooftop Terrace"
+          },
+          "sunriseCafe": {
+            "atmosphere": "You set the tone early — kicking off mornings with {{artist}} before the rest of the world hits play.",
+            "coordinates": "48.8566° N · GOLDEN MORNING",
+            "subtitle": "Warm espresso steam, golden window rays, and fresh momentum.",
+            "title": "Sunlit Corner Café at 7 AM"
+          },
+          "vinylLounge": {
+            "atmosphere": "{{n}} brand-new artists joined your rotation this year — pure late-evening record-shop discovery energy.",
+            "coordinates": "51.5072° N · DEEP CUTS",
+            "subtitle": "Warm tube amps, hidden B-sides, and stacks of fresh wax.",
+            "title": "Underground Crate-Digger Lounge"
+          }
+        },
+        "placeShort": {
+          "backstage": "Backstage Soundcheck Lounge",
+          "frontRow": "Front Row Center Under the Strobes",
+          "neonRain": "Neon Rain-Lit Late Night Drive",
+          "rooftop": "Golden-Hour Rooftop Listening Room",
+          "sunlitCounter": "Sunlit Coffee Counter at 7 AM",
+          "vinylCrate": "Underground Vinyl Crate Shop"
+        },
+        "quiz": {
+          "clue": "Hint: You pressed play {{plays}} times.",
+          "clueAlbum": "Hint: You pressed play {{plays}} times from \"{{album}}\"."
+        },
+        "season": {
+          "autumn": "Autumn",
+          "spring": "Spring",
+          "summer": "Summer",
+          "winter": "Winter"
+        },
+        "sonicNomad": {
+          "desc": "You wandered across {{artists}} distinct artists and {{albums}} albums without ever getting stuck in a rut.",
+          "tagline": "No single lane can hold your taste for long.",
+          "title": "The Sonic Nomad"
+        },
+        "soundStatus": {
+          "committed": "In a Serious Commitment",
+          "explorer": "Serial Explorer",
+          "hopelesslyDevoted": "Hopelessly Devoted",
+          "loyal": "Loyal to the Groove",
+          "options": "Keeping Options Open",
+          "situationship": "In a Midnight Situationship"
+        },
+        "soundStatusDetail": {
+          "committed": {
+            "description": "{{n}} days of showing up and pressing play on the shelf you actually own.",
+            "headline": "Steady with your favorites",
+            "headlineArtist": "Steady all year with {{artist}}"
+          },
+          "devoted": {
+            "description": "{{pct}}% of your entire year belonged to one artist. When you fall for a sound, nobody else even comes close.",
+            "headline": "All in on {{artist}}"
+          },
+          "explorer": {
+            "description": "You refused to settle down — welcoming {{n}} new artists into your library history for the very first time.",
+            "headline": "{{n}} brand-new obsessions",
+            "label": "Single & Exploring"
+          },
+          "nomad": {
+            "description": "Every week had a different vibe, a different lane, and zero fear of switching moods mid-commute.",
+            "headline": "{{n}} artists in rotation"
+          },
+          "situationship": {
+            "desc": "Your real soundtrack wakes up when the city goes quiet.",
+            "descArtist": "Your real soundtrack wakes up when the city goes quiet, usually with {{artist}} on repeat.",
+            "headline": "Only texting back after 10pm",
+            "label": "Midnight Situationship"
+          },
+          "triangle": {
+            "description": "You kept bouncing back and forth all year — {{plays}} plays vs. {{rivalPlays}} plays, and neither would let go.",
+            "headline": "Torn between {{artist}} & {{rival}}",
+            "label": "Love Triangle"
+          }
+        },
+        "timeComparison": {
+          "albums": "Enough music to spin roughly {{albums}} full albums back to back.",
+          "flights": "Roughly {{albums}} full vinyl albums spun front to back, or {{flights}} nonstop flights from New York to Tokyo.",
+          "hours_one": "That is {{formatted}} full hour with music in the room.",
+          "hours_other": "That is {{formatted}} full hours with music in the room."
+        },
+        "trait": {
+          "discovery": "Discovery Spark",
+          "discoveryValue": "{{n}} new acts",
+          "loyalty": "Top Artist Loyalty",
+          "rhythm": "Daily Rhythm",
+          "rhythmPerDay": "{{n}} plays/day",
+          "rhythmPlays": "{{n}} plays"
+        }
+      },
+      "soundtrack": {
+        "playContext": "Your Year"
+      },
+      "story": {
+        "albumNoTracks": "No owned tracks for {{album}} yet",
+        "albumPlayError": "Could not play that album",
+        "albumsKicker": "The albums you lived in",
+        "albumsNote": "Click an album to play it.",
+        "aroundHour": "Around {{hour}}",
+        "artistsFormatted": "{{formatted}} artists",
+        "aspectAria": "{{label}} {{ratio}}",
+        "autoPlay": "Auto-play",
+        "autoPlayAria": "Auto-play story",
+        "autoPlayPauseAria": "Pause story auto-play",
+        "autoPlaying": "Playing",
+        "back": "Back",
+        "backdropsOffAria": "Turn off music video backdrops",
+        "backdropsOnAria": "Turn on music video backdrops",
+        "biggestDayLede": "your biggest day — {{formatted}} plays",
+        "busiestDayKicker": "Your biggest day",
+        "calendarAria": "A calendar of your year: {{count}} days with music",
+        "calendarKicker": "Every day of it",
+        "calendarReadoutHint": "Hover any square to inspect that day",
+        "cardCopied": "Copied",
+        "cardCopy": "Copy",
+        "cardPreviewAria": "Your year card preview",
+        "cardRecordError": "Could not record the video.",
+        "cardRenderError": "Could not render the card.",
+        "cardRendering": "Rendering…",
+        "cardSaveImage": "Save image",
+        "cardSaved": "Saved",
+        "chaptersAria": "Story chapters",
+        "closeAria": "Close your year",
+        "customHeadlineAria": "Custom card headline",
+        "dayTitle": "{{date}}: {{detail}}",
+        "daysFormatted": "{{formatted}} days",
+        "daysWithMusicUnit": "days with music",
+        "discoveriesKicker": "You found them this year",
+        "discoveriesNote": "Artists whose very first play in your history landed inside this year.",
+        "discoveryNewPill": "NEW",
+        "dominantGenreBadge": "DOMINANT GENRE · {{share}}",
+        "done": "Done",
+        "emptyYear": "Nothing played in this window yet — once SoulSync has some listening history, your year shows up here.",
+        "factArtists": "artists",
+        "factDaysWithMusic": "days with music",
+        "factOfMusic": "of music",
+        "genreKicker": "Your sound",
+        "genreNote": "From the genres your library knows for the artists you played.",
+        "genreShareLede": "{{share}} of what you played",
+        "headlineDefault": "Default",
+        "headlineOnRepeat": "On Repeat All Year",
+        "headlineSoundtrack": "Soundtrack of {{year}}",
+        "headlineUnwrapped": "{{year}} Unwrapped",
+        "heroTitle": "Your Year in Listening",
+        "jumpToSlide": "Jump to {{label}}",
+        "legendCustomHeadline": "Custom Headline",
+        "legendLayout": "Layout",
+        "legendLess": "Less",
+        "legendMore": "More",
+        "legendNumbers": "Numbers",
+        "legendSize": "Size",
+        "legendSurfaceFinish": "Surface Finish",
+        "legendTheme": "Theme",
+        "loadError": "Could not read your year.",
+        "loading": "Reading your year…",
+        "loudestMonth": "{{label}} was your loudest month",
+        "mixtapeBrand": "HI-FI CHROME",
+        "mixtapeSideA": "SIDE A · TOP 5 ANTHEMS",
+        "monthArtistDot": " · {{artist}}",
+        "monthEmpty": "{{label}}: nothing played",
+        "monthLedBy": ", led by {{artist}}",
+        "monthPlays": "{{label}}: {{formatted}} plays",
+        "monthsKicker": "Month by month",
+        "mostlyArtist": "Mostly {{artist}}.",
+        "mute": "Mute",
+        "muteSoundtrackAria": "Mute your soundtrack",
+        "mvMuteAria": "Mute the music video",
+        "mvMuted": "MV muted",
+        "mvOff": "MVs Off",
+        "mvOn": "MVs On",
+        "mvSoundAria": "Play the music video with sound",
+        "mvSoundOn": "MV sound",
+        "next": "Next",
+        "nextSoundtrackAria": "Next soundtrack song",
+        "nothingPlayed": "nothing played",
+        "nowPlaying": "Now playing",
+        "openingLede": "Twelve months, one story. Let's go.",
+        "peakSessionBadge": "★ PEAK LISTENING SESSION",
+        "playAlbumAria": "Play {{album}}",
+        "playSoundtrack": "Play your soundtrack",
+        "playSoundtrackAria": "Play your soundtrack: {{title}}",
+        "playStory": "Play your story",
+        "playlistSave": "Save as playlist",
+        "playlistSaveError": "Could not save the playlist",
+        "playlistSaving": "Saving…",
+        "playlistSizeAria": "How many songs",
+        "playlistSizeChip": "Top {{size}}",
+        "playlistUpdate": "Update playlist",
+        "playsCount": "{{count}} plays",
+        "playsFormatted": "{{formatted}} plays",
+        "playsUnit": "plays",
+        "podiumAria": "Top 3 artist podium",
+        "quietDay": "quiet day",
+        "receiptPeek": "Receipt",
+        "receiptPeekAria": "Open your listening receipt",
+        "receiptPeekTitle": "View Listening Receipt",
+        "recordingProgress": "Recording {{progress}}% · Stop",
+        "remixAria": "Remix card style",
+        "remixLook": "Remix look",
+        "savePlaylistNote": "Your most played songs, in one playlist you can keep.",
+        "savePlaylistSavedNote": "{{name}} has your top {{count}} songs. Saving again updates it.",
+        "savePlaylistTitle": "Save your year as a playlist",
+        "saveVideo": "Save video",
+        "saveVideoAria": "Save your year as a video",
+        "shareOfYear": "{{percent}}% of your year",
+        "skipSoundtrackTitle": "Skip to next song in your year soundtrack",
+        "soundtrackAria": "Your soundtrack",
+        "statsLimitTitle": "Up to {{max}} fit on a card",
+        "stopRecordingAria": "Stop recording the video",
+        "streakKicker": "Your longest streak",
+        "streakRange": "From {{from}} to {{to}}.",
+        "streakUnit": "days in a row with music",
+        "studioKicker": "That was your year",
+        "studioTitle": "Keepsake Card Studio",
+        "toastPlaylistSaved": "Saved {{name}}: {{count}} songs",
+        "toastPlaylistUpdated": "Updated {{name}}: {{count}} songs",
+        "toggleArtwork": "Include artwork",
+        "toggleBadge": "Listening DNA stamp",
+        "toggleRunnersUp": "Name the runners-up",
+        "topArtistBadge": "👑 #1 ARTIST OF THE YEAR",
+        "topArtistKicker": "Your number one",
+        "topArtistMonthsNote": "Top artist in {{monthsOnTop}} of your {{totalMonths}} months.",
+        "topArtistsKicker": "Your top artists",
+        "topHourLede": "More than any other hour, that's when you pressed play.",
+        "topHourWithDayNote": "More than any other hour, you pressed play around {{hour}}.",
+        "topSongsKicker": "Your top songs",
+        "topTrackAllOn": " — all on {{first}}",
+        "topTrackBadge": "♪ #1 TRACK OF THE YEAR",
+        "topTrackFirstLast": " — first on {{first}}, most recently {{last}}",
+        "topTrackKicker": "On repeat",
+        "totalsKicker": "You listened",
+        "totalsTimesUnit": "times",
+        "unmute": "Unmute",
+        "unmuteSoundtrackAria": "Unmute your soundtrack",
+        "watchReel": "Watch reel",
+        "watchReelAria": "Watch your year reel",
+        "whenKicker": "When you listened"
+      },
+      "video": {
+        "calendarTitle": "{{formatted}} days with music",
+        "dayPlaysArtist": "{{formatted}} plays · mostly {{artist}}",
+        "errCannotRecord": "This browser cannot record video",
+        "errNoCanvas": "No canvas",
+        "genreSub": "{{percent}}% of what you played",
+        "heavyRotation": "The Heavy Rotation",
+        "kickerCalendar": "Every day of it",
+        "kickerMonths": "Month by month",
+        "kickerNumberOne": "Your number one",
+        "kickerOnRepeat": "On repeat",
+        "kickerPeakDay": "Your biggest day",
+        "kickerPersona": "Your listening DNA",
+        "kickerPlays": "You pressed play",
+        "kickerSound": "Your sound",
+        "kickerStreak": "Your longest streak",
+        "kickerTopArtists": "Your top artists",
+        "madeWith": "Made with SoulSync",
+        "monthsSub": "Your loudest month",
+        "monthsSubLed": "Your loudest month · led by {{artist}}",
+        "plays": "{{formatted}} plays",
+        "playsSub": "times · {{time}} of music",
+        "streakDays": "{{count}} days",
+        "streakSub": "in a row with music",
+        "title": "Your Year in Listening",
+        "watermark": "SOULSYNC · YEAR IN LISTENING"
+      }
+    },
+    "server": {
+      "listeningDetails": "Listening details",
+      "weekdayHour": "{{day}} {{hour}}",
+      "weekday": {
+        "0": "Sunday",
+        "1": "Monday",
+        "2": "Tuesday",
+        "3": "Wednesday",
+        "4": "Thursday",
+        "5": "Friday",
+        "6": "Saturday"
+      },
+      "yourYear": "Your {{year}}",
+      "yearReady": "Your {{year}} in listening is ready",
+      "nothingPlayed": "Nothing played this year to save",
+      "playlistDescription": "Your most played songs of {{year}}, from Your Year in Listening.",
+      "savePlaylistFailed": "Could not save the playlist",
+      "syncWorkerMissing": "Listening stats worker not initialized",
+      "sharedHistoryLocked": "The shared history's {{service}} account is the admin's to change. Connect your own {{service}} in My Accounts.",
+      "importerUnavailable": "{{service}} importer unavailable",
+      "connectListenbrainz": "Connect your ListenBrainz in My Accounts first",
+      "connectLastfm": "Connect your Last.fm in My Accounts first",
+      "historyReadFailed": "Could not read the imported history",
+      "rowsNotList": "rows must be a list",
+      "sendTooMany": "send at most {{limit}} plays at a time",
+      "storePlaysFailed": "Could not store these plays",
+      "finishImportFailed": "Could not finish the import",
+      "includeInStatsRequired": "include_in_stats is required",
+      "nothingImportedYet": "Nothing imported yet",
+      "saveThatFailed": "Could not save that",
+      "removeImportFailed": "Could not remove the import"
+    }
+  }
+}

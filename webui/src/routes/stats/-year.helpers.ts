@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { YearDay, YearInListening, YearSlideKind } from './-year.types';
 
 /**
@@ -25,10 +27,23 @@ export function minutesToDays(minutes: number): number {
  * from, so the crossover is deliberate rather than a formatting preference.
  */
 export function describeListeningTime(minutes: number): string {
-  if (!Number.isFinite(minutes) || minutes <= 0) return '0 minutes';
+  if (!Number.isFinite(minutes) || minutes <= 0)
+    return i18nT('stats.year.helpers.timeZero', { defaultValue: '0 minutes' });
   const days = minutesToDays(minutes);
-  if (days < 1) return `${Math.round(minutes).toLocaleString()} minutes`;
-  return `${days.toLocaleString()} ${days === 1 ? 'day' : 'days'}`;
+  if (days < 1) {
+    const rounded = Math.round(minutes);
+    return i18nT('stats.year.helpers.timeMinutes', {
+      count: rounded,
+      n: rounded.toLocaleString(dateLocale()),
+      defaultValue: '{{n}} minutes',
+    });
+  }
+  return i18nT('stats.year.helpers.timeDays', {
+    count: days,
+    n: days.toLocaleString(dateLocale()),
+    defaultValue_one: '{{n}} day',
+    defaultValue_other: '{{n}} days',
+  });
 }
 
 /** Bar height as a fraction of the tallest month, with a visible floor. */
@@ -54,7 +69,7 @@ export function formatStoryDate(iso: string | null | undefined): string | null {
   const [, y, m, d] = match;
   const date = new Date(Number(y), Number(m) - 1, Number(d));
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(dateLocale(), {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -65,11 +80,13 @@ export function formatStoryDate(iso: string | null | undefined): string | null {
 export function formatHour(hour: number | null | undefined): string | null {
   if (hour === null || hour === undefined) return null;
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
-  if (hour === 0) return 'midnight';
-  if (hour === 12) return 'noon';
-  const suffix = hour < 12 ? 'am' : 'pm';
+  if (hour === 0) return i18nT('stats.year.helpers.hourMidnight', { defaultValue: 'midnight' });
+  if (hour === 12) return i18nT('stats.year.helpers.hourNoon', { defaultValue: 'noon' });
   const twelve = hour % 12;
-  return `${twelve}${suffix}`;
+  const h24 = String(hour).padStart(2, '0');
+  return hour < 12
+    ? i18nT('stats.year.helpers.hourAm', { h: twelve, h24, defaultValue: '{{h}}am' })
+    : i18nT('stats.year.helpers.hourPm', { h: twelve, h24, defaultValue: '{{h}}pm' });
 }
 
 /**
@@ -207,7 +224,7 @@ export function buildCalendar(days: YearDay[], start: string, end: string): Year
       if (inYear && cursor.getDate() === 1 && cursor.getMonth() !== lastMonth) {
         months.push({
           week: weeks.length,
-          label: cursor.toLocaleDateString(undefined, { month: 'short' }),
+          label: cursor.toLocaleDateString(dateLocale(), { month: 'short' }),
         });
         lastMonth = cursor.getMonth();
       }

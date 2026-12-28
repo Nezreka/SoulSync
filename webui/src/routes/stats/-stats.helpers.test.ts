@@ -17,6 +17,7 @@ import {
   visibleStatsEnrichmentServices,
   periodSentence,
   statsRangePhrase,
+  weekdayLabels,
 } from './-stats.helpers';
 import { statsSearchSchema } from './-stats.types';
 
@@ -242,5 +243,15 @@ describe('statsRangePhrase', () => {
     expect(statsRangePhrase('7d')).toBe('in the last 7 days');
     expect(statsRangePhrase('12m')).toBe('in the last 12 months');
     expect(statsRangePhrase('all')).toBe('all time');
+  });
+});
+
+describe('weekday names', () => {
+  it('stay English whatever the browser locale is', () => {
+    // the English UI names its weekdays in English even on a non-English
+    // browser: dateLocale() answers undefined for en, so the weekday lookup
+    // pins en-US instead of letting Intl pick the host default
+    expect(weekdayLabels()).toEqual(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+    expect(formatPeakSlot(3, 21)).toBe('Wed 9pm');
   });
 });

@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { SoundtrackTrack } from './-year.soundtrack';
 import type { YearInListening, YearInListeningPayload } from './-year.types';
@@ -10,7 +11,12 @@ import { STATS_QUERY_KEY } from './-stats.api';
 export async function fetchYearInListening(): Promise<YearInListening> {
   const payload = await readJson<YearInListeningPayload>(apiClient.get('stats/year'));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load your year in listening');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.year.api.loadFailed', {
+          defaultValue: 'Failed to load your year in listening',
+        }),
+    );
   }
   const { success: _success, error: _error, ...year } = payload;
   return year;
@@ -41,7 +47,10 @@ export async function fetchAlbumPlayTracks(albumId: string | number): Promise<Pl
     apiClient.get(`stats/album-tracks/${albumId}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Could not load that album');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.year.api.albumFailed', { defaultValue: 'Could not load that album' }),
+    );
   }
   return payload.tracks ?? [];
 }
@@ -89,7 +98,11 @@ export async function saveYearPlaylist(size: 50 | 100): Promise<SavedYearPlaylis
   const data = (await res.json().catch(() => null)) as
     | (SavedYearPlaylist & { success: boolean; error?: string })
     | null;
-  if (!res.ok || !data?.success) throw new Error(data?.error || 'Could not save the playlist');
+  if (!res.ok || !data?.success)
+    throw new Error(
+      data?.error ||
+        i18nT('stats.year.api.savePlaylistFailed', { defaultValue: 'Could not save the playlist' }),
+    );
   return { id: data.id, name: data.name, track_count: data.track_count, created: data.created };
 }
 
