@@ -110,8 +110,7 @@ def _catalog_sync(row) -> None:
     try:
         if row and SL.is_playlist(row):
             from core.player import playlist_catalog as CAT
-            CAT.sync_playlist(get_database(), config_manager, int(row["profile_id"]),
-                              int(row["ref_id"]), origin=_reach()["url"] or None)
+            CAT.sync_playlist(get_database(), config_manager, int(row["profile_id"]), int(row["ref_id"]))
     except Exception:  # noqa: BLE001
         logger.debug("catalog sync after a link change failed", exc_info=True)
 

@@ -33,7 +33,8 @@ export interface ShareLinkAsk {
 }
 
 /** this playlist link's place in the MetaSync catalog: whether it is
- * published there, and the last word on a failed push */
+ * published there, and what the last push ran into. not published with a
+ * last_error: it may still be listed, and is being taken out */
 export interface ShareLinkCatalog {
   published: boolean;
   last_error: string | null;

@@ -14,6 +14,7 @@ import json
 import pytest
 
 from core.player import playlist_catalog as CAT
+from core.player import follow_origin as O
 from core.player import playlist_follows as F
 from core.player import share_links as SL
 from database.music_database import MusicDatabase
@@ -165,8 +166,22 @@ def test_unpublish_pushes_and_records(db, shelf, node):
     assert state["published"] is False
     (call,) = node.to("/local/catalog/unpublish")
     assert call["json"] == {"entry_key": CAT.entry_key(shelf["pid"], shelf["playlist_id"])}
-    # unpublishing clears the stored URL: nothing keeps the token around
-    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"])["share_url"] is None
+    # nothing keeps the token around
+    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"]) is None
+
+
+def test_a_deleted_profiles_playlists_go_too(db, shelf, node):
+    _link(db, shelf)
+    cfg = _config()
+    CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    assert db.delete_profile(shelf["pid"])
+    row = CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"])
+    assert row["published"] == 0 and row["share_url"] is None
+    node.calls.clear()
+    CAT.refresh_published(db, cfg)
+    (call,) = node.calls
+    assert call["url"].endswith("/unpublish") and call["json"]["entry_key"] == row["entry_key"]
+    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"]) is None
 
 
 def test_node_failure_records_last_error_and_the_intent_stands(db, shelf, monkeypatch):
@@ -174,7 +189,7 @@ def test_node_failure_records_last_error_and_the_intent_stands(db, shelf, monkey
     monkeypatch.setattr(CAT.requests, "request", Node(fail=True))
     state = CAT.set_published(db, _config(), shelf["pid"], shelf["playlist_id"], True,
                               origin="https://me.example")
-    assert state["published"] is True and state["last_error"] == "node_unreachable"
+    assert state["published"] is True and state["last_error"] == "MetaSync didn't answer"
 
 
 def test_no_metasync_no_intent(db, shelf, node):
@@ -187,6 +202,76 @@ def test_no_metasync_no_intent(db, shelf, node):
     assert CAT.configured(_config({"metasync.node_url": ""})) is False
 
 
+def test_a_link_from_home_is_nobody_elses(db, shelf, node):
+    """nobody out there can open the home network's address, and it's
+    nobody's business"""
+    _link(db, shelf)
+    with pytest.raises(CAT.CatalogError) as e:
+        CAT.set_published(db, _config(), shelf["pid"], shelf["playlist_id"], True)
+    assert e.value.code == "no_origin" and node.calls == []
+    outside = _config({"connect.remote_url": "https://me.example/"})
+    CAT.set_published(db, outside, shelf["pid"], shelf["playlist_id"], True)
+    (call,) = node.to("/local/catalog/publish")
+    assert call["json"]["share_url"].startswith("https://me.example/share/")
+
+
+def test_the_catalog_takes_what_is_sent(db, shelf, node):
+    """it turns the whole list away for one song it won't have"""
+    _link(db, shelf)
+    with db._get_connection() as conn:
+        conn.execute("UPDATE mirrored_playlist_tracks SET artist_name = '', duration_ms = 999999999 WHERE position = 0")
+        conn.execute("UPDATE mirrored_playlist_tracks SET track_name = ? WHERE position = 1", ("x" * 700,))
+        conn.execute("INSERT INTO mirrored_playlist_tracks (playlist_id, position, track_name, artist_name) "
+                     "VALUES (?, 2, ' ', 'Nobody')", (shelf["playlist_id"],))
+        conn.execute("UPDATE mirrored_playlists SET name = ?, description = ?", ("\U0001f3b5" * 150, "d" * 3000))
+        conn.commit()
+    CAT.set_published(db, _config(), shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    (call,) = node.to("/local/catalog/publish")
+    sent = call["json"]
+    assert [t["artist"] for t in sent["tracks"]] == ["Unknown artist", "Share Band"]
+    assert sent["tracks"][0]["duration_ms"] == 86_400_000 and len(sent["tracks"][1]["title"]) == 512
+    # it counts an emoji as two
+    assert sent["name"] == "\U0001f3b5" * 100 and len(sent["description"]) == 2000
+
+
+def test_what_could_not_be_taken_down_is_tried_again(db, shelf, monkeypatch):
+    _link(db, shelf)
+    cfg = _config()
+    up, down = Node(), Node(fail=True)
+    monkeypatch.setattr(CAT.requests, "request", up)
+    CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    monkeypatch.setattr(CAT.requests, "request", down)
+    state = CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], False)
+    assert state == {"published": False, "last_error": "MetaSync didn't answer"}
+    up.calls.clear()
+    monkeypatch.setattr(CAT.requests, "request", up)
+    CAT.refresh_published(db, cfg)
+    assert [c["url"].rsplit("/", 1)[1] for c in up.calls] == ["unpublish"]
+    assert CAT.state_of(db, shelf["pid"], shelf["playlist_id"]) == {"published": False, "last_error": None}
+    CAT.refresh_published(db, cfg)
+    assert len(up.calls) == 1
+
+
+def test_off_takes_with_no_metasync_to_ask(db, shelf, node):
+    _link(db, shelf)
+    CAT.set_published(db, _config(), shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    gone = _config({"metasync.node_url": ""})
+    assert CAT.set_published(db, gone, shelf["pid"], shelf["playlist_id"], False)["published"] is False
+    node.calls.clear()
+    CAT.refresh_published(db, gone)
+    assert node.calls == []
+    CAT.refresh_published(db, _config())
+    assert len(node.to("/local/catalog/unpublish")) == 1
+
+
+def test_a_refusal_is_said_in_words(db, shelf, monkeypatch):
+    _link(db, shelf)
+    monkeypatch.setattr(CAT.requests, "request", Node(status=502, payload={
+        "error": "pool MetaSync catalog publish failed: HTTP 400 {'error': 'invalid_catalog_entry'}"}))
+    state = CAT.set_published(db, _config(), shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    assert state["last_error"] == "the catalog refused it (400)"
+
+
 # ── keeping the catalog in step with the link ────────────────────────────
 
 def test_ending_a_link_unpublishes_it(db, shelf, node):
@@ -197,6 +282,25 @@ def test_ending_a_link_unpublishes_it(db, shelf, node):
     SL.end(db, row["id"])
     CAT.sync_playlist(db, cfg, shelf["pid"], shelf["playlist_id"])
     assert len(node.to("/local/catalog/unpublish")) == 1
+    # the next link is for whoever it's sent to: it isn't published by itself
+    _link(db, shelf)
+    CAT.sync_playlist(db, cfg, shelf["pid"], shelf["playlist_id"], origin="https://me.example")
+    CAT.refresh_published(db, cfg)
+    assert node.to("/local/catalog/publish") == [] and len(node.calls) == 1
+
+
+def test_losing_the_right_to_share_takes_it_down(db, shelf, node):
+    _link(db, shelf)
+    cfg = _config()
+    CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    from core import permission_store
+    tid = db.get_profile(shelf["pid"])["permission_template_id"] if "permission_template_id" in db.get_profile(shelf["pid"]) else None
+    change = {"set": {"share.links": False}}
+    permission_store.change_profile(db, db.get_profile(shelf["pid"]), {**change, "template_id": tid} if tid else change)
+    node.calls.clear()
+    CAT.refresh_published(db, cfg)
+    assert [c["url"].rsplit("/", 1)[1] for c in node.calls] == ["unpublish"]
+    assert CAT.state_of(db, shelf["pid"], shelf["playlist_id"])["published"] is False
 
 
 def test_rotating_republishes_with_the_new_address(db, shelf, node):
@@ -222,7 +326,7 @@ def test_an_unsealable_token_pulls_the_entry(db, shelf, node):
     node.calls.clear()
     CAT.sync_playlist(db, cfg, shelf["pid"], shelf["playlist_id"])
     assert len(node.to("/local/catalog/unpublish")) == 1
-    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"])["last_error"] == "legacy_link"
+    assert CAT.state_of(db, shelf["pid"], shelf["playlist_id"]) == {"published": False, "last_error": None}
 
 
 def test_an_unpublish_mid_sync_is_not_overwritten(db, shelf, monkeypatch):
@@ -232,7 +336,10 @@ def test_an_unpublish_mid_sync_is_not_overwritten(db, shelf, monkeypatch):
     cfg = _config()
     CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
 
+    asked = []
+
     def slow_node(method, url, headers=None, timeout=None, json=None, params=None):  # noqa: A002
+        asked.append(url.rsplit("/", 1)[1])
         if url.endswith("/local/catalog/publish"):
             CAT._save(db, shelf["pid"], shelf["playlist_id"], published=False,
                       share_url=None, last_error=None)
@@ -240,7 +347,9 @@ def test_an_unpublish_mid_sync_is_not_overwritten(db, shelf, monkeypatch):
 
     monkeypatch.setattr(CAT.requests, "request", slow_node)
     CAT.sync_playlist(db, cfg, shelf["pid"], shelf["playlist_id"])
-    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"])["published"] == 0
+    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"]) is None
+    # the push landed after their word: it's taken back
+    assert asked == ["publish", "unpublish"]
 
 
 def test_link_ops_use_the_short_timeout_and_search_the_long_one(db, shelf, monkeypatch):
@@ -251,10 +360,15 @@ def test_link_ops_use_the_short_timeout_and_search_the_long_one(db, shelf, monke
                         seen.append((url, timeout)) or _Resp(200, {"ok": True}))
     cfg = _config()
     CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    CAT.sync_playlist(db, cfg, shelf["pid"], shelf["playlist_id"])
+    CAT.refresh_published(db, cfg)
     CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], False)
     CAT.search_catalog(cfg, "x", 25, 0)
-    assert seen == [("http://node.test:8790/local/catalog/publish", CAT.WRITE_TIMEOUT),
-                    ("http://node.test:8790/local/catalog/unpublish", CAT.WRITE_TIMEOUT),
+    # the switch and a search are somebody's own wait, a link change isn't
+    assert seen == [("http://node.test:8790/local/catalog/publish", CAT.TIMEOUT),
+                    ("http://node.test:8790/local/catalog/publish", CAT.WRITE_TIMEOUT),
+                    ("http://node.test:8790/local/catalog/publish", CAT.REFRESH_TIMEOUT),
+                    ("http://node.test:8790/local/catalog/unpublish", CAT.TIMEOUT),
                     ("http://node.test:8790/local/catalog/search", CAT.TIMEOUT)]
     assert CAT.WRITE_TIMEOUT == 3.0 and CAT.TIMEOUT == 10.0
 
@@ -297,18 +411,34 @@ def test_search_entries_are_sanitized_and_annotated(db, shelf):
     assert cleaned["tracks"] == [{"title": "First", "artist": "Band", "album": "Album",
                                   "duration_ms": 1000}]
     # following that link (the ordinary flow) flips the annotation
-    origin, token = F.parse_link(cleaned["share_url"])
-    F.add(db, pid, origin=origin, token=token, mode="stream", name="Road Songs", source=None,
-          origin_fingerprint=None, claimed=False, playlist_id=None,
-          follow_key=F.follow_key(origin, token), track_count=1)
+    origin, token = O.parse_link(cleaned["share_url"])
+    F.add(db, pid, origin=origin, token=token, claimed=False,
+          found={"mode": "stream", "name": "Road Songs", "source": None, "server": None, "songs": []})
     assert _clean_entry(db, pid, _entry())["already_followed"] is True
+
+
+def test_the_catalogs_times_are_read(db, shelf):
+    """MetaSync says them as text"""
+    from api.playlist_catalog import _clean_entry
+    entry = _clean_entry(db, shelf["pid"], _entry(published_at="2026-12-28T19:00:00.000Z", updated_at="yesterday"))
+    assert entry["published_at"] == 1798484400 and entry["updated_at"] is None
+    assert _clean_entry(db, shelf["pid"], _entry(updated_at=1e300))["updated_at"] is None
+
+
+def test_this_servers_own_are_known(db, shelf):
+    from api.playlist_catalog import _clean_entry
+    _row, token = _link(db, shelf)
+    mine = _clean_entry(db, shelf["pid"], _entry(share_url=f"https://me.example/share/{token}"))
+    assert mine["from_here"] is True
+    assert _clean_entry(db, shelf["pid"], _entry())["from_here"] is False
 
 
 def test_malformed_entries_are_dropped(db, shelf):
     from api.playlist_catalog import _clean_entry
     pid = shelf["pid"]
     for bad in (None, "nope", {}, _entry(share_url="not a link"), _entry(share_url=None),
-                _entry(share_url="https://127.0.0.1/share/tok1234567890abcd")):
+                *(_entry(share_url=f"https://{at}/share/tok1234567890abcd") for at in (
+                    "127.0.0.1", "192.168.1.1", "[::1]", "[fd00::1]", "localhost", "router", "nas.local"))):
         assert _clean_entry(db, pid, bad) is None
     # odd fields are coerced, not served raw, and the track list is capped in shape
     cleaned = _clean_entry(db, pid, _entry(name={"x": 1}, track_count="lots",

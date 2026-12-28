@@ -1394,10 +1394,18 @@ A playlist link from someone else's SoulSync, followed by a profile here. Needs 
 
 - `GET /api/playlist-follows`: `{follows: [{id, name, mode, origin, origin_fingerprint, claimed, playlist_id, state, track_count, last_synced_at, created_at}]}`, yours. `mode` is `mirror` (it's a playlist here, `playlist_id`, with source `shared`) or `stream`. `state` is how the last look at it went: `ok`, `unreachable`, `claimed` (another server took it), `clock` (yours is off), `gone` or `unreadable` (add the link again).
 - `POST /api/playlist-follows/preview` with `{url}`: `{preview: {name, mode, count, source, origin, origin_fingerprint, following, allowed}}`. Nothing is kept. `following` is the follow you already have, `allowed` whether you may.
-- `POST /api/playlist-follows` with `{url, claim?}`: `201 {follow}`. `claim: true` asks the other server to let only this one follow it. `400 bad_link`, `403 claimed`, `404 gone`, `502 unreachable`.
+- `POST /api/playlist-follows` with `{url, claim?, from_catalog?}`: `201 {follow}`. `from_catalog: true` for a link out of the catalog: it never leads to a server on your own network, not for an admin either. `claim: true` asks the other server to let only this one follow it. `400 bad_link`, `403 claimed`, `404 gone`, `502 unreachable`.
 - `POST /api/playlist-follows/<id>/sync`: read it again now: `{follow, problem}`, `problem` null or why it couldn't be. The daily refresh does the same.
 - `DELETE /api/playlist-follows/<id>`: stop. A copied playlist stays as one of your own. Deleting that playlist stops it too.
 - A `stream` one, also with a paired player's token: `GET /api/playlist-follows/<id>/songs` is `{follow, description, songs: [{id, title, artist, album, duration_ms}]}` as it is over there now, `id` null for what can't play. `GET .../songs/<song>` is `{url, mime, duration, loudness, from}`, and `url` (`.../songs/<song>/sound`) is the sound, with ranges.
+
+#### The playlist catalog
+
+Playlists published to MetaSync, for anyone with a SoulSync server to find. For someone signed in: a device's token does neither.
+
+- `POST /api/playlist-catalog/publish` with `{playlist_id, published}`: your own playlist, in or out. Needs `share.links`, and going in needs a live link. `{catalog: {published, last_error}}`. `last_error` is what the last try ran into; it's tried again every day, and with `published` false it may still be listed until then. `409 no_live_link`, `409 legacy_link` (made before 3.7.6: rotate it once), `409 no_origin` (this server has no address outside), `400 metasync_not_configured`.
+- `GET /api/playlist-catalog/search?q=&limit=&offset=`: `{configured, results: [{entry_key, publisher_fingerprint, name, description, owner_name, server_name, mode, track_count, tracks, share_url, published_at, updated_at, already_followed, from_here}], error?}`. Needs `music.access`. Follow one with its `share_url` (above).
+- In `GET /api/share-links`, a playlist link has `catalog`, the same `{published, last_error}`. Ending the link takes the playlist out for good; a new address (`rotate`) keeps it in.
 
 #### Album order
 

@@ -336,6 +336,12 @@ Give someone with no account one film, show, season, episode, album or song. Ope
 
 It shows the playlist as it is now, so a song you add today is there today. In **Player Settings > Shared links**, **New link** swaps the address for a new one: the old address, and whatever was playing from it, stops. Sharing the same playlist again also ends the link before it.
 
+### Publish a playlist to the catalog
+
+With MetaSync connected, a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
+
+To find one, open **Music > Playlists > Catalog** in the player and search by playlist, person, artist or song.
+
 ### Follow a playlist from another server
 
 Got a playlist link from someone who runs their own SoulSync? In the player, **Music > Playlists > Shared > Add by link** and paste it. SoulSync shows what it is before you follow it.

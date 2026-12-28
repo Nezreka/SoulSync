@@ -92,11 +92,13 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
   const made = make.data;
   const problem = make.error ?? end.error;
   const links = useQuery({ ...shareLinksQuery(), enabled: playlist });
+  // the list knows what has changed since the link was made
   const standing =
-    made?.link ??
-    links.data?.find(
-      (l) => l.persistent && l.state !== 'ended' && String(l.ref_id ?? '') === ask.id,
-    );
+    links.data?.find((l) =>
+      made
+        ? l.id === made.link.id
+        : l.persistent && l.state !== 'ended' && String(l.ref_id ?? '') === ask.id,
+    ) ?? made?.link;
 
   return (
     <Sheet
@@ -212,26 +214,31 @@ function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLi
     mutationFn: (on: boolean) => setCatalogPublished(playlistId, on),
     onSuccess: () => {
       setError(null);
-      void queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+      // pending until the list says it too: the box never jumps back
+      return queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
     },
     onError: async (e) => {
       setError(await refusalText(e, "Couldn't change the catalog listing."));
     },
   });
+  const problem = link.catalog?.last_error;
   return (
     <div className={c.catalog}>
       <label className={c.catalogRow}>
         <input
           type="checkbox"
-          checked={published}
+          checked={toggle.isPending ? toggle.variables : published}
           disabled={toggle.isPending}
           onChange={(e) => toggle.mutate(e.target.checked)}
         />
         <span>
           Publish to the MetaSync catalog
           <small>
-            Other SoulSync servers can find this playlist in their catalog and follow it. The link
-            itself does not change.
+            It becomes public: anyone with a SoulSync server can find it, and sees its songs, your
+            name here, and this server's name and address.
+            {link.mode === 'stream' ? (
+              <b> This link plays, so anyone who finds it can listen from your server.</b>
+            ) : null}
           </small>
         </span>
       </label>
@@ -239,10 +246,10 @@ function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLi
         <p className={c.warn} role="alert">
           {error}
         </p>
-      ) : link.catalog?.last_error ? (
+      ) : problem && !toggle.isPending ? (
         <p className={c.warn} role="status">
-          The catalog could not be reached last time ({link.catalog.last_error}). It will be tried
-          again.
+          {published ? `It isn't in the catalog yet: ` : `It may still be in the catalog: `}
+          {problem}. SoulSync tries again every day.
         </p>
       ) : null}
     </div>

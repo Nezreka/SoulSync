@@ -80,7 +80,7 @@ describe('Catalog search', () => {
       expect(sent).toContainEqual([
         'POST',
         '/api/playlist-follows',
-        { url: 'https://them.example/share/tok123', claim: false },
+        { url: 'https://them.example/share/tok123', claim: false, from_catalog: true },
       ]),
     );
   });
@@ -89,8 +89,9 @@ describe('Catalog search', () => {
     wrap(<CatalogSearch />);
     await ask();
     expect(await screen.findByText('Live Wire')).toBeTruthy();
-    const following = screen.getByRole('button', { name: 'Following' }) as HTMLButtonElement;
-    expect(following.disabled).toBe(true);
+    expect(screen.getByText('Following')).toBeTruthy();
+    // the other one's
+    expect(screen.getAllByRole('button', { name: 'Follow' })).toHaveLength(1);
   });
 
   it('follows a stream entry without claiming it: a catalog follow never claims', async () => {
@@ -103,7 +104,7 @@ describe('Catalog search', () => {
       expect(sent).toContainEqual([
         'POST',
         '/api/playlist-follows',
-        { url: 'https://them.example/share/tok123', claim: false },
+        { url: 'https://them.example/share/tok123', claim: false, from_catalog: true },
       ]),
     );
   });

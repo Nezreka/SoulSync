@@ -780,6 +780,8 @@ Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste i
 - When the link has ended, or their server is off, the card says so. A playlist that was copied keeps all its songs.
 - **Stop following** in a card's \u22ef menu lets go of the link. A copied playlist stays as one of your own.
 - An admin can follow a server at home or on the same Tailscale network. Everyone else needs an address that works from outside.
+
+**The catalog.** With MetaSync connected, **Music \u2192 Playlists \u2192 Catalog** finds playlists other servers published: search by playlist, person, artist or song, look through the songs, and follow. To put one of yours in, share it and tick **Publish to the MetaSync catalog**. It's public then: people see its songs, your name here, and this server's name and address, and a **Play from here** link lets them listen from your server. Untick it or end the link and it's taken out.
 `
         },
         {

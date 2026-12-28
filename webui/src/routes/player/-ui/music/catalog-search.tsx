@@ -21,7 +21,7 @@ function EntryRow({ entry }: { entry: CatalogEntry }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const follow = useMutation({
-    mutationFn: () => createFollow(entry.share_url, false),
+    mutationFn: () => createFollow(entry.share_url, false, true),
     onSuccess: async () => {
       notify(`Following ${entry.name}.`);
       await Promise.all([
@@ -56,10 +56,10 @@ function EntryRow({ entry }: { entry: CatalogEntry }) {
               {open ? 'Hide songs' : 'Show songs'}
             </button>
           ) : null}
-          {entry.already_followed ? (
-            <button type="button" className={f.act} disabled data-nav>
-              Following
-            </button>
+          {entry.from_here ? (
+            <span className={f.about}>From this server</span>
+          ) : entry.already_followed ? (
+            <span className={f.about}>Following</span>
           ) : (
             <button
               type="button"

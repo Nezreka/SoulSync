@@ -268,4 +268,54 @@ describe('Publish to the catalog', () => {
       ]),
     );
   });
+
+  const plink = (more: object) => ({
+    ...LINK,
+    id: 7,
+    kind: 'playlist',
+    title: 'Admin Mix',
+    mode: 'mirror',
+    persistent: true,
+    state: 'live',
+    ref_id: 9,
+    catalog: { published: false, last_error: null },
+    ...more,
+  });
+
+  it('shows a link just made as published once it is', async () => {
+    links = [];
+    made = {
+      link: plink({}),
+      url: 'https://me.example/share/abc',
+      reach: 'anywhere',
+      no_login: false,
+    };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    fireEvent.click(await screen.findByText('Make the link'));
+    const box = () => screen.getByLabelText<HTMLInputElement>(/Publish to the MetaSync catalog/);
+    await waitFor(() => expect(box().checked).toBe(false));
+    links = [plink({ catalog: { published: true, last_error: null } })];
+    fireEvent.click(box());
+    await waitFor(() => expect(sent.at(-1)?.[1]).toBe('/api/playlist-catalog/publish'));
+    await waitFor(() => {
+      expect(box().disabled).toBe(false);
+      expect(box().checked).toBe(true);
+    });
+  });
+
+  it('says who can listen, and when a listing is not gone yet', async () => {
+    links = [
+      plink({
+        mode: 'stream',
+        catalog: { published: false, last_error: "MetaSync didn't answer" },
+      }),
+    ];
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    expect(await screen.findByText(/can listen from your server/)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toMatch(
+      /may still be in the catalog: MetaSync didn't answer/,
+    );
+  });
 });

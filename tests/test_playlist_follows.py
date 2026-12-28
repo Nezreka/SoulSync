@@ -423,6 +423,21 @@ def test_looking_at_a_link_makes_nothing(shelf, member, net):
     assert _follows(member) == []
 
 
+def test_a_link_from_the_catalog_never_leads_home(shelf, monkeypatch):
+    """an admin may follow a server in the house, but not on a stranger's word"""
+    asked = []
+
+    def read(origin, token, *, identity=None, home):
+        asked.append(home)
+        raise O.NotRead(O.UNREACHABLE)
+
+    monkeypatch.setattr(O, "read_list", read)
+    link = {"url": "http://h.test/share/" + "x" * 32}
+    for body in (link, {**link, "from_catalog": True}):
+        assert _as(1).post("/api/playlist-follows", json=body).status_code == 502
+    assert asked == [True, False]
+
+
 @pytest.mark.parametrize("text", ["", "hello", "http://h.test/share/", "x" * 32, "http://a:b@h.test/share/" + "x" * 32,
                                   "ftp://h.test/share/" + "x" * 32, "http://h.test/share/" + "x" * 20 + "/../../api",
                                   "http://h.test:port/share/" + "x" * 32, None, 7])

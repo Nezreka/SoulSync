@@ -11,6 +11,12 @@ standing with ``last_error`` saying what happened. the one hard failure
 is no MetaSync at all (no node address): then nothing is recorded,
 because there is nowhere a catalog could come from.
 
+taking a playlist out is a promise: a row that's off but still has a
+``last_error`` may still be listed somewhere, and is asked for again
+every day until it's gone. a link that ended (or fell) takes its listing
+with it for good: the next link is somebody's own to hand out, and goes
+in the catalog only when its maker says so again.
+
 the share URL a publish carries is rebuilt from the link's sealed
 token (core/player/share_links.py seals playlist tokens for exactly
 this). a link made before sealing has none: publishing it asks its
@@ -20,6 +26,7 @@ maker to turn it once, which seals a fresh token.
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,24 +39,35 @@ logger = get_logger("player.playlist_catalog")
 
 TIMEOUT = 10.0
 # link changes (publish/unpublish) run inside a person's request, so
-# they get a short leash; a search is the asker's own wait and keeps 10s
+# they get a short leash; a search is the asker's own wait and keeps 10s,
+# and so does the switch itself
 WRITE_TIMEOUT = 3.0
+# the daily pass keeps nobody waiting: (to find the node, to hear from it)
+REFRESH_TIMEOUT = (3.0, 60.0)
 
 # node error codes a person would not understand, said in words instead;
 # unknown codes are kept as-is
 ERROR_WORDS = {
     "no_pool_configured": "the catalog pool is not set up on the MetaSync node yet",
     "metasync_not_configured": "MetaSync isn't set up on this server yet",
+    "node_unreachable": "MetaSync didn't answer",
 }
 
 
 def _err(answer: Dict[str, Any]) -> str:
     """the node's failure as last_error should store it"""
     code = str(answer.get("error") or "node_unreachable")
-    return ERROR_WORDS.get(code, code)
+    # the node hands a pool's refusal on whole, address and body
+    refused = re.search(r"failed: HTTP (\d+)", code)
+    if refused:
+        return f"the catalog refused it ({refused[1]})"
+    return ERROR_WORDS.get(code, code[:200])
+
+
 LEGACY_WORDS = ("This link was made before catalog publishing existed. "
                 "Turn it for a new link once (Settings, Shared links, New link), then publish again.")
 NOT_CONFIGURED = "metasync_not_configured"
+TAKING_DOWN = "it's being taken out"
 
 
 def ensure_tables(cursor) -> None:
@@ -89,7 +107,7 @@ def configured(config: Any) -> bool:
     return bool(_node(config)[0])
 
 
-def _call(config: Any, method: str, path: str, *, timeout: float = TIMEOUT,
+def _call(config: Any, method: str, path: str, *, timeout: Any = TIMEOUT,
           **kw: Any) -> Tuple[bool, Dict[str, Any]]:
     """one ask of the node: (ok, its answer). never raises"""
     node_url, local_key = _node(config)
@@ -113,13 +131,13 @@ def _call(config: Any, method: str, path: str, *, timeout: float = TIMEOUT,
     return True, parsed
 
 
-def publish_entry(config: Any, payload: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
-    return _call(config, "POST", "/local/catalog/publish", json=payload, timeout=WRITE_TIMEOUT)
+def publish_entry(config: Any, payload: Dict[str, Any], *,
+                  timeout: Any = WRITE_TIMEOUT) -> Tuple[bool, Dict[str, Any]]:
+    return _call(config, "POST", "/local/catalog/publish", json=payload, timeout=timeout)
 
 
-def unpublish_entry(config: Any, key: str) -> Tuple[bool, Dict[str, Any]]:
-    return _call(config, "POST", "/local/catalog/unpublish", json={"entry_key": key},
-                 timeout=WRITE_TIMEOUT)
+def unpublish_entry(config: Any, key: str, *, timeout: Any = WRITE_TIMEOUT) -> Tuple[bool, Dict[str, Any]]:
+    return _call(config, "POST", "/local/catalog/unpublish", json={"entry_key": key}, timeout=timeout)
 
 
 def search_catalog(config: Any, q: str, limit: int, offset: int) -> Tuple[bool, Dict[str, Any]]:
@@ -135,12 +153,10 @@ _SELECT = f"SELECT {', '.join(_COLUMNS)} FROM playlist_catalog"  # noqa: S608 - 
 
 
 def _rows(db, tail: str, args: tuple = ()) -> List[Dict[str, Any]]:
-    try:
-        with db._get_connection() as conn:
-            return [dict(zip(_COLUMNS, tuple(r), strict=True))
-                    for r in conn.execute(f"{_SELECT} {tail}", args).fetchall()]
-    except Exception:  # noqa: BLE001 - a db without the table yet reads as empty
-        return []
+    # a db too busy to answer is not an empty one: whoever asked says so
+    with db._get_connection() as conn:
+        return [dict(zip(_COLUMNS, tuple(r), strict=True))
+                for r in conn.execute(f"{_SELECT} {tail}", args).fetchall()]
 
 
 def for_playlist(db, profile_id: int, playlist_id: int) -> Optional[Dict[str, Any]]:
@@ -187,6 +203,18 @@ def _live_link(db, profile_id: int, playlist_id: int) -> Optional[Dict[str, Any]
     return None
 
 
+# what the catalog takes (MetaSync, src/sin/logic.ts). it turns the whole
+# list away for one song it won't have, and lists from YouTube are full of
+# songs with no artist
+MOST_SONGS = 5000
+LONGEST_SONG_MS = 86_400_000
+
+
+def _cut(value: Any, most: int) -> str:
+    """at most this long, counted the way the catalog counts (an emoji is two)"""
+    return str(value or "").strip().encode("utf-16-le", "ignore")[:2 * most].decode("utf-16-le", "ignore").strip()
+
+
 def build_payload(db, row: Dict[str, Any], share_url: str) -> Dict[str, Any]:
     """the publish body for one standing link, from its live metadata"""
     # for_server: on current dev the track ids (the mbid among them) are
@@ -194,13 +222,18 @@ def build_payload(db, row: Dict[str, Any], share_url: str) -> Dict[str, Any]:
     meta = SL.playlist_metadata(db, row, for_server=True)
     tracks = []
     for t in meta.get("tracks") or []:
-        track: Dict[str, Any] = {"title": t.get("title") or "", "artist": t.get("artist") or "",
-                                 "album": t.get("album") or "",
-                                 "duration_ms": int(t.get("duration_ms") or 0)}
-        mbid = (t.get("ids") or {}).get("musicbrainz_id")
-        if mbid:
-            track["mbid"] = str(mbid)
+        title = _cut(t.get("title"), 512)
+        if not title:
+            continue
+        track: Dict[str, Any] = {"title": title, "artist": _cut(t.get("artist"), 512) or "Unknown artist",
+                                 "album": _cut(t.get("album"), 512),
+                                 "duration_ms": min(max(0, int(t.get("duration_ms") or 0)), LONGEST_SONG_MS)}
+        mbid = str((t.get("ids") or {}).get("musicbrainz_id") or "")
+        if 0 < len(mbid) <= 64:
+            track["mbid"] = mbid
         tracks.append(track)
+        if len(tracks) >= MOST_SONGS:
+            break
     try:
         profile = db.get_profile(int(row["profile_id"])) or {}
         owner = str(profile.get("name") or "")
@@ -213,9 +246,26 @@ def build_payload(db, row: Dict[str, Any], share_url: str) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001 - a name is decoration on the entry
         server = ""
     return {"entry_key": entry_key(int(row["profile_id"]), int(row["ref_id"])),
-            "name": meta.get("name") or "", "description": meta.get("description") or "",
-            "owner_name": owner, "server_name": server or "SoulSync",
+            "name": _cut(meta.get("name"), 200) or "Untitled playlist",
+            "description": _cut(meta.get("description"), 2000),
+            "owner_name": _cut(owner, 120) or "Someone", "server_name": _cut(server, 120) or "SoulSync",
             "mode": row.get("mode"), "tracks": tracks, "share_url": share_url}
+
+
+def public_address(db, config: Any) -> Optional[str]:
+    """this server's address as the world has it, None when it has none. a
+    link made at home carries the home network's, and that's no use to
+    anyone out there and nobody's business"""
+    try:
+        from core.connect import rendezvous as RV
+        from core.connect.addresses import configured as addresses
+        own = addresses(lambda key, default=None: _get(config, key, default))["remote_url"] or ""
+        if own.startswith("https://"):
+            return own.rstrip("/")
+        return RV.public_address(lambda: db, config) or None
+    except Exception:  # noqa: BLE001 - not known is said as not known
+        logger.debug("this server's address isn't known", exc_info=True)
+        return None
 
 
 def _share_url(row: Dict[str, Any], origin: Optional[str],
@@ -245,72 +295,90 @@ def set_published(db, config_manager: Any, profile_id: int, playlist_id: int, on
     """record the intent and push it to the node, best-effort.
 
     returns the catalog state {published, last_error}.
-    raises CatalogError when MetaSync isn't configured at all, or when
-    turning on has no live link (or only a legacy, unsealed one)"""
+    raises CatalogError when turning on has no MetaSync to go through, no
+    live link (or only a legacy, unsealed one), or no address outside.
+    turning off always takes"""
+    prior = for_playlist(db, profile_id, playlist_id)
+    if not on:
+        if prior is None:
+            return state_of(db, profile_id, playlist_id)
+        return _take_down(db, config_manager, profile_id, playlist_id, timeout=TIMEOUT)
     if not configured(config_manager):
         raise CatalogError(NOT_CONFIGURED,
                            "MetaSync isn't set up on this server yet. An admin can connect it "
                            "in Settings, under Connections, MetaSync.")
-    key = entry_key(profile_id, playlist_id)
-    prior = for_playlist(db, profile_id, playlist_id)
-    if not on:
-        ok, answer = unpublish_entry(config_manager, key)
-        # the stored URL goes with the listing: it carries the token, and
-        # nothing outside this module may rebuild from a stale copy
-        return _save(db, profile_id, playlist_id, published=False, share_url=None,
-                     last_error=None if ok else _err(answer))
     row = _live_link(db, profile_id, playlist_id)
     if row is None:
         raise CatalogError("no_live_link", "Make a share link for this playlist first, then publish it.")
     if SL.token_of(None, row) is None:
         raise CatalogError("legacy_link", LEGACY_WORDS)
-    share_url = _share_url(row, origin, prior["share_url"] if prior else None)
+    share_url = _share_url(row, origin or public_address(db, config_manager), None)
     if not share_url:
-        raise CatalogError("no_origin", "This server's address isn't known, so the link can't be published yet.")
+        raise CatalogError("no_origin", "This server can't be reached from outside yet, so nobody could follow it. "
+                                        "An admin can set that up in Settings, under Devices.")
     payload = build_payload(db, row, share_url)
-    ok, answer = publish_entry(config_manager, payload)
+    ok, answer = publish_entry(config_manager, payload, timeout=TIMEOUT)
     return _save(db, profile_id, playlist_id, published=True, share_url=share_url,
                  last_error=None if ok else _err(answer),
                  published_at=time.time() if ok else None)
 
 
+def _take_down(db, config_manager: Any, profile_id: int, playlist_id: int, *,
+               timeout: Any = WRITE_TIMEOUT) -> Dict[str, Any]:
+    """out of the catalog, and it stays wanted out: what can't be taken
+    down now is tried again every day (refresh_published)"""
+    # written down first: a push on its way sees it and takes itself back.
+    # the stored URL goes with the listing: it carries the token
+    _save(db, profile_id, playlist_id, published=False, share_url=None, last_error=TAKING_DOWN)
+    ok, answer = unpublish_entry(config_manager, entry_key(profile_id, playlist_id), timeout=timeout)
+    if not ok:
+        return _save(db, profile_id, playlist_id, published=False, share_url=None, last_error=_err(answer))
+    with db._get_connection() as conn:
+        conn.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? AND published = 0",
+                     (int(profile_id), int(playlist_id)))
+        conn.commit()
+    return state_of(db, profile_id, playlist_id)
+
+
+def profile_deleted(cursor, profile_id: int) -> None:
+    """its playlists leave the catalog too, at the next daily pass: a row
+    that went with its person could never be taken down"""
+    cursor.execute("UPDATE playlist_catalog SET published = 0, share_url = NULL, last_error = ? WHERE profile_id = ?",
+                   (TAKING_DOWN, int(profile_id)))
+
+
 def sync_playlist(db, config_manager: Any, profile_id: int, playlist_id: int,
-                  *, origin: Optional[str] = None) -> None:
+                  *, origin: Optional[str] = None, timeout: Any = WRITE_TIMEOUT) -> None:
     """re-push one playlist's desired state. best-effort, never raises"""
     try:
         row = for_playlist(db, profile_id, playlist_id)
-        if row is None or not configured(config_manager):
+        if row is None:
             return
-        key = entry_key(profile_id, playlist_id)
-        link = _live_link(db, profile_id, playlist_id)
         if not row["published"]:
+            if row["last_error"]:
+                _take_down(db, config_manager, profile_id, playlist_id, timeout=timeout)
             return
-        if link is None:
-            ok, answer = unpublish_entry(config_manager, key)
-            _save(db, profile_id, playlist_id, published=True, share_url=row["share_url"],
-                  last_error=None if ok else _err(answer))
-            return
-        share_url = _share_url(link, origin, row["share_url"])
-        if not share_url:
-            # the token can't be unsealed, so the link it names is dead:
-            # pull the entry rather than leave the node advertising it
-            ok, answer = unpublish_entry(config_manager, key)
-            _save(db, profile_id, playlist_id, published=True, share_url=row["share_url"],
-                  last_error="legacy_link" if ok else _err(answer))
-            return
+        link = _live_link(db, profile_id, playlist_id)
         try:
-            payload = build_payload(db, link, share_url)
-        except Exception:  # noqa: BLE001 - the playlist is gone: same pull
-            logger.debug("catalog payload failed for playlist %s", playlist_id, exc_info=True)
-            ok, answer = unpublish_entry(config_manager, key)
-            _save(db, profile_id, playlist_id, published=True, share_url=row["share_url"],
-                  last_error=None if ok else _err(answer))
+            # its maker may not share any more, or the playlist is gone
+            if link is not None:
+                SL.standing(db, link)
+        except SL.Shut:
+            link = None
+        # a token that can't be unsealed names no link either
+        share_url = _share_url(link, origin or public_address(db, config_manager), row["share_url"]) if link else None
+        if not share_url:
+            _take_down(db, config_manager, profile_id, playlist_id, timeout=timeout)
             return
-        ok, answer = publish_entry(config_manager, payload)
-        # the node call above is slow: if the owner unpublished while it
-        # was in flight, their word stands and this push is not recorded
+        if not configured(config_manager):
+            return
+        payload = build_payload(db, link, share_url)
+        ok, answer = publish_entry(config_manager, payload, timeout=timeout)
+        # the node call above is slow: if the owner unpublished while it was
+        # in flight, their word stands. this push may have landed after theirs
         fresh = for_playlist(db, profile_id, playlist_id)
         if fresh is None or not fresh["published"]:
+            _take_down(db, config_manager, profile_id, playlist_id, timeout=timeout)
             return
         _save(db, profile_id, playlist_id, published=True, share_url=share_url,
               last_error=None if ok else _err(answer),
@@ -320,14 +388,18 @@ def sync_playlist(db, config_manager: Any, profile_id: int, playlist_id: int,
 
 
 def refresh_published(db, config_manager: Any) -> None:
-    """re-push every published playlist. best-effort, never raises"""
+    """re-push every published playlist, and take down what still has to
+    go. best-effort, never raises"""
+    if not configured(config_manager):
+        return
     try:
-        for row in _rows(db, "WHERE published = 1"):
-            sync_playlist(db, config_manager, int(row["profile_id"]), int(row["playlist_id"]))
+        for row in _rows(db, "WHERE published = 1 OR last_error IS NOT NULL"):
+            sync_playlist(db, config_manager, int(row["profile_id"]), int(row["playlist_id"]),
+                          timeout=REFRESH_TIMEOUT)
     except Exception:  # noqa: BLE001
         logger.debug("catalog refresh failed", exc_info=True)
 
 
 __all__ = ["CatalogError", "LEGACY_WORDS", "NOT_CONFIGURED", "build_payload", "configured",
-           "ensure_tables", "entry_key", "for_playlist", "publish_entry", "refresh_published",
+           "ensure_tables", "entry_key", "for_playlist", "profile_deleted", "public_address", "publish_entry", "refresh_published",
            "search_catalog", "set_published", "state_of", "sync_playlist", "unpublish_entry"]

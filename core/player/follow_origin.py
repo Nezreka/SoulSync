@@ -97,6 +97,16 @@ def _allowed(address: str, home: bool) -> bool:
     return ip.is_global or home
 
 
+def outside(origin: str) -> bool:
+    """could be a server out there: a name, or an address on the internet"""
+    host = (urlsplit(origin).hostname or "").lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return "." in host and not host.endswith((".local", ".localhost", ".lan", ".internal", ".home.arpa"))
+    return _allowed(host, False)
+
+
 def _addresses(host: str) -> List[str]:
     try:
         return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)})

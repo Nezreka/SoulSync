@@ -15,11 +15,12 @@ playlist_catalog.py).
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone
 
 from flask import Blueprint, g, jsonify, request
 
-from core.connect.device_access import device_playback
-from core.permissions import requires, signed_in
+from core.permissions import requires
+from core.player import follow_origin as O
 from core.player import playlist_catalog as CAT
 from core.player import playlist_follows as F
 from core.player import share_links as SL
@@ -48,12 +49,6 @@ def _pid():
     return int(pid) if pid is not None else None
 
 
-def _origin() -> str:
-    """the reach origin a share link is made with (api/share_links.py)"""
-    from api.share_links import _reach
-    return str(_reach()["url"] or "")
-
-
 def _text(value, cap=500):
     return str(value)[:cap] if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
 
@@ -70,11 +65,18 @@ def _count(value):
 
 
 def _stamp(value):
-    """a timestamp worth serving, or None: a non-finite one would make
-    jsonify emit invalid JSON, so it is dropped, never passed through"""
-    if isinstance(value, (int, float)) and math.isfinite(value):
-        return value
-    return None
+    """seconds since 1970, or None. the catalog says its times as text
+    (2026-12-28T19:00:00.000Z). a non-finite one would make jsonify emit
+    invalid JSON, so it is dropped, never passed through"""
+    if isinstance(value, str):
+        try:
+            when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            value = (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+        except (ValueError, OverflowError):
+            return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return value if 0 < value < 32503680000 else None
 
 
 def _clean_track(raw):
@@ -91,8 +93,8 @@ def _clean_entry(db, pid, raw):
     share_url = raw.get("share_url")
     if not isinstance(share_url, str):
         return None
-    origin, token = F.parse_link(share_url)
-    if not origin or not token:
+    origin, token = O.parse_link(share_url)
+    if not origin or not token or not O.outside(origin):
         return None
     mode = raw.get("mode") if raw.get("mode") in SL.MODES else "mirror"
     tracks = []
@@ -113,12 +115,13 @@ def _clean_entry(db, pid, raw):
             "tracks": tracks, "share_url": f"{origin}/share/{token}",
             "published_at": _stamp(raw.get("published_at")),
             "updated_at": _stamp(raw.get("updated_at")),
-            "already_followed": F.by_key(db, pid, F.follow_key(origin, token)) is not None if pid else False}
+            "already_followed": F.by_key(db, pid, O.link_key(origin, token)) is not None if pid else False,
+            # a link of this server's own, somebody else's here too
+            "from_here": SL.by_token(db, token) is not None}
 
 
 @bp.route("/api/playlist-catalog/publish", methods=["POST"])
 @requires(SL.PERMISSION)
-@device_playback
 def publish():
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
@@ -137,17 +140,15 @@ def publish():
         return jsonify({"success": False, "error": "not_found",
                         "message": "There's no playlist there to publish."}), 404
     try:
-        state = CAT.set_published(db, config_manager, pid, playlist_id,
-                                  bool(body.get("published")), origin=_origin() or None)
+        state = CAT.set_published(db, config_manager, pid, playlist_id, body.get("published") is True)
     except CAT.CatalogError as e:
-        status = 409 if e.code in ("legacy_link", "no_live_link") else 400
+        status = 409 if e.code in ("legacy_link", "no_live_link", "no_origin") else 400
         return jsonify({"success": False, "error": e.code, "message": e.words}), status
     return jsonify({"success": True, "catalog": state})
 
 
 @bp.route("/api/playlist-catalog/search", methods=["GET"])
-@signed_in
-@device_playback
+@requires("music.access")
 def search():
     if not CAT.configured(config_manager):
         return jsonify({"success": True, "configured": False, "results": []})

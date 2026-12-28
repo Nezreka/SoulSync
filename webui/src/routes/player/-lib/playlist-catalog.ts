@@ -27,6 +27,8 @@ export interface CatalogEntry {
   published_at: number | null;
   updated_at: number | null;
   already_followed: boolean;
+  /** published from this very server */
+  from_here: boolean;
 }
 
 export interface CatalogSearch {
