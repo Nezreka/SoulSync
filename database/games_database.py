@@ -361,6 +361,9 @@ class GamesDatabase:
             # subtitle is with its set (v24)
             refresh_catalog_groups(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_game_metadata_igdb ON game_metadata(igdb_id)")
+        # The rating cap should never read summaries for the entire catalog.
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_game_metadata_age ON game_metadata(age_rating)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_game_owned_imported ON game_owned_files(imported_at)")
         # downloads saved under a console alias ("gamecube" for "gc") looked
         # for a catalog that doesn't exist and failed every verify. cheap and
         # idempotent, so it runs every start
@@ -678,7 +681,6 @@ class GamesDatabase:
             f"{_DISCS_OWNED_SQL} AS discs_owned, "
             f"{_ROMS_TOTAL_SQL} AS rom_count, "
             f"{_ROMS_OWNED_SQL} AS roms_owned, "
-            f"{_OWNED_SQL} AS owned, "
             "COALESCE(m.enrichment_state, 'pending') AS enrichment_state, "
             "m.age_rating AS age_rating, "
             "m.igdb_id AS igdb_id, "
@@ -689,11 +691,10 @@ class GamesDatabase:
             "m.rating AS rating "
             "FROM games g JOIN game_systems s ON s.id = g.system_id "
             "LEFT JOIN game_metadata m ON m.game_id = g.id "
-            "WHERE g.name LIKE ? ESCAPE '\\' "
-            f"AND {_ONE_ROW_PER_SET} AND {_LISTED_SQL}"
+            f"WHERE {_ONE_ROW_PER_SET}"
         )
-        params: list = [f"%{_escape_like(query)}%"]
-        sql += _catalog_filter(params, system_id, owned, age_ratings)
+        params: list = []
+        sql += _catalog_filter(params, query, system_id, owned, age_ratings)
         sql += " ORDER BY g.name"
         if limit is not None:
             sql += " LIMIT ? OFFSET ?"
@@ -705,7 +706,7 @@ class GamesDatabase:
             rows = conn.execute(sql, params).fetchall()
         games = [dict(row) for row in rows]
         for game in games:
-            game["owned"] = bool(game["owned"])
+            game["owned"] = game["rom_count"] > 0 and game["roms_owned"] == game["rom_count"]
             game["roms_total"] = game["rom_count"]
         return games
 
@@ -714,47 +715,56 @@ class GamesDatabase:
         age_ratings: list | None = None,
     ) -> int:
         """How many catalog games a search_games call would match in total."""
-        sql = (
-            "SELECT COUNT(*) AS n FROM games g "
-            "JOIN game_systems s ON s.id = g.system_id "
-            "LEFT JOIN game_metadata m ON m.game_id = g.id "
-            "WHERE g.name LIKE ? ESCAPE '\\' "
-            f"AND {_ONE_ROW_PER_SET} AND {_LISTED_SQL}"
-        )
-        params: list = [f"%{_escape_like(query)}%"]
-        sql += _catalog_filter(params, system_id, owned, age_ratings)
+        # Metadata is large and optional. Count from the catalog, using
+        # the rating index only when this profile has a cap.
+        sql = f"SELECT COUNT(*) AS n FROM games g WHERE {_ONE_ROW_PER_SET}"
+        params: list = []
+        sql += _catalog_filter(params, query, system_id, owned, age_ratings, count=True)
         with self.connect() as conn:
             row = conn.execute(sql, params).fetchone()
         return int(row["n"])
 
+    def catalog_rom_counts(self) -> dict[int, int]:
+        """All catalog ROMs, including later discs, excluding wishlist placeholders."""
+        with self.connect() as conn:
+            return dict(conn.execute(
+                "SELECT g.system_id, COUNT(*) FROM games g JOIN game_roms r ON r.game_id = g.id "
+                "WHERE COALESCE(g.catalog_source, 'dat') != 'wishlist' GROUP BY g.system_id"))
+
     def system_stats(self, system_id: int) -> dict:
-        """Dashboard numbers for one system.
+        """Catalog size, fully owned games and partially filed games on one system."""
+        return self.all_system_stats(system_id).get(int(system_id)) or {
+            "games": 0, "owned_games": 0, "partial_games": 0}
 
-        ``games`` is the catalog size; ``owned_games`` counts only
-        fully-owned games (the complete rom set filed); ``partial_games``
-        counts games with some but not all roms filed — in progress,
-        never counted as owned.
-        """
-        return self.all_system_stats().get(int(system_id)) or {"games": 0, "owned_games": 0, "partial_games": 0}
-
-    def all_system_stats(self) -> dict[int, dict]:
-        """system_stats of every system, in one pass: {system_id: stats}"""
+    def all_system_stats(self, system_id: int | None = None) -> dict[int, dict]:
+        """Group filed titles in SQLite, returning at most four rows per console."""
         out: dict[int, dict] = {}
+        where, args = (" AND g.system_id=?", (int(system_id),)) if system_id is not None else ("", ())
         with self.connect() as conn:
             for sid, count in conn.execute(
                 "SELECT g.system_id, COUNT(*) FROM games g "
-                f"WHERE {_ONE_ROW_PER_SET} AND COALESCE(g.catalog_source, 'dat') != 'wishlist' GROUP BY g.system_id"):
+                f"WHERE {_ONE_ROW_PER_SET} AND COALESCE(g.catalog_source, 'dat') != 'wishlist' "
+                f"{where} GROUP BY g.system_id", args):
                 out[int(sid)] = {"games": int(count), "owned_games": 0, "partial_games": 0}
+            # Once we know a set has files, only check for a missing
+            # requirement. Materialize before grouping so SQLite doesn't
+            # recompute this predicate for each group's output.
             filed = conn.execute(
-                f"SELECT g.system_id, {_IS_OWNED_SQL} AS owned, COALESCE(g.catalog_source, 'dat') = 'wishlist' AS wish "
-                f"FROM games g WHERE {_ONE_ROW_PER_SET} AND {_HAS_FILES_SQL}").fetchall()
+                f"""WITH filed AS MATERIALIZED (
+                        SELECT g.system_id, {_FILED_COMPLETE_SQL} AS owned,
+                               COALESCE(g.catalog_source, 'dat') = 'wishlist' AS wish
+                          FROM games g WHERE {_ONE_ROW_PER_SET} AND {_HAS_FILES_SQL} {where}
+                    )
+                    SELECT system_id, owned, wish, COUNT(*) AS n
+                      FROM filed GROUP BY system_id, owned, wish""", args).fetchall()
         for f in filed:
             stats = out.setdefault(int(f["system_id"]), {"games": 0, "owned_games": 0, "partial_games": 0})
             if f["owned"]:
-                stats["owned_games"] += 1
-                stats["games"] += int(f["wish"])
+                stats["owned_games"] += f["n"]
+                if f["wish"]:
+                    stats["games"] += f["n"]
             elif not f["wish"]:
-                stats["partial_games"] += 1
+                stats["partial_games"] += f["n"]
         return out
 
     def age_ratings(self) -> list:
@@ -923,6 +933,35 @@ class GamesDatabase:
                 files.append({**f, "disc_number": disc["disc_number"]})
         return files
 
+    def catalog_match_progress(self, game_ids: list[int]) -> dict[int, dict]:
+        """Progress and enrichment target for the local editions picked by IGDB.
+
+        A match can point to any disc. The detail page uses the first disc
+        as the target and the first available metadata in disc order.
+        """
+        result = {}
+        if not game_ids:
+            return result
+        with self.connect() as conn:
+            for start in range(0, len(game_ids), 400):
+                page = game_ids[start:start + 400]
+                marks = ",".join("?" * len(page))
+                for row in conn.execute(
+                    f"""SELECT g.id, {_ROMS_TOTAL_SQL} AS roms_total, {_ROMS_OWNED_SQL} AS roms_owned,
+                               CASE WHEN g.disc_set IS NULL THEN g.id ELSE
+                                   (SELECT d.id FROM games d
+                                    WHERE d.system_id=g.system_id AND d.disc_set=g.disc_set
+                                    ORDER BY d.disc_number, d.id LIMIT 1) END AS first_id,
+                               CASE WHEN g.disc_set IS NULL THEN m.enrichment_state ELSE
+                                   (SELECT dm.enrichment_state FROM games d
+                                    JOIN game_metadata dm ON dm.game_id=d.id
+                                    WHERE d.system_id=g.system_id AND d.disc_set=g.disc_set
+                                    ORDER BY d.disc_number, d.id LIMIT 1) END AS enrichment_state
+                          FROM games g LEFT JOIN game_metadata m ON m.game_id=g.id
+                         WHERE g.id IN ({marks})""", page):
+                    result[row["id"]] = dict(row)
+        return result
+
     def ownership(self, game_id: int) -> dict:
         """one game by the library's rule: {owned, roms_owned, roms_total,
         disc_count, discs_owned}. a disc of a set answers for the set, an alt
@@ -1025,6 +1064,28 @@ class GamesDatabase:
                 (game_id,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def card_art(self, game_ids, *, fallbacks: bool = False) -> dict[int, dict]:
+        """Fetch just the artwork paths a page needs, without full metadata."""
+        ids = list(dict.fromkeys(int(gid) for gid in game_ids))
+        if not ids:
+            return {}
+        result = {}
+        with self.connect() as conn:
+            for start in range(0, len(ids), 400):
+                page = ids[start:start + 400]
+                marks = ",".join("?" * len(page))
+                kinds = "('boxart','title_screen','screenshot')" if fallbacks else "('boxart')"
+                for gid, kind, path in conn.execute(
+                    f"SELECT game_id, kind, local_path FROM game_art WHERE game_id IN ({marks}) "
+                    f"AND kind IN {kinds}", page):
+                    result.setdefault(gid, {})[kind] = path
+                if fallbacks:
+                    for gid, url in conn.execute(
+                        f"SELECT game_id, cover_url FROM game_metadata WHERE game_id IN ({marks}) "
+                        "AND cover_url IS NOT NULL", page):
+                        result.setdefault(gid, {})["cover_url"] = url
+        return result
 
     def art_for(self, game_id: int, kind: str) -> dict | None:
         with self.connect() as conn:
@@ -2053,19 +2114,37 @@ def _follow_renames(conn: sqlite3.Connection, system_id: int, games: list[dict])
         taken.add(game["name"])
 
 
-def _catalog_filter(params: list, system_id: int | None, owned: bool | None, age_ratings: list | None) -> str:
-    """the shared end of a catalog query's WHERE; its values go on ``params``"""
+def _catalog_filter(params: list, query: str, system_id: int | None, owned: bool | None,
+                    age_ratings: list | None, *, count: bool = False) -> str:
+    """The same visible titles for the grid and its total."""
     sql = ""
+    if query:
+        sql += " AND g.name LIKE ? ESCAPE '\\'"
+        params.append(f"%{_escape_like(query)}%")
     if system_id is not None:
         sql += " AND g.system_id = ?"
         params.append(system_id)
-    if owned is not None:
-        sql += f" AND {'' if owned else 'NOT '}({_IS_OWNED_SQL})"
+    # A wishlist stand-in is listed exactly when owned. Avoid building
+    # the full ownership subquery twice on a filtered page.
+    if owned is None:
+        sql += f" AND {_LISTED_SQL}"
+    elif owned:
+        sql += f" AND {_IS_OWNED_SQL}"
+    else:
+        sql += f" AND COALESCE(g.catalog_source, 'dat') != 'wishlist' AND NOT ({_IS_OWNED_SQL})"
     if age_ratings is not None:
         named = [a for a in age_ratings if a is not None]
         params.extend(named)
-        sql += (f" AND (m.age_rating IN ({', '.join('?' * len(named))})"
-                f"{' OR m.age_rating IS NULL' if None in age_ratings else ''})")
+        marks = ', '.join('?' * len(named))
+        if count:
+            # An absent metadata row and a NULL rating both mean unrated.
+            if None in age_ratings:
+                sql += (" AND g.id NOT IN (SELECT game_id FROM game_metadata "
+                        f"WHERE age_rating IS NOT NULL AND age_rating NOT IN ({marks}))")
+            else:
+                sql += f" AND g.id IN (SELECT game_id FROM game_metadata WHERE age_rating IN ({marks}))"
+        else:
+            sql += f" AND (m.age_rating IN ({marks}){' OR m.age_rating IS NULL' if None in age_ratings else ''})"
     return sql
 
 
@@ -2176,6 +2255,14 @@ _OWNED_SQL = (
     "THEN 1 ELSE 0 END"
 )
 
+
+# Only for candidates known to have a file (including on a later disc).
+_FILED_COMPLETE_SQL = (
+    "CASE WHEN g.disc_set IS NULL THEN NOT EXISTS "
+    f"(SELECT 1 FROM game_roms r WHERE r.game_id = g.id AND {_NOT_FILED_SQL}) "
+    "ELSE NOT EXISTS (SELECT 1 FROM games gs JOIN game_roms r ON r.game_id = gs.id "
+    f"WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set AND {_NOT_FILED_SQL}) END"
+)
 
 # _OWNED_SQL for a WHERE: worked out once for the query, not once for every game
 _IS_OWNED_SQL = (

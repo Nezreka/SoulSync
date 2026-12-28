@@ -19,7 +19,6 @@ is complete they answer 409 naming the missing pieces.
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 
 from flask import jsonify, request
@@ -651,11 +650,14 @@ def register_routes(bp):
         library = get_games_library()
         try:
             pid = int(get_current_profile_id() or 1)
-            # one read per profile at a time: every tab asking at once joins
-            # it instead of reading its own (#2816). a copy each, the rest of
-            # this edits it
-            payload = copy.deepcopy(_catalog_builds.lead_or_join(
-                pid, lambda: library.player_catalog(profile_id=pid), _CATALOG_WAIT_SECONDS))
+            # Tabs share the build (#2816). Only copy the records this
+            # response edits. Nested lists such as genres stay read-only.
+            shared = _catalog_builds.lead_or_join(
+                pid, lambda: library.player_catalog(profile_id=pid), _CATALOG_WAIT_SECONDS)
+            payload = dict(shared)
+            payload["games"] = [dict(g) for g in shared["games"]]
+            payload["continue_playing"] = [dict(item) for item in shared["continue_playing"]]
+            payload["readiness"] = dict(shared["readiness"])
         except StillBuilding:
             return jsonify({"success": False, "error": "busy",
                             "message": "SoulSync is still reading the games library, try again in a few seconds."}
