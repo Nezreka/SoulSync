@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 LibraryOf = Callable[[str, Any], Optional[int]]
 
 _FILE_COLS = ("id, relative_path, size_bytes, resolution, video_codec, audio_codec, "
-              "dynamic_range, audio_channels, atmos, edition, runtime_seconds")
+              "dynamic_range, audio_channels, atmos, edition, runtime_seconds, audio_languages")
 
 
 def _height(resolution: Any) -> Optional[int]:
@@ -74,6 +74,7 @@ def versions(conn, kind: str, item_id: int, *, library_of: Optional[LibraryOf] =
                 "height": _height(f[3]), "resolution": f[3],
                 "video_codec": f[4], "audio_codec": f[5], "dynamic_range": f[6],
                 "audio_channels": f[7], "atmos": bool(f[8]), "edition": f[9],
+                "audio_languages": f[11],  # 'it,en'; nothing when nobody looked yet
                 "size_bytes": f[2], "runtime_seconds": f[10],
                 "library_id": lib, "library": (library_names or {}).get(lib) if lib is not None else None,
                 "file_name": str(f[1] or "").replace("\\", "/").rsplit("/", 1)[-1],

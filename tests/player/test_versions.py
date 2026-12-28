@@ -52,6 +52,21 @@ def lib_of(kind, path):
 NAMES = {1: "Movies", 2: "4K Movies"}
 
 
+def test_what_a_pick_is_kept_for_is_the_same_in_every_library(conn, monkeypatch):
+    import api.video as AV
+    from core.player.sources.video import track_title
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    monkeypatch.setattr(AV, "get_video_db", lambda: VideoDatabase(database_path=path))
+    assert track_title("movie", "1") == track_title("movie", 2) == "movie:tmdb:438631"
+    assert track_title("episode", 50) == track_title("episode", 61) == "show:tmdb:77"
+    assert track_title("movie", 99) is None
+
+
+def test_each_copy_says_its_languages(conn):
+    conn.execute("UPDATE media_files SET audio_languages = 'it,en' WHERE id = 10")
+    assert {v["file_id"]: v["audio_languages"] for v in versions(conn, "movie", 1)} == {12: None, 10: "it,en", 11: None}
+
+
 def test_every_copy_of_the_film_best_first_with_its_library(conn):
     out = versions(conn, "movie", 1, library_of=lib_of, library_names=NAMES)
     assert [(v["item_id"], v["file_id"], v["height"], v["library"]) for v in out] == [

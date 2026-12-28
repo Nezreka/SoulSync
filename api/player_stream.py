@@ -984,7 +984,15 @@ def _auto_choice(item_type, item_id, part):
             def too_slow(v):
                 return pace.too_slow(_pace_key(enc_key, v.get("video_codec"), v.get("dynamic_range"),
                                                v.get("height")))
-    choice = AQ.choose(versions, caps, too_slow=too_slow)
+    from core.player import transcode as T
+    heard = versions
+    if len(versions) > 1 and any(v.get("audio_languages") for v in versions):
+        from api.player_tracks import wanted_sound
+        heard = AQ.spoken_in(versions, wanted_sound(item_type, item_id))
+    how = {"too_slow": too_slow, "sound": bool(T.ffmpeg_path())}
+    choice = AQ.choose(heard, caps, **how)
+    if len(heard) < len(versions) and choice.converts and choice.big_conversion and AQ.policy() == "never":
+        choice = AQ.choose(versions, caps, **how)   # a copy in another language over none at all
     if not (choice.converts and choice.big_conversion):
         return choice, None
     rule = AQ.policy()

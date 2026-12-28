@@ -192,6 +192,23 @@ def pick_for(item_type, item_id, source, found):
         return None
 
 
+def wanted_sound(item_type, item_id):
+    """the language this profile hears a title in: what it picked by hand for
+    it, else its own. None: whatever the file starts with"""
+    from core.player import settings
+    from core.player import track_choice as C
+    from core.player.sources.video import track_title
+    try:
+        from api.player import player_db
+        pid, db = _profile(), player_db()
+        kept = C.kept_for(db, pid, track_title(item_type, item_id) or f"{item_type}:{item_id}") or {}
+        said = kept.get("audio") or C.settled(settings.get(db, pid) if pid else settings.defaults())["audio_language"]
+        return None if said == C.FILE else said
+    except Exception:  # noqa: BLE001 - it plays regardless
+        logger.debug("no language for %s %s", item_type, item_id, exc_info=True)
+        return None
+
+
 def start_pick(item_type, item_id, source, converted=False):
     """the same for the answer that starts a video, before its tracks were
     asked for. the file is only read when it matters: one spoken in your

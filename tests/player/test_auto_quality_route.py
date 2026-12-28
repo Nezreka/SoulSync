@@ -72,6 +72,28 @@ def test_dolby_vision_alone_has_no_original_to_try(ctx):
     assert "original" in asked["options"]
 
 
+def test_the_copy_with_your_language_plays(ctx, monkeypatch):
+    import api.player_tracks as R
+    call, state = ctx
+    asked_for = []
+    monkeypatch.setattr(R, "wanted_sound", lambda t, i: asked_for.append((t, i)) or "en")
+    dub = dict(HD, file_id=13, audio_languages="it")
+    small = dict(HD, file_id=14, height=720, audio_languages="it,en")
+    state["versions"] = [dub, small]
+    choice, _ = call("q=auto&max_h=1080")
+    assert choice.version["file_id"] == 14 and asked_for == [("movie", "5")]
+    # the only one with it is a 4k file nobody may convert: the dub over nothing
+    state["versions"], state["rule"] = [dict(FOURK, audio_languages="en"), dub], "never"
+    choice, asked = call("q=auto&max_h=1080")
+    assert asked is None and choice.version["file_id"] == 13
+    state["rule"] = "allow"
+    assert call("q=auto&max_h=1080")[0].version["file_id"] == 11
+    asked_for.clear()
+    state["versions"] = [HD, FOURK]
+    call("q=auto&max_h=1080")
+    assert not asked_for, "nobody looked into these: nothing to ask"
+
+
 def test_the_persons_yes_and_the_admins_allow_convert_without_asking(ctx):
     call, state = ctx
     choice, asked = call("q=auto&max_h=1080&confirm4k=convert")

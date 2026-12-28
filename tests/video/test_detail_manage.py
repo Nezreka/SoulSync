@@ -60,6 +60,21 @@ def test_a_file_out_of_reach_stays_and_never_counts_as_the_last_copy_going(db, t
     assert out["size_bytes"] == 300
 
 
+def test_a_film_page_names_your_language_first(db, tmp_path, monkeypatch):
+    import api.player_tracks as R
+    mid = _movie(db)
+    fid = _add_file(db, movie_id=mid, path=tmp_path / "Movies/Dune.mkv")
+    said = []
+    monkeypatch.setattr(R, "wanted_sound", lambda kind, ident: said.append((kind, ident)) or "en")
+
+    def shown(languages):
+        with db._get_connection() as conn:
+            conn.execute("UPDATE media_files SET audio_languages = ? WHERE id = ?", (languages, fid))
+        return _client(db).get("/api/video/detail/movie/%d" % mid).get_json()["files"][0]["audio_languages"]
+    assert shown("tr,en") == "en,tr" and said == [("movie", mid)]
+    assert (shown("tr"), shown(None)) == ("tr", None) and len(said) == 1, "nothing to choose from"
+
+
 def test_a_movies_delete_preview_knows_its_last_copy(db, tmp_path):
     mid = _movie(db)
     a = _add_file(db, movie_id=mid, size=900, path=tmp_path / "Movies/Dune (2021)/a.mkv")

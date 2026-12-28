@@ -519,6 +519,14 @@ def register_routes(bp):
         cap = video_cap()
         if cap is not None and not rating_allowed(cap, "movie", data.get("content_rating")):
             return restricted_response("movie")
+        # the tv pages name a file's first language: the one it will play in
+        several = [f for f in data.get("files") or [] if "," in str(f.get("audio_languages") or "")]
+        if several:
+            from api.player_tracks import wanted_sound
+            from core.player.track_choice import yours_first
+            said = wanted_sound("movie", movie_id)
+            for f in several:
+                f["audio_languages"] = yours_first(f["audio_languages"], said)
         return jsonify(data)
 
     @bp.route("/detail/<kind>/<int:item_id>/freshen", methods=["GET", "POST"])

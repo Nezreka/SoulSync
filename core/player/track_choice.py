@@ -68,6 +68,13 @@ def offered() -> List[Dict[str, str]]:
     return sorted(({"code": c, "name": name(c)} for c in LANGUAGES), key=lambda x: x["name"])
 
 
+def yours_first(languages: Any, language: Any) -> Any:
+    """a file's 'it,en' as 'en,it' for someone who hears it in english"""
+    codes = [x.strip() for x in str(languages or "").split(",") if x.strip()]
+    mine = next((x for x in codes if same(x, language)), None)
+    return ",".join([mine, *(x for x in codes if x != mine)]) if mine else languages
+
+
 def server_language(video_db: Any = None) -> str:
     """what a profile that never chose gets: english, unless this server
     downloads its films in another language, which says who lives here"""

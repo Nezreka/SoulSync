@@ -3,7 +3,7 @@ otherwise, and a 4k conversion flagged so the player can ask."""
 
 from __future__ import annotations
 
-from core.player.auto_quality import Caps, choose, rung_for, target_height
+from core.player.auto_quality import Caps, choose, rung_for, spoken_in, target_height
 
 
 def v(file_id, height, codec="h264", gb=4.0, hdr=None, item_id=1):
@@ -88,12 +88,31 @@ def test_plays_as_is_checks_audio_codec_and_acodecs():
                 "size_bytes": 4 * 1024 ** 3, "runtime_seconds": 7200}
     aac_720 = {"file_id": 2, "height": 720, "video_codec": "h264", "audio_codec": "aac",
                "size_bytes": 2 * 1024 ** 3, "runtime_seconds": 7200}
-    # default browser (no ac3): picks 720p h264+aac as plays-as-is over 1080p h264+ac3
+    # default browser (no ac3): the 1080p picture as it is, only its sound converted
     c = choose([ac3_1080, aac_720], Caps(max_height=1080))
+    assert c.version["file_id"] == 1 and c.quality == "original" and c.codec == "copy"
+    assert c.converts and not c.loses_quality and not c.big_conversion
+    # not on a 720p screen, over a slow connection, after stalling, or with nothing to convert with
+    for caps, sound in ((Caps(max_height=720), True), (Caps(max_height=1080, kbps=4500), True),
+                        (Caps(max_height=1080, cap=720), True), (Caps(max_height=1080), False)):
+        c = choose([ac3_1080, aac_720], caps, sound=sound)
+        assert c.version["file_id"] == 2 and not c.converts
+    # and never when its picture would have to be converted too
+    c = choose([dict(ac3_1080, video_codec="hevc"), aac_720], Caps(max_height=1080))
     assert c.version["file_id"] == 2 and not c.converts
     # Safari/TV declaring ac3: 1080p h264+ac3 plays as-is and wins
     c_ac3 = choose([ac3_1080, aac_720], Caps.from_args({"max_h": "1080", "acodecs": "aac,ac3"}))
     assert c_ac3.version["file_id"] == 1 and not c_ac3.converts
+
+
+def test_a_copy_without_your_language_steps_back():
+    def ids(language, *said):
+        return [c["file_id"] for c in spoken_in(
+            [{"file_id": i, "audio_languages": s} for i, s in enumerate(said)], language)]
+    assert ids("en", "it", "it,eng", None, "", "und,it") == [1, 2, 3, 4], "only the ones known not to have it"
+    assert ids("en", "it", "fr") == [0, 1], "nobody has it: all of them"
+    assert ids("en", "it", None) == [0, 1], "it may be the italian one after all"
+    assert ids(None, "it", "en") == ids("file", "it", "en") == [0, 1]
 
 
 def test_step2_cost_scoring_respects_quality_floor_and_prefers_audio_only():
