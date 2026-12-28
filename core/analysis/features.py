@@ -33,6 +33,15 @@ import numpy as np
 from core import acceleration
 
 FEATURE_VERSION = 3
+# the fingerprint vector's length at this version, by construction in
+# fingerprint() below: 3x20 MFCC stats (mean, std, delta mean) + 2x7
+# spectral-contrast stats + 16 mel-band shares + 10 spectral scalars
+# + 24 rhythm bins + 8 summary scalars + 12 tonal values = 144.
+# consumers stack these vectors (core/analysis/sonic.py builds one
+# matrix out of every stored blob), so the length is part of the
+# version's contract: a vector of any other length is not a version-3
+# fingerprint, wherever it was computed.
+FEATURE_DIM = 144
 # where the measures a person can hear sit in the fingerprint (fingerprint()
 # below lists them in this order): what a sound mix is named after. onsets a
 # second (124) isn't one: the detector is scale free, a steady hum "had" 14

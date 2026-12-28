@@ -21,6 +21,7 @@ import hashlib
 import secrets
 import sqlite3
 import string
+import time
 import uuid
 from typing import Any, Optional
 
@@ -33,9 +34,31 @@ CLAIM_LIFETIME_S = 600
 # refused; an unattended server should not grow an unbounded list
 MAX_PENDING_CLAIMS = 20
 MAX_PENDING_PER_KEY = 3
+# keys are free to mint, so the caps above alone let one address hold
+# every pending slot with fresh keys and pair nothing, forever. one
+# address may therefore hold only a few pending asks at a time, and
+# only so many asks an hour however they end up.
+MAX_PENDING_PER_IP = 5
+MAX_CLAIMS_PER_IP_WINDOW = 30
+CLAIM_WINDOW_S = 3600
 
 JOB_ANALYSIS = "analysis"
 LEASE_SECONDS = 600
+
+# how long a spent nonce is remembered: a signed request is only ever
+# valid inside the signature window (core/workers/auth.py WINDOW_S),
+# so a nonce only needs keeping a little past it; after that the same
+# request would be refused for its clock anyway.
+NONCE_KEEP_S = 900
+
+# a worker that keeps failing jobs or handing back results that do
+# not check out (design §10): this many strikes inside the window and
+# the server stops offering it work for the cooldown, flagged in
+# Settings with the reason, for the owner to revoke or forgive.
+STRIKE_LIMIT = 5
+STRIKE_WINDOW_S = 3600
+FLAG_COOLDOWN_S = 3600
+FLAG_REASON = "returning results that don't check out"
 
 
 def fingerprint(public_key: bytes) -> str:
@@ -63,6 +86,13 @@ def normalize_code(code: str) -> str:
     ).translate(str.maketrans({"I": "1", "L": "1", "O": "0"}))
 
 
+def _add_column(cursor: sqlite3.Cursor, table: str, column: str, decl: str) -> None:
+    """grow a column onto a table an earlier build already created."""
+    cols = {r[1] for r in cursor.execute(f"PRAGMA table_info({table})")}
+    if column not in cols:
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
 def ensure_tables(cursor: sqlite3.Cursor) -> None:
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS workers (
@@ -78,9 +108,13 @@ def ensure_tables(cursor: sqlite3.Cursor) -> None:
             jobs_failed INTEGER NOT NULL DEFAULT 0,
             last_seen_at REAL,
             created_at REAL NOT NULL,
-            revoked_at REAL
+            revoked_at REAL,
+            flagged_reason TEXT,
+            flagged_until REAL
         )
     """)
+    _add_column(cursor, "workers", "flagged_reason", "TEXT")
+    _add_column(cursor, "workers", "flagged_until", "REAL")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS worker_claims (
             id TEXT PRIMARY KEY,
@@ -94,10 +128,12 @@ def ensure_tables(cursor: sqlite3.Cursor) -> None:
             worker_version TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'pending',
             worker_id INTEGER,
+            source_ip TEXT NOT NULL DEFAULT '',
             created_at REAL NOT NULL,
             expires_at REAL NOT NULL
         )
     """)
+    _add_column(cursor, "worker_claims", "source_ip", "TEXT NOT NULL DEFAULT ''")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_claims_status "
                    "ON worker_claims (status, expires_at)")
     cursor.execute("""
@@ -121,6 +157,35 @@ def ensure_tables(cursor: sqlite3.Cursor) -> None:
                    "ON worker_jobs (job_type, file_id) WHERE state = 'claimed'")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease "
                    "ON worker_jobs (state, lease_expires_at)")
+    # one live lease per worker (§5.2), enforced by the database too;
+    # a database that already holds a duplicate pair from before this
+    # rule keeps working without the index rather than failing setup
+    try:
+        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_live_worker "
+                       "ON worker_jobs (worker_id) WHERE state = 'claimed'")
+    except sqlite3.Error:
+        pass
+    # spent request nonces, one per (key, nonce): a signed request is
+    # spent once, so a captured one cannot be replayed inside its
+    # signature window to lease job after job
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS worker_nonces (
+            lookup_id TEXT NOT NULL,
+            nonce TEXT NOT NULL,
+            ts REAL NOT NULL,
+            PRIMARY KEY (lookup_id, nonce)
+        )
+    """)
+    # the §10 counter: one row per job a worker failed or per result
+    # that failed validation, pruned to the strike window on each note
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS worker_strikes (
+            worker_id INTEGER NOT NULL,
+            at REAL NOT NULL
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_strikes_worker "
+                   "ON worker_strikes (worker_id, at)")
 
 
 def _code_hashes(secret_hex: str, code: str) -> tuple[str, str]:
@@ -132,11 +197,15 @@ def _code_hashes(secret_hex: str, code: str) -> tuple[str, str]:
 
 def create_claim(db, *, secret_hex: str, public_key: bytes, hostname: str,
                  platform: str, worker_version: str,
-                 now: float) -> Optional[dict[str, Any]]:
+                 now: float, source_ip: str = "") -> Optional[dict[str, Any]]:
     """open a pairing claim. returns {claim_id, code, expires_at} with
     the code in display form, or None when too many claims are already
-    waiting (the ask is refused rather than queued forever)."""
+    waiting (the ask is refused rather than queued forever). the caps
+    are per key, global, and per source address: keys cost nothing to
+    mint, so without the address caps one caller could hold every
+    pending slot with fresh keys and shut pairing down for everyone."""
     lid = lookup_id(public_key)
+    ip = str(source_ip or "")[:64]
     with db._get_connection() as conn:
         ensure_tables(conn.cursor())
         pending = conn.execute(
@@ -147,6 +216,15 @@ def create_claim(db, *, secret_hex: str, public_key: bytes, hostname: str,
             "AND expires_at > ? AND lookup_id = ?", (now, lid)).fetchone()[0]
         if pending >= MAX_PENDING_CLAIMS or mine >= MAX_PENDING_PER_KEY:
             return None
+        if ip:
+            ip_pending = conn.execute(
+                "SELECT COUNT(*) FROM worker_claims WHERE status = 'pending' "
+                "AND expires_at > ? AND source_ip = ?", (now, ip)).fetchone()[0]
+            ip_recent = conn.execute(
+                "SELECT COUNT(*) FROM worker_claims WHERE source_ip = ? "
+                "AND created_at > ?", (ip, now - CLAIM_WINDOW_S)).fetchone()[0]
+            if ip_pending >= MAX_PENDING_PER_IP or ip_recent >= MAX_CLAIMS_PER_IP_WINDOW:
+                return None
         for _ in range(8):
             code = _new_code()
             full, selector = _code_hashes(secret_hex, code)
@@ -155,10 +233,11 @@ def create_claim(db, *, secret_hex: str, public_key: bytes, hostname: str,
                 conn.execute(
                     "INSERT INTO worker_claims (id, code_hmac, selector_hmac, code_hint, "
                     "public_key, lookup_id, hostname, platform, worker_version, status, "
-                    "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                    "source_ip, created_at, expires_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                     (claim_id, full, selector, code[:3], public_key, lid,
                      hostname[:120], platform[:60], worker_version[:40],
-                     now, now + CLAIM_LIFETIME_S))
+                     ip, now, now + CLAIM_LIFETIME_S))
                 conn.commit()
                 return {"claim_id": claim_id, "code": display_code(code),
                         "expires_at": now + CLAIM_LIFETIME_S}
@@ -320,6 +399,66 @@ def count_completed(db, worker_id: int) -> int:
             (int(worker_id),)).fetchone()[0])
 
 
+# ── spent nonces ──────────────────────────────────────────────────────
+
+def nonce_replay(db, lookup_id: str, nonce: str, *, now: float) -> bool:
+    """spend one signed request's nonce. True when this key has already
+    spent this nonce: the request is a replay of a captured one and
+    must not act twice. rows older than the keep window are pruned on
+    the way through, so the table stays the size of an hour's traffic."""
+    if not nonce:
+        return True
+    with db._get_connection() as conn:
+        ensure_tables(conn.cursor())
+        conn.execute("DELETE FROM worker_nonces WHERE ts < ?", (now - NONCE_KEEP_S,))
+        try:
+            conn.execute(
+                "INSERT INTO worker_nonces (lookup_id, nonce, ts) VALUES (?, ?, ?)",
+                (str(lookup_id), str(nonce)[:128], now))
+            conn.commit()
+            return False
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            return True
+
+
+# ── the §10 strike counter ────────────────────────────────────────────
+
+def worker_flagged(row, *, now: float) -> bool:
+    """is this worker inside a §10 cooldown right now."""
+    if row is None:
+        return False
+    try:
+        until = row["flagged_until"]
+    except (IndexError, KeyError):
+        return False
+    return until is not None and float(until) > now
+
+
+def note_worker_strike(db, worker_id: int, *, now: float) -> bool:
+    """one more strike against a worker: a job it failed, or a result
+    that failed validation (design §10). at STRIKE_LIMIT strikes inside
+    STRIKE_WINDOW_S the flag goes up: no offers until the cooldown
+    passes, and the reason rides on the worker's row for Settings.
+    returns True when this strike raised (or extended) the flag."""
+    with db._get_connection() as conn:
+        ensure_tables(conn.cursor())
+        conn.execute("INSERT INTO worker_strikes (worker_id, at) VALUES (?, ?)",
+                     (int(worker_id), now))
+        conn.execute("DELETE FROM worker_strikes WHERE at < ?",
+                     (now - STRIKE_WINDOW_S,))
+        count = int(conn.execute(
+            "SELECT COUNT(*) FROM worker_strikes WHERE worker_id = ? AND at > ?",
+            (int(worker_id), now - STRIKE_WINDOW_S)).fetchone()[0])
+        flagged = count >= STRIKE_LIMIT
+        if flagged:
+            conn.execute(
+                "UPDATE workers SET flagged_until = ?, flagged_reason = ? WHERE id = ?",
+                (now + FLAG_COOLDOWN_S, FLAG_REASON, int(worker_id)))
+        conn.commit()
+        return flagged
+
+
 # ── job leases ────────────────────────────────────────────────────────
 
 def expire_leases(conn: sqlite3.Connection, *, now: float) -> int:
@@ -331,17 +470,36 @@ def expire_leases(conn: sqlite3.Connection, *, now: float) -> int:
     return cur.rowcount
 
 
-def live_claimed_file_ids(conn: sqlite3.Connection) -> set[int]:
+def live_claimed_file_ids(conn: sqlite3.Connection, *, now: Optional[float] = None) -> set[int]:
     """the file ids a worker holds a live lease on right now. the local
     analysis worker skips these so the same song is never analyzed
-    twice at once. a database without the workers tables yet (an
-    analysis-only test database) simply has no claims."""
+    twice at once. a lease whose time has run out is not live, whether
+    or not the sweep has turned the row yet: a worker that died
+    mid-song must not wedge that song out of local analysis forever
+    just because nothing on the local path runs the sweep. a database
+    without the workers tables yet (an analysis-only test database)
+    simply has no claims."""
+    if now is None:
+        now = time.time()
     try:
         rows = conn.execute(
-            "SELECT file_id FROM worker_jobs WHERE state = 'claimed'").fetchall()
+            "SELECT file_id FROM worker_jobs "
+            "WHERE state = 'claimed' AND lease_expires_at > ?", (now,)).fetchall()
     except sqlite3.OperationalError:
         return set()
     return {int(r[0]) for r in rows}
+
+
+def live_job_for_worker(db, worker_id: int, *, now: float) -> Optional[sqlite3.Row]:
+    """the one job this worker currently holds a live lease on, if any
+    (design §5.2: a worker holds one job at a time; the server never
+    offers it a second until the first is finished or released)."""
+    with db._get_connection() as conn:
+        ensure_tables(conn.cursor())
+        return conn.execute(
+            "SELECT * FROM worker_jobs WHERE worker_id = ? AND state = 'claimed' "
+            "AND lease_expires_at > ? ORDER BY claimed_at LIMIT 1",
+            (int(worker_id), now)).fetchone()
 
 
 def claim_job(db, *, worker_id: int, job_type: str, file_id: int, track_id: int,
@@ -353,6 +511,12 @@ def claim_job(db, *, worker_id: int, job_type: str, file_id: int, track_id: int,
     with db._get_connection() as conn:
         ensure_tables(conn.cursor())
         expire_leases(conn, now=now)
+        held = conn.execute(
+            "SELECT 1 FROM worker_jobs WHERE worker_id = ? AND state = 'claimed'",
+            (int(worker_id),)).fetchone()
+        if held is not None:
+            conn.commit()
+            return None  # §5.2: this worker already holds a live job
         try:
             conn.execute(
                 "INSERT INTO worker_jobs (id, job_type, file_id, track_id, worker_id, "

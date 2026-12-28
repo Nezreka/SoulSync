@@ -46,10 +46,15 @@ def master_enabled(config_manager) -> bool:
 
 
 def worker_effective_enabled(config_manager, worker_row) -> bool:
+    """may this worker be offered work right now: the master switch,
+    its own switch, not revoked, and not inside a §10 cooldown (a
+    flagged worker hears 'off' on its heartbeat too, which is the
+    truth: nothing will be offered until the flag passes)."""
     return bool(master_enabled(config_manager)
                 and worker_row is not None
                 and worker_row["revoked_at"] is None
-                and int(worker_row["enabled"] or 0) == 1)
+                and int(worker_row["enabled"] or 0) == 1
+                and not store.worker_flagged(worker_row, now=time.time()))
 
 
 # ── the feeder ────────────────────────────────────────────────────────
@@ -62,7 +67,7 @@ def _candidate_rows(db, *, now: float) -> list[dict]:
     from core.analysis import worker as analysis
     with db._get_connection() as conn:
         store.expire_leases(conn, now=now)
-        claimed = store.live_claimed_file_ids(conn)
+        claimed = store.live_claimed_file_ids(conn, now=now)
         rows: list[dict] = []
         seen: set[int] = set(claimed)
         for file_id in analysis.wanted_files(conn, skip=claimed):
@@ -85,6 +90,8 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
     the worker's own switch off, or the backlog empty/resolved."""
     if not worker_effective_enabled(config_manager, worker_row):
         return None
+    if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
+        return None  # §5.2: it already holds a job; finish that one first
     from core.library2.paths import resolve_lib2_path
     skipped = 0
     for row in _candidate_rows(db, now=now):
@@ -157,6 +164,34 @@ def _number_list(result: dict, key: str, *, shortest: int, longest: int) -> list
     return out
 
 
+# the largest magnitude a float32 holds; save() casts the vector to
+# '<f4', so a value past this would land in the embedding blob as inf
+_FLOAT32_MAX = 3.4028234663852886e+38
+
+
+def _feature_vector(result: dict) -> list[float]:
+    """the fingerprint itself, held to the consumer contract exactly:
+    FEATURE_DIM values (core/analysis/features.py), each finite as a
+    float32. anything else is not a version-3 fingerprint — a shorter
+    vector would break the sonic index build for the whole library
+    (its matrix stacks every stored blob), and a float64-finite value
+    that overflows float32 would be stored as inf."""
+    from core.analysis.features import FEATURE_DIM
+    value = result.get("features")
+    if not isinstance(value, list) or len(value) != FEATURE_DIM:
+        raise InvalidResult(
+            f"features must be exactly {FEATURE_DIM} values at this feature version")
+    out = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise InvalidResult("features holds a value that is not a number")
+        item = float(item)
+        if not math.isfinite(item) or abs(item) > _FLOAT32_MAX:
+            raise InvalidResult("features holds a value a float32 cannot hold")
+        out.append(item)
+    return out
+
+
 def validate_result(result: Any, embedding_b64: Any) -> dict[str, Any]:
     """the shape MusicAnalysisWorker.save() trusts, checked before any
     of it is believed: the same fields the local analyzer produces, in
@@ -177,11 +212,22 @@ def validate_result(result: Any, embedding_b64: Any) -> dict[str, Any]:
     bpm = result.get("bpm")
     if bpm is not None:
         _number(result, "bpm", low=20.0, high=400.0)
+    # the confidences ride into save() unchecked by choose(): a word
+    # or an object here would land in a REAL column as text, or blow
+    # the save up and strand the job. a confidence is a number 0..1.
+    for key in ("bpm_confidence", "key_confidence"):
+        if result.get(key) is not None:
+            _number(result, key, low=0.0, high=1.0)
     key = result.get("key")
     if key is not None and (not isinstance(key, str) or not normalize_key(key)):
         raise InvalidResult("key is not a key this server knows")
-    _number_list(result, "waveform", shortest=10, longest=1000)
-    features = _number_list(result, "features", shortest=8, longest=4096)
+    # the waveform is byte peaks: envelope() scales each bucket's rms
+    # to 0..255, so a peak outside that is not a waveform this analyzer
+    # produces, whatever its length
+    wave = _number_list(result, "waveform", shortest=10, longest=1000)
+    if any(v < 0.0 or v > 255.0 for v in wave):
+        raise InvalidResult("waveform holds a peak outside 0..255")
+    features = _feature_vector(result)
     if not isinstance(embedding_b64, str) or not embedding_b64:
         raise InvalidResult("the embedding is missing")
     try:
@@ -198,32 +244,41 @@ def validate_result(result: Any, embedding_b64: Any) -> dict[str, Any]:
 def record_result(db, worker_row, job_row, body: dict, *, now: float) -> None:
     """save one finished analysis. raises InvalidResult for a body the
     server will not save; in that case the lease is released and the
-    song untouched."""
+    song untouched. no failure mode here may strand the job in
+    'claimed' or surface as a 500: a body that cannot be saved is a
+    refused result, answered 400 like any other bad result."""
     from core.analysis import worker as analysis
     try:
         result = validate_result(body.get("analysis"), body.get("embedding_b64"))
     except InvalidResult:
         store.finish_job(db, job_row["id"], int(worker_row["id"]),
                          state="expired", error="result failed validation", now=now)
+        # §10: a result that does not check out counts against the worker
+        store.note_worker_strike(db, int(worker_row["id"]), now=now)
         raise
     file_id, track_id = int(job_row["file_id"]), int(job_row["track_id"])
-    with db._get_connection() as conn:
-        row = conn.execute(
-            "SELECT tags_json FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
-        tags: dict = {}
-        if row is not None and row[0]:
-            try:
-                tags = json.loads(row[0]) or {}
-            except (TypeError, ValueError):
-                tags = {}
-        prow = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?",
-                            (track_id,)).fetchone()
-        provider_bpm = prow[0] if prow else None
-        chosen = analysis.choose(result, tags, provider_bpm)
-        # workers never write tags into files; the server-side writer
-        # owns that decision exactly as it does for local runs
-        analysis.save(conn, track_id, file_id, result, chosen, tags_written=False)
-        conn.commit()
+    try:
+        with db._get_connection() as conn:
+            row = conn.execute(
+                "SELECT tags_json FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
+            tags: dict = {}
+            if row is not None and row[0]:
+                try:
+                    tags = json.loads(row[0]) or {}
+                except (TypeError, ValueError):
+                    tags = {}
+            prow = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?",
+                                (track_id,)).fetchone()
+            provider_bpm = prow[0] if prow else None
+            chosen = analysis.choose(result, tags, provider_bpm)
+            # workers never write tags into files; the server-side writer
+            # owns that decision exactly as it does for local runs
+            analysis.save(conn, track_id, file_id, result, chosen, tags_written=False)
+            conn.commit()
+    except Exception:  # noqa: BLE001 - the save rolled back; release and refuse
+        store.finish_job(db, job_row["id"], int(worker_row["id"]),
+                         state="expired", error="result could not be saved", now=now)
+        raise InvalidResult("the result could not be saved") from None
     analysis._invalidate_index()
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="done", error=None, now=now)
@@ -247,6 +302,9 @@ def record_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
         conn.commit()
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="failed", error=str(error or "worker failed"), now=now)
+    # §10: a failed job counts against the worker alongside results
+    # that fail validation; enough of them and offers stop for a while
+    store.note_worker_strike(db, int(worker_row["id"]), now=now)
 
 
 def now_s() -> float:

@@ -60,6 +60,7 @@ def _refuse(status: int, code: str, words: str):
 
 
 def _worker_public(row) -> dict:
+    flagged = store.worker_flagged(row, now=time.time())
     return {
         "id": row["id"],
         "name": row["name"] or row["lookup_id"][:12],
@@ -68,6 +69,11 @@ def _worker_public(row) -> dict:
         "worker_version": row["worker_version"],
         "enabled": bool(row["enabled"]),
         "revoked": row["revoked_at"] is not None,
+        # the §10 flag: the server stopped offering this worker jobs
+        # for a while because its work was not checking out
+        "flagged": flagged,
+        "flagged_reason": row["flagged_reason"] if flagged else None,
+        "flagged_until": row["flagged_until"] if flagged else None,
         "jobs_completed": store.count_completed(_db(), int(row["id"])),
         "jobs_failed": int(row["jobs_failed"] or 0),
         "last_seen_at": row["last_seen_at"],
@@ -90,10 +96,15 @@ def create_blueprint() -> Blueprint:
             public_key = b""
         if len(public_key) != 32:
             return _refuse(400, "bad_key", "that public key does not check out")
+        # who is asking, by the codebase's own reckoning (the connect
+        # stack's client_ip): the per-address claim caps in the store
+        # are what stop one caller minting keys to hold every slot
+        from core.connect.public_url import client_ip
         made = store.create_claim(
             _db(), secret_hex=_secret_hex(), public_key=public_key,
             hostname=str(body.get("hostname") or ""), platform=str(body.get("platform") or ""),
-            worker_version=str(body.get("worker_version") or ""), now=time.time())
+            worker_version=str(body.get("worker_version") or ""), now=time.time(),
+            source_ip=client_ip(request.remote_addr or "", request.headers))
         if made is None:
             return _refuse(429, "too_many_claims",
                            "too many pairing asks are waiting on this server; "

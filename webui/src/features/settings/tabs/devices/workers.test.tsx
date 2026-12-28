@@ -13,6 +13,9 @@ const KITCHEN: Worker = {
   worker_version: '0.1.0',
   enabled: false,
   revoked: false,
+  flagged: false,
+  flagged_reason: null,
+  flagged_until: null,
   jobs_completed: 12,
   jobs_failed: 1,
   last_seen_at: 1_800_000_000,
@@ -66,6 +69,15 @@ describe('workers', () => {
     expect(workerLine(KITCHEN, 1_800_000_000_000)).toContain('12 songs analyzed');
     expect(workerLine({ ...KITCHEN, enabled: true }, 1_800_000_000_000)).toContain('On.');
     expect(workerLine({ ...KITCHEN, revoked: true })).toContain('Revoked');
+    expect(
+      workerLine({
+        ...KITCHEN,
+        enabled: true,
+        flagged: true,
+        flagged_reason: "returning results that don't check out",
+        flagged_until: 1_800_003_600,
+      }),
+    ).toContain("Held by the server: returning results that don't check out");
   });
 
   it('draws a paired worker, switched off, with its fingerprint grouped', async () => {

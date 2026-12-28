@@ -38,6 +38,8 @@ def _clean_workers():
         conn.execute("DELETE FROM worker_jobs")
         conn.execute("DELETE FROM worker_claims")
         conn.execute("DELETE FROM workers")
+        conn.execute("DELETE FROM worker_nonces")
+        conn.execute("DELETE FROM worker_strikes")
         conn.execute(
             "INSERT OR REPLACE INTO lib2_music_analysis "
             "(track_id, file_id, analyzed_at, feature_version, error) "
@@ -396,6 +398,241 @@ def test_input_bytes_only_for_the_claiming_worker(admin, tmp_path):
     r = client.get(url, headers=headers)
     assert r.status_code == 206
     assert r.get_data() == path.read_bytes()[:4]
+
+
+# ── the hostile-review fixes ─────────────────────────────────────────
+
+def test_a_dead_workers_expired_lease_does_not_wedge_the_local_worker(admin, tmp_path):
+    """MAJOR: a lease whose time ran out is not live, sweep or no
+    sweep. a worker that claimed a song and died must not keep that
+    song out of the local worker's picks forever."""
+    _track, file_id, _path = seed_song(tmp_path)
+    now = time.time()
+    with DB._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO workers (lookup_id, public_key, name, enabled, created_at) "
+            "VALUES ('deadbeef', X'00', 'dead-pc', 1, ?)", (now,))
+        wid = conn.execute(
+            "SELECT id FROM workers WHERE lookup_id = 'deadbeef'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO worker_jobs (id, job_type, file_id, track_id, worker_id, state, "
+            "claimed_at, lease_expires_at, created_at) "
+            "VALUES ('jobdead', 'analysis', ?, ?, ?, 'claimed', ?, ?, ?)",
+            (file_id, _track, wid, now - 7200, now - 3600, now - 7200))
+        conn.commit()
+        assert file_id not in store.live_claimed_file_ids(conn)
+    from core.analysis.worker import MusicAnalysisWorker
+    local = MusicAnalysisWorker(DB, CFG)
+    with DB._get_connection() as conn:
+        row = local._pick(conn)
+        row2 = local._pick(conn)
+    assert row is not None and int(row["id"]) == file_id
+    assert row2 is None or int(row2["id"]) == file_id  # never wedged away
+
+
+def test_a_short_feature_vector_is_refused(admin, tmp_path):
+    """MAJOR: the version-3 fingerprint is exactly FEATURE_DIM long.
+    a shorter vector used to land and then break the sonic index
+    build for the whole library (its matrix stacks every blob)."""
+    track_id, _file_id, _path = seed_song(tmp_path)
+    a = pair(admin, "a-pc", enable=True)
+    b = pair(admin, "b-pc", enable=True)
+    doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+               {"types": ["analysis"], "max": 1}).get_json()
+    body = analysis_body()
+    feats = [0.01] * 8
+    body["analysis"]["features"] = feats
+    body["embedding_b64"] = base64.b64encode(
+        np.asarray(feats, dtype="<f4").tobytes()).decode()
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+    assert r.status_code == 400
+    with DB._get_connection() as conn:
+        assert conn.execute("SELECT track_id FROM lib2_music_analysis "
+                            "WHERE track_id = ?", (track_id,)).fetchone() is None
+        assert conn.execute("SELECT track_id FROM sonic_embeddings "
+                            "WHERE track_id = ?", (track_id,)).fetchone() is None
+    r = call(b[0], b[1], "POST", "/api/workers/jobs/claim", {"types": ["analysis"], "max": 1})
+    assert r.status_code == 200  # the song is right back on offer
+
+
+def test_float32_overflowing_features_are_refused(admin, tmp_path):
+    """MAJOR: 1e308 is finite in float64 but save() casts to float32,
+    where it landed in the embedding blob as inf."""
+    seed_song(tmp_path)
+    a = pair(admin, "a-pc", enable=True)
+    doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+               {"types": ["analysis"], "max": 1}).get_json()
+    body = analysis_body()
+    body["analysis"]["features"] = [1e308] * 144
+    body["embedding_b64"] = base64.b64encode(b"\x00" * 576).decode()
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+    assert r.status_code == 400
+
+
+def test_bad_confidences_are_refused_not_stored_not_500(admin, tmp_path):
+    """the confidences reach save() through choose(): a word was
+    stored as TEXT in the column, an object blew the save up with a
+    500 and stranded the job in 'claimed'. both are a plain 400 now,
+    with the lease released."""
+    seed_song(tmp_path)
+    a = pair(admin, "a-pc", enable=True)
+    for bad in ("banana", {"x": 1}):
+        doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+                   {"types": ["analysis"], "max": 1}).get_json()
+        body = analysis_body()
+        body["analysis"]["bpm_confidence"] = bad
+        r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+        assert r.status_code == 400
+        with DB._get_connection() as conn:
+            state = conn.execute("SELECT state FROM worker_jobs WHERE id = ?",
+                                 (doc["job_id"],)).fetchone()[0]
+        assert state == "expired"  # released, never stranded
+    doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+               {"types": ["analysis"], "max": 1}).get_json()
+    body = analysis_body()
+    body["analysis"]["key_confidence"] = [1]
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+    assert r.status_code == 400
+
+
+def test_waveform_peaks_outside_byte_range_are_refused(admin, tmp_path):
+    """the waveform is byte peaks (envelope() scales rms to 0..255);
+    1e308 peaks used to be stored verbatim in waveform_json."""
+    seed_song(tmp_path)
+    a = pair(admin, "a-pc", enable=True)
+    for bad_wave in ([1e308] * 100, [-1.0] * 100):
+        doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+                   {"types": ["analysis"], "max": 1}).get_json()
+        body = analysis_body()
+        body["analysis"]["waveform"] = bad_wave
+        r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+        assert r.status_code == 400
+    doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+               {"types": ["analysis"], "max": 1}).get_json()
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result",
+             analysis_body())
+    assert r.status_code == 200  # a real waveform still lands
+
+
+def test_a_replayed_signed_request_is_spent(admin):
+    """nonces are remembered now: the same signed request, replayed
+    byte for byte inside its window, is refused the second time."""
+    priv, pub, _worker = pair(admin)
+    body = b"{}"
+    headers = signed(priv, pub, "POST", "/api/workers/heartbeat", body)
+    r = client.post("/api/workers/heartbeat", headers=headers, data=body,
+                    content_type="application/json")
+    assert r.status_code == 200
+    r = client.post("/api/workers/heartbeat", headers=headers, data=body,
+                    content_type="application/json")
+    assert r.status_code == 401
+    assert r.get_json()["error"] == "replayed_request"
+
+
+def test_a_replayed_claim_cannot_lease_a_second_job(admin, tmp_path):
+    """the probe that leased job after job with one captured claim
+    request: the replay is refused, and only one job exists."""
+    seed_song(tmp_path, "one")
+    seed_song(tmp_path, "two")
+    priv, pub, worker = pair(admin, enable=True)
+    body = json.dumps({"types": ["analysis"], "max": 1}).encode()
+    headers = signed(priv, pub, "POST", "/api/workers/jobs/claim", body)
+    headers["Content-Type"] = "application/json"
+    r = client.open("/api/workers/jobs/claim", method="POST", headers=headers, data=body)
+    assert r.status_code == 200
+    r = client.open("/api/workers/jobs/claim", method="POST", headers=dict(headers),
+                    data=body)
+    assert r.status_code == 401
+    with DB._get_connection() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM worker_jobs WHERE worker_id = ? "
+                         "AND state = 'claimed'", (worker["id"],)).fetchone()[0]
+    assert n == 1
+
+
+def test_a_worker_holding_a_job_is_offered_no_second(admin, tmp_path):
+    """§5.2: one live job per worker. a second claim while the first
+    is unfinished gets the empty answer, however much backlog waits;
+    finishing the first opens the door again."""
+    seed_song(tmp_path, "one")
+    seed_song(tmp_path, "two")
+    a = pair(admin, "a-pc", enable=True)
+    doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+               {"types": ["analysis"], "max": 1}).get_json()
+    r = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+             {"types": ["analysis"], "max": 1})
+    assert r.status_code == 204
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result",
+             analysis_body())
+    assert r.status_code == 200
+    r = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
+             {"types": ["analysis"], "max": 1})
+    assert r.status_code == 200
+
+
+def test_a_worker_that_keeps_failing_is_flagged_and_offered_nothing(admin, tmp_path):
+    """§10: failed jobs count against the worker. at the strike limit
+    the offers stop, the heartbeat hears 'off', and Settings shows
+    the flag and its reason, while unfailed songs still wait."""
+    for i in range(store.STRIKE_LIMIT + 1):
+        seed_song(tmp_path, f"s{i}")
+    priv, pub, worker = pair(admin, enable=True)
+    for _ in range(store.STRIKE_LIMIT):
+        doc = call(priv, pub, "POST", "/api/workers/jobs/claim",
+                   {"types": ["analysis"], "max": 1}).get_json()
+        r = call(priv, pub, "POST", f"/api/workers/jobs/{doc['job_id']}/fail",
+                 {"error": "boom"})
+        assert r.status_code == 200
+    listed = admin.get("/api/workers").get_json()["workers"]
+    mine = [w for w in listed if w["id"] == worker["id"]][0]
+    assert mine["flagged"] is True
+    assert "check out" in mine["flagged_reason"]
+    assert mine["flagged_until"] > time.time()
+    r = call(priv, pub, "POST", "/api/workers/jobs/claim",
+             {"types": ["analysis"], "max": 1})
+    assert r.status_code == 204  # a song still waits; it is not offered
+    r = call(priv, pub, "POST", "/api/workers/heartbeat", {})
+    assert r.status_code == 200
+    assert r.get_json()["enabled"] is False
+
+
+def test_garbage_results_flag_the_worker_too(admin, tmp_path):
+    """§10 names validation failures as strikes alongside job fails:
+    a worker whose results never check out loses its offers the
+    same way, and each refusal still frees the song at once."""
+    seed_song(tmp_path)
+    priv, pub, worker = pair(admin, enable=True)
+    for _ in range(store.STRIKE_LIMIT):
+        doc = call(priv, pub, "POST", "/api/workers/jobs/claim",
+                   {"types": ["analysis"], "max": 1}).get_json()
+        body = analysis_body(bpm=9999.0)  # out of range: never lands
+        r = call(priv, pub, "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+        assert r.status_code == 400
+    r = call(priv, pub, "POST", "/api/workers/jobs/claim",
+             {"types": ["analysis"], "max": 1})
+    assert r.status_code == 204
+    listed = admin.get("/api/workers").get_json()["workers"]
+    mine = [w for w in listed if w["id"] == worker["id"]][0]
+    assert mine["flagged"] is True
+
+
+def test_one_address_cannot_hold_all_the_pairing_slots(admin):
+    """keys are free to mint: without an address cap, one caller with
+    fresh keys could hold all 20 pending slots and shut pairing down.
+    one address holds only a few pending asks at a time."""
+    for _ in range(store.MAX_PENDING_PER_IP):
+        _priv, pub = make_key()
+        enroll(pub)
+    _priv, pub = make_key()
+    r = client.post("/api/workers/claims", json={
+        "public_key": b64url_encode(pub), "hostname": "sixth",
+        "platform": "windows", "worker_version": "0.1.0"})
+    assert r.status_code == 429
+    # approving one frees the address's slot again
+    claims = admin.get("/api/workers/claims").get_json()["claims"]
+    r = admin.post(f"/api/workers/claims/{claims[0]['claim_id']}/approve", json={})
+    assert r.status_code == 200
+    _priv, pub = make_key()
+    enroll(pub)
 
 
 def test_job_heartbeat_extends_the_lease(admin, tmp_path):

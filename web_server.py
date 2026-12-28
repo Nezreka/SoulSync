@@ -1205,6 +1205,14 @@ def _worker_gate():
         return jsonify({"error": r.code, "message": r.words}), r.status
     from core.workers import store as worker_store
     db = get_database()
+    # a signed request is spent once: its nonce goes in the book here,
+    # and a captured request replayed inside its window (it would
+    # otherwise lease job after job) is refused as already spent
+    nonce = request.headers.get(worker_auth.HEADER_NONCE) or ""
+    if worker_store.nonce_replay(db, lid, nonce, now=now):
+        return jsonify({"error": "replayed_request",
+                        "message": "that signed request was already spent; "
+                                   "sign a fresh one"}), 401
     # the pairing poll: the signer is not a worker yet, so its key is
     # checked against the claim it is asking about
     if request.method == "GET" and path.startswith("/api/workers/claims/"):

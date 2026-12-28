@@ -44,6 +44,8 @@ function since(unixSeconds: number, now: number) {
 export function workerLine(w: Worker, now = Date.now()) {
   if (w.revoked) return 'Revoked. Its key opens nothing here anymore.';
   const jobs = `${w.jobs_completed} song${w.jobs_completed === 1 ? '' : 's'} analyzed`;
+  if (w.flagged)
+    return `Held by the server: ${w.flagged_reason ?? 'its work was not checking out'}. It gets no new songs until the hold passes. ${jobs}.`;
   if (!w.enabled) return `Switched off. ${jobs}.`;
   return w.last_seen_at
     ? `On. Last seen ${since(w.last_seen_at, now)}. ${jobs}.`

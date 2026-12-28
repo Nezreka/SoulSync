@@ -23,6 +23,11 @@ export interface Worker {
   worker_version: string;
   enabled: boolean;
   revoked: boolean;
+  /** the server stopped offering this worker jobs for a while: its
+   * work was not checking out. flagged_until is unix seconds. */
+  flagged: boolean;
+  flagged_reason: string | null;
+  flagged_until: number | null;
   jobs_completed: number;
   jobs_failed: number;
   /** unix seconds */
