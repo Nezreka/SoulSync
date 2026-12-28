@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { Btn, Card, Item, itemClass, Items, Note, Row, StatusWords, Switch } from '../../ui';
+import css from './devices.module.css';
 import { groupFingerprint } from './server-fingerprint';
 import {
   approveWorkerClaim,
@@ -123,17 +124,19 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
             onChange={(e) => void act(() => setWorkersMaster(e.target.checked))}
           />
         </Row>
-        {data?.analysis_on === false ? (
-          <Note>
-            Song analysis is switched off on this server, so there is nothing for them to do.
-            Settings &gt; System, Background work turns it on.
+        <div className={css.pad}>
+          {data?.analysis_on === false ? (
+            <Note>
+              Song analysis is switched off on this server, so there is nothing for them to do.
+              Settings &gt; System, Background work turns it on.
+            </Note>
+          ) : null}
+          <Note info>
+            On the other machine: run Processync (the Docker image, or the Python package), point it
+            at this server, and it will show a short code. The ask appears below; approve it, check
+            the fingerprint matches the one on that machine's screen, then switch the worker on.
           </Note>
-        ) : null}
-        <Note>
-          On the other machine: run Processync (the Docker image, or the Python package), point it
-          at this server, and it will show a short code. The ask appears below; approve it, check
-          the fingerprint matches the one on that machine's screen, then switch the worker on.
-        </Note>
+        </div>
       </Card>
 
       {claims.length ? (
@@ -141,10 +144,10 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
           title="Asking to pair"
           hint="Each ask lives for ten minutes. Only approve a machine you recognize: the name and platform are its, and the fingerprint on its screen should match."
         >
-          <Items>
+          <Items className={css.pad}>
             {claims.map((c) => (
               <Item key={c.claim_id} data-testid="worker-claim">
-                <div className={itemClass.main}>
+                <div className={`${itemClass.main} ${css.deviceMain}`}>
                   <div>
                     {c.hostname || 'Unnamed machine'}{' '}
                     <span className={itemClass.dim}>
@@ -182,13 +185,15 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
       ) : null}
 
       <Card title="Paired workers">
-        {data && live.length === 0 && gone.length === 0 ? (
-          <Note>No workers paired yet. Pairing never switches a worker on by itself.</Note>
-        ) : null}
-        <Items>
+        <Items className={css.pad}>
+          {data && live.length === 0 && gone.length === 0 ? (
+            <div className={css.empty}>
+              <b>No workers paired yet.</b> Pairing never switches a worker on by itself.
+            </div>
+          ) : null}
           {live.map((w) => (
             <Item key={w.id} data-testid="worker-row">
-              <div className={itemClass.main}>
+              <div className={`${itemClass.main} ${css.deviceMain}`}>
                 <div>
                   {w.name}{' '}
                   <span className={itemClass.dim}>
@@ -218,7 +223,7 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
           ))}
           {gone.map((w) => (
             <Item key={w.id} off data-testid="worker-row">
-              <div className={itemClass.main}>
+              <div className={`${itemClass.main} ${css.deviceMain}`}>
                 <div>
                   {w.name} <span className={itemClass.dim}>{w.platform}</span>
                 </div>
