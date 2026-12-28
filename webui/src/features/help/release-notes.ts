@@ -74,6 +74,7 @@ export const RELEASES: Release[] = [
       "Let someone into your listening party by link, without an account: they hear the party's songs, chat and ask for songs, nothing else, until you turn the link off.",
       'Share a playlist for as long as you like, as a list only or to play from here (#3066).',
       "Follow a playlist from someone else's SoulSync: a list is refreshed every day and can get what you don't have, one that plays from the other server keeps nothing on yours.",
+      'A catalog of shared playlists: tick publish when you share one, and other SoulSync servers can find and follow it under Playlists, Catalog. It comes through MetaSync and opens with its next version (#3107).',
       "DJ mode mixes on the beat: the next song's beats and bars lie on the first one's. Gapless no longer plays the first moment of a song twice, and the sleep timer fades out.",
       'An equalizer that finds your headphones by name, loads a parametric curve or takes up to 32 bands of your own (#3059), with effects beside it: Deep bass, Punch, Air, Width, Room and Balance.',
       "Songs you don't have play from your own Qobuz, Tidal or Deezer login, whole and up to CD quality, before the web is asked, on album and artist pages too (#2994).",
@@ -207,7 +208,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3105).',
+        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3107).',
         page: 'tools',
       },
     ],

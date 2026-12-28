@@ -121,10 +121,12 @@ def ensure_tables(cursor) -> None:
                    "kind TEXT NOT NULL, ref_id INTEGER NOT NULL, season INTEGER, about_json TEXT NOT NULL, "
                    "created_at REAL NOT NULL, open_by REAL NOT NULL, opened_at REAL, visit_hash TEXT UNIQUE, "
                    "visit_until REAL, items_json TEXT, ended_at REAL, mode TEXT, "
-                   "claimed_by TEXT, claimed_key TEXT, claimed_at REAL, claim_cleared_at REAL)")
+                   "claimed_by TEXT, claimed_key TEXT, claimed_at REAL, claim_cleared_at REAL, token_sealed TEXT)")
     kept = {r[1] for r in cursor.execute("PRAGMA table_info(share_links)").fetchall()}
     if "mode" not in kept:
         cursor.execute("ALTER TABLE share_links ADD COLUMN mode TEXT")
+    if "token_sealed" not in kept:
+        cursor.execute("ALTER TABLE share_links ADD COLUMN token_sealed TEXT")
     # the server a playlist link is claimed by, and the key it signs with
     for column in ("claimed_by", "claimed_key", "claimed_at", "claim_cleared_at"):
         if column not in kept:
@@ -141,12 +143,39 @@ def ensure_tables(cursor) -> None:
 
 _COLUMNS = ("id", "token_hash", "profile_id", "kind", "ref_id", "season", "about_json", "created_at", "open_by",
             "opened_at", "visit_hash", "visit_until", "items_json", "ended_at", "mode",
-            "claimed_by", "claimed_key", "claimed_at", "claim_cleared_at")
+            "claimed_by", "claimed_key", "claimed_at", "claim_cleared_at", "token_sealed")
 _SELECT = f"SELECT {', '.join(_COLUMNS)} FROM share_links"  # noqa: S608 - literals
 
 
 def _hash(key: Any) -> str:
     return hashlib.sha256(str(key or "").encode("utf-8", "replace")).hexdigest()
+
+
+def _seal(token: str) -> Optional[str]:
+    """the token sealed for later rebuilding of its address (the catalog
+    needs the address after making day), or None when it can't be sealed:
+    the link itself still stands, it just can't be published until it's
+    turned for a fresh one"""
+    try:
+        from core.settings import config_manager
+        sealed = config_manager._encrypt_value(token)
+    except Exception:  # noqa: BLE001 - unsealable is a state, not a failure
+        return None
+    return str(sealed) if sealed and str(sealed).startswith("gAAAAA") else None
+
+
+def token_of(db, row: Mapping[str, Any]) -> Optional[str]:
+    """a standing link's token in the clear, None for a link made before
+    tokens were sealed (turn it once and the new one seals)"""
+    raw = (row or {}).get("token_sealed")
+    if not raw:
+        return None
+    try:
+        from core.settings import config_manager
+        value = config_manager._decrypt_value(raw)
+    except Exception:  # noqa: BLE001
+        return None
+    return value if isinstance(value, str) and value and value != raw else None
 
 
 def _rows(db, tail: str, args: tuple = ()) -> List[Dict[str, Any]]:
@@ -538,9 +567,9 @@ def create_playlist(db, profile_id: int, playlist_id: Any, mode: Any, *,
     token = secrets.token_urlsafe(24)
     with db._get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode) "
-            "VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-            (_hash(token), int(profile_id), PLAYLIST_KIND, playlist_id, json.dumps(about), now, now, str(mode)))
+            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, token_sealed) "
+            "VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+            (_hash(token), int(profile_id), PLAYLIST_KIND, playlist_id, json.dumps(about), now, now, str(mode), _seal(token)))
         conn.commit()
         link_id = cur.lastrowid
     return by_id(db, link_id), token
@@ -564,9 +593,9 @@ def rotate(db, link_id: int, *, now: Optional[float] = None) -> Tuple[Dict[str, 
     token = secrets.token_urlsafe(24)
     with db._get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode) "
-            "SELECT ?, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode FROM share_links "
-            "WHERE id = ?", (_hash(token), int(link_id)))
+            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, token_sealed) "
+            "SELECT ?, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, ? FROM share_links "
+            "WHERE id = ?", (_hash(token), _seal(token), int(link_id)))
         turned = cur.lastrowid
         conn.execute("DELETE FROM share_link_visits WHERE link_id = ?", (int(link_id),))
         conn.execute("DELETE FROM share_links WHERE id = ?", (int(link_id),))
@@ -926,5 +955,5 @@ __all__ = ["HEADER", "PICTURE_ARG", "PERMISSION", "PLAYLIST_KIND", "PARTY_KIND",
            "play_as", "playlist_row", "standing", "playlist_items", "playlist_metadata", "create_playlist",
            "rotate", "claimed", "claim", "clear_claim", "signed_at", "taken", "verify_server", "server_may_read",
            "CLAIM_WINDOW",
-           "look", "open_link", "picture_key", "picture_url", "plain_picture", "asks", "enter", "tidy",
+           "look", "open_link", "picture_key", "picture_url", "plain_picture", "asks", "enter", "tidy", "token_of",
            "while_open", "note", "playing"]

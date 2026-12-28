@@ -103,10 +103,14 @@ export const previewFollow = async (url: string) =>
     )
   ).preview;
 
-export const createFollow = async (url: string, claim: boolean) =>
+/** ``fromCatalog``: a stranger's link, so never one to a server at home */
+export const createFollow = async (url: string, claim: boolean, fromCatalog = false) =>
   (
     await readJson<{ follow: PlaylistFollow }>(
-      apiClient.post('playlist-follows', { json: { url, claim }, timeout: 60_000 }),
+      apiClient.post('playlist-follows', {
+        json: { url, claim, ...(fromCatalog ? { from_catalog: true } : {}) },
+        timeout: 60_000,
+      }),
     )
   ).follow;
 

@@ -105,7 +105,8 @@ def _look():
     origin, token = O.parse_link(body.get("url") if isinstance(body, dict) else None)
     if token is None or origin is None:
         return None
-    home = F.may_ask_home(get_database(), get_current_profile_id())
+    # a link out of the catalog is a stranger's: it never leads home, whoever follows it
+    home = body.get("from_catalog") is not True and F.may_ask_home(get_database(), get_current_profile_id())
     try:
         return origin, token, O.read_list(origin, token, home=home), False
     except O.NotRead as e:

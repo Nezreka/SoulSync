@@ -6547,6 +6547,8 @@ class MusicDatabase:
             worker_store.ensure_tables(cursor)
             from core.player import playlist_follows
             playlist_follows.ensure_tables(cursor)
+            from core.player import playlist_catalog
+            playlist_catalog.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
             subsonic_store.ensure_tables(cursor)
         except Exception as e:
@@ -11424,11 +11426,17 @@ class MusicDatabase:
                         logger.info("delete_profile: handed %d shared playlist(s) to an editor", handed)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("handing shared playlists over on profile delete failed: %s", e)
+                # what it published leaves the catalog as well
+                try:
+                    from core.player.playlist_catalog import profile_deleted
+                    profile_deleted(cursor, profile_id)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("taking playlists out of the catalog on profile delete failed: %s", e)
                 tables = [r[0] for r in cursor.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' "
                     "AND name NOT LIKE 'sqlite_%'").fetchall()]
                 for table in tables:
-                    if table == 'profiles':
+                    if table in ('profiles', 'playlist_catalog'):
                         continue
                     try:
                         cols = {c[1] for c in cursor.execute(

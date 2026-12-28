@@ -7,12 +7,16 @@
  * by ShareLinkHost in the shell.
  */
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, useSyncExternalStore } from 'react';
+
+import { refusalText } from '@/app/api-client';
 
 import {
   createShareLink,
   endShareLink,
+  setCatalogPublished,
+  type ShareLink,
   type NewShareLink,
   type ShareLinkAsk,
   type ShareLinkKind,
@@ -87,6 +91,14 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
   });
   const made = make.data;
   const problem = make.error ?? end.error;
+  const links = useQuery({ ...shareLinksQuery(), enabled: playlist });
+  // the list knows what has changed since the link was made
+  const standing =
+    links.data?.find((l) =>
+      made
+        ? l.id === made.link.id
+        : l.persistent && l.state !== 'ended' && String(l.ref_id ?? '') === ask.id,
+    ) ?? made?.link;
 
   return (
     <Sheet
@@ -166,6 +178,7 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
         </div>
       ) : null}
       {made ? <Made made={made} once={!playlist} /> : null}
+      {playlist && standing ? <CatalogToggle playlistId={Number(ask.id)} link={standing} /> : null}
       {playlist ? (
         <ul className={c.rules}>
           <li>The link keeps working until you end it, or swap it for a new one, in Settings.</li>
@@ -189,6 +202,57 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
         </ul>
       )}
     </Sheet>
+  );
+}
+
+/** publish this playlist's standing link to the MetaSync catalog */
+function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLink }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const published = Boolean(link.catalog?.published);
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => setCatalogPublished(playlistId, on),
+    onSuccess: () => {
+      setError(null);
+      // pending until the list says it too: the box never jumps back
+      return queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+    },
+    onError: async (e) => {
+      setError(await refusalText(e, "Couldn't change the catalog listing."));
+    },
+  });
+  const problem = link.catalog?.last_error;
+  return (
+    <div className={c.catalog}>
+      <label className={c.catalogRow}>
+        <input
+          type="checkbox"
+          checked={toggle.isPending ? toggle.variables : published}
+          disabled={toggle.isPending}
+          onChange={(e) => toggle.mutate(e.target.checked)}
+        />
+        <span>
+          Publish to the MetaSync catalog
+          <small>
+            It becomes public: anyone with a SoulSync server can find it, and sees its songs, your
+            name here, and this server's name and address.
+            {link.mode === 'stream' ? (
+              <b> The link you made plays, so anyone who finds it can listen from your server.</b>
+            ) : null}
+          </small>
+        </span>
+      </label>
+      {error ? (
+        <p className={c.warn} role="alert">
+          {error}
+        </p>
+      ) : problem && !toggle.isPending ? (
+        <p className={c.warn} role="status">
+          {published ? `It isn't in the catalog yet: ` : `It may still be in the catalog: `}
+          {problem}. SoulSync tries again every day.
+        </p>
+      ) : null}
+    </div>
   );
 }
 

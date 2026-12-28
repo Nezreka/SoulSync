@@ -32,6 +32,14 @@ export interface ShareLinkAsk {
   artwork?: string | null;
 }
 
+/** this playlist link's place in the MetaSync catalog: whether it is
+ * published there, and what the last push ran into. not published with a
+ * last_error: it may still be listed, and is being taken out */
+export interface ShareLinkCatalog {
+  published: boolean;
+  last_error: string | null;
+}
+
 /** the one server that may follow a playlist link. its page still opens for
  * anyone who has it */
 export interface ShareLinkClaim {
@@ -62,6 +70,10 @@ export interface ShareLink {
   persistent: boolean;
   /** null: any server may follow it */
   claim?: ShareLinkClaim | null;
+  /** this playlist link's place in the MetaSync catalog, playlist links only */
+  catalog?: ShareLinkCatalog | null;
+  /** what the link is to (a playlist's id, for a playlist link) */
+  ref_id?: number;
   /** whose it is: an admin sees everyone's */
   by?: string;
 }
@@ -102,6 +114,13 @@ export const endShareLink = async (id: number) => apiClient.delete(`share-links/
 /** a standing link's new address: the old one and its visits die */
 export const rotateShareLink = async (id: number) =>
   apiClient.post(`share-links/${id}/rotate`).json<NewShareLink>();
+
+/** publish (or unpublish) a playlist in the MetaSync catalog */
+export const setCatalogPublished = async (playlistId: number, published: boolean) =>
+  apiClient
+    .post('playlist-catalog/publish', { json: { playlist_id: playlistId, published } })
+    .json<{ catalog: ShareLinkCatalog }>()
+    .then((d) => d.catalog);
 
 /** any server may follow it again, until one asks to be the only one */
 export const clearShareClaim = async (id: number) =>

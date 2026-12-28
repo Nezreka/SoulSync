@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { VideoFile } from '../-player.types';
 
@@ -256,6 +256,16 @@ export function ReportIssueDialog({
     return () => document.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
+  // the thank you stays a moment, then it closes itself. closed by hand before
+  // that, the timer goes too: it used to close whatever was open by then
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!done) return;
+    const id = window.setTimeout(() => close.current(), 1100);
+    return () => window.clearTimeout(id);
+  }, [done]);
+
   const handleSubmit = async () => {
     if (submitting) return;
     setSubmitting(true);
@@ -284,7 +294,6 @@ export function ReportIssueDialog({
         }).catch(() => {});
       }
       setDone(true);
-      window.setTimeout(() => onClose(), 1100);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit issue');
     } finally {

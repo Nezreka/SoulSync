@@ -184,3 +184,32 @@ describe('every title page puts it in its ⋯', () => {
     expect(show).toMatch(/kind:\s*'season',[\s\S]{0,400}report:\s*seasonReport\(id, show\.title/);
   });
 });
+
+describe('the thank you', () => {
+  async function sent() {
+    const { ReportIssueDialog } = await import('./report-issue');
+    const onClose = vi.fn();
+    const view = render(
+      <ReportIssueDialog entityType="movie" entityId={5} title="Heat" onClose={onClose} />,
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(screen.getByRole('button', { name: /submit|send/i }));
+    await waitFor(() => expect(playerPosts()).toHaveLength(1));
+    await act(async () => {});
+    return { onClose, view };
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it('closes itself after a moment', async () => {
+    const { onClose } = await sent();
+    act(() => void vi.advanceTimersByTime(1200));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closed by hand, it closes nothing later', async () => {
+    const { onClose, view } = await sent();
+    view.unmount();
+    act(() => void vi.advanceTimersByTime(1200));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

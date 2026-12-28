@@ -24,6 +24,13 @@ def auto_refresh_metasync_charts(config: Dict[str, Any], deps: AutomationDeps) -
     except Exception as e:  # noqa: BLE001 — automation handlers must never raise into the engine
         return {'status': 'error', 'error': str(e)}
 
+    # published playlists re-push to the catalog on the same daily pass,
+    # in its own guard so neither refresh can break the other
+    try:
+        from core.player import playlist_catalog
+        playlist_catalog.refresh_published(deps.get_database(), deps.config_manager)
+    except Exception as e:  # noqa: BLE001 - best effort by design
+        logger.debug(f"catalog refresh skipped: {e}")
     # A successful pull proves the node is reachable — that IS
     # SoulSync's reconnect moment (there is no persistent connection),
     # so the metadata depot reconciles against the node's live view

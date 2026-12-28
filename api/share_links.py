@@ -104,6 +104,17 @@ def _tried_from_outside() -> bool:
         return False
 
 
+def _catalog_sync(row) -> None:
+    """best-effort: a link change re-pushes its catalog state, and a
+    catalog failure never fails the link change itself"""
+    try:
+        if row and SL.is_playlist(row):
+            from core.player import playlist_catalog as CAT
+            CAT.sync_playlist(get_database(), config_manager, int(row["profile_id"]), int(row["ref_id"]))
+    except Exception:  # noqa: BLE001
+        logger.debug("catalog sync after a link change failed", exc_info=True)
+
+
 def _mine_or_admin(row) -> bool:
     return bool(row) and (bool(g.get("is_admin")) or int(row["profile_id"]) == int(g.profile_id))
 
@@ -128,6 +139,12 @@ def _view(row, names=None):
             out["count"] = len(get_database().get_mirrored_playlist_tracks(
                 int(row["ref_id"]), profile_id=int(row["profile_id"])) or [])
             out["subtitle"] = f"{out['count']} song" + ("s" if out["count"] != 1 else "")
+    if SL.is_playlist(row):
+        try:
+            from core.player import playlist_catalog as CAT
+            out["catalog"] = CAT.state_of(get_database(), int(row["profile_id"]), int(row["ref_id"]))
+        except Exception:  # noqa: BLE001 - catalog state is decoration on the list
+            out["catalog"] = {"published": False, "last_error": None}
     if names is not None:
         out["by"] = names.get(int(row["profile_id"]), "")
     if out["state"] == "open":
@@ -178,6 +195,7 @@ def create_link():
                                    body.get("season"))
     except SL.Shut as e:
         return _shut(e)
+    _catalog_sync(row)
     return _made(row, token)
 
 
@@ -193,6 +211,7 @@ def rotate_link(link_id):
         row, token = SL.rotate(get_database(), link_id)
     except SL.Shut as e:
         return _shut(e)
+    _catalog_sync(row)
     return _made(row, token, status=200)
 
 
@@ -217,9 +236,11 @@ def clear_claim(link_id):
 @requires(SL.PERMISSION)
 @device_playback
 def end_link(link_id):
-    if not _mine_or_admin(SL.by_id(get_database(), link_id)):
+    row = SL.by_id(get_database(), link_id)
+    if not _mine_or_admin(row):
         return jsonify({"success": False, "error": "not_found", "message": "There's no such link."}), 404
     SL.end(get_database(), link_id)
+    _catalog_sync(row)
     return jsonify({"success": True})
 
 
