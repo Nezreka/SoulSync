@@ -1180,6 +1180,68 @@ def _share_link_answer(response):
 
 
 @app.before_request
+def _worker_gate():
+    """Processync workers (design-worker.md §4): a paired helper machine
+    speaks for itself with its own Ed25519 key, on the worker channel
+    only. Runs ahead of the device and profile gates so a worker request
+    is settled here: signed, paired, and answered by api/workers.py, or
+    refused. A worker key presented anywhere else in the app is refused
+    outright: one credential, one door."""
+    if g.get("friend_server") or g.get("share_visit"):
+        return None
+    from core.workers import auth as worker_auth
+    if not worker_auth.asks(request.headers):
+        return None
+    path = request.path
+    if path != "/api/workers" and not path.startswith("/api/workers/"):
+        return jsonify({"error": "worker_not_allowed",
+                        "message": "a worker key only opens the worker channel"}), 403
+    request.max_content_length = worker_auth.MAX_BODY
+    body = request.get_data(cache=True) or b""
+    now = time.time()
+    try:
+        _public_key, lid = worker_auth.verify(
+            request.headers, request.method, path, body, now=now)
+    except worker_auth.Refusal as r:
+        return jsonify({"error": r.code, "message": r.words}), r.status
+    from core.workers import store as worker_store
+    db = get_database()
+    claim = row = None
+    # the pairing poll: the signer is not a worker yet, so its key is
+    # checked against the claim it is asking about
+    if request.method == "GET" and path.startswith("/api/workers/claims/"):
+        claim = worker_store.claim_by_id(db, path.rsplit("/", 1)[-1])
+        if claim is None or claim["lookup_id"] != lid:
+            return jsonify({"error": "not_your_claim", "status": "expired",
+                            "message": "that pairing ask is not this key's"}), 404
+    elif not worker_auth.on_channel(path):
+        # enrollment is unsigned, and the rest is the owner's: no login is
+        # asked of a worker further down, so it must not get there
+        return jsonify({"error": "worker_not_allowed",
+                        "message": "a worker key only opens the worker channel"}), 403
+    else:
+        row = worker_store.worker_by_lookup(db, lid)
+        refusal = worker_auth.decide(row)
+        if refusal is not None:
+            return jsonify({"error": refusal.code, "message": refusal.words}), refusal.status
+    # a signed request is spent once: its nonce goes in the book here,
+    # and a captured request replayed inside its window (it would
+    # otherwise lease job after job) is refused as already spent. only
+    # now: a key is free to make, and a stranger's must not fill the book
+    nonce = request.headers.get(worker_auth.HEADER_NONCE) or ""
+    if worker_store.nonce_replay(db, lid, nonce, now=now):
+        return jsonify({"error": "replayed_request",
+                        "message": "that signed request was already spent; "
+                                   "sign a fresh one"}), 401
+    if claim is not None:
+        g.worker_claim = claim
+    else:
+        g.worker = row
+    g.worker_auth = True
+    return None
+
+
+@app.before_request
 def _device_token_gate():
     if g.get("friend_server") or g.get("share_visit"):
         return None
@@ -1397,7 +1459,7 @@ def _connect_port_gate():
     tunnel = not connect_port and via_cloudflare(request.headers)
     if not connect_port and not tunnel:
         return None
-    if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
+    if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or g.get('worker_auth') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
         return None
@@ -1458,8 +1520,9 @@ def _end_proxy_session():
 
 @app.before_request
 def _proxy_profile_sign_in():
-    # a device, a profile key or a help link speaks for itself: no proxy sign-in
-    if g.get('device_auth') or g.get('profile_key') or g.get('help_link_auth'):
+    # a device, a profile key, a help link or a worker speaks for itself:
+    # no proxy sign-in
+    if g.get('device_auth') or g.get('profile_key') or g.get('help_link_auth') or g.get('worker_auth'):
         return None
     try:
         _header_on = bool(config_manager and (config_manager.get('security.auth_proxy_header', '') or ''))
@@ -1496,6 +1559,8 @@ def _enforce_login():
         return
     if g.get('device_auth') or g.get('help_link_auth'):
         return  # a paired device or a help link, answered by their own gates
+    if g.get('worker_auth'):
+        return  # a paired worker, answered by the worker gate
     if g.get('profile_key'):
         return  # a per-profile api key, answered by _profile_key_gate
     # API keys are admin-minted: a valid key gets the same trust as the
@@ -1538,6 +1603,8 @@ def _enforce_launch_pin():
         return
     if g.get('device_auth') or g.get('help_link_auth'):
         return  # a paired device or a help link, answered by their own gates
+    if g.get('worker_auth'):
+        return  # a paired worker, answered by the worker gate
     if g.get('profile_key'):
         return  # a per-profile api key, answered by _profile_key_gate
     try:
@@ -1609,6 +1676,8 @@ def _set_profile_context():
     """Set g.profile_id from session for every request"""
     if g.get('device_auth') or g.get('help_link_auth'):
         return  # a paired device or a help link, answered by their own gates
+    if g.get('worker_auth'):
+        return  # a paired worker, answered by the worker gate
     if g.get('profile_key'):
         return  # a per-profile api key, answered by _profile_key_gate
     g.request_start_monotonic = time.perf_counter()
@@ -27552,6 +27621,12 @@ from api.playlist_follows import configure as _cfg_follows, create_blueprint as 
 _cfg_follows(get_database=get_database, config_manager=config_manager, automation_engine=automation_engine,
              get_automation_deps=lambda: _automation_deps)
 app.register_blueprint(_bp_follows())
+
+# processync workers (api/workers.py): pairing claims, heartbeats and
+# the song-analysis job exchange for paired helper machines
+from api.workers import configure as _cfg_workers, create_blueprint as _bp_workers
+_cfg_workers(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_workers())
 
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices

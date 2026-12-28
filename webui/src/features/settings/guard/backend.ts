@@ -256,6 +256,16 @@ const WRITES: Write[] = [
     },
   },
   {
+    // Processync: the master switch comes back in the workers list
+    on: /^PATCH \/api\/workers\/settings$/,
+    lay: ({ body, get, put }) => {
+      const answer = get('/api/workers');
+      if (plain(answer) && typeof body.enabled === 'boolean')
+        put('/api/workers', { ...answer, enabled: body.enabled });
+    },
+    answer: ({ body }) => ({ success: true, enabled: body.enabled ?? null }),
+  },
+  {
     // one video library's row
     on: /^PUT \/api\/video\/libraries\/folders\/(\d+)$/,
     lay: ({ match, body, get, put }) => {

@@ -1707,6 +1707,13 @@ def device_only(view_fn):
     return _mark(view_fn, ("device", None))
 
 
+def worker_only(view_fn):
+    """declares a route only a paired Processync worker calls (its
+    heartbeat, its jobs, its pairing poll). marks only; the worker gate
+    (core.workers.auth) and the route check the signature."""
+    return _mark(view_fn, ("worker", None))
+
+
 def declared_access(view_fn) -> Optional[Tuple[str, Any]]:
     """what a view declares: ("perm", id) | ("perm_any", (ids)) | ("admin", None)
     | ("self", None) | ("public", None), looking through functools.wraps
@@ -2082,7 +2089,7 @@ __all__ = ["profile_can_download", "owner_may_get", "owner_mode", "download_deni
            "floor_map", "perms_from_legacy", "template_from_legacy", "legacy_from_perms",
            "legacy_behaviour", "cache_matches", "match_template", "signup_overrides", "make_context",
            "context_from_g", "can", "may_moderate", "may_see_request", "refusal", "refusal_body",
-           "REFUSAL_STATUS", "NOT_ALLOWED", "requires", "requires_any", "public", "self_only", "device_only",
+           "REFUSAL_STATUS", "NOT_ALLOWED", "requires", "requires_any", "public", "self_only", "device_only", "worker_only",
            "declared_access",
            "ACCESS_ATTR", "QualityDecision", "QUALITY_NOT_ALLOWED", "resolve_request_quality",
            "summarize", "catalogue_payload", "is_admin_row"]

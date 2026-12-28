@@ -67,11 +67,12 @@ import { MusicAppsCard } from './music-apps';
 import { type NextStep, reachSummary, ReachSummary } from './reach-summary';
 import { RemoteAccessCard } from './remote-access';
 import { groupFingerprint } from './server-fingerprint';
+import { WorkersSection } from './workers';
 
 export const DEVICES_TAB = 'devices';
 
 /** its pills (nav.ts) */
-type DevicesView = 'paired' | 'outside' | 'apps' | 'friends';
+type DevicesView = 'paired' | 'outside' | 'apps' | 'friends' | 'workers';
 
 // where the player app is downloaded, for a phone that doesn't have it yet
 const APP_RELEASES = 'https://github.com/Nezreka/soulsync-mobile-app/releases';
@@ -355,6 +356,7 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
 
       {panel('apps', <MusicAppsCard opened={opened} onMade={() => void reload()} />)}
       {panel('friends', <FriendServersSection opened={opened} active={active && here} />)}
+      {panel('workers', <WorkersSection opened={opened} active={active && here} />)}
     </div>
   );
 }

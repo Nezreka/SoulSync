@@ -428,6 +428,14 @@ Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: o
 - **Keep a copy** (off until the friend turns it on): **Copy to our server** on a friend's title asks their admin, or starts on its own if they allow that. Movies come in about as fast as they play and songs at four times that, inside daily limits and one upload cap the friend sets, then your server names, tags and files them like any download.
 - **Let the wishlist look there too.** Tick a friend and the wishlist searches what they have after all your own sources, or wherever you put them in the order.
 
+## Workers
+
+A spare computer at home can take the song analysis (bpm, key, waveform, how a song sounds) off your server. Run **Processync** on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
+
+- A worker borrows one song at a time, works out the numbers and hands them back. It keeps nothing of your library, and its key opens nothing else on the server.
+- The server goes on analyzing too, and the two never take the same song. When a worker goes away in the middle of one, the song is back in the pile after a few minutes.
+- With song analysis switched off in **Settings > System**, workers rest as well.
+
 ## Remote access certificates
 
 Home pairing works right away, and so does the app away from home. Until your server has its public certificate it serves a local one it made itself. The app is fine with that: it never trusts a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.

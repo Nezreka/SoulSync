@@ -107,6 +107,16 @@
     "friends": [],
     "codes": []
   },
+  "/api/workers": {
+    "success": true,
+    "enabled": true,
+    "analysis_on": true,
+    "workers": []
+  },
+  "/api/workers/claims": {
+    "success": true,
+    "claims": []
+  },
   "/api/devices/remote-access": {
     "success": true,
     "verdict": {

@@ -367,14 +367,36 @@ class MusicAnalysisWorker:
                 self._unreachable.pop(fid, None)
         return list(self._unreachable)
 
+    def _claimed(self) -> set:
+        """file ids a paired Processync worker holds a live lease on
+        (core/workers). the same song is never analyzed in two places
+        at once; when a lease lapses the song is simply this worker's
+        again. workers are an accelerator, never a dependency: any
+        trouble reading the claims reads as no claims."""
+        try:
+            from core.workers.store import live_claimed_file_ids
+            with self.db._get_connection() as conn:
+                return live_claimed_file_ids(conn)
+        except Exception:  # noqa: BLE001
+            return set()
+
     def _pick(self, conn) -> Optional[Dict[str, Any]]:
-        skip = self._skip()
+        claimed = self._claimed()
+        skip = self._skip() + [fid for fid in claimed]
         with self._lock:
+            held = []
             while self._priority:
                 fid, _tid = self._priority.popitem(last=False)
+                if fid in claimed:
+                    held.append((fid, _tid))
+                    continue
                 row = self._if_needed(conn, fid)
                 if row:
+                    for hfid, htid in held:
+                        self._priority[hfid] = htid
                     return row
+            for hfid, htid in held:
+                self._priority[hfid] = htid
         if self._seen_up_to is None:
             top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
             self._seen_up_to = int(top)
@@ -677,6 +699,12 @@ def _invalidate_index() -> None:
 
 
 _worker: Optional[MusicAnalysisWorker] = None
+
+
+def busy_with() -> set:
+    """the file being analyzed here right now, if any"""
+    now = getattr(get_worker(), "current", None)
+    return {int(now["file_id"])} if now else set()
 
 
 def get_worker() -> Optional[MusicAnalysisWorker]:

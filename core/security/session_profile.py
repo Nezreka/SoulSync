@@ -105,6 +105,11 @@ def is_open_profile_path(path: str, method: str) -> bool:
     # admin minted it; api/devices.py redeem_code)
     if path == '/api/devices/redeem' and method == 'POST':
         return True
+    # a Processync worker opening a pairing claim (the claim is bound to
+    # the worker's own key and does nothing until an admin approves it;
+    # api/workers.py open_claim)
+    if path == '/api/workers/claims' and method == 'POST':
+        return True
     # pairing on the home network: finding the server and its sealed answer
     # (the routes refuse anything outside the home; api/devices.py local_*)
     if (path, method) in (('/api/devices/local/hello', 'GET'), ('/api/devices/local/lookup', 'POST')):
