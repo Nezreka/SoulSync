@@ -463,7 +463,10 @@ def test_finished_walks_move_the_checkpoint_past_them(legacy_db):
     import_legacy_library(legacy_db, progress=spy)
 
     checkpoints = [call for call in spy.calls if call["rowid"] is not None]
-    assert checkpoints[-1]["stage"] == "finalizing"
+    # past the walks: the finalize, then the look for every file (#2542)
+    past = [call["stage"] for call in checkpoints if call["stage"] not in ("artists", "albums", "tracks")]
+    assert past[0] == "finalizing" and set(past[1:]) == {"files"}
+    assert checkpoints[-1]["stage"] == "files"
 
     resumed = _ProgressSpy()
     import_legacy_library(

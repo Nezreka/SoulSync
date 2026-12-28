@@ -8160,8 +8160,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 database = get_database()
                 state = lib2_bootstrap.get_state(database)
                 if (state.get("status") == "done"
-                        and state.get("source_watermark")
-                        == lib2_bootstrap.source_watermark(database)
+                        and lib2_bootstrap.same_source(
+                            state.get("source_watermark"),
+                            lib2_bootstrap.source_watermark(database))
                         and _lib2_has_catalogue_rows(database)):
                     return jsonify({
                         "success": False,

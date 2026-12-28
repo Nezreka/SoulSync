@@ -463,8 +463,10 @@ def test_everyone_sees_a_running_upgrade_and_what_waits_for_it(upgrade):
         assert only["summary"] == "Downloads, sync and automations resume when it finishes."
         assert only["owner"] is None and only["controls"] == []
         assert activity.counts([only]) == {"running": 1, "waiting": 0}
-    upgrade.state.update(stage="finalize:links")
-    assert activity.active_jobs(ADMIN)[0]["phase"] == "Finishing"
+    for stage, words in (("finalize:links", "Finishing"), ("finalizing", "Finishing"),
+                         ("files", "Checking your files")):
+        upgrade.state.update(stage=stage)
+        assert activity.active_jobs(ADMIN)[0]["phase"] == words
 
 
 def test_a_failed_upgrade_waits_for_someone_and_says_why(upgrade):
