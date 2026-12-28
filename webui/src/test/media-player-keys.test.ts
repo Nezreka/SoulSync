@@ -37,7 +37,7 @@ let audio: { duration: number; currentTime: number; volume: number };
 let focusQueueRow: (index: number, action: string) => void;
 let stop = () => {};
 
-function start({ song = true } = {}) {
+function start({ song = true, open = true } = {}) {
   audio = { duration: song ? 200 : NaN, currentTime: 50, volume: 0.5 };
   const dock = new Function(
     'calls',
@@ -45,7 +45,7 @@ function start({ song = true } = {}) {
     'currentTrack',
     `
     const { togglePlayback, handleNpMuteToggle, playNextInQueue, playPreviousInQueue, npv2AbToggle, npv2SetVisualsMode, npv2CycleSpeed } = calls;
-    const npQueue = [1, 2], npModalOpen = true;
+    const npQueue = [1, 2], npModalOpen = ${open};
     const syncVolumeUI = () => {}, closeNowPlayingModal = () => {}, npv2ModalOpen = () => true, npv2VisualsModeOn = () => false;
     ${code}
     return { keys: handlePlayerKeyboardShortcuts, theater: npv2HandleKeys, click: npNoteClickedControl, focusRow: npFocusQueueAction };
@@ -114,6 +114,23 @@ describe('dock shortcuts', () => {
       for (const key of [' ', 'm', 'n', 'p', 'l', 'ArrowUp']) expect(press(key)).toBe(true);
     }
     Object.values(calls).forEach((fn) => expect(fn).not.toHaveBeenCalled());
+  });
+
+  // the player app lies over this page: space there paused the show and
+  // started the song down here, and the arrows moved both
+  it('are not for the song under the player app', () => {
+    document.body.dataset.playerOpen = '';
+    start({ open: false });
+    const keys = [' ', 'm', 'n', 'p', 'ArrowLeft', 'ArrowUp'];
+    for (const key of keys) expect(press(key)).toBe(true);
+    expect(calls.togglePlayback).not.toHaveBeenCalled();
+    expect(audio).toMatchObject({ currentTime: 50, volume: 0.5 });
+    // unless its own now playing is open over it
+    stop();
+    start();
+    press(' ');
+    expect(calls.togglePlayback).toHaveBeenCalledOnce();
+    delete document.body.dataset.playerOpen;
   });
 
   it('leave ctrl, cmd and alt combinations to the browser', () => {
