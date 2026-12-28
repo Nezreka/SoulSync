@@ -27,6 +27,7 @@ by hand, or comskip's, show up.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import datetime
@@ -189,6 +190,10 @@ class MarkerJob:
         h = self._clock().hour
         return 1 <= h < 7
 
+    def only_urgent(self) -> bool:
+        """"night" and it's day: the backlog waits, what someone asked for doesn't"""
+        return self.when() == "night" and not self._night()
+
     # ── the queue ────────────────────────────────────────────────────────
     def _disabled_libraries(self) -> List[int]:
         return [lib["id"] for lib in service._libraries(self.db)
@@ -201,11 +206,32 @@ class MarkerJob:
             out[kind] = int(lib["id"]) if lib else -1
         return out
 
-    def next_file(self, *, urgent_only: bool = False) -> Optional[int]:
+    def _claimed(self) -> set:
+        """media file ids a paired Processync worker holds a live
+        markers lease on (core/workers, in the music database). the
+        same file is never analyzed in two places at once; workers are
+        an accelerator, never a dependency: any trouble reading the
+        claims reads as no claims."""
+        try:
+            from core.workers.store import claimed_media_ids
+            return claimed_media_ids("markers")
+        except Exception:  # noqa: BLE001
+            return set()
+
+    def next_file(self, *, urgent_only: bool = False, exclude: Any = None) -> Optional[int]:
+        files = self.next_files(1, urgent_only=urgent_only, exclude=exclude)
+        return files[0] if files else None
+
+    def next_files(self, limit: int, *, urgent_only: bool = False, exclude: Any = None) -> List[int]:
+        """the head of the queue, best first"""
         off = self._disabled_libraries()
         main = self._main_ids()
         where_off = ""
         args: List[Any] = [store.ANALYZER_VERSION]
+        skip = {int(x) for x in (exclude or ())} | self._claimed()
+        where_skip = ""
+        if skip:
+            where_skip = " AND f.id NOT IN (SELECT value FROM json_each(?))"
         if off:
             # the file's own library (#2501): a 4K file of a movie that is
             # in Movies too follows Movies 4K's switch
@@ -213,10 +239,12 @@ class MarkerJob:
             where_off = (" AND " + lib + ", CASE WHEN f.movie_id "
                          "IS NOT NULL THEN ? ELSE ? END) NOT IN (%s)" % ",".join("?" * len(off)))
             args += [main["movie"], main["show"], *off]
+        if skip:
+            args.append(json.dumps(sorted(skip)))
         urgent = (" AND (COALESCE(st.priority, 0) > 0 OR f.added_at >= datetime('now', '-2 days'))"
                   if urgent_only else "")
         with store.connect(self.db) as conn:
-            r = conn.execute(
+            rows = conn.execute(
                 "SELECT f.id FROM media_files f "  # noqa: S608
                 "LEFT JOIN video_analysis_state st ON st.media_file_id = f.id AND st.task = 'markers' "
                 "LEFT JOIN movies m ON m.id = f.movie_id "
@@ -224,12 +252,12 @@ class MarkerJob:
                 "LEFT JOIN shows s ON s.id = e.show_id "
                 "WHERE f.video_id IS NULL AND (st.media_file_id IS NULL OR st.status = 'pending' "
                 "OR (st.status = 'done' AND COALESCE(st.analyzer_version, 0) < ?))"
-                + where_off + urgent +
+                + where_off + where_skip + urgent +
                 " ORDER BY COALESCE(st.priority, 0) DESC, "
                 "(f.added_at >= datetime('now', '-14 days')) DESC, "
                 "(COALESCE(m.play_count, s.watched_episodes, 0) > 0) DESC, f.added_at DESC, f.id DESC "
-                "LIMIT 1", args).fetchone()
-        return int(r[0]) if r else None
+                "LIMIT ?", [*args, int(limit)]).fetchall()
+        return [int(r[0]) for r in rows]
 
     # ── one step ─────────────────────────────────────────────────────────
     def tick(self) -> bool:
@@ -255,7 +283,7 @@ class MarkerJob:
             if why:
                 self.waiting = why
                 return False
-        urgent_only = mode == "night" and not self._night()
+        urgent_only = self.only_urgent()
         ffmpeg = self.ffmpeg()
         if not ffmpeg:
             self.waiting = "ffmpeg isn't installed"
@@ -279,32 +307,13 @@ class MarkerJob:
         opts = service.options_for(self.db, ctx)
         store.mark(self.db, file_id, "markers", "running", count_attempt=True)
         try:
-            # quick, and a server that already did the work gives answers today
-            try:
-                service.import_server(self.db, ctx)
-            except Exception:  # noqa: BLE001
-                logger.debug("server markers failed for %s", file_id, exc_info=True)
-            service.read_sidecar(self.db, ctx)
-            sig = service.file_sig(ctx)
-            prev = store.state(self.db, file_id) or {}
-            have = store.prints(self.db, [file_id]).get(file_id, {})
-            reuse = (prev.get("file_sig") == sig and prev.get("result", {}).get("duration")
-                     and (ctx.is_movie or "head" in have)
-                     and (not opts.get("markers_recaps") or ctx.is_movie or "body" in have))
-            if reuse:
-                result = prev["result"]
-            else:
+            service.read_outside(self.db, ctx)
+            result = service.reusable(self.db, ctx, opts)
+            if result is None:
                 result = service.analyze(self.db, ctx, ffmpeg, self.fpcalc(),
                                          recaps=bool(opts.get("markers_recaps")) and not ctx.is_movie,
                                          should_stop=self._stop.is_set)
-            store.mark(self.db, file_id, "markers", "done", result=result, file_sig=sig)
-            changed = service.match(self.db, ctx)
-            if file_id not in changed:
-                changed.append(file_id)
-            for fid in changed:
-                other = ctx if fid == file_id else service.file_ctx(self.db, fid)
-                if other is not None:
-                    service.write_sidecar(self.db, other)
+            changed = service.finish_analysis(self.db, ctx, result)
             self.stats["done"] += 1
             self.stats["markers_changed"] += len(changed)
         except InterruptedError:
@@ -312,6 +321,8 @@ class MarkerJob:
         except Exception as e:  # noqa: BLE001 - one bad file never stops the job
             msg = str(e)[:300] or e.__class__.__name__
             self.last_error = msg
+            # the attempt was already counted by the 'running' mark
+            # above, so the park check reads it back, as before
             st = store.state(self.db, file_id) or {}
             parked = int(st.get("attempts") or 0) >= MAX_ATTEMPTS
             store.mark(self.db, file_id, "markers", "failed" if parked else "pending", error=msg)
@@ -392,6 +403,13 @@ class MarkerJob:
 
 _job: Optional[MarkerJob] = None
 _job_lock = threading.Lock()
+
+
+def job_for(db) -> MarkerJob:
+    """the running job when it reads this database, else one to ask. a paired
+    worker's queue goes by its pause and its night hours"""
+    running = _job
+    return running if running is not None and running.db is db else MarkerJob(db)
 
 
 def get_job(db=None) -> MarkerJob:

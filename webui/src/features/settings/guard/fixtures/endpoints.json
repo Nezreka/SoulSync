@@ -111,6 +111,9 @@
     "success": true,
     "enabled": true,
     "analysis_on": true,
+    "loudness_enabled": true,
+    "markers_enabled": true,
+    "thumbnails_enabled": true,
     "workers": []
   },
   "/api/workers/claims": {

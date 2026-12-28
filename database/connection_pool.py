@@ -122,6 +122,11 @@ before_commit: "dict[str, Callable[[sqlite3.Connection, float], None]]" = {}
 # anywhere, even from inside a ``with _lock:`` block on its own thread
 _deferred: "deque[tuple]" = deque()
 
+# A deferred slot is temporarily neither queued nor idle while another thread
+# resets it. A discard must account for that open file handle too.
+_reset_done = threading.Condition(_lock)
+_resetting: dict[object, str] = {}
+
 
 class _Slot:
     """A connection and what it must still look like to be handed out again."""
@@ -549,15 +554,22 @@ def _return_slot(slot: "_Slot", path: str) -> None:
 def _drain_deferred() -> None:
     """Put back the connections finalizers queued. Runs outside the lock; a
     finalizer that fires in here only queues another one."""
-    while True:
-        try:
-            slot, path = _deferred.popleft()
-        except IndexError:
-            return
+    while _deferred:
+        token = object()
+        with _lock:
+            try:
+                slot, path = _deferred.popleft()
+            except IndexError:
+                return
+            _resetting[token] = path
         try:
             _return_slot(slot, path)
         except Exception:  # noqa: BLE001 - one bad connection must not stop the rest
             _close_quietly(slot.raw)
+        finally:
+            with _reset_done:
+                del _resetting[token]
+                _reset_done.notify_all()
 
 
 def _take_idle(p: str, ident: Optional[tuple]) -> "Optional[_Slot]":
@@ -770,7 +782,12 @@ def discard(path: Any) -> None:
     if p is None:
         return
     _drain_deferred()
-    with _lock:
+    with _reset_done:
+        # Wait only for resets already in flight for this path. Waiting
+        # releases the pool lock. Never wait for new or active borrowers.
+        pending = {token for token, name in _resetting.items() if name == p}
+        if pending:
+            _reset_done.wait_for(lambda: pending.isdisjoint(_resetting))
         bucket = _idle.pop(p, [])
     for slot in bucket:
         _close_quietly(slot.raw)

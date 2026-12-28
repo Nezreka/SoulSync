@@ -17,7 +17,63 @@ import { Empty } from '../kit';
 import { notify, notifyError } from '../notice';
 import f from './catalog-search.module.css';
 
-function EntryRow({ entry }: { entry: CatalogEntry }) {
+/** one browse filter at a time: a genre, or one of a maker's own tags */
+export interface CatalogFilter {
+  kind: 'genre' | 'tag';
+  value: string;
+}
+
+/** one server's Rock is another's rock, and the catalog matches both */
+const same = (a: CatalogFilter | null, b: CatalogFilter) =>
+  a?.kind === b.kind && a.value.toLowerCase() === b.value.toLowerCase();
+
+const chipsOf = (entry: CatalogEntry): CatalogFilter[] => [
+  ...(entry.genres ?? []).map((value) => ({ kind: 'genre' as const, value })),
+  ...(entry.user_tags ?? []).map((value) => ({ kind: 'tag' as const, value })),
+];
+
+function TagChips({
+  entry,
+  filter,
+  onPick,
+}: {
+  entry: CatalogEntry;
+  filter: CatalogFilter | null;
+  onPick: (next: CatalogFilter) => void;
+}) {
+  const chips = chipsOf(entry);
+  if (!chips.length) return null;
+  return (
+    <div className={f.tags}>
+      {chips.map((chip) => {
+        const on = same(filter, chip);
+        return (
+          <button
+            key={`${chip.kind}:${chip.value}`}
+            type="button"
+            className={f.tag}
+            data-on={on ? 'true' : undefined}
+            aria-pressed={on}
+            onClick={() => onPick(chip)}
+            data-nav
+          >
+            {chip.value}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function EntryRow({
+  entry,
+  filter,
+  onPick,
+}: {
+  entry: CatalogEntry;
+  filter: CatalogFilter | null;
+  onPick: (next: CatalogFilter) => void;
+}) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const follow = useMutation({
@@ -74,6 +130,7 @@ function EntryRow({ entry }: { entry: CatalogEntry }) {
         </span>
       </div>
       {entry.description ? <p className={f.desc}>{entry.description}</p> : null}
+      <TagChips entry={entry} filter={filter} onPick={onPick} />
       {open ? (
         <div className={f.tracks}>
           {entry.tracks.map((t, i) => (
@@ -98,17 +155,33 @@ function EntryRow({ entry }: { entry: CatalogEntry }) {
 export function CatalogSearch() {
   const [text, setText] = useState('');
   const [asked, setAsked] = useState('');
+  const [filter, setFilter] = useState<CatalogFilter | null>(null);
   const found = useQuery({
-    queryKey: ['player', 'playlist-catalog', asked],
-    queryFn: () => searchCatalog(asked),
+    queryKey: ['player', 'playlist-catalog', asked, filter?.kind ?? '', filter?.value ?? ''],
+    queryFn: () =>
+      searchCatalog(
+        asked,
+        filter?.kind === 'genre' ? filter.value : '',
+        filter?.kind === 'tag' ? filter.value : '',
+      ),
     enabled: asked !== '',
+    // a tap on a genre keeps the list up till the shorter one is here
+    placeholderData: (before, query) => (query?.queryKey[2] === asked ? before : undefined),
   });
+  const pick = (next: CatalogFilter) => setFilter((cur) => (same(cur, next) ? null : next));
+  // the genres and tags on show, plus the active filter when the results
+  // under it no longer carry it (or there are none)
+  const browse: CatalogFilter[] = [];
+  for (const entry of found.data?.results ?? [])
+    for (const chip of chipsOf(entry)) if (!browse.some((b) => same(b, chip))) browse.push(chip);
+  if (filter && !browse.some((b) => same(b, filter))) browse.push(filter);
   return (
     <div>
       <form
         className={f.search}
         onSubmit={(e) => {
           e.preventDefault();
+          setFilter(null);
           setAsked(text.trim());
         }}
       >
@@ -149,17 +222,56 @@ export function CatalogSearch() {
         <Empty title="Couldn't reach the catalog">
           The MetaSync node didn't answer, so nothing could be searched. Try again in a moment.
         </Empty>
-      ) : !found.data?.results.length ? (
-        <Empty title="Nothing in the catalog by that name">Try part of its name.</Empty>
       ) : (
-        <div className={f.list}>
-          {found.data.results.map((entry) => (
-            <EntryRow
-              key={`${entry.publisher_fingerprint}:${entry.entry_key}:${entry.share_url}`}
-              entry={entry}
-            />
-          ))}
-        </div>
+        <>
+          {browse.length ? (
+            <div className={f.chips}>
+              {filter ? (
+                <button type="button" className={f.tag} onClick={() => setFilter(null)} data-nav>
+                  {filter.kind === 'genre' ? 'All genres' : 'All tags'}
+                </button>
+              ) : null}
+              {browse.map((chip) => {
+                const on = same(filter, chip);
+                return (
+                  <button
+                    key={`${chip.kind}:${chip.value}`}
+                    type="button"
+                    className={f.tag}
+                    data-on={on ? 'true' : undefined}
+                    aria-pressed={on}
+                    onClick={() => pick(chip)}
+                    data-nav
+                  >
+                    {chip.value}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {!found.data?.results.length ? (
+            filter ? (
+              <Empty title="Nothing in the catalog matches that">
+                {filter.kind === 'genre'
+                  ? `No playlist here is tagged with the ${filter.value} genre. Pick another genre, or clear the filter.`
+                  : `No playlist here carries the ${filter.value} tag. Pick another tag, or clear the filter.`}
+              </Empty>
+            ) : (
+              <Empty title="Nothing in the catalog by that name">Try part of its name.</Empty>
+            )
+          ) : (
+            <div className={f.list}>
+              {found.data.results.map((entry) => (
+                <EntryRow
+                  key={`${entry.publisher_fingerprint}:${entry.entry_key}:${entry.share_url}`}
+                  entry={entry}
+                  filter={filter}
+                  onPick={pick}
+                />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

@@ -1,10 +1,11 @@
 /**
  * Processync workers, in Settings > Devices: the idle machines in the
- * house that take song analysis off this server. A worker pairs with
+ * house that take heavy work off this server: song analysis, loudness,
+ * intros and credits, preview thumbnails. A worker pairs with
  * its own key, shows its owner a short code, and does nothing until it
  * is approved here; approving leaves it switched off, and the switch
  * beside it is what turns it on. Workers hold nothing of the library:
- * they borrow the bytes of one song at a time and hand the numbers back.
+ * they borrow one file at a time and hand back what they made of it.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -19,11 +20,31 @@ import {
   getWorkers,
   revokeWorker,
   setWorkerEnabled,
+  setWorkersJobType,
   setWorkersMaster,
   type Worker,
   type WorkerClaim,
+  type WorkerJobTypeField,
   type Workers,
 } from './workers.api';
+
+const JOB_TYPE_ROWS: { field: WorkerJobTypeField; label: string; help: string }[] = [
+  {
+    field: 'loudness_enabled',
+    label: 'Measure loudness',
+    help: 'Workers measure the loudness of songs whose files carry no ReplayGain, so they can be levelled.',
+  },
+  {
+    field: 'markers_enabled',
+    label: 'Find intros and credits',
+    help: 'Workers fingerprint episodes and movies and scan their credits, so intros and credits can be skipped.',
+  },
+  {
+    field: 'thumbnails_enabled',
+    label: 'Make preview thumbnails',
+    help: 'Workers make the little pictures above the seek bar for videos that do not have them yet.',
+  },
+];
 
 type Shell = Window & {
   showToast?: (message: string, type?: string) => void;
@@ -44,9 +65,9 @@ function since(unixSeconds: number, now: number) {
 /** the one line under a worker's name */
 export function workerLine(w: Worker, now = Date.now()) {
   if (w.revoked) return 'Revoked. Its key opens nothing here anymore.';
-  const jobs = `${w.jobs_completed} song${w.jobs_completed === 1 ? '' : 's'} analyzed`;
+  const jobs = `${w.jobs_completed} job${w.jobs_completed === 1 ? '' : 's'} done`;
   if (w.flagged)
-    return `Held by the server: ${w.flagged_reason ?? 'its work was not checking out'}. It gets no new songs until the hold passes. ${jobs}.`;
+    return `Held by the server: ${w.flagged_reason ?? 'its work was not checking out'}. It gets no new jobs until the hold passes. ${jobs}.`;
   if (!w.enabled) return `Switched off. ${jobs}.`;
   return w.last_seen_at
     ? `On. Last seen ${since(w.last_seen_at, now)}. ${jobs}.`
@@ -94,7 +115,7 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
     const yes = await (window as Shell).showConfirmDialog?.({
       title: `Revoke ${w.name}?`,
       message:
-        'Its key stops working here at once, and any song it is in the middle of goes back in the pile. Pair it again from the machine itself if that was a mistake.',
+        'Its key stops working here at once, and whatever it is in the middle of goes back in the pile. Pair it again from the machine itself if that was a mistake.',
       confirmText: 'Revoke',
       danger: true,
     });
@@ -110,7 +131,7 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
 
       <Card
         title="Workers"
-        hint="Idle computers in the house, put to work analyzing songs for this server. A worker holds nothing of your library: it borrows one song's bytes at a time, does the math, and hands the numbers back."
+        hint="Idle computers in the house, put to work for this server: analyzing songs, measuring loudness, finding intros and credits, making preview thumbnails. A worker keeps nothing of your library: it borrows one file at a time and hands back what it made of it."
       >
         <Row
           label="Let workers take jobs"
@@ -124,11 +145,21 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
             onChange={(e) => void act(() => setWorkersMaster(e.target.checked))}
           />
         </Row>
+        {JOB_TYPE_ROWS.map((row) => (
+          <Row key={row.field} label={row.label} htmlFor={`workers-${row.field}`} help={row.help}>
+            <Switch
+              id={`workers-${row.field}`}
+              checked={data?.[row.field] ?? true}
+              disabled={!data || busy}
+              onChange={(e) => void act(() => setWorkersJobType(row.field, e.target.checked))}
+            />
+          </Row>
+        ))}
         <div className={css.pad}>
           {data?.analysis_on === false ? (
             <Note>
-              Song analysis is switched off on this server, so there is nothing for them to do.
-              Settings &gt; System, Background work turns it on.
+              Song analysis is switched off on this server, so workers leave it alone too. Settings
+              &gt; System, Background work turns it on.
             </Note>
           ) : null}
           <Note info>

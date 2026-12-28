@@ -323,6 +323,10 @@ def test_romm_artwork_downloads_outside_any_write_transaction(
     real = GamesArtCache.fetch
 
     def probing(self, url, **kw):
+        # The class patch also sees background artwork for other libraries.
+        # Only this migration uses this test's private cache directory.
+        if self.cache_dir != library._art_cache_dir:
+            return real(self, url, **kw)
         probe = sqlite3.connect(str(library.db.database_path), timeout=0)
         try:
             probe.execute("BEGIN IMMEDIATE")

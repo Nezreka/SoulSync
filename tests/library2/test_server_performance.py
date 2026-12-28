@@ -85,11 +85,11 @@ def test_complete_loudness_measurements_skip_tag_parsing():
         db.executescript("""
             CREATE TABLE lib2_tracks(id INTEGER PRIMARY KEY, album_id INTEGER);
             CREATE TABLE lib2_track_files(id INTEGER PRIMARY KEY, track_id INTEGER, file_state TEXT,
-                import_status TEXT, tags_json TEXT, is_primary INTEGER);
+                import_status TEXT, tags_json TEXT, is_primary INTEGER, path TEXT);
             CREATE TABLE lib2_track_analysis(file_id INTEGER PRIMARY KEY, source TEXT, track_gain REAL,
                 album_gain REAL, analyzed_at REAL, attempts INTEGER);
             INSERT INTO lib2_tracks VALUES (1, 3), (2, 3);
-            INSERT INTO lib2_track_files VALUES (1, 1, NULL, NULL, 'broken', 1), (2, 2, NULL, NULL, '{}', 1);
+            INSERT INTO lib2_track_files VALUES (1, 1, NULL, NULL, 'broken', 1, '/a'), (2, 2, NULL, NULL, '{}', 1, '/b');
             INSERT INTO lib2_track_analysis VALUES (1, 'ffmpeg', 0, 0, 0, 1), (2, 'ffmpeg', -3, -2, 0, 1);
         """)
         calls = []

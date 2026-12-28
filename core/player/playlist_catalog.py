@@ -26,8 +26,10 @@ maker to turn it once, which seals a fresh token.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -52,6 +54,9 @@ ERROR_WORDS = {
     "metasync_not_configured": "MetaSync isn't set up on this server yet",
     "node_unreachable": "MetaSync didn't answer",
     "no_catalog": "the catalog takes a newer MetaSync than this one",
+    # no full stop: it's read out in the middle of a line
+    "publish_cap_reached": "this server already has 10 playlists in the catalog, the most one "
+                           "server can have. Unpublish one to make room",
 }
 
 
@@ -77,9 +82,11 @@ def ensure_tables(cursor) -> None:
                    "id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, "
                    "playlist_id INTEGER NOT NULL, entry_key TEXT UNIQUE, "
                    "published INTEGER NOT NULL DEFAULT 0, share_url TEXT, "
-                   "last_published_at REAL, last_error TEXT, "
+                   "last_published_at REAL, last_error TEXT, user_tags TEXT, "
                    "created_at REAL NOT NULL, updated_at REAL NOT NULL, "
                    "UNIQUE(profile_id, playlist_id))")
+    if "user_tags" not in {r[1] for r in cursor.execute("PRAGMA table_info(playlist_catalog)").fetchall()}:
+        cursor.execute("ALTER TABLE playlist_catalog ADD COLUMN user_tags TEXT")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_playlist_catalog_playlist "
                    "ON playlist_catalog (profile_id, playlist_id)")
 
@@ -146,15 +153,17 @@ def unpublish_entry(config: Any, key: str, *, timeout: Any = WRITE_TIMEOUT) -> T
     return _call(config, "POST", "/local/catalog/unpublish", json={"entry_key": key}, timeout=timeout)
 
 
-def search_catalog(config: Any, q: str, limit: int, offset: int) -> Tuple[bool, Dict[str, Any]]:
+def search_catalog(config: Any, q: str, limit: int, offset: int,
+                   genre: str = "", tag: str = "") -> Tuple[bool, Dict[str, Any]]:
     return _call(config, "GET", "/local/catalog/search",
-                 params={"q": q or "", "limit": int(limit), "offset": int(offset)})
+                 params={"q": q or "", "genre": genre or "", "tag": tag or "",
+                         "limit": int(limit), "offset": int(offset)})
 
 
 # ── the intent rows ──────────────────────────────────────────────────────
 
 _COLUMNS = ("id", "profile_id", "playlist_id", "entry_key", "published", "share_url",
-            "last_published_at", "last_error", "created_at", "updated_at")
+            "last_published_at", "last_error", "user_tags", "created_at", "updated_at")
 _SELECT = f"SELECT {', '.join(_COLUMNS)} FROM playlist_catalog"  # noqa: S608 - literals
 
 
@@ -170,14 +179,87 @@ def for_playlist(db, profile_id: int, playlist_id: int) -> Optional[Dict[str, An
     return rows[0] if rows else None
 
 
+def _stored_tags(raw: Any) -> List[str]:
+    """the row's user tags as stored (a JSON list), [] for anything else.
+    capped as save would cap them (at most MOST_TAGS, each cut to
+    LONGEST_TAG the way the catalog counts): a row corrupted some other
+    way must not make the catalog refuse the whole publish"""
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            return []
+    else:
+        return []
+    if not isinstance(items, list):
+        return []
+    return [_cut(t, LONGEST_TAG) for t in items
+            if isinstance(t, str) and t.strip()][:MOST_TAGS]
+
+
 def state_of(db, profile_id: int, playlist_id: int) -> Dict[str, Any]:
     # no share_url here: the stored URL carries the sealed share token,
     # and this state rides in list views other profiles may see. the
     # column stays for rebuilding the URL inside this module only
     row = for_playlist(db, profile_id, playlist_id)
     if row is None:
-        return {"published": False, "last_error": None}
-    return {"published": bool(row["published"]), "last_error": row["last_error"]}
+        return {"published": False, "last_error": None, "user_tags": []}
+    return {"published": bool(row["published"]), "last_error": row["last_error"],
+            "user_tags": _stored_tags(row.get("user_tags"))}
+
+
+# a maker's own words for their playlist: freeform, kept small enough to
+# browse by. what normalization can't fix (too many, too long) is refused
+MOST_TAGS = 8
+LONGEST_TAG = 24
+TAG_WORDS = "A playlist can have up to 8 tags of up to 24 characters each."
+
+
+def _catalog_len(value: str) -> int:
+    """a string's length the way the catalog counts it (an emoji is two:
+    SIN measures UTF-16 units, Python's len counts code points, and a tag
+    that passes here but not there gets the whole publish refused)"""
+    return len(value.encode("utf-16-le", "ignore")) // 2
+
+
+def normalize_user_tags(raw: Any) -> List[str]:
+    """trim, lowercase, drop blanks and repeats, in the order given.
+    raises CatalogError when what is left still breaks the limits, and
+    when what was sent isn't a list at all: guessing [] there would
+    silently wipe the tags already saved"""
+    if not isinstance(raw, list):
+        raise CatalogError("bad_tags", TAG_WORDS)
+    tags: List[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        tag = item.strip().lower()
+        if tag and tag not in tags:
+            tags.append(tag)
+    if len(tags) > MOST_TAGS or any(_catalog_len(t) > LONGEST_TAG for t in tags):
+        raise CatalogError("bad_tags", TAG_WORDS)
+    return tags
+
+
+def save_user_tags(db, profile_id: int, playlist_id: int, raw: Any) -> Dict[str, Any]:
+    """record the maker's tags, published or not: the row is created when
+    this is the first thing saved for the playlist, and nothing about the
+    publish state changes. returns the catalog state"""
+    tags = normalize_user_tags(raw)
+    now = time.time()
+    with db._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO playlist_catalog (profile_id, playlist_id, entry_key, published, share_url, "
+            "last_published_at, last_error, user_tags, created_at, updated_at) "
+            "VALUES (?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?) "
+            "ON CONFLICT(profile_id, playlist_id) DO UPDATE SET user_tags = excluded.user_tags, "
+            "updated_at = excluded.updated_at",
+            (int(profile_id), int(playlist_id), entry_key(profile_id, playlist_id),
+             json.dumps(tags), now, now))
+        conn.commit()
+    return state_of(db, profile_id, playlist_id)
 
 
 def _save(db, profile_id: int, playlist_id: int, *, published: bool,
@@ -221,6 +303,108 @@ def _cut(value: Any, most: int) -> str:
     return str(value or "").strip().encode("utf-16-le", "ignore")[:2 * most].decode("utf-16-le", "ignore").strip()
 
 
+def _genre_names(raw: Any) -> List[str]:
+    """genre names from a library row's genres field: a JSON list in the
+    lib2 tables (core/library2/schema.py, importer._normalize_genres),
+    read the way core/subsonic/library.py's _genres reads it, with a
+    comma-joined string still understood"""
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            items = raw.split(",")
+    else:
+        return []
+    if not isinstance(items, list):
+        return []
+    out: List[str] = []
+    for g in items:
+        name = str((g.get("name") if isinstance(g, dict) else g) or "").strip()
+        if name and name.casefold() not in {x.casefold() for x in out}:
+            out.append(name)
+    return out
+
+
+# a genre has to cover this much of the playlist to be one of its tags
+GENRE_SHARE = 0.20
+MOST_GENRES = 3
+LONGEST_GENRE = 40
+# and this many songs have to carry genre data at all before any genre is
+# named: two matched songs out of a hundred is not a dominant genre, it's
+# a guess, and no tags beats a wrong one
+MIN_GENRE_TRACKS = 5
+
+
+def _playlist_genres(db, row: Dict[str, Any]) -> List[str]:
+    """the playlist's genres, tallied over its songs at publish time.
+
+    a mirrored song carries no genre of its own: the genre lives on the
+    library album the song matches (lib2_tracks has no genres column;
+    lib2_albums.genres is the JSON list, and it is what a song's genre
+    means everywhere else, e.g. core/subsonic/library.py's song rows).
+    the match is the one core/player/playlists.py's detail() makes: a
+    stamped library id where one is trusted, else a name lookup.
+    a song with no match, or a match whose album names no genre, has no
+    genre data and stays out of the tally entirely"""
+    try:
+        rows = db.get_mirrored_playlist_tracks(int(row["ref_id"]),
+                                               profile_id=int(row["profile_id"])) or []
+        if not rows:
+            return []
+        # the match goes through playlists.py's cached matcher (600s, keyed
+        # on the rows' content, so an edited playlist is a new ask): a
+        # payload is built on every share-link change, every tag save on a
+        # published playlist and the daily refresh, and the uncached name
+        # lookup is seconds of disk reads on a big library. strict, so a
+        # failed lookup still means no genres, as it did uncached
+        from core.player import playlists as PL
+        ids, _ok, _explicit, _facts = PL._matched(
+            db, rows, scope=None, hide_explicit=False,
+            playlist_id=int(row["ref_id"]), strict=True)
+        with db._get_connection() as conn:
+            wanted = sorted({int(t) for t in ids if t})
+            if not wanted:
+                return []
+            by_track: Dict[int, List[str]] = {}
+            for i in range(0, len(wanted), 400):
+                chunk = wanted[i:i + 400]
+                marks = ",".join("?" * len(chunk))
+                for tid, genres in conn.execute(
+                        f"SELECT t.id, al.genres FROM lib2_tracks t "
+                        f"JOIN lib2_albums al ON al.id = t.album_id WHERE t.id IN ({marks})",
+                        chunk).fetchall():
+                    by_track[int(tid)] = _genre_names(genres)
+        counts: Counter = Counter()
+        forms: Dict[str, Counter] = {}
+        known = 0
+        for tid in ids:
+            names = by_track.get(int(tid)) if tid else None
+            if not names:
+                continue
+            known += 1
+            for name in names:
+                # cut before the tally, not after: two long genres sharing
+                # a 40-character prefix are one catalog genre, and cutting
+                # after selection would publish it twice
+                name = _cut(name, LONGEST_GENRE)
+                if not name:
+                    continue
+                key = name.casefold()
+                counts[key] += 1
+                forms.setdefault(key, Counter())[name] += 1
+        if known < MIN_GENRE_TRACKS:
+            return []
+        kept = [(forms[key].most_common(1)[0][0], n) for key, n in counts.items()
+                if n / known >= GENRE_SHARE]
+        kept.sort(key=lambda kn: (-kn[1], kn[0].casefold()))
+        return [name for name, _n in kept[:MOST_GENRES] if name]
+    except Exception:  # noqa: BLE001 - genres are decoration: none beats a failed publish
+        logger.debug("catalog genres could not be tallied", exc_info=True)
+        return []
+
+
 def build_payload(db, row: Dict[str, Any], share_url: str) -> Dict[str, Any]:
     """the publish body for one standing link, from its live metadata"""
     # for_server: on current dev the track ids (the mbid among them) are
@@ -251,11 +435,14 @@ def build_payload(db, row: Dict[str, Any], share_url: str) -> Dict[str, Any]:
         server = str(player_setup.get(db).get("server_name") or "")
     except Exception:  # noqa: BLE001 - a name is decoration on the entry
         server = ""
+    saved = for_playlist(db, int(row["profile_id"]), int(row["ref_id"]))
     return {"entry_key": entry_key(int(row["profile_id"]), int(row["ref_id"])),
             "name": _cut(meta.get("name"), 200) or "Untitled playlist",
             "description": _cut(meta.get("description"), 2000),
             "owner_name": _cut(owner, 120) or "Someone", "server_name": _cut(server, 120) or "SoulSync",
-            "mode": row.get("mode"), "tracks": tracks, "share_url": share_url}
+            "mode": row.get("mode"), "tracks": tracks, "share_url": share_url,
+            "genres": _playlist_genres(db, row),
+            "user_tags": _stored_tags(saved.get("user_tags")) if saved else []}
 
 
 def public_address(db, config: Any) -> Optional[str]:
@@ -343,10 +530,29 @@ def _take_down(db, config_manager: Any, profile_id: int, playlist_id: int, *,
     if not ok and not never_in:
         return _save(db, profile_id, playlist_id, published=False, share_url=None, last_error=_err(answer))
     with db._get_connection() as conn:
-        conn.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? AND published = 0",
+        # a row carrying the maker's own tags stays: the tags are theirs to
+        # keep for the next publish, and a tagless row goes as before. one
+        # whose playlist is gone has no next publish
+        conn.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? AND published = 0 "
+                     "AND (user_tags IS NULL OR user_tags = '[]' OR NOT EXISTS (SELECT 1 FROM mirrored_playlists m "
+                     "WHERE m.id = playlist_catalog.playlist_id AND m.profile_id = playlist_catalog.profile_id))",
+                     (int(profile_id), int(playlist_id)))
+        # a kept row is done being taken out: no error stands over it
+        conn.execute("UPDATE playlist_catalog SET last_error = NULL "
+                     "WHERE profile_id = ? AND playlist_id = ? AND published = 0",
                      (int(profile_id), int(playlist_id)))
         conn.commit()
     return state_of(db, profile_id, playlist_id)
+
+
+def playlist_deleted(cursor, profile_id: int, playlist_id: int) -> None:
+    """deleted here, so it leaves the catalog at the next daily pass. the row
+    has to stay for that: gone with its playlist, the playlist stayed public"""
+    ids = (int(profile_id), int(playlist_id))
+    cursor.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? "
+                   "AND published = 0 AND last_error IS NULL", ids)
+    cursor.execute("UPDATE playlist_catalog SET published = 0, share_url = NULL, user_tags = NULL, last_error = ? "
+                   "WHERE profile_id = ? AND playlist_id = ?", (TAKING_DOWN, *ids))
 
 
 def profile_deleted(cursor, profile_id: int) -> None:
@@ -409,6 +615,7 @@ def refresh_published(db, config_manager: Any) -> None:
         logger.debug("catalog refresh failed", exc_info=True)
 
 
-__all__ = ["CatalogError", "LEGACY_WORDS", "NOT_CONFIGURED", "NO_CATALOG", "build_payload", "configured",
-           "ensure_tables", "entry_key", "for_playlist", "profile_deleted", "public_address", "publish_entry", "refresh_published",
-           "search_catalog", "set_published", "state_of", "sync_playlist", "unpublish_entry"]
+__all__ = ["CatalogError", "LEGACY_WORDS", "NOT_CONFIGURED", "NO_CATALOG", "TAG_WORDS", "build_payload", "configured",
+           "ensure_tables", "entry_key", "for_playlist", "normalize_user_tags", "playlist_deleted", "profile_deleted",
+           "public_address", "publish_entry",
+           "refresh_published", "save_user_tags", "search_catalog", "set_published", "state_of", "sync_playlist", "unpublish_entry"]

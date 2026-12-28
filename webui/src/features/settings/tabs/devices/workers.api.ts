@@ -40,8 +40,16 @@ export interface Workers {
   enabled: boolean;
   /** song analysis runs at all (Settings > System, and the music side is on) */
   analysis_on?: boolean;
+  /** the per-type switches (workers.<type>.enabled): one kind of job
+   * can be turned off for workers without touching the others */
+  loudness_enabled?: boolean;
+  markers_enabled?: boolean;
+  thumbnails_enabled?: boolean;
   workers: Worker[];
 }
+
+/** the settings fields that switch one kind of worker job on or off */
+export type WorkerJobTypeField = 'loudness_enabled' | 'markers_enabled' | 'thumbnails_enabled';
 
 const post = (body?: unknown): RequestInit => ({
   method: 'POST',
@@ -59,4 +67,9 @@ export const setWorkerEnabled = (id: number, enabled: boolean) =>
   call<{ worker: Worker }>(`/api/workers/${id}`, patch({ enabled }));
 export const setWorkersMaster = (enabled: boolean) =>
   call<{ enabled: boolean }>('/api/workers/settings', patch({ enabled }));
+export const setWorkersJobType = (field: WorkerJobTypeField, enabled: boolean) =>
+  call<{ enabled: boolean } & Partial<Record<WorkerJobTypeField, boolean>>>(
+    '/api/workers/settings',
+    patch({ [field]: enabled }),
+  );
 export const revokeWorker = (id: number) => call(`/api/workers/${id}`, { method: 'DELETE' });

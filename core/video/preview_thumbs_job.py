@@ -77,6 +77,40 @@ def _ts(v: Any) -> float:
         return 0.0
 
 
+def record_state(db: Any, name: str, size: int, status: str, *, location=None, nbytes=0,
+                 error=None, clock=None) -> None:
+    """one video_preview_thumbs row, with ThumbsJob._record's exact
+    semantics (attempts increments only on the failed transition). the
+    remote (Processync) path records through here too, so a worker's
+    outcome and a local one are the same row."""
+    now = (clock or time.time)()
+    with db._get_connection() as conn:
+        conn.execute(
+            """INSERT INTO video_preview_thumbs (file_name, size_bytes, status, location, bytes, attempts,
+                                                 error, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(file_name, size_bytes) DO UPDATE SET status = excluded.status,
+                   location = excluded.location, bytes = excluded.bytes, error = excluded.error,
+                   updated_at = excluded.updated_at,
+                   attempts = CASE WHEN excluded.status = 'failed' THEN attempts + 1 ELSE attempts END""",
+            (name, int(size), status, location, int(nbytes), 1 if status == "failed" else 0, error,
+             now))
+        conn.commit()
+
+
+def claimed_media_ids() -> set:
+    """media file ids a paired Processync worker holds a live
+    thumbnails lease on (core/workers, in the music database). the same
+    video is never thumbnailed in two places at once; workers are an
+    accelerator, never a dependency: any trouble reading the claims
+    reads as no claims."""
+    try:
+        from core.workers.store import claimed_media_ids as _claimed_media_ids
+        return _claimed_media_ids("thumbnails")
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 class ThumbsJob:
     def __init__(self, db: Any, *, resolve=None, make=None, gate=None, modes=None, clock=None):
         self.db = db
@@ -201,18 +235,8 @@ class ThumbsJob:
         return out
 
     def _record(self, name: str, size: int, status: str, *, location=None, nbytes=0, error=None) -> None:
-        with self.db._get_connection() as conn:
-            conn.execute(
-                """INSERT INTO video_preview_thumbs (file_name, size_bytes, status, location, bytes, attempts,
-                                                     error, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(file_name, size_bytes) DO UPDATE SET status = excluded.status,
-                       location = excluded.location, bytes = excluded.bytes, error = excluded.error,
-                       updated_at = excluded.updated_at,
-                       attempts = CASE WHEN excluded.status = 'failed' THEN attempts + 1 ELSE attempts END""",
-                (name, int(size), status, location, int(nbytes), 1 if status == "failed" else 0, error,
-                 self._clock()))
-            conn.commit()
+        record_state(self.db, name, size, status, location=location, nbytes=nbytes,
+                     error=error, clock=self._clock)
 
     def fallback_used(self) -> int:
         with self.db._get_connection() as conn:
@@ -304,9 +328,30 @@ class ThumbsJob:
                 return {**dict(r), "_local": local}
         return None
 
-    def next_item(self) -> Optional[Dict[str, Any]]:
+    def row(self, media_id: int) -> Optional[Dict[str, Any]]:
+        """one video the way the queue hands it out (a youtube one too)"""
+        with self.db._get_connection() as conn:
+            r = conn.execute(
+                f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+                          f.movie_id, f.episode_id, f.video_id,
+                          {FILE_LIBRARY_SQL} AS library_id
+                     FROM media_files f
+                     LEFT JOIN movies m ON m.id = f.movie_id
+                     LEFT JOIN episodes e ON e.id = f.episode_id
+                     LEFT JOIN shows s ON s.id = e.show_id
+                    WHERE f.id = ?""", (int(media_id),)).fetchone()
+        return dict(r) if r else None
+
+    def next_item(self, *, exclude_ids: Any = None) -> Optional[Dict[str, Any]]:
+        rows = self.next_items(exclude_ids=exclude_ids)
+        return rows[0] if rows else None
+
+    def next_items(self, *, exclude_ids: Any = None) -> List[Dict[str, Any]]:
+        """what's next, best first: the video someone just started, else all
+        that's due in the first stretch of the library with anything due"""
         modes = self._library_modes()
         since = self.since()
+        skip = {int(x) for x in (exclude_ids or ())} | claimed_media_ids()
         with self.db._get_connection() as conn:
             # 1. a video someone started
             while True:
@@ -315,12 +360,12 @@ class ThumbsJob:
                         break
                     path, _ = self._bumped.popitem(last=False)
                 row = self._row_for_path(conn, path)
-                if row is None:
+                if row is None or int(row["id"]) in skip:
                     continue
                 key = (os.path.basename(path).lower(), int(row["size_bytes"]))
                 if (self._wanted(row, self.mode_for(row, modes), since, played=True)
                         and self._due(self._states([key]).get(key), key)):
-                    return row
+                    return [row]
             # 2-4. the library in its order; start over when something new arrived
             top = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM media_files").fetchone()[0])
             if top > self._top:
@@ -329,14 +374,16 @@ class ThumbsJob:
                 keys = [(os.path.basename(str(r["relative_path"]).replace("\\", "/")).lower(),
                          int(r["size_bytes"])) for r in rows]
                 states = self._states(keys)
-                for r, k in zip(rows, keys, strict=True):
-                    if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k), k):
-                        return r
+                due = [r for r, k in zip(rows, keys, strict=True) if int(r["id"]) not in skip
+                       and self._wanted(r, self.mode_for(r, modes), since, played=False)
+                       and self._due(states.get(k), k)]
+                if due:
+                    return due
                 self._offset += len(rows)
             # A later sweep must see retries and newly enabled libraries
             # even if the highest file ID has not changed.
             self._offset = 0
-            return None
+            return []
 
     # ── one video ──
     def room(self) -> Optional[str]:
@@ -501,6 +548,18 @@ def get_job(db: Any = None) -> ThumbsJob:
             db = get_video_db()
         _job = ThumbsJob(db)
     return _job
+
+
+def job_for(db: Any) -> ThumbsJob:
+    """one to ask about the queue for a paired worker, never the running one:
+    asking moves its place in the list and takes what someone just started
+    out of its hands"""
+    return ThumbsJob(db)
+
+
+def running_job(db: Any) -> Optional[ThumbsJob]:
+    """the job at work on this database, if there is one"""
+    return _job if _job is not None and _job.db is db else None
 
 
 def bump(local_path: Optional[str]) -> None:

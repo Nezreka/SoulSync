@@ -14,6 +14,8 @@ const ENTRY = {
   owner_name: 'Them',
   server_name: 'Their SoulSync',
   mode: 'mirror',
+  genres: ['Rock', 'Pop'],
+  user_tags: ['workout'],
   track_count: 2,
   tracks: [
     { title: 'First', artist: 'Band', album: 'Album', duration_ms: 205_000 },
@@ -29,26 +31,38 @@ const STREAM = {
   entry_key: 'k2',
   name: 'Live Wire',
   mode: 'stream',
+  genres: ['Jazz'],
+  user_tags: ['christmas'],
   already_followed: true,
 };
 
 let search: { configured: boolean; results: unknown[]; error?: string };
+let filtered: unknown[] | null;
 let sent: [string, string, unknown][];
+let queries: URLSearchParams[];
 
 beforeEach(() => {
   search = { configured: true, results: [ENTRY, STREAM] };
+  filtered = null;
   sent = [];
+  queries = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: Request | string, init?: RequestInit) => {
       const req = typeof input === 'string' ? null : input;
       const method = init?.method ?? req?.method ?? 'GET';
-      const path = new URL(req?.url ?? String(input), 'http://x').pathname;
+      const url = new URL(req?.url ?? String(input), 'http://x');
+      const path = url.pathname;
       const body = init?.body ?? (req && method !== 'GET' ? await req.clone().text() : null);
       if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
-      const payload = path.endsWith('/playlist-catalog/search')
-        ? search
-        : { success: true, follow: { id: 9 } };
+      let payload: unknown = { success: true, follow: { id: 9 } };
+      if (path.endsWith('/playlist-catalog/search')) {
+        queries.push(url.searchParams);
+        payload =
+          filtered && (url.searchParams.get('genre') || url.searchParams.get('tag'))
+            ? { configured: true, results: filtered }
+            : search;
+      }
       return new Response(JSON.stringify(payload), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -123,6 +137,85 @@ describe('Catalog search', () => {
     await ask();
     expect(await screen.findByText(/Your MetaSync doesn't have the catalog yet/)).toBeTruthy();
     expect(screen.queryByText(/Try again in a moment/)).toBeNull();
+  });
+
+  it('shows genre and user tags on a result', async () => {
+    wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText('Road Songs')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Rock' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'workout' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'christmas' }).length).toBeGreaterThan(0);
+  });
+
+  it('browses by a genre chip, and tapping it again clears the filter', async () => {
+    filtered = [ENTRY];
+    wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText('Road Songs')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rock' })[0]);
+    await waitFor(() => expect(queries.some((q) => q.get('genre') === 'Rock')).toBe(true));
+    await waitFor(() => expect(screen.queryByText('Live Wire')).toBeNull());
+    // the active chip is still on show in the browse row: tap it to clear
+    const active = screen
+      .getAllByRole('button', { name: 'Rock' })
+      .find((b) => b.getAttribute('aria-pressed') === 'true');
+    expect(active).toBeTruthy();
+    fireEvent.click(active!);
+    // cleared: the unfiltered results are back (served from the first
+    // search's cache, so no new query need go out)
+    expect(await screen.findByText('Live Wire')).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole('button', { name: 'Rock' })
+        .every((b) => b.getAttribute('aria-pressed') !== 'true'),
+    ).toBe(true);
+  });
+
+  it('browses by a user tag chip through the tag param, not genre', async () => {
+    filtered = [ENTRY];
+    wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText('Road Songs')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'workout' })[0]);
+    await waitFor(() => expect(queries.some((q) => q.get('tag') === 'workout')).toBe(true));
+    expect(queries.every((q) => q.get('genre') === null)).toBe(true);
+  });
+
+  it('has one chip for a genre two servers spell differently', async () => {
+    search = {
+      configured: true,
+      results: [
+        { ...ENTRY, genres: ['Rock'], user_tags: [] },
+        { ...STREAM, genres: ['rock'], user_tags: [] },
+      ],
+    };
+    wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText('Road Songs')).toBeTruthy();
+    // the browse row's one, and each result's own
+    expect(screen.getAllByRole('button', { name: /^rock$/i })).toHaveLength(3);
+    fireEvent.click(screen.getAllByRole('button', { name: /^rock$/i })[0]);
+    // the list stays while the shorter one is fetched
+    expect(screen.getByText('Road Songs')).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole('button', { name: /^rock$/i })
+        .every((b) => b.getAttribute('aria-pressed') === 'true'),
+    ).toBe(true);
+  });
+
+  it('renders hostile tag strings as plain text', async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    search = {
+      configured: true,
+      results: [{ ...ENTRY, genres: [hostile], user_tags: [hostile] }],
+    };
+    const { container } = wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText('Road Songs')).toBeTruthy();
+    expect(screen.getAllByText(hostile).length).toBeGreaterThan(0);
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('points at the metasync settings when no node is configured', async () => {

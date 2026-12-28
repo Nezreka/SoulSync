@@ -84,8 +84,9 @@ LIGHT_SESSIONS = 12
 AHEAD_SEGMENTS = 10
 RESUME_AHEAD_SEGMENTS = 5
 # bumped whenever hls_command() output-affecting construction changes (§3c)
-# (2: a copied picture stays copied, so what was made under 1 is left behind)
-PLAN_VERSION = 2
+# (2: a copied picture stays copied, so what was made under 1 is left behind.
+# 3: the first piece has its sound from the first frame)
+PLAN_VERSION = 3
 
 
 def _throttle_enabled() -> bool:
@@ -397,7 +398,13 @@ def hls_command(
         ss, first = seek
     else:
         ss, first = start_sec, t0 + start_sec
+    begin = None
     if ss > 0:
+        if plan.copy_video and seek is not None:
+            # ss is a moment past the keyframe the picture starts on, and the sound
+            # started at ss: 0.3 s of picture alone. a roku stayed silent after that
+            cmd += ["-noaccurate_seek"]
+            begin = first - t0 - ss
         cmd += ["-ss", f"{ss:.3f}"]
     # read a segment past the window: its last cut needs the keyframe after it
     cmd += ["-t", f"{(end_seg + 2) * seg_sec - ss:.3f}", "-i", source]
@@ -423,7 +430,7 @@ def hls_command(
     # playlist named is made, the last ones silent, or the player stops there
     # with an error
     end = min(plan.seconds or 0.0, float((end_seg + 2) * seg_sec))
-    cmd += T.sound_args(plan, fill=max(0.0, end - ss))
+    cmd += T.sound_args(plan, fill=max(0.0, end - ss), begin=begin)
     cmd += [
         "-output_ts_offset", f"{ss:.3f}",
         "-muxdelay", "0",

@@ -247,15 +247,25 @@ def generate(video_path: str, dest: Path, *, duration_s: Optional[float] = None,
             err = (res.stderr or b"").decode("utf-8", "replace")[-300:] if isinstance(res.stderr, bytes) else ""
             raise RuntimeError(err or "no pictures came out")
         size = sum(f.stat().st_size for f in sheets)
-        # only our own set is swapped in: jellyfin's other widths stay put
-        dest.mkdir(parents=True, exist_ok=True)
-        final = dest / name
-        if final.exists():
-            final.rename(tmp / "old")
-        sheet_dir.rename(final)
+        install_sheets(dest, sheet_dir, tmp)
         return {"bytes": size, "sheets": len(sheets)}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def install_sheets(dest: Path, sheet_dir: Path, tmp: Path) -> None:
+    """swap a finished ``320 - 10x10`` sheet folder into ``dest`` (a
+    .trickplay folder), the way generate() finishes: only our own set
+    is swapped in, jellyfin's other widths stay put, and the old set
+    goes aside into ``tmp`` (the caller cleans it up). the remote
+    (Processync) path finishes its staged sheets through here too, so
+    a worker's set is placed exactly like a local one."""
+    name = f"{WIDTH} - {COLS}x{ROWS}"
+    dest.mkdir(parents=True, exist_ok=True)
+    final = dest / name
+    if final.exists():
+        final.rename(tmp / "old")
+    sheet_dir.rename(final)
 
 
 def _governed(cmd: list, timeout: float, cancel: Optional[Callable[[], bool]] = None):

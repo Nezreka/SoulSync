@@ -342,6 +342,62 @@ def analyze(db, ctx: FileCtx, ffmpeg: str, fpcalc: Optional[str], *, recaps: boo
     return result
 
 
+def read_outside(db, ctx: FileCtx) -> None:
+    """what others already know about the file, before it's decoded: plex's and
+    jellyfin's markers (quick, and answers today) and an .edl beside it"""
+    try:
+        import_server(db, ctx)
+    except Exception:  # noqa: BLE001
+        logger.debug("server markers failed for %s", ctx.file_id, exc_info=True)
+    read_sidecar(db, ctx)
+
+
+def reusable(db, ctx: FileCtx, opts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """the result kept for this file, when the file hasn't changed since and
+    nothing it needs is missing. "Find intros now" on a season that's done
+    only matches again, it decodes nothing"""
+    prev = store.state(db, ctx.file_id) or {}
+    result = prev.get("result") or {}
+    if not result.get("duration") or prev.get("file_sig") != file_sig(ctx):
+        return None
+    if ctx.is_movie:
+        return result
+    have = store.prints(db, [ctx.file_id]).get(ctx.file_id, {})
+    if "head" not in have or (opts.get("markers_recaps") and "body" not in have):
+        return None
+    return result
+
+
+def finish_analysis(db, ctx: FileCtx, result: Dict[str, Any]) -> List[int]:
+    """what job.process does once a file's analysis exists, local or
+    remote: the state row is marked done with the result and the file's
+    signature, the season (or movie) is matched again, and the .edl of
+    every file whose markers changed is rewritten. returns the changed
+    file ids."""
+    store.mark(db, ctx.file_id, "markers", "done", result=result, file_sig=file_sig(ctx))
+    changed = match(db, ctx)
+    if ctx.file_id not in changed:
+        changed.append(ctx.file_id)
+    for fid in changed:
+        other = ctx if fid == ctx.file_id else file_ctx(db, fid)
+        if other is not None:
+            write_sidecar(db, other)
+    return changed
+
+
+def land_remote_analysis(db, ctx: FileCtx, result: Dict[str, Any],
+                         prints: Dict[str, Any]) -> List[int]:
+    """a paired worker's analysis of one file, landed exactly as a
+    local analyze() lands: what others know is read in, the prints go in
+    through save_print, then the shared post-analysis steps
+    (finish_analysis) run, so the two paths cannot drift."""
+    read_outside(db, ctx)
+    for region, p in prints.items():
+        if p is not None:
+            store.save_print(db, ctx.file_id, region, p)
+    return finish_analysis(db, ctx, result)
+
+
 # ── the season / movie match ─────────────────────────────────────────────
 
 def season_files(db, show_id: int, seasons: List[int]) -> List[Dict[str, Any]]:
