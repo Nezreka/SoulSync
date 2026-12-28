@@ -45,8 +45,8 @@ def _run(conn, ids, seconds_per_row):
 
 def test_every_chunk_is_followed_by_a_rest_a_waiting_writer_can_use():
     removed, rests, sizes = _run(_table(1200), list(range(1200)), 0.0)
-    assert removed == 1200 and sizes == [25, 50, 100, 200, 400, 425]
-    assert len(rests) == 5 and all(r >= 0.15 for r in rests)  # none after the last
+    assert removed == 1200 and sizes == [25, 50, 100, 200, 200, 200, 200, 200, 25]
+    assert len(rests) == 8 and all(r >= 0.15 for r in rests)  # none after the last
 
 
 def test_slow_chunks_shrink_and_rest_as_long_as_they_took():

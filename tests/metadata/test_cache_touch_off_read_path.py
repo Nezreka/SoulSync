@@ -134,3 +134,35 @@ def test_eviction_deletes_a_chunk_per_transaction(cache_db, monkeypatch):
     assert cache.evict_over_capacity(max_rows=1) == 4
     assert len(commits) == 2
     assert conn.execute("SELECT COUNT(*) FROM metadata_cache_entities").fetchone()[0] == 1
+
+
+def test_hits_are_written_a_chunk_per_transaction(monkeypatch):
+    """many pending hits: each chunk commits on its own, so the write lock is
+    never held for all of them at once"""
+    import sqlite3
+    from core.metadata import cache as cache_mod
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.execute("CREATE TABLE metadata_cache_entities (id INTEGER PRIMARY KEY,"
+                 " last_accessed_at TEXT, access_count INTEGER)")
+    conn.executemany("INSERT INTO metadata_cache_entities (id) VALUES (?)", [(i,) for i in range(1, 451)])
+    conn.commit()
+    commits = []
+
+    class Conn:
+        def executemany(self, sql, rows):
+            return conn.executemany(sql, rows)
+
+        def commit(self):
+            commits.append(1)
+            conn.commit()
+
+        def close(self):
+            pass
+
+    c = cache_mod.MetadataCache()
+    monkeypatch.setattr(c, "_get_db", lambda: type("D", (), {"_get_connection": lambda self: Conn()})())
+    c._touches = {("metadata_cache_entities", i): 1 for i in range(1, 451)}
+    c.flush_touches()
+    assert len(commits) == 3            # 200 + 200 + 50
+    assert conn.execute("SELECT SUM(access_count) FROM metadata_cache_entities").fetchone()[0] == 450
+    assert c._touches == {}
