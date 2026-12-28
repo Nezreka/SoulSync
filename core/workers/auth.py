@@ -73,7 +73,7 @@ def verify(headers, method: str, path: str, body: bytes, *,
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         Ed25519PublicKey.from_public_bytes(public_key).verify(
-            signature, canonical_request_string(method, path, timestamp, nonce, body))
+            signature, canonical_request_string(method, path, timestamp, nonce, body).encode("utf-8"))
     except Exception:  # noqa: BLE001 - InvalidSignature or a bad shape
         raise Refusal(401, "bad_signature", "that worker key does not check out") from None
     return public_key, raw_id
