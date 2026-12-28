@@ -1,19 +1,21 @@
-**SoulSync 3.7.5 is out** :musical_note:
+**SoulSync 3.7.6 is out** :musical_note:
 
-**Share and connect.** A one-time link plays a film or an album for someone with no account. Friend servers link two SoulSyncs, inside the limits you set. Listen together, sign in as an account (#2846) and sync your watchlist with Plex, Jellyfin or Emby (#2845).
+**Skins.** 47 looks for Now Playing on the web, 15 of them a whole player: a desktop from 1995, a pocket player with a click wheel, a stack of hi-fi. Make one and share it on your server.
 
-**Music.** One radio everywhere, sounds of your library, mixes for right now, smart playlists, Endless song and MilkDrop. Songs you don't have play too.
+**Together.** A jukebox where one device plays and everybody picks, guests by link without an account, playlists you can share, and playlists you can follow from someone else's SoulSync.
 
-**Playlists on your server.** Changed playlists on Jellyfin went wrong since 3.6.6. They change the way you asked now, on 10.8 to 12, and renamed files keep their place.
+**Music.** DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994).
 
-**One album, one answer.** A song lands on the album it belongs to, whichever way it comes in (#2974). Wrong IDs from before are put right once at the first start, and no file is touched.
+**Films and shows start in your language**, with subtitles when you need them. Films that play as they are stay that way.
 
-**Games.** Your PC, PS5 or PS4 on any screen, a PC in up to 4K with HDR and surround (#2995), a save and a memory card per game, and restarts that keep your place.
+**Anime** is a library of its own, with its own quality, tabs and permissions, thanks to @PapaBearDoes.
 
-**Video.** Holiday channels, channels you put together yourself, Collection Studio groups and filters (#2942), and packs in another numbering (#2861).
+**Your library.** Every change to your metadata is written down and can be taken back, and a source can't turn a song into its remix anymore, thanks to @nick2000713 (#3056).
 
-**Lighter.** Music only is one switch (#2973), memory goes back to the system (#2936), and the menu is shorter thanks to @LightD31 (#2933).
+**Your server.** Any side can be turned off for everyone, music too (#3051). Collections move over from Kometa in place (#2966). Spotify signs in again (#3060), and checks on big libraries need far less memory (#2936).
 
-**Fixes.** #2838 to #3001. Thanks @rogerr90, @kytmanov, @fenihx, @nick2000713, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash for PRs, and everyone who reported.
+**Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
 
-Full notes on GitHub.
+**Fixes.** #3004 to #3101. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1 and @imanhaikal for PRs, and everyone who reported.
+
+With Android app 1.0.27 and Roku 0.3.27. Full notes on GitHub.
