@@ -57,3 +57,45 @@ def test_a_release_that_is_named_after_its_album_still_is_found(monkeypatch):
     """usenet, torrent and lidarr sell the album, its name is no song's"""
     kept, _ = _find(monkeypatch, "The Machine", "Winter Garden", source="lidarr", album="Winter Garden")
     assert kept == ["Winter Garden"]
+
+
+@pytest.mark.parametrize("wanted, found", [
+    ("Судно (Live at the Pier)", "Sudno (Live at the Pier)"),        # two alphabets: the letters say nothing
+    ("Sudno (Live at the Pier)", "Судно (Live at the Pier Hotel)"),
+    ("Paper Lanterns, Pt. 2", "Paper Lanterns (Part Two)"),
+    ("Paper Lanterns", "02. Paper Lanterns"), ("Paper Lanterns", "02 Paper Lanterns"),
+    ("Paper Lanterns", "Paper Lanterns 4K"), ("99 Lanterns", "99 Lanterns"),
+    ("Pier Suite in C, Op. 7: III. Paper Lanterns", "Paper Lanterns"),
+    ("Pier Suite in C, Op. 7: III. Paper Lanterns", "III. Paper Lanterns"),
+])
+def test_what_an_uploader_or_another_alphabet_writes_is_the_song_too(wanted, found):
+    assert ENGINE.title_is_the_song(wanted, found, "Nova Vale")
+
+
+@pytest.mark.parametrize("wanted, found", [
+    ("Paper Lanterns, Pt. 2", "Paper Lanterns (Part Three)"),
+    ("Paper Lanterns", "02. Glass Harbour"),
+    ("Pier Suite in C, Op. 7: III. Paper Lanterns", "IV. Glass Harbour"),
+])
+def test_and_another_song_still_is_not(wanted, found):
+    assert not ENGINE.title_is_the_song(wanted, found, "Nova Vale")
+
+
+@pytest.mark.parametrize("video, channel, artist, title", [
+    ("Painter (Double-Edged Sword)", "Nova Vale", "Nova Vale", "Painter (Double-Edged Sword)"),
+    ("Pusher [From Tidewater: Original Score]", "Nova Vale", "Nova Vale", "Pusher [From Tidewater: Original Score]"),
+    ("Semi-Charmed Harbour", "Nova Vale", "Nova Vale", "Semi-Charmed Harbour"),
+    ("Va-L - 99 Lanterns", "x", "Va-L", "99 Lanterns"),
+    ("Baby Vale-Paper Lanterns", "BabyValeVEVO", "Baby Vale", "Paper Lanterns"),
+    ("Nova Vale - Paper Lanterns", "x", "Nova Vale", "Paper Lanterns"),
+    ("Nova Vale–Paper Lanterns", "x", "Nova Vale", "Paper Lanterns"),
+    ("Paper Lanterns by Nova Vale", "x", "Nova Vale", "Paper Lanterns"),
+])
+def test_a_video_title_is_split_where_the_artist_ends(video, channel, artist, title):
+    """at a hyphen inside a word the song became "Edged Sword)\""""
+    from core.youtube_client import YouTubeClient, YouTubeSearchResult
+    row = YouTubeSearchResult("v", video, channel, 200, "", "", 0, "")
+    assert (row.parsed_artist, row.parsed_title) == (artist, title)
+    hit = YouTubeClient._youtube_to_track_result(
+        YouTubeClient.__new__(YouTubeClient), {"id": "v", "title": video, "uploader": channel, "duration": 200})
+    assert (hit.artist, hit.title) == (artist, title)

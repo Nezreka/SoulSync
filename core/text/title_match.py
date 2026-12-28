@@ -554,7 +554,10 @@ _SAME_SOUND = frozenset({"remaster", "remastered", "explicit", "original", "the"
 
 _ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9",
           "x": "10"}
-_PART_RE = re.compile(r"\b(?:pts?|parts?|teil|partie|parte)\b\W*(\d+|[ivx]+)\b")
+#: "Pt. 2" is as often "Part Two"
+_SPOKEN = {word: str(number) for number, word in enumerate(
+    ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)}
+_PART_RE = re.compile(rf"\b(?:pts?|parts?|teil|partie|parte)\b\W*(\d+|[ivx]+|{'|'.join(_SPOKEN)})\b")
 _GUEST_TAIL_RE = re.compile(r"\s(?:feat|ft|featuring)\b.*$")
 _LAST_TAIL_RE = re.compile(r"(.+)\s[-–~]\s(.+)$")
 _FROM_TAIL_RE = re.compile(r"\s-\s*from\s.*$")
@@ -576,7 +579,7 @@ def _numbers_of_the_song(title: str) -> frozenset[str]:
     numbers = set(_title_numbers(name))
     numbers.update(_ROMAN[word] for word in _TOKEN_RE.findall(name) if len(word) > 1 and word in _ROMAN)
     for text in (name, *map(_fold, _RECORDING_QUALIFIER_RE.findall(title or ""))):
-        numbers.update(_ROMAN.get(number, number) for number in _PART_RE.findall(text))
+        numbers.update(_ROMAN.get(number) or _SPOKEN.get(number, number) for number in _PART_RE.findall(text))
     return frozenset(numbers - {"1"})
 
 

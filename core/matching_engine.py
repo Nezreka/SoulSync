@@ -19,7 +19,7 @@ from core.text.normalize import spell_out_umlauts
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
 from core.matching.artist_aliases import symbol_name_in, symbol_names_match
-from core.matching.script_compat import has_strong_nonlatin
+from core.matching.script_compat import has_strong_nonlatin, is_cross_script_mismatch
 from core.imports.reassign_album import is_placeholder_title
 from core.text.title_match import (
     another_number,
@@ -237,6 +237,13 @@ def _similarity_score_cached(engine, str1: str, str2: str) -> float:
 
 
 _SIMILARITY_ENGINE = None
+
+
+#: "03. Song", "03 Song", "3 - Song": the place in somebody's playlist. "99 Problems" is a name
+_UPLOAD_NUMBER = re.compile(r'^\s*(?:0\d\s*[.)-]?\s+|\d{1,2}\s*[.)]\s+|\d{1,2}\s+-\s+)')
+_UPLOAD_NOISE = re.compile(r'\b(?:[48]k|\d{3,4}p|hd|hq)\b', re.IGNORECASE)
+#: "I. Allegro con brio"
+_MOVEMENT_NUMBER = re.compile(r'^\s*(?:[ivxl]+|\d+)\.\s+', re.IGNORECASE)
 
 
 class MusicMatchingEngine:
@@ -2352,7 +2359,22 @@ class MusicMatchingEngine:
         an upload; and not the next one of a row ("Song 2").
 
         Of 5000 downloads from the stores the right ones were at 0.53 and more,
-        another song at 0.46 and less."""
+        another song at 0.46 and less. Two alphabets ("Судно", "Sudno") can't be
+        told apart by letters, that is up to the artist and the length."""
+        if self._names_the_song(wanted_name, candidate_title, artist):
+            return True
+        # what an uploader writes around it: "03. Song", "Song 4K"
+        bare = _UPLOAD_NOISE.sub(' ', _UPLOAD_NUMBER.sub('', candidate_title or '')).strip()
+        if bare and bare != (candidate_title or '').strip() and self._names_the_song(wanted_name, bare, artist):
+            return True
+        # a store may call a movement by its own name, without the work
+        movement = _MOVEMENT_NUMBER.sub('', re.split(r':\s+', wanted_name or '')[-1])
+        return bool(movement) and movement != (wanted_name or '') and acceleration.ratio(
+            bare_name(movement), bare_name(_MOVEMENT_NUMBER.sub('', candidate_title or ''))) >= 0.9
+
+    def _names_the_song(self, wanted_name: str, candidate_title: str, artist: str) -> bool:
+        if is_cross_script_mismatch(bare_name(wanted_name), bare_name(candidate_title)):
+            return True
         if another_number(wanted_name, candidate_title):
             return False
         agree, _wanted, _found, alike = self.base_titles_agree(wanted_name, candidate_title, artist, floor=0.5)
