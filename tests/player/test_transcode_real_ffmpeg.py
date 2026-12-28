@@ -293,6 +293,24 @@ def test_every_session_cuts_the_same_frames(clips, tmp_path, copy):
         assert 6 * k <= pts < 6 * k + 2.1, (k, pts)
 
 
+def test_a_copied_picture_stays_copied_after_a_skip(clips, monkeypatch):
+    """every session but the first was called out of step at its second piece: a film that
+    could be passed on as it is was converted three minutes in, and after every skip"""
+    monkeypatch.setattr(HLS, "_sessions", {})
+    monkeypatch.setattr(HLS, "_no_copy", set())
+    monkeypatch.setattr(T, "ffprobe_for", lambda ff: FFPROBE)
+    plan = T.plan("h264", "ac3", quality="cast", height=360, copyable=({"h264"}, {"aac"}))
+    try:
+        for seg in (2, 3, 4, 5):
+            assert HLS.get_segment_bytes("real:gop2", seg, FFMPEG, clips["gop2"], plan, enc=hwaccel.CPU)[0] == 0x47
+            sess = HLS._sessions["real:gop2"]
+            assert (sess.start_seg, sess.copy) == (2, True), seg
+            assert 6 * seg <= _first_pts(sess.seg_path(seg)) < 6 * seg + 2.1
+        assert not HLS._no_copy
+    finally:
+        HLS.close_all()
+
+
 def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, monkeypatch):
     assert HLS.copy_ok(FFPROBE, clips["gop10"], 0) is None
     assert HLS.copy_ok(FFPROBE, clips["gop2"], 0) == (0.0, pytest.approx(0.0, abs=0.1))
