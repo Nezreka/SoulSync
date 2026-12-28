@@ -240,11 +240,11 @@
         "unknown": "Неизвестная ошибка"
       },
       "figure": {
-        "albums": "Альбомы",
-        "artists": "Артисты",
+        "albums": "альбомы",
+        "artists": "артисты",
         "listeningTime": "время прослушивания",
-        "plays": "Прослушивания",
-        "tracks": "Треки"
+        "plays": "прослушивания",
+        "tracks": "треки"
       },
       "format": {
         "barTitle": "{{fmt}}: треков — {{n}} ({{pct}}%)",
@@ -262,7 +262,7 @@
         "aria": "Этот период"
       },
       "history": {
-        "accountFallback": "Учётная запись не указана",
+        "accountFallback": "Учётная запись из настроек",
         "aria": {
           "resume": "Продолжить историю {{service}}",
           "retry": "Повторить историю {{service}}",

@@ -1890,7 +1890,7 @@ function StatsLibraryHealth({
         className={styles.card}
         aria-label={t('stats.page.health.aria', { defaultValue: 'Library health' })}
       >
-        <div className={`${styles.figures} ${styles.figuresFour}`}>
+        <div className={styles.figures}>
           <div className={styles.figure}>
             <b>{formatCompactNumber(health.total_tracks ?? 0)}</b>
             <span>{t('stats.page.figure.tracks', { defaultValue: 'tracks' })}</span>
