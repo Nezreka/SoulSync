@@ -556,22 +556,69 @@ def test_a_replayed_claim_cannot_lease_a_second_job(admin, tmp_path):
 
 def test_a_worker_holding_a_job_is_offered_no_second(admin, tmp_path):
     """§5.2: one live job per worker. a second claim while the first
-    is unfinished gets the empty answer, however much backlog waits;
-    finishing the first opens the door again."""
+    is unfinished gets that first one again, however much backlog waits:
+    the answer may never have reached it. finishing it opens the door."""
     seed_song(tmp_path, "one")
     seed_song(tmp_path, "two")
     a = pair(admin, "a-pc", enable=True)
     doc = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
                {"types": ["analysis"], "max": 1}).get_json()
+    with DB._get_connection() as conn:  # nine minutes in, one left
+        conn.execute("UPDATE worker_jobs SET lease_expires_at = ?", (time.time() + 60,))
+        conn.commit()
     r = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
              {"types": ["analysis"], "max": 1})
-    assert r.status_code == 204
+    assert r.status_code == 200 and r.get_json() == doc
+    with DB._get_connection() as conn:
+        rows = conn.execute("SELECT id, lease_expires_at FROM worker_jobs").fetchall()
+    assert [r["id"] for r in rows] == [doc["job_id"]]
+    assert rows[0]["lease_expires_at"] > time.time() + 500  # and has its time for it
     r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result",
              analysis_body())
     assert r.status_code == 200
     r = call(a[0], a[1], "POST", "/api/workers/jobs/claim",
              {"types": ["analysis"], "max": 1})
-    assert r.status_code == 200
+    assert r.status_code == 200 and r.get_json()["item"] != doc["item"]
+
+
+def test_the_last_song_is_handed_again_too(admin, tmp_path):
+    """with nothing else left the feeder rests, and the lost answer was its
+    last song"""
+    seed_song(tmp_path, "only")
+    a = pair(admin, "a-pc", enable=True)
+    b = pair(admin, "b-pc", enable=True)
+    doc = ask(a).get_json()
+    assert ask(b).status_code == 204  # caught up: nobody looks for a while
+    assert ask(a).get_json() == doc
+
+
+def test_a_held_song_whose_file_is_gone_makes_room_for_the_next(admin, tmp_path):
+    from pathlib import Path
+    _t1, first, one = seed_song(tmp_path, "one")
+    _t2, second, two = seed_song(tmp_path, "two")
+    a = pair(admin, "a-pc", enable=True)
+    held = ask(a).get_json()["item"]["file_id"]
+    Path(one if held == first else two).unlink()
+    assert ask(a).get_json()["item"]["file_id"] == (second if held == first else first)
+
+
+def test_asking_again_starts_no_second_search(admin, tmp_path, monkeypatch):
+    """a slow search and a machine that stopped waiting: its next question
+    must not go through the library a second time next to the first"""
+    seed_song(tmp_path, "one")
+    seed_song(tmp_path, "two")
+    a = pair(admin, "a-pc", enable=True)
+    real, answers = service._candidates, []
+
+    def slow(db, *, now):
+        answers.append(ask(a).status_code)  # it asks again in the middle of it
+        yield from real(db, now=now)
+
+    monkeypatch.setattr(service, "_candidates", slow)
+    doc = ask(a)
+    assert doc.status_code == 200 and answers == [204]
+    monkeypatch.setattr(service, "_candidates", real)
+    assert ask(a).get_json() == doc.get_json()
 
 
 def test_a_worker_that_keeps_failing_is_flagged_and_offered_nothing(admin, tmp_path):

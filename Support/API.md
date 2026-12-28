@@ -815,7 +815,7 @@ Pairing:
 Work:
 
 - `POST /api/workers/heartbeat` `{worker_version, capabilities}`: `{enabled, server_time}`. `enabled` is false while the owner has it, all workers or song analysis switched off.
-- `POST /api/workers/jobs/claim` `{types: ["analysis"]}`: a job, or `204` when there's nothing to do. The job is this worker's for 10 minutes, one at a time.
+- `POST /api/workers/jobs/claim` `{types: ["analysis"]}`: a job, or `204` when there's nothing to do. The job is this worker's for 10 minutes, one at a time: asking again before it's done gives the same job.
 - `GET /api/workers/jobs/<job_id>/input`: the song's file, ranges work.
 - `POST /api/workers/jobs/<job_id>/heartbeat`: 10 more minutes.
 - `POST /api/workers/jobs/<job_id>/result` `{analysis, embedding_b64}`: `400 invalid_result` when the numbers don't check out. Five of those or failed jobs in an hour, and the worker gets no jobs for an hour.

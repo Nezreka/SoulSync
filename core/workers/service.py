@@ -45,6 +45,10 @@ _feeder_lock = threading.Lock()
 _REST_S = 60
 _caught_up: dict[str, Any] = {"db": None, "top": None, "until": 0.0}
 
+# the workers a song is being looked for right now. a machine that stopped
+# waiting asks again, and a second search next to the first slows both down
+_looking: set[int] = set()
+
 
 def master_enabled(config_manager) -> bool:
     """the workers.enabled switch. on unless the owner turned it off;
@@ -128,6 +132,14 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
     from core.background_work.governor import playback_under_pressure
     if playback_under_pressure():
         return None
+    worker_id = int(worker_row["id"])
+    with closing(db._get_connection()) as conn:
+        held = conn.execute("SELECT * FROM worker_jobs WHERE worker_id=? AND state='claimed' "
+                            "AND lease_expires_at > ? LIMIT 1", (worker_id, now)).fetchone()
+    if held is not None:  # §5.2: one at a time
+        job = _hand_again(db, config_manager, held, now)
+        if job is not None:
+            return job
     with closing(db._get_connection()) as conn:
         # A paired worker already has the schema. Check the cheap idle
         # marker before walking history or taking any writer lock.
@@ -135,15 +147,51 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
         with _feeder_lock:
             if _caught_up["db"] is db and _caught_up["top"] == top and now < _caught_up["until"]:
                 return None
-        if conn.execute("SELECT 1 FROM worker_jobs WHERE worker_id=? AND state='claimed' "
-                        "AND lease_expires_at > ? LIMIT 1", (int(worker_row["id"]), now)).fetchone():
+    with _feeder_lock:
+        if worker_id in _looking:
             return None
-    with closing(_candidates(db, now=now)) as rows:
-        job, looked = _lease_first(db, config_manager, worker_row, rows, now)
+        _looking.add(worker_id)
+    try:
+        with closing(_candidates(db, now=now)) as rows:
+            job, looked = _lease_first(db, config_manager, worker_row, rows, now)
+    finally:
+        with _feeder_lock:
+            _looking.discard(worker_id)
     if job is None and not looked:
         with _feeder_lock:
             _caught_up.update(db=db, top=top, until=now + _REST_S)
     return job
+
+
+def _hand_again(db, config_manager, held, now: float) -> Optional[dict[str, Any]]:
+    """the job this worker holds, once more. it only asks when it has nothing
+    to do, so the answer that gave it this one never arrived (finding it took
+    longer than the machine waits) or it was started again. it used to hear
+    "nothing" until the lease ran out, and where every answer is that slow it
+    never got a song at all. None when the file is gone: the lease is given up"""
+    local = resolve_job_input(db, config_manager, held)
+    if local and store.extend_lease(db, held["id"], int(held["worker_id"]), now=now):
+        return _document(held["id"], held["file_id"], held["track_id"], local)
+    store.finish_job(db, held["id"], int(held["worker_id"]), state="expired",
+                     error="the file is gone", now=now)
+    return None
+
+
+def _document(job_id: str, file_id: int, track_id: int, local: str) -> dict[str, Any]:
+    from core.analysis.features import FEATURE_VERSION
+    try:
+        size = os.path.getsize(local)
+    except OSError:
+        size = None
+    return {
+        "job_id": job_id,
+        "type": store.JOB_ANALYSIS,
+        "version": JOB_VERSION,
+        "lease_seconds": store.LEASE_SECONDS,
+        "item": {"file_id": int(file_id), "track_id": int(track_id)},
+        "input": {"url": f"/api/workers/jobs/{job_id}/input", "size_bytes": size},
+        "params": {"feature_version": FEATURE_VERSION},
+    }
 
 
 def _lease_first(db, config_manager, worker_row, rows, now: float) -> tuple[Optional[dict[str, Any]], bool]:
@@ -166,22 +214,10 @@ def _lease_first(db, config_manager, worker_row, rows, now: float) -> tuple[Opti
             db, worker_id=int(worker_row["id"]), job_type=store.JOB_ANALYSIS,
             file_id=int(row["id"]), track_id=int(row["track_id"]), now=now)
         if job_id is None:
+            if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
+                return None, True  # it got a song meanwhile, so no other one will do either
             continue  # another worker won this one in the meantime
-        try:
-            size = os.path.getsize(local)
-        except OSError:
-            size = None
-        from core.analysis.features import FEATURE_VERSION
-        return {
-            "job_id": job_id,
-            "type": store.JOB_ANALYSIS,
-            "version": JOB_VERSION,
-            "lease_seconds": store.LEASE_SECONDS,
-            "item": {"file_id": int(row["id"]), "track_id": int(row["track_id"])},
-            "input": {"url": f"/api/workers/jobs/{job_id}/input",
-                      "size_bytes": size},
-            "params": {"feature_version": FEATURE_VERSION},
-        }, True
+        return _document(job_id, row["id"], row["track_id"], local), True
     return None, looked
 
 
