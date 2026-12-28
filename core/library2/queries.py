@@ -1108,6 +1108,19 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
     return {"ids": ids, "total": len(ids), "capped": capped}
 
 
+def guide_song_rows(conn, track_ids: List[int]) -> List[Dict[str, Any]]:
+    """Only the fields used by the guide, in the playable shuffle's order."""
+    if not track_ids:
+        return []
+    rows = conn.execute(
+        f"""SELECT t.id, t.title, t.track_artist, ar.name, t.duration, t.album_id
+              {_SONG_FROM}
+             WHERE t.id IN (SELECT value FROM json_each(?))""", (json.dumps(track_ids),))
+    by_id = {r[0]: {"id": r[0], "title": r[1] or "", "artist_name": r[2] or r[3] or "",
+                    "duration": r[4], "album_id": r[5]} for r in rows}
+    return [by_id[i] for i in track_ids if i in by_id]
+
+
 def song_rows(conn, track_ids: List[int], *, per_file: bool = False) -> List[Dict[str, Any]]:
     """The Songs rows for ``track_ids`` in that order: upstream's LibrarySong
     shape on catalogue ids, plus ``track_id`` and the live ``file_ids`` a

@@ -104,6 +104,7 @@ def test_api_admin_gate_and_flow(env_db, monkeypatch):
         persona.update({"profile_id": 5, "is_admin": False})
         assert c.get("/api/video/backups").status_code == 403
         assert c.post("/api/video/backups").status_code == 403
+        assert c.get("/api/video/backups/status/unknown").status_code == 403
     finally:
         videoapi._video_db = None
 
@@ -119,3 +120,24 @@ def test_settings_card_exists():
     assert "/settings?tab=system&view=backups" in page
     assert "showConfirmDialog" in view            # restore is confirm-gated (house rule)
     assert "'/api/video/backups/restore'" in api_ts
+
+
+def test_video_backup_can_finish_after_the_request_and_be_polled(env_db):
+    from core import db_integrity
+    from api.video import backups
+    from flask import Blueprint
+
+    app = Flask(__name__)
+    bp = Blueprint("video_jobs", __name__)
+    backups.register_routes(bp)
+    app.register_blueprint(bp, url_prefix="/api/video")
+    client = app.test_client()
+    response = client.post("/api/video/backups", headers={"Prefer": "respond-async"})
+    assert response.status_code == 202
+    assert db_integrity.backup_lock.acquire(timeout=10)
+    db_integrity.backup_lock.release()
+    url = "/api/video/backups/status/" + response.get_json()["job_id"]
+    job = client.get(url).get_json()
+    assert not job["pending"] and job["result"]["success"]
+    assert job["result"]["name"] == br.list_backups()[0]["name"]
+    assert client.get("/api/video/backups/status/unknown").status_code == 404

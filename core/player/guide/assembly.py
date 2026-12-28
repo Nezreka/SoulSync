@@ -27,7 +27,7 @@ def music_pool_path(date_string: str) -> str:
     deep in 300k songs held every guide build up for most of a minute. guide.tsx
     asks the same way"""
     from urllib.parse import quote
-    return f"/api/library/v2/songs/shuffle?count={MUSIC_POOL}&seed={quote(f'music|{date_string}')}"
+    return f"/api/library/v2/songs/shuffle?count={MUSIC_POOL}&seed={quote(f'music|{date_string}')}&view=guide"
 
 
 def js_date_string(ms: float, tz) -> str:

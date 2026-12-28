@@ -1854,9 +1854,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         with closing(_conn()) as conn:
             from core.player.playlists import playable_shuffle
             from core.player.sources.music import _scope, hides_explicit
-            songs = Q.song_rows(conn, playable_shuffle(
-                conn, count, scope=_scope(), hide_explicit=hides_explicit(),
-                seed=request.args.get("seed", "")[:80]))
+            ids = playable_shuffle(conn, count, scope=_scope(), hide_explicit=hides_explicit(),
+                                   seed=request.args.get("seed", "")[:80])
+            if request.args.get("view") == "guide":
+                return jsonify({"success": True, "songs": Q.guide_song_rows(conn, ids)})
+            songs = Q.song_rows(conn, ids)
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
 

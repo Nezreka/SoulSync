@@ -1407,8 +1407,8 @@ def backups_folder_endpoint():
 def backup_database_endpoint():
     """Create a rolling backup of the database (keeps backups_to_keep())."""
     try:
-        from core.db_integrity import (DBIntegrityError, backup_lock, room_for, rotate_backups,
-                                       safe_backup)
+        from core import backup_jobs
+        from core.db_integrity import backup_lock, room_for
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         if not os.path.exists(db_path):
             return jsonify({"success": False, "error": "Database file not found"}), 404
@@ -1425,35 +1425,46 @@ def backup_database_endpoint():
         short = room_for(where, os.path.getsize(db_path))
         if short:
             return jsonify({"success": False, "error": short, "no_space": True}), 507
+        if request.headers.get("Prefer") == "respond-async":
+            return backup_jobs.start("music", lambda progress: _backup_music_now(db_path, max_backups, progress)[0])
         if not backup_lock.acquire(blocking=False):
             return jsonify({"success": False, "busy": True,
                             "error": "Another backup or restore is running. Try again when it finishes."}), 409
         try:
-            return _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotate_backups)
+            return _backup_music_now(db_path, max_backups)
         finally:
             backup_lock.release()
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotate_backups):
+@bp.route('/api/database/backup/status/<job_id>', methods=['GET'])
+@admin_only
+def music_backup_status(job_id):
+    from core.backup_jobs import status
+    job = status("music", job_id)
+    return jsonify(job) if job else (jsonify({"success": False, "error": "Backup job unavailable."}), 404)
+
+
+def _backup_music_now(db_path, max_backups, progress=None):
     """the backup itself, with the lock held"""
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    from core.db_integrity import new_backup_path
+    from core.backup_jobs import snapshot
+    from core.db_integrity import DBIntegrityError, new_backup_path, rotate_backups
     backup_path = new_backup_path(db_path, timestamp)
     # safe_backup verifies the SOURCE is healthy before copying and the
     # RESULT after — so a corrupt DB can never silently produce a backup
     # (the incident where every rolling backup copied the corruption).
     try:
-        safe_backup(db_path, backup_path)
+        snapshot(db_path, backup_path, gentle=progress is not None, progress=progress)
     except DBIntegrityError as integ:
         logger.error("Backup refused — database integrity check failed: %s", integ)
-        return jsonify({
+        return {
             "success": False,
             "error": "Database failed its integrity check — backup refused to avoid "
                      "saving a corrupt copy. Your existing backups are untouched. " + str(integ),
             "integrity_failed": True,
-        }), 409
+        }, 409
     size_mb = round(os.path.getsize(backup_path) / (1024 * 1024), 1)
     # Write version metadata sidecar
     meta_path = backup_path + '.meta.json'
@@ -1464,12 +1475,16 @@ def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotat
         logger.debug("backup meta sidecar write: %s", e)
     # Rolling cleanup, counted in backups (not in the files beside them), and
     # never dropping the most-recent verified-healthy one.
+    if progress:
+        progress("rotate")
     rotate_backups(db_path, max_backups, verified=backup_path)
     # the player's and the audiobooks' databases ride along (core/backup_companions.py)
     from core.backup_companions import backup_companions
+    if progress:
+        progress("companions")
     also = backup_companions(timestamp, max_backups)
-    return jsonify({"success": True, "backup_path": backup_path, "size_mb": size_mb,
-                    "version": SOULSYNC_VERSION, "also": also})
+    return {"success": True, "backup_path": backup_path, "size_mb": size_mb,
+            "version": SOULSYNC_VERSION, "also": also}, 200
 
 @bp.route('/api/database/backups', methods=['GET'])
 @admin_only

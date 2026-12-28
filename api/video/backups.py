@@ -21,10 +21,24 @@ def register_routes(bp):
     @bp.route("/backups", methods=["POST"])
     def video_backups_create():
         from core.video.backup_restore import create_now
-        res = create_now()
-        if not res.get("ok"):
-            return jsonify({"success": False, "error": res.get("error")}), 500
-        return jsonify({"success": True, "name": res["name"], "size_bytes": res["size_bytes"]})
+
+        def run(progress=None):
+            res = create_now(progress=progress, lock_held=progress is not None)
+            if not res.get("ok"):
+                return {"success": False, "error": res.get("error")}
+            return {"success": True, "name": res["name"], "size_bytes": res["size_bytes"]}
+
+        if request.headers.get("Prefer") == "respond-async":
+            from core.backup_jobs import start
+            return start("video", run)
+        result = run()
+        return jsonify(result), 200 if result["success"] else 500
+
+    @bp.route("/backups/status/<job_id>", methods=["GET"])
+    def video_backup_status(job_id):
+        from core.backup_jobs import status
+        job = status("video", job_id)
+        return jsonify(job) if job else (jsonify({"success": False, "error": "Backup job unavailable."}), 404)
 
     @bp.route("/backups/restore", methods=["POST"])
     @recent_auth

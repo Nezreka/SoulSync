@@ -263,3 +263,27 @@ def test_the_days_songs_are_never_a_page_deep_in_the_list(src):
     service.gather_inputs(_fetch_from(src["inputs"], calls))
     songs = [c for c in calls if "/songs" in c]
     assert len(songs) == 1 and songs[0].startswith("/api/library/v2/songs/shuffle?count=300&seed=")
+
+
+def test_busy_music_rechecks_early_and_keeps_only_playlist_fields_used_by_the_guide(src, monkeypatch):
+    song = src["inputs"]["playlists"][0]["songs"][0]
+    song.update(image_url="large-cover", key="edit-key")
+    calls = []
+    read = _fetch_from(src["inputs"], calls)
+
+    def fetch(path):
+        return {"busy": True} if path == "/api/player/music-channels" else read(path)
+
+    state = {"built": None, "thread": None, "dirty": 0}
+    monkeypatch.setattr(service, "_state", {"one": state})
+    service._build_once("one", fetch, src["now"])
+    inputs = state["inputs"]
+    assert inputs["music_pending"] and not inputs["music_channels"]
+    assert "view=guide" in next(p for p in calls if "/songs/shuffle" in p)
+    assert "image_url" not in inputs["playlists"][0]["songs"][0]
+    assert 0 < state["at"] + service.INPUTS_TTL - service.time.time() <= 30
+    assert service.cache_counts()["guides"] == 1
+    service._build_once("one", read, src["now"])
+    assert state["inputs"]["music_channels"]
+    assert "music_pending" not in state["inputs"]
+    assert state["at"] + service.INPUTS_TTL - service.time.time() > 30

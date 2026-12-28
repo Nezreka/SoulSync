@@ -87,3 +87,20 @@ def test_a_failed_gentle_copy_leaves_nothing_behind(paths, monkeypatch):
 def test_the_scheduled_backup_is_gentle():
     from core.automation.handlers import maintenance
     assert "gentle=True" in inspect.getsource(maintenance._backup_db_at)
+
+
+def test_pressure_can_yield_only_a_bounded_amount_during_the_copy(paths, monkeypatch):
+    from types import SimpleNamespace
+    from core import backup_jobs
+    from core.background_work import governor
+    costs, pauses = [], []
+    busy = SimpleNamespace(pressed=lambda cost: costs.append(cost) or "buffering")
+    monkeypatch.setattr(governor, "current_governor", lambda: busy)
+    monkeypatch.setattr(backup_jobs, "time", SimpleNamespace(
+        monotonic=dbi.time.monotonic, sleep=pauses.append))
+    monkeypatch.setattr(dbi.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(dbi, "_GENTLE_STEP_PAGES", 1)
+    backup_jobs.snapshot(*paths, gentle=True)
+    assert costs == [governor.HEAVY] * 100
+    assert pauses == [0.1] * 100
+    assert _rows(paths[1]) == 200

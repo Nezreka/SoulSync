@@ -21,6 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.player import timings
 from core.player.guide import assembly as A
 from core.player.guide import channels as C
 from core.player.guide.schedule import GuideClock, programs_in_window
@@ -102,6 +103,8 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         picked = A.first_playlists((playlists_wire or {}).get("yours") or [])
         second += [f"/api/player/playlists/{p['id']}" for p in picked]
         out["music_channels"] = (music_channels or {}).get("channels") or []
+        if (music_channels or {}).get("busy"):
+            out["music_pending"] = True
         clock = GuideClock((wire.get("clock") or {}).get("tz"), (wire.get("clock") or {}).get("offset_minutes"))
         pool_path = A.music_pool_path(A.js_date_string(time.time() * 1000, clock.zone))
         second.append(pool_path)
@@ -111,7 +114,10 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
 
     for p in picked:
         detail = answers.get(f"/api/player/playlists/{p['id']}") or {}
-        songs = ((detail.get("playlist") or {}).get("songs")) or []
+        # The guide retains these inputs for previews. Exclude image URLs,
+        # edit keys and other metadata that never reaches a channel.
+        songs = [{field: song.get(field) for field in ("track_id", "title", "artist", "duration_ms", "album_id")}
+                 for song in ((detail.get("playlist") or {}).get("songs") or [])]
         out["playlists"].append({"id": p["id"], "name": p.get("name"), "songs": songs})
     if pool_path:
         out["music_pool"] = (answers.get(pool_path) or {}).get("songs") or []
@@ -337,6 +343,16 @@ def stale(who: Optional[str] = None) -> None:
                 st["again"] = True
 
 
+def cache_counts() -> Dict[str, int]:
+    """Cheap process-local counts to compare with memory across idle periods."""
+    with _lock:
+        guides = [st["built"] for st in _state.values() if st.get("built")]
+        return {"guides": len(guides),
+                "channels": sum(len(g.get("channels", ())) for g in guides),
+                "scheduled_channels": sum(len(g.get("days", ())) for g in guides),
+                "building": sum(_alive(st) for st in _state.values())}
+
+
 def _let_go(now: float) -> None:
     """drop the guides nobody opened for a while (the caller holds the lock)"""
     for who in [k for k, st in _state.items()
@@ -442,27 +458,36 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
 def _build_once(who: str, fetch: Fetch, now_ms: Optional[float]) -> Optional[Dict[str, Any]]:
     """read the inputs and build when they changed: the new build, or None
     when the last one still stands"""
+    started = timings.perf_counter()
     inputs = gather_inputs(fetch)
+    timings.record("guide_inputs", started)
+    hashing = timings.perf_counter()
     fingerprint = _fingerprint(inputs) + "|" + time.strftime("%Y-%m-%d")
+    timings.record("guide_fingerprint", hashing)
+    # Retry a transient channel timeout on the next visit after 30 seconds.
+    # Never reuse channels from a profile that may have lost access.
+    age = max(0, INPUTS_TTL - 30) if inputs.get("music_pending") else 0
     with _lock:
         st = _state.get(who)
         if st is None:
             return None
         if st["built"] is not None and st["fingerprint"] == fingerprint:
-            st["at"] = time.time()
+            st["at"] = time.time() - age
             return None
-    started = time.monotonic()
+    scheduling = timings.perf_counter()
     built = build(inputs, now_ms)
     with _lock:
         previous = _state[who]["built"] if who in _state else None
     kept = carry_days(previous, built)
+    timings.record("guide_schedule", scheduling)
+    timings.record("guide_build", started)
     logger.info("guide built for %s: %d channels in %.1fs (%d schedules kept)", who,
-                len(built["channels"]), time.monotonic() - started, kept)
+                len(built["channels"]), timings.perf_counter() - started, kept)
     with _lock:
         st = _state.get(who)
         if st is None:
             return None
-        st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None,
+        st.update(built=built, at=time.time() - age, fingerprint=fingerprint, error=None,
                   inputs=inputs, catalog=None)
         while len(_state) > KEEP_BUILDS:
             _state.pop(next(iter(_state)))

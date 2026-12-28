@@ -16,6 +16,8 @@
  * not re-implemented. Their endpoints stay there.
  */
 
+import { runBackup } from '@/app/backup-job';
+
 import type { FindingGroup, FindingTypeInfo } from './-tools.groups';
 import type { KeepBestSummary } from './-tools.keep-best-bulk';
 import type {
@@ -1032,9 +1034,8 @@ export interface BackupNowResult {
 }
 
 /** `handleBackupNowClick`. */
-export async function createBackup(): Promise<BackupNowResult> {
-  const response = await fetch('/api/database/backup', { method: 'POST' });
-  return (await response.json()) as BackupNowResult;
+export function createBackup(report?: (message: string) => void): Promise<BackupNowResult> {
+  return runBackup('/api/database/backup', report);
 }
 
 /** `downloadBackup` builds an <a> rather than fetching; this is just the URL. */

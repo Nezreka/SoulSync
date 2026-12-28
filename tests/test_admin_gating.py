@@ -36,6 +36,8 @@ GATED = [
     ('POST', '/api/database/update'),
     ('POST', '/api/database/update/stop'),
     ('POST', '/api/database/backup'),
+    ('GET', '/api/database/backup/status/test'),
+    ('GET', '/api/video/backups/status/test'),
     ('POST', '/api/settings/path-preview'),
     ('DELETE', '/api/database/backups/x.db'),
     ('POST', '/api/database/backups/x.db/restore'),
@@ -414,13 +416,10 @@ def test_the_download_lib2_gate_tells_a_second_admin_from_a_non_admin(client, no
     "a non-admin gets 403" also holds if the gate refuses everyone. Only the
     pair pins that the gate ran AND told them apart.
 
-    The payload is deliberately incomplete. The gate sits before the
-    username/filename check, so whoever passes it stops at a 400 — a complete
-    one would be dispatched for real (no orchestrator stub, a live slskd
-    lookup, worker threads), and the first version of this test hung the whole
-    suite on exactly that.
+    Use a non-numeric id so the admin reaches entity validation but can
+    never dispatch a real download, regardless of which tracks exist.
     """
-    payload = {'lib2_track_id': 1}
+    payload = {'lib2_track_id': 'invalid'}
     refused = client.post('/api/download', json=payload)
     assert refused.status_code == 403
     assert refused.get_json()['error'] == 'Admin access required'
@@ -432,7 +431,7 @@ def test_the_download_lib2_gate_tells_a_second_admin_from_a_non_admin(client, no
 
     allowed = client.post('/api/download', json=payload)
     assert allowed.status_code == 400
-    assert allowed.get_json()['error'] == 'Missing username or filename.'
+    assert allowed.get_json()['error'] == 'Unknown Library entity for this grab.'
 
 
 def test_a_demoted_second_admin_loses_library_v2_write_access(client, second_admin):
