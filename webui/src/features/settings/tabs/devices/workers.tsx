@@ -1,0 +1,226 @@
+/**
+ * Processync workers, in Settings > Devices: the idle machines in the
+ * house that take song analysis off this server. A worker pairs with
+ * its own key, shows its owner a short code, and does nothing until it
+ * is approved here; approving leaves it switched off, and the switch
+ * beside it is what turns it on. Workers hold nothing of the library:
+ * they borrow the bytes of one song at a time and hand the numbers back.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+
+import { Btn, Card, Item, itemClass, Items, Note, Row, StatusWords, Switch } from '../../ui';
+import { groupFingerprint } from './server-fingerprint';
+import {
+  approveWorkerClaim,
+  denyWorkerClaim,
+  getWorkerClaims,
+  getWorkers,
+  revokeWorker,
+  setWorkerEnabled,
+  setWorkersMaster,
+  type Worker,
+  type WorkerClaim,
+  type Workers,
+} from './workers.api';
+
+type Shell = Window & {
+  showToast?: (message: string, type?: string) => void;
+  showConfirmDialog?: (options: Record<string, unknown>) => Promise<boolean>;
+};
+
+const toast = (message: string, type = 'info') => (window as Shell).showToast?.(message, type);
+
+function since(unixSeconds: number, now: number) {
+  const minutes = Math.floor((now / 1000 - unixSeconds) / 60);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
+/** the one line under a worker's name */
+export function workerLine(w: Worker, now = Date.now()) {
+  if (w.revoked) return 'Revoked. Its key opens nothing here anymore.';
+  const jobs = `${w.jobs_completed} song${w.jobs_completed === 1 ? '' : 's'} analyzed`;
+  if (!w.enabled) return `Switched off. ${jobs}.`;
+  return w.last_seen_at
+    ? `On. Last seen ${since(w.last_seen_at, now)}. ${jobs}.`
+    : `On, not seen yet. ${jobs}.`;
+}
+
+export function WorkersSection({ opened, active }: { opened: number; active: boolean }) {
+  const [data, setData] = useState<Workers | null>(null);
+  const [claims, setClaims] = useState<WorkerClaim[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async () => {
+    const [w, c] = await Promise.all([getWorkers(), getWorkerClaims()]);
+    if (w.ok && Array.isArray(w.data.workers)) setData(w.data);
+    else if (!w.ok && w.status !== 0) setError(w.message);
+    if (c.ok && Array.isArray(c.data.claims)) setClaims(c.data.claims);
+  }, []);
+
+  useEffect(() => {
+    if (opened > 0) void reload();
+  }, [reload, opened]);
+
+  // pairing asks live for ten minutes; while this view is open, keep an
+  // eye out for new ones and for ones expiring away
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setInterval(() => void reload(), 15000);
+    return () => window.clearInterval(t);
+  }, [active, reload]);
+
+  const act = async (run: () => Promise<{ ok: boolean; message?: string }>, done?: string) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await run();
+    setBusy(false);
+    if (!r.ok) toast(r.message ?? "That didn't work.", 'error');
+    else {
+      if (done) toast(done);
+      void reload();
+    }
+  };
+
+  const onRevoke = async (w: Worker) => {
+    const yes = await (window as Shell).showConfirmDialog?.({
+      title: `Revoke ${w.name}?`,
+      message:
+        'Its key stops working here at once, and any song it is in the middle of goes back in the pile. Pair it again from the machine itself if that was a mistake.',
+      confirmText: 'Revoke',
+      danger: true,
+    });
+    if (yes) void act(() => revokeWorker(w.id), `${w.name} revoked.`);
+  };
+
+  const live = (data?.workers ?? []).filter((w) => !w.revoked);
+  const gone = (data?.workers ?? []).filter((w) => w.revoked);
+
+  return (
+    <>
+      {error ? <Note>{error}</Note> : null}
+
+      <Card
+        title="Workers"
+        hint="Idle computers in the house, put to work analyzing songs for this server. A worker holds nothing of your library: it borrows one song's bytes at a time, does the math, and hands the numbers back."
+      >
+        <Row
+          label="Let workers take jobs"
+          help="The master switch. Off, and no worker is offered anything; their heartbeats still answer so they can see they are off."
+        >
+          <Switch
+            aria-label="Let workers take jobs"
+            checked={data?.enabled ?? true}
+            disabled={!data || busy}
+            onChange={(e) => void act(() => setWorkersMaster(e.target.checked))}
+          />
+        </Row>
+        <Note>
+          On the other machine: run Processync (the Docker image, or the Python package), point it
+          at this server, and it will show a short code. The ask appears below; approve it, check
+          the fingerprint matches the one on that machine's screen, then switch the worker on.
+        </Note>
+      </Card>
+
+      {claims.length ? (
+        <Card
+          title="Asking to pair"
+          hint="Each ask lives for ten minutes. Only approve a machine you recognize: the name and platform are its, and the fingerprint on its screen should match."
+        >
+          <Items>
+            {claims.map((c) => (
+              <Item key={c.claim_id} data-testid="worker-claim">
+                <div className={itemClass.main}>
+                  <div>
+                    {c.hostname || 'Unnamed machine'}{' '}
+                    <span className={itemClass.dim}>
+                      {c.platform}
+                      {c.worker_version ? ` · Processync ${c.worker_version}` : ''}
+                    </span>
+                  </div>
+                  <div className={itemClass.dim}>
+                    Code {c.code_hint} · key {groupFingerprint(c.fingerprint)}
+                  </div>
+                </div>
+                <div className={itemClass.cells}>
+                  <Btn
+                    small
+                    kind="primary"
+                    busy={busy}
+                    onClick={() =>
+                      void act(() => approveWorkerClaim(c.claim_id), 'Paired, and switched off.')
+                    }
+                  >
+                    Approve
+                  </Btn>
+                  <Btn
+                    small
+                    busy={busy}
+                    onClick={() => void act(() => denyWorkerClaim(c.claim_id))}
+                  >
+                    Deny
+                  </Btn>
+                </div>
+              </Item>
+            ))}
+          </Items>
+        </Card>
+      ) : null}
+
+      <Card title="Paired workers">
+        {data && live.length === 0 && gone.length === 0 ? (
+          <Note>No workers paired yet. Pairing never switches a worker on by itself.</Note>
+        ) : null}
+        <Items>
+          {live.map((w) => (
+            <Item key={w.id} data-testid="worker-row">
+              <div className={itemClass.main}>
+                <div>
+                  {w.name}{' '}
+                  <span className={itemClass.dim}>
+                    {w.platform}
+                    {w.worker_version ? ` · ${w.worker_version}` : ''}
+                  </span>
+                </div>
+                <div className={itemClass.dim}>
+                  {groupFingerprint(w.fingerprint)} · {workerLine(w)}
+                </div>
+              </div>
+              <div className={itemClass.cells}>
+                <StatusWords tone={w.enabled ? 'ok' : 'idle'}>
+                  {w.enabled ? 'On' : 'Off'}
+                </StatusWords>
+                <Switch
+                  aria-label={`Let ${w.name} take jobs`}
+                  checked={w.enabled}
+                  disabled={busy}
+                  onChange={(e) => void act(() => setWorkerEnabled(w.id, e.target.checked))}
+                />
+                <Btn small kind="danger" busy={busy} onClick={() => void onRevoke(w)}>
+                  Revoke
+                </Btn>
+              </div>
+            </Item>
+          ))}
+          {gone.map((w) => (
+            <Item key={w.id} off data-testid="worker-row">
+              <div className={itemClass.main}>
+                <div>
+                  {w.name} <span className={itemClass.dim}>{w.platform}</span>
+                </div>
+                <div className={itemClass.dim}>
+                  {groupFingerprint(w.fingerprint)} · {workerLine(w)}
+                </div>
+              </div>
+            </Item>
+          ))}
+        </Items>
+      </Card>
+    </>
+  );
+}

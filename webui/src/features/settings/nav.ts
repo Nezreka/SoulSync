@@ -159,6 +159,7 @@ export const TABS: TabDef[] = [
       { key: 'outside', label: 'Reach from outside' },
       { key: 'apps', label: 'Music apps' },
       { key: 'friends', label: 'Friend servers' },
+      { key: 'workers', label: 'Workers' },
     ],
   },
   {

@@ -1,0 +1,55 @@
+/** Processync workers (api/workers.py), drawn in Settings > Devices. */
+
+import { call } from './api';
+
+export interface WorkerClaim {
+  claim_id: string;
+  /** the pairing code's first half, as shown: "ABC-•••" */
+  code_hint: string;
+  fingerprint: string;
+  hostname: string;
+  platform: string;
+  worker_version: string;
+  /** unix seconds */
+  created_at: number;
+  expires_at: number;
+}
+
+export interface Worker {
+  id: number;
+  name: string;
+  fingerprint: string;
+  platform: string;
+  worker_version: string;
+  enabled: boolean;
+  revoked: boolean;
+  jobs_completed: number;
+  jobs_failed: number;
+  /** unix seconds */
+  last_seen_at: number | null;
+  created_at: number;
+}
+
+export interface Workers {
+  /** the master switch: no jobs are offered while it is off */
+  enabled: boolean;
+  workers: Worker[];
+}
+
+const post = (body?: unknown): RequestInit => ({
+  method: 'POST',
+  body: JSON.stringify(body ?? {}),
+});
+const patch = (body: unknown): RequestInit => ({ method: 'PATCH', body: JSON.stringify(body) });
+
+export const getWorkers = () => call<Workers>('/api/workers');
+export const getWorkerClaims = () => call<{ claims: WorkerClaim[] }>('/api/workers/claims');
+export const approveWorkerClaim = (claimId: string) =>
+  call<{ worker: Worker }>(`/api/workers/claims/${claimId}/approve`, post());
+export const denyWorkerClaim = (claimId: string) =>
+  call(`/api/workers/claims/${claimId}/deny`, post());
+export const setWorkerEnabled = (id: number, enabled: boolean) =>
+  call<{ worker: Worker }>(`/api/workers/${id}`, patch({ enabled }));
+export const setWorkersMaster = (enabled: boolean) =>
+  call<{ enabled: boolean }>('/api/workers/settings', patch({ enabled }));
+export const revokeWorker = (id: number) => call(`/api/workers/${id}`, { method: 'DELETE' });
