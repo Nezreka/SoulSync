@@ -15,10 +15,10 @@ The transfer folder is a queue, not a library:
   consistency pass (Lidarr identifies a file by the album tags that pass makes
   agree).
 - Every file Lidarr has verifiably imported, or whose track it verifiably had
-  already (same recording and length, same or better quality), is followed: SoulSync's database
-  rows are repointed to Lidarr's path, and the copy in the transfer folder is
-  deleted with its lyrics sidecars. Left pointing at a deleted copy, SoulSync
-  would take the track for gone and fetch it again.
+  already (same recording and length, same or better quality), is followed:
+  SoulSync's database rows are repointed to Lidarr's path, and the copy in the
+  transfer folder is deleted with its lyrics sidecars. Left pointing at a
+  deleted copy, SoulSync would take the track for gone and fetch it again.
 - ``sweep_lidarr_imports`` hands Lidarr whatever is still waiting there: files
   of a batch that never finished (a restart) or that Lidarr turned down for a
   reason that may pass (an album it did not know yet). It runs at startup and
@@ -34,7 +34,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from utils.logging_config import get_logger
 
@@ -102,29 +102,84 @@ def files_for_lidarr(batch: dict, tasks_snapshot: dict, transfer_root: str
     return groups
 
 
-def finish_imported(imported: Dict[str, str], transfer_root: str, *,
+def _one_file(source: str, final: str) -> bool:
+    """The "copy" is the very file Lidarr has: the transfer folder lies in
+    Lidarr's root folder, or both reach one folder by two names. A hard link
+    Lidarr made is a second name of its own, that copy may go."""
+    try:
+        a, b = os.stat(source), os.stat(final)
+    except OSError:
+        return False
+    if not os.path.samestat(a, b):
+        return False
+    return a.st_nlink < 2 or os.path.realpath(source) == os.path.realpath(final)
+
+
+def _keep_one_row(db: Any, source: str, final: str, *, had_it: bool) -> None:
+    """SoulSync's scan may have found Lidarr's file already. With both rows on
+    one path the song showed two copies, and deleting the spare one deletes
+    the only file. The row that describes the file stays: Lidarr's own when it
+    had the track, the new one when it was imported over it."""
+    from core.library2.track_files import path_spellings, set_file_state
+    conn = db._get_connection()
+    try:
+        def rows(path):
+            forms = path_spellings(path)
+            return conn.execute(
+                f"SELECT id, track_id FROM lib2_track_files WHERE path IN ({','.join('?' * len(forms))})"
+                " AND track_id IS NOT NULL AND COALESCE(file_state,'active')<>'deleted'", forms).fetchall()
+        known = rows(final)
+        for file_id, track_id in rows(source):
+            twins = [other for other, song in known if song == track_id]
+            for gone in ([file_id] if had_it else twins) if twins else ():
+                set_file_state(conn, gone, 'deleted')
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _library_repoint(db: Any, owned: Set[str]) -> Callable[[str, str], Any]:
+    from core.downloads.atomic_recovery import make_db_path_updater
+    move = make_db_path_updater(db, count_is_evidence=False)
+
+    def repoint(source, final):
+        _keep_one_row(db, source, final, had_it=source in owned)
+        move(source, final)
+    return repoint
+
+
+def finish_imported(imported: Dict[str, str], transfer_root: str, *, owned: Iterable[str] = (),
                     repoint: Optional[Callable[[str, str], Any]] = None) -> int:
-    """Follow the files Lidarr imported: repoint SoulSync's rows from the
-    transfer copy to Lidarr's path, then delete the copy and its lyrics
-    sidecars, and the album folder once it is empty. A copy whose rows could
-    not be repointed is kept (the rows still name it). Returns copies removed."""
+    """Follow the files Lidarr imported, and the ``owned`` ones it had: repoint
+    SoulSync's rows from the transfer copy to Lidarr's path, then delete the
+    copy and its lyrics sidecars, and the album folder once it is empty. A copy
+    whose rows could not be repointed is kept (the rows still name it). Returns
+    copies removed."""
     if not imported:
         return 0
+    owned = set(owned)
+    db = None
     if repoint is None:
-        from core.downloads.atomic_recovery import make_db_path_updater
         from database.music_database import get_database
-        repoint = make_db_path_updater(get_database(), count_is_evidence=False)
+        db = get_database()
+        repoint = _library_repoint(db, owned)
     removed = 0
     folders = set()
+    followed = []
     for source, final in imported.items():
         if not _under(source, transfer_root):
             continue  # never delete outside the transfer folder
+        if _one_file(source, final):
+            logger.warning("[Lidarr Handoff] %s is the file Lidarr has, not a copy of it: the transfer "
+                           "folder must lie outside Lidarr's root folder. keeping it", source)
+            continue
         try:
             repoint(source, final)
         except Exception as exc:  # noqa: BLE001 - keep the copy the rows still name
             logger.warning("[Lidarr Handoff] could not repoint %s to %s, keeping it: %s",
                            source, final, exc)
             continue
+        followed.append(source)
         stem = os.path.splitext(source)[0]
         for path in (source, *(stem + ext for ext in _SIDECAR_EXTS)):
             try:
@@ -138,6 +193,14 @@ def finish_imported(imported: Dict[str, str], transfer_root: str, *,
         folders.add(os.path.dirname(source))
     for folder in folders:
         _prune_empty(folder, transfer_root)
+    # the row still describes the copy that went: format, size and length of another file
+    theirs = [imported[source] for source in followed if source in owned]
+    if db is not None and theirs:
+        try:
+            from core.library2.validation import refresh_imported_metadata
+            refresh_imported_metadata(db, theirs)
+        except Exception as exc:  # noqa: BLE001 - the next library scan reads them
+            logger.warning("[Lidarr Handoff] could not read Lidarr's files again: %s", exc)
     return removed
 
 
@@ -190,7 +253,7 @@ def tagged_release_group(paths: List[str]) -> Optional[str]:
 
 
 def _log_outcome(label: str, outcome: dict, total: int) -> None:
-    owned = outcome.get('owned') or 0
+    owned = len(outcome.get('owned') or ())
     logger.info("[Lidarr Handoff] %s: Lidarr imported %d of %d file(s)%s%s", label,
                 outcome.get('imported', 0), total,
                 f", had {owned} already" if owned else '',
@@ -243,7 +306,8 @@ def hand_batch_to_lidarr(batch_id: str, batch: dict, tasks_snapshot: dict, *,
             monitored=is_album,
         )
         _log_outcome(f"Batch {batch_id}: '{album}' by '{artist}'", outcome, len(entries))
-        taken += finish_imported(outcome.get('paths') or {}, root, repoint=repoint)
+        taken += finish_imported(outcome.get('paths') or {}, root,
+                                 owned=outcome.get('owned') or (), repoint=repoint)
     sweep_lidarr_imports(client=client, transfer_root=root, repoint=repoint)
     return taken
 
@@ -311,7 +375,8 @@ def sweep_lidarr_imports(*, client: Any = None,
             else:
                 outcome = client.import_files(folder_files)
             _log_outcome(f"Sweep of {folder}", outcome, len(folder_files))
-            taken += finish_imported(outcome.get('paths') or {}, root, repoint=repoint)
+            taken += finish_imported(outcome.get('paths') or {}, root,
+                                     owned=outcome.get('owned') or (), repoint=repoint)
         return taken
     finally:
         _sweep_lock.release()

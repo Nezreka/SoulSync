@@ -7,6 +7,7 @@ _api_delete), so these run without a Lidarr instance.
 
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -83,7 +84,7 @@ class FakeLidarr:
             return {'records': list(self.queue)}
         if endpoint == 'manualimport':
             self.manual_folders.append(params['folder'])
-            return [m for m in self.manual if m['path'].startswith(params['folder'] + '/')]
+            return [m for m in self.manual if m['path'].startswith(params['folder'] + os.sep)]
         if endpoint == 'trackfile':
             return [{'path': p} for p in self.files] + list(self.landed)
         if endpoint == 'track':
@@ -127,7 +128,7 @@ class FakeLidarr:
                         continue
                     file_id = 500 + len(self.landed)
                     self.landed.append({'id': file_id, 'dateAdded': '2026-11-22T00:22:52Z',
-                                        'path': '/music/PISS/album/' + f['path'].rsplit('/', 1)[1]})
+                                        'path': '/music/PISS/album/' + os.path.basename(f['path'])})
                     for track_id in f['trackIds']:
                         self.track_files[track_id] = file_id
                 return {'id': 77, 'status': 'queued', 'queued': '2026-11-22T00:22:52.100Z'}
@@ -823,7 +824,7 @@ def test_lidarr_imports_the_files_it_matches(client, tmp_path):
     assert command['replaceExistingFiles'] is False
     assert [f['path'] for f in command['files']] == [files[0]]
     assert command['files'][0]['trackIds'] == [900] and command['files'][0]['albumReleaseId'] == 5
-    assert fake.manual_folders == [str(tmp_path / 'music/PISS/album')]
+    assert fake.manual_folders == [os.path.normpath(tmp_path / 'music/PISS/album')]
 
 
 def test_a_playlist_track_does_not_make_lidarr_fetch_its_album(client, tmp_path):
@@ -896,7 +897,8 @@ class AlbumLidarr(FakeLidarr):
         if endpoint == 'manualimport':
             assert timeout > 60     # a big album takes long to list
         if endpoint == 'album/100':
-            return {'id': 100, 'artist': {'id': 1, 'qualityProfileId': 4},
+            return {'id': 100, 'title': 'Album', 'foreignAlbumId': 'rg-1',
+                    'artist': {'id': 1, 'qualityProfileId': 4},
                     'releases': [{'id': 4, 'monitored': False}, {'id': 5, 'monitored': True}]}
         if endpoint == 'qualityprofile':
             return [self.profile]
@@ -921,13 +923,13 @@ class AlbumLidarr(FakeLidarr):
 
 @contextmanager
 def _audio_info(info):
-    """path -> (title, recording id, seconds) in place of real audio tags."""
+    """path -> (title, recording id, seconds[, more tags]) in place of real audio tags."""
     def read(path):
         if path not in info:
             return {'available': False}
-        title, recording, seconds = info[path]
+        title, recording, seconds, *more = info[path]
         return {'available': True, 'duration': seconds,
-                'tags': {'title': title, 'musicbrainz_trackid': recording}}
+                'tags': {'title': title, 'musicbrainz_trackid': recording, 'album': 'Album', **(more[0] if more else {})}}
     with patch('core.library.file_tags.read_embedded_tags', side_effect=read):
         yield
 
@@ -944,7 +946,7 @@ def test_a_part_of_an_album_lidarr_has_is_owned_not_refused_for_ever(client, tmp
     with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-1', 140.03), have: ('Raver', '', 140.0)}):
         out = client.import_files([waiting])
     assert out['paths'] == {waiting: have} and out['rejected'] == {}
-    assert out['owned'] == 1 and out['imported'] == 0
+    assert out['owned'] == [waiting] and out['imported'] == 0
     assert not fake.commands
 
 
@@ -999,7 +1001,56 @@ def test_a_better_quality_replaces_a_worse_one_when_the_profile_upgrades(client,
     fake.offer(waiting, 'Raver')
     with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-1', 140), have: ('Raver', '', 140)}):
         out = client.import_files([waiting])
-    assert (out['imported'], out['owned']) == ((1, 0) if upgrades else (0, 1))
+    assert out['imported'] == (1 if upgrades else 0)
+    # a better copy is never given up for a worse one: it waits, and says why
+    assert out['owned'] == [] and list(out['rejected']) == ([] if upgrades else [waiting])
+    if not upgrades:
+        assert out['rejected'][waiting].endswith("better than Lidarr's, but the artist's profile does not upgrade")
+
+
+def test_a_better_quality_the_profile_does_not_allow_is_kept(client, tmp_path):
+    waiting, have, worse = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.mp3', 'in/PISS/album/07.mp3')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'MP3-320'), (2, 'Cinch', 'rec-2', 86, have, 'ALAC')],
+                       lossy_allowed=True)
+    fake.profile['items'][1]['allowed'] = False
+    fake.offer(waiting, 'Raver')
+    fake.offer(worse, 'Cinch', quality='MP3-320')
+    info = {waiting: ('Raver', 'rec-1', 140), worse: ('Cinch', 'rec-2', 140), have: ('Raver', '', 140)}
+    fake.album_tracks[1] = (2, 'Cinch', 'rec-2', 140, have, 'ALAC')
+    with _wired(client, fake), _audio_info(info):
+        out = client.import_files([waiting, worse])
+    assert out['owned'] == [worse] and not fake.commands
+    assert out['rejected'][waiting].endswith("the quality is not in the artist's profile")
+
+
+@pytest.mark.parametrize('bits, rate, taken', [(24, 44100, True), (16, 48000, True), (16, 44100, False), (None, None, False)])
+def test_more_bits_in_the_same_quality_group_are_not_thrown_away(client, tmp_path, bits, rate, taken):
+    """Lidarr's profile puts CD and 24-bit lossless in one group, so its rank says equal. the copy
+    was deleted, and SoulSync's own quality upgrade fetched it again, for ever."""
+    from core.quality.model import AudioQuality
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.m4a')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC')])
+    fake.offer(waiting, 'Raver')
+    read = {waiting: AudioQuality(format='flac', bit_depth=bits, sample_rate=rate) if bits else None,
+            have: AudioQuality(format='alac', bit_depth=16, sample_rate=44100)}
+    with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-1', 140), have: ('Raver', '', 140)}), \
+            patch('core.imports.file_ops.probe_audio_quality', side_effect=read.get):
+        out = client.import_files([waiting])
+    assert (out['imported'], out['owned']) == ((1, []) if taken else (0, [waiting]))
+
+
+@pytest.mark.parametrize('tags, same', [
+    ({}, True), ({'album': 'album (Deluxe Edition)'}, True), ({'album': 'Album (Live)'}, False), ({'album': ''}, False),
+    ({'album': 'Something else', 'musicbrainz_releasegroupid': 'RG-1'}, True),
+    ({'musicbrainz_releasegroupid': 'rg-of-the-single'}, False)])
+def test_a_title_alone_counts_only_on_the_same_album(client, tmp_path, tags, same):
+    """a live version is as long as the studio one now and then, and Lidarr matches to the nearest album it has."""
+    waiting, have = _audio(tmp_path, 'in/PISS/album/06.flac', 'lib/06.m4a')
+    fake = AlbumLidarr([(1, 'Raver', 'rec-1', 140, have, 'ALAC')])
+    fake.offer(waiting, 'Raver')
+    with _wired(client, fake), _audio_info({waiting: ('Raver', 'rec-live', 141, tags), have: ('Raver', '', 140)}):
+        out = client.import_files([waiting])
+    assert out['owned'] == ([waiting] if same else []) and not fake.commands
 
 
 def test_a_file_without_a_known_recording_goes_by_title_and_length(client, tmp_path):
@@ -1032,7 +1083,7 @@ def test_a_complete_album_lidarr_has_is_not_written_again(client, tmp_path):
         fake.offer(waiting, 'Raver', [], release=release)
         with _wired(client, fake), _audio_info(info):
             out = client.import_files([waiting])
-        assert len(_sent(fake)) == sent and out['owned'] == 1 - sent
+        assert len(_sent(fake)) == sent and len(out['owned']) == 1 - sent
 
 
 def test_the_discs_of_an_album_are_listed_together(client, tmp_path):
@@ -1041,7 +1092,7 @@ def test_the_discs_of_an_album_are_listed_together(client, tmp_path):
     fake.manual = [_listed(files[0], track=901), _listed(files[1], track=902)]
     with _wired(client, fake):
         out = client.import_files(files)
-    assert fake.manual_folders == [str(tmp_path / 'music/PISS/album')]
+    assert fake.manual_folders == [os.path.normpath(tmp_path / 'music/PISS/album')]
     assert out['imported'] == 2
 
 

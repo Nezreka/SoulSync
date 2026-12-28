@@ -1218,8 +1218,8 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         turn one down while importing, and the command reports success all
         the same). Copies; the caller decides what happens to the source.
 
-        Returns ``{'imported': n, 'owned': n, 'paths': {source: path in
-        Lidarr}, 'rejected': {source: reason}, 'error': str or None}``.
+        Returns ``{'imported': n, 'owned': [source], 'paths': {source: path
+        in Lidarr}, 'rejected': {source: reason}, 'error': str or None}``.
         ``paths`` holds the imported files and the ``owned`` ones, whose track
         Lidarr already had in the same or a better quality.
         """
@@ -1251,7 +1251,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         for path in wanted - listed:
             result['rejected'].setdefault(path, 'Lidarr did not list the file')
         result['paths'].update(owned)
-        result['owned'] = len(owned)
+        result['owned'] = sorted(owned)
         if not files:
             return result
 
@@ -1368,8 +1368,8 @@ class LidarrDownloadClient(DownloadSourcePlugin):
 
     def _album_state(self, album_id: int) -> Optional[Dict[str, Any]]:
         """What Lidarr holds of an album: the tracks of its current release,
-        their files, and the rank of each quality its artist's profile
-        allows. None when any of it is missing: nothing is decided then."""
+        their files, and how the artist's profile ranks the qualities. None
+        when any of it is missing: nothing is decided then."""
         album = self._api_get(f'album/{album_id}')
         tracks = self._api_get('track', params={'albumId': album_id})
         track_files = self._api_get('trackfile', params={'albumId': album_id})
@@ -1381,12 +1381,19 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         profile = next((p for p in profiles if p.get('id') == profile_id), None)
         if not release_id or not profile:
             return None
+        # the ones it doesn't allow have a place in the list too: that says
+        # whether a copy is better or worse than the file Lidarr has
         ranks: Dict[int, int] = {}
+        allowed = set()
         for rank, entry in enumerate(profile.get('items') or []):
-            if entry.get('allowed'):
-                for quality in entry.get('items') or [entry]:   # a group shares one rank
-                    ranks[(quality.get('quality') or {}).get('id')] = rank
-        return {'release_id': release_id, 'tracks': tracks, 'ranks': ranks,
+            for quality in entry.get('items') or [entry]:   # a group shares one rank
+                quality_id = (quality.get('quality') or {}).get('id')
+                ranks[quality_id] = rank
+                if entry.get('allowed'):
+                    allowed.add(quality_id)
+        return {'release_id': release_id, 'tracks': tracks, 'ranks': ranks, 'allowed': allowed,
+                'title': album.get('title') or '',
+                'release_group': str(album.get('foreignAlbumId') or '').lower(),
                 'upgrades': bool(profile.get('upgradeAllowed')),
                 'files': {tf.get('id'): tf for tf in track_files}}
 
@@ -1397,7 +1404,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         if not read.get('available'):
             return 'keep', ''
         length = float(read.get('duration') or 0)
-        track, by_recording = self._track_of(read.get('tags') or {}, item, state['tracks'])
+        track, by_recording = self._track_of(read.get('tags') or {}, item, state)
         if not track or not length:
             return 'keep', ''
         title = track.get('title', '')
@@ -1405,7 +1412,8 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         if expected and abs(expected - length) > _LENGTH_TOLERANCE_SECONDS:
             return 'keep', f"{length:.0f} s long, '{title}' is {expected:.0f} s"
 
-        rank = state['ranks'].get(((item.get('quality') or {}).get('quality') or {}).get('id'))
+        quality_id = ((item.get('quality') or {}).get('quality') or {}).get('id')
+        rank = state['ranks'].get(quality_id)
         have = state['files'].get(track.get('trackFileId')) if track.get('trackFileId') else None
         if have:
             # the copy may be deleted on this answer, so look at Lidarr's file
@@ -1416,23 +1424,53 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             if abs(float(existing.get('duration') or 0) - length) > _LENGTH_TOLERANCE_SECONDS:
                 return 'keep', f"Lidarr's file of '{title}' has another length"
             have_rank = state['ranks'].get(((have.get('quality') or {}).get('quality') or {}).get('id'))
-            if rank is None or not state['upgrades'] or (have_rank is not None and rank <= have_rank):
+            if rank is None or have_rank is None:
+                return 'keep', f"cannot compare its quality with Lidarr's '{title}'"
+            if rank < have_rank or (rank == have_rank and not self._finer(path, final)):
                 return 'owned', final
+            # better than what Lidarr has: imported or kept, never given up
+            if quality_id not in state['allowed']:
+                return 'keep', "better than Lidarr's, but the quality is not in the artist's profile"
+            if not state['upgrades']:
+                return 'keep', "better than Lidarr's, but the artist's profile does not upgrade"
             return 'import', track['id']
         if track.get('trackFileId'):
             return 'keep', ''       # a file Lidarr did not describe
-        if rank is None:
+        if quality_id not in state['allowed']:
             return 'keep', "the quality is not in the artist's profile"
         if not by_recording and not expected:
             return 'keep', ''       # a title alone is not enough
         return 'import', track['id']
 
-    def _track_of(self, tags: Dict[str, Any], item: Dict[str, Any], tracks: List[Dict[str, Any]]
+    @staticmethod
+    def _finer(path: str, final: str) -> bool:
+        """More bits or a higher sample rate than Lidarr's file. A profile
+        usually holds every lossless quality in one group, so its rank alone
+        took a 24-bit copy for no better than the CD one."""
+        from core.imports.file_ops import probe_audio_quality
+        new = probe_audio_quality(path)
+        if not new or not new.bit_depth:
+            return False
+        old = probe_audio_quality(final)
+        return ((new.bit_depth, new.sample_rate or 0)
+                > ((old and old.bit_depth) or 0, (old and old.sample_rate) or 0))
+
+    def _same_album(self, tags: Dict[str, Any], state: Dict[str, Any]) -> bool:
+        """The file's own tags name this album. Lidarr matches to the nearest
+        album it has, so a live version landed on the studio track of the same
+        name, and one can be as long as the other."""
+        group = str(tags.get('musicbrainz_releasegroupid') or '').strip().lower()
+        if group and state['release_group']:
+            return group == state['release_group']
+        return self._album_title_score(str(tags.get('album') or ''), state['title']) == 1.0
+
+    def _track_of(self, tags: Dict[str, Any], item: Dict[str, Any], state: Dict[str, Any]
                   ) -> Tuple[Optional[Dict[str, Any]], bool]:
         """The one track of the current release this file is, and whether its
         MusicBrainz recording says so. Without a recording id the release
         knows, the track Lidarr itself matched counts when the file's own
-        title is the same."""
+        title and album are the same."""
+        tracks = state['tracks']
         recording = str(tags.get('musicbrainz_trackid') or '').strip().lower()
         if recording:
             found = [t for t in tracks if str(t.get('foreignRecordingId') or '').lower() == recording]
@@ -1441,6 +1479,8 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         matched = item.get('tracks') or []
         title = self._normalize_for_match(str(tags.get('title') or ''))
         if len(matched) != 1 or not title or title != self._normalize_for_match(matched[0].get('title') or ''):
+            return None, False
+        if not self._same_album(tags, state):
             return None, False
         found = [t for t in tracks if self._normalize_for_match(t.get('title') or '') == title]
         return (found[0], False) if len(found) == 1 else (None, False)
