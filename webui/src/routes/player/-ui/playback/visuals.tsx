@@ -185,44 +185,48 @@ function useMilkdropOptions(on: boolean): MenuOption[] {
   ];
 }
 
-export function VisualsMenu() {
+/** every visual, and what the one that's on can do */
+export function useVisualOptions(): MenuOption[] {
   const current = useVisual();
   const skinned = useSkins().on !== DEFAULT_SKIN;
   const movingBg = useMovingBg();
   const presets = useMilkdropOptions(current === 'milkdrop');
+  return [
+    ...presets,
+    // a skin's background moves by itself
+    ...(skinned && current === 'none'
+      ? []
+      : [
+          {
+            key: '__drift__',
+            group: presets.length ? 'Background' : undefined,
+            label: movingBg ? 'Moving background: On' : 'Moving background: Off',
+            detail: 'Cover palette drifts slowly (respects reduced motion)',
+            selected: movingBg,
+            keepOpen: true,
+            onSelect: () => setMovingBg(!movingBg),
+          },
+        ]),
+    ...THEMES.map((t, i) => ({
+      key: t.id,
+      group: presets.length && !i ? 'Visuals' : undefined,
+      label: t.name,
+      detail: t.id !== 'none' ? t.blurb : skinned ? 'The skin’s own' : 'Just the cover’s colours',
+      selected: t.id === current,
+      keepOpen: true,
+      onSelect: () => setVisual(t.id),
+    })),
+  ];
+}
+
+export function VisualsMenu() {
   return (
     <PopMenu
       label="Visuals"
       title="Visuals (v)"
       below
       icon={<VisualsIcon />}
-      options={[
-        ...presets,
-        // a skin's background moves by itself
-        ...(skinned && current === 'none'
-          ? []
-          : [
-              {
-                key: '__drift__',
-                group: presets.length ? 'Background' : undefined,
-                label: movingBg ? 'Moving background: On' : 'Moving background: Off',
-                detail: 'Cover palette drifts slowly (respects reduced motion)',
-                selected: movingBg,
-                keepOpen: true,
-                onSelect: () => setMovingBg(!movingBg),
-              },
-            ]),
-        ...THEMES.map((t, i) => ({
-          key: t.id,
-          group: presets.length && !i ? 'Visuals' : undefined,
-          label: t.name,
-          detail:
-            t.id !== 'none' ? t.blurb : skinned ? 'The skin’s own' : 'Just the cover’s colours',
-          selected: t.id === current,
-          keepOpen: true,
-          onSelect: () => setVisual(t.id),
-        })),
-      ]}
+      options={useVisualOptions()}
     />
   );
 }

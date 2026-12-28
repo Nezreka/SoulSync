@@ -5,6 +5,7 @@ import { alpha, BLACK, css } from './color';
 import { type Look } from './look';
 import { cover, disc, linear, type Pen, slab, stroke } from './pen';
 import { Clock, Keep, type Scene } from './scene';
+import { WHOLE } from './skin';
 import { DRAWN } from './stages';
 
 /** the seek bar in the skin's shape */
@@ -90,7 +91,8 @@ function behind(g: Pen, w: number, h: number, scene: Scene) {
   g.fillRect(0, tall * 0.5, w, tall);
 }
 
-/** everything on one canvas: the background, the stage and the seek bar */
+/** everything on one canvas: the background, the stage and the seek bar. a
+ *  skin that is the whole player has its own on it */
 export function paintCard(g: Pen, w: number, h: number, scale: number, scene: Scene) {
   const still = new Clock();
   const keep = new Keep();
@@ -100,15 +102,19 @@ export function paintCard(g: Pen, w: number, h: number, scale: number, scene: Sc
   g.clearRect(0, 0, w, h);
   behind(g, w, h, scene);
   const pad = w * 0.09;
-  const bar = h * 0.13;
+  const { stage } = scene.look.skin;
+  const whole = WHOLE.has(stage);
+  const bar = whole ? 0 : h * 0.13;
   g.save();
   g.translate(pad, pad);
-  DRAWN[scene.look.skin.stage]?.paint(g, w - pad * 2, h - pad * 2.4 - bar, scene, still, keep);
+  DRAWN[stage]?.paint(g, w - pad * 2, h - pad * (whole ? 2 : 2.4) - bar, scene, still, keep);
   g.restore();
-  g.save();
-  g.translate(pad, h - pad * 0.8 - bar);
-  paintSeek(g, w - pad * 2, bar, scene);
-  g.restore();
+  if (!whole) {
+    g.save();
+    g.translate(pad, h - pad * 0.8 - bar);
+    paintSeek(g, w - pad * 2, bar, scene);
+    g.restore();
+  }
   g.strokeStyle = css(alpha(scene.look.light ? BLACK : scene.look.ink, 0.1));
   g.lineWidth = 1;
   g.strokeRect(0.5, 0.5, w - 1, h - 1);

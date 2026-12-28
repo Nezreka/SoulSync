@@ -3,6 +3,7 @@
 import type { Stage } from './scene';
 import type { Skin } from './skin';
 
+import { desktopStage } from './stages/desktop';
 import { coverStage, polaroidStage, posterStage, typeStage } from './stages/flat';
 import { metersStage, tunerStage } from './stages/meters';
 import { discStage, globeStage, orbitStage } from './stages/round';
@@ -22,6 +23,7 @@ export const DRAWN: Readonly<Record<string, Stage>> = {
   orbit: orbitStage,
   type: typeStage,
   globe: globeStage,
+  desktop: desktopStage,
 };
 
 /** can this player show it? a skin file may be for a stage only the app has */
