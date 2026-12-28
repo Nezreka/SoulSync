@@ -2612,7 +2612,7 @@ def register_routes(bp):
         Body: {username, files:[{filename, size_bytes}], title, media_id,
         media_source, year, poster_url, quality_label}."""
         from . import get_video_db
-        from core.video.download_monitor import ensure_started
+        from core.video.download_monitor import ensure_started, read_names
         from core.video.slskd_download import start_download
         from core.video.release_parse import parse_release
         from core.video.slskd_search import build_query
@@ -2650,11 +2650,20 @@ def register_routes(bp):
         in_flight = _active_episode_keys(
             db, title, body.get("media_id"), body.get("media_source"), body.get("year"))
 
+        names = {f["filename"]: parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
+                 for f in files}
+        # 'S2 - 30' can count from the show's first episode, so the show's own order says which one it is
+        dashed = [{**f, "size": f.get("size_bytes")} for f in files if names[f["filename"]].get("dash_episode")]
+        in_order = {f["filename"]: key for key, f in read_names(db, {
+            "kind": "show", "media_id": body.get("media_id"), "media_source": body.get("media_source"),
+            "title": title, "search_ctx": {"scope": "series", "title": title}}, dashed).items()} if dashed else {}
+
         started, ids, skipped = 0, [], 0
         for f in files:
             fn = f.get("filename")
-            parsed = parse_release(_os.path.basename(str(fn).replace("\\", "/")))
-            sn, en = parsed.get("season"), parsed.get("episode")
+            parsed = names[fn]
+            sn, en = in_order.get(fn, (None, None)) if parsed.get("dash_episode") else (
+                parsed.get("season"), parsed.get("episode"))
             if sn is None or en is None:
                 skipped += 1
                 continue   # not a parseable single episode (samples/extras) — skip

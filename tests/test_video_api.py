@@ -2153,6 +2153,35 @@ def test_adopting_a_soulseek_folder_named_season_dash_number_reads_the_shows_ord
         videoapi._video_db = None
 
 
+def test_grabbing_a_soulseek_folder_named_season_dash_number_reads_the_shows_order(tmp_path, monkeypatch):
+    """'S2 - 30' counts from the first episode here. a file that says S02E06 means it"""
+    import json
+    import api.video as videoapi
+    import core.video.download_monitor as mon
+    import core.video.slskd_download as slskd
+    client = _adopt_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(mon, "_pack_show_context", lambda db, dl: {"numbering": {(2, 30): (2, 5)}})
+    monkeypatch.setattr(slskd, "start_download", lambda *a, **k: {"ok": True})
+    try:
+        r = client.post("/api/video/downloads/grab-pack", json={
+            "username": "peer", "title": "Show", "media_id": 5, "media_source": "tmdb",
+            "files": [{"filename": "a\\[Group] Show S2 - 30 [1080p].mkv", "size_bytes": 900_000_000},
+                      {"filename": "a\\Show.S02E06.1080p.mkv", "size_bytes": 900_000_000}]})
+        assert r.get_json()["started"] == 2
+        rows = client.get("/api/video/downloads/active").get_json()["downloads"]
+        assert sorted((json.loads(d["search_ctx"])["season"], json.loads(d["search_ctx"])["episode"])
+                      for d in rows) == [(2, 5), (2, 6)]
+        # a show nobody numbers another way: the number is the season's
+        monkeypatch.setattr(mon, "_pack_show_context", lambda db, dl: {})
+        client.post("/api/video/downloads/grab-pack", json={
+            "username": "peer", "title": "Other", "media_id": 6, "media_source": "tmdb",
+            "files": [{"filename": "b\\[Group] Other S2 - 07 [1080p].mkv", "size_bytes": 900_000_000}]})
+        [row] = [d for d in client.get("/api/video/downloads/active").get_json()["downloads"] if d["title"] == "Other"]
+        assert json.loads(row["search_ctx"])["episode"] == 7
+    finally:
+        videoapi._video_db = None
+
+
 def test_adopting_a_soulseek_folder_whose_files_carry_only_a_number(tmp_path, monkeypatch):
     # #3010: 'Hellsing Ultimate 10' names no season. the show has one, so it's that
     import json as _json
