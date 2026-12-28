@@ -727,6 +727,32 @@ describe('tracks', () => {
     duration: 100,
   });
 
+  it("starts with the server's pick, and tells it what somebody picks", async () => {
+    const said: unknown[] = [];
+    const t = setup({
+      tracks: { ...tracks, pick: { audio: 1, subtitle: 's1', by_hand: false } },
+      playable,
+    });
+    const deps = (t.engine as unknown as { deps: EngineDeps }).deps;
+    deps.saveTrackPick = async (item, pick) => void said.push([item.id, pick]);
+    // what this browser picked once, for some other film
+    t.store.set('audioLang', 'en');
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    await t.flush();
+    expect(t.media.video!.src).toBe('/s?audio=1&burn=1');
+    expect(t.engine.getState().subtitle).toBe('s1');
+    t.engine.setAudioTrack(0);
+    t.engine.setSubtitle(null);
+    await t.flush();
+    expect(said).toEqual([
+      ['1', { audio: 0 }],
+      ['1', { subtitle: null }],
+    ]);
+    expect(t.media.video!.src).toBe('/s?audio=0&burn=');
+    expect([t.store.get('audioLang'), t.store.get('subLang')]).toEqual(['', '']);
+  });
+
   it('starts on the saved language and draws text subtitles itself', async () => {
     const t = setup({ tracks, playable });
     t.store.set('audioLang', 'ja');

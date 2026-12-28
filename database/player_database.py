@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_favorite_channels", "player_home_layout",
-                        "player_watchlist", "player_settings", "player_eq_curves", "player_shared_skins", "player_notes",
+                        "player_watchlist", "player_settings", "player_track_picks", "player_eq_curves", "player_shared_skins", "player_notes",
                         "player_lineup", "player_reminders",
                         "player_downloads", "player_download_permissions",
                         "player_offline_devices", "player_offline_items", "player_offline_wishes",

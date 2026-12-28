@@ -637,13 +637,16 @@ def playable(item_type, item_id):
     if out["mode"] == "stream":
         out["url"] = _stream_url(item_type, item_id, part if part is not None else source.extra.get("part"))
     if item_type in VIDEO_TYPES:
+        plain = dict(out)
         _offer_transcode(out, source, item_type, item_id, part, quality,
                          _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0, plays=plays)
+        if request.args.get("pick") and out["mode"] == "stream":
+            out["pick"] = _follow_pick(out, plain, source, item_type, item_id, part, quality, plays)
         # the badges every player shows with its controls: resolution, hdr,
         # sound, and direct or converted (core/player/quality_badges)
         try:
             from core.player.quality_badges import block as _quality_block
-            out["quality"] = _quality_block(source, out, _int_arg("audio") or 0)
+            out["quality"] = _quality_block(source, out, _int_arg("audio") or (out.get("pick") or {}).get("audio") or 0)
         except Exception:  # noqa: BLE001 - no badges: it plays regardless
             logger.debug("quality badges failed", exc_info=True)
     elif item_type == "track" and out["mode"] == "stream":
@@ -1112,6 +1115,38 @@ def _video_loudness(source):
     except Exception:  # noqa: BLE001
         logger.debug("video loudness lookup failed", exc_info=True)
         return None
+
+
+def _follow_pick(out, plain, source, item_type, item_id, part, quality, plays):
+    """for a player that starts before it has the tracks (?pick=1): which ones
+    are this profile's (core/player/track_choice), or None when nothing has to
+    be known yet. a converted stream already has them (``made``); a file that
+    plays as it is stays that way, the device turns to the track itself"""
+    from api.player_tracks import start_pick
+    if _int_arg("audio") is not None or _int_arg("burn") is not None:
+        return None     # asked for these, so nothing to pick
+    pick = start_pick(item_type, item_id, source)
+    if not pick:
+        return None
+    converted = "transcode" in out
+    if pick["burn"] is not None and pick.get("forced") and not converted and not pick.get("by_hand"):
+        pick["burn"] = None     # a film that plays as it is isn't converted for a few lines
+    audio, burn, delay_ms = pick["audio"], pick["burn"], _int_arg("delay") or 0
+    pick["made"] = converted
+    pick["burned"] = converted and burn is not None
+    if audio or burn is not None:
+        made = dict(plain)
+        _offer_transcode(made, source, item_type, item_id, part, quality, audio, burn, delay_ms, plays=plays)
+        if converted:
+            for key in ("url", "mime", "transcode", "fallback_url", "fallback_transcode"):
+                if key in made:
+                    out[key] = made[key]
+        elif "fallback_url" in out:
+            # what it goes to when the device can't play the file after all
+            out["fallback_url"] = made["url"]
+            if "transcode" in made and "fallback_transcode" in out:
+                out["fallback_transcode"] = made["transcode"]
+    return pick
 
 
 def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, burn=None, delay_ms=0,
@@ -1665,7 +1700,12 @@ def create_cast_token():
     ct = _sign_cast_token(pid, item_type, item_id, part_str, cast_decl=cast_decl)
     lan_origin = _cast_lan_http_origin()
     _, _, dur_sec = _probe_cast_media(source)
-    pick_audio = int(body["audio"]) if body.get("audio") not in (None, "") else 0
+    if body.get("audio") not in (None, ""):
+        pick_audio = int(body["audio"])
+    else:
+        # nobody picked one: the profile's language, as everywhere
+        from api.player_tracks import start_pick
+        pick_audio = (start_pick(item_type, item_id, source) or {}).get("audio") or 0 if item_type in VIDEO_TYPES else 0
     pick_burn = int(body["burn"]) if body.get("burn") not in (None, "") else None
     pick_delay = int(body["delay"]) if body.get("delay") not in (None, "") else 0
     needs_tx = (

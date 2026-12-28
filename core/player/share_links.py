@@ -872,7 +872,7 @@ def tidy(rule: str, data: Any) -> Any:
                 out[plain] = data[signed]
         data = out
     if rule == "/api/player/tracks/<item_type>/<path:item_id>" and isinstance(data, dict):
-        data = {k: data[k] for k in ("success", "audio", "subtitles", "chapters", "markers", "error", "message")
+        data = {k: data[k] for k in ("success", "audio", "subtitles", "chapters", "markers", "pick", "error", "message")
                 if k in data}
     return scrub(data)
 

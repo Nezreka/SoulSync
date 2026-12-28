@@ -446,6 +446,7 @@ OPTED_IN = {
     "player.player_issues_delete": A.PLAYBACK,
     "video_api.video_img_proxy": A.PLAYBACK,
     "player_tracks.subtitle_delay": A.PLAYBACK,
+    "player_tracks.track_pick": A.PLAYBACK,
     "lib2_list_song_ids": A.PLAYBACK,
     "video_api.subtitles_ai_jobs": A.PLAYBACK,
     "video_api.subtitles_ai_enqueue": A.PLAYBACK,

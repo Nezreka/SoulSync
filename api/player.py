@@ -2390,7 +2390,7 @@ def request_music_track():
 @self_only
 def get_player_settings():
     """this profile's player settings, each with what it does"""
-    from core.player import settings
+    from core.player import settings, track_choice
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2398,7 +2398,9 @@ def get_player_settings():
         from core.player import setup as player_setup
         from core.player import song_convert
         server = player_setup.get(player_db())
-        return jsonify({"success": True, "settings": settings.get(player_db(), pid),
+        return jsonify({"success": True, "settings": track_choice.settled(settings.get(player_db(), pid)),
+                        # what the language settings offer, by name
+                        "languages": track_choice.offered(),
                         # the smaller copies of a song a player can ask for (?kbps=)
                         "song_kbps": list(song_convert.SMALLER) if song_convert.available() else [],
                         "about": {k: v[2] for k, v in settings.SETTINGS.items()},
@@ -2417,7 +2419,7 @@ def get_player_settings():
 def put_player_settings():
     """{key: value, ...}: all saved or none. turning sharing off takes you
     off everyone's watching-now at once"""
-    from core.player import presence, settings
+    from core.player import presence, settings, track_choice
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2436,7 +2438,7 @@ def put_player_settings():
             commercials.warm_async(out.get("commercials_era") or "mix")
         except Exception as e:  # noqa: BLE001
             logger.debug("commercials warm after a settings save failed: %s", e)
-    return jsonify({"success": True, "settings": out})
+    return jsonify({"success": True, "settings": track_choice.settled(out)})
 
 
 @bp.route("/api/player/eq-curves", methods=["GET"])

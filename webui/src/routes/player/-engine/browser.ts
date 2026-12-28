@@ -226,7 +226,19 @@ async function tracks(item: PlayItem): Promise<Tracks> {
     // the skip markers (intro, credits, recap) the server picked
     markers: body.markers ?? [],
     file_id: body.file_id ?? null,
+    pick: body.pick ?? null,
   };
+}
+
+/** a track picked by hand: every device starts the rest of the show with it */
+async function saveTrackPick(
+  item: PlayItem,
+  pick: { audio?: number; subtitle?: string | null },
+): Promise<void> {
+  await apiClient.put(`player/track-pick/${item.type}/${encodeURIComponent(item.id)}`, {
+    searchParams: item.part ? { part: item.part } : {},
+    json: pick,
+  });
 }
 
 async function subtitle(item: PlayItem, id: string): Promise<string> {
@@ -692,6 +704,7 @@ function visitorDeps(deps: EngineDeps): EngineDeps {
     listened: undefined,
     counted: undefined,
     saveSubtitleDelay: undefined,
+    saveTrackPick: undefined,
     trackAnalysisBatch: undefined,
     blend: undefined,
     flowOrder: undefined,
@@ -730,6 +743,7 @@ function everyoneDeps(): EngineDeps {
     tracks,
     subtitle,
     saveSubtitleDelay,
+    saveTrackPick,
     save,
     ended,
     watched,

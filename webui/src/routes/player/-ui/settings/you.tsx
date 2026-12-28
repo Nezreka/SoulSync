@@ -30,8 +30,14 @@ import {
   tellsMobileData,
   useSongKbps,
 } from '../../-engine/song-size';
+import { languageLabel } from '../../-engine/tracks';
 import { forgetAllMissing } from '../../-lib/missing-songs';
-import { playerSettingsQuery, type PlayerAccentColor, type SkipMode } from '../../-player.api';
+import {
+  playerSettingsQuery,
+  type PlayerAccentColor,
+  type PlayerSettings,
+  type SkipMode,
+} from '../../-player.api';
 import { ChevronIcon, HomeIcon } from '../icons';
 import { styles as k } from '../kit';
 import { QUALITY_LABELS } from '../playback/controls';
@@ -211,6 +217,107 @@ export function PlaybackSection() {
           on={mine?.share_activity ?? true}
           busy={busy}
           onChange={(v) => save.mutate({ share_activity: v })}
+        />
+      </Row>
+      <SaveError show={save.isError} />
+    </Card>
+  );
+}
+
+const SUBTITLES_WHEN: {
+  value: NonNullable<PlayerSettings['subtitles']>;
+  label: string;
+  help: string;
+}[] = [
+  {
+    value: 'auto',
+    label: 'Automatically',
+    help: "On when it's spoken in another language than yours. In your own language only the lines somebody says in a foreign one.",
+  },
+  { value: 'always', label: 'Always', help: 'On for everything that has them in your language.' },
+  { value: 'off', label: 'Off', help: 'Never on by themselves. You can still turn them on.' },
+];
+
+/** a language out of the server's list. one it doesn't list is still shown */
+function LanguageSelect({
+  label,
+  value,
+  languages,
+  file,
+  busy,
+  onPick,
+}: {
+  label: string;
+  value: string | undefined;
+  languages: { code: string; name: string }[];
+  /** the first choice: no language at all */
+  file?: string;
+  busy: boolean;
+  onPick: (code: string) => void;
+}) {
+  const listed = !value || value === 'file' || languages.some((l) => l.code === value);
+  return (
+    <select
+      className={p.field}
+      aria-label={label}
+      value={value ?? ''}
+      disabled={busy}
+      onChange={(e) => onPick(e.target.value)}
+      data-nav
+    >
+      {value ? null : <option value="" />}
+      {file ? <option value="file">{file}</option> : null}
+      {listed ? null : <option value={value}>{languageLabel(value)}</option>}
+      {languages.map((l) => (
+        <option key={l.code} value={l.code}>
+          {l.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function LanguagesSection() {
+  const data = useQuery(playerSettingsQuery()).data;
+  const mine = data?.settings;
+  const save = useSavePlayerSettings();
+  const busy = !mine || save.isPending;
+  const when = mine?.subtitles ?? 'auto';
+  return (
+    <Card>
+      <Row
+        label="Audio language"
+        help="Films and shows start in it when the file has it. Pick another track while you watch, and that film or show keeps yours."
+      >
+        <LanguageSelect
+          label="Audio language"
+          value={mine?.audio_language}
+          languages={data?.languages ?? []}
+          file="As the file has it"
+          busy={busy}
+          onPick={(v) => save.mutate({ audio_language: v })}
+        />
+      </Row>
+      <Row
+        stacked
+        label="Subtitles"
+        help={SUBTITLES_WHEN.find((x) => x.value === when)?.help ?? ''}
+      >
+        <Choices
+          label="Subtitles"
+          options={SUBTITLES_WHEN}
+          value={when}
+          disabled={busy}
+          onPick={(v) => save.mutate({ subtitles: v })}
+        />
+      </Row>
+      <Row label="Subtitle language" help="The language you read them in.">
+        <LanguageSelect
+          label="Subtitle language"
+          value={mine?.subtitle_language}
+          languages={data?.languages ?? []}
+          busy={busy}
+          onPick={(v) => save.mutate({ subtitle_language: v })}
         />
       </Row>
       <SaveError show={save.isError} />

@@ -557,6 +557,11 @@ export interface PlayerSettings {
   skip_recap?: SkipMode;
   /** the next episode counts down from where the credits start */
   next_at_credits?: boolean;
+  /** what films and shows start in: a language code, or 'file' for the file's own */
+  audio_language?: string;
+  subtitle_language?: string;
+  /** subtitles on when it's spoken in another language, always, or never */
+  subtitles?: 'auto' | 'always' | 'off';
   /** starting something partway through asks resume or start over (web and the app) */
   ask_resume?: boolean;
   show_movie_ratings: boolean;
@@ -719,6 +724,8 @@ export const playerSettingsQuery = () =>
       apiClient.get('player/settings').json<{
         settings: PlayerSettings;
         about: Record<keyof PlayerSettings, string>;
+        /** what the language settings offer. an older server has none */
+        languages?: { code: string; name: string }[];
         /** the smaller copies of a song this server makes (kbps). none: it can't */
         song_kbps?: number[];
         /** what the admin set for everyone (player setup) */

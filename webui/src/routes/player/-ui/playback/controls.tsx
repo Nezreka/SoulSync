@@ -14,7 +14,7 @@ import { MAX_VOLUME } from '../../-engine/engine';
 import { chapterAt, clock } from '../../-engine/timeline';
 import { audioLabel, subtitleLabel } from '../../-engine/tracks';
 import { languageName } from '../video-facts';
-import { startLang } from './find-subtitles';
+import { useStartLang } from './find-subtitles';
 import {
   AudioIcon,
   BrightnessIcon,
@@ -307,8 +307,9 @@ export function SubtitleMenu({ state, onFind }: { state: PlayerState; onFind?: (
   // making new ones is for people with a profile here
   const kind =
     (item?.type === 'movie' || item?.type === 'episode') && !visiting() ? item.type : null;
-  // the language ai makes: the one picked before, else the browser's
-  const lang = current?.language?.slice(0, 2) || startLang();
+  // the language ai makes: the one that shows now, else the profile's
+  const mine = useStartLang();
+  const lang = current?.language?.slice(0, 2) || mine;
   const ai = useAiSubtitles(
     kind,
     kind ? item?.id : null,

@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AudioTrack, SubtitleTrack } from './tracks';
+import type { AudioTrack, SubtitleTrack, Tracks } from './tracks';
 
-import { audioLabel, pickAudio, pickSubtitle, sameLanguage, subtitleLabel } from './tracks';
+import {
+  audioLabel,
+  pickAudio,
+  pickSubtitle,
+  sameLanguage,
+  startWith,
+  subtitleLabel,
+} from './tracks';
 import { cuesAt, parseVtt } from './vtt';
 
 const a = (index: number, language: string, extra: Partial<AudioTrack> = {}): AudioTrack => ({
@@ -57,6 +64,40 @@ describe('tracks', () => {
     expect(pickSubtitle(subs, { audio: null, subtitle: null }, 'eng')).toBe('s0');
     expect(pickSubtitle(subs, { audio: null, subtitle: 'off' }, 'eng')).toBeNull();
     expect(pickSubtitle(subs, { audio: null, subtitle: null }, 'jpn')).toBeNull();
+  });
+
+  it("starts with the server's pick; an older server's or a visitor's own is made here", () => {
+    const file: Tracks = {
+      audio: [a(0, 'ita', { default: true }), a(1, 'eng')],
+      subtitles: [sub('s0', 'eng', { forced: true }), sub('s1', 'eng')],
+    };
+    const said = { ...file, pick: { audio: 1, subtitle: 's0', by_hand: false } };
+    const none = { audio: null, subtitle: null };
+    expect(startWith(said, none, false)).toEqual({ audio: 1, subtitle: 's0' });
+    expect(startWith(said, { audio: 'it', subtitle: 'off' }, false)).toEqual({
+      audio: 1,
+      subtitle: 's0',
+    });
+    // subtitles turned on in this browser before: still on, until somebody picks
+    expect(startWith(said, { audio: null, subtitle: 'en' }, false).subtitle).toBe('s1');
+    const off = { ...file, pick: { audio: 1, subtitle: null, by_hand: true } };
+    expect(startWith(off, { audio: null, subtitle: 'en' }, false).subtitle).toBeNull();
+    // a visitor's picks are only here
+    expect(startWith(said, none, true)).toEqual({ audio: 1, subtitle: 's0' });
+    expect(startWith(said, { audio: 'it', subtitle: 'off' }, true)).toEqual({
+      audio: 0,
+      subtitle: null,
+    });
+    expect(startWith(file, none, false)).toEqual({ audio: 0, subtitle: null });
+    // a picture the server won't draw into a 4k film
+    const film: Tracks = { audio: file.audio, subtitles: [sub('s0', 'eng', { kind: 'image' })] };
+    const pics = { audio: 1, subtitle: 's0', by_hand: false };
+    expect(startWith({ ...film, pick: { ...pics, burn: 0 } }, none, false).subtitle).toBe('s0');
+    expect(startWith({ ...film, pick: { ...pics, burn: null } }, none, false).subtitle).toBeNull();
+    // tracks changed under it: what isn't there can't start
+    expect(
+      startWith({ ...file, pick: { audio: 7, subtitle: 's7', by_hand: false } }, none, false),
+    ).toEqual({ audio: 0, subtitle: null });
   });
 
   it('labels a track the way a person reads it', () => {

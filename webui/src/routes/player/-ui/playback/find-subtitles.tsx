@@ -10,9 +10,11 @@ import { useState } from 'react';
 
 import { apiClient, refusalText } from '@/app/api-client';
 import { jobWords, useAiSubtitles } from '@/features/video-library/ai-subtitles';
+import { visiting } from '@/platform/share-visit';
 
 import type { PlayerState } from '../../-engine/engine';
 
+import { playerSettingsQuery } from '../../-player.api';
 import { languageName } from '../video-facts';
 import { CloseIcon } from './icons';
 import s from './playback.module.css';
@@ -53,7 +55,13 @@ const LANGS = [
   'tr',
 ];
 
-export function startLang(): string {
+/** the language to look for subtitles in: the profile's, else what this browser had */
+export function useStartLang(): string {
+  const mine = useQuery({ ...playerSettingsQuery(), enabled: !visiting() }).data?.settings;
+  return mine?.subtitle_language || startLang();
+}
+
+function startLang(): string {
   try {
     const v = localStorage.getItem('ss-player:subLang');
     if (v && v !== 'off') return v.slice(0, 2);
@@ -72,7 +80,9 @@ async function errorText(e: unknown, fallback: string): Promise<string> {
 export function FindSubtitles({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const item = state.item;
   const kind = item?.type === 'movie' || item?.type === 'episode' ? item.type : null;
-  const [lang, setLang] = useState(startLang);
+  const mine = useStartLang();
+  const [picked, setLang] = useState<string | null>(null);
+  const lang = picked ?? mine;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ai = useAiSubtitles(kind, kind ? item?.id : null, lang, 'player', (l) => {

@@ -200,7 +200,7 @@ _PLAY_WRITES = (
 # kept for nobody: said yes to, saved nowhere, so a player doesn't show an error
 _DROPPED = (
     "/api/player/progress", "/api/player/progress/finish", "/api/player/watched",
-    "/api/player/subtitle-delay/", "/api/player/settings", "/api/player/home-layout",
+    "/api/player/subtitle-delay/", "/api/player/track-pick/", "/api/player/settings", "/api/player/home-layout",
     "/api/player/page-layout/", "/api/player/notifications/read",
 )
 

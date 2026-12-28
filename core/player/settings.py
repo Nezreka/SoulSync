@@ -114,6 +114,29 @@ def _db(lo: float, hi: float) -> Callable[[Any], float]:
     return clean
 
 
+def _language(v: Any) -> Any:
+    """a language code, or None for the one that goes without saying"""
+    from core.player.track_choice import base
+    if v in (None, ""):
+        return None
+    code = base(v) if isinstance(v, str) else None
+    if not code:
+        raise SettingsError("expected a language code like en")
+    return code
+
+
+def _audio_language(v: Any) -> Any:
+    from core.player.track_choice import FILE
+    return FILE if v == FILE else _language(v)
+
+
+def _subtitles(v: Any) -> str:
+    from core.player.track_choice import SUBTITLE_MODES
+    if isinstance(v, str) and v.strip().lower() in SUBTITLE_MODES:
+        return v.strip().lower()
+    raise SettingsError(f"expected one of {', '.join(SUBTITLE_MODES)}")
+
+
 # a place in the player's sidebar: one of its pages ("/player/movies") or a
 # library with a page of its own ("lib:5")
 _NAV_ID = re.compile(r"^(?:/player(?:/[a-z][a-z-]{0,30}){0,3}|lib:\d{1,9})$")
@@ -154,6 +177,15 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                            "songs of an album, artist, playlist or mix that aren't in the library are found online and played"),
     "still_watching_after": (3, _int(0, 20),
                              "episodes in a row nobody touched before asking (0: never ask)"),
+    # core/player/track_choice.py picks with these three. None: never chosen,
+    # and its settled() says what that means here
+    "audio_language": (None, _audio_language,
+                       "the language films and shows start in when the file has it (en, de ...), "
+                       "or file: whatever the file starts with"),
+    "subtitle_language": (None, _language,
+                          "the language of the subtitles; the audio's until you pick another"),
+    "subtitles": ("auto", _subtitles,
+                  "auto: on when it's spoken in another language; always; or off"),
     "skip_intro": ("ask", _skip_mode,
                    "an intro: a Skip intro button (ask), skipped on its own (auto), or nothing (never)"),
     "skip_credits": ("ask", _skip_mode,
