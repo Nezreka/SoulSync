@@ -30235,6 +30235,15 @@ class MusicDatabase:
                     if gone[0] == 'shared':
                         from core.player.playlist_follows import playlist_deleted
                         playlist_deleted(cursor, playlist_id)
+                    # its catalog row goes too: _take_down keeps a row that
+                    # carries the maker's tags, so without this a future
+                    # playlist reusing the rowid would inherit them
+                    if cursor.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' "
+                            "AND name='playlist_catalog'").fetchone():
+                        cursor.execute(
+                            "DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ?",
+                            (gone[2], playlist_id))
                 if deleted:
                     self._delete_auto_sync_automations_for_playlist(
                         cursor, int(playlist_id), profile_id=profile_id

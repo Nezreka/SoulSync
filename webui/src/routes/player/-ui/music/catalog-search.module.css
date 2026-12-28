@@ -158,3 +158,39 @@
   font-size: 0.85em;
   font-variant-numeric: tabular-nums;
 }
+
+/* genre and maker tags on a result, and the browse row they make up */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+  margin-top: calc(var(--u) * 0.6);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+  margin-bottom: calc(var(--u) * 1);
+}
+
+.tag {
+  border: 1px solid var(--line-a12, transparent);
+  background: var(--elev-a05);
+  color: var(--pl-text-2);
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.7);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82em;
+  overflow-wrap: anywhere;
+}
+
+.tag:hover {
+  background: var(--elev-a10);
+}
+
+.tag[data-on='true'] {
+  background: var(--elev-a15, var(--elev-a10));
+  color: inherit;
+}
