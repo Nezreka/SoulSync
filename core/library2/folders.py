@@ -195,15 +195,21 @@ def _find(source: Any, where: str) -> Tuple[List[Dict[str, str]], List[str]]:
     return trail, prefixes
 
 
-def _tracks(conn: Any, paths: Iterable[str]) -> List[int]:
-    """the songs of these files, in the same order, each once"""
-    wanted = list(paths)
+def _songs_of(conn: Any, wanted: List[str]) -> Dict[str, int]:
+    """file to song. a file that's gone or belongs to no song isn't in it"""
     found: Dict[str, int] = {}
     for i in range(0, len(wanted), 2000):
         for path, track in conn.execute(
                 "SELECT path, track_id FROM lib2_track_files WHERE path IN (SELECT value FROM json_each(?)) "
                 "AND track_id IS NOT NULL AND COALESCE(file_state, 'active') <> 'deleted'", (json.dumps(wanted[i:i + 2000]),)):
             found[path] = int(track)
+    return found
+
+
+def _tracks(conn: Any, paths: Iterable[str]) -> List[int]:
+    """the songs of these files, in the same order, each once"""
+    wanted = list(paths)
+    found = _songs_of(conn, wanted)
     return list(dict.fromkeys(found[p] for p in wanted if p in found))
 
 
@@ -302,15 +308,19 @@ def below(conn: Any, where: str, *, scope: Any = None, allow: Optional[Allow] = 
         ids = _tracks(conn, paths)
         ok = set(ids) if allow is None else allow(ids)
         return [i for i in ids if i in ok][:count], None
-    ids, at = [], max(0, after)
+    ids: Dict[int, None] = {}
+    at = max(0, after)
     walk = _walk(source, prefixes, at)
-    while len(ids) < count:
-        # a folder of songs this profile can't hear is passed, not the end
-        batch = list(itertools.islice(walk, count))
-        if not batch:
-            return ids, None
-        at += len(batch)
-        some = _tracks(conn, batch)
-        ok = set(some) if allow is None else allow(some)
-        ids += [i for i in some if i in ok and i not in ids]
-    return ids, at
+    # a folder of songs this profile can't hear is passed, not the end
+    while batch := list(itertools.islice(walk, count)):
+        found = _songs_of(conn, batch)
+        ok = set(found.values()) if allow is None else allow(list(dict.fromkeys(found.values())))
+        for path in batch:
+            at += 1
+            if found.get(path) in ok:
+                ids[found[path]] = None
+                # a page with doubles in it goes on in the next batch, but never
+                # past what was asked: a play of 500 queued 992
+                if len(ids) == count:
+                    return list(ids), at
+    return list(ids), None
