@@ -359,7 +359,9 @@ describe('AdlQuarantineRow', () => {
     expect(container.querySelector('.dlc-callout')?.textContent).toContain(
       'You already have this track.',
     );
-    fireEvent.click(container.querySelector('.dlc-acts .dlc-btn-primary') as HTMLElement);
+    // it sits where the next row has its green Approve, so it never wears that green (#3105)
+    expect(container.querySelector('.dlc-btn-primary')).toBeNull();
+    fireEvent.click(container.querySelector('.dlc-acts .dlc-btn-danger') as HTMLElement);
     expect(acts.onDelete).toHaveBeenCalled();
     // approving is still there, just not first
     expect(screen.getAllByRole('button', { name: 'Approve anyway' }).length).toBeGreaterThan(0);

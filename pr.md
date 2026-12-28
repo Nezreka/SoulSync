@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3103, with android app 1.0.27 and roku 0.3.27.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3105, with android app 1.0.27 and roku 0.3.27.
 
 ## before you update
 
@@ -82,6 +82,7 @@
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
+- **"delete all in your library"** in quarantine opens its dialog right away and counts in it, with a way to cancel, instead of a minute of nothing on a small machine (#3104). the covers line up, and the attempts hang under their song (#3105). thanks @lozog.
 - **a slash in a podcast's or audiobook's title** no longer makes folders, thanks @DaniilPak (#3004), and audiobook folders can carry the language with `$lang` and `$language` (#3098).
 - **a lossless copy that only has less silence at the end** isn't too short (#3028), a flac with a damaged last frame isn't downloaded over and over (#3029), and approving a song you have by now asks which copy stays (#3040).
 - **guests, brackets and two artists in one name.** (feat. x) and [feat. x] are left out of a search, a guest isn't added twice, and a name with a bracket in it isn't cut in half, thanks @dchaudhari7177 (#3033, #3038, #3041, #3042).
@@ -198,4 +199,4 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 ## thanks
 
-pull requests from **@PapaBearDoes**, **@nick2000713**, **@Randomname653**, **@fenihx**, **@savemosca**, **@rogerr90**, **@DCFrost**, **@dchaudhari7177**, **@edy80**, **@alex00010**, **@Aarpit688**, **@zuromu**, **@adityaanikam**, **@lucifer-135**, **@DaniilPak**, **@ds1s1s1** and **@imanhaikal**. reports from @PfannkuchenWolf, who filed more than anyone again, @the-hang-man, @acarlson33, @QT3496, @jeanpantaleon, @Aroy-Art, @MFMiki, @SeadogsBooty and everyone on discord.
+pull requests from **@PapaBearDoes**, **@nick2000713**, **@Randomname653**, **@fenihx**, **@savemosca**, **@rogerr90**, **@DCFrost**, **@dchaudhari7177**, **@edy80**, **@alex00010**, **@Aarpit688**, **@zuromu**, **@adityaanikam**, **@lucifer-135**, **@DaniilPak**, **@ds1s1s1** and **@imanhaikal**. reports from @PfannkuchenWolf, who filed more than anyone again, @the-hang-man, @acarlson33, @QT3496, @jeanpantaleon, @Aroy-Art, @MFMiki, @SeadogsBooty, @lozog and everyone on discord.

@@ -95,6 +95,7 @@ export const RELEASES: Release[] = [
       "Lidarr imports are settled song by song and never give up a better copy or your only one, thanks to @savemosca (#3097). SABnzbd's history is cleaned up and a shared release is sent once, thanks to @Randomname653 (#3087, #3089).",
       'A song you own goes on the playlist whatever found it, the right song can be picked from its own row, and a refresh keeps your pick.',
       'Delete in Review only ever takes its own file, thanks to @Aarpit688 (#3030), approving a song you have by now asks which copy stays (#3040), and hearting an album puts its songs on the Wishlist right away.',
+      'Delete all in Quarantine opens its dialog right away and counts in it (#3104), and the attempts at a song hang under it with their covers in line (#3105), thanks to @lozog.',
       'Tags: guests and names with brackets or a dot between them are read right, thanks to @dchaudhari7177 (#3033, #3038, #3041, #3042), right MusicBrainz IDs stay, thanks to @lucifer-135 (#3032), the BPM is the real one, thanks to @zuromu (#3034), and an album from a scan has its year, thanks to @ds1s1s1 (#3099).',
       'Artist pictures come from the source you put first (#3027, #3062), and audiobook folders can carry the language with $lang and $language (#3098). A slash in a title no longer makes folders, thanks to @DaniilPak (#3004).',
       "Charts for the whole world or one style of music (#3044), and a decade's card says how many songs its mix opens with (#3061).",
@@ -206,7 +207,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3103).',
+        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3105).',
         page: 'tools',
       },
     ],
