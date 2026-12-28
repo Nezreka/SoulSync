@@ -14,7 +14,8 @@ The transfer folder is a queue, not a library:
 - ``hand_batch_to_lidarr`` runs when a batch finishes, after the album
   consistency pass (Lidarr identifies a file by the album tags that pass makes
   agree).
-- Every file Lidarr has verifiably imported is followed: SoulSync's database
+- Every file Lidarr has verifiably imported, or whose track it verifiably had
+  already (same recording and length, same or better quality), is followed: SoulSync's database
   rows are repointed to Lidarr's path, and the copy in the transfer folder is
   deleted with its lyrics sidecars. Left pointing at a deleted copy, SoulSync
   would take the track for gone and fetch it again.
@@ -189,8 +190,10 @@ def tagged_release_group(paths: List[str]) -> Optional[str]:
 
 
 def _log_outcome(label: str, outcome: dict, total: int) -> None:
-    logger.info("[Lidarr Handoff] %s: Lidarr imported %d of %d file(s)%s", label,
+    owned = outcome.get('owned') or 0
+    logger.info("[Lidarr Handoff] %s: Lidarr imported %d of %d file(s)%s%s", label,
                 outcome.get('imported', 0), total,
+                f", had {owned} already" if owned else '',
                 f" ({outcome['error']})" if outcome.get('error') else '')
     for path, reason in (outcome.get('rejected') or {}).items():
         logger.warning("[Lidarr Handoff] Lidarr did not take %s: %s", path, reason)
@@ -211,7 +214,7 @@ def hand_batch_to_lidarr(batch_id: str, batch: dict, tasks_snapshot: dict, *,
                          transfer_root: Optional[str] = None,
                          repoint: Optional[Callable[[str, str], Any]] = None) -> int:
     """Have Lidarr import the batch's files, then sweep older leftovers.
-    Returns how many files of the batch Lidarr took. The keyword arguments
+    Returns how many files of the batch Lidarr took or had. The keyword arguments
     are for tests; by default they come from the settings and the app."""
     from core.imports.paths import imports_through_lidarr, lidarr_transfer_root
     if not (enabled or imports_through_lidarr)():
@@ -272,7 +275,8 @@ def sweep_lidarr_imports(*, client: Any = None,
                          repoint: Optional[Callable[[str, str], Any]] = None) -> int:
     """Offer Lidarr every file still waiting in the transfer folder. Lidarr
     identifies each by its tags, so it takes what belongs to an album it has.
-    One sweep at a time; returns how many files Lidarr took."""
+    One sweep at a time; returns how many files Lidarr took or had."""
+    from core.lidarr_download_client import album_folder
     from core.imports.paths import imports_through_lidarr, lidarr_transfer_root
     if not (enabled or imports_through_lidarr)():
         return 0
@@ -288,7 +292,11 @@ def sweep_lidarr_imports(*, client: Any = None,
             return 0
         by_folder: Dict[str, List[str]] = {}
         for path in files:
-            by_folder.setdefault(os.path.dirname(path), []).append(path)
+            # the discs of an album go together: one alone lacks tracks to Lidarr
+            folder = album_folder(os.path.dirname(path))
+            if not _under(folder, root):
+                folder = os.path.dirname(path)
+            by_folder.setdefault(folder, []).append(path)
         taken = 0
         for folder, folder_files in sorted(by_folder.items()):
             # the batch that knew the album is gone: the tags name it, and

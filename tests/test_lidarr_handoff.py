@@ -227,3 +227,14 @@ def test_the_sweep_names_the_album_from_the_tags_and_never_monitors_it(tmp_path)
     assert taken == 1 and client.swept == []
     assert client.calls == [([a], 'XXXXX', 'Arca',
                              {'release_group_id': 'rg-xxxxx', 'monitored': False})]
+
+
+def test_the_sweep_offers_the_discs_of_an_album_together(tmp_path):
+    root = tmp_path / 'imports'
+    a = _file(root, 'A/X/Disc 1/01.flac', age=7 * 3600)
+    b = _file(root, 'A/X/Disc 2/01.flac', age=7 * 3600)
+    top = _file(root, 'CD 1/01.flac', age=7 * 3600)     # never the whole transfer folder
+    client = FakeClient()
+    assert sweep_lidarr_imports(client=client, enabled=lambda: True, transfer_root=str(root),
+                                repoint=lambda o, n: 1) == 3
+    assert client.swept == [[a, b], [top]]
