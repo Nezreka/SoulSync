@@ -286,7 +286,9 @@ def register_routes(bp):
             finally:
                 up.close()
 
-        return Response(stream_with_context(_relay()), status=up.status_code, headers=passthru)
+        response = Response(stream_with_context(_relay()), status=up.status_code, headers=passthru)
+        response.call_on_close(up.close)  # disconnected before iteration
+        return response
 
     @bp.route("/watch/grab", methods=["POST"])
     def video_watch_grab():

@@ -60,3 +60,20 @@ def test_a_song_loaded_ahead_brings_it_along(client):
     # a piece of it, while it plays, doesn't ask the library every time
     part = client.get("/api/player/stream/track/hires", headers={"Range": "bytes=0-9"})
     assert part.status_code == 206 and "X-Song-Facts" not in part.headers
+
+
+def test_resolved_copy_needs_no_second_read_and_preserves_the_header_contract(monkeypatch):
+    from api import player_stream
+    from core.player.sources import music
+
+    def no_lookup():
+        pytest.fail("reopened the database for an already resolved song")
+
+    monkeypatch.setattr("database.music_database.get_database", no_lookup)
+    monkeypatch.setattr(music, "_on_disk", lambda path: path if path == "chosen.flac" else None)
+    source = music._from_files([
+        ("missing.mp3", "mp3", 320, 1000, 5, 44100, None, 500, "lossy_high"),
+        ("chosen.flac", "flac", 2900, 1000, 7, 96000, 24, 70_000_000, "lossless_hi"),
+    ], 10)
+    assert source.private["file_id"] == 7
+    assert player_stream._song_facts(source) == HIRES

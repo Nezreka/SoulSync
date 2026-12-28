@@ -138,3 +138,31 @@ def test_a_backup_on_the_same_drive_is_used_as_it_is(drives):
     assert not (home / (dst.name + ".partial")).exists()
     with dbi.readable_copy(str(dst), str(src)) as readable:
         assert readable == str(dst)
+
+
+def test_sparse_transfer_preserves_mixed_zero_runs_including_the_last_block(tmp_path, monkeypatch):
+    import hashlib
+
+    block = dbi._ZERO_BLOCK
+    monkeypatch.setattr(dbi, "_TRANSFER_CHUNK", 4 * len(block))
+    chunk = b"x" * len(block)
+    data = block + chunk + block * 3 + chunk + block * 2
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.write_bytes(data)
+    digest = dbi._transfer(str(src), str(dst), lambda *_: None)
+    assert digest == hashlib.sha256(data).hexdigest()
+    assert dst.read_bytes() == data
+    assert not (tmp_path / "out.partial").exists()
+
+
+def test_sparse_transfer_skips_only_full_blocks_and_falls_back_for_a_stream():
+    from io import BytesIO
+    block = dbi._ZERO_BLOCK
+    out = BytesIO()
+    assert dbi._write_transfer_chunk(out, block + b"after") == len(block)
+    assert dbi._write_transfer_chunk(out, block[:-1]) == 0
+    assert out.getvalue() == block + b"after" + block[:-1]
+    out = BytesIO()
+    out.seekable = lambda: False
+    assert dbi._write_transfer_chunk(out, block) == 0
+    assert out.getvalue() == block

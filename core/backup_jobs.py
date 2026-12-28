@@ -84,11 +84,16 @@ def snapshot(source: str, destination: str, *, gentle: bool, progress=None) -> N
     durations = {}
     stage = None
     since = time.monotonic()
+    initial_wal = peak_wal = _wal_size(source)
+    sample_at = since + 1
 
     def report(name, done=0, total=0):
-        nonlocal stage, since, yields
+        nonlocal stage, since, yields, sample_at, peak_wal
+        now = time.monotonic()
+        if now >= sample_at or name != stage:
+            peak_wal = max(peak_wal, _wal_size(source))
+            sample_at = now + 1
         if name != stage:
-            now = time.monotonic()
             if stage:
                 durations[stage] = round(now - since, 3)
             stage, since = name, now
@@ -101,8 +106,9 @@ def snapshot(source: str, destination: str, *, gentle: bool, progress=None) -> N
 
     dbi.safe_backup(source, destination, gentle=gentle, atomic=True, progress=report)
     report("published")
-    logger.info("Verified backup (%s bytes), stage seconds %s, extra pauses %d, source WAL bytes %d",
-                dbi._db_bytes(destination), durations, yields, _wal_size(source))
+    logger.info("Verified backup (%s bytes), stage seconds %s, extra pauses %d, "
+                "source WAL bytes %d, sampled peak %d, initial %d",
+                dbi._db_bytes(destination), durations, yields, _wal_size(source), peak_wal, initial_wal)
 
 
 def _wal_size(source):

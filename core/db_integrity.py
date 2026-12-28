@@ -357,6 +357,22 @@ def _same_drive(a_dir: str, b_dir: str) -> bool:
         return True
 
 
+def _step_delay(elapsed, monitor):
+    """Only shorten rests on a responsive disk with a fresh idle sample."""
+    delay = min(elapsed, _GENTLE_MAX_PAUSE_SECONDS)
+    if elapsed >= 0.1 or monitor is None:
+        return delay
+    from core.background_work import governor
+    p = getattr(monitor, "pressure", None)
+    if (p and 0 <= time.time() - p.at <= 2 * governor.SAMPLE_SECONDS
+            and not (p.playing or p.games or p.transcodes or p.holders)
+            and p.cpu < 40 and p.free_memory >= governor.MIN_FREE_MEMORY
+            and not (p.stalled_at and p.at - p.stalled_at < governor.STALL_HOLD)
+            and not monitor.pressed(governor.HEAVY)):
+        return delay / 2
+    return delay
+
+
 def _copy_gently(src, dst, dst_path: str, report) -> None:
     """copy in small steps that reach the disk one by one, resting between
     them. one unbroken copy of a 27 GB database filled the page cache with
@@ -365,6 +381,8 @@ def _copy_gently(src, dst, dst_path: str, report) -> None:
 
     the read transaction pins one snapshot: without it a write from another
     connection between two steps starts the copy over."""
+    from core.background_work.governor import current_governor
+    monitor = current_governor()
     page = src.execute("PRAGMA page_size").fetchone()[0]
     src.execute("BEGIN")
     src.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
@@ -380,7 +398,7 @@ def _copy_gently(src, dst, dst_path: str, report) -> None:
         report("copy", (total - remaining) * page, total * page)
         if remaining:
             # The caller can already have yielded to a busy player in report.
-            time.sleep(min(elapsed, _GENTLE_MAX_PAUSE_SECONDS))
+            time.sleep(_step_delay(elapsed, monitor))
         started = time.perf_counter()
 
     try:
@@ -433,6 +451,12 @@ def _snapshot(src_path: str, dst_path: str, progress, report, gentle: bool = Fal
     src = dst = None
     try:
         src = sqlite3.connect(src_path)
+        if gentle:
+            # A header read. Free pages are reusable inside SQLite and are
+            # included in every ordinary rolling copy. Never vacuum a live DB.
+            page_size = src.execute("PRAGMA page_size").fetchone()[0]
+            free_pages = src.execute("PRAGMA freelist_count").fetchone()[0]
+            logger.info("Rolling backup source has %d reusable bytes", free_pages * page_size)
         dst = sqlite3.connect(dst_path)
         if gentle and _is_wal(src):
             _copy_gently(src, dst, dst_path, report)
@@ -470,9 +494,40 @@ def _sha256(path: str) -> str:
     import hashlib
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(_TRANSFER_CHUNK), b""):
-            h.update(chunk)
+        buffer = bytearray(min(_TRANSFER_CHUNK, os.fstat(f.fileno()).st_size))
+        while n := f.readinto(buffer):
+            h.update(memoryview(buffer)[:n])
     return h.hexdigest()
+
+
+_ZERO_BLOCK = bytes(256 * 1024)
+
+
+def _write_transfer_chunk(out, chunk: bytes | bytearray) -> int:
+    """Skip aligned zero runs on a newly truncated file. Always write the
+    last byte so a trailing hole has the right length even on a share.
+    The full logical file is still hashed and read back before publication."""
+    block = len(_ZERO_BLOCK)
+    if len(chunk) < block or not out.seekable():
+        out.write(chunk)
+        return 0
+    start = skipped = 0
+    pos = 0
+    while pos + block <= len(chunk):
+        if not chunk.startswith(_ZERO_BLOCK, pos):
+            pos += block
+            continue
+        if start < pos:
+            out.write(memoryview(chunk)[start:pos])
+        end = pos + block
+        while chunk.startswith(_ZERO_BLOCK, end):
+            end += block
+        start = min(end, len(chunk) - 1)
+        out.seek(start - pos, os.SEEK_CUR)
+        skipped += start - pos
+        pos = end
+    out.write(memoryview(chunk)[start:])
+    return skipped
 
 
 def _transfer(local: str, dst_path: str, report) -> str:
@@ -485,15 +540,21 @@ def _transfer(local: str, dst_path: str, report) -> str:
     partial = dst_path + _PARTIAL
     total = os.path.getsize(local)
     h = hashlib.sha256()
-    done = 0
+    done = skipped = 0
     try:
         report("transfer", 0, total)
         with open(local, "rb") as fi, open(partial, "wb") as fo:
-            for chunk in iter(lambda: fi.read(_TRANSFER_CHUNK), b""):
-                fo.write(chunk)
+            # Reuse one buffer. Release it before allocating the readback
+            # buffer, including on a large multi-gigabyte transfer.
+            chunk = bytearray(min(total, _TRANSFER_CHUNK))
+            while n := fi.readinto(chunk):
+                if n < len(chunk):
+                    del chunk[n:]
+                skipped += _write_transfer_chunk(fo, chunk)
                 h.update(chunk)
-                done += len(chunk)
+                done += n
                 report("transfer", done, total)
+            del chunk
             fo.flush()
             os.fsync(fo.fileno())
         digest = h.hexdigest()
@@ -503,6 +564,8 @@ def _transfer(local: str, dst_path: str, report) -> str:
         if _sha256(partial) != digest:
             raise OSError(f"The copy in the backup folder doesn't match the checked backup ({dst_path})")
         os.replace(partial, dst_path)
+        if skipped:
+            logger.info("Backup transfer skipped writing %d zero bytes", skipped)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(partial)

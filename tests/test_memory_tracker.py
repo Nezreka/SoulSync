@@ -34,6 +34,8 @@ def test_start_report_stop_roundtrip_captures_growth():
     assert out['tracking'] is True
     assert out['elapsed_seconds'] is not None
     assert out['traced_current_mb'] > 0
+    assert "caches" in out["process_start"] and "caches" in out["process_now"]
+    assert out["tracer_mb"] >= 0
     assert isinstance(out['top_growth'], list) and out['top_growth']
     # The hog must show up as growth attributed to THIS file.
     top_locations = ' '.join(s['location'] for s in out['top_growth'])
@@ -58,3 +60,20 @@ def test_format_stat_projects_duck_typed_stat():
     assert out['trace'] == ['core/foo.py:42', 'core/bar.py:7']
     assert out['size_mb'] == 2.0 and out['size_diff_mb'] == 1.0
     assert out['count'] == 10 and out['count_diff'] == 4
+
+def test_process_sample_reports_totals_only(monkeypatch):
+    import psutil
+
+    proc = SimpleNamespace(
+        memory_info=lambda: SimpleNamespace(rss=2**20, private=2**21),
+        num_threads=lambda: 4,
+        children=lambda: [],
+        net_connections=lambda **kwargs: [
+            SimpleNamespace(status=state, raddr="sensitive")
+            for state in (psutil.CONN_CLOSE_WAIT, psutil.CONN_ESTABLISHED)],
+    )
+    monkeypatch.setattr(psutil, "Process", lambda *args: proc)
+    sample = mt.process_sample()
+    assert sample["private_mb"] == 2 and sample["threads"] == 4
+    assert sample["close_wait"] == 1 and sample["tcp"] == 2
+    assert "sensitive" not in str(sample)

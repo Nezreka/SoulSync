@@ -1093,14 +1093,21 @@ def _song_facts(source):
     file_id = source.private.get("file_id")
     if file_id is None:
         return None
-    try:
-        from database.music_database import get_database
-        with get_database()._get_connection() as conn:
-            row = conn.execute("SELECT format, bitrate, sample_rate, bit_depth, size, quality_tier"
-                               " FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
-    except Exception:  # noqa: BLE001 - a nicety: the song plays regardless
-        logger.debug("song facts lookup failed for file %s", file_id, exc_info=True)
-        return None
+    # Source resolution already fetched these exact columns for this copy.
+    # Keep the query for other providers and for a replaced file. The public
+    # audio chip normalizes bitrates differently from this wire format.
+    facts = source.private.get("song_facts")
+    if facts and facts[0] == file_id:
+        row = facts[1:]
+    else:
+        try:
+            from database.music_database import get_database
+            with get_database()._get_connection() as conn:
+                row = conn.execute("SELECT format, bitrate, sample_rate, bit_depth, size, quality_tier"
+                                   " FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
+        except Exception:  # noqa: BLE001 - a nicety: the song plays regardless
+            logger.debug("song facts lookup failed for file %s", file_id, exc_info=True)
+            return None
     if row is None or not row[0]:
         return None
     return {"format": str(row[0]).upper(), "bitrate_kbps": row[1], "sample_rate": row[2], "bit_depth": row[3],
@@ -1258,7 +1265,10 @@ def stream(item_type, item_id):
         return over
     if item_type in VIDEO_TYPES and source.mode == "file" and not _is_preview():
         _note_served(None, item_type, item_id)
-    return _send_source(item_type, source)
+    response = _send_source(item_type, source)
+    if item_type == "track":
+        timings.record("track_response", started)
+    return response
 
 
 def _over_limit(source, cap) -> bool:

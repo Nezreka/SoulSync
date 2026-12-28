@@ -19,6 +19,7 @@ the whole flow from a browser.
 from __future__ import annotations
 
 import os
+import sys
 import time
 import tracemalloc
 from typing import Any, Dict, List, Optional
@@ -29,6 +30,45 @@ logger = get_logger("diagnostics.memory")
 
 _baseline: Optional[tracemalloc.Snapshot] = None
 _started_at: Optional[float] = None
+_process_start: Optional[Dict[str, Any]] = None
+
+
+def cache_counts() -> Dict[str, int]:
+    """Observe loaded components only. Diagnostics must not start a side."""
+    counts = {}
+    for name, method in (("core.player.guide.service", "cache_counts"),
+                         ("core.player.playlists", "cache_counts"),
+                         ("core.player.song_convert", "cache_counts"),
+                         ("api.discover_routes", "shelf_counts"),
+                         ("api.player", "channel_cache_counts")):
+        measure = getattr(sys.modules.get(name), method, None)
+        if measure:
+            counts.update(measure())
+    return counts
+
+
+def process_sample() -> Dict[str, Any]:
+    """No paths, remote addresses or command lines. Missing metrics are unknown."""
+    sample = {"rss_mb": _rss_mb(), "caches": cache_counts()}
+    try:
+        import psutil
+        proc = psutil.Process()
+        sample["threads"] = proc.num_threads()
+        info = proc.memory_info()
+        if hasattr(info, "private"):
+            sample["private_mb"] = round(info.private / 2**20, 1)
+        children = proc.children()
+        sample["children"] = len(children)
+        sample["children_rss_mb"] = round(sum(c.memory_info().rss for c in children) / 2**20, 1)
+    except Exception:  # noqa: BLE001 - restricted system or a child already gone
+        return sample
+    try:
+        sockets = proc.net_connections(kind="tcp")
+        sample["tcp"] = len(sockets)
+        sample["close_wait"] = sum(s.status == psutil.CONN_CLOSE_WAIT for s in sockets)
+    except (psutil.Error, OSError, AttributeError):
+        pass
+    return sample
 
 # Allocation-site traces this deep give useful "who called it" context without
 # pathological overhead.
@@ -41,9 +81,10 @@ def is_tracking() -> bool:
 
 def start_tracking() -> Dict[str, Any]:
     """Begin tracing and store the baseline snapshot. Idempotent."""
-    global _baseline, _started_at
+    global _baseline, _started_at, _process_start
     if tracemalloc.is_tracing():
         return {"tracking": True, "already_running": True, "started_at": _started_at}
+    _process_start = process_sample()
     tracemalloc.start(_TRACE_FRAMES)
     _baseline = tracemalloc.take_snapshot()
     _started_at = time.time()
@@ -53,13 +94,14 @@ def start_tracking() -> Dict[str, Any]:
 
 def stop_tracking() -> Dict[str, Any]:
     """End tracing and free the trace bookkeeping."""
-    global _baseline, _started_at
+    global _baseline, _started_at, _process_start
     was = tracemalloc.is_tracing()
     if was:
         tracemalloc.stop()
         logger.info("Memory tracking stopped")
     _baseline = None
     _started_at = None
+    _process_start = None
     return {"tracking": False, "was_tracking": was}
 
 
@@ -132,5 +174,8 @@ def report(top: int = 25) -> Dict[str, Any]:
         "traced_current_mb": round(current / (1024 * 1024), 1),
         "traced_peak_mb": round(peak / (1024 * 1024), 1),
         "rss_mb": _rss_mb(),
+        "process_start": _process_start,
+        "process_now": process_sample(),
+        "tracer_mb": round(tracemalloc.get_tracemalloc_memory() / 2**20, 1),
         "top_growth": [format_stat(s) for s in stats[:top]],
     }

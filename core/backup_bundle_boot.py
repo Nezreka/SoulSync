@@ -177,12 +177,13 @@ def _move(src: str, dst: str) -> None:
         try:
             os.replace(src, dst)
             return
-        except OSError:
-            if not (os.path.isdir(src) and _same_drive(src, dst)):
+        except OSError as exc:
+            # A file open on Windows can be readable but impossible to
+            # rename or delete. Copy-and-delete would duplicate a whole
+            # database before failing, outside the rollback record.
+            locked = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (32, 33)
+            if not ((locked or os.path.isdir(src)) and _same_drive(src, dst)):
                 break
-            # a program has a file in it open (a virus scanner, for a moment).
-            # moved the slow way, that file stays behind and the rest is
-            # deleted from under it
             if wait is None:
                 raise
             time.sleep(wait)

@@ -127,4 +127,6 @@ def send(address: Address, range_header: Optional[str], *, head: bool = False,
         finally:
             up.close()
 
-    return Response(body(), status=status, headers=headers)
+    response = Response(body(), status=status, headers=headers)
+    response.call_on_close(up.close)  # disconnected before iteration
+    return response

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import math
+import threading
 import re
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -575,6 +576,12 @@ def _js_num(value: float) -> str:
     return str(value)
 
 
+# Days are shared across refreshes when a channel is unchanged. Keep a
+# week and the preceding overnight schedule even after months of browsing.
+_MAX_DAYS = 8
+_day_lock = threading.Lock()
+
+
 def programs_in_window(channel_id: str, pool: Sequence[Dict[str, Any]], frm: float, to: float,
                        options: Optional[Dict[str, Any]], clock: GuideClock,
                        day_cache: Optional[Dict[Any, List[Slot]]] = None) -> List[Dict[str, Any]]:
@@ -590,7 +597,10 @@ def programs_in_window(channel_id: str, pool: Sequence[Dict[str, Any]], frm: flo
         if slots is None:
             slots = day_slots(channel_id, pool, day_start, options, clock)
             if day_cache is not None:
-                day_cache[key] = slots
+                with _day_lock:
+                    day_cache[key] = slots
+                    while len(day_cache) > _MAX_DAYS:
+                        del day_cache[next(iter(day_cache))]
         next_day = clock.start_of_day(day_start + 36 * 3_600_000)
         for slot in slots:
             end = min(slot[2], next_day)

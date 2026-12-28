@@ -104,3 +104,30 @@ def test_pressure_can_yield_only_a_bounded_amount_during_the_copy(paths, monkeyp
     assert costs == [governor.HEAVY] * 100
     assert pauses == [0.1] * 100
     assert _rows(paths[1]) == 200
+
+def test_only_a_recent_idle_sample_shortens_fast_backup_steps(monkeypatch):
+    from core.background_work import governor
+    from types import SimpleNamespace
+    p = governor.Pressure(at=1000)
+    monitor = SimpleNamespace(pressure=p, pressed=lambda _: None)
+    monkeypatch.setattr(dbi.time, "time", lambda: 1001)
+    assert dbi._step_delay(0.08, monitor) == 0.04
+    assert dbi._step_delay(0.11, monitor) == 0.11
+    assert dbi._step_delay(0.08, None) == 0.08
+    for field, value in (("playing", 1), ("games", 1), ("transcodes", 1), ("cpu", 95),
+                         ("free_memory", 0.01), ("stalled_at", 999), ("at", 900)):
+        monitor.pressure = governor.Pressure(at=1000)
+        setattr(monitor.pressure, field, value)
+        assert dbi._step_delay(0.08, monitor) == 0.08
+
+
+def test_busy_wal_snapshot_tracks_peak_and_reusable_space(paths, monkeypatch, caplog):
+    import logging
+    from core import backup_jobs
+    sizes = iter([10, 99, 30, 20])
+    monkeypatch.setattr(backup_jobs, "_wal_size", lambda _: next(sizes, 12))
+    with caplog.at_level(logging.INFO):
+        backup_jobs.snapshot(*paths, gentle=True)
+    assert "sampled peak 99, initial 10" in caplog.text
+    assert "reusable bytes" in caplog.text
+    assert _rows(paths[1]) == 200

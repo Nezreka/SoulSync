@@ -287,3 +287,21 @@ def test_busy_music_rechecks_early_and_keeps_only_playlist_fields_used_by_the_gu
     assert state["inputs"]["music_channels"]
     assert "music_pending" not in state["inputs"]
     assert state["at"] + service.INPUTS_TTL - service.time.time() > 30
+
+def test_a_year_of_browsing_keeps_only_a_week_plus_the_overnight_and_replays_identically():
+    from core.player.guide import schedule
+
+    clock = schedule.GuideClock("UTC")
+    days = {}
+    pool = [{"key": str(i), "title": str(i), "seconds": 3600} for i in range(8)]
+
+    def browse(day):
+        start = (20000 + day) * schedule.DAY_MS
+        return schedule.programs_in_window("channel", pool, start, start + 3600000, {}, clock, days)
+
+    first = browse(0)
+    assert first
+    for day in range(1, 366):
+        browse(day)
+        assert len(days) <= 8
+    assert browse(0) == first
