@@ -24,6 +24,9 @@ class _Cfg:
     def set(self, key, value):
         self.store[key] = value
 
+    def clear_secret(self, key):
+        self.store[key] = ""
+
 
 TOKEN = {"access_token": "at", "refresh_token": "rt", "expires_at": 123}
 
@@ -71,7 +74,7 @@ def test_clear_drops_store_and_file(tmp_path):
 
     cache.clear()
 
-    assert cfg.store["spotify.token_info"] is None
+    assert not cfg.store["spotify.token_info"]
     assert not legacy.exists()
     assert cache.get_cached_token() is None
 

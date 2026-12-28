@@ -1,4 +1,5 @@
-"""why spotify turned a sign in down, in words somebody can act on.
+"""the last step of a spotify sign in, and why spotify turned one down, in
+words somebody can act on.
 
 "invalid_client" is all it says, for a wrong id, a wrong secret and one we
 can't read ourselves (#507, #992, #3060)."""
@@ -28,6 +29,16 @@ def id_problem(config: Dict[str, Any]) -> str:
     return ""
 
 
+def exchange_code(auth_manager: Any, code: str) -> Dict[str, Any]:
+    """the token for the sign in that just happened.
+
+    spotipy hands back the saved token first when it has one. that kept the
+    old account after signing in with another, and a token from an app deleted
+    since was renewed with the new app's keys: spotify calls that
+    "invalid_client", so no key anybody pasted ever worked (#992, #3060)."""
+    return auth_manager.get_access_token(code, check_cache=False)
+
+
 def why_refused(error: Any, config: Dict[str, Any]) -> str:
     """the sentence for a failed code exchange"""
     said = str(error)
@@ -40,4 +51,4 @@ def why_refused(error: Any, config: Dict[str, Any]) -> str:
             problem = "Spotify doesn't accept the client secret saved in SoulSync."
         else:
             problem = "Spotify doesn't accept the client ID and client secret saved in SoulSync."
-    return f"{problem} {_WHERE}"
+    return f"{problem} {_WHERE} (Spotify said: {said})"

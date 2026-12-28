@@ -94,6 +94,7 @@ class ConfigManager:
         # Spotify
         'spotify.client_id',
         'spotify.client_secret',
+        'spotify.token_info',        # full dict (access/refresh tokens)
         # Tidal
         'tidal.client_id',
         'tidal.client_secret',
@@ -1798,7 +1799,8 @@ class ConfigManager:
         config = self.config_data
 
         for k in keys[:-1]:
-            if k not in config:
+            # an emptied secret leaves '' where its dict was (an import writes into it)
+            if not isinstance(config.get(k), dict):
                 config[k] = {}
             config = config[k]
 

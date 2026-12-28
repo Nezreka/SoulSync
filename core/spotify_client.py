@@ -44,6 +44,19 @@ SPOTIFY_EXPORT_SCOPE = (
 )
 
 
+class SpotifySignIn(SpotifyOAuth):
+    """spotipy writes down the permissions it asked for, not the ones spotify
+    gave. the one to write playlists (#945) was asked for by another page, so
+    it was gone as soon as it was given."""
+
+    def _add_custom_values_to_token_info(self, token_info):
+        given = str(token_info.get("scope") or "").split()
+        token_info = super()._add_custom_values_to_token_info(token_info)
+        asked = str(token_info.get("scope") or "").split()
+        token_info["scope"] = " ".join(dict.fromkeys(asked + given))
+        return token_info
+
+
 def normalize_spotify_oauth_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Normalize Spotify OAuth config before building an auth manager.
 
@@ -316,6 +329,16 @@ def _clear_rate_limit():
         )
     except Exception as e:
         logger.debug("publish_spotify_status clear rate limit: %s", e)
+
+
+def forget_refusals() -> None:
+    """somebody just signed in: a ban, or an app spotify refused for having no
+    premium, belongs to the sign in before. it comes back by itself when it
+    still holds."""
+    global _premium_wall_until
+    _clear_rate_limit()
+    with _rate_limit_lock:
+        _premium_wall_until = 0
 
 
 def _premium_wall_active() -> bool:
@@ -868,7 +891,7 @@ class SpotifyClient:
             # unauthenticating" daily, wolf39us). The handler imports the
             # legacy file once if the store is empty.
             from core.spotify_token_cache import DatabaseTokenCache
-            auth_manager = SpotifyOAuth(
+            auth_manager = SpotifySignIn(
                 client_id=config['client_id'],
                 client_secret=config['client_secret'],
                 redirect_uri=config.get('redirect_uri', "http://127.0.0.1:8888/callback"),

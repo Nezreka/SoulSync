@@ -518,13 +518,12 @@ function SpotifyCard({ store }: { store: SettingsStore }) {
       }}
     >
       <SheetGroup title="Your Spotify app" />
-      <SheetField label="Client ID" htmlFor="spotify-client-id">
-        <TextField
-          full
+      <SheetField label="Client ID" htmlFor="spotify-client-id" help={secretNote(id.value)}>
+        <SecretField
           id="spotify-client-id"
           placeholder="Spotify Client ID"
           value={id.value}
-          onChange={(event) => id.onChange(event.target.value)}
+          onChange={id.onChange}
         />
       </SheetField>
       <SheetField
@@ -702,13 +701,12 @@ function DeezerCard({ store }: { store: SettingsStore }) {
         use an ARL token below for playlists and downloads.
       </Note>
       <SheetGroup title="Your Deezer app" />
-      <SheetField label="App ID" htmlFor="deezer-app-id">
-        <TextField
-          full
+      <SheetField label="App ID" htmlFor="deezer-app-id" help={secretNote(appId.value)}>
+        <SecretField
           id="deezer-app-id"
           placeholder="Deezer App ID"
           value={appId.value}
-          onChange={(event) => appId.onChange(event.target.value)}
+          onChange={appId.onChange}
         />
       </SheetField>
       <SheetField label="App secret" htmlFor="deezer-app-secret" help={secretNote(appSecret.value)}>
@@ -836,13 +834,12 @@ function TidalCard({ store }: { store: SettingsStore }) {
       }}
     >
       <SheetGroup title="Your Tidal app" />
-      <SheetField label="Client ID" htmlFor="tidal-client-id">
-        <TextField
-          full
+      <SheetField label="Client ID" htmlFor="tidal-client-id" help={secretNote(id.value)}>
+        <SecretField
           id="tidal-client-id"
           placeholder="Tidal Client ID"
           value={id.value}
-          onChange={(event) => id.onChange(event.target.value)}
+          onChange={id.onChange}
         />
       </SheetField>
       <SheetField
