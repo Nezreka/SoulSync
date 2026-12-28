@@ -52,6 +52,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from core.audiobook_language import language_key, language_label
 from utils.logging_config import get_logger
 
 logger = get_logger("audiobook_organizer")
@@ -134,6 +135,9 @@ def render_audiobook_path(
         $series            series title, empty when standalone
         $seriespos         zero-padded position in the series, empty when none
         $year              release year
+        $lang              language code, sv or pt-br
+        $LANG              the same in capitals, SV or PT-BR
+        $language          the language's name, Swedish
         $asin              Audible id, for a strictly unique folder
 
     Segments left empty or reduced to punctuation are dropped, so the default
@@ -165,24 +169,32 @@ def render_audiobook_path(
     title = str(book.get("title") or "").strip() or "Unknown Title"
     author_letter = (author[:1].upper() if author else "") or "#"
 
-    variables = [
-        ("authorletter", author_letter),
-        ("author", author),
-        ("artist", author),
-        ("narrator", narrator),
-        ("seriespos", sequence),
-        ("series", series_title),
-        ("title", title),
-        ("year", year),
-        ("asin", str(book.get("asin") or "")),
-    ]
+    language = language_key(book.get("language"))
 
-    rendered = template or DEFAULT_TEMPLATE
-    for name, value in variables:
+    variables = {
+        "authorletter": author_letter,
+        "author": author,
+        "artist": author,
+        "narrator": narrator,
+        "seriespos": sequence,
+        "series": series_title,
+        "title": title,
+        "year": year,
+        "lang": language,
+        "LANG": language.upper(),
+        "language": language_label(language),
+        "asin": str(book.get("asin") or ""),
+    }
+
+    # all in one go, the longest name first: $language is not $lang and "uage",
+    # and a title with a $ in it is never read as a variable itself
+    names = "|".join(sorted(variables, key=len, reverse=True))
+    rendered = re.sub(
+        r"\$(?:\{(" + names + r")\}|(" + names + r"))",
         # only the template's own slashes make folders: "11/22/63" is one title
-        value = re.sub(r"[/\\]", "_", value)
-        rendered = rendered.replace("${" + name + "}", value)
-        rendered = rendered.replace("$" + name, value)
+        lambda found: re.sub(r"[/\\]", "_", variables[found.group(1) or found.group(2)]),
+        template or DEFAULT_TEMPLATE,
+    )
 
     segments: List[str] = []
     for raw in rendered.replace("\\", "/").split("/"):

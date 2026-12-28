@@ -120,6 +120,28 @@ def test_template_variables(template, expected):
     assert render_audiobook_path(template, BOOK) == expected
 
 
+@pytest.mark.parametrize("template,language,expected", [
+    ("$title ($year) ($LANG)", "swedish", ["Project Hail Mary (2021) (SV)"]),
+    ("$title ($year) ($lang)", "sv", ["Project Hail Mary (2021) (sv)"]),
+    ("$language/$title", "Svenska", ["Swedish", "Project Hail Mary"]),
+    ("$language $lang", "swedish", ["Swedish sv"]),
+    ("$title${LANG}_${language}", "swedish", ["Project Hail MarySV_Swedish"]),
+    ("$title [$LANG]", "brazilian_portuguese", ["Project Hail Mary [PT-BR]"]),
+    ("$language", "brazilian_portuguese", ["Brazilian Portuguese"]),
+    # a book that doesn't say: nothing left over
+    ("$language/$title ($year) ($LANG)", "", ["Project Hail Mary (2021)"]),
+    ("$title - $lang", None, ["Project Hail Mary"]),
+])
+def test_the_language_in_a_path(template, language, expected):
+    assert render_audiobook_path(template, dict(STANDALONE, language=language)) == expected
+
+
+def test_a_dollar_in_a_title_is_only_a_dollar():
+    # the title went in first, and what came after it was looked for in the title too
+    book = dict(BOOK, title="The $year of $LANG", language="english")
+    assert render_audiobook_path("$title ($year)", book) == ["The $year of $LANG (2006)"]
+
+
 def test_an_unknown_author_still_yields_a_letter_folder():
     book = dict(STANDALONE, author_names=[])
     assert render_audiobook_path("$authorletter/$title", book) == ["#", "Project Hail Mary"]
