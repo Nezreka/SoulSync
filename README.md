@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/pages.gif" alt="A tour of SoulSync's pages" width="900">
+  <img src="./assets/hero.png" alt="SoulSync on desktop and mobile" width="900">
 </p>
 
 SoulSync manages your **music, movies, TV, YouTube, audiobooks and podcasts** and plays them in **its own player**, in a browser or in the **SoulSync Player app** on Android phones, tablets and Android TV. It finds what you want on Soulseek, torrent, usenet, YouTube, Tidal, Qobuz, Deezer and more, checks every file before it lands, tags and files it, and keeps your library honest. **Remote streaming is free**: pair the app with a one-time code and it streams straight from your server, with no subscription, no account to buy and no cloud in the middle. Plex, Jellyfin (or Emby) and Navidrome are welcome, and none of them is required.
