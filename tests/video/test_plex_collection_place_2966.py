@@ -154,6 +154,31 @@ def test_one_for_a_single_library_is_looked_for_and_made_there():
     assert movies.made == [("Comedy", [12])]
 
 
+class Shelf(NS):
+    def addItems(self, items):
+        # plex answers 400 to all of it when one is from another library
+        assert all(i.librarySectionID == self.librarySectionID for i in items), "400 bad_request"
+        self.has.extend(i.ratingKey for i in items)
+
+
+def test_a_film_in_two_libraries_does_not_keep_the_new_ones_out():
+    """The Matrix is in Movies and in Movies 4K. the 4K one can't be in a collection of
+    Movies, and plex refused the whole batch because of it."""
+    films = [Film(11, "The Matrix", librarySectionID=1), Film(21, "The Matrix", librarySectionID=2),
+             Film(12, "The Matrix Resurrections", librarySectionID=1)]
+    shelf = Shelf(ratingKey=5, title="The Matrix", librarySectionID=1, has=[11])
+    movies = Section(1, "Movies")
+    plex = PlexVideoSource(Server([movies, Section(2, "Movies 4K")], [*films, shelf]), movies_lib="Movies")
+    assert plex.collection_add("5", ["21", "12"]) == {"ok": True, "added": 1}
+    assert shelf.has == [11, 12]
+    assert plex.collection_add("5", ["21"]) == {"ok": True, "added": 0}
+
+    assert plex.create_collection("movie", "The Matrix", ["11", "21"])["ok"]
+    assert movies.made == [("The Matrix", [11])]
+    assert plex.create_collection("movie", "Only in 4K", ["21"]) == {
+        "ok": False, "error": "none of its titles are in the Movies library on Plex"}
+
+
 # ── order ────────────────────────────────────────────────────────────────────
 class Ordered:
     def __init__(self, keys, sort=2):
