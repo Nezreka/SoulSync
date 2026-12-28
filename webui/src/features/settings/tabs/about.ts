@@ -60,7 +60,7 @@ export const ABOUT: Record<string, string> = {
   'devices/outside': 'How devices get in when they are away from home.',
   'devices/apps': 'Listen in a player you already like, with its own password.',
   'devices/friends': "Another person's SoulSync, linked with yours.",
-  'devices/workers': 'Other computers of yours that work through songs for this server.',
+  'devices/workers': 'Idle computers in the house, put to work analyzing songs.',
 
   'advanced/general': 'How settings save, database workers and the server log level.',
   'advanced/security': 'Who can get into SoulSync, and how they sign in.',

@@ -12237,7 +12237,7 @@
       "sides": ["music", "video"],
       "scenario": "music",
       "from": true,
-      "to": true,
+      "to": false,
       "saves": {
         "requests": [
           {
@@ -12247,7 +12247,8 @@
           }
         ]
       },
-      "asked": false
+      "asked": false,
+      "showsEndpoint": "/api/workers"
     },
     "#devices-remote-url": {
       "sel": "#devices-remote-url",
@@ -19012,6 +19013,13 @@
     },
     "#friends-make": {
       "id": "friends-make",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-workers \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-devices-workers",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
