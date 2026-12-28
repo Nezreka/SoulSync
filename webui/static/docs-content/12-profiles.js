@@ -711,6 +711,19 @@ When a friend lets you keep copies, an admin visiting them gets **Copy to our se
 - **Search a friend for your wishlist:** tick **Search ... for what's on the wishlist** in **Sharing > Copies from ...**. They're asked last, after your own sources. To ask them sooner, add **Friend servers** to the order in **Settings > Downloads > Sources**. Your wishlist never leaves your server: SoulSync keeps a list of what they have and looks through it here.
 - If a friend's server goes away part way, the copy waits and carries on from where it stopped.
 
+## Workers
+
+A spare computer at home can do the song analysis (bpm, key, waveform, how a song sounds) for your server. Set it up in **Settings > Devices > Workers**.
+
+1. Run **Processync** on the other computer and point it at your SoulSync. It shows a short code.
+2. The computer appears under **Asking to pair**. Compare the fingerprint with the one on its screen, then press **Approve**.
+3. Switch the worker on. It starts switched off.
+
+- A worker borrows one song at a time, works out the numbers and hands them back. It keeps nothing of your library, and its key opens nothing else here.
+- The server goes on analyzing too. The two never take the same song.
+- **Let workers take jobs** stops all of them at once. With **Song analysis** off in **Settings > System**, they rest as well.
+- **Revoke** ends a worker for good. To use that computer again, pair it again.
+
 ## Remote access certificates
 
 Home pairing works right away, and so does the app away from home. Until your server has its public certificate it serves a local one it made itself. The app is fine with that: it never trusts a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.

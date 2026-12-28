@@ -23,6 +23,15 @@ from core.connect.identity import b64url_decode, canonical_request_string
 # plainly when the clock is the problem so the owner can fix it.
 WINDOW_S = 300
 
+# the biggest body a worker sends is one song's numbers, some 20 kb. read
+# before anybody knows who's asking, so it has to have an end
+MAX_BODY = 1024 * 1024
+
+# what a paired worker may ask for. everything else under /api/workers is
+# the owner's: a worker switching itself on, or approving the next one, is
+# exactly what pairing doesn't give it
+_CHANNEL = ("/api/workers/heartbeat", "/api/workers/jobs/")
+
 HEADER_ID = "X-Worker-Id"
 HEADER_PUBKEY = "X-Worker-Pubkey"
 HEADER_TIMESTAMP = "X-Worker-Timestamp"
@@ -43,6 +52,10 @@ class Refusal(Exception):
 def asks(headers) -> bool:
     """does this request present itself as a worker at all."""
     return bool(headers.get(HEADER_ID))
+
+
+def on_channel(path: str) -> bool:
+    return path == _CHANNEL[0] or path.startswith(_CHANNEL[1])
 
 
 def verify(headers, method: str, path: str, body: bytes, *,

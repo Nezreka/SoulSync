@@ -113,15 +113,22 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
       >
         <Row
           label="Let workers take jobs"
+          htmlFor="workers-enabled"
           help="The master switch. Off, and no worker is offered anything; their heartbeats still answer so they can see they are off."
         >
           <Switch
-            aria-label="Let workers take jobs"
+            id="workers-enabled"
             checked={data?.enabled ?? true}
             disabled={!data || busy}
             onChange={(e) => void act(() => setWorkersMaster(e.target.checked))}
           />
         </Row>
+        {data?.analysis_on === false ? (
+          <Note>
+            Song analysis is switched off on this server, so there is nothing for them to do.
+            Settings &gt; System, Background work turns it on.
+          </Note>
+        ) : null}
         <Note>
           On the other machine: run Processync (the Docker image, or the Python package), point it
           at this server, and it will show a short code. The ask appears below; approve it, check

@@ -796,6 +796,38 @@ Import Plex users (#2319) is Settings > People > Import from Plex, admin only. `
 
 Person invites are the same as Settings > People > Invites: `GET/POST /api/profiles/invites` (admin, or an admin API key). `POST` takes `{preset: {template_id}, note?, expires_hours?}`; a new one lasts a week (168 hours, 1 to 720) unless `expires_hours` says otherwise, works once, and whoever opens it makes their own profile following that template.
 
+### Workers: song analysis on another computer (`/api/workers`)
+
+A worker is a program on another computer (Processync) that takes song analysis jobs. It has its own Ed25519 key, and pairing it is the owner's yes in Settings > Devices > Workers.
+
+Every request but the first is signed. The signature is over `METHOD`, the path, a unix timestamp, a nonce and the lowercase hex SHA-256 of the raw body, one per line:
+
+- `X-Worker-Id`: the SHA-256 hex of the public key. `X-Worker-Pubkey`: the key, base64url without padding.
+- `X-Worker-Timestamp`, `X-Worker-Nonce`, `X-Worker-Signature` (base64url).
+
+The clock may be 5 minutes off, a signed request counts once (`401 replayed_request`), and a body may be 1 MB (`413`). A worker's key reaches the routes below and nothing else (`403 worker_not_allowed`).
+
+Pairing:
+
+- `POST /api/workers/claims` `{public_key, hostname, platform, worker_version}`, unsigned: `{claim_id, short_code, expires_in}`. Show the code and the first 12 characters of the ID. `429 too_many_claims` when too many are waiting.
+- `GET /api/workers/claims/<claim_id>`: `{status}`, one of `pending`, `approved`, `denied`, `expired`. An approved worker starts switched off.
+
+Work:
+
+- `POST /api/workers/heartbeat` `{worker_version, capabilities}`: `{enabled, server_time}`. `enabled` is false while the owner has it, all workers or song analysis switched off.
+- `POST /api/workers/jobs/claim` `{types: ["analysis"]}`: a job, or `204` when there's nothing to do. The job is this worker's for 10 minutes, one at a time.
+- `GET /api/workers/jobs/<job_id>/input`: the song's file, ranges work.
+- `POST /api/workers/jobs/<job_id>/heartbeat`: 10 more minutes.
+- `POST /api/workers/jobs/<job_id>/result` `{analysis, embedding_b64}`: `400 invalid_result` when the numbers don't check out. Five of those or failed jobs in an hour, and the worker gets no jobs for an hour.
+- `POST /api/workers/jobs/<job_id>/fail` `{error}`: gives the song back.
+
+The owner (admin):
+
+- `GET /api/workers`: `{enabled, analysis_on, workers: [{id, name, fingerprint, platform, worker_version, enabled, revoked, flagged, flagged_reason, flagged_until, jobs_completed, jobs_failed, last_seen_at, created_at}]}`. `analysis_on` is whether song analysis runs on this server at all.
+- `PATCH /api/workers/<id>` `{enabled?, name?}`, `DELETE /api/workers/<id>`: revoke it, for good.
+- `PATCH /api/workers/settings` `{enabled}`: all workers on or off.
+- `GET /api/workers/claims`, `POST /api/workers/claims/<claim_id>/approve`, `POST /api/workers/claims/<claim_id>/deny`.
+
 ### Soul City for the TV apps (`/static/screensaver/roku/`)
 
 The Roku app and the Shield's native screensaver draw the web player's Soul City themselves, from a *pack* of art baked from the web's own renderer (`scripts/screensaver_pack`). A paired device fetches it with its token (`@device_playback`); the urls pass the login, launch PIN and profile gates and never change between versions:

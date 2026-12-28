@@ -4,8 +4,9 @@ must look like, and how a finished job lands.
 the feeder reads the same backlog the local analysis worker reads, in
 the same order of wanting: songs someone just played or just added
 first (the local worker's priority and wanted lists), then the plain
-backlog newest-first. an item under a live lease is skipped, so a song
-is never analyzed in two places at once.
+backlog newest-first. an item under a live lease, or the one the local
+worker is on, is skipped, so a song is never analyzed in two places at
+once.
 
 a result lands through the local worker's own save path
 (core/analysis/worker.py: choose + save, save_failure for failures).
@@ -18,20 +19,29 @@ the song is not blamed for a worker's bad arithmetic.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import math
 import os
 import sqlite3
 import time
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from core.workers import store
 
 JOB_VERSION = 1
 
-# how many backlog candidates to walk past when their files cannot be
-# resolved on this machine before concluding there is nothing to offer
+# how many files this machine can't reach one ask walks past. they're left
+# out of the next ones for a while, so a library full of stale records gives
+# up its good songs a few asks later instead of never
 _MAX_UNRESOLVABLE_SKIPS = 25
+_REACH_AGAIN_S = 3600
+_MAX_REMEMBERED = 20000
+_out_of_reach: dict[int, float] = {}
+
+# nothing to do is a walk over the whole library: not on every ask
+_REST_S = 60
+_caught_up: dict[str, Any] = {"db": None, "top": None, "until": 0.0}
 
 
 def master_enabled(config_manager) -> bool:
@@ -45,12 +55,23 @@ def master_enabled(config_manager) -> bool:
     return bool(value)
 
 
+def analysis_on(config_manager) -> bool:
+    """song analysis itself, and the music side it's for. switched off, it's
+    off on every machine"""
+    from core import sides
+    from core.analysis.worker import ENABLED_KEY, _on
+    if sides.is_off("music"):
+        return False
+    return config_manager is None or _on(config_manager.get(ENABLED_KEY, True))
+
+
 def worker_effective_enabled(config_manager, worker_row) -> bool:
-    """may this worker be offered work right now: the master switch,
-    its own switch, not revoked, and not inside a §10 cooldown (a
+    """may this worker be offered work right now: song analysis on, the
+    master switch, its own switch, not revoked, and not inside a §10 cooldown (a
     flagged worker hears 'off' on its heartbeat too, which is the
     truth: nothing will be offered until the flag passes)."""
     return bool(master_enabled(config_manager)
+                and analysis_on(config_manager)
                 and worker_row is not None
                 and worker_row["revoked_at"] is None
                 and int(worker_row["enabled"] or 0) == 1
@@ -59,29 +80,36 @@ def worker_effective_enabled(config_manager, worker_row) -> bool:
 
 # ── the feeder ────────────────────────────────────────────────────────
 
-def _candidate_rows(db, *, now: float) -> list[dict]:
-    """backlog rows in offer order, live-claimed items left out. the
-    wanted list comes first (just played, just added); the plain
-    backlog behind it is walked newest-first, far enough that a few
-    files this machine cannot resolve do not hide the rest."""
+def _candidates(db, *, now: float) -> Iterator[dict]:
+    """backlog rows in offer order, looked up one at a time: most asks take
+    the first. left out: what a worker holds, what the local worker is busy
+    with (it goes down the same list) and what can't be reached. the wanted
+    list comes first (just played, in a playlist), then the backlog, newest
+    first and never from the top again."""
     from core.analysis import worker as analysis
+    for fid in [f for f, at in _out_of_reach.items() if at < now - _REACH_AGAIN_S]:
+        _out_of_reach.pop(fid, None)
     with db._get_connection() as conn:
         store.expire_leases(conn, now=now)
-        claimed = store.live_claimed_file_ids(conn, now=now)
-        rows: list[dict] = []
-        seen: set[int] = set(claimed)
-        for file_id in analysis.wanted_files(conn, skip=claimed):
+        conn.commit()
+        taken = store.live_claimed_file_ids(conn, now=now) | analysis.busy_with() | set(_out_of_reach)
+        for file_id in analysis.wanted_files(conn, skip=taken):
             row = analysis.MusicAnalysisWorker._if_needed(conn, int(file_id))
-            if row is not None and int(row["id"]) not in seen:
-                seen.add(int(row["id"]))
-                rows.append(row)
-        for _ in range(_MAX_UNRESOLVABLE_SKIPS + 2):
-            row = analysis.next_file(conn, skip=seen)
+            if row is not None:
+                taken.add(int(row["id"]))
+                yield row
+        below = None
+        while True:
+            row = analysis.next_file(conn, below=below, skip=taken)
             if row is None:
-                break
-            seen.add(int(row["id"]))
-            rows.append(row)
-        return rows
+                return
+            below = int(row["id"])
+            yield row
+
+
+def _newest_file(db) -> Any:
+    with db._get_connection() as conn:
+        return conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
 
 
 def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optional[dict[str, Any]]:
@@ -92,14 +120,30 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
         return None
     if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
         return None  # §5.2: it already holds a job; finish that one first
+    top = _newest_file(db)
+    if _caught_up["db"] is db and _caught_up["top"] == top and now < _caught_up["until"]:
+        return None
+    with contextlib.closing(_candidates(db, now=now)) as rows:
+        job, looked = _lease_first(db, config_manager, worker_row, rows, now)
+    if job is None and not looked:
+        _caught_up.update(db=db, top=top, until=now + _REST_S)
+    return job
+
+
+def _lease_first(db, config_manager, worker_row, rows, now: float) -> tuple[Optional[dict[str, Any]], bool]:
+    """(the job for the first row whose file is there, whether there was
+    anything at all to look at)"""
     from core.library2.paths import resolve_lib2_path
-    skipped = 0
-    for row in _candidate_rows(db, now=now):
+    skipped, looked = 0, False
+    for row in rows:
+        looked = True
         local = resolve_lib2_path(row["path"], config_manager)
         if not local:
+            if len(_out_of_reach) < _MAX_REMEMBERED:
+                _out_of_reach[int(row["id"])] = now
             skipped += 1
             if skipped > _MAX_UNRESOLVABLE_SKIPS:
-                return None
+                return None, True
             continue
         job_id = store.claim_job(
             db, worker_id=int(worker_row["id"]), job_type=store.JOB_ANALYSIS,
@@ -120,8 +164,8 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
             "input": {"url": f"/api/workers/jobs/{job_id}/input",
                       "size_bytes": size},
             "params": {"feature_version": FEATURE_VERSION},
-        }
-    return None
+        }, True
+    return None, looked
 
 
 def resolve_job_input(db, config_manager, job_row) -> Optional[str]:
@@ -241,7 +285,20 @@ def validate_result(result: Any, embedding_b64: Any) -> dict[str, Any]:
 
 # ── landing a result / a failure ──────────────────────────────────────
 
-def record_result(db, worker_row, job_row, body: dict, *, now: float) -> None:
+def _write_tags(db, config_manager, file_row, track_id: int, tags: dict, chosen: dict) -> bool:
+    """a missing bpm or key goes into the file by the same rules, and the
+    same setting, as after a local run. the file is this server's to write"""
+    from core.analysis import worker as analysis
+    from core.library2.paths import resolve_lib2_path
+    local = resolve_lib2_path(file_row["path"], config_manager)
+    if not local:
+        return False
+    here = analysis.get_worker() or analysis.MusicAnalysisWorker(db, config_manager)
+    row = {"id": file_row["id"], "track_id": track_id, "path": file_row["path"], "added_at": file_row["added_at"]}
+    return bool(here._maybe_write(row, local, tags, chosen))
+
+
+def record_result(db, worker_row, job_row, body: dict, *, now: float, config_manager=None) -> None:
     """save one finished analysis. raises InvalidResult for a body the
     server will not save; in that case the lease is released and the
     song untouched. no failure mode here may strand the job in
@@ -260,20 +317,20 @@ def record_result(db, worker_row, job_row, body: dict, *, now: float) -> None:
     try:
         with db._get_connection() as conn:
             row = conn.execute(
-                "SELECT tags_json FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
-            tags: dict = {}
-            if row is not None and row[0]:
-                try:
-                    tags = json.loads(row[0]) or {}
-                except (TypeError, ValueError):
-                    tags = {}
+                "SELECT id, path, added_at, tags_json FROM lib2_track_files WHERE id = ?",
+                (file_id,)).fetchone()
             prow = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?",
                                 (track_id,)).fetchone()
-            provider_bpm = prow[0] if prow else None
-            chosen = analysis.choose(result, tags, provider_bpm)
-            # workers never write tags into files; the server-side writer
-            # owns that decision exactly as it does for local runs
-            analysis.save(conn, track_id, file_id, result, chosen, tags_written=False)
+        tags: dict = {}
+        if row is not None and row["tags_json"]:
+            try:
+                tags = json.loads(row["tags_json"]) or {}
+            except (TypeError, ValueError):
+                tags = {}
+        chosen = analysis.choose(result, tags, prow[0] if prow else None)
+        written = row is not None and _write_tags(db, config_manager, row, track_id, tags, chosen)
+        with db._get_connection() as conn:
+            analysis.save(conn, track_id, file_id, result, chosen, tags_written=written)
             conn.commit()
     except Exception:  # noqa: BLE001 - the save rolled back; release and refuse
         store.finish_job(db, job_row["id"], int(worker_row["id"]),

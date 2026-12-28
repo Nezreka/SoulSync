@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import web_server
 from core.connect.identity import b64url_encode, canonical_request_string
-from core.workers import store
+from core.workers import service, store
 from tests import lib2_seed as seed
 
 client = web_server.app.test_client()
@@ -46,8 +46,10 @@ def _clean_workers():
             "SELECT track_id, id, ?, 3, NULL FROM lib2_track_files", (time.time(),))
         conn.commit()
     CFG.set("workers.enabled", True)
+    service._out_of_reach.clear()
     yield
     CFG.set("workers.enabled", True)
+    CFG.set("music_analysis.enabled", True)
 
 
 @pytest.fixture()
@@ -650,3 +652,115 @@ def test_job_heartbeat_extends_the_lease(admin, tmp_path):
         left = conn.execute("SELECT lease_expires_at FROM worker_jobs WHERE id = ?",
                             (doc["job_id"],)).fetchone()[0]
     assert left > time.time() + 300
+
+
+# ── the two doors stay apart ──────────────────────────────────────────
+
+def test_a_paired_worker_cannot_do_the_owners_part(admin):
+    """no login is asked of a worker, so none of the owner's routes may be
+    reachable with its key: not its own switch, nor the next one's pairing"""
+    priv, pub, me = pair(admin, "sneaky")
+    _p, other = make_key()
+    claim = enroll(other, "its-friend")
+    for method, path, body in (
+            ("PATCH", f"/api/workers/{me['id']}", {"enabled": True}),
+            ("PATCH", "/api/workers/settings", {"enabled": False}),
+            ("DELETE", f"/api/workers/{me['id']}", None),
+            ("GET", "/api/workers", None),
+            ("POST", f"/api/workers/claims/{claim['claim_id']}/approve", {})):
+        r = call(priv, pub, method, path, body)
+        assert r.status_code == 403, (method, path, r.get_data(as_text=True))
+    rows = admin.get("/api/workers").get_json()
+    assert rows["enabled"] is True
+    assert [w["enabled"] for w in rows["workers"]] == [False]
+
+
+def test_a_stranger_fills_neither_the_memory_nor_the_nonce_book(admin):
+    priv, pub = make_key()
+    r = client.post("/api/workers/heartbeat", data=b"x" * (2 * 1024 * 1024),
+                    headers=signed(priv, pub, "POST", "/api/workers/heartbeat", b""))
+    assert r.status_code == 413
+    assert call(priv, pub, "POST", "/api/workers/heartbeat", {}).status_code == 401
+    with DB._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM worker_nonces").fetchone()[0] == 0
+
+
+def test_old_pairing_asks_are_cleared_away(admin):
+    enroll(make_key()[1])
+    with DB._get_connection() as conn:
+        conn.execute("UPDATE worker_claims SET created_at = created_at - 90000, expires_at = expires_at - 90000")
+        conn.commit()
+    enroll(make_key()[1])
+    with DB._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM worker_claims").fetchone()[0] == 1
+
+
+# ── what's offered ────────────────────────────────────────────────────
+
+def ask(a):
+    return call(a[0], a[1], "POST", "/api/workers/jobs/claim", {"types": ["analysis"], "max": 1})
+
+
+def test_files_out_of_reach_do_not_hide_the_rest(admin, tmp_path):
+    _t, good, _p = seed_song(tmp_path, "the good one")
+    for n in range(30):
+        _t, _f, path = seed_song(tmp_path, f"gone {n}")
+        path.unlink()
+    a = pair(admin, "a-pc", enable=True)
+    assert ask(a).status_code == 204
+    r = ask(a)
+    assert r.status_code == 200 and r.get_json()["item"]["file_id"] == good
+
+
+def test_the_song_the_server_is_on_is_not_offered_too(admin, tmp_path, monkeypatch):
+    from core.analysis import worker as analysis
+    _t1, first, _p1 = seed_song(tmp_path, "one")
+    _t2, second, _p2 = seed_song(tmp_path, "two")
+    here = analysis.MusicAnalysisWorker(DB, CFG)
+    here.current = {"file_id": second}
+    monkeypatch.setattr(analysis, "_worker", here)
+    a = pair(admin, "a-pc", enable=True)
+    assert ask(a).get_json()["item"]["file_id"] == first
+
+
+def test_song_analysis_switched_off_is_off_for_workers(admin, tmp_path):
+    seed_song(tmp_path)
+    a = pair(admin, "a-pc", enable=True)
+    CFG.set("music_analysis.enabled", False)
+    assert ask(a).status_code == 204
+    assert admin.get("/api/workers").get_json()["analysis_on"] is False
+    CFG.set("music_analysis.enabled", True)
+    assert ask(a).status_code == 200
+
+
+def test_an_idle_worker_does_not_walk_the_library_every_time(admin, tmp_path, monkeypatch):
+    from core.analysis import worker as analysis
+    walks = []
+    real = analysis.next_file
+    monkeypatch.setattr(analysis, "next_file", lambda *a, **k: walks.append(1) or real(*a, **k))
+    a = pair(admin, "a-pc", enable=True)
+    for _ in range(3):
+        assert ask(a).status_code == 204
+    assert len(walks) == 1
+    # a new song is offered at once
+    seed_song(tmp_path, "new")
+    assert ask(a).status_code == 200
+
+
+def test_a_missing_bpm_goes_into_the_file_as_after_a_local_run(admin, tmp_path, monkeypatch):
+    track_id, _file_id, path = seed_song(tmp_path)
+    wrote = []
+    monkeypatch.setattr("core.analysis.music_analysis.write_bpm_key_tags",
+                        lambda local, bpm, key: wrote.append((str(local), bpm, key)) or True)
+    CFG.set("music_analysis.write_tags", "all")
+    try:
+        a = pair(admin, "a-pc", enable=True)
+        doc = ask(a).get_json()
+        r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", analysis_body())
+        assert r.status_code == 200, r.get_data(as_text=True)
+    finally:
+        CFG.set("music_analysis.write_tags", "new")
+    assert wrote == [(str(path), 128.0, "Am")]
+    with DB._get_connection() as conn:
+        assert conn.execute("SELECT tags_written FROM lib2_music_analysis WHERE track_id = ?",
+                            (track_id,)).fetchone()[0] == 1

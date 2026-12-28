@@ -107,6 +107,12 @@ describe('workers', () => {
     await waitFor(() => expect(calls.some((c) => c === 'PATCH /4 {"enabled":true}')).toBe(true));
   });
 
+  it('says so when song analysis itself is off', async () => {
+    list.analysis_on = false;
+    draw();
+    expect(await screen.findByText(/Song analysis is switched off/)).toBeInTheDocument();
+  });
+
   it('the master switch patches the workers settings', async () => {
     draw();
     const sw = await screen.findByLabelText('Let workers take jobs');

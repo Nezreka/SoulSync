@@ -701,6 +701,12 @@ def _invalidate_index() -> None:
 _worker: Optional[MusicAnalysisWorker] = None
 
 
+def busy_with() -> set:
+    """the file being analyzed here right now, if any"""
+    now = getattr(get_worker(), "current", None)
+    return {int(now["file_id"])} if now else set()
+
+
 def get_worker() -> Optional[MusicAnalysisWorker]:
     return _worker
 

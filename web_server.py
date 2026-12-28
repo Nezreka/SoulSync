@@ -1196,6 +1196,7 @@ def _worker_gate():
     if path != "/api/workers" and not path.startswith("/api/workers/"):
         return jsonify({"error": "worker_not_allowed",
                         "message": "a worker key only opens the worker channel"}), 403
+    request.max_content_length = worker_auth.MAX_BODY
     body = request.get_data(cache=True) or b""
     now = time.time()
     try:
@@ -1205,14 +1206,7 @@ def _worker_gate():
         return jsonify({"error": r.code, "message": r.words}), r.status
     from core.workers import store as worker_store
     db = get_database()
-    # a signed request is spent once: its nonce goes in the book here,
-    # and a captured request replayed inside its window (it would
-    # otherwise lease job after job) is refused as already spent
-    nonce = request.headers.get(worker_auth.HEADER_NONCE) or ""
-    if worker_store.nonce_replay(db, lid, nonce, now=now):
-        return jsonify({"error": "replayed_request",
-                        "message": "that signed request was already spent; "
-                                   "sign a fresh one"}), 401
+    claim = row = None
     # the pairing poll: the signer is not a worker yet, so its key is
     # checked against the claim it is asking about
     if request.method == "GET" and path.startswith("/api/workers/claims/"):
@@ -1220,19 +1214,29 @@ def _worker_gate():
         if claim is None or claim["lookup_id"] != lid:
             return jsonify({"error": "not_your_claim", "status": "expired",
                             "message": "that pairing ask is not this key's"}), 404
-        g.worker_claim = claim
-        g.worker_auth = True
-        return None
-    if path == "/api/workers" or path.startswith("/api/workers/claims"):
-        # enrollment is unsigned and the claim answers are the owner's;
-        # a worker key has no standing on either
+    elif not worker_auth.on_channel(path):
+        # enrollment is unsigned, and the rest is the owner's: no login is
+        # asked of a worker further down, so it must not get there
         return jsonify({"error": "worker_not_allowed",
                         "message": "a worker key only opens the worker channel"}), 403
-    row = worker_store.worker_by_lookup(db, lid)
-    refusal = worker_auth.decide(row)
-    if refusal is not None:
-        return jsonify({"error": refusal.code, "message": refusal.words}), refusal.status
-    g.worker = row
+    else:
+        row = worker_store.worker_by_lookup(db, lid)
+        refusal = worker_auth.decide(row)
+        if refusal is not None:
+            return jsonify({"error": refusal.code, "message": refusal.words}), refusal.status
+    # a signed request is spent once: its nonce goes in the book here,
+    # and a captured request replayed inside its window (it would
+    # otherwise lease job after job) is refused as already spent. only
+    # now: a key is free to make, and a stranger's must not fill the book
+    nonce = request.headers.get(worker_auth.HEADER_NONCE) or ""
+    if worker_store.nonce_replay(db, lid, nonce, now=now):
+        return jsonify({"error": "replayed_request",
+                        "message": "that signed request was already spent; "
+                                   "sign a fresh one"}), 401
+    if claim is not None:
+        g.worker_claim = claim
+    else:
+        g.worker = row
     g.worker_auth = True
     return None
 

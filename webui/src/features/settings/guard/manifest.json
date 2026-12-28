@@ -12231,6 +12231,24 @@
       },
       "asked": true
     },
+    "#workers-enabled": {
+      "sel": "#workers-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"enabled\":false}"
+          }
+        ]
+      },
+      "asked": false
+    },
     "#devices-remote-url": {
       "sel": "#devices-remote-url",
       "kind": "text",

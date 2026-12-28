@@ -38,6 +38,8 @@ export interface Worker {
 export interface Workers {
   /** the master switch: no jobs are offered while it is off */
   enabled: boolean;
+  /** song analysis runs at all (Settings > System, and the music side is on) */
+  analysis_on?: boolean;
   workers: Worker[];
 }
 

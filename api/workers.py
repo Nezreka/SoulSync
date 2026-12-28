@@ -154,6 +154,8 @@ def create_blueprint() -> Blueprint:
     def list_workers():
         return jsonify({"success": True,
                         "enabled": service.master_enabled(_config_manager),
+                        # song analysis is switched off: nothing for them to do
+                        "analysis_on": service.analysis_on(_config_manager),
                         "workers": [_worker_public(r) for r in store.all_workers(_db())]})
 
     @bp.patch("/api/workers/<int:worker_id>")
@@ -256,7 +258,8 @@ def create_blueprint() -> Blueprint:
         if not store.job_held_by(job, int(worker["id"]), now=time.time()):
             return _refuse(403, "not_your_job", "that job is not this worker's to finish")
         try:
-            service.record_result(_db(), worker, job, _body(), now=time.time())
+            service.record_result(_db(), worker, job, _body(), now=time.time(),
+                                  config_manager=_config_manager)
         except service.InvalidResult as e:
             return _refuse(400, "invalid_result", str(e))
         return jsonify({"success": True})

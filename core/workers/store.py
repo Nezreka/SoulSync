@@ -41,6 +41,7 @@ MAX_PENDING_PER_KEY = 3
 MAX_PENDING_PER_IP = 5
 MAX_CLAIMS_PER_IP_WINDOW = 30
 CLAIM_WINDOW_S = 3600
+CLAIM_KEEP_S = 24 * 3600
 
 JOB_ANALYSIS = "analysis"
 LEASE_SECONDS = 600
@@ -208,6 +209,8 @@ def create_claim(db, *, secret_hex: str, public_key: bytes, hostname: str,
     ip = str(source_ip or "")[:64]
     with db._get_connection() as conn:
         ensure_tables(conn.cursor())
+        # an ask is over after ten minutes, whatever was answered
+        conn.execute("DELETE FROM worker_claims WHERE created_at < ?", (now - CLAIM_KEEP_S,))
         pending = conn.execute(
             "SELECT COUNT(*) FROM worker_claims WHERE status = 'pending' AND expires_at > ?",
             (now,)).fetchone()[0]
