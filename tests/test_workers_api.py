@@ -1794,3 +1794,110 @@ def test_feeder_releases_database_before_checking_storage(admin, tmp_path, monke
             with pytest.raises(sqlite3.ProgrammingError):
                 conn.execute("SELECT 1")
     assert ask(worker).status_code == 200
+
+
+# ── Final fix pass: visual post_credits, sheet tile height, sweep ────
+
+def test_markers_visual_detached_post_credits_is_refused(admin, tmp_path, video_clean):
+    """find_credits only ever emits post_credits starting exactly at
+    the visual end; a span floating 100 s past it was believed and
+    became a credits segment [1000, 1300] over a scene that is not
+    credits. now: refused, a strike, and no segment written."""
+    a, _fid = _markers_refusal_setup(admin, tmp_path, video_clean)
+    doc = claim_as(a, ["markers"]).get_json()
+    body = _markers_body(algo=doc["params"]["algo"],
+                         visual={"start": 1000.0, "end": 1200.0, "confidence": 0.8,
+                                 "post_credits": [1300.0, 1390.0]})
+    _assert_markers_refused(a, doc, body, video_clean)
+    from core.video.markers import store as markers_store
+    with markers_store.connect(video_clean) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM video_segments").fetchone()[0] == 0
+
+
+def test_markers_visual_attached_post_credits_lands(admin, tmp_path, video_clean):
+    a, fid = _markers_refusal_setup(admin, tmp_path, video_clean)
+    doc = claim_as(a, ["markers"]).get_json()
+    body = _markers_body(algo=doc["params"]["algo"],
+                         visual={"start": 1000.0, "end": 1300.0, "confidence": 0.8,
+                                 "post_credits": [1300.0, 1390.0]})
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    from core.video.markers import store as markers_store
+    st = markers_store.state(video_clean, fid)
+    assert st["status"] == "done"
+    assert st["result"]["visual"]["post_credits"] == [1300.0, 1390.0]
+
+
+def test_markers_visual_confidence_below_the_floor_is_refused(admin, tmp_path, video_clean):
+    """the scan's confidence starts at 0.55 by construction; 0.4 is
+    not a number it produces."""
+    a, _fid = _markers_refusal_setup(admin, tmp_path, video_clean)
+    doc = claim_as(a, ["markers"]).get_json()
+    body = _markers_body(algo=doc["params"]["algo"],
+                         visual={"start": 1000.0, "end": 1400.0, "confidence": 0.4})
+    _assert_markers_refused(a, doc, body, video_clean)
+
+
+def test_markers_visual_ending_before_eof_is_refused(admin, tmp_path, video_clean):
+    """with no post-credits scene the scan's end is the end of the
+    file itself; a visual ending 200 s early is not its answer."""
+    a, _fid = _markers_refusal_setup(admin, tmp_path, video_clean)
+    doc = claim_as(a, ["markers"]).get_json()
+    body = _markers_body(algo=doc["params"]["algo"],
+                         visual={"start": 1000.0, "end": 1200.0, "confidence": 0.8})
+    _assert_markers_refused(a, doc, body, video_clean)
+
+
+def test_markers_visual_end_past_the_probed_duration_lands(admin, tmp_path, video_clean):
+    """the scan decodes 5 s past its span and its end of file is the
+    last frame's time when that runs long: an end 2 s past the probed
+    duration is a real result, not an out-of-file span."""
+    a, fid = _markers_refusal_setup(admin, tmp_path, video_clean)
+    doc = claim_as(a, ["markers"]).get_json()
+    body = _markers_body(algo=doc["params"]["algo"],
+                         visual={"start": 1000.0, "end": 1402.0, "confidence": 0.8})
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", body)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    from core.video.markers import store as markers_store
+    assert markers_store.state(video_clean, fid)["status"] == "done"
+
+
+def test_thumbnails_strip_sheet_is_refused(admin, tmp_path, video_clean):
+    """a 3200x10 sheet is a whole number of tile rows only because
+    each tile is 1 px tall; the generator's tiles are a real stream
+    scaled to 320 wide, never 1 px."""
+    strip = [_sheet_jpeg((1, 2, 3), w=3200, h=10), _sheet_jpeg((4, 5, 6), w=3200, h=10)]
+    a, doc, blobs = _thumbs_claim_with_sheets(admin, tmp_path, video_clean, blobs=strip)
+    r = call(a[0], a[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result",
+             _sheet_manifest(blobs))
+    assert r.status_code == 400
+    assert not (tmp_path / "Movies" / "Film.trickplay").exists()
+    assert not service.staging_dir(doc["job_id"]).exists()
+    with DB._get_connection() as conn:
+        strikes = conn.execute("SELECT COUNT(*) FROM worker_strikes").fetchone()[0]
+    assert strikes >= 1
+
+
+def test_a_raising_staging_sweep_does_not_break_claims(admin, tmp_path, monkeypatch):
+    seed_song(tmp_path)
+    a = pair(admin, "a-pc", enable=True)
+
+    def boom(db, *, now):
+        raise RuntimeError("the cache root is gone")
+
+    monkeypatch.setattr(service, "sweep_staging", boom)
+    r = ask(a)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["type"] == "analysis"
+
+
+def test_a_raising_staging_sweep_does_not_break_revocation(admin, monkeypatch):
+    a = pair(admin, "a-pc", enable=True)
+
+    def boom(db, *, now):
+        raise RuntimeError("the cache root is gone")
+
+    monkeypatch.setattr(service, "sweep_staging", boom)
+    r = admin.delete(f"/api/workers/{a[2]['id']}")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert store.worker_by_id(DB, a[2]["id"])["revoked_at"] is not None
