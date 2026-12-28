@@ -1237,8 +1237,17 @@ def _season_music(key, clean):
         return []
 
 
+def channel_cache_counts():
+    with _music_cache_lock:
+        return {"music_sets": len(_music_cache),
+                "music_channels": sum(len(entry[1]) for entry in _music_cache.values())}
+
+
 def _remember_channels(key, entry):
     with _music_cache_lock:
+        now = time.monotonic()
+        for old in [k for k, v in _music_cache.items() if now - v[0] >= _MUSIC_CACHE_SECONDS]:
+            del _music_cache[old]
         if key not in _music_cache and len(_music_cache) >= 32:
             del _music_cache[min(_music_cache, key=lambda k: _music_cache[k][0])]
         _music_cache[key] = entry

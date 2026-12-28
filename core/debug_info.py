@@ -396,10 +396,10 @@ def collect_debug_info(log_lines=20, log_source='app'):
     except Exception:
         info['cpu_percent'] = 'unknown'
     info['thread_count'] = process.num_threads()
-    from core.player import playlists, timings
-    from core.player.guide import service as guide
+    from core.diagnostics.memory_tracker import cache_counts
+    from core.player import timings
     info['playback_timings'] = timings.snapshot()
-    info['playback_cache_counts'] = {**playlists.cache_counts(), **guide.cache_counts()}
+    info['playback_cache_counts'] = cache_counts()
 
     # Log lines. read as a tail (never the whole 10 MB file) and each line
     # goes through the same redaction the log formatter uses: these are pasted

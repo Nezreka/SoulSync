@@ -102,3 +102,18 @@ def test_a_long_open_stream_does_not_count_as_busy():
     warm_scope.note_request_start(2, now=0.0)
     assert warm_scope.people_busy(now=1.0) is True
     assert warm_scope.people_busy(now=warm_scope.BUSY_REQUEST_SECONDS + 1) is False
+
+def test_a_buffering_player_can_delay_warmup_but_never_forever(monkeypatch):
+    from core.background_work import governor
+    from types import SimpleNamespace
+    checks = []
+    clock = [0.0]
+    monitor = SimpleNamespace(pressed=lambda cost: checks.append(cost) or "buffering")
+    monkeypatch.setattr(governor, "current_governor", lambda: monitor)
+
+    def sleep(n):
+        clock[0] += n
+
+    assert not warm_scope.wait_for_quiet(sleep=sleep, clock=lambda: clock[0])
+    assert set(checks) == {governor.HEAVY}
+    assert 2 <= clock[0] <= 2 + warm_scope.BUSY_POLL_SECONDS

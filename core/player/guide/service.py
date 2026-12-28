@@ -349,6 +349,7 @@ def cache_counts() -> Dict[str, int]:
         guides = [st["built"] for st in _state.values() if st.get("built")]
         return {"guides": len(guides),
                 "channels": sum(len(g.get("channels", ())) for g in guides),
+                "schedule_days": sum(len(days) for g in guides for days in list(g.get("days", {}).values())),
                 "scheduled_channels": sum(len(g.get("days", ())) for g in guides),
                 "building": sum(_alive(st) for st in _state.values())}
 
