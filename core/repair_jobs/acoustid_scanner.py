@@ -1099,6 +1099,13 @@ class AcoustIDScannerJob(RepairJob):
         file_id = int((expected or {}).get("lib2_file_id") or 0)
         conn = context.db._get_connection()
         try:
+            # the history projection first: it finds the row with a filename
+            # LIKE that reads the whole library_history table (10 s on a big
+            # library), and once the lib2 row is written that read held the
+            # write lock. Its own reads come before its writes
+            if status:
+                self._project_status_to_history(
+                    conn, fpath, db_path, status, expected or {})
             if file_id:
                 assignments, params = [], []
                 if status:
@@ -1120,9 +1127,6 @@ class AcoustIDScannerJob(RepairJob):
                     "updated_at=CURRENT_TIMESTAMP WHERE id=?",
                     (*params, file_id),
                 )
-            if status:
-                self._project_status_to_history(
-                    conn, fpath, db_path, status, expected or {})
             conn.commit()
         finally:
             conn.close()
