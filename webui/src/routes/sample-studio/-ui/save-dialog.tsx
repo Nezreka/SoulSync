@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type {
   RenderFx,
@@ -55,6 +56,7 @@ export function SaveDialog({
   fx,
   onSaved,
 }: SaveDialogProps) {
+  const { t } = useTranslation();
   const [name, setName] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
@@ -111,7 +113,11 @@ export function SaveDialog({
       // Play on the next tick so the <audio> picks up the new src.
       window.setTimeout(() => void audioRef.current?.play().catch(() => {}), 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Preview failed');
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('sampleStudio.save.previewFailed', { defaultValue: 'Preview failed' }),
+      );
     } finally {
       setAuditioning(false);
     }
@@ -137,14 +143,25 @@ export function SaveDialog({
       onSaved(entry);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Save failed');
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('sampleStudio.save.saveFailed', { defaultValue: 'Save failed' }),
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const fxBits: string[] = [];
-  if (stem) fxBits.push(`${STEM_LABEL[stem]} stem`);
+  if (stem) {
+    fxBits.push(
+      i18nT('sampleStudio.common.stemRecipe', {
+        defaultValue: '{{stem}} stem',
+        stem: STEM_LABEL[stem],
+      }),
+    );
+  }
   if (Math.abs(pitchSt) >= 0.01) fxBits.push(`${pitchSt > 0 ? '+' : ''}${pitchSt} st`);
   if (targetBpm != null) fxBits.push(`→ ${targetBpm} BPM`);
   const renderBits = describeRenderParams(fx);
@@ -158,12 +175,14 @@ export function SaveDialog({
       }}
       viewportClassName={styles.dialogOverlay}
       className={styles.dialog}
-      aria-label="Save chop"
+      aria-label={t('sampleStudio.common.saveChop', { defaultValue: 'Save chop' })}
     >
-      <h3 className={styles.dialogTitle}>Save chop</h3>
+      <h3 className={styles.dialogTitle}>
+        {t('sampleStudio.common.saveChop', { defaultValue: 'Save chop' })}
+      </h3>
 
       <label className={styles.dialogField}>
-        <span>Name</span>
+        <span>{t('sampleStudio.save.name', { defaultValue: 'Name' })}</span>
         <input
           type="text"
           value={name}
@@ -174,15 +193,18 @@ export function SaveDialog({
       </label>
 
       <div className={styles.dialogField}>
-        <span>Tags</span>
+        <span>{t('sampleStudio.save.tags', { defaultValue: 'Tags' })}</span>
         <div className={styles.tagRow}>
-          {tags.map((t) => (
-            <span key={t} className={styles.tagChip}>
-              {t}
+          {tags.map((tag) => (
+            <span key={tag} className={styles.tagChip}>
+              {tag}
               <button
                 type="button"
-                onClick={() => setTags(tags.filter((x) => x !== t))}
-                aria-label={`Remove tag ${t}`}
+                onClick={() => setTags(tags.filter((x) => x !== tag))}
+                aria-label={t('sampleStudio.save.removeTag', {
+                  defaultValue: 'Remove tag {{tag}}',
+                  tag,
+                })}
               >
                 ×
               </button>
@@ -191,7 +213,7 @@ export function SaveDialog({
           <input
             type="text"
             value={tagInput}
-            placeholder="add a tag…"
+            placeholder={t('sampleStudio.save.tagPlaceholder', { defaultValue: 'add a tag…' })}
             onChange={(e) => setTagInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -205,7 +227,7 @@ export function SaveDialog({
       </div>
 
       <label className={styles.dialogField}>
-        <span>Format</span>
+        <span>{t('sampleStudio.save.format', { defaultValue: 'Format' })}</span>
         <select
           value={format}
           onChange={(e) => setFormat(e.target.value as StashFormat)}
@@ -220,17 +242,26 @@ export function SaveDialog({
       </label>
 
       <label className={styles.dialogField}>
-        <span>Folder</span>
+        <span>{t('sampleStudio.save.folder', { defaultValue: 'Folder' })}</span>
         <select
           value={selectedFolder ?? ''}
           onChange={(e) => setFolder(e.target.value || null)}
           className={styles.dialogInput}
           disabled={foldersQuery.isLoading || folders.length === 0}
-          title="Which sample folder this chop is saved to (Settings → Library → Folders → Sample Studio Folders)"
+          title={t('sampleStudio.save.folderHint', {
+            defaultValue:
+              'Which sample folder this chop is saved to (Settings → Library → Folders → Sample Studio Folders)',
+          })}
         >
-          {foldersQuery.isLoading && <option value="">Loading folders…</option>}
+          {foldersQuery.isLoading && (
+            <option value="">
+              {t('sampleStudio.save.loadingFolders', { defaultValue: 'Loading folders…' })}
+            </option>
+          )}
           {!foldersQuery.isLoading && folders.length === 0 && (
-            <option value="">Default folder</option>
+            <option value="">
+              {t('sampleStudio.save.defaultFolder', { defaultValue: 'Default folder' })}
+            </option>
           )}
           {folders.map((f) => (
             <option key={f} value={f}>
@@ -241,8 +272,9 @@ export function SaveDialog({
       </label>
 
       <div className={styles.statusLine}>
-        {track.title || 'Untitled'} · {formatTime(start)} → {formatTime(end)} (
-        {formatTime(Math.max(0, end - start))}){fxBits.length > 0 ? ` · ${fxBits.join(' · ')}` : ''}
+        {track.title || i18nT('common.state.untitled', { defaultValue: 'Untitled' })} ·{' '}
+        {formatTime(start)} → {formatTime(end)} ({formatTime(Math.max(0, end - start))})
+        {fxBits.length > 0 ? ` · ${fxBits.join(' · ')}` : ''}
       </div>
 
       {error && (
@@ -259,11 +291,13 @@ export function SaveDialog({
           disabled={auditioning}
         >
           <SpeakerIcon size={14} />
-          {auditioning ? 'Rendering…' : 'Audition'}
+          {auditioning
+            ? t('sampleStudio.save.rendering', { defaultValue: 'Rendering…' })
+            : t('sampleStudio.save.audition', { defaultValue: 'Audition' })}
         </button>
         <span style={{ flex: 1 }} />
         <button type="button" className={styles.transportBtn} onClick={onClose}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -273,7 +307,9 @@ export function SaveDialog({
           disabled={saving || !name.trim()}
         >
           <SaveIcon size={14} />
-          {saving ? 'Saving…' : 'Save to stash'}
+          {saving
+            ? t('common.state.saving', { defaultValue: 'Saving…' })
+            : t('sampleStudio.save.saveToStash', { defaultValue: 'Save to stash' })}
         </button>
       </div>
 

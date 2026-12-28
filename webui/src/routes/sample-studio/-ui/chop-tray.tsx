@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { SamplePeaks } from '../-sample-studio.types';
 
 import { formatTime, slicesFromOnsets, suggestChops } from '../-sample-studio.helpers';
@@ -39,6 +41,7 @@ export function ChopTray({
   onMergeSlices,
   onUseSuggestion,
 }: ChopTrayProps) {
+  const { t } = useTranslation();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [showAll, setShowAll] = useState(false);
 
@@ -85,7 +88,7 @@ export function ChopTray({
     <div className={styles.chopTray}>
       <div className={styles.chopTrayHeader}>
         <span>
-          Suggested chops{' '}
+          {t('sampleStudio.chopTray.suggestedTitle', { defaultValue: 'Suggested chops' })}{' '}
           {suggestions.length > 0 && (
             <span className={styles.resultCount}>{suggestions.length}</span>
           )}
@@ -98,23 +101,33 @@ export function ChopTray({
             onClick={() => loudest && onUseSuggestion(loudest.start, loudest.end)}
             title={
               bpm == null
-                ? 'Needs the track’s tempo to count bars'
-                : 'Top pick by energy × transient density — the loudest 8-bar stretch, not a music-theory verdict'
+                ? t('sampleStudio.chopTray.loudestNoTempo', {
+                    defaultValue: 'Needs the track’s tempo to count bars',
+                  })
+                : t('sampleStudio.chopTray.loudestHint', {
+                    defaultValue:
+                      'Top pick by energy × transient density — the loudest 8-bar stretch, not a music-theory verdict',
+                  })
             }
           >
             <BoltIcon size={14} />
-            Loudest 8 bars
+            {t('sampleStudio.chopTray.loudest', { defaultValue: 'Loudest 8 bars' })}
           </button>
         </span>
       </div>
       {!analysisReady ? (
         <div className={styles.emptyHint}>
-          Suggestions land with the analysis — meanwhile the waveform above is ready to chop by ear.
+          {t('sampleStudio.chopTray.waiting', {
+            defaultValue:
+              'Suggestions land with the analysis — meanwhile the waveform above is ready to chop by ear.',
+          })}
         </div>
       ) : suggestions.length === 0 ? (
         <div className={styles.emptyHint}>
-          No strong candidates in this track — set the region by ear, or open all transient slices
-          below.
+          {t('sampleStudio.chopTray.noCandidates', {
+            defaultValue:
+              'No strong candidates in this track — set the region by ear, or open all transient slices below.',
+          })}
         </div>
       ) : (
         <>
@@ -133,7 +146,12 @@ export function ChopTray({
                     onUseSuggestion(s.start, s.end);
                   }
                 }}
-                title={`${s.label} (${formatTime(s.start)} → ${formatTime(s.end)}) — click to make it the loop region`}
+                title={t('sampleStudio.chopTray.chipTitle', {
+                  defaultValue: '{{label}} ({{from}} → {{to}}) — click to make it the loop region',
+                  label: s.label,
+                  from: formatTime(s.start),
+                  to: formatTime(s.end),
+                })}
               >
                 <span className={styles.chopChipTime}>{s.label}</span>
                 <button
@@ -143,8 +161,14 @@ export function ChopTray({
                     e.stopPropagation();
                     onAuditionSlice(s.start, s.end);
                   }}
-                  title={`Audition ${s.label} with current pitch/tempo`}
-                  aria-label={`Audition ${s.label}`}
+                  title={t('sampleStudio.chopTray.auditionTitle', {
+                    defaultValue: 'Audition {{label}} with current pitch/tempo',
+                    label: s.label,
+                  })}
+                  aria-label={t('sampleStudio.chopTray.auditionAria', {
+                    defaultValue: 'Audition {{label}}',
+                    label: s.label,
+                  })}
                 >
                   <PlayIcon size={10} />
                 </button>
@@ -152,8 +176,10 @@ export function ChopTray({
             ))}
           </div>
           <div className={styles.emptyHint}>
-            Click a suggestion to loop it, or press play on one to hear it first with your current
-            pitch, tempo and FX.
+            {t('sampleStudio.chopTray.hint', {
+              defaultValue:
+                'Click a suggestion to loop it, or press play on one to hear it first with your current pitch, tempo and FX.',
+            })}
           </div>
         </>
       )}
@@ -164,13 +190,18 @@ export function ChopTray({
         onClick={() => setShowAll((v) => !v)}
         aria-expanded={showAll}
       >
-        <ChevronIcon open={showAll} /> All transient slices ({slices.length})
+        <ChevronIcon open={showAll} />{' '}
+        {t('sampleStudio.chopTray.allSlices', {
+          defaultValue: 'All transient slices ({{count}})',
+          count: slices.length,
+        })}
       </button>
       {showAll && (
         <>
           <div className={styles.chopTrayHeader}>
             <span>
-              Transient slices <span className={styles.resultCount}>{slices.length}</span>
+              {t('sampleStudio.chopTray.transientSlices', { defaultValue: 'Transient slices' })}{' '}
+              <span className={styles.resultCount}>{slices.length}</span>
             </span>
             <span className={styles.chopActions}>
               <button
@@ -178,9 +209,16 @@ export function ChopTray({
                 className={styles.transportBtn}
                 disabled={selected.size === 0}
                 onClick={merge}
-                title="Set the loop region to the selected slices"
+                title={t('sampleStudio.chopTray.mergeHint', {
+                  defaultValue: 'Set the loop region to the selected slices',
+                })}
               >
-                Merge {selected.size > 0 ? `(${selected.size})` : ''} → loop
+                {selected.size > 0
+                  ? t('sampleStudio.chopTray.mergeLoop', {
+                      defaultValue: 'Merge ({{count}}) → loop',
+                      count: selected.size,
+                    })
+                  : t('sampleStudio.chopTray.mergeLoopEmpty', { defaultValue: 'Merge  → loop' })}
               </button>
               <button
                 type="button"
@@ -188,12 +226,16 @@ export function ChopTray({
                 disabled={selected.size === 0}
                 onClick={() => setSelected(new Set())}
               >
-                Clear
+                {t('sampleStudio.chopTray.clear', { defaultValue: 'Clear' })}
               </button>
             </span>
           </div>
           {slices.length === 0 ? (
-            <div className={styles.emptyHint}>No slices in the current region.</div>
+            <div className={styles.emptyHint}>
+              {t('sampleStudio.chopTray.noSlices', {
+                defaultValue: 'No slices in the current region.',
+              })}
+            </div>
           ) : (
             <div className={styles.chopList}>
               {slices.map((s, i) => (
@@ -210,7 +252,11 @@ export function ChopTray({
                       toggle(i);
                     }
                   }}
-                  title={`${formatTime(s.start)} → ${formatTime(s.end)} — click to select`}
+                  title={t('sampleStudio.chopTray.sliceTitle', {
+                    defaultValue: '{{from}} → {{to}} — click to select',
+                    from: formatTime(s.start),
+                    to: formatTime(s.end),
+                  })}
                 >
                   <span className={styles.chopChipTime}>
                     {formatTime(s.start)}–{formatTime(s.end)}
@@ -222,8 +268,16 @@ export function ChopTray({
                       e.stopPropagation();
                       onAuditionSlice(s.start, s.end);
                     }}
-                    title={`Audition ${formatTime(s.start)} → ${formatTime(s.end)} with current pitch/tempo`}
-                    aria-label={`Audition ${formatTime(s.start)} to ${formatTime(s.end)}`}
+                    title={t('sampleStudio.chopTray.sliceAuditionTitle', {
+                      defaultValue: 'Audition {{from}} → {{to}} with current pitch/tempo',
+                      from: formatTime(s.start),
+                      to: formatTime(s.end),
+                    })}
+                    aria-label={t('sampleStudio.chopTray.sliceAuditionAria', {
+                      defaultValue: 'Audition {{from}} to {{to}}',
+                      from: formatTime(s.start),
+                      to: formatTime(s.end),
+                    })}
                   >
                     <PlayIcon size={10} />
                   </button>
@@ -232,8 +286,10 @@ export function ChopTray({
             </div>
           )}
           <div className={styles.emptyHint}>
-            Slices follow the detected transients. Press play to hear one, select several, then
-            merge them into the loop.
+            {t('sampleStudio.chopTray.slicesHint', {
+              defaultValue:
+                'Slices follow the detected transients. Press play to hear one, select several, then merge them into the loop.',
+            })}
           </div>
         </>
       )}

@@ -1,3 +1,5 @@
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { StashEntry } from '../-sample-studio.types';
 
 import { stashExportUrl } from '../-sample-studio.api';
@@ -20,7 +22,14 @@ function fxLabel(entry: StashEntry): string {
   if (Math.abs(entry.pitch_st) >= 0.01)
     bits.push(`${entry.pitch_st > 0 ? '+' : ''}${entry.pitch_st} st`);
   if (entry.target_bpm != null) bits.push(`→ ${entry.target_bpm} BPM`);
-  if (entry.stem) bits.push(`${STEM_LABEL[entry.stem] ?? entry.stem} stem`);
+  if (entry.stem) {
+    bits.push(
+      i18nT('sampleStudio.common.stemRecipe', {
+        defaultValue: '{{stem}} stem',
+        stem: STEM_LABEL[entry.stem] ?? entry.stem,
+      }),
+    );
+  }
   bits.push(...describeRenderParams(fxFromStashEntry(entry)));
   return bits.join(' · ');
 }
@@ -34,33 +43,49 @@ export function StashPanel({
   onDelete,
   onRestore,
 }: StashPanelProps) {
+  const { t } = useTranslation();
   return (
     <div className={styles.stashPanel}>
       <div className={styles.panelHeader}>
         <span>
-          Sample Stash <span className={styles.resultCount}>{entries?.length ?? 0}</span>
+          {t('sampleStudio.stash.title', { defaultValue: 'Sample Stash' })}{' '}
+          <span className={styles.resultCount}>{entries?.length ?? 0}</span>
         </span>
         {entries && entries.length > 0 && (
           <a className={styles.transportBtn} href={stashExportUrl()} download>
             <DownloadIcon size={14} />
-            Export ZIP
+            {t('sampleStudio.stash.exportZip', { defaultValue: 'Export ZIP' })}
           </a>
         )}
       </div>
 
       <div className={styles.scroll}>
-        {isLoading && <div className={styles.statusLine}>Loading stash…</div>}
+        {isLoading && (
+          <div className={styles.statusLine}>
+            {t('sampleStudio.stash.loading', { defaultValue: 'Loading stash…' })}
+          </div>
+        )}
         {error && (
           <div className={styles.statusLine} data-tone="warn">
-            Couldn&apos;t load the stash: {error.message}
+            {t('sampleStudio.stash.loadFailed', {
+              defaultValue: "Couldn't load the stash: {{error}}",
+              error: error.message,
+            })}
           </div>
         )}
 
         {entries && entries.length === 0 && (
           <div className={styles.stashEmpty}>
-            <strong>Nothing stashed yet</strong>
-            Chop something in the editor, hit <b>Save chop</b>, and it lands here as a file plus a
-            bookmark you can re-cut later.
+            <strong>
+              {t('sampleStudio.stash.empty', { defaultValue: 'Nothing stashed yet' })}
+            </strong>
+            {t('sampleStudio.stash.emptyLead', {
+              defaultValue: 'Chop something in the editor, hit ',
+            })}
+            <b>{t('sampleStudio.common.saveChop', { defaultValue: 'Save chop' })}</b>
+            {t('sampleStudio.stash.emptyTail', {
+              defaultValue: ', and it lands here as a file plus a bookmark you can re-cut later.',
+            })}
           </div>
         )}
 
@@ -72,15 +97,25 @@ export function StashPanel({
                   type="button"
                   className={styles.stashPlay}
                   onClick={() => onPlay(entry)}
-                  title={`Play ${entry.name}`}
-                  aria-label={`Play ${entry.name}`}
+                  title={t('sampleStudio.stash.playItem', {
+                    defaultValue: 'Play {{name}}',
+                    name: entry.name,
+                  })}
+                  aria-label={t('sampleStudio.stash.playItem', {
+                    defaultValue: 'Play {{name}}',
+                    name: entry.name,
+                  })}
                 >
                   <PlayIcon size={12} />
                 </button>
                 <div className={styles.stashMeta}>
                   <div className={styles.stashName}>{entry.name}</div>
                   <div className={styles.trackSub}>
-                    {entry.track_title || 'Untitled'} · {entry.artist_name || 'Unknown artist'}
+                    {entry.track_title ||
+                      i18nT('common.state.untitled', { defaultValue: 'Untitled' })}{' '}
+                    ·{' '}
+                    {entry.artist_name ||
+                      i18nT('common.state.unknownArtist', { defaultValue: 'Unknown artist' })}
                   </div>
                   <div className={styles.trackSub}>
                     {formatTime(entry.start_s)}–{formatTime(entry.end_s)} ·{' '}
@@ -102,8 +137,15 @@ export function StashPanel({
                     type="button"
                     className={styles.stashIconBtn}
                     onClick={() => onRestore(entry)}
-                    title={`Re-open “${entry.name}” in the editor with its recipe (region, pitch, tempo, FX)`}
-                    aria-label={`Re-open ${entry.name}`}
+                    title={t('sampleStudio.stash.reopenTitle', {
+                      defaultValue:
+                        'Re-open “{{name}}” in the editor with its recipe (region, pitch, tempo, FX)',
+                      name: entry.name,
+                    })}
+                    aria-label={t('sampleStudio.stash.reopenAria', {
+                      defaultValue: 'Re-open {{name}}',
+                      name: entry.name,
+                    })}
                   >
                     <ReopenIcon size={14} />
                   </button>
@@ -112,8 +154,14 @@ export function StashPanel({
                     className={styles.stashIconBtn}
                     data-tone="danger"
                     onClick={() => onDelete(entry.id)}
-                    title={`Delete ${entry.name}`}
-                    aria-label={`Delete ${entry.name}`}
+                    title={t('sampleStudio.stash.deleteItem', {
+                      defaultValue: 'Delete {{name}}',
+                      name: entry.name,
+                    })}
+                    aria-label={t('sampleStudio.stash.deleteItem', {
+                      defaultValue: 'Delete {{name}}',
+                      name: entry.name,
+                    })}
                   >
                     <TrashIcon size={14} />
                   </button>

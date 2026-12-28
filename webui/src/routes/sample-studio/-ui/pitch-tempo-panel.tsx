@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import styles from './sample-studio-page.module.css';
 
 interface PitchTempoPanelProps {
@@ -28,12 +30,13 @@ export function PitchTempoPanel({
   onModeChange,
   disabled,
 }: PitchTempoPanelProps) {
+  const { t } = useTranslation();
   const isNeutral = Math.abs(pitchSt) < 0.01 && (targetBpm == null || targetBpm === sourceBpm);
 
   return (
     <div className={styles.pitchPanel}>
       <div className={styles.chopTrayHeader}>
-        <span>Pitch &amp; Tempo</span>
+        <span>{t('sampleStudio.pitchTempo.title', { defaultValue: 'Pitch & Tempo' })}</span>
         <span className={styles.chopActions}>
           <button
             type="button"
@@ -42,7 +45,7 @@ export function PitchTempoPanel({
             onClick={() => onModeChange('original')}
             disabled={disabled}
           >
-            Original
+            {t('sampleStudio.pitchTempo.original', { defaultValue: 'Original' })}
           </button>
           <button
             type="button"
@@ -50,16 +53,24 @@ export function PitchTempoPanel({
             data-on={mode === 'preview'}
             onClick={() => onModeChange('preview')}
             disabled={disabled || isNeutral}
-            title={isNeutral ? 'Move pitch or tempo first' : 'Hear the processed version'}
+            title={
+              isNeutral
+                ? t('sampleStudio.pitchTempo.moveFirst', {
+                    defaultValue: 'Move pitch or tempo first',
+                  })
+                : t('sampleStudio.pitchTempo.hearProcessed', {
+                    defaultValue: 'Hear the processed version',
+                  })
+            }
           >
-            Processed
+            {t('sampleStudio.pitchTempo.processed', { defaultValue: 'Processed' })}
           </button>
         </span>
       </div>
 
       <div className={styles.pitchRow}>
         <label className={styles.pitchLabel}>
-          Pitch
+          {t('sampleStudio.pitchTempo.pitch', { defaultValue: 'Pitch' })}
           <input
             type="range"
             min={-12}
@@ -77,15 +88,15 @@ export function PitchTempoPanel({
           className={styles.transportBtn}
           disabled={disabled || pitchSt === 0}
           onClick={() => onParamsChange(0, targetBpm)}
-          title="Reset pitch"
+          title={t('sampleStudio.pitchTempo.resetPitchTitle', { defaultValue: 'Reset pitch' })}
         >
-          Reset
+          {t('sampleStudio.common.reset', { defaultValue: 'Reset' })}
         </button>
       </div>
 
       <div className={styles.pitchRow}>
         <label className={styles.pitchLabel}>
-          Target BPM
+          {t('sampleStudio.pitchTempo.targetBpm', { defaultValue: 'Target BPM' })}
           <input
             type="number"
             min={20}
@@ -102,27 +113,46 @@ export function PitchTempoPanel({
           />
         </label>
         <span className={styles.pitchValue}>
-          {sourceBpm ? `from ${sourceBpm.toFixed(1)}` : 'BPM unknown — analyze first'}
+          {sourceBpm
+            ? t('sampleStudio.pitchTempo.fromBpm', {
+                defaultValue: 'from {{bpm}}',
+                bpm: sourceBpm.toFixed(1),
+              })
+            : t('sampleStudio.pitchTempo.bpmUnknown', {
+                defaultValue: 'BPM unknown — analyze first',
+              })}
         </span>
         <button
           type="button"
           className={styles.transportBtn}
           disabled={disabled || !sourceBpm || targetBpm === sourceBpm}
           onClick={() => onParamsChange(pitchSt, sourceBpm)}
-          title="Reset tempo"
+          title={t('sampleStudio.pitchTempo.resetTempoTitle', { defaultValue: 'Reset tempo' })}
         >
-          Reset
+          {t('sampleStudio.common.reset', { defaultValue: 'Reset' })}
         </button>
       </div>
 
       <div className={styles.statusLine}>
         {rendering
-          ? 'Rendering preview…'
+          ? t('sampleStudio.pitchTempo.rendering', { defaultValue: 'Rendering preview…' })
           : previewEngine
-            ? `Preview rendered (${previewEngine === 'rubberband' ? 'Rubber Band' : 'fast preview engine'}) — final saves use the quality engine`
+            ? t('sampleStudio.pitchTempo.rendered', {
+                defaultValue: 'Preview rendered ({{engine}}) — final saves use the quality engine',
+                engine:
+                  previewEngine === 'rubberband'
+                    ? 'Rubber Band'
+                    : t('sampleStudio.pitchTempo.fastEngine', {
+                        defaultValue: 'fast preview engine',
+                      }),
+              })
             : isNeutral
-              ? 'Move pitch or tempo to hear a processed preview'
-              : 'Processed preview ready — toggle above to compare'}
+              ? t('sampleStudio.pitchTempo.moveToPreview', {
+                  defaultValue: 'Move pitch or tempo to hear a processed preview',
+                })
+              : t('sampleStudio.pitchTempo.previewReady', {
+                  defaultValue: 'Processed preview ready — toggle above to compare',
+                })}
       </div>
     </div>
   );

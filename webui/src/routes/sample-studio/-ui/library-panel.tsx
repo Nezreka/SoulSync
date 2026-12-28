@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
 import { Skeleton } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { StudioFilters, StudioTrack, TrackId } from '../-sample-studio.types';
 
@@ -21,26 +22,81 @@ interface LibraryPanelProps {
 }
 
 const QUALITY_OPTIONS = [
-  { key: 'all', label: 'Quality' },
-  { key: 'hires', label: 'Hi-Res 24-bit' },
-  { key: 'lossless', label: 'Lossless 16-bit+' },
-  { key: 'high', label: '320 kbps+' },
-  { key: 'other', label: 'Standard' },
+  {
+    key: 'all',
+    get label() {
+      return i18nT('sampleStudio.library.qualityAll', { defaultValue: 'Quality' });
+    },
+  },
+  {
+    key: 'hires',
+    get label() {
+      return QUALITY_TIER_LABEL.hires;
+    },
+  },
+  {
+    key: 'lossless',
+    get label() {
+      return QUALITY_TIER_LABEL.lossless;
+    },
+  },
+  {
+    key: 'high',
+    get label() {
+      return QUALITY_TIER_LABEL.high;
+    },
+  },
+  {
+    key: 'other',
+    get label() {
+      return QUALITY_TIER_LABEL.other;
+    },
+  },
 ] as const;
 
 const TEMPO_OPTIONS = [
-  { key: 'all', label: 'Tempo' },
-  { key: 'slow', label: 'Under 100 BPM' },
+  {
+    key: 'all',
+    get label() {
+      return i18nT('sampleStudio.library.tempoAll', { defaultValue: 'Tempo' });
+    },
+  },
+  {
+    key: 'slow',
+    get label() {
+      return i18nT('sampleStudio.library.tempoSlow', { defaultValue: 'Under 100 BPM' });
+    },
+  },
   { key: 'mid', label: '100–120 BPM' },
   { key: 'fast', label: '120–140 BPM' },
   { key: 'fastest', label: '140+ BPM' },
 ] as const;
 
 const LENGTH_OPTIONS = [
-  { key: 'all', label: 'Length' },
-  { key: 'short', label: 'Under 2 min' },
-  { key: 'medium', label: '2–5 min' },
-  { key: 'long', label: '5+ min' },
+  {
+    key: 'all',
+    get label() {
+      return i18nT('sampleStudio.library.lengthAll', { defaultValue: 'Length' });
+    },
+  },
+  {
+    key: 'short',
+    get label() {
+      return i18nT('sampleStudio.library.lengthShort', { defaultValue: 'Under 2 min' });
+    },
+  },
+  {
+    key: 'medium',
+    get label() {
+      return i18nT('sampleStudio.library.lengthMedium', { defaultValue: '2–5 min' });
+    },
+  },
+  {
+    key: 'long',
+    get label() {
+      return i18nT('sampleStudio.library.lengthLong', { defaultValue: '5+ min' });
+    },
+  },
 ] as const;
 
 /** One compact filter: a native select styled as a pill, amber once set. */
@@ -90,6 +146,7 @@ export function LibraryPanel({
   selectedId,
   onSelect,
 }: LibraryPanelProps) {
+  const { t } = useTranslation();
   const filtersActive =
     filters.quality !== 'all' || filters.tempo !== 'all' || filters.length !== 'all';
   const filtered = useMemo(() => {
@@ -113,33 +170,44 @@ export function LibraryPanel({
   return (
     <div className={styles.column}>
       <div className={styles.columnHeader}>
-        <span>Library</span>
-        <span className={styles.resultCount}>{filtered.length} tracks</span>
+        <span>{t('sampleStudio.library.title', { defaultValue: 'Library' })}</span>
+        <span className={styles.resultCount}>
+          {t('sampleStudio.library.resultCount', {
+            count: filtered.length,
+            defaultValue: '{{count}} tracks',
+          })}
+        </span>
       </div>
       <div className={styles.searchRow}>
         <input
           className={styles.searchInput}
           type="search"
-          placeholder="Search your library…"
+          placeholder={t('sampleStudio.library.searchPlaceholder', {
+            defaultValue: 'Search your library…',
+          })}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          aria-label="Search library"
+          aria-label={t('sampleStudio.library.searchAria', { defaultValue: 'Search library' })}
         />
-        <div className={styles.filterSelects} role="group" aria-label="Filters">
+        <div
+          className={styles.filterSelects}
+          role="group"
+          aria-label={t('sampleStudio.library.filters', { defaultValue: 'Filters' })}
+        >
           <FilterSelect
-            label="Quality"
+            label={t('sampleStudio.library.qualityAll', { defaultValue: 'Quality' })}
             value={filters.quality}
             options={QUALITY_OPTIONS}
             onChange={(quality) => onFiltersChange({ ...filters, quality })}
           />
           <FilterSelect
-            label="Tempo"
+            label={t('sampleStudio.library.tempoAll', { defaultValue: 'Tempo' })}
             value={filters.tempo}
             options={TEMPO_OPTIONS}
             onChange={(tempo) => onFiltersChange({ ...filters, tempo })}
           />
           <FilterSelect
-            label="Length"
+            label={t('sampleStudio.library.lengthAll', { defaultValue: 'Length' })}
             value={filters.length}
             options={LENGTH_OPTIONS}
             onChange={(length) => onFiltersChange({ ...filters, length })}
@@ -150,7 +218,7 @@ export function LibraryPanel({
               className={styles.filterReset}
               onClick={() => onFiltersChange(DEFAULT_FILTERS)}
             >
-              Reset
+              {t('sampleStudio.common.reset', { defaultValue: 'Reset' })}
             </button>
           )}
         </div>
@@ -164,29 +232,39 @@ export function LibraryPanel({
           </>
         ) : searchError && !isLoading ? (
           <div className={styles.emptyHint}>
-            Search failed — check your connection and try again.
+            {t('sampleStudio.library.searchFailed', {
+              defaultValue: 'Search failed — check your connection and try again.',
+            })}
           </div>
         ) : filtered.length === 0 ? (
           <div className={styles.emptyHint}>
             {query.trim()
-              ? 'No tracks match. Try a different search or loosen the filters.'
-              : 'Type to search your library — or pick from your recently added tracks.'}
+              ? t('sampleStudio.library.emptyNoMatch', {
+                  defaultValue: 'No tracks match. Try a different search or loosen the filters.',
+                })
+              : t('sampleStudio.library.emptyHint', {
+                  defaultValue:
+                    'Type to search your library — or pick from your recently added tracks.',
+                })}
           </div>
         ) : (
-          filtered.map((t) => {
-            const tier = qualityTier(t.bitrate, t.file_path);
+          filtered.map((track) => {
+            const tier = qualityTier(track.bitrate, track.file_path);
             return (
               <button
-                key={t.id}
+                key={track.id}
                 type="button"
                 className={styles.trackRow}
-                data-selected={selectedId === t.id}
-                onClick={() => onSelect(t)}
+                data-selected={selectedId === track.id}
+                onClick={() => onSelect(track)}
               >
                 <span className={styles.trackMeta}>
-                  <span className={styles.trackTitle}>{t.title || 'Untitled'}</span>
+                  <span className={styles.trackTitle}>
+                    {track.title || i18nT('common.state.untitled', { defaultValue: 'Untitled' })}
+                  </span>
                   <span className={styles.trackSub}>
-                    {[t.artist_name, t.album_title].filter(Boolean).join(' · ') || 'Unknown artist'}
+                    {[track.artist_name, track.album_title].filter(Boolean).join(' · ') ||
+                      i18nT('common.state.unknownArtist', { defaultValue: 'Unknown artist' })}
                   </span>
                 </span>
                 {tier !== 'unknown' && (

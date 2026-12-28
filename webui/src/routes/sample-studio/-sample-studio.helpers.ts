@@ -3,6 +3,8 @@
  * unit-testable (-sample-studio.helpers.test.ts).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { DelayParams, RenderFx, SampleKey, StashEntry } from './-sample-studio.types';
 
 /** "m:ss.t" — 83.456 -> "1:23.5" */
@@ -144,10 +146,17 @@ export function qualityTier(
 }
 
 export const QUALITY_TIER_LABEL: Record<Exclude<QualityTier, 'unknown'>, string> = {
-  hires: 'Hi-Res 24-bit',
-  lossless: 'Lossless 16-bit+',
+  get hires() {
+    return i18nT('sampleStudio.helpers.qualityHires', { defaultValue: 'Hi-Res 24-bit' });
+  },
+  get lossless() {
+    return i18nT('sampleStudio.helpers.qualityLossless', { defaultValue: 'Lossless 16-bit+' });
+  },
+  // a pure rate token — no translatable word, so it stays the one plain string
   high: '320 kbps+',
-  other: 'Standard',
+  get other() {
+    return i18nT('sampleStudio.helpers.qualityStandard', { defaultValue: 'Standard' });
+  },
 };
 
 /** Tempo bucket label for a BPM, used by the tempo filter. */
@@ -178,7 +187,9 @@ export function formatKeyBpm(
   let keyPart: string | null = null;
   if (key && typeof key.name === 'string' && key.name.length > 0) {
     keyPart =
-      typeof key.confidence === 'number' && key.confidence < 0.5 ? 'key uncertain' : key.name;
+      typeof key.confidence === 'number' && key.confidence < 0.5
+        ? i18nT('sampleStudio.helpers.keyUncertain', { defaultValue: 'key uncertain' })
+        : key.name;
   }
   const bpmPart =
     typeof bpm === 'number' && Number.isFinite(bpm) && bpm > 0 ? `${bpm.toFixed(1)} BPM` : null;
@@ -244,10 +255,15 @@ export function slicesFromOnsets(
 
 /** Auto-suggested chop name: "Track Title · 0:12 chop" style. */
 export function suggestChopName(trackTitle: string | null | undefined, startS: number): string {
-  const title = (trackTitle || 'Untitled').trim() || 'Untitled';
+  const untitled = i18nT('common.state.untitled', { defaultValue: 'Untitled' });
+  const title = (trackTitle || untitled).trim() || untitled;
   const total = Math.max(0, Math.round(startS));
   const stamp = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-  return `${title} · ${stamp} chop`;
+  return i18nT('sampleStudio.helpers.chopName', {
+    defaultValue: '{{title}} · {{stamp}} chop',
+    title,
+    stamp,
+  });
 }
 
 export interface SuggestedChop {
@@ -329,7 +345,11 @@ export function suggestChops(opts: SuggestChopsOptions): SuggestedChop[] {
       candidates.push({
         start,
         end,
-        label: `Bars ${b}–${lastBar}`,
+        label: i18nT('sampleStudio.helpers.barsRange', {
+          defaultValue: 'Bars {{from}}–{{to}}',
+          from: b,
+          to: lastBar,
+        }),
         score: energy * (1 + density / 4),
         key: b,
       });
@@ -375,14 +395,35 @@ export function suggestChops(opts: SuggestChopsOptions): SuggestedChop[] {
  */
 export function describeRenderParams(fx: RenderFx): string[] {
   const bits: string[] = [];
-  if (fx.normalize) bits.push('peak normalize');
-  if (fx.reverse) bits.push('reversed');
-  bits.push(`${fx.fadeMs} ms fade`);
-  if (fx.space != null) bits.push(`${fx.space} s space`);
+  if (fx.normalize) {
+    bits.push(i18nT('sampleStudio.helpers.fxNormalize', { defaultValue: 'peak normalize' }));
+  }
+  if (fx.reverse) {
+    bits.push(i18nT('sampleStudio.helpers.fxReversed', { defaultValue: 'reversed' }));
+  }
+  bits.push(
+    i18nT('sampleStudio.helpers.fxFade', {
+      defaultValue: '{{ms}} ms fade',
+      ms: fx.fadeMs,
+    }),
+  );
+  if (fx.space != null) {
+    bits.push(
+      i18nT('sampleStudio.helpers.fxSpace', {
+        defaultValue: '{{seconds}} s space',
+        seconds: fx.space,
+      }),
+    );
+  }
   if (fx.delay != null) {
     const d: DelayParams = fx.delay;
     bits.push(
-      `${d.time} delay (fb ${Math.round(d.feedback * 100)}%, mix ${Math.round(d.mix * 100)}%)`,
+      i18nT('sampleStudio.helpers.fxDelay', {
+        defaultValue: '{{time}} delay (fb {{feedback}}%, mix {{mix}}%)',
+        time: d.time,
+        feedback: Math.round(d.feedback * 100),
+        mix: Math.round(d.mix * 100),
+      }),
     );
   }
   return bits;
