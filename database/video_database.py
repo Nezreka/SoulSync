@@ -16386,15 +16386,17 @@ class VideoDatabase:
                         sargs = list(seasons)
                     base = ("FROM video_wishlist WHERE kind='episode' AND profile_id=? AND tmdb_id=?"
                             + sfilter)
-                    wanted = conn.execute(
-                        f"SELECT COUNT(*) {base} AND {open_} AND NOT {has_ep_file}",
-                        [pid, tid, *sargs]).fetchone()[0]
-                    upgrading = conn.execute(
-                        f"SELECT COUNT(*) {base} AND {open_} AND {has_ep_file}",
-                        [pid, tid, *sargs]).fetchone()[0]
-                    failed = conn.execute(
-                        f"SELECT COUNT(*) {base} AND status='failed' AND NOT {has_ep_file}",
-                        [pid, tid, *sargs]).fetchone()[0]
+                    # One scan of this profile's wishes, checking the library
+                    # once per outstanding episode even for upgrade searches.
+                    wanted, upgrading, failed = conn.execute(
+                        f"""WITH wishes AS MATERIALIZED (
+                                SELECT status, {has_ep_file} AS owned
+                                {base} AND status != 'downloaded'
+                            )
+                            SELECT COUNT(*) FILTER (WHERE {open_} AND NOT owned),
+                                   COUNT(*) FILTER (WHERE {open_} AND owned),
+                                   COUNT(*) FILTER (WHERE status='failed' AND NOT owned)
+                            FROM wishes""", [pid, tid, *sargs]).fetchone()
                     efilter = (" AND e.season_number IN (%s)" % ",".join("?" * len(seasons))
                                if seasons else "")
                     owned = conn.execute(
@@ -16444,36 +16446,68 @@ class VideoDatabase:
 
     def request_search_state(self, kind, tmdb_id, *, profile_id, season_number=None,
                              episode_number=None) -> dict:
-        """one request's wishlist rows that are still wanted, summed up for the
-        Requests page (#2467): how many, how many aren't out yet, the most
-        fruitless searches in a row, the last search, and the newest reason a
-        found release was turned down."""
-        wk = "movie" if kind == "movie" else "episode"
-        where = ("kind=? AND tmdb_id=? AND profile_id=? AND awaiting_selection=0 "
-                 "AND status NOT IN ('downloaded','failed')")
-        args: list = [wk, int(tmdb_id), int(profile_id)]
-        if kind == "episode":
-            where += " AND season_number=? AND episode_number=?"
-            args += [int(season_number or 0), int(episode_number or 0)]
+        """Search progress for a single title, using the same rules as the page."""
+        return self.request_search_states([{
+            "kind": kind, "tmdb_id": tmdb_id, "profile_id": profile_id,
+            "season_number": season_number, "episode_number": episode_number,
+        }])[0]
+
+    def request_search_states(self, rows) -> list:
+        """One checkout per page. Keep the request position, including duplicates.
+
+        Separate the three shapes so SQLite can use the movie and episode
+        partial indexes, including both episode coordinates for a single ask.
+        A show's search history, as before, covers the whole show's open wishes.
+        """
+        groups = {"movie": [], "show": [], "episode": []}
+        results = []
+        for i, row in enumerate(rows):
+            results.append({})
+            kind = row["kind"] if row["kind"] in ("movie", "episode") else "show"
+            groups[kind].append((i, int(row.get("profile_id") or 1), int(row["tmdb_id"]),
+                                 int(row.get("season_number") or 0) if kind == "episode" else 0,
+                                 int(row.get("episode_number") or 0) if kind == "episode" else 0))
+        if not results:
+            return results
         conn = self._get_connection()
         try:
-            row = conn.execute(
-                "SELECT COUNT(*) AS wanted, "
-                "COALESCE(SUM(CASE WHEN status='monitored' OR (kind='episode' AND air_date IS NOT NULL "
-                "  AND air_date != '' AND date(air_date) > date('now')) THEN 1 ELSE 0 END), 0) AS unreleased, "
-                "COALESCE(MAX(search_attempts), 0) AS searches, MAX(last_search_at) AS last_search_at "
-                "FROM video_wishlist WHERE " + where, args).fetchone()
-            why = conn.execute(
-                "SELECT last_refusal FROM video_wishlist WHERE " + where +
-                " AND COALESCE(last_refusal, '') != '' ORDER BY last_search_at DESC LIMIT 1", args).fetchone()
-            out = dict(row) if row else {}
-            out["refusal"] = why[0] if why else None
-            return out
+            for kind, group in groups.items():
+                if not group:
+                    continue
+                media = "movie" if kind == "movie" else "episode"
+                match = (f"w.kind='{media}' AND w.tmdb_id=q.tid AND w.profile_id=q.pid "
+                         "AND w.awaiting_selection=0 AND w.status NOT IN ('downloaded','failed')")
+                if kind == "episode":
+                    match += " AND w.season_number=q.sn AND w.episode_number=q.en"
+                # The latest refusal can be older than the latest search.
+                # Keep the indexed lookup independent of the aggregate.
+                # Five binds per request. Stay below SQLite's older 999 limit.
+                for start in range(0, len(group), 128):
+                    batch = group[start:start + 128]
+                    values = ",".join(["(?,?,?,?,?)"] * len(batch))
+                    query = f"""
+                        WITH q(pos,pid,tid,sn,en) AS (VALUES {values})
+                        SELECT q.pos, COUNT(w.id) AS wanted,
+                               SUM(CASE WHEN w.status='monitored' OR
+                                   (w.kind='episode' AND date(w.air_date)>date('now'))
+                                   THEN 1 ELSE 0 END) AS unreleased,
+                               COALESCE(MAX(w.search_attempts), 0) AS searches,
+                               MAX(w.last_search_at) AS last_search_at,
+                               (SELECT w.last_refusal FROM video_wishlist w
+                                 WHERE {match} AND COALESCE(w.last_refusal,'')!=''
+                                 ORDER BY w.last_search_at DESC LIMIT 1) AS refusal
+                          FROM q LEFT JOIN video_wishlist w ON {match}
+                         GROUP BY q.pos
+                    """
+                    for found in conn.execute(query, [v for key in batch for v in key]):
+                        state = dict(found)
+                        pos = state.pop("pos")
+                        results[pos] = state
         except sqlite3.Error:
-            logger.exception("request_search_state failed")
-            return {}
+            logger.exception("request_search_states failed")
         finally:
             conn.close()
+        return results
 
     # ── approved requests held for a release pick (#2199) ───────────────
     # video_requests.acquisition = 'manual' on the approved rows, and their

@@ -304,7 +304,7 @@ def album_of_file(conn, file_path: Any) -> Optional[int]:
     return by_tail.get(_tail(path))
 
 
-def unlocked_sql(entity_type: str, alias: str, scope: str) -> str:
+def unlocked_sql(entity_type: str, alias: str, scope: str, *, bulk: bool = False) -> str:
     """SQL that is true for a row no lock of this scope covers. A track is
     covered by its album's lock."""
     if scope not in SCOPES:
@@ -316,8 +316,13 @@ def unlocked_sql(entity_type: str, alias: str, scope: str) -> str:
         column = f"{alias}.id"
     else:
         raise LockError(f"Unknown entity type: {entity_type!r}")
-    return (f"NOT EXISTS (SELECT 1 FROM lib2_entity_locks lk WHERE lk.entity_type='{entity}' "
-            f"AND lk.entity_id={column} AND instr(',' || lk.scopes || ',', ',{scope},') > 0)")
+    rule = f"lk.entity_type='{entity}' AND instr(',' || lk.scopes || ',', ',{scope},') > 0"
+    if bulk:
+        # Whole-library snapshots can build the small exclusion set once.
+        # A track with no parent cannot be covered by an album lock.
+        return (f"({column} IS NULL OR {column} NOT IN (SELECT lk.entity_id FROM lib2_entity_locks lk "
+                f"WHERE {rule} AND lk.entity_id IS NOT NULL))")
+    return f"NOT EXISTS (SELECT 1 FROM lib2_entity_locks lk WHERE {rule} AND lk.entity_id={column})"
 
 
 # ── the one question every automated writer asks ─────────────────────────────

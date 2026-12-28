@@ -8944,7 +8944,10 @@ class MusicDatabase:
         conn = None
         try:
             owner = self._listening_owner(profile_id)
-            result_key = ('genre_own_vs_play', str(self.database_path), time_range, int(limit), owner)
+            track_owned = _owned_track()
+            where = self._listening_time_filter(time_range, alias='lh', owner=owner)
+            result_key = ('genre_own_vs_play', str(self.database_path), time_range, int(limit),
+                          owner, track_owned, where)
             now = time.monotonic()
             with MusicDatabase._stats_ttl_lock:
                 cached = MusicDatabase._stats_ttl_cache.get(result_key)
@@ -8955,13 +8958,19 @@ class MusicDatabase:
 
             # the owned side doesn't depend on the time range, and the stats
             # worker asks for four ranges in a row: ~0.9s each on 311k tracks
+            # Count from the album and track indexes before grouping by
+            # genre text. Multi-file songs still contribute exactly once.
             owned_sql = f"""
-                SELECT a.genres, COUNT(*) AS owned_tracks
-                FROM lib2_tracks t
-                JOIN lib2_albums al ON al.id = t.album_id
-                JOIN lib2_artists a ON a.id = al.primary_artist_id
-                WHERE {_owned_track()}
-                  AND a.genres IS NOT NULL AND a.genres != ''
+                WITH counts AS MATERIALIZED (
+                    SELECT al.primary_artist_id, COUNT(*) AS n
+                    FROM lib2_albums al
+                    CROSS JOIN lib2_tracks t ON t.album_id = al.id
+                    WHERE {track_owned}
+                    GROUP BY al.primary_artist_id
+                )
+                SELECT a.genres, SUM(counts.n) AS owned_tracks
+                FROM counts JOIN lib2_artists a ON a.id = counts.primary_artist_id
+                WHERE a.genres IS NOT NULL AND a.genres != ''
                 GROUP BY a.genres
             """
             cache_key = (str(self.database_path), owned_sql)
@@ -8976,7 +8985,6 @@ class MusicDatabase:
                 MusicDatabase._owned_genres_cache[cache_key] = (time.monotonic(), dict(owned))
 
             played = {}
-            where = self._listening_time_filter(time_range, alias='lh', owner=owner)
             cursor.execute(self._played_genres_sql(where))
             for genres_str, count in cursor.fetchall():
                 self._accumulate_genres(played, genres_str, count)
@@ -9019,7 +9027,8 @@ class MusicDatabase:
 
         ``unplayed_count`` was already on the page as a dead number. An album
         you can act on is worth more than a total you cannot."""
-        cache_key = ('neglected_albums', str(self.database_path), int(limit))
+        track_owned = _owned_track()
+        cache_key = ('neglected_albums', str(self.database_path), int(limit), track_owned)
         now = time.monotonic()
         with MusicDatabase._stats_ttl_lock:
             cached = MusicDatabase._stats_ttl_cache.get(cache_key)
@@ -9030,15 +9039,18 @@ class MusicDatabase:
             conn = self._get_connection()
             cursor = conn.cursor()
             cursor.execute(f"""
-                SELECT al.id, al.title, ar.name AS artist, COUNT(t.id) AS tracks,
-                       MAX(COALESCE(t.play_count, 0)) AS best_play_count
-                FROM lib2_albums al
-                JOIN lib2_tracks t ON t.album_id = al.id
+                WITH unplayed AS MATERIALIZED (
+                    SELECT t.album_id, COUNT(*) AS tracks
+                    FROM lib2_tracks t
+                    WHERE {track_owned}
+                    GROUP BY t.album_id
+                    HAVING MAX(COALESCE(t.play_count, 0)) = 0
+                )
+                SELECT al.id, al.title, ar.name AS artist, u.tracks
+                FROM unplayed u
+                JOIN lib2_albums al ON al.id = u.album_id
                 JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-                WHERE {_owned_track()}
-                GROUP BY al.id
-                HAVING best_play_count = 0 AND tracks > 0
-                ORDER BY tracks DESC
+                ORDER BY u.tracks DESC, al.id
                 LIMIT ?
             """, (limit,))
             result = [
@@ -11758,11 +11770,12 @@ class MusicDatabase:
         # the library a scan reads (#1199): its removal safety threshold is
         # measured against that library's rows, like the id sets it diffs
         owner = ""
+        track_owned = _owned_track()
         if owner_profile_id is not MusicDatabase._ANY_OWNER:
             from core.library2.sql_util import owner_clause, separated
-            owner = owner_clause(
-                separated("shared" if owner_profile_id is None else int(owner_profile_id)),
-                column="f.owner_profile_id")
+            scope = separated("shared" if owner_profile_id is None else int(owner_profile_id))
+            owner = owner_clause(scope, column="f.owner_profile_id")
+            track_owned = _owned_sql("track", "t", scope=scope)
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
@@ -11771,7 +11784,7 @@ class MusicDatabase:
                     # Server mappings are counted only where owned file evidence
                     # exists; the server never owns the catalogue row itself.
                     from core.library2.sql_util import on_server_sql
-                    on_sql, on_params = on_server_sql('artist', 'a', server_source)
+                    on_sql, on_params = on_server_sql('artist', 'a', server_source, bulk_artists=True)
                     cursor.execute(
                         "SELECT COUNT(DISTINCT a.name) FROM lib2_artists a WHERE "
                         + on_sql + " AND EXISTS (SELECT 1 FROM lib2_albums al "
@@ -11794,7 +11807,7 @@ class MusicDatabase:
 
                     on_sql, on_params = on_server_sql('track', 't', server_source)
                     cursor.execute(f"SELECT COUNT(*) FROM lib2_tracks t "
-                                   f"WHERE {on_sql} AND {_owned_track()}",
+                                   f"WHERE {on_sql} AND {track_owned}",
                                    on_params)
                     track_count = cursor.fetchone()[0]
                 return {

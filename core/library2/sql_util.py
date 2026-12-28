@@ -605,7 +605,7 @@ def scoped_primary_file_join(track_alias: str, file_alias: str, *, scope=_AMBIEN
 STANDALONE_SERVER = "soulsync"
 
 
-def on_server_sql(entity_type: str, alias: str, server_source: Optional[str]) -> tuple:
+def on_server_sql(entity_type: str, alias: str, server_source: Optional[str], *, bulk_artists=False) -> tuple:
     """``(sql, params)``: ``alias`` is on ``server_source``, by a mapping or
     by the row's own stamp.
 
@@ -615,12 +615,22 @@ def on_server_sql(entity_type: str, alias: str, server_source: Optional[str]) ->
     passes (#2111)."""
     if not _VALID_IDENTIFIER.match(alias) or entity_type not in ("artist", "album", "track"):
         raise ValueError(f"Invalid on_server_sql args: {entity_type!r} {alias!r}")
-    sql = ("(EXISTS (SELECT 1 FROM lib2_media_server_mappings m "
-           f"WHERE m.entity_type='{entity_type}' AND m.entity_id={alias}.id "
-           f"AND m.server_source=?) OR {alias}.server_source=?")
     params: list = [server_source, server_source]
+    if entity_type == "artist" and bulk_artists:
+        # Whole-server counts otherwise walk every artist by name, then
+        # probe mappings and fetch each artist row to check its stamp.
+        unstamped = " OR server_source IS NULL" if server_source == STANDALONE_SERVER else ""
+        return (f"{alias}.id IN (SELECT id FROM lib2_artists WHERE server_source=?{unstamped} "
+                "UNION ALL SELECT entity_id FROM lib2_media_server_mappings "
+                "WHERE entity_type='artist' AND server_source=?)", params)
+
+    # A scan stamps most rows directly. SQLite can stop at the cheap
+    # comparison and skip the correlated mapping lookup for those rows.
+    sql = f"({alias}.server_source=?"
     if server_source == STANDALONE_SERVER:
         sql += f" OR {alias}.server_source IS NULL"
+    sql += (" OR EXISTS (SELECT 1 FROM lib2_media_server_mappings m "
+            f"WHERE m.entity_type='{entity_type}' AND m.entity_id={alias}.id AND m.server_source=?)")
     # #2332: the secondary library folder (holiday music) is SoulSync's own
     # library too. a server account that can't see it (navidrome with the
     # library hidden off season) would otherwise make every album in it look

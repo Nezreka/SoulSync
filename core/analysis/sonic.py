@@ -180,24 +180,44 @@ def learn(Z: np.ndarray, record: np.ndarray, dims: int = DIMS) -> Optional[np.nd
 def build(db: Any, *, projection: Optional[np.ndarray] = None) -> Index:
     from core.analysis.features import FEATURE_VERSION
     ensure_tables(db)
+    # Avoid retaining every SQLite row, a NumPy view per blob, and the
+    # copies made by vstack. One read snapshot keeps IDs and vectors aligned.
+    raw = bytearray()
+    width = None
+    ids, bpms, keys, artists, titles, records = [], [], [], [], [], []
     with db._get_connection() as conn:
         rows = conn.execute(
             """SELECT e.track_id, e.vector_blob, e.bpm, e.camelot, al.primary_artist_id, t.title, t.album_id
                  FROM sonic_embeddings e
                  LEFT JOIN lib2_tracks t ON t.id = e.track_id
                  LEFT JOIN lib2_albums al ON al.id = t.album_id
-                WHERE e.feature_version >= ? AND e.vector_blob IS NOT NULL""",
-            (FEATURE_VERSION,)).fetchall()
-    if not rows:
+                WHERE e.feature_version >= ? AND e.vector_blob IS NOT NULL
+                ORDER BY e.track_id""", (FEATURE_VERSION,))
+        for tid, blob, bpm, key, artist, title, album in rows:
+            if width is None:
+                width = len(blob)
+            if not width or width % 4 or len(blob) != width:
+                raise ValueError("Inconsistent sonic fingerprint size")
+            raw.extend(blob)
+            ids.append(tid)
+            bpms.append(bpm or np.nan)
+            keys.append(key)
+            artists.append(artist if artist is not None else -1)
+            titles.append(title)
+            records.append(album if album is not None else -1)
+    if not ids:
         return Index(np.zeros(0, np.int64), np.zeros((0, 1), np.float32), np.zeros(0, np.float32),
                      [], np.zeros(0, np.int64), [])
-    X = np.vstack([np.frombuffer(r[1], dtype="<f4") for r in rows]).astype(np.float32)
-    mu, sd = X.mean(0), X.std(0) + 1e-6
-    Z = np.clip((X - mu) / sd, -CLIP, CLIP)
-    del X
+    Z = np.frombuffer(raw, dtype="<f4").reshape(len(ids), -1)
+    del raw
+    mu, sd = Z.mean(0), Z.std(0) + 1e-6
+    Z -= mu
+    Z /= sd
+    np.clip(Z, -CLIP, CLIP, out=Z)
     P = projection if projection is not None and projection.shape[0] == Z.shape[1] else None
     if P is None:
-        P = learn(Z, np.array([r[6] if r[6] is not None else -1 for r in rows], np.int64))
+        P = learn(Z, np.array(records, np.int64))
+    del records
     if P is None:
         P = project(Z)
     cols = list(FEEL.values())
@@ -205,11 +225,8 @@ def build(db: Any, *, projection: Optional[np.ndarray] = None) -> Index:
     V = (Z @ P).astype(np.float32)
     del Z
     V /= np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
-    idx = Index(np.array([r[0] for r in rows], np.int64), V,
-                np.array([r[2] if r[2] else np.nan for r in rows], np.float32),
-                [r[3] for r in rows],
-                np.array([r[4] if r[4] is not None else -1 for r in rows], np.int64),
-                [song_title(r[5]) for r in rows], feel)
+    idx = Index(np.array(ids, np.int64), V, np.array(bpms, np.float32), keys,
+                np.array(artists, np.int64), [song_title(title) for title in titles], feel)
     idx.mu, idx.sd, idx.P = mu.astype(np.float32), sd.astype(np.float32), P.astype(np.float32)
     return idx
 

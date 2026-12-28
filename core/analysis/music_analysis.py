@@ -78,6 +78,7 @@ def ensure_tables(db: Any) -> None:
         # v3 (core/analysis/features.py + worker.py): where bpm and key came
         # from and how sure, the analysis's own answers beside the chosen
         # ones, retries, and the fingerprint as float32 bytes
+        columns = {}
         for table, col, decl in (
             ("lib2_music_analysis", "file_id", "INTEGER"),
             ("lib2_music_analysis", "bpm_source", "TEXT"),
@@ -93,9 +94,12 @@ def ensure_tables(db: Any) -> None:
             ("sonic_embeddings", "vector_blob", "BLOB"),
             ("sonic_embeddings", "feature_version", "INTEGER NOT NULL DEFAULT 1"),
         ):
-            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-            if col not in have:
+            if table not in columns:
+                columns[table] = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if col not in columns[table]:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        from core.library2.schema import ensure_analysis_indexes
+        ensure_analysis_indexes(conn.cursor(), empty_only=True)
         conn.commit()
     _ready_dbs.add(key)
 
