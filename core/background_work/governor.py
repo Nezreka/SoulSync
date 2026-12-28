@@ -310,6 +310,15 @@ class Governor:
                 return "a scan or a sync is running"
             return None if self.mode() == "always" else self._paused.get(cost)
 
+    def kept_for_later(self) -> bool:
+        """the owner's own setting says not now: only at night, or only while
+        nobody plays. asked for work another machine does, which costs this
+        one its disks but not its cpu"""
+        mode = self.mode()
+        if mode == "night":
+            return not (NIGHT[0] <= self._now().hour < NIGHT[1])
+        return mode == "idle" and bool(self.pressure.playing)
+
     def _reason_for(self, cost: str) -> Optional[str]:
         p = self.pressure
         mode = self.mode()

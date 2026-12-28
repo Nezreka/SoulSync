@@ -330,7 +330,27 @@ class ThumbsJob:
                 return {**dict(r), "_local": local}
         return None
 
+    def row(self, media_id: int) -> Optional[Dict[str, Any]]:
+        """one video the way the queue hands it out (a youtube one too)"""
+        with self.db._get_connection() as conn:
+            r = conn.execute(
+                f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+                          f.movie_id, f.episode_id, f.video_id,
+                          {FILE_LIBRARY_SQL} AS library_id
+                     FROM media_files f
+                     LEFT JOIN movies m ON m.id = f.movie_id
+                     LEFT JOIN episodes e ON e.id = f.episode_id
+                     LEFT JOIN shows s ON s.id = e.show_id
+                    WHERE f.id = ?""", (int(media_id),)).fetchone()
+        return dict(r) if r else None
+
     def next_item(self, *, exclude_ids: Any = None) -> Optional[Dict[str, Any]]:
+        rows = self.next_items(exclude_ids=exclude_ids)
+        return rows[0] if rows else None
+
+    def next_items(self, *, exclude_ids: Any = None) -> List[Dict[str, Any]]:
+        """what's next, best first: the video someone just started, else all
+        that's due in the first stretch of the library with anything due"""
         modes = self._library_modes()
         since = self.since()
         skip = {int(x) for x in (exclude_ids or ())} | claimed_media_ids()
@@ -347,7 +367,7 @@ class ThumbsJob:
                 key = (os.path.basename(path).lower(), int(row["size_bytes"]))
                 if (self._wanted(row, self.mode_for(row, modes), since, played=True)
                         and self._due(self._states([key]).get(key), key)):
-                    return row
+                    return [row]
             # 2-4. the library in its order; start over when something new arrived
             top = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM media_files").fetchone()[0])
             if top > self._top:
@@ -356,16 +376,16 @@ class ThumbsJob:
                 keys = [(os.path.basename(str(r["relative_path"]).replace("\\", "/")).lower(),
                          int(r["size_bytes"])) for r in rows]
                 states = self._states(keys)
-                for r, k in zip(rows, keys, strict=True):
-                    if int(r["id"]) in skip:
-                        continue
-                    if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k), k):
-                        return r
+                due = [r for r, k in zip(rows, keys, strict=True) if int(r["id"]) not in skip
+                       and self._wanted(r, self.mode_for(r, modes), since, played=False)
+                       and self._due(states.get(k), k)]
+                if due:
+                    return due
                 self._offset += len(rows)
             # A later sweep must see retries and newly enabled libraries
             # even if the highest file ID has not changed.
             self._offset = 0
-            return None
+            return []
 
     # ── one video ──
     def room(self) -> Optional[str]:
@@ -530,6 +550,18 @@ def get_job(db: Any = None) -> ThumbsJob:
             db = get_video_db()
         _job = ThumbsJob(db)
     return _job
+
+
+def job_for(db: Any) -> ThumbsJob:
+    """one to ask about the queue for a paired worker, never the running one:
+    asking moves its place in the list and takes what someone just started
+    out of its hands"""
+    return ThumbsJob(db)
+
+
+def running_job(db: Any) -> Optional[ThumbsJob]:
+    """the job at work on this database, if there is one"""
+    return _job if _job is not None and _job.db is db else None
 
 
 def bump(local_path: Optional[str]) -> None:

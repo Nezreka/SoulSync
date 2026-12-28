@@ -27,13 +27,11 @@ WINDOW_S = 300
 # before anybody knows who's asking, so it has to have an end
 MAX_BODY = 1024 * 1024
 
-# the one exception: a thumbnails job's sheet upload. a job's sheets
-# total at most 128 MB (core/workers/service.py), so that path alone
-# gets a cap big enough for them; every other worker path keeps
-# MAX_BODY. the per-file and per-job caps inside the route are the
-# real limits — this only stops a stranger filling the disk through
-# the gate's body read
-MAX_RESULT_FILE_BODY = 128 * 1024 * 1024
+# the one exception: a thumbnails job's sheet upload, one sheet a request
+# (core/workers/service.py has the same limit for a sheet). the gate reads
+# the body before it can check the signature over it, so only a key that is
+# paired gets this much read into memory (web_server's gate)
+MAX_RESULT_FILE_BODY = 32 * 1024 * 1024
 
 
 import re

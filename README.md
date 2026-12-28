@@ -436,11 +436,12 @@ Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: o
 
 ## Workers
 
-A spare computer at home can take the song analysis (bpm, key, waveform, how a song sounds) off your server. Run **Processync** on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
+A spare computer at home can take heavy work off your server: song analysis (bpm, key, waveform, how a song sounds), measuring loudness, finding intros, recaps and credits, and making preview thumbnails. Run [**Processync**](https://github.com/Nezreka/processync) on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
 
-- A worker borrows one song at a time, works out the numbers and hands them back. It keeps nothing of your library, and its key opens nothing else on the server.
-- The server goes on analyzing too, and the two never take the same song. When a worker goes away in the middle of one, the song is back in the pile after a few minutes.
-- With song analysis switched off in **Settings > System**, workers rest as well.
+- A worker borrows one song, film or episode at a time and hands back what it worked out. It keeps nothing of your library, and its key opens nothing else on the server.
+- Each kind of work has its own switch there. What you turned off for the server itself, or for a library, workers leave alone too.
+- Nothing new goes out while a stream is struggling, or outside the hours you gave background work.
+- The server goes on working too, and the two never take the same file. When a worker goes away in the middle of one, it's back in the pile after a few minutes. A file one worker can't do is left to the others and the server.
 
 ## Remote access certificates
 

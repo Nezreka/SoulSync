@@ -14,14 +14,19 @@ there is no second writer for analysis rows: a worker's numbers are
 validated, then saved exactly the way a local run's numbers are saved.
 a result that fails validation is thrown away and the lease released;
 the song is not blamed for a worker's bad arithmetic.
+
+loudness, markers and preview thumbnails go the same way, each through
+its own local job: what that one would do next is what a worker gets.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import logging
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -29,6 +34,8 @@ from contextlib import closing
 from typing import Any, Iterator, Optional
 
 from core.workers import store
+
+logger = logging.getLogger(__name__)
 
 JOB_VERSION = 1
 
@@ -93,47 +100,66 @@ def type_config_enabled(config_manager, job_type: str) -> bool:
 
 
 def worker_effective_enabled(config_manager, worker_row) -> bool:
-    """may this worker be offered work right now: song analysis on, the
-    master switch, its own switch, not revoked, and not inside a §10 cooldown (a
-    flagged worker hears 'off' on its heartbeat too, which is the
-    truth: nothing will be offered until the flag passes)."""
-    return bool(worker_global_enabled(config_manager, worker_row)
-                and analysis_on(config_manager)
-                and type_config_enabled(config_manager, store.JOB_ANALYSIS))
+    """may this worker be offered songs to analyse right now"""
+    return type_effective_enabled(config_manager, worker_row, store.JOB_ANALYSIS)
+
+
+def worker_wanted(config_manager, worker_row) -> bool:
+    """is there any kind of work this worker could be given. its heartbeat
+    hears this: with song analysis off (a server that is all films) it still
+    has loudness, intros or thumbnails to ask for"""
+    kinds = _worker_capabilities(worker_row).get("job_types")
+    if not isinstance(kinds, list) or not kinds:
+        kinds = [store.JOB_ANALYSIS]
+    return any(type_effective_enabled(config_manager, worker_row, kind)
+               for kind in store.JOB_TYPES if kind in kinds)
 
 
 def loudness_on(config_manager) -> bool:
-    """loudness measurement itself (loudness.measure_missing)"""
+    """loudness measurement itself, and the music side it's for"""
+    from core import sides
     from core.analysis.worker import _on
-    if config_manager is None:
-        return True
-    return _on(config_manager.get("loudness.measure_missing", True))
+    if sides.is_off("music"):
+        return False
+    return config_manager is None or _on(config_manager.get("loudness.measure_missing", True))
+
+
+def _video_work_on() -> bool:
+    """the video side is there, and nobody paused its background work"""
+    from core import sides
+    from core.video import background_gate
+    return not sides.is_off("video") and not background_gate.paused()
 
 
 def markers_on() -> bool:
     """the marker job itself, read the way the job reads it:
     MarkerJob.enabled() is on only for the exact stored "1" (an unset
-    or empty setting defaults to "1" in the job's own reader)."""
+    or empty setting defaults to "1" in the job's own reader). paused
+    there is paused on every machine."""
+    if not _video_work_on():
+        return False
     try:
-        from core.video.markers.job import MarkerJob
-        return MarkerJob(_video_db()).enabled()
+        from core.video.markers.job import job_for
+        job = job_for(_video_db())
+        return job.enabled() and not job.paused
     except Exception:  # noqa: BLE001 - unreadable reads as the default: on
         return True
 
 
 def thumbs_on(config_manager) -> bool:
-    """preview thumbnails itself (video_thumbs.enabled)"""
+    """preview thumbnails itself (video_thumbs.enabled), and not paused"""
     from core.analysis.worker import _on
-    if config_manager is None:
-        return True
-    return _on(config_manager.get("video_thumbs.enabled", True))
-
-
-def type_effective_enabled(config_manager, worker_row, job_type: str) -> bool:
-    """may this worker be offered this kind of job right now: the
-    global gate, the per-type switch, and the subsystem's own switch."""
-    if not worker_global_enabled(config_manager, worker_row):
+    if not _video_work_on():
         return False
+    from core.video.preview_thumbs_job import running_job
+    running = running_job(_video_db())
+    if running is not None and running.paused:
+        return False
+    return config_manager is None or _on(config_manager.get("video_thumbs.enabled", True))
+
+
+def _type_on(config_manager, job_type: str) -> bool:
+    """this kind of work is on: its switch for workers, and the thing itself"""
     if not type_config_enabled(config_manager, job_type):
         return False
     if job_type == store.JOB_ANALYSIS:
@@ -145,6 +171,12 @@ def type_effective_enabled(config_manager, worker_row, job_type: str) -> bool:
     if job_type == store.JOB_THUMBNAILS:
         return thumbs_on(config_manager)
     return False
+
+
+def type_effective_enabled(config_manager, worker_row, job_type: str) -> bool:
+    """may this worker be offered this kind of job right now: the
+    global gate, the per-type switch, and the subsystem's own switch."""
+    return worker_global_enabled(config_manager, worker_row) and _type_on(config_manager, job_type)
 
 
 # ── the video database ────────────────────────────────────────────────
@@ -252,27 +284,38 @@ def _hand_again(db, config_manager, held, now: float) -> Optional[dict[str, Any]
     longer than the machine waits) or it was started again. it used to hear
     "nothing" until the lease ran out, and where every answer is that slow it
     never got a song at all. None when the file is gone: the lease is given up"""
+    job_type = _job_type(held)
     local = resolve_job_input(db, config_manager, held)
-    if local and store.extend_lease(db, held["id"], int(held["worker_id"]), now=now):
-        return _document(held["id"], held["file_id"], held["track_id"], local)
+    if (local and _type_on(config_manager, job_type)
+            and store.extend_lease(db, held["id"], int(held["worker_id"]), now=now)):
+        if job_type == store.JOB_ANALYSIS:
+            return _document(held["id"], held["file_id"], held["track_id"], local)
+        if job_type == store.JOB_THUMBNAILS:
+            discard_staged(held["id"])  # it starts over, and so do its sheets
+        item = ({"media_file_id": int(held["media_file_id"])} if job_type in store.VIDEO_JOBS
+                else {"file_id": int(held["file_id"]), "track_id": int(held["track_id"])})
+        return _job_doc(held["id"], job_type, item, _size_of(local), _job_params(held))
     store.finish_job(db, held["id"], int(held["worker_id"]), state="expired",
-                     error="the file is gone", now=now)
+                     error="the file is gone, or this work was switched off", now=now)
     return None
+
+
+def _size_of(local: str) -> Optional[int]:
+    try:
+        return os.path.getsize(local)
+    except OSError:
+        return None
 
 
 def _document(job_id: str, file_id: int, track_id: int, local: str) -> dict[str, Any]:
     from core.analysis.features import FEATURE_VERSION
-    try:
-        size = os.path.getsize(local)
-    except OSError:
-        size = None
     return {
         "job_id": job_id,
         "type": store.JOB_ANALYSIS,
         "version": JOB_VERSION,
         "lease_seconds": store.LEASE_SECONDS,
         "item": {"file_id": int(file_id), "track_id": int(track_id)},
-        "input": {"url": f"/api/workers/jobs/{job_id}/input", "size_bytes": size},
+        "input": {"url": f"/api/workers/jobs/{job_id}/input", "size_bytes": _size_of(local)},
         "params": {"feature_version": FEATURE_VERSION},
     }
 
@@ -307,8 +350,14 @@ def _lease_first(db, config_manager, worker_row, rows, now: float) -> tuple[Opti
 def resolve_job_input(db, config_manager, job_row) -> Optional[str]:
     """the local path a job's input bytes live at, or None. music types
     resolve a lib2 file; video types resolve a media_files row through
-    the markers service's own resolver."""
-    if _job_type(job_row) in (store.JOB_MARKERS, store.JOB_THUMBNAILS):
+    their own job's resolver (a youtube video is one only the thumbnails
+    know)."""
+    if _job_type(job_row) == store.JOB_THUMBNAILS:
+        from core.video.preview_thumbs_job import job_for
+        job = job_for(_video_db())
+        row = job.row(int(job_row["media_file_id"]))
+        return job._local(row) if row else None
+    if _job_type(job_row) == store.JOB_MARKERS:
         from core.video.markers import service as markers_service
         ctx = markers_service.file_ctx(_video_db(), int(job_row["media_file_id"]))
         return ctx.local if ctx is not None else None
@@ -523,25 +572,40 @@ def _record_analysis_result(db, worker_row, job_row, body: dict, *, now: float, 
 
 
 def record_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
-    """a job the worker could not finish, dispatched by its type. a
-    yield ('yielded: ...') is the worker standing aside for its own
-    user: the lease is released and the item keeps its attempts, for
-    every type. anything else goes through the same attempt
-    bookkeeping a local failure of that type gets."""
+    """a job the worker could not finish. a yield ('yielded: ...') is
+    the worker standing aside for its own user: the lease is released
+    and the item keeps its attempts, for every type. a song's analysis
+    counts as a local failure does; the rest see _record_other_failure."""
+    job_type = _job_type(job_row)
+    if job_type == store.JOB_THUMBNAILS:
+        discard_staged(job_row["id"])
     if str(error or "").startswith("yielded"):
-        if _job_type(job_row) == store.JOB_THUMBNAILS:
-            discard_staged(job_row["id"])
         store.finish_job(db, job_row["id"], int(worker_row["id"]),
                          state="expired", error=str(error)[:500], now=now)
         return
-    job_type = _job_type(job_row)
-    if job_type == store.JOB_LOUDNESS:
-        return _record_loudness_failure(db, worker_row, job_row, error, now=now)
-    if job_type == store.JOB_MARKERS:
-        return _record_markers_failure(db, worker_row, job_row, error, now=now)
-    if job_type == store.JOB_THUMBNAILS:
-        return _record_thumbnails_failure(db, worker_row, job_row, error, now=now)
-    return _record_analysis_failure(db, worker_row, job_row, error, now=now)
+    if job_type == store.JOB_ANALYSIS:
+        return _record_analysis_failure(db, worker_row, job_row, error, now=now)
+    if str(error or "").startswith(_ON_THE_WAY):
+        # the bytes never arrived whole (this server restarted, the network
+        # dropped): nobody's fault, tried again in an hour
+        store.finish_job(db, job_row["id"], int(worker_row["id"]), state="expired",
+                         error=store.LATER + str(error), now=now)
+        return
+    _record_other_failure(db, worker_row, job_row, error, now=now)
+
+
+# how a worker's words start when it was the way there, not the file
+_ON_THE_WAY = ("the worker's channel failed", "the result couldn't be delivered")
+
+
+def _record_other_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
+    """loudness, markers and thumbnails: what one machine can't do says
+    little about the file (its ffmpeg may lack the codec, as fedora's own
+    does for h.265). the file stays in this server's own queue, which counts
+    its own attempts, and this worker isn't given it again for a week"""
+    store.finish_job(db, job_row["id"], int(worker_row["id"]),
+                     state="failed", error=str(error or "worker failed"), now=now)
+    store.note_worker_strike(db, int(worker_row["id"]), now=now)
 
 
 def _record_analysis_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
@@ -562,12 +626,11 @@ def now_s() -> float:
     return time.time()
 
 
-# ══ Phase 2: loudness, markers, thumbnails ════════════════════════════
+# ── loudness, markers, thumbnails ─────────────────────────────────────
 #
 # the same exchange, three more kinds of work. each feeder reads the
 # backlog its local subsystem reads, with that subsystem's own needs
-# logic; each result lands through that subsystem's own writers; each
-# failure goes through that subsystem's own attempt bookkeeping. an
+# logic, and each result lands through that subsystem's own writers. an
 # item under a live lease of the same type, or the one the local
 # subsystem is busy with, is skipped: nothing is done twice at once,
 # and a claim of one type never blocks another type's item space.
@@ -575,15 +638,99 @@ def now_s() -> float:
 _loudness_out_of_reach: dict[int, float] = {}
 _media_out_of_reach: dict[tuple, float] = {}
 
+# a look that finds nothing goes over the whole library: 5.8 s for 125,000
+# videos. something new, or a queue that isn't empty, never waits for this
+_REST_LONG_S = 600
+# and one ask gives up in time for the worker to hear it, or after this many
+# it had to pass over (a drive that's off). those are remembered, so the next
+# one gets further, a little later each time nothing comes of it
+_LOOK_S = 10.0
+_MAX_PASSED = 200
 
-def _media_unreachable(job_type: str, media_id: int, now: float) -> bool:
-    at = _media_out_of_reach.get((job_type, int(media_id)))
-    return at is not None and at >= now - _REACH_AGAIN_S
+# (kind of work, worker) -> its last look found nothing: (db, newest id,
+# until, how many looks in a row only passed things over)
+_resting: dict[tuple, tuple] = {}
 
 
-def _note_media_unreachable(job_type: str, media_id: int, now: float) -> None:
-    if len(_media_out_of_reach) < _MAX_REMEMBERED:
-        _media_out_of_reach[(job_type, int(media_id))] = now
+def _loudness_unreachable(now: float) -> set[int]:
+    with _feeder_lock:
+        for fid in [f for f, at in _loudness_out_of_reach.items() if at < now - _REACH_AGAIN_S]:
+            _loudness_out_of_reach.pop(fid, None)
+        return set(_loudness_out_of_reach)
+
+
+def _left_out(job_type: str, now: float) -> set[int]:
+    with _feeder_lock:
+        for key in [k for k, at in _media_out_of_reach.items() if at < now - _REACH_AGAIN_S]:
+            _media_out_of_reach.pop(key, None)
+        return {media_id for kind, media_id in _media_out_of_reach if kind == job_type}
+
+
+def _leave_out(job_type: str, media_id: int, now: float) -> None:
+    """not one for a worker, for an hour: out of reach, or this server's own"""
+    with _feeder_lock:
+        if len(_media_out_of_reach) < _MAX_REMEMBERED:
+            _media_out_of_reach[(job_type, int(media_id))] = now
+
+
+def _set_aside(db, worker_row, job_type: str, now: float) -> set[int]:
+    with closing(db._get_connection()) as conn:
+        return store.set_aside_items(conn, int(worker_row["id"]), job_type, now=now)
+
+
+# what the library calls a codec -> what ffmpeg calls it
+_CODECS = {"x264": "h264", "avc": "h264", "avc1": "h264", "h.264": "h264",
+           "x265": "hevc", "h265": "hevc", "h.265": "hevc", "hev1": "hevc", "hvc1": "hevc"}
+
+
+def _unreadable(vdb, worker_row) -> set[int]:
+    """the videos this worker says its ffmpeg has no decoder for. fedora's own
+    can't read h.265, and five of those in an hour is a worker switched off"""
+    can = _worker_capabilities(worker_row).get("video_codecs")
+    cannot = {str(k).lower() for k, v in can.items() if v is False} if isinstance(can, dict) else set()
+    if not cannot:
+        return set()
+    names = sorted(cannot | {name for name, codec in _CODECS.items() if codec in cannot})
+    with closing(vdb._get_connection()) as conn:
+        return {int(r[0]) for r in conn.execute(
+            "SELECT id FROM media_files WHERE lower(video_codec) IN (SELECT value FROM json_each(?))",
+            (json.dumps(names),))}
+
+
+def _not_now() -> bool:
+    """a stream is under pressure, or the owner keeps background work to the
+    night or to when nobody plays. the other machine does the thinking, but
+    a whole film still comes off these disks"""
+    from core.background_work import governor
+    if governor.playback_under_pressure():
+        return True
+    running = governor.current_governor()
+    return running is not None and running.kept_for_later()
+
+
+# the bytes of a film go out in these steps, and while a stream is under
+# pressure one goes out in this many seconds: enough to keep the connection
+_STEP_BYTES = 512 * 1024
+_TRICKLE_S = 20.0
+
+
+def paced(path: str, start: int, length: int) -> Iterator[bytes]:
+    """a film's bytes for a worker, as fast as the streams leave room for. the
+    server's own run is suspended on the spot when someone's picture stalls;
+    this is the same for one that's only being read here"""
+    from core.background_work.governor import playback_under_pressure
+    with open(path, "rb") as fh:
+        fh.seek(start)
+        left = length
+        while left > 0:
+            until = time.monotonic() + _TRICKLE_S
+            while playback_under_pressure() and time.monotonic() < until:
+                time.sleep(0.5)
+            chunk = fh.read(min(_STEP_BYTES, left))
+            if not chunk:
+                return
+            left -= len(chunk)
+            yield chunk
 
 
 def _job_doc(job_id: str, job_type: str, item: dict, size, params: dict) -> dict[str, Any]:
@@ -611,6 +758,55 @@ def offer_job(db, config_manager, worker_row, job_type: str, *, now: float) -> O
     return None
 
 
+def _offer(db, config_manager, worker_row, job_type: str, find, *, now: float) -> Optional[dict[str, Any]]:
+    """what every kind but song analysis goes through before its own queue is
+    looked at. ``find`` answers (the job or None, is there more to look at):
+    a look that saw everything isn't repeated for a while unless something
+    new arrived, it's a walk over the whole library"""
+    if not type_effective_enabled(config_manager, worker_row, job_type):
+        return None
+    if _worker_capabilities(worker_row).get("ffmpeg") is False:
+        return None  # every one of these needs it, and each try would be a mark
+    if _not_now():
+        return None
+    worker_id = int(worker_row["id"])
+    held = store.live_job_for_worker(db, worker_id, now=now)
+    if held is not None:  # §5.2: one at a time
+        job = _hand_again(db, config_manager, held, now)
+        if job is not None:
+            return job
+    video = job_type in store.VIDEO_JOBS
+    with closing((_video_db() if video else db)._get_connection()) as conn:
+        newest = conn.execute(f"SELECT MAX(id) FROM {'media_files' if video else 'lib2_track_files'}"  # noqa: S608
+                              ).fetchone()[0]
+    with _feeder_lock:
+        rest = _resting.get((job_type, worker_id))
+        if rest is not None and rest[0] is db and rest[1] == newest and now < rest[2]:
+            return None
+        if worker_id in _looking:
+            return None
+        _looking.add(worker_id)
+    try:
+        job, more = find(db, config_manager, worker_row, now)
+    finally:
+        with _feeder_lock:
+            _looking.discard(worker_id)
+    with _feeder_lock:
+        if job is not None:
+            _resting.pop((job_type, worker_id), None)
+        else:
+            in_a_row = (rest[3] if rest is not None else 0) + 1 if more else 0
+            wait = min(_REST_LONG_S, _REST_S * in_a_row) if more else _REST_LONG_S
+            _resting[(job_type, worker_id)] = (db, newest, now + wait, in_a_row)
+    return job
+
+
+def _taken_meanwhile(db, worker_row, now: float) -> bool:
+    """a claim came back empty: does this worker hold something by now (no
+    other item will do either), or did another one win this item"""
+    return store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None
+
+
 # ── loudness ──────────────────────────────────────────────────────────
 
 def offer_loudness_job(db, config_manager, worker_row, *, now: float) -> Optional[dict[str, Any]]:
@@ -618,66 +814,75 @@ def offer_loudness_job(db, config_manager, worker_row, *, now: float) -> Optiona
     own backlog walk, next_backlog_file), skipping what a worker
     holds, what the local worker is measuring, and what can't be
     reached from here."""
-    if not type_effective_enabled(config_manager, worker_row, store.JOB_LOUDNESS):
-        return None
-    if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
-        return None
+    return _offer(db, config_manager, worker_row, store.JOB_LOUDNESS, _find_loudness, now=now)
+
+
+def _find_loudness(db, config_manager, worker_row, now: float) -> tuple[Optional[dict[str, Any]], bool]:
     from core import loudness as L
     from core.library2 import loudness_worker as lw
     from core.library2.paths import resolve_lib2_path
-    for fid in [f for f, at in _loudness_out_of_reach.items() if at < now - _REACH_AGAIN_S]:
-        _loudness_out_of_reach.pop(fid, None)
-    with db._get_connection() as conn:
-        store.expire_leases(conn, now=now)
-        conn.commit()
-        taken = (store.live_claimed_file_ids(conn, now=now, job_type=store.JOB_LOUDNESS)
-                 | lw.busy_with() | set(_loudness_out_of_reach))
-    skipped = 0
-    after = 0
-    for _ in range(1000):
-        with db._get_connection() as conn:
-            row = lw.next_backlog_file(conn, after, now)
-            path = None
-            if row is not None:
-                prow = conn.execute("SELECT path FROM lib2_track_files WHERE id = ?",
-                                    (int(row["id"]),)).fetchone()
-                path = prow[0] if prow else None
+    skip = (_loudness_unreachable(now) | _set_aside(db, worker_row, store.JOB_LOUDNESS, now)
+            | lw.busy_with())
+    with closing(db._get_connection()) as conn:
+        skip |= store.live_claimed_file_ids(conn, now=now, job_type=store.JOB_LOUDNESS)
+    here = lw.busy_album()
+    after = passed = 0
+    give_up = time.monotonic() + _LOOK_S
+    while passed < _MAX_PASSED and time.monotonic() < give_up:
+        with closing(db._get_connection()) as conn:
+            row = lw.next_backlog_file(conn, after, now, skip=skip)
+            while row is not None and here is not None and row["album_id"] == here:
+                after = int(row["id"])
+                row = lw.next_backlog_file(conn, after, now, skip=skip)
         if row is None:
-            return None
-        after = int(row["id"])
-        if int(row["id"]) in taken:
-            continue
-        local = resolve_lib2_path(path, config_manager) if path else None
+            return None, passed > 0
+        file_id = after = int(row["id"])
+        local = resolve_lib2_path(row["path"], config_manager) if row["path"] else None
         if not local:
-            if len(_loudness_out_of_reach) < _MAX_REMEMBERED:
-                _loudness_out_of_reach[int(row["id"])] = now
-            skipped += 1
-            if skipped > _MAX_UNRESOLVABLE_SKIPS:
-                return None
+            with _feeder_lock:
+                if len(_loudness_out_of_reach) < _MAX_REMEMBERED:
+                    _loudness_out_of_reach[file_id] = now
+            passed += 1
             continue
-        job_id = store.claim_job(
-            db, worker_id=int(worker_row["id"]), job_type=store.JOB_LOUDNESS,
-            file_id=int(row["id"]), track_id=int(row["track_id"]),
-            params={"analyzer_version": L.ANALYZER_VERSION}, now=now)
+        if lw.keep_own_tags(db, file_id, local):
+            passed += 1
+            continue
+        params = {"analyzer_version": L.ANALYZER_VERSION}
+        item = {"file_id": file_id, "track_id": int(row["track_id"])}
+        job_id = store.claim_job(db, worker_id=int(worker_row["id"]), job_type=store.JOB_LOUDNESS,
+                                 **item, params=params, now=now)
         if job_id is None:
+            if _taken_meanwhile(db, worker_row, now):
+                return None, True
             continue
-        try:
-            size = os.path.getsize(local)
-        except OSError:
-            size = None
-        return _job_doc(job_id, store.JOB_LOUDNESS,
-                        {"file_id": int(row["id"]), "track_id": int(row["track_id"])},
-                        size, {"analyzer_version": L.ANALYZER_VERSION})
-    return None
+        return _job_doc(job_id, store.JOB_LOUDNESS, item, _size_of(local), params), True
+    return None, True
 
 
 def _refuse_result(db, worker_row, job_row, now: float, words: str):
     """the invalid-result pattern, every type: the lease is released,
     the item untouched, and the worker takes a §10 strike."""
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
-                     state="expired", error="result failed validation", now=now)
+                     state="expired", error=store.REFUSED, now=now)
     store.note_worker_strike(db, int(worker_row["id"]), now=now)
     raise InvalidResult(words)
+
+
+def _let_go(db, worker_row, job_row, now: float, why: str) -> None:
+    """the answer isn't needed any more (the file went, the work was switched
+    off, it's done already). no strike: the worker did nothing wrong"""
+    if _job_type(job_row) == store.JOB_THUMBNAILS:
+        discard_staged(job_row["id"])
+    store.finish_job(db, job_row["id"], int(worker_row["id"]), state="expired", error=why, now=now)
+
+
+def _could_not_save(db, worker_row, job_row, now: float):
+    """a good answer this server couldn't put away: the lease is released, and
+    the same item doesn't come straight back"""
+    logger.exception("a worker's %s result couldn't be saved", _job_type(job_row))
+    store.finish_job(db, job_row["id"], int(worker_row["id"]), state="expired",
+                     error=store.LATER + "result could not be saved", now=now)
+    raise InvalidResult("the result could not be saved") from None
 
 
 def _record_loudness_result(db, worker_row, job_row, body: dict, *, now: float,
@@ -690,41 +895,43 @@ def _record_loudness_result(db, worker_row, job_row, body: dict, *, now: float,
             raise InvalidResult("the loudness result is missing")
         if data.get("analyzer_version") != L.ANALYZER_VERSION:
             raise InvalidResult("the analyzer version does not match this server")
-        # reject only nonsense: a legitimately quiet file measures far
-        # below the old -70/-30 floors (a classical track peaking at
-        # -40 dB is a measurement, not a bad result). silence still
-        # routes to failure bookkeeping below, as the local measurer
-        # treats it
-        integrated = _number(data, "integrated_lufs", low=-99.0, high=0.0)
-        true_peak = _number(data, "true_peak_db", low=-99.0, high=3.0)
+        # reject only nonsense. a quiet classical track peaks at -40 dB,
+        # and a clipped mp3 goes well over full scale: both are
+        # measurements. silence still routes to failure bookkeeping
+        # below, as the local measurer treats it
+        integrated = _number(data, "integrated_lufs", low=-99.0, high=12.0)
+        true_peak = _number(data, "true_peak_db", low=-999.0, high=30.0)
     except InvalidResult as e:
         _refuse_result(db, worker_row, job_row, now, str(e))
     if integrated <= -69.0:
         # silence is a failure, not a measurement (the local measurer
         # raises on it): the file's attempts count, no row lands
-        _record_loudness_failure(db, worker_row, job_row, "the audio is silent", now=now)
+        _record_silence(db, worker_row, job_row, now=now)
         return
+    with closing(db._get_connection()) as conn:
+        there = conn.execute("SELECT 1 FROM lib2_track_files WHERE id = ?",
+                             (int(job_row["file_id"]),)).fetchone()
+    if there is None:
+        return _let_go(db, worker_row, job_row, now, "that file is not on this server anymore")
     try:
         lw.land_remote_measurement(
             db, int(job_row["file_id"]), int(job_row["track_id"]), integrated, true_peak,
             write_tags=lw.writes_on(config_manager))
     except Exception:  # noqa: BLE001 - the save rolled back; release and refuse
-        store.finish_job(db, job_row["id"], int(worker_row["id"]),
-                         state="expired", error="result could not be saved", now=now)
-        raise InvalidResult("the result could not be saved") from None
+        _could_not_save(db, worker_row, job_row, now)
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="done", error=None, now=now)
 
 
-def _record_loudness_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
+def _record_silence(db, worker_row, job_row, *, now: float) -> None:
+    """measured, and there's nothing on it. that is the file's own doing, so
+    it counts as a try here too, and it's no mark against the worker"""
     from core.library2 import loudness_worker as lw
+    words = "the audio is silent"
     with db._get_connection() as conn:
-        lw.store_failure(conn, int(job_row["file_id"]), int(job_row["track_id"]),
-                         str(error or "worker failed"))
+        lw.store_failure(conn, int(job_row["file_id"]), int(job_row["track_id"]), words)
         conn.commit()
-    store.finish_job(db, job_row["id"], int(worker_row["id"]),
-                     state="failed", error=str(error or "worker failed"), now=now)
-    store.note_worker_strike(db, int(worker_row["id"]), now=now)
+    store.finish_job(db, job_row["id"], int(worker_row["id"]), state="failed", error=words, now=now)
 
 
 # ── markers ───────────────────────────────────────────────────────────
@@ -756,37 +963,35 @@ def offer_markers_job(db, config_manager, worker_row, *, now: float) -> Optional
     which itself skips live markers claims), pinning this server's
     fingerprint algorithm. when the server requires chromaprint, only
     a worker that says it has fpcalc is offered one."""
-    if not type_effective_enabled(config_manager, worker_row, store.JOB_MARKERS):
+    if (markers_required_algo() == "chromaprint"
+            and _worker_capabilities(worker_row).get("fpcalc") is not True):
         return None
-    if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
-        return None
-    algo = markers_required_algo()
-    if algo == "chromaprint" and _worker_capabilities(worker_row).get("fpcalc") is not True:
-        return None
+    return _offer(db, config_manager, worker_row, store.JOB_MARKERS, _find_markers, now=now)
+
+
+def _find_markers(db, config_manager, worker_row, now: float) -> tuple[Optional[dict[str, Any]], bool]:
     from core.video.markers import service as markers_service
     from core.video.markers import store as markers_store
-    from core.video.markers.job import MarkerJob
+    from core.video.markers.job import job_for
     vdb = _video_db()
-    job = MarkerJob(vdb)
-    tried: set = set()
-    skipped = 0
-    for _ in range(_MAX_UNRESOLVABLE_SKIPS + 1):
-        fid = job.next_file(exclude=tried)
-        if fid is None:
-            return None
-        if _media_unreachable(store.JOB_MARKERS, fid, now):
-            tried.add(fid)
-            continue
+    job = job_for(vdb)
+    skip = (_left_out(store.JOB_MARKERS, now) | _unreadable(vdb, worker_row)
+            | _set_aside(db, worker_row, store.JOB_MARKERS, now))
+    give_up = time.monotonic() + _LOOK_S
+    head = job.next_files(_MAX_PASSED, urgent_only=job.only_urgent(), exclude=skip)
+    for fid in head:
+        if time.monotonic() > give_up:
+            break
         ctx = markers_service.file_ctx(vdb, fid)
         if ctx is None or not ctx.local:
-            _note_media_unreachable(store.JOB_MARKERS, fid, now)
-            tried.add(fid)
-            skipped += 1
-            if skipped > _MAX_UNRESOLVABLE_SKIPS:
-                return None
+            _leave_out(store.JOB_MARKERS, fid, now)
             continue
         opts = markers_service.options_for(vdb, ctx)
-        params = {"algo": algo,
+        if markers_service.reusable(vdb, ctx, opts) is not None:
+            # nothing to decode: this server matches it again in a second
+            _leave_out(store.JOB_MARKERS, fid, now)
+            continue
+        params = {"algo": markers_required_algo(),
                   "recaps": bool(opts.get("markers_recaps")) and not ctx.is_movie,
                   # the worker's visual credits scan picks its span by
                   # kind: a movie's tail is scanned over min(900s, 40%),
@@ -797,16 +1002,12 @@ def offer_markers_job(db, config_manager, worker_row, *, now: float) -> Optional
             db, worker_id=int(worker_row["id"]), job_type=store.JOB_MARKERS,
             media_file_id=fid, params=params, now=now)
         if job_id is None:
-            tried.add(fid)
+            if _taken_meanwhile(db, worker_row, now):
+                return None, True
             continue
-        size = ctx.size
-        if size is None:
-            try:
-                size = os.path.getsize(ctx.local)
-            except OSError:
-                size = None
-        return _job_doc(job_id, store.JOB_MARKERS, {"media_file_id": int(fid)}, size, params)
-    return None
+        return _job_doc(job_id, store.JOB_MARKERS, {"media_file_id": int(fid)},
+                        _size_of(ctx.local), params), True
+    return None, bool(head)
 
 
 def _decode_print_blob(value: Any, dtype: str, max_items: int, key: str):
@@ -907,9 +1108,6 @@ def _validate_markers_result(body: Any, job_row, ctx) -> tuple[dict, dict]:
     if not isinstance(body, dict) or not isinstance(body.get("markers"), dict):
         raise InvalidResult("the markers result is missing")
     data = body["markers"]
-    pinned = _job_params(job_row).get("algo")
-    if data.get("algo") != pinned or pinned not in ("chromaprint", "soulsync"):
-        raise InvalidResult("the result's algorithm is not the job's pinned one")
     duration = _number(data, "duration", low=0.0, high=7 * 24 * 3600.0)
     if duration <= 0:
         raise InvalidResult("duration is out of range")
@@ -924,18 +1122,18 @@ def _validate_markers_result(body: Any, job_row, ctx) -> tuple[dict, dict]:
     recaps = bool(params.get("recaps")) and not is_movie
     # which prints a result carries is the local analyze()'s own shape
     # (core/video/markers/service.py: analyze): a movie is visual only;
-    # an episode always has head and tail, and a body only when recaps
-    # was pinned in the job's params
-    if is_movie:
-        if any(prints_in.get(region) is not None for region in ("head", "tail", "body")):
-            raise InvalidResult("a movie's result carries no prints")
-    else:
-        if prints_in.get("head") is None or prints_in.get("tail") is None:
-            raise InvalidResult("an episode's result must carry head and tail prints")
-        if recaps and prints_in.get("body") is None:
-            raise InvalidResult("a recaps job's result must carry a body print")
-        if not recaps and prints_in.get("body") is not None:
-            raise InvalidResult("the result carries a body print recaps was not asked for")
+    # an episode has head and tail, less the one with no sound to speak
+    # of, and a body only when recaps was pinned in the job's params
+    carried = {region for region in ("head", "tail", "body") if prints_in.get(region) is not None}
+    if is_movie and carried:
+        raise InvalidResult("a movie's result carries no prints")
+    if "body" in carried and not recaps:
+        raise InvalidResult("the result carries a body print recaps was not asked for")
+    # the algorithm is the prints': a result without any names none
+    pinned = params.get("algo")
+    if pinned not in ("chromaprint", "soulsync") or data.get("algo") not in (
+            (pinned,) if carried else (pinned, None)):
+        raise InvalidResult("the result's algorithm is not the job's pinned one")
     prints: dict = {}
     for region in ("head", "tail", "body"):
         entry = prints_in.get(region)
@@ -959,7 +1157,7 @@ def _validate_markers_result(body: Any, job_row, ctx) -> tuple[dict, dict]:
         prints[region] = audio.Print(fp.astype("uint32", copy=False), float(offset),
                                      audio.STEP, str(pinned), env)
     visual = _validate_visual(data.get("visual"), duration=duration, is_movie=is_movie)
-    result = {"duration": round(duration, 3), "algo": str(pinned), "visual": visual}
+    result = {"duration": round(duration, 3), "algo": str(pinned) if carried else None, "visual": visual}
     return result, prints
 
 
@@ -978,19 +1176,20 @@ def _print_window(region: str, duration: float) -> tuple[float, float]:
 
 
 def _check_print_size(region: str, fp, env, window: float) -> None:
-    """a print's item counts tied to its decoded window: one fp item
-    per STEP of sound, one envelope value per 1/75 s. the tolerance is
-    ±10% plus a small slack for the fingerprint windows at the edges
-    (chromaprint and soulsync's own both step at STEP; neither emits
-    an item for a part-window at the very end)."""
+    """a print's item counts tied to the sound it was made from: one fp
+    item per STEP, one envelope value per 1/75 s. never more than its
+    window holds, and the two agree on how much there was. it can be
+    less than the window: a soundtrack that ends before the picture
+    does is kept by a local run too."""
     from core.video.markers.audio import ENV_HZ, STEP
-    want_fp = window / STEP
-    if abs(len(fp) - want_fp) > 0.10 * want_fp + 8:
-        raise InvalidResult(f"the {region} print's length does not match its window")
+    if len(fp) * STEP > window * 1.02 + 2.0:
+        raise InvalidResult(f"the {region} print is longer than its window")
     if region != "body":
-        want_env = window * ENV_HZ
-        if env is None or abs(len(env) - want_env) > 0.10 * want_env + ENV_HZ:
-            raise InvalidResult(f"the {region} envelope's length does not match its window")
+        heard = len(env) / ENV_HZ
+        # a fingerprint starts a few seconds of sound in (chromaprint
+        # needs 2.6 s for its first item, soulsync's own 0.7)
+        if heard > window * 1.02 + 2.0 or abs(len(fp) * STEP - heard) > 0.02 * heard + 5.0:
+            raise InvalidResult(f"the {region} envelope's length does not match its print")
 
 
 def _record_markers_result(db, worker_row, job_row, body: dict, *, now: float,
@@ -999,39 +1198,28 @@ def _record_markers_result(db, worker_row, job_row, body: dict, *, now: float,
     vdb = _video_db()
     media_id = int(job_row["media_file_id"])
     ctx = markers_service.file_ctx(vdb, media_id)
+    if ctx is None:
+        return _let_go(db, worker_row, job_row, now, "that file is not on this server anymore")
     try:
-        if ctx is None:
-            raise InvalidResult("that file is not on this server anymore")
         result, prints = _validate_markers_result(body, job_row, ctx)
     except InvalidResult as e:
         _refuse_result(db, worker_row, job_row, now, str(e))
+    if not markers_service.options_for(vdb, ctx).get("markers", True):
+        return _let_go(db, worker_row, job_row, now, "its library no longer wants markers")
     try:
         markers_service.land_remote_analysis(vdb, ctx, result, prints)
     except Exception:  # noqa: BLE001 - the landing rolled back; release and refuse
-        store.finish_job(db, job_row["id"], int(worker_row["id"]),
-                         state="expired", error="result could not be saved", now=now)
-        raise InvalidResult("the result could not be saved") from None
+        _could_not_save(db, worker_row, job_row, now)
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="done", error=None, now=now)
 
 
-def _record_markers_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
-    from core.video.markers import store as markers_store
-    markers_store.note_failure(_video_db(), int(job_row["media_file_id"]),
-                               str(error or "worker failed"),
-                               max_attempts=3)
-    store.finish_job(db, job_row["id"], int(worker_row["id"]),
-                     state="failed", error=str(error or "worker failed"), now=now)
-    store.note_worker_strike(db, int(worker_row["id"]), now=now)
-
-
 # ── thumbnails ────────────────────────────────────────────────────────
 
-SHEET_NAME_MAX_BYTES = 32 * 1024 * 1024
+SHEET_NAME_MAX_BYTES = 32 * 1024 * 1024  # auth.MAX_RESULT_FILE_BODY lets one sheet in
 SHEET_JOB_MAX_BYTES = 128 * 1024 * 1024
 
-import re as _re
-_SHEET_NAME = _re.compile(r"^\d+\.jpg$")
+_SHEET_NAME = re.compile(r"\d{1,6}\.jpg")
 
 
 def staging_dir(job_id: str):
@@ -1082,7 +1270,7 @@ def save_result_file(job_row, name: str, data: bytes) -> int:
     SheetTooLarge past the per-file (32 MB) or per-job (128 MB) cap
     and InvalidResult for a name that is not a sheet name. returns the
     staged size."""
-    if not _SHEET_NAME.match(str(name or "")):
+    if not _SHEET_NAME.fullmatch(str(name or "")):
         raise InvalidResult("that is not a sheet name")
     if len(data) > SHEET_NAME_MAX_BYTES:
         raise SheetTooLarge("that sheet is over the size limit")
@@ -1110,38 +1298,41 @@ def offer_thumbnails_job(db, config_manager, worker_row, *, now: float) -> Optio
     """lease the next video the thumbnails job wants (ThumbsJob's own
     picker, which itself skips live thumbnails claims), skipping ones
     that already have a set, can't be reached, or have nowhere to go."""
-    if not type_effective_enabled(config_manager, worker_row, store.JOB_THUMBNAILS):
-        return None
-    if store.live_job_for_worker(db, int(worker_row["id"]), now=now) is not None:
-        return None
+    return _offer(db, config_manager, worker_row, store.JOB_THUMBNAILS, _find_thumbnails, now=now)
+
+
+def _find_thumbnails(db, config_manager, worker_row, now: float) -> tuple[Optional[dict[str, Any]], bool]:
     from core.video import preview_thumbs as PT
-    from core.video.preview_thumbs_job import ThumbsJob
+    from core.video.preview_thumbs_job import job_for
     vdb = _video_db()
-    job = ThumbsJob(vdb)
-    tried: set = set()
-    for _ in range(_MAX_UNRESOLVABLE_SKIPS + 1):
-        row = job.next_item(exclude_ids=tried)
-        if row is None:
-            return None
-        media_id = int(row["id"])
-        if _media_unreachable(store.JOB_THUMBNAILS, media_id, now):
-            tried.add(media_id)
+    job = job_for(vdb)
+    skip = (_left_out(store.JOB_THUMBNAILS, now) | _being_made_here(vdb)
+            | _unreadable(vdb, worker_row) | _set_aside(db, worker_row, store.JOB_THUMBNAILS, now))
+    give_up = time.monotonic() + _LOOK_S
+    rows = job.next_items(exclude_ids=skip)
+    for row in rows:
+        if time.monotonic() > give_up:
+            break
+        media_id, size = int(row["id"]), int(row["size_bytes"])
+        if not row.get("runtime_seconds"):
+            # the sheets are checked against the length: this server makes these
+            _leave_out(store.JOB_THUMBNAILS, media_id, now)
             continue
         local = job._local(row)
         if not local or not os.path.isfile(local):
-            _note_media_unreachable(store.JOB_THUMBNAILS, media_id, now)
-            tried.add(media_id)
+            _leave_out(store.JOB_THUMBNAILS, media_id, now)
             continue
-        if PT.existing(local) is not None:
-            tried.add(media_id)  # a usable set already: never regenerated
+        name = _thumbs_name(row)
+        have = PT.existing(local)
+        if have is not None:  # never made twice, and never looked at again
+            job._record(name, size, "done", location=have[1], nbytes=have[2])
             continue
-        dest, _where = PT.destination(local, row.get("runtime_seconds"),
-                                      fallback_used=job.fallback_used(),
-                                      size=int(row["size_bytes"]))
+        dest, where = PT.destination(local, row["runtime_seconds"],
+                                     fallback_used=job.fallback_used(), size=size)
         if dest is None:
-            tried.add(media_id)
+            job._record(name, size, "skipped", error=where)
             continue
-        params = {"duration_s": float(row.get("runtime_seconds") or 0),
+        params = {"duration_s": float(row["runtime_seconds"]),
                   "hdr": bool(row.get("dynamic_range")),
                   "width": PT.WIDTH, "cols": PT.COLS, "rows": PT.ROWS,
                   "interval_s": PT.INTERVAL_S}
@@ -1149,32 +1340,44 @@ def offer_thumbnails_job(db, config_manager, worker_row, *, now: float) -> Optio
             db, worker_id=int(worker_row["id"]), job_type=store.JOB_THUMBNAILS,
             media_file_id=media_id, params=params, now=now)
         if job_id is None:
-            tried.add(media_id)
+            if _taken_meanwhile(db, worker_row, now):
+                return None, True
             continue
         return _job_doc(job_id, store.JOB_THUMBNAILS, {"media_file_id": media_id},
-                        int(row["size_bytes"]), params)
-    return None
+                        _size_of(local), params), True
+    return None, bool(rows)
 
 
-def _thumbs_row(vdb, media_id: int):
-    with vdb._get_connection() as conn:
-        return conn.execute(
-            "SELECT relative_path, size_bytes, runtime_seconds FROM media_files "
-            "WHERE id = ?", (int(media_id),)).fetchone()
+def _being_made_here(vdb) -> set[int]:
+    """the video this server is making thumbnails for right now, if any"""
+    from core.video.preview_thumbs_job import running_job
+    now = getattr(running_job(vdb), "current", None)
+    return {int(now["file_id"])} if now else set()
+
+
+def _thumbs_name(row: dict) -> str:
+    return os.path.basename(str(row["relative_path"]).replace("\\", "/")).lower()
 
 
 def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float,
                               config_manager=None) -> None:
     import hashlib
     import shutil
-    from pathlib import Path
 
     from core.video import preview_thumbs as PT
-    from core.video.markers import service as markers_service
-    from core.video.preview_thumbs_job import ThumbsJob, record_state
+    from core.video.preview_thumbs_job import job_for
     vdb = _video_db()
+    job = job_for(vdb)
     media_id = int(job_row["media_file_id"])
     job_id = str(job_row["id"])
+    row = job.row(media_id)
+    local = job._local(row) if row else None
+    if not local or not os.path.isfile(local):
+        return _let_go(db, worker_row, job_row, now, "that file is not on this server anymore")
+    if not job.still_wanted(row):  # switched off while it was out (#2533)
+        return _let_go(db, worker_row, job_row, now, "its library no longer wants thumbnails")
+    if media_id in _being_made_here(vdb):
+        return _let_go(db, worker_row, job_row, now, "this server is making them itself")
     data = body.get("thumbnails") if isinstance(body, dict) else None
     folder = staging_dir(job_id)
     params = _job_params(job_row)
@@ -1186,7 +1389,7 @@ def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float
             raise InvalidResult("the thumbnails result names no sheets")
         manifest: dict = {}
         for entry in sheets:
-            if not isinstance(entry, dict) or not _SHEET_NAME.match(str(entry.get("name") or "")):
+            if not isinstance(entry, dict) or not _SHEET_NAME.fullmatch(str(entry.get("name") or "")):
                 raise InvalidResult("a sheet name does not check out")
             if str(entry["name"]) in manifest:
                 raise InvalidResult("the result names a sheet twice")
@@ -1211,10 +1414,11 @@ def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float
                 and float(pinned_duration) > 0 \
                 and abs(duration - float(pinned_duration)) > max(2.0, float(pinned_duration) * 0.01):
             raise InvalidResult("duration_s does not match the job's pinned duration")
-        # the set itself, against the job's pinned geometry: exactly
-        # the contiguous sheets preview_thumbs' own math expects
-        n_sheets, cols, rows, width = _expected_sheets(params, duration)
-        if set(manifest) != {f"{i}.jpg" for i in range(n_sheets)}:
+        # the set itself, against the job's pinned geometry: every sheet
+        # from the first on, as many as a video this long makes
+        fewest, most, cols, rows, width = _expected_sheets(params, duration)
+        if (not fewest <= len(manifest) <= most
+                or set(manifest) != {f"{i}.jpg" for i in range(len(manifest))}):
             raise InvalidResult("the sheets are not the set the job's geometry makes")
         staged = {p.name: p for p in folder.iterdir() if p.is_file()} if folder.is_dir() else {}
         if set(staged) != set(manifest):
@@ -1236,39 +1440,26 @@ def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float
     except InvalidResult as e:
         discard_staged(job_id)
         _refuse_result(db, worker_row, job_row, now, str(e))
-    ctx = markers_service.file_ctx(vdb, media_id)
-    row = _thumbs_row(vdb, media_id)
-    if ctx is None or row is None or not ctx.local:
-        discard_staged(job_id)
-        _refuse_result(db, worker_row, job_row, now, "that file is not on this server anymore")
-    name = os.path.basename(str(row["relative_path"]).replace("\\", "/")).lower()
-    tmp = None
+    name, size = _thumbs_name(row), int(row["size_bytes"])
     try:
         # a set that appeared while the job was out (the local job
         # made it, or Jellyfin's was dropped in) is never overwritten:
         # the item is recorded done the way the local pre-check
         # records it, and the staged sheets go away
-        have = PT.existing(ctx.local)
+        have = PT.existing(local)
         if have is not None:
-            record_state(vdb, name, int(row["size_bytes"]), "done",
-                         location=have[1], nbytes=have[2])
+            job._record(name, size, "done", location=have[1], nbytes=have[2])
             discard_staged(job_id)
             store.finish_job(db, job_id, int(worker_row["id"]),
                              state="done", error=None, now=now)
             return
-        dest, where = PT.destination(ctx.local, duration,
-                                     fallback_used=ThumbsJob(vdb).fallback_used(),
-                                     size=int(row["size_bytes"]))
+        dest, where = PT.destination(local, duration, fallback_used=job.fallback_used(), size=size)
         if dest is None:
             # nowhere to put them is not the worker's fault: the item
             # is recorded skipped, as the local job records it, and
             # the staged sheets go away
-            record_state(vdb, name, int(row["size_bytes"]), "skipped", error=where)
-            discard_staged(job_id)
-            store.finish_job(db, job_id, int(worker_row["id"]),
-                             state="expired", error=f"no room for thumbnails: {where}",
-                             now=now)
-            return
+            job._record(name, size, "skipped", error=where)
+            return _let_go(db, worker_row, job_row, now, f"no room for thumbnails: {where}")
         tmp = dest.with_name(dest.name + ".part")
         sheet_dir = tmp / f"{PT.WIDTH} - {PT.COLS}x{PT.ROWS}"
         try:
@@ -1279,35 +1470,31 @@ def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float
             PT.install_sheets(dest, sheet_dir, tmp)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        record_state(vdb, name, int(row["size_bytes"]), "done", location=where, nbytes=total)
-    except InvalidResult:
-        raise
+        job._record(name, size, "done", location=where, nbytes=total)
     except Exception:  # noqa: BLE001 - a landing failure is a clean refusal, never a 500
         discard_staged(job_id)
-        store.finish_job(db, job_id, int(worker_row["id"]),
-                         state="expired", error="result could not be saved", now=now)
-        raise InvalidResult("the result could not be saved") from None
+        _could_not_save(db, worker_row, job_row, now)
     discard_staged(job_id)
     store.finish_job(db, job_id, int(worker_row["id"]),
                      state="done", error=None, now=now)
 
 
-def _expected_sheets(params: dict, duration: float) -> tuple[int, int, int, int]:
-    """(sheet count, cols, rows, tile width) for a thumbnails job:
-    preview_thumbs' own picture count (estimate_bytes: one picture
-    per interval plus the first frame) tiled cols x rows to a sheet.
-    the count comes from the job's pinned duration when there is one
-    — that is the geometry the worker was asked to make."""
+def _expected_sheets(params: dict, duration: float) -> tuple[int, int, int, int, int]:
+    """(fewest sheets, most, cols, rows, tile width) for a thumbnails job.
+    a video makes one picture per interval, but not to the picture: ffmpeg
+    rounds at the end, and the last frame it decodes can sit a little before
+    the length the file claims. 1004 s is 100 pictures and one sheet, where
+    counting said 101 and two."""
     from core.video import preview_thumbs as PT
     interval = float(params.get("interval_s") or PT.INTERVAL_S)
     cols = int(params.get("cols") or PT.COLS)
     rows = int(params.get("rows") or PT.ROWS)
     width = int(params.get("width") or PT.WIDTH)
-    pinned = params.get("duration_s")
-    span = float(pinned) if isinstance(pinned, (int, float)) \
-        and not isinstance(pinned, bool) and float(pinned) > 0 else duration
-    pictures = max(1, int(span // interval) + 1)
-    return -(-pictures // (cols * rows)), cols, rows, width
+    pictures = float(params.get("duration_s") or duration) / interval
+    slack = 2 + pictures * 0.01
+    a_sheet = cols * rows
+    return (max(1, math.ceil((pictures - slack) / a_sheet)), math.ceil((pictures + slack) / a_sheet),
+            cols, rows, width)
 
 
 def _check_sheet_geometry(path, width: int, cols: int, rows: int, heights: set) -> None:
@@ -1338,17 +1525,3 @@ def _check_sheet_geometry(path, width: int, cols: int, rows: int, heights: set) 
     if not (16 <= h // rows <= 1024):
         raise InvalidResult("a sheet's tile height is not one the generator makes")
     heights.add(h)
-
-
-def _record_thumbnails_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
-    from core.video.preview_thumbs_job import record_state
-    discard_staged(job_row["id"])
-    vdb = _video_db()
-    row = _thumbs_row(vdb, int(job_row["media_file_id"]))
-    if row is not None:
-        name = os.path.basename(str(row["relative_path"]).replace("\\", "/")).lower()
-        record_state(vdb, name, int(row["size_bytes"]), "failed",
-                     error=str(error or "worker failed")[:300])
-    store.finish_job(db, job_row["id"], int(worker_row["id"]),
-                     state="failed", error=str(error or "worker failed"), now=now)
-    store.note_worker_strike(db, int(worker_row["id"]), now=now)

@@ -27,6 +27,7 @@ by hand, or comskip's, show up.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import datetime
@@ -189,6 +190,10 @@ class MarkerJob:
         h = self._clock().hour
         return 1 <= h < 7
 
+    def only_urgent(self) -> bool:
+        """"night" and it's day: the backlog waits, what someone asked for doesn't"""
+        return self.when() == "night" and not self._night()
+
     # ── the queue ────────────────────────────────────────────────────────
     def _disabled_libraries(self) -> List[int]:
         return [lib["id"] for lib in service._libraries(self.db)
@@ -216,6 +221,11 @@ class MarkerJob:
             return set()
 
     def next_file(self, *, urgent_only: bool = False, exclude: Any = None) -> Optional[int]:
+        files = self.next_files(1, urgent_only=urgent_only, exclude=exclude)
+        return files[0] if files else None
+
+    def next_files(self, limit: int, *, urgent_only: bool = False, exclude: Any = None) -> List[int]:
+        """the head of the queue, best first"""
         off = self._disabled_libraries()
         main = self._main_ids()
         where_off = ""
@@ -223,7 +233,7 @@ class MarkerJob:
         skip = {int(x) for x in (exclude or ())} | self._claimed()
         where_skip = ""
         if skip:
-            where_skip = " AND f.id NOT IN (%s)" % ",".join("?" * len(skip))
+            where_skip = " AND f.id NOT IN (SELECT value FROM json_each(?))"
         if off:
             # the file's own library (#2501): a 4K file of a movie that is
             # in Movies too follows Movies 4K's switch
@@ -232,11 +242,11 @@ class MarkerJob:
                          "IS NOT NULL THEN ? ELSE ? END) NOT IN (%s)" % ",".join("?" * len(off)))
             args += [main["movie"], main["show"], *off]
         if skip:
-            args += sorted(skip)
+            args.append(json.dumps(sorted(skip)))
         urgent = (" AND (COALESCE(st.priority, 0) > 0 OR f.added_at >= datetime('now', '-2 days'))"
                   if urgent_only else "")
         with store.connect(self.db) as conn:
-            r = conn.execute(
+            rows = conn.execute(
                 "SELECT f.id FROM media_files f "  # noqa: S608
                 "LEFT JOIN video_analysis_state st ON st.media_file_id = f.id AND st.task = 'markers' "
                 "LEFT JOIN movies m ON m.id = f.movie_id "
@@ -248,8 +258,8 @@ class MarkerJob:
                 " ORDER BY COALESCE(st.priority, 0) DESC, "
                 "(f.added_at >= datetime('now', '-14 days')) DESC, "
                 "(COALESCE(m.play_count, s.watched_episodes, 0) > 0) DESC, f.added_at DESC, f.id DESC "
-                "LIMIT 1", args).fetchone()
-        return int(r[0]) if r else None
+                "LIMIT ?", [*args, int(limit)]).fetchall()
+        return [int(r[0]) for r in rows]
 
     # ── one step ─────────────────────────────────────────────────────────
     def tick(self) -> bool:
@@ -275,7 +285,7 @@ class MarkerJob:
             if why:
                 self.waiting = why
                 return False
-        urgent_only = mode == "night" and not self._night()
+        urgent_only = self.only_urgent()
         ffmpeg = self.ffmpeg()
         if not ffmpeg:
             self.waiting = "ffmpeg isn't installed"
@@ -299,21 +309,9 @@ class MarkerJob:
         opts = service.options_for(self.db, ctx)
         store.mark(self.db, file_id, "markers", "running", count_attempt=True)
         try:
-            # quick, and a server that already did the work gives answers today
-            try:
-                service.import_server(self.db, ctx)
-            except Exception:  # noqa: BLE001
-                logger.debug("server markers failed for %s", file_id, exc_info=True)
-            service.read_sidecar(self.db, ctx)
-            sig = service.file_sig(ctx)
-            prev = store.state(self.db, file_id) or {}
-            have = store.prints(self.db, [file_id]).get(file_id, {})
-            reuse = (prev.get("file_sig") == sig and prev.get("result", {}).get("duration")
-                     and (ctx.is_movie or "head" in have)
-                     and (not opts.get("markers_recaps") or ctx.is_movie or "body" in have))
-            if reuse:
-                result = prev["result"]
-            else:
+            service.read_outside(self.db, ctx)
+            result = service.reusable(self.db, ctx, opts)
+            if result is None:
                 result = service.analyze(self.db, ctx, ffmpeg, self.fpcalc(),
                                          recaps=bool(opts.get("markers_recaps")) and not ctx.is_movie,
                                          should_stop=self._stop.is_set)
@@ -407,6 +405,13 @@ class MarkerJob:
 
 _job: Optional[MarkerJob] = None
 _job_lock = threading.Lock()
+
+
+def job_for(db) -> MarkerJob:
+    """the running job when it reads this database, else one to ask. a paired
+    worker's queue goes by its pause and its night hours"""
+    running = _job
+    return running if running is not None and running.db is db else MarkerJob(db)
 
 
 def get_job(db=None) -> MarkerJob:

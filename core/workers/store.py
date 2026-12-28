@@ -48,7 +48,16 @@ JOB_LOUDNESS = "loudness"
 JOB_MARKERS = "markers"
 JOB_THUMBNAILS = "thumbnails"
 JOB_TYPES = (JOB_ANALYSIS, JOB_LOUDNESS, JOB_MARKERS, JOB_THUMBNAILS)
+VIDEO_JOBS = (JOB_MARKERS, JOB_THUMBNAILS)
 LEASE_SECONDS = 600
+
+# what a machine couldn't do isn't handed to it again for a while: this
+# server does it, or the next machine. a failure or a refused result for a
+# week, one that went wrong on the way (LATER) for an hour
+REFUSED = "result failed validation"
+LATER = "later: "
+SET_ASIDE_S = 7 * 24 * 3600
+LATER_S = 3600
 
 # how long a spent nonce is remembered: a signed request is only ever
 # valid inside the signature window (core/workers/auth.py WINDOW_S),
@@ -543,6 +552,20 @@ def live_claimed_media_ids(conn: sqlite3.Connection, job_type: str, *,
     except sqlite3.OperationalError:
         return set()
     return {int(r[0]) for r in rows}
+
+
+def set_aside_items(conn: sqlite3.Connection, worker_id: int, job_type: str, *,
+                    now: float) -> set[int]:
+    """the items this worker tried and couldn't finish lately. without this a
+    file its ffmpeg can't read came straight back, over and over, and the
+    strikes for it kept the worker from everything else"""
+    rows = conn.execute(
+        "SELECT DISTINCT item_key FROM worker_jobs WHERE state IN ('failed', 'expired') "
+        "AND lease_expires_at > ? AND worker_id = ? AND job_type = ? AND (state = 'failed' "
+        "OR last_error = ? OR (substr(last_error, 1, ?) = ? AND finished_at > ?))",
+        (now - SET_ASIDE_S, int(worker_id), job_type, REFUSED, len(LATER), LATER,
+         now - LATER_S)).fetchall()
+    return {int(r[0]) for r in rows if str(r[0] or "").isdigit()}
 
 
 def live_job_for_worker(db, worker_id: int, *, now: float) -> Optional[sqlite3.Row]:

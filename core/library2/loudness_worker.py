@@ -82,22 +82,28 @@ def _needs_sql(a: str = "a") -> str:
             f"AND COALESCE({a}.analyzed_at, 0) < :retry_before))")
 
 
-def next_backlog_file(conn, after_id: int, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+def next_backlog_file(conn, after_id: int, now: Optional[float] = None, *,
+                      skip: Any = None) -> Optional[Dict[str, Any]]:
     """the next file past ``after_id`` with no loudness anywhere: not in its
-    tag cache, not measured. walks the primary key, so it's cheap"""
+    tag cache, not measured. walks the primary key, so it's cheap. ``skip``:
+    file ids to leave out"""
+    import json
+
     from core.loudness import TABLE
     # Probe analysis before touching the track row or parsing tags.
     # SQLite evaluates CASE lazily even when it reorders WHERE terms.
     row = conn.execute(
-        f"""SELECT f.id, f.track_id, t.album_id FROM lib2_track_files f
+        f"""SELECT f.id, f.track_id, f.path, t.album_id FROM lib2_track_files f
               LEFT JOIN {TABLE} a ON a.file_id = f.id
               CROSS JOIN lib2_tracks t ON t.id = f.track_id
              WHERE f.id > :after AND {_live_file_sql('f')}
+               AND f.id NOT IN (SELECT value FROM json_each(:skip))
                AND CASE WHEN {_needs_sql('a')} THEN
                    json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END,
                                 '$.replaygain_track_gain') IS NULL ELSE 0 END
              ORDER BY f.id LIMIT 1""",
-        {"after": int(after_id), "retry_before": (now or time.time()) - RETRY_AFTER_S}).fetchone()
+        {"after": int(after_id), "retry_before": (now or time.time()) - RETRY_AFTER_S,
+         "skip": json.dumps(sorted(int(x) for x in skip or ()))}).fetchone()
     return dict(row) if row else None
 
 
@@ -178,6 +184,25 @@ _measuring: set = set()
 def busy_with() -> set:
     """the file ids this server is measuring right now, if any"""
     return set(_measuring)
+
+
+def busy_album() -> Optional[int]:
+    """the album this server is working through. it measures every song on it
+    that lacks one, so none of them goes to another machine meanwhile"""
+    return getattr(get_worker(), "current", None)
+
+
+def keep_own_tags(db: Any, file_id: int, local: str) -> bool:
+    """a file that carries ReplayGain its tag cache never got: its own numbers
+    are kept and nothing is measured, the way measure_album does it"""
+    from core import loudness as L
+    tagged = _own_replaygain(local)
+    if not tagged or tagged.get("track_gain") is None:
+        return False
+    with db._get_connection() as conn:
+        L.remember_tags(conn, int(file_id), tagged, L.reference_lufs())
+        conn.commit()
+    return True
 
 
 def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None,
@@ -755,10 +780,7 @@ class LoudnessWorker:
         claimed = self._claimed()
         with self.db._get_connection() as conn:
             if not self._songs_walked:
-                row = next_backlog_file(conn, self._cursor)
-                while row is not None and int(row["id"]) in claimed:
-                    self._cursor = int(row["id"])
-                    row = next_backlog_file(conn, self._cursor)
+                row = next_backlog_file(conn, self._cursor, skip=claimed)
                 if row is not None:
                     self._cursor = int(row["id"])
                     return int(row["album_id"]), int(row["id"])
@@ -863,7 +885,7 @@ def bump_track(conn, track_id: int, file_id: Optional[int]) -> None:
         logger.debug("loudness bump failed: %s", e)
 
 
-__all__ = ["LoudnessWorker", "album_files", "bump_track", "busy_with", "get_worker",
-           "land_remote_measurement", "measure_album",
+__all__ = ["LoudnessWorker", "album_files", "bump_track", "busy_album", "busy_with", "get_worker",
+           "keep_own_tags", "land_remote_measurement", "measure_album",
            "next_album_without_gain", "next_backlog_file", "next_unwritten", "start_worker", "stored_measurement",
            "store_failure", "store_measurement", "write_stored", "write_through_retag", "writes_on"]

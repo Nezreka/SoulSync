@@ -1196,9 +1196,15 @@ def _worker_gate():
     if path != "/api/workers" and not path.startswith("/api/workers/"):
         return jsonify({"error": "worker_not_allowed",
                         "message": "a worker key only opens the worker channel"}), 403
-    # JSON worker paths cap at MAX_BODY; a thumbnails sheet upload
-    # (…/result-file/<name>) alone gets the bigger cap its sheets need
-    request.max_content_length = worker_auth.body_cap(path)
+    from core.workers import store as worker_store
+    cap = worker_auth.body_cap(path)
+    if cap > worker_auth.MAX_BODY:
+        # a sheet of thumbnails is bigger than anything else a worker sends.
+        # only a paired one gets to have that much read before it's checked
+        asking = (request.headers.get(worker_auth.HEADER_ID) or "").strip().lower()
+        if worker_auth.decide(worker_store.worker_by_lookup(get_database(), asking)) is not None:
+            cap = worker_auth.MAX_BODY
+    request.max_content_length = cap
     body = request.get_data(cache=True) or b""
     now = time.time()
     try:
@@ -1206,7 +1212,6 @@ def _worker_gate():
             request.headers, request.method, path, body, now=now)
     except worker_auth.Refusal as r:
         return jsonify({"error": r.code, "message": r.words}), r.status
-    from core.workers import store as worker_store
     db = get_database()
     claim = row = None
     # the pairing poll: the signer is not a worker yet, so its key is

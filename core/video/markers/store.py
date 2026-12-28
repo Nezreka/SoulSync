@@ -205,23 +205,6 @@ def mark(db, file_id: int, task: str, status: str, *, error: Optional[str] = Non
              status, 1 if count_attempt else 0))
 
 
-def note_failure(db, file_id: int, error: str, *, max_attempts: int = 3) -> bool:
-    """one failed analysis attempt, with job.py's bookkeeping: the
-    attempt counts, the file goes back to pending at priority -1, and
-    at max_attempts it is parked failed. the remote (Processync) path
-    lands its failures here too, so a worker's failure and a local one
-    are the same state. returns True when the file was parked."""
-    st = state(db, file_id) or {}
-    parked = int(st.get("attempts") or 0) + 1 >= max_attempts
-    mark(db, file_id, "markers", "failed" if parked else "pending",
-         error=str(error)[:300] or "failed", count_attempt=True)
-    if not parked:
-        with connect(db) as conn:
-            conn.execute("UPDATE video_analysis_state SET priority = -1 "
-                         "WHERE media_file_id = ? AND task = 'markers'", (int(file_id),))
-    return parked
-
-
 def bump(db, file_ids: Iterable[int], priority: int, *, redo: bool = False) -> int:
     """put files at the front of the queue (``redo``: even ones already done,
     which re-runs the match; fingerprints still current are reused)"""

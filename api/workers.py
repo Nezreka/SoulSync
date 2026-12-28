@@ -232,8 +232,9 @@ def create_blueprint() -> Blueprint:
                     worker_version=str(body.get("worker_version") or worker["worker_version"]),
                     capabilities_json=json.dumps(caps)[:4000] if caps is not None else None,
                     now=time.time())
+        worker = store.worker_by_id(_db(), int(worker["id"])) or worker  # what it can do, as just said
         return jsonify({
-            "enabled": service.worker_effective_enabled(_config_manager, worker),
+            "enabled": service.worker_wanted(_config_manager, worker),
             "server_time": int(time.time()),
         })
 
@@ -279,8 +280,15 @@ def create_blueprint() -> Blueprint:
             return _refuse(403, "not_your_job", "that job is not this worker's to read")
         local = service.resolve_job_input(_db(), _config_manager, job)
         if not local:
-            return _refuse(404, "input_gone", "that song's file is not on this server anymore")
-        return send_file(local, conditional=True)
+            return _refuse(404, "input_gone", "that file is not on this server anymore")
+        answer = send_file(local, conditional=True)
+        if job["job_type"] in store.VIDEO_JOBS and request.method == "GET" and answer.status_code in (200, 206):
+            # a whole film, not one song: it makes way for the streams as it goes
+            start = answer.content_range.start if answer.status_code == 206 else 0
+            answer.direct_passthrough = False
+            answer.call_on_close(getattr(answer.response, "close", lambda: None))
+            answer.response = service.paced(local, start, answer.content_length)
+        return answer
 
     @bp.post("/api/workers/jobs/<job_id>/heartbeat")
     @worker_only
@@ -314,7 +322,7 @@ def create_blueprint() -> Blueprint:
             service.discard_staged(job_id)
             return _refuse(413, "sheet_refused", str(e))
         except service.InvalidResult as e:
-            return _refuse(413, "sheet_refused", str(e))
+            return _refuse(400, "sheet_refused", str(e))
         return jsonify({"success": True, "size_bytes": size})
 
     @bp.post("/api/workers/jobs/<job_id>/result")
