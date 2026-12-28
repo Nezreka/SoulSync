@@ -272,7 +272,7 @@ def _register_sql_functions(connection) -> None:
             connection.create_function(name, 1, fn)
 
 
-_CONNECTION_PLUMBING = frozenset({'_open_connection', '_get_connection', 'acquire'})
+_CONNECTION_PLUMBING = frozenset({'_open_connection', '_get_connection', 'acquire', '_checkout'})
 
 
 def _calling_functions(depth: int = 3) -> str:
