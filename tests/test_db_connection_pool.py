@@ -590,3 +590,54 @@ def test_pool_and_wal_timings_are_bounded_and_anonymous(db, monkeypatch):
     for stage in report.values():
         assert set(stage) == {"samples", "p50_ms", "p95_ms", "max_ms"}
         assert 0 <= stage["p50_ms"] <= stage["p95_ms"] <= stage["max_ms"]
+
+
+def test_discard_waits_for_a_deferred_reset_on_this_file_only(db, tmp_path, monkeypatch):
+    """A concurrent checkout took the last slot out of the queue, but its
+    SQLite handle still needs closing before Windows can remove the file."""
+    proxy = db._get_connection()
+    raw = proxy._slot.raw
+    entered, resume, started = threading.Event(), threading.Event(), threading.Event()
+    original = cp._return_slot
+
+    def stalled(slot, path):
+        if slot.raw is raw:
+            entered.set()
+            resume.wait(10)
+        original(slot, path)
+
+    def discard():
+        started.set()
+        cp.discard(db.database_path)
+
+    monkeypatch.setattr(cp, "_return_slot", stalled)
+    # Drop the last reference on the draining thread, as happens naturally
+    # for "with db.connect()" after its function returns.
+    holder = [proxy]
+    del proxy
+
+    def drain():
+        holder.clear()
+        cp._drain_deferred()
+
+    worker = threading.Thread(target=drain)
+    cleanup = threading.Thread(target=discard)
+    other = threading.Thread(target=cp.discard, args=(tmp_path / "other.db",))
+    worker.start()
+    try:
+        assert entered.wait(5)
+        cleanup.start()
+        assert started.wait(5)
+        other.start()
+        other.join(3)
+        assert not other.is_alive()
+        cleanup.join(0.2)
+        assert cleanup.is_alive()
+    finally:
+        resume.set()
+        for thread in (worker, cleanup, other):
+            if thread.ident is not None:
+                thread.join(5)
+    assert not worker.is_alive() and not cleanup.is_alive()
+    with pytest.raises(sqlite3.ProgrammingError):
+        raw.execute("SELECT 1")
