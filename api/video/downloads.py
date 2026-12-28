@@ -2564,7 +2564,8 @@ def register_routes(bp):
             unread = []
             for f in files:
                 parsed = parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
-                if parsed.get("season") is None or parsed.get("episode") is None:
+                if (parsed.get("season") is None or parsed.get("episode") is None
+                        or parsed.get("dash_episode")):
                     unread.append(f)
                     continue
                 if want not in (None, "") and str(parsed["season"]) != str(want):

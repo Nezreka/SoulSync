@@ -293,7 +293,7 @@ def _existing_match(scope: str, dest_dir: str, ctx: dict, list_dir: Callable) ->
         for n in vids:
             # span-aware (P8): an existing 'S01E01-E02' file already covers E02
             p = parse_release(n)
-            if p.get("season") == ws and p.get("episode") is not None \
+            if p.get("season") == ws and p.get("episode") is not None and not p.get("dash_episode") \
                     and p["episode"] <= we <= (p.get("episode_end") or p["episode"]):
                 return n
         return None
@@ -404,7 +404,9 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             # If the release name itself names a DIFFERENT episode, don't mis-file it.
             # A multi-episode file (S01E01E02, P8) counts as a match for any episode
             # it spans; a date-named daily file matches on the episode's air date.
-            if parsed.get("episode") is not None:
+            # 'S2 - 17' can count from the show's first episode, or by the pack's
+            # own order: whoever chose it for this episode knew better.
+            if parsed.get("episode") is not None and not parsed.get("dash_episode"):
                 span_end = parsed.get("episode_end") or parsed.get("episode")
                 season_ok = (parsed.get("season") is None
                              or parsed.get("season") == ctx.get("season"))

@@ -2135,6 +2135,24 @@ def test_adopting_a_soulseek_whole_show_takes_every_episode(tmp_path, monkeypatc
         videoapi._video_db = None
 
 
+def test_adopting_a_soulseek_folder_named_season_dash_number_reads_the_shows_order(tmp_path, monkeypatch):
+    """'S2 - 05' is read like a finished pack, so an order picked for the show counts"""
+    import api.video as videoapi
+    import core.video.download_monitor as mon
+    client = _adopt_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(mon, "_pack_show_context", lambda db, dl: {"numbering": {(2, 5): (1, 30)}})
+    try:
+        r = client.post("/api/video/downloads/adopt", json={
+            "source": "soulseek", "username": "peer", "kind": "show", "title": "Show",
+            "media_id": 5, "media_source": "tmdb", "search_ctx": {"scope": "series", "title": "Show"},
+            "files": [{"filename": "a\\[Group] Show S2 - 05 [1080p].mkv", "size": 900_000_000}]})
+        assert r.get_json()["ok"] is True
+        [row] = client.get("/api/video/downloads/active").get_json()["downloads"]
+        assert '"season": 1, "episode": 30' in row["search_ctx"]
+    finally:
+        videoapi._video_db = None
+
+
 def test_adopting_a_soulseek_folder_whose_files_carry_only_a_number(tmp_path, monkeypatch):
     # #3010: 'Hellsing Ultimate 10' names no season. the show has one, so it's that
     import json as _json
