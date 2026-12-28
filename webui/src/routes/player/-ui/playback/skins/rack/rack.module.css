@@ -85,8 +85,7 @@
 /* ── a plate, and what's on every one ────────────────────────────────── */
 
 .plate {
-  --pl-ring:
-    inset 0 1px 0 rgba(var(--r-white), 0.45), inset 0 -1px 0 rgba(var(--r-black), 0.4);
+  --pl-ring: inset 0 1px 0 rgba(var(--r-white), 0.45), inset 0 -1px 0 rgba(var(--r-black), 0.4);
 
   position: relative;
   display: grid;
@@ -252,7 +251,11 @@
 }
 
 .lamp[data-on='true'] {
-  background: radial-gradient(circle at 40% 35%, rgba(var(--r-white), 0.85), rgb(var(--r-glow)) 55%);
+  background: radial-gradient(
+    circle at 40% 35%,
+    rgba(var(--r-white), 0.85),
+    rgb(var(--r-glow)) 55%
+  );
   box-shadow:
     0 0 0 calc(var(--m) * 0.6) rgba(var(--r-black), 0.35),
     0 0 calc(var(--m) * 6) calc(var(--m) * 1) rgba(var(--r-glow), 0.75);
