@@ -213,10 +213,8 @@ class MarkerJob:
         an accelerator, never a dependency: any trouble reading the
         claims reads as no claims."""
         try:
-            from core.workers.store import live_claimed_media_ids
-            from database.music_database import get_database
-            with get_database()._get_connection() as conn:
-                return live_claimed_media_ids(conn, "markers")
+            from core.workers.store import claimed_media_ids
+            return claimed_media_ids("markers")
         except Exception:  # noqa: BLE001
             return set()
 
