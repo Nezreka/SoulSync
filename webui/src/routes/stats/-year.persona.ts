@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { YearInListening, YearMonth, YearSlideKind } from './-year.types';
 
 /**
@@ -30,7 +32,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#070b0f',
     bgMid: '#0e1726',
     bgTo: '#090d12',
-    label: 'Opening',
+    get label() {
+      return i18nT('stats.year.persona.mood.opening', {
+        defaultValue: 'Opening',
+      });
+    },
   },
   totals: {
     accent: '#38bdf8',
@@ -39,7 +45,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#060c18',
     bgMid: '#0d1b38',
     bgTo: '#070c16',
-    label: 'Your Volume',
+    get label() {
+      return i18nT('stats.year.persona.mood.totals', {
+        defaultValue: 'Your Volume',
+      });
+    },
   },
   months: {
     accent: '#f59e0b',
@@ -48,7 +58,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#160912',
     bgMid: '#24101e',
     bgTo: '#0e070c',
-    label: 'Musical Eras',
+    get label() {
+      return i18nT('stats.year.persona.mood.months', {
+        defaultValue: 'Musical Eras',
+      });
+    },
   },
   'artist-sprint': {
     accent: '#38bdf8',
@@ -57,7 +71,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#060c1b',
     bgMid: '#121d3c',
     bgTo: '#050812',
-    label: 'Artist Race',
+    get label() {
+      return i18nT('stats.year.persona.mood.artistSprint', {
+        defaultValue: 'Artist Race',
+      });
+    },
   },
   'top-artist': {
     accent: '#f43f5e',
@@ -66,7 +84,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#1a070d',
     bgMid: '#2f0e1b',
     bgTo: '#0f060a',
-    label: 'Number One',
+    get label() {
+      return i18nT('stats.year.persona.mood.topArtist', {
+        defaultValue: 'Number One',
+      });
+    },
   },
   'artist-countdown': {
     accent: '#a855f7',
@@ -75,7 +97,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#11081e',
     bgMid: '#1e1036',
     bgTo: '#0a0614',
-    label: 'Top Artists',
+    get label() {
+      return i18nT('stats.year.persona.mood.artistCountdown', {
+        defaultValue: 'Top Artists',
+      });
+    },
   },
   'trading-cards': {
     accent: '#facc15',
@@ -84,7 +110,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#0c081a',
     bgMid: '#1d1338',
     bgTo: '#070512',
-    label: 'Trading Cards',
+    get label() {
+      return i18nT('stats.year.persona.mood.tradingCards', {
+        defaultValue: 'Trading Cards',
+      });
+    },
   },
   'top-albums': {
     accent: '#eab308',
@@ -93,7 +123,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#171005',
     bgMid: '#271b09',
     bgTo: '#0d0904',
-    label: 'Top Albums',
+    get label() {
+      return i18nT('stats.year.persona.mood.topAlbums', {
+        defaultValue: 'Top Albums',
+      });
+    },
   },
   'song-quiz': {
     accent: '#c084fc',
@@ -102,7 +136,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#0d071d',
     bgMid: '#1a1138',
     bgTo: '#070514',
-    label: 'Top Song Quiz',
+    get label() {
+      return i18nT('stats.year.persona.mood.songQuiz', {
+        defaultValue: 'Top Song Quiz',
+      });
+    },
   },
   'top-track': {
     accent: '#10b981',
@@ -111,7 +149,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#051612',
     bgMid: '#0b2a22',
     bgTo: '#040e0c',
-    label: 'On Repeat',
+    get label() {
+      return i18nT('stats.year.persona.mood.topTrack', {
+        defaultValue: 'On Repeat',
+      });
+    },
   },
   'song-countdown': {
     accent: '#06b6d4',
@@ -120,7 +162,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#05121a',
     bgMid: '#0a2233',
     bgTo: '#040b11',
-    label: 'Top Songs',
+    get label() {
+      return i18nT('stats.year.persona.mood.songCountdown', {
+        defaultValue: 'Top Songs',
+      });
+    },
   },
   'top-genre': {
     accent: '#ec4899',
@@ -129,7 +175,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#180717',
     bgMid: '#2c0f2b',
     bgTo: '#0e0510',
-    label: 'Your Sound',
+    get label() {
+      return i18nT('stats.year.persona.mood.topGenre', {
+        defaultValue: 'Your Sound',
+      });
+    },
   },
   'listening-age': {
     accent: '#fb923c',
@@ -138,7 +188,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#160a08',
     bgMid: '#2a130e',
     bgTo: '#0c0605',
-    label: 'Time Machine',
+    get label() {
+      return i18nT('stats.year.persona.mood.listeningAge', {
+        defaultValue: 'Time Machine',
+      });
+    },
   },
   discoveries: {
     accent: '#14b8a6',
@@ -147,7 +201,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#051515',
     bgMid: '#0b2827',
     bgTo: '#040d0e',
-    label: 'Discoveries',
+    get label() {
+      return i18nT('stats.year.persona.mood.discoveries', {
+        defaultValue: 'Discoveries',
+      });
+    },
   },
   streak: {
     accent: '#fb923c',
@@ -156,7 +214,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#1b0b05',
     bgMid: '#311509',
     bgTo: '#100704',
-    label: 'Streak',
+    get label() {
+      return i18nT('stats.year.persona.mood.streak', {
+        defaultValue: 'Streak',
+      });
+    },
   },
   'busiest-day': {
     accent: '#e879f9',
@@ -165,7 +227,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#15081d',
     bgMid: '#261136',
     bgTo: '#0c0512',
-    label: 'Biggest Day',
+    get label() {
+      return i18nT('stats.year.persona.mood.busiestDay', {
+        defaultValue: 'Biggest Day',
+      });
+    },
   },
   calendar: {
     accent: '#34d399',
@@ -174,7 +240,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#05130e',
     bgMid: '#0b241b',
     bgTo: '#040c09',
-    label: 'Year Calendar',
+    get label() {
+      return i18nT('stats.year.persona.mood.calendar', {
+        defaultValue: 'Year Calendar',
+      });
+    },
   },
   when: {
     accent: '#818cf8',
@@ -183,7 +253,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#080b1c',
     bgMid: '#131838',
     bgTo: '#060814',
-    label: 'Sound Clock',
+    get label() {
+      return i18nT('stats.year.persona.mood.when', {
+        defaultValue: 'Sound Clock',
+      });
+    },
   },
   'listening-place': {
     accent: '#22d3ee',
@@ -192,7 +266,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#050816',
     bgMid: '#111632',
     bgTo: '#04060f',
-    label: 'Listening Place',
+    get label() {
+      return i18nT('stats.year.persona.mood.listeningPlace', {
+        defaultValue: 'Listening Place',
+      });
+    },
   },
   'sound-status': {
     accent: '#fb7185',
@@ -201,7 +279,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#1a0612',
     bgMid: '#300b22',
     bgTo: '#0f040b',
-    label: 'Sound Status',
+    get label() {
+      return i18nT('stats.year.persona.mood.soundStatus', {
+        defaultValue: 'Sound Status',
+      });
+    },
   },
   'year-book': {
     accent: '#f59e0b',
@@ -210,7 +292,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#140c06',
     bgMid: '#26170c',
     bgTo: '#0b0704',
-    label: 'Your Year as a Book',
+    get label() {
+      return i18nT('stats.year.persona.mood.yearBook', {
+        defaultValue: 'Your Year as a Book',
+      });
+    },
   },
   persona: {
     accent: '#facc15',
@@ -219,7 +305,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#140b1c',
     bgMid: '#251434',
     bgTo: '#0c0612',
-    label: 'Listening DNA',
+    get label() {
+      return i18nT('stats.year.persona.mood.persona', {
+        defaultValue: 'Listening DNA',
+      });
+    },
   },
   receipt: {
     accent: '#34d399',
@@ -228,7 +318,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#090e0e',
     bgMid: '#111d1d',
     bgTo: '#060a0a',
-    label: 'Your Receipt',
+    get label() {
+      return i18nT('stats.year.persona.mood.receipt', {
+        defaultValue: 'Your Receipt',
+      });
+    },
   },
   card: {
     accent: '#22c55e',
@@ -237,7 +331,11 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgFrom: '#080c10',
     bgMid: '#101820',
     bgTo: '#06090c',
-    label: 'Keepsake Studio',
+    get label() {
+      return i18nT('stats.year.persona.mood.card', {
+        defaultValue: 'Keepsake Studio',
+      });
+    },
   },
 };
 
@@ -365,15 +463,23 @@ export interface ClockSummary {
   peakDayName: string | null;
 }
 
-const WEEKDAY_NAMES = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
+function daypartLabel(id: 'morning' | 'afternoon' | 'evening' | 'lateNight'): string {
+  if (id === 'morning')
+    return i18nT('stats.year.persona.daypart.morning', { defaultValue: 'Morning' });
+  if (id === 'afternoon')
+    return i18nT('stats.year.persona.daypart.afternoon', { defaultValue: 'Afternoon' });
+  if (id === 'evening')
+    return i18nT('stats.year.persona.daypart.evening', { defaultValue: 'Evening' });
+  return i18nT('stats.year.persona.daypart.lateNight', { defaultValue: 'Late Night' });
+}
+
+/** Monday-based weekday index -> the day name in the current language. */
+function weekdayName(index: number): string {
+  return new Intl.DateTimeFormat(dateLocale() ?? 'en-US', {
+    weekday: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(2024, 0, 1 + index)));
+}
 
 /** Real-world perspective for total minutes listened. */
 export function describeTimeComparison(minutes: number): string {
@@ -381,13 +487,26 @@ export function describeTimeComparison(minutes: number): string {
   const albums = Math.round(minutes / 42);
   const flights = Math.round((minutes / 60 / 13) * 10) / 10;
   if (minutes >= 14_400) {
-    return `Roughly ${albums.toLocaleString()} full vinyl albums spun front to back, or ${flights.toLocaleString()} nonstop flights from New York to Tokyo.`;
+    return i18nT('stats.year.persona.timeComparison.flights', {
+      albums: albums.toLocaleString(dateLocale()),
+      flights: flights.toLocaleString(dateLocale()),
+      defaultValue:
+        'Roughly {{albums}} full vinyl albums spun front to back, or {{flights}} nonstop flights from New York to Tokyo.',
+    });
   }
   if (minutes >= 1_440) {
-    return `Enough music to spin roughly ${albums.toLocaleString()} full albums back to back.`;
+    return i18nT('stats.year.persona.timeComparison.albums', {
+      albums: albums.toLocaleString(dateLocale()),
+      defaultValue: 'Enough music to spin roughly {{albums}} full albums back to back.',
+    });
   }
   const hours = Math.round(minutes / 60);
-  return `That is ${hours.toLocaleString()} full ${hours === 1 ? 'hour' : 'hours'} with music in the room.`;
+  return i18nT('stats.year.persona.timeComparison.hours', {
+    count: hours,
+    formatted: hours.toLocaleString(dateLocale()),
+    defaultValue_one: 'That is {{formatted}} full hour with music in the room.',
+    defaultValue_other: 'That is {{formatted}} full hours with music in the room.',
+  });
 }
 
 /** Group the 12-month strip into four seasonal eras with each season's #1 artist. */
@@ -396,10 +515,26 @@ export function summarizeSeasons(months: YearMonth[]): SeasonEra[] {
     SeasonEra['key'],
     { label: string; plays: number; artists: Map<string, number> }
   > = {
-    winter: { label: 'Winter', plays: 0, artists: new Map() },
-    spring: { label: 'Spring', plays: 0, artists: new Map() },
-    summer: { label: 'Summer', plays: 0, artists: new Map() },
-    autumn: { label: 'Autumn', plays: 0, artists: new Map() },
+    winter: {
+      label: i18nT('stats.year.persona.season.winter', { defaultValue: 'Winter' }),
+      plays: 0,
+      artists: new Map(),
+    },
+    spring: {
+      label: i18nT('stats.year.persona.season.spring', { defaultValue: 'Spring' }),
+      plays: 0,
+      artists: new Map(),
+    },
+    summer: {
+      label: i18nT('stats.year.persona.season.summer', { defaultValue: 'Summer' }),
+      plays: 0,
+      artists: new Map(),
+    },
+    autumn: {
+      label: i18nT('stats.year.persona.season.autumn', { defaultValue: 'Autumn' }),
+      plays: 0,
+      artists: new Map(),
+    },
   };
   for (const m of months ?? []) {
     const mm = Number(String(m.month || '').slice(5, 7));
@@ -452,17 +587,17 @@ export function summarizeClock(
   const evening = sumRange([18, 19, 20, 21]);
   const denom = totalH || 1;
   const dayparts = [
-    { label: 'Morning', share: Math.round((morning / denom) * 100) },
-    { label: 'Afternoon', share: Math.round((afternoon / denom) * 100) },
-    { label: 'Evening', share: Math.round((evening / denom) * 100) },
-    { label: 'Late Night', share: Math.round((late / denom) * 100) },
+    { label: daypartLabel('morning'), share: Math.round((morning / denom) * 100) },
+    { label: daypartLabel('afternoon'), share: Math.round((afternoon / denom) * 100) },
+    { label: daypartLabel('evening'), share: Math.round((evening / denom) * 100) },
+    { label: daypartLabel('lateNight'), share: Math.round((late / denom) * 100) },
   ];
 
   const wd = Array.from({ length: 7 }, (_, i) => Math.max(0, Number(weekdaysRaw?.[i] ?? 0)));
   const totalW = wd.reduce((a, b) => a + b, 0);
   const weekendShare = totalW > 0 ? Math.round(((wd[5] + wd[6]) / totalW) * 100) : 0;
   const maxW = wd.reduce((m, v) => (v > m ? v : m), 0);
-  const peakDayName = maxW > 0 ? WEEKDAY_NAMES[wd.indexOf(maxW)] : null;
+  const peakDayName = maxW > 0 ? weekdayName(wd.indexOf(maxW)) : null;
 
   return { hours, maxHourPlays, peakHour, dayparts, weekendShare, peakDayName };
 }
@@ -486,54 +621,107 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   const playsPerAlbum = Math.round((plays / albums) * 10) / 10;
 
   const clock = summarizeClock(year.hours, year.weekdays, year.top_hour?.hour);
-  const lateShare = clock.dayparts.find((d) => d.label === 'Late Night')?.share ?? 0;
-  const morningShare = clock.dayparts.find((d) => d.label === 'Morning')?.share ?? 0;
+  const lateShare = clock.dayparts.find((d) => d.label === daypartLabel('lateNight'))?.share ?? 0;
+  const morningShare = clock.dayparts.find((d) => d.label === daypartLabel('morning'))?.share ?? 0;
   const peakH = clock.peakHour;
   const isNightOwl = lateShare >= 28 || (peakH !== null && (peakH >= 22 || peakH <= 3));
   const isEarlyBird = morningShare >= 34 || (peakH !== null && peakH >= 5 && peakH <= 9);
 
   const traits: { label: string; value: string }[] = [
-    { label: 'Top Artist Loyalty', value: `${loyaltyPct}%` },
-    { label: 'Discovery Spark', value: `${discoveries.length} new acts` },
     {
-      label: 'Daily Rhythm',
-      value: activeDays > 0 ? `${Math.round(plays / activeDays)} plays/day` : `${plays} plays`,
+      label: i18nT('stats.year.persona.trait.loyalty', { defaultValue: 'Top Artist Loyalty' }),
+      value: `${loyaltyPct}%`,
+    },
+    {
+      label: i18nT('stats.year.persona.trait.discovery', { defaultValue: 'Discovery Spark' }),
+      value: i18nT('stats.year.persona.trait.discoveryValue', {
+        n: discoveries.length,
+        defaultValue: '{{n}} new acts',
+      }),
+    },
+    {
+      label: i18nT('stats.year.persona.trait.rhythm', { defaultValue: 'Daily Rhythm' }),
+      value:
+        activeDays > 0
+          ? i18nT('stats.year.persona.trait.rhythmPerDay', {
+              n: Math.round(plays / activeDays),
+              defaultValue: '{{n}} plays/day',
+            })
+          : i18nT('stats.year.persona.trait.rhythmPlays', {
+              n: plays,
+              defaultValue: '{{n}} plays',
+            }),
     },
   ];
 
   const soundStatus =
     loyaltyPct >= 35
-      ? 'Hopelessly Devoted'
+      ? i18nT('stats.year.persona.soundStatus.hopelesslyDevoted', {
+          defaultValue: 'Hopelessly Devoted',
+        })
       : discoveries.length >= 8
-        ? 'Serial Explorer'
+        ? i18nT('stats.year.persona.soundStatus.explorer', { defaultValue: 'Serial Explorer' })
         : isNightOwl
-          ? 'In a Midnight Situationship'
+          ? i18nT('stats.year.persona.soundStatus.situationship', {
+              defaultValue: 'In a Midnight Situationship',
+            })
           : streakDays >= 14
-            ? 'In a Serious Commitment'
+            ? i18nT('stats.year.persona.soundStatus.committed', {
+                defaultValue: 'In a Serious Commitment',
+              })
             : artists >= 60
-              ? 'Keeping Options Open'
-              : 'Loyal to the Groove';
+              ? i18nT('stats.year.persona.soundStatus.options', {
+                  defaultValue: 'Keeping Options Open',
+                })
+              : i18nT('stats.year.persona.soundStatus.loyal', {
+                  defaultValue: 'Loyal to the Groove',
+                });
 
   const listeningPlace = isNightOwl
-    ? 'Neon Rain-Lit Late Night Drive'
+    ? i18nT('stats.year.persona.placeShort.neonRain', {
+        defaultValue: 'Neon Rain-Lit Late Night Drive',
+      })
     : isEarlyBird
-      ? 'Sunlit Coffee Counter at 7 AM'
+      ? i18nT('stats.year.persona.placeShort.sunlitCounter', {
+          defaultValue: 'Sunlit Coffee Counter at 7 AM',
+        })
       : streakDays >= 21
-        ? 'Backstage Soundcheck Lounge'
+        ? i18nT('stats.year.persona.placeShort.backstage', {
+            defaultValue: 'Backstage Soundcheck Lounge',
+          })
         : discoveries.length >= 8
-          ? 'Underground Vinyl Crate Shop'
+          ? i18nT('stats.year.persona.placeShort.vinylCrate', {
+              defaultValue: 'Underground Vinyl Crate Shop',
+            })
           : loyaltyPct >= 30
-            ? 'Front Row Center Under the Strobes'
-            : 'Golden-Hour Rooftop Listening Room';
+            ? i18nT('stats.year.persona.placeShort.frontRow', {
+                defaultValue: 'Front Row Center Under the Strobes',
+              })
+            : i18nT('stats.year.persona.placeShort.rooftop', {
+                defaultValue: 'Golden-Hour Rooftop Listening Room',
+              });
 
   if (streakDays >= 21 || activeDays >= 260) {
     return {
       id: 'iron-streaker',
-      title: 'The Unstoppable Rhythm',
-      tagline: 'Music is not background noise to you. It is the pulse of the day.',
-      description: `You kept the needle down for ${activeDays.toLocaleString()} days this year${
-        streakDays >= 2 ? `, peaking with a ${streakDays}-day unbroken streak` : ''
-      }.`,
+      title: i18nT('stats.year.persona.ironStreaker.title', {
+        defaultValue: 'The Unstoppable Rhythm',
+      }),
+      tagline: i18nT('stats.year.persona.ironStreaker.tagline', {
+        defaultValue: 'Music is not background noise to you. It is the pulse of the day.',
+      }),
+      description:
+        streakDays >= 2
+          ? i18nT('stats.year.persona.ironStreaker.descStreak', {
+              days: activeDays.toLocaleString(dateLocale()),
+              streak: streakDays,
+              defaultValue:
+                'You kept the needle down for {{days}} days this year, peaking with a {{streak}}-day unbroken streak.',
+            })
+          : i18nT('stats.year.persona.ironStreaker.desc', {
+              days: activeDays.toLocaleString(dateLocale()),
+              defaultValue: 'You kept the needle down for {{days}} days this year.',
+            }),
       crest: 'flame',
       accent: '#fb923c',
       secondary: '#ef4444',
@@ -546,15 +734,28 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   if (loyaltyPct >= 30 || (topTrack && topTrack.plays >= 60)) {
     return {
       id: 'loop-alchemist',
-      title: 'The True Devotee',
-      tagline: 'When a record hits your soul, you live inside it.',
+      title: i18nT('stats.year.persona.loopAlchemist.title', { defaultValue: 'The True Devotee' }),
+      tagline: i18nT('stats.year.persona.loopAlchemist.tagline', {
+        defaultValue: 'When a record hits your soul, you live inside it.',
+      }),
       description: topArtist
-        ? `${topArtist.name} claimed ${loyaltyPct}% of your entire year${
-            topTrack
-              ? `, with "${topTrack.name}" spun ${topTrack.plays.toLocaleString()} times`
-              : ''
-          }.`
-        : 'You go deep on the songs that matter most.',
+        ? topTrack
+          ? i18nT('stats.year.persona.loopAlchemist.descTrack', {
+              artist: topArtist.name,
+              pct: loyaltyPct,
+              track: topTrack.name,
+              plays: topTrack.plays.toLocaleString(dateLocale()),
+              defaultValue:
+                '{{artist}} claimed {{pct}}% of your entire year, with "{{track}}" spun {{plays}} times.',
+            })
+          : i18nT('stats.year.persona.loopAlchemist.descArtist', {
+              artist: topArtist.name,
+              pct: loyaltyPct,
+              defaultValue: '{{artist}} claimed {{pct}}% of your entire year.',
+            })
+        : i18nT('stats.year.persona.loopAlchemist.descFallback', {
+            defaultValue: 'You go deep on the songs that matter most.',
+          }),
       crest: 'vinyl',
       accent: '#f43f5e',
       secondary: '#f97316',
@@ -567,11 +768,21 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   if (isNightOwl) {
     return {
       id: 'midnight-devotee',
-      title: 'The Midnight Architect',
-      tagline: 'Your best records come alive after the rest of the world signs off.',
-      description: `Late-night hours carried your soundtrack${
-        topArtist ? `, with ${topArtist.name} guiding the after-hours sessions` : ''
-      }.`,
+      title: i18nT('stats.year.persona.midnightDevotee.title', {
+        defaultValue: 'The Midnight Architect',
+      }),
+      tagline: i18nT('stats.year.persona.midnightDevotee.tagline', {
+        defaultValue: 'Your best records come alive after the rest of the world signs off.',
+      }),
+      description: topArtist
+        ? i18nT('stats.year.persona.midnightDevotee.descArtist', {
+            artist: topArtist.name,
+            defaultValue:
+              'Late-night hours carried your soundtrack, with {{artist}} guiding the after-hours sessions.',
+          })
+        : i18nT('stats.year.persona.midnightDevotee.desc', {
+            defaultValue: 'Late-night hours carried your soundtrack.',
+          }),
       crest: 'moon',
       accent: '#818cf8',
       secondary: '#c084fc',
@@ -584,9 +795,18 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   if (discoveryPct >= 22 || discoveries.length >= 8) {
     return {
       id: 'first-listen-scout',
-      title: 'The Crate-Digging Scout',
-      tagline: 'Always chasing the next obsession before anyone else catches on.',
-      description: `You welcomed ${discoveries.length} brand-new artists into your listening history, feeding ${discoveryPct}% of your year's plays.`,
+      title: i18nT('stats.year.persona.firstListenScout.title', {
+        defaultValue: 'The Crate-Digging Scout',
+      }),
+      tagline: i18nT('stats.year.persona.firstListenScout.tagline', {
+        defaultValue: 'Always chasing the next obsession before anyone else catches on.',
+      }),
+      description: i18nT('stats.year.persona.firstListenScout.desc', {
+        n: discoveries.length,
+        pct: discoveryPct,
+        defaultValue:
+          "You welcomed {{n}} brand-new artists into your listening history, feeding {{pct}}% of your year's plays.",
+      }),
       crest: 'compass',
       accent: '#14b8a6',
       secondary: '#38bdf8',
@@ -599,9 +819,16 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   if (artists >= 80 && playsPerArtist < 12) {
     return {
       id: 'sonic-nomad',
-      title: 'The Sonic Nomad',
-      tagline: 'No single lane can hold your taste for long.',
-      description: `You wandered across ${artists.toLocaleString()} distinct artists and ${albums.toLocaleString()} albums without ever getting stuck in a rut.`,
+      title: i18nT('stats.year.persona.sonicNomad.title', { defaultValue: 'The Sonic Nomad' }),
+      tagline: i18nT('stats.year.persona.sonicNomad.tagline', {
+        defaultValue: 'No single lane can hold your taste for long.',
+      }),
+      description: i18nT('stats.year.persona.sonicNomad.desc', {
+        artists: artists.toLocaleString(dateLocale()),
+        albums: albums.toLocaleString(dateLocale()),
+        defaultValue:
+          'You wandered across {{artists}} distinct artists and {{albums}} albums without ever getting stuck in a rut.',
+      }),
       crest: 'prism',
       accent: '#ec4899',
       secondary: '#8b5cf6',
@@ -614,11 +841,19 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   if (isEarlyBird) {
     return {
       id: 'dawn-chaser',
-      title: 'The Dawn Chaser',
-      tagline: 'You set the tone of the day before the first coffee cools.',
-      description: `Morning sessions led your clock${
-        topArtist ? `, with ${topArtist.name} soundtracking your starts` : ''
-      }.`,
+      title: i18nT('stats.year.persona.dawnChaser.title', { defaultValue: 'The Dawn Chaser' }),
+      tagline: i18nT('stats.year.persona.dawnChaser.tagline', {
+        defaultValue: 'You set the tone of the day before the first coffee cools.',
+      }),
+      description: topArtist
+        ? i18nT('stats.year.persona.dawnChaser.descArtist', {
+            artist: topArtist.name,
+            defaultValue:
+              'Morning sessions led your clock, with {{artist}} soundtracking your starts.',
+          })
+        : i18nT('stats.year.persona.dawnChaser.desc', {
+            defaultValue: 'Morning sessions led your clock.',
+          }),
       crest: 'sun',
       accent: '#facc15',
       secondary: '#fb923c',
@@ -631,9 +866,16 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
   if (topAlbum && (topAlbum.plays >= 60 || playsPerAlbum >= 10)) {
     return {
       id: 'album-purist',
-      title: 'The Album Purist',
-      tagline: 'Track one to the closing fade. You listen the way records were meant to be heard.',
-      description: `"${topAlbum.name}" anchored your shelves with ${topAlbum.plays.toLocaleString()} plays across your year.`,
+      title: i18nT('stats.year.persona.albumPurist.title', { defaultValue: 'The Album Purist' }),
+      tagline: i18nT('stats.year.persona.albumPurist.tagline', {
+        defaultValue:
+          'Track one to the closing fade. You listen the way records were meant to be heard.',
+      }),
+      description: i18nT('stats.year.persona.albumPurist.desc', {
+        album: topAlbum.name,
+        plays: topAlbum.plays.toLocaleString(dateLocale()),
+        defaultValue: '"{{album}}" anchored your shelves with {{plays}} plays across your year.',
+      }),
       crest: 'stack',
       accent: '#eab308',
       secondary: '#f59e0b',
@@ -645,9 +887,18 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
 
   return {
     id: 'golden-hour',
-    title: 'The Curated Collector',
-    tagline: 'A balanced shelf, owned on your own terms, played with intent.',
-    description: `${plays.toLocaleString()} plays across ${artists.toLocaleString()} artists, every song living right in your own library.`,
+    title: i18nT('stats.year.persona.goldenHour.title', {
+      defaultValue: 'The Curated Collector',
+    }),
+    tagline: i18nT('stats.year.persona.goldenHour.tagline', {
+      defaultValue: 'A balanced shelf, owned on your own terms, played with intent.',
+    }),
+    description: i18nT('stats.year.persona.goldenHour.desc', {
+      plays: plays.toLocaleString(dateLocale()),
+      artists: artists.toLocaleString(dateLocale()),
+      defaultValue:
+        '{{plays}} plays across {{artists}} artists, every song living right in your own library.',
+    }),
     crest: 'pulse',
     accent: '#22c55e',
     secondary: '#06b6d4',
@@ -675,9 +926,16 @@ export function buildSongQuiz(year: YearInListening): SongQuiz | null {
   const seed = (winner.name.length * 7 + winner.plays * 13) % raw.length;
   const options = raw.map((_, i) => raw[(i + seed) % raw.length]);
   const winnerIndex = options.findIndex((o) => o.isWinner);
-  const clue = `Hint: You pressed play ${winner.plays.toLocaleString()} times${
-    winner.album ? ` from "${winner.album}"` : ''
-  }.`;
+  const clue = winner.album
+    ? i18nT('stats.year.persona.quiz.clueAlbum', {
+        plays: winner.plays.toLocaleString(dateLocale()),
+        album: winner.album,
+        defaultValue: 'Hint: You pressed play {{plays}} times from "{{album}}".',
+      })
+    : i18nT('stats.year.persona.quiz.clue', {
+        plays: winner.plays.toLocaleString(dateLocale()),
+        defaultValue: 'Hint: You pressed play {{plays}} times.',
+      });
   return { options, winnerIndex, clue };
 }
 
@@ -746,23 +1004,43 @@ export function deriveListeningAge(year: YearInListening): ListeningAgeSummary |
     decades[0],
   );
 
-  let eraTitle = 'Right-Now Wave';
-  let eraBlurb = 'Your ears live on the bleeding edge of brand-new releases.';
+  let eraTitle = i18nT('stats.year.persona.age.now.title', { defaultValue: 'Right-Now Wave' });
+  let eraBlurb = i18nT('stats.year.persona.age.now.blurb', {
+    defaultValue: 'Your ears live on the bleeding edge of brand-new releases.',
+  });
   if (avg < 1980) {
-    eraTitle = 'Analog Vinyl Legend';
-    eraBlurb = 'Warm tape saturation, timeless grooves, and golden-era studio craft.';
+    eraTitle = i18nT('stats.year.persona.age.analog.title', {
+      defaultValue: 'Analog Vinyl Legend',
+    });
+    eraBlurb = i18nT('stats.year.persona.age.analog.blurb', {
+      defaultValue: 'Warm tape saturation, timeless grooves, and golden-era studio craft.',
+    });
   } else if (avg < 1990) {
-    eraTitle = 'Neon Cassette Classic';
-    eraBlurb = 'Big synths, iconic hooks, and high-voltage eighties energy.';
+    eraTitle = i18nT('stats.year.persona.age.eighty.title', {
+      defaultValue: 'Neon Cassette Classic',
+    });
+    eraBlurb = i18nT('stats.year.persona.age.eighty.blurb', {
+      defaultValue: 'Big synths, iconic hooks, and high-voltage eighties energy.',
+    });
   } else if (avg < 2000) {
-    eraTitle = '90s Golden Era Soul';
-    eraBlurb = 'Your soundtrack is anchored in raw, era-defining nineties records.';
+    eraTitle = i18nT('stats.year.persona.age.nineties.title', {
+      defaultValue: '90s Golden Era Soul',
+    });
+    eraBlurb = i18nT('stats.year.persona.age.nineties.blurb', {
+      defaultValue: 'Your soundtrack is anchored in raw, era-defining nineties records.',
+    });
   } else if (avg < 2010) {
-    eraTitle = 'Y2K Time Traveler';
-    eraBlurb = 'Burned CDs, iconic 2000s anthems, and zero skips from that decade.';
+    eraTitle = i18nT('stats.year.persona.age.y2k.title', { defaultValue: 'Y2K Time Traveler' });
+    eraBlurb = i18nT('stats.year.persona.age.y2k.blurb', {
+      defaultValue: 'Burned CDs, iconic 2000s anthems, and zero skips from that decade.',
+    });
   } else if (avg < 2020) {
-    eraTitle = '2010s Peak Nostalgia';
-    eraBlurb = 'Festival peaks, genre-blending classics, and peak 2010s replay value.';
+    eraTitle = i18nT('stats.year.persona.age.tens.title', {
+      defaultValue: '2010s Peak Nostalgia',
+    });
+    eraBlurb = i18nT('stats.year.persona.age.tens.blurb', {
+      defaultValue: 'Festival peaks, genre-blending classics, and peak 2010s replay value.',
+    });
   }
 
   return {
@@ -785,14 +1063,25 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
   const closeRivals = Boolean(top1 && top2 && top2.plays / Math.max(1, top1.plays) >= 0.52);
   const discoveries = (year.discoveries ?? []).length;
   const clock = summarizeClock(year.hours, year.weekdays, year.top_hour?.hour);
-  const lateShare = clock.dayparts.find((d) => d.label === 'Late Night')?.share ?? 0;
+  const lateShare = clock.dayparts.find((d) => d.label === daypartLabel('lateNight'))?.share ?? 0;
 
   if (closeRivals && top1 && top2) {
     return {
       kind: 'triangle',
-      label: 'Love Triangle',
-      headline: `Torn between ${top1.name} & ${top2.name}`,
-      description: `You kept bouncing back and forth all year — ${top1.plays.toLocaleString()} plays vs. ${top2.plays.toLocaleString()} plays, and neither would let go.`,
+      label: i18nT('stats.year.persona.soundStatusDetail.triangle.label', {
+        defaultValue: 'Love Triangle',
+      }),
+      headline: i18nT('stats.year.persona.soundStatusDetail.triangle.headline', {
+        artist: top1.name,
+        rival: top2.name,
+        defaultValue: 'Torn between {{artist}} & {{rival}}',
+      }),
+      description: i18nT('stats.year.persona.soundStatusDetail.triangle.description', {
+        plays: top1.plays.toLocaleString(dateLocale()),
+        rivalPlays: top2.plays.toLocaleString(dateLocale()),
+        defaultValue:
+          'You kept bouncing back and forth all year — {{plays}} plays vs. {{rivalPlays}} plays, and neither would let go.',
+      }),
       featured: [top1, top2].map((a) => ({
         name: a.name,
         imageUrl: a.image_url ?? null,
@@ -804,9 +1093,18 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
   if (loyaltyPct >= 30 && top1) {
     return {
       kind: 'devoted',
-      label: 'Hopelessly Devoted',
-      headline: `All in on ${top1.name}`,
-      description: `${loyaltyPct}% of your entire year belonged to one artist. When you fall for a sound, nobody else even comes close.`,
+      label: i18nT('stats.year.persona.soundStatus.hopelesslyDevoted', {
+        defaultValue: 'Hopelessly Devoted',
+      }),
+      headline: i18nT('stats.year.persona.soundStatusDetail.devoted.headline', {
+        artist: top1.name,
+        defaultValue: 'All in on {{artist}}',
+      }),
+      description: i18nT('stats.year.persona.soundStatusDetail.devoted.description', {
+        pct: loyaltyPct,
+        defaultValue:
+          '{{pct}}% of your entire year belonged to one artist. When you fall for a sound, nobody else even comes close.',
+      }),
       featured: [{ name: top1.name, imageUrl: top1.image_url ?? null, plays: top1.plays }],
     };
   }
@@ -814,9 +1112,18 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
   if (discoveries >= 8) {
     return {
       kind: 'explorer',
-      label: 'Single & Exploring',
-      headline: `${discoveries} brand-new obsessions`,
-      description: `You refused to settle down — welcoming ${discoveries} new artists into your library history for the very first time.`,
+      label: i18nT('stats.year.persona.soundStatusDetail.explorer.label', {
+        defaultValue: 'Single & Exploring',
+      }),
+      headline: i18nT('stats.year.persona.soundStatusDetail.explorer.headline', {
+        n: discoveries,
+        defaultValue: '{{n}} brand-new obsessions',
+      }),
+      description: i18nT('stats.year.persona.soundStatusDetail.explorer.description', {
+        n: discoveries,
+        defaultValue:
+          'You refused to settle down — welcoming {{n}} new artists into your library history for the very first time.',
+      }),
       featured: artists.slice(0, 2).map((a) => ({
         name: a.name,
         imageUrl: a.image_url ?? null,
@@ -831,9 +1138,21 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
   ) {
     return {
       kind: 'situationship',
-      label: 'Midnight Situationship',
-      headline: 'Only texting back after 10pm',
-      description: `Your real soundtrack wakes up when the city goes quiet${top1 ? `, usually with ${top1.name} on repeat` : ''}.`,
+      label: i18nT('stats.year.persona.soundStatusDetail.situationship.label', {
+        defaultValue: 'Midnight Situationship',
+      }),
+      headline: i18nT('stats.year.persona.soundStatusDetail.situationship.headline', {
+        defaultValue: 'Only texting back after 10pm',
+      }),
+      description: top1
+        ? i18nT('stats.year.persona.soundStatusDetail.situationship.descArtist', {
+            artist: top1.name,
+            defaultValue:
+              'Your real soundtrack wakes up when the city goes quiet, usually with {{artist}} on repeat.',
+          })
+        : i18nT('stats.year.persona.soundStatusDetail.situationship.desc', {
+            defaultValue: 'Your real soundtrack wakes up when the city goes quiet.',
+          }),
       featured: top1
         ? [{ name: top1.name, imageUrl: top1.image_url ?? null, plays: top1.plays }]
         : [],
@@ -843,10 +1162,17 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
   if ((year.totals?.artists ?? 0) >= 65) {
     return {
       kind: 'nomad',
-      label: 'Keeping Options Open',
-      headline: `${(year.totals?.artists ?? 0).toLocaleString()} artists in rotation`,
-      description:
-        'Every week had a different vibe, a different lane, and zero fear of switching moods mid-commute.',
+      label: i18nT('stats.year.persona.soundStatus.options', {
+        defaultValue: 'Keeping Options Open',
+      }),
+      headline: i18nT('stats.year.persona.soundStatusDetail.nomad.headline', {
+        n: (year.totals?.artists ?? 0).toLocaleString(dateLocale()),
+        defaultValue: '{{n}} artists in rotation',
+      }),
+      description: i18nT('stats.year.persona.soundStatusDetail.nomad.description', {
+        defaultValue:
+          'Every week had a different vibe, a different lane, and zero fear of switching moods mid-commute.',
+      }),
       featured: artists.slice(0, 2).map((a) => ({
         name: a.name,
         imageUrl: a.image_url ?? null,
@@ -857,9 +1183,21 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
 
   return {
     kind: 'committed',
-    label: 'In a Serious Commitment',
-    headline: top1 ? `Steady all year with ${top1.name}` : 'Steady with your favorites',
-    description: `${(year.totals?.active_days ?? 0).toLocaleString()} days of showing up and pressing play on the shelf you actually own.`,
+    label: i18nT('stats.year.persona.soundStatus.committed', {
+      defaultValue: 'In a Serious Commitment',
+    }),
+    headline: top1
+      ? i18nT('stats.year.persona.soundStatusDetail.committed.headlineArtist', {
+          artist: top1.name,
+          defaultValue: 'Steady all year with {{artist}}',
+        })
+      : i18nT('stats.year.persona.soundStatusDetail.committed.headline', {
+          defaultValue: 'Steady with your favorites',
+        }),
+    description: i18nT('stats.year.persona.soundStatusDetail.committed.description', {
+      n: (year.totals?.active_days ?? 0).toLocaleString(dateLocale()),
+      defaultValue: '{{n}} days of showing up and pressing play on the shelf you actually own.',
+    }),
     featured: top1
       ? [{ name: top1.name, imageUrl: top1.image_url ?? null, plays: top1.plays }]
       : [],
@@ -869,21 +1207,38 @@ export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetai
 /** Atmospheric Listening Place scene matched to your clock, loyalty, and discovery rhythm. */
 export function deriveListeningPlaceDetail(year: YearInListening): ListeningPlaceDetail {
   const clock = summarizeClock(year.hours, year.weekdays, year.top_hour?.hour);
-  const lateShare = clock.dayparts.find((d) => d.label === 'Late Night')?.share ?? 0;
-  const morningShare = clock.dayparts.find((d) => d.label === 'Morning')?.share ?? 0;
+  const lateShare = clock.dayparts.find((d) => d.label === daypartLabel('lateNight'))?.share ?? 0;
+  const morningShare = clock.dayparts.find((d) => d.label === daypartLabel('morning'))?.share ?? 0;
   const peakH = clock.peakHour;
-  const topGenre = year.top_genres?.[0]?.genre ?? 'your favorite records';
-  const topArtist = year.top_artists?.[0]?.name ?? 'your #1 artist';
+  const topGenre =
+    year.top_genres?.[0]?.genre ??
+    i18nT('stats.year.persona.placeDetail.fallbackGenre', {
+      defaultValue: 'your favorite records',
+    });
+  const topArtist =
+    year.top_artists?.[0]?.name ??
+    i18nT('stats.year.persona.placeDetail.fallbackArtist', { defaultValue: 'your #1 artist' });
   const discoveries = (year.discoveries ?? []).length;
   const streak = year.streak?.days ?? 0;
 
   if (lateShare >= 26 || (peakH !== null && (peakH >= 22 || peakH <= 3))) {
     return {
       scene: 'neon-rain',
-      title: 'Midnight Rain-Lit Highway',
-      subtitle: 'Wet asphalt, neon reflections, and zero speed limits.',
-      atmosphere: `Your after-hours rotation of ${topGenre} and ${topArtist} sounds like cruising through sodium streetlights at 1 AM.`,
-      coordinates: '35.6762° N · AFTER HOURS',
+      title: i18nT('stats.year.persona.placeDetail.neonRain.title', {
+        defaultValue: 'Midnight Rain-Lit Highway',
+      }),
+      subtitle: i18nT('stats.year.persona.placeDetail.neonRain.subtitle', {
+        defaultValue: 'Wet asphalt, neon reflections, and zero speed limits.',
+      }),
+      atmosphere: i18nT('stats.year.persona.placeDetail.neonRain.atmosphere', {
+        genre: topGenre,
+        artist: topArtist,
+        defaultValue:
+          'Your after-hours rotation of {{genre}} and {{artist}} sounds like cruising through sodium streetlights at 1 AM.',
+      }),
+      coordinates: i18nT('stats.year.persona.placeDetail.neonRain.coordinates', {
+        defaultValue: '35.6762° N · AFTER HOURS',
+      }),
       palette: ['#060b1f', '#22d3ee', '#f43f5e'],
     };
   }
@@ -891,10 +1246,20 @@ export function deriveListeningPlaceDetail(year: YearInListening): ListeningPlac
   if (morningShare >= 30 || (peakH !== null && peakH >= 5 && peakH <= 10)) {
     return {
       scene: 'sunrise-cafe',
-      title: 'Sunlit Corner Café at 7 AM',
-      subtitle: 'Warm espresso steam, golden window rays, and fresh momentum.',
-      atmosphere: `You set the tone early — kicking off mornings with ${topArtist} before the rest of the world hits play.`,
-      coordinates: '48.8566° N · GOLDEN MORNING',
+      title: i18nT('stats.year.persona.placeDetail.sunriseCafe.title', {
+        defaultValue: 'Sunlit Corner Café at 7 AM',
+      }),
+      subtitle: i18nT('stats.year.persona.placeDetail.sunriseCafe.subtitle', {
+        defaultValue: 'Warm espresso steam, golden window rays, and fresh momentum.',
+      }),
+      atmosphere: i18nT('stats.year.persona.placeDetail.sunriseCafe.atmosphere', {
+        artist: topArtist,
+        defaultValue:
+          'You set the tone early — kicking off mornings with {{artist}} before the rest of the world hits play.',
+      }),
+      coordinates: i18nT('stats.year.persona.placeDetail.sunriseCafe.coordinates', {
+        defaultValue: '48.8566° N · GOLDEN MORNING',
+      }),
       palette: ['#24130a', '#facc15', '#fb923c'],
     };
   }
@@ -902,10 +1267,20 @@ export function deriveListeningPlaceDetail(year: YearInListening): ListeningPlac
   if (discoveries >= 8) {
     return {
       scene: 'vinyl-lounge',
-      title: 'Underground Crate-Digger Lounge',
-      subtitle: 'Warm tube amps, hidden B-sides, and stacks of fresh wax.',
-      atmosphere: `${discoveries} brand-new artists joined your rotation this year — pure late-evening record-shop discovery energy.`,
-      coordinates: '51.5072° N · DEEP CUTS',
+      title: i18nT('stats.year.persona.placeDetail.vinylLounge.title', {
+        defaultValue: 'Underground Crate-Digger Lounge',
+      }),
+      subtitle: i18nT('stats.year.persona.placeDetail.vinylLounge.subtitle', {
+        defaultValue: 'Warm tube amps, hidden B-sides, and stacks of fresh wax.',
+      }),
+      atmosphere: i18nT('stats.year.persona.placeDetail.vinylLounge.atmosphere', {
+        n: discoveries,
+        defaultValue:
+          '{{n}} brand-new artists joined your rotation this year — pure late-evening record-shop discovery energy.',
+      }),
+      coordinates: i18nT('stats.year.persona.placeDetail.vinylLounge.coordinates', {
+        defaultValue: '51.5072° N · DEEP CUTS',
+      }),
       palette: ['#180c1f', '#a855f7', '#14b8a6'],
     };
   }
@@ -913,20 +1288,42 @@ export function deriveListeningPlaceDetail(year: YearInListening): ListeningPlac
   if (streak >= 14) {
     return {
       scene: 'backstage-strobe',
-      title: 'Backstage Soundcheck Arena',
-      subtitle: 'Sub-bass rumbling through the floor, lasers cutting the haze.',
-      atmosphere: `A ${streak}-day unbroken streak with ${topArtist} headlining — pure front-row mainstage devotion.`,
-      coordinates: '34.0522° N · MAIN STAGE',
+      title: i18nT('stats.year.persona.placeDetail.backstageStrobe.title', {
+        defaultValue: 'Backstage Soundcheck Arena',
+      }),
+      subtitle: i18nT('stats.year.persona.placeDetail.backstageStrobe.subtitle', {
+        defaultValue: 'Sub-bass rumbling through the floor, lasers cutting the haze.',
+      }),
+      atmosphere: i18nT('stats.year.persona.placeDetail.backstageStrobe.atmosphere', {
+        streak,
+        artist: topArtist,
+        defaultValue:
+          'A {{streak}}-day unbroken streak with {{artist}} headlining — pure front-row mainstage devotion.',
+      }),
+      coordinates: i18nT('stats.year.persona.placeDetail.backstageStrobe.coordinates', {
+        defaultValue: '34.0522° N · MAIN STAGE',
+      }),
       palette: ['#1a0614', '#f43f5e', '#38bdf8'],
     };
   }
 
   return {
     scene: 'rooftop-sunset',
-    title: 'Golden-Hour Rooftop Terrace',
-    subtitle: 'City skyline glowing violet, speakers wide open at dusk.',
-    atmosphere: `Anchored by ${topGenre} and ${topArtist}, your year lived in that sweet spot where afternoon turns to electric evening.`,
-    coordinates: '40.7128° N · GOLDEN HOUR',
+    title: i18nT('stats.year.persona.placeDetail.rooftopSunset.title', {
+      defaultValue: 'Golden-Hour Rooftop Terrace',
+    }),
+    subtitle: i18nT('stats.year.persona.placeDetail.rooftopSunset.subtitle', {
+      defaultValue: 'City skyline glowing violet, speakers wide open at dusk.',
+    }),
+    atmosphere: i18nT('stats.year.persona.placeDetail.rooftopSunset.atmosphere', {
+      genre: topGenre,
+      artist: topArtist,
+      defaultValue:
+        'Anchored by {{genre}} and {{artist}}, your year lived in that sweet spot where afternoon turns to electric evening.',
+    }),
+    coordinates: i18nT('stats.year.persona.placeDetail.rooftopSunset.coordinates', {
+      defaultValue: '40.7128° N · GOLDEN HOUR',
+    }),
     palette: ['#1b0b22', '#f97316', '#ec4899'],
   };
 }
@@ -935,42 +1332,135 @@ export function deriveListeningPlaceDetail(year: YearInListening): ListeningPlac
 export function deriveYearBook(year: YearInListening): YearBookDetail {
   const persona = deriveListeningPersona(year);
   const age = deriveListeningAge(year);
-  const topArtist = year.top_artists?.[0]?.name ?? 'Sound';
+  const topArtist =
+    year.top_artists?.[0]?.name ??
+    i18nT('stats.year.persona.book.fallbackArtist', { defaultValue: 'Sound' });
   const topTrack = year.top_tracks?.[0]?.name;
-  const topGenre = year.top_genres?.[0]?.genre ?? 'Eclectic Cuts';
+  const topGenre =
+    year.top_genres?.[0]?.genre ??
+    i18nT('stats.year.persona.book.fallbackGenre', { defaultValue: 'Eclectic Cuts' });
   const yr = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
   const chapters = Math.max(1, (year.months ?? []).filter((m) => m.plays > 0).length);
 
   const titleByPersona: Record<string, [string, string]> = {
-    'iron-streaker': [`Never Off Air`, `A ${year.streak?.days ?? chapters}-Day Unbroken Signal`],
-    'loop-alchemist': [`The Gospel of ${topArtist}`, `And Other Songs You Refused to Skip`],
-    'midnight-devotee': [`Notes After Midnight`, `Late-Night Frequencies in ${topGenre}`],
+    'iron-streaker': [
+      i18nT('stats.year.persona.book.ironStreaker.title', { defaultValue: 'Never Off Air' }),
+      i18nT('stats.year.persona.book.ironStreaker.subtitle', {
+        n: year.streak?.days ?? chapters,
+        defaultValue: 'A {{n}}-Day Unbroken Signal',
+      }),
+    ],
+    'loop-alchemist': [
+      i18nT('stats.year.persona.book.loopAlchemist.title', {
+        artist: topArtist,
+        defaultValue: 'The Gospel of {{artist}}',
+      }),
+      i18nT('stats.year.persona.book.loopAlchemist.subtitle', {
+        defaultValue: 'And Other Songs You Refused to Skip',
+      }),
+    ],
+    'midnight-devotee': [
+      i18nT('stats.year.persona.book.midnightDevotee.title', {
+        defaultValue: 'Notes After Midnight',
+      }),
+      i18nT('stats.year.persona.book.midnightDevotee.subtitle', {
+        genre: topGenre,
+        defaultValue: 'Late-Night Frequencies in {{genre}}',
+      }),
+    ],
     'first-listen-scout': [
-      `The Crate Digger's Almanac`,
-      `${(year.discoveries ?? []).length} New Worlds Discovered`,
+      i18nT('stats.year.persona.book.firstListenScout.title', {
+        defaultValue: "The Crate Digger's Almanac",
+      }),
+      i18nT('stats.year.persona.book.firstListenScout.subtitle', {
+        n: (year.discoveries ?? []).length,
+        defaultValue: '{{n}} New Worlds Discovered',
+      }),
     ],
     'sonic-nomad': [
-      `Passport to Nowhere`,
-      `${(year.totals?.artists ?? 0).toLocaleString()} Voices in One Year`,
+      i18nT('stats.year.persona.book.sonicNomad.title', { defaultValue: 'Passport to Nowhere' }),
+      i18nT('stats.year.persona.book.sonicNomad.subtitle', {
+        n: (year.totals?.artists ?? 0).toLocaleString(dateLocale()),
+        defaultValue: '{{n}} Voices in One Year',
+      }),
     ],
-    'dawn-chaser': [`First Light, Loud Speakers`, `Morning Rituals & ${topArtist}`],
-    'album-purist': [`Side A to the Run-Out Groove`, `Living Inside Full Records`],
-    'golden-hour': [`The Curated Shelf`, `Owned, Played, and Remembered`],
+    'dawn-chaser': [
+      i18nT('stats.year.persona.book.dawnChaser.title', {
+        defaultValue: 'First Light, Loud Speakers',
+      }),
+      i18nT('stats.year.persona.book.dawnChaser.subtitle', {
+        artist: topArtist,
+        defaultValue: 'Morning Rituals & {{artist}}',
+      }),
+    ],
+    'album-purist': [
+      i18nT('stats.year.persona.book.albumPurist.title', {
+        defaultValue: 'Side A to the Run-Out Groove',
+      }),
+      i18nT('stats.year.persona.book.albumPurist.subtitle', {
+        defaultValue: 'Living Inside Full Records',
+      }),
+    ],
+    'golden-hour': [
+      i18nT('stats.year.persona.book.goldenHour.title', { defaultValue: 'The Curated Shelf' }),
+      i18nT('stats.year.persona.book.goldenHour.subtitle', {
+        defaultValue: 'Owned, Played, and Remembered',
+      }),
+    ],
   };
 
   const [title, subtitle] = titleByPersona[persona.id] ?? [
-    `The Sound of ${yr}`,
-    `Featuring ${topArtist}`,
+    i18nT('stats.year.persona.book.fallbackTitle', {
+      year: yr,
+      defaultValue: 'The Sound of {{year}}',
+    }),
+    i18nT('stats.year.persona.book.fallbackSubtitle', {
+      artist: topArtist,
+      defaultValue: 'Featuring {{artist}}',
+    }),
   ];
 
-  const blurb = `Spanning ${(year.totals?.plays ?? 0).toLocaleString()} plays across ${chapters} active chapters, this ${yr} edition chronicles a year defined by ${topArtist}${
-    topTrack ? ` and the undeniable pull of "${topTrack}"` : ''
-  }${age ? `. Its ears stayed tuned to the ${age.dominantDecade} (${age.eraTitle}).` : '.'}`;
+  const blurbValues = {
+    plays: (year.totals?.plays ?? 0).toLocaleString(dateLocale()),
+    chapters,
+    year: yr,
+    artist: topArtist,
+    track: topTrack ?? '',
+    decade: age?.dominantDecade ?? '',
+    era: age?.eraTitle ?? '',
+  };
+  const blurb =
+    topTrack && age
+      ? i18nT('stats.year.persona.book.blurbTrackEra', {
+          ...blurbValues,
+          defaultValue:
+            'Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}} and the undeniable pull of "{{track}}". Its ears stayed tuned to the {{decade}} ({{era}}).',
+        })
+      : topTrack
+        ? i18nT('stats.year.persona.book.blurbTrack', {
+            ...blurbValues,
+            defaultValue:
+              'Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}} and the undeniable pull of "{{track}}".',
+          })
+        : age
+          ? i18nT('stats.year.persona.book.blurbEra', {
+              ...blurbValues,
+              defaultValue:
+                'Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}}. Its ears stayed tuned to the {{decade}} ({{era}}).',
+            })
+          : i18nT('stats.year.persona.book.blurb', {
+              ...blurbValues,
+              defaultValue:
+                'Spanning {{plays}} plays across {{chapters}} active chapters, this {{year}} edition chronicles a year defined by {{artist}}.',
+            });
 
   return {
     title,
     subtitle,
-    edition: `FIRST EDITION · ${yr}`,
+    edition: i18nT('stats.year.persona.book.edition', {
+      year: yr,
+      defaultValue: 'FIRST EDITION · {{year}}',
+    }),
     chapters,
     genreTag: topGenre.toUpperCase(),
     blurb,

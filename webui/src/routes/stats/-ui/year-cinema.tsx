@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { dateLocale, useTranslation } from '@/i18n';
 import {
   isEmbedBlockedError,
   loadYouTubeIframeApi,
@@ -426,6 +427,14 @@ export function YearAmbientCanvas({
 
 /** 24-hour radial polar Sound Clock + daypart energy breakdown. */
 export function SoundClockSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
+  const weekdayFormat = new Intl.DateTimeFormat(dateLocale() ?? 'en-US', {
+    weekday: 'narrow',
+    timeZone: 'UTC',
+  });
+  const weekdayLabels = Array.from({ length: 7 }, (_, i) =>
+    weekdayFormat.format(new Date(Date.UTC(2024, 0, 1 + i))),
+  );
   const clock = useMemo(
     () => summarizeClock(year.hours, year.weekdays, year.top_hour?.hour),
     [year.hours, year.weekdays, year.top_hour?.hour],
@@ -435,6 +444,7 @@ export function SoundClockSlide({ year }: { year: YearInListening }) {
   const focusedLabel = formatHour(focusedHour);
   const focusedPlays = focusedHour !== null ? clock.hours[focusedHour] : 0;
   const peakLabel = formatHour(clock.peakHour);
+  const favoriteHour = t('stats.year.cinema.favoriteHour', { defaultValue: 'your favorite hour' });
 
   const size = 290;
   const cx = size / 2;
@@ -444,15 +454,28 @@ export function SoundClockSlide({ year }: { year: YearInListening }) {
 
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>When you listened</p>
+      <p className={styles.kicker}>
+        {t('stats.year.cinema.whenYouListened', { defaultValue: 'When you listened' })}
+      </p>
       {peakLabel ? (
-        <h2 className={styles.heroSmall}>Around {peakLabel}</h2>
+        <h2 className={styles.heroSmall}>
+          {t('stats.year.cinema.aroundHour', { hour: peakLabel, defaultValue: 'Around {{hour}}' })}
+        </h2>
       ) : (
-        <h2 className={styles.heroSmall}>Your 24-hour rhythm</h2>
+        <h2 className={styles.heroSmall}>
+          {t('stats.year.cinema.rhythmTitle', { defaultValue: 'Your 24-hour rhythm' })}
+        </h2>
       )}
       <p className={styles.lede}>
-        More than any other hour, that&apos;s when you pressed play.
-        {clock.peakDayName ? ` ${clock.peakDayName}s were your loudest days.` : ''}
+        {t('stats.year.cinema.peakHourLede', {
+          defaultValue: "More than any other hour, that's when you pressed play.",
+        })}
+        {clock.peakDayName
+          ? ` ${t('stats.year.cinema.peakDayLede', {
+              day: clock.peakDayName,
+              defaultValue: '{{day}}s were your loudest days.',
+            })}`
+          : ''}
       </p>
 
       <div className={styles.clockWrap}>
@@ -460,7 +483,10 @@ export function SoundClockSlide({ year }: { year: YearInListening }) {
           className={styles.clockSvg}
           viewBox={`0 0 ${size} ${size}`}
           role="img"
-          aria-label={`24-hour listening clock peaking around ${peakLabel ?? 'your favorite hour'}`}
+          aria-label={t('stats.year.cinema.clockAria', {
+            hour: peakLabel ?? favoriteHour,
+            defaultValue: '24-hour listening clock peaking around {{hour}}',
+          })}
         >
           <circle cx={cx} cy={cy} r={innerR + maxBar + 8} className={styles.clockTrackRing} />
           <circle cx={cx} cy={cy} r={innerR} className={styles.clockInnerRing} />
@@ -487,30 +513,39 @@ export function SoundClockSlide({ year }: { year: YearInListening }) {
                 onMouseLeave={() => setHoveredHour(null)}
               >
                 <title>
-                  {formatHour(h)}: {count.toLocaleString()} plays
+                  {t('stats.year.cinema.hourPlaysTitle', {
+                    hour: formatHour(h),
+                    formatted: count.toLocaleString(dateLocale()),
+                    defaultValue: '{{hour}}: {{formatted}} plays',
+                  })}
                 </title>
               </line>
             );
           })}
 
           <text x={cx} y={18} textAnchor="middle" className={styles.clockTick}>
-            12a
+            {t('stats.year.cinema.tick12a', { defaultValue: '12a' })}
           </text>
           <text x={size - 16} y={cy + 4} textAnchor="middle" className={styles.clockTick}>
-            6a
+            {t('stats.year.cinema.tick6a', { defaultValue: '6a' })}
           </text>
           <text x={cx} y={size - 8} textAnchor="middle" className={styles.clockTick}>
-            12p
+            {t('stats.year.cinema.tick12p', { defaultValue: '12p' })}
           </text>
           <text x={18} y={cy + 4} textAnchor="middle" className={styles.clockTick}>
-            6p
+            {t('stats.year.cinema.tick6p', { defaultValue: '6p' })}
           </text>
 
           <text x={cx} y={cy - 4} textAnchor="middle" className={styles.clockCenterTime}>
             {focusedLabel ?? '--'}
           </text>
           <text x={cx} y={cy + 16} textAnchor="middle" className={styles.clockCenterPlays}>
-            {focusedPlays > 0 ? `${focusedPlays.toLocaleString()} plays` : 'quiet'}
+            {focusedPlays > 0
+              ? t('stats.year.cinema.centerPlays', {
+                  formatted: focusedPlays.toLocaleString(dateLocale()),
+                  defaultValue: '{{formatted}} plays',
+                })
+              : t('stats.year.cinema.quiet', { defaultValue: 'quiet' })}
           </text>
         </svg>
 
@@ -524,13 +559,25 @@ export function SoundClockSlide({ year }: { year: YearInListening }) {
             ))}
           </div>
           {Array.isArray(year.weekdays) && year.weekdays.some((n) => n > 0) ? (
-            <div className={styles.weekdayPanel} aria-label="Listening by day of week">
+            <div
+              className={styles.weekdayPanel}
+              aria-label={t('stats.year.cinema.weekdayAria', {
+                defaultValue: 'Listening by day of week',
+              })}
+            >
               <div className={styles.weekdayHeader}>
-                <span>Weekly Pulse</span>
-                {clock.weekendShare > 0 ? <em>{clock.weekendShare}% weekends</em> : null}
+                <span>{t('stats.year.cinema.weeklyPulse', { defaultValue: 'Weekly Pulse' })}</span>
+                {clock.weekendShare > 0 ? (
+                  <em>
+                    {t('stats.year.cinema.weekendShare', {
+                      share: clock.weekendShare,
+                      defaultValue: '{{share}}% weekends',
+                    })}
+                  </em>
+                ) : null}
               </div>
               <div className={styles.weekdayBars}>
-                {(['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const).map((lbl, idx) => {
+                {weekdayLabels.map((lbl, idx) => {
                   const val = year.weekdays?.[idx] ?? 0;
                   const maxW = Math.max(1, ...(year.weekdays ?? [1]));
                   const isMax = val === maxW && val > 0;
@@ -693,15 +740,23 @@ function CrestGlyph({ crest }: { crest: PersonaCrest }) {
 
 /** Your Listening DNA / Archetype reveal slide — styled as a 3D Holographic Membership Pass. */
 export function PersonaSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const persona: ListeningPersona = useMemo(() => deriveListeningPersona(year), [year]);
   const yr = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Your listening DNA</p>
+      <p className={styles.kicker}>
+        {t('stats.year.cinema.dnaKicker', { defaultValue: 'Your listening DNA' })}
+      </p>
       <TiltGlassCard className={styles.dnaPass} intensity={9}>
         <div className={styles.dnaPassHeader}>
-          <span>SOULSYNC SONIC PASSPORT · {yr}</span>
-          <span>VERIFIED</span>
+          <span>
+            {t('stats.year.cinema.passport', {
+              year: yr,
+              defaultValue: 'SOULSYNC SONIC PASSPORT · {{year}}',
+            })}
+          </span>
+          <span>{t('stats.year.cinema.verified', { defaultValue: 'VERIFIED' })}</span>
         </div>
         <div
           className={styles.personaCrest}
@@ -715,8 +770,18 @@ export function PersonaSlide({ year }: { year: YearInListening }) {
         </div>
         <h2 className={styles.heroSmall}>{persona.title}</h2>
         <div className={styles.personaChips}>
-          <span className={styles.personaStatusChip}>Sound Status: {persona.soundStatus}</span>
-          <span className={styles.personaPlaceChip}>Listening Place: {persona.listeningPlace}</span>
+          <span className={styles.personaStatusChip}>
+            {t('stats.year.cinema.soundStatus', {
+              value: persona.soundStatus,
+              defaultValue: 'Sound Status: {{value}}',
+            })}
+          </span>
+          <span className={styles.personaPlaceChip}>
+            {t('stats.year.cinema.listeningPlace', {
+              value: persona.listeningPlace,
+              defaultValue: 'Listening Place: {{value}}',
+            })}
+          </span>
         </div>
         <p className={styles.personaTagline}>{persona.tagline}</p>
         <p className={styles.lede}>{persona.description}</p>
@@ -758,6 +823,7 @@ export function ReelTheaterModal({
   onDownload: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { t } = useTranslation();
   const total = useMemo(() => reelDuration(scenes), [scenes]);
   const [playing, setPlaying] = useState(true);
   const [elapsed, setElapsed] = useState(0);
@@ -812,19 +878,25 @@ export function ReelTheaterModal({
       className={styles.theaterBackdrop}
       role="dialog"
       aria-modal="true"
-      aria-label="Your Year Reel Preview"
+      aria-label={t('stats.year.cinema.reelPreviewAria', {
+        defaultValue: 'Your Year Reel Preview',
+      })}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className={styles.theaterBox}>
         <div className={styles.theaterTop}>
-          <span className={styles.theaterBadge}>Live Cinema Reel</span>
+          <span className={styles.theaterBadge}>
+            {t('stats.year.cinema.liveCinemaReel', { defaultValue: 'Live Cinema Reel' })}
+          </span>
           <button
             type="button"
             className={styles.theaterClose}
             onClick={onClose}
-            aria-label="Close reel preview"
+            aria-label={t('stats.year.cinema.closeReelAria', {
+              defaultValue: 'Close reel preview',
+            })}
           >
             ✕
           </button>
@@ -848,10 +920,14 @@ export function ReelTheaterModal({
               className={styles.copyButton}
               onClick={() => (elapsed >= total ? restart() : setPlaying((p) => !p))}
             >
-              {elapsed >= total ? 'Replay' : playing ? 'Pause' : 'Play'}
+              {elapsed >= total
+                ? t('stats.year.cinema.replay', { defaultValue: 'Replay' })
+                : playing
+                  ? t('stats.year.cinema.pause', { defaultValue: 'Pause' })
+                  : t('stats.year.cinema.play', { defaultValue: 'Play' })}
             </button>
             <button type="button" className={styles.copyButton} onClick={restart}>
-              Restart
+              {t('stats.year.cinema.restart', { defaultValue: 'Restart' })}
             </button>
             <button
               type="button"
@@ -861,7 +937,7 @@ export function ReelTheaterModal({
                 onDownload();
               }}
             >
-              Download video
+              {t('stats.year.cinema.downloadVideo', { defaultValue: 'Download video' })}
             </button>
           </div>
         </div>

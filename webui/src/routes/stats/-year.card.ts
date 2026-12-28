@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { YearInListening, YearTotals } from './-year.types';
 
 import { describeListeningTime } from './-year.helpers';
@@ -21,9 +23,30 @@ import { buildTradingCards, deriveListeningAge, deriveListeningPersona } from '.
 // ── shape ────────────────────────────────────────────────────────────────────
 
 export const YEAR_CARD_ASPECTS = {
-  post: { width: 1080, height: 1350, label: 'Post', ratio: '4:5' },
-  square: { width: 1080, height: 1080, label: 'Square', ratio: '1:1' },
-  story: { width: 1080, height: 1920, label: 'Story', ratio: '9:16' },
+  post: {
+    width: 1080,
+    height: 1350,
+    get label() {
+      return i18nT('stats.year.card.aspect.post', { defaultValue: 'Post' });
+    },
+    ratio: '4:5',
+  },
+  square: {
+    width: 1080,
+    height: 1080,
+    get label() {
+      return i18nT('stats.year.card.aspect.square', { defaultValue: 'Square' });
+    },
+    ratio: '1:1',
+  },
+  story: {
+    width: 1080,
+    height: 1920,
+    get label() {
+      return i18nT('stats.year.card.aspect.story', { defaultValue: 'Story' });
+    },
+    ratio: '9:16',
+  },
 } as const;
 
 export type YearCardAspect = keyof typeof YEAR_CARD_ASPECTS;
@@ -38,18 +61,90 @@ export const YEAR_CARD_ASPECT_KEYS = Object.keys(YEAR_CARD_ASPECTS) as YearCardA
  * is worse than no picker.
  */
 export const YEAR_CARD_LAYOUTS = {
-  stack: { label: 'Stack', artSlots: 4, blurb: 'Art grid over your numbers' },
-  poster: { label: 'Poster', artSlots: 1, blurb: 'One cover, full bleed' },
-  mosaic: { label: 'Mosaic', artSlots: 9, blurb: 'A wall of everything' },
-  minimal: { label: 'Minimal', artSlots: 0, blurb: 'Type only, no art' },
-  vinyl: {
-    label: 'Vinyl',
-    artSlots: 1,
-    blurb: '12-inch vinyl record peeking out of your #1 sleeve',
+  stack: {
+    get label() {
+      return i18nT('stats.year.card.layout.stack.label', { defaultValue: 'Stack' });
+    },
+    artSlots: 4,
+    get blurb() {
+      return i18nT('stats.year.card.layout.stack.blurb', {
+        defaultValue: 'Art grid over your numbers',
+      });
+    },
   },
-  trading: { label: 'Holo Card', artSlots: 1, blurb: 'Collectible foil artist trading card' },
-  festival: { label: 'Festival', artSlots: 1, blurb: 'Music festival headliner lineup poster' },
-  receipt: { label: 'Receipt', artSlots: 0, blurb: 'Itemized thermal-paper listening receipt' },
+  poster: {
+    get label() {
+      return i18nT('stats.year.card.layout.poster.label', { defaultValue: 'Poster' });
+    },
+    artSlots: 1,
+    get blurb() {
+      return i18nT('stats.year.card.layout.poster.blurb', {
+        defaultValue: 'One cover, full bleed',
+      });
+    },
+  },
+  mosaic: {
+    get label() {
+      return i18nT('stats.year.card.layout.mosaic.label', { defaultValue: 'Mosaic' });
+    },
+    artSlots: 9,
+    get blurb() {
+      return i18nT('stats.year.card.layout.mosaic.blurb', { defaultValue: 'A wall of everything' });
+    },
+  },
+  minimal: {
+    get label() {
+      return i18nT('stats.year.card.layout.minimal.label', { defaultValue: 'Minimal' });
+    },
+    artSlots: 0,
+    get blurb() {
+      return i18nT('stats.year.card.layout.minimal.blurb', { defaultValue: 'Type only, no art' });
+    },
+  },
+  vinyl: {
+    get label() {
+      return i18nT('stats.year.card.layout.vinyl.label', { defaultValue: 'Vinyl' });
+    },
+    artSlots: 1,
+    get blurb() {
+      return i18nT('stats.year.card.layout.vinyl.blurb', {
+        defaultValue: '12-inch vinyl record peeking out of your #1 sleeve',
+      });
+    },
+  },
+  trading: {
+    get label() {
+      return i18nT('stats.year.card.layout.trading.label', { defaultValue: 'Holo Card' });
+    },
+    artSlots: 1,
+    get blurb() {
+      return i18nT('stats.year.card.layout.trading.blurb', {
+        defaultValue: 'Collectible foil artist trading card',
+      });
+    },
+  },
+  festival: {
+    get label() {
+      return i18nT('stats.year.card.layout.festival.label', { defaultValue: 'Festival' });
+    },
+    artSlots: 1,
+    get blurb() {
+      return i18nT('stats.year.card.layout.festival.blurb', {
+        defaultValue: 'Music festival headliner lineup poster',
+      });
+    },
+  },
+  receipt: {
+    get label() {
+      return i18nT('stats.year.card.layout.receipt.label', { defaultValue: 'Receipt' });
+    },
+    artSlots: 0,
+    get blurb() {
+      return i18nT('stats.year.card.layout.receipt.blurb', {
+        defaultValue: 'Itemized thermal-paper listening receipt',
+      });
+    },
+  },
 } as const;
 
 export type YearCardLayout = keyof typeof YEAR_CARD_LAYOUTS;
@@ -59,10 +154,18 @@ export const YEAR_CARD_TEXTURES = ['smooth', 'topo', 'halftone', 'grid'] as cons
 export type YearCardTexture = (typeof YEAR_CARD_TEXTURES)[number];
 
 export const YEAR_CARD_TEXTURE_LABELS: Record<YearCardTexture, string> = {
-  smooth: 'Smooth',
-  topo: 'Topographic',
-  halftone: 'Halftone',
-  grid: 'Studio Grid',
+  get smooth() {
+    return i18nT('stats.year.card.texture.smooth', { defaultValue: 'Smooth' });
+  },
+  get topo() {
+    return i18nT('stats.year.card.texture.topo', { defaultValue: 'Topographic' });
+  },
+  get halftone() {
+    return i18nT('stats.year.card.texture.halftone', { defaultValue: 'Halftone' });
+  },
+  get grid() {
+    return i18nT('stats.year.card.texture.grid', { defaultValue: 'Studio Grid' });
+  },
 };
 
 // ── palette ──────────────────────────────────────────────────────────────────
@@ -96,7 +199,9 @@ export interface YearCardPalette {
 
 export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
   midnight: {
-    label: 'Midnight',
+    get label() {
+      return i18nT('stats.year.card.palette.midnight', { defaultValue: 'Midnight' });
+    },
     from: '#0b0f0c',
     to: '#10231a',
     accent: '#1db954',
@@ -106,7 +211,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(6,10,8,0.72)',
   },
   ink: {
-    label: 'Ink',
+    get label() {
+      return i18nT('stats.year.card.palette.ink', { defaultValue: 'Ink' });
+    },
     from: '#111113',
     to: '#000000',
     accent: '#e7e7ea',
@@ -116,7 +223,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(0,0,0,0.68)',
   },
   sunset: {
-    label: 'Sunset',
+    get label() {
+      return i18nT('stats.year.card.palette.sunset', { defaultValue: 'Sunset' });
+    },
     from: '#2a0f2e',
     to: '#7a2233',
     accent: '#ffb057',
@@ -127,7 +236,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
   },
   // A light card exists because every dark card looks the same in a feed.
   paper: {
-    label: 'Paper',
+    get label() {
+      return i18nT('stats.year.card.palette.paper', { defaultValue: 'Paper' });
+    },
     from: '#f6f4ef',
     to: '#e7e2d8',
     accent: '#0f7a3d',
@@ -137,7 +248,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(246,244,239,0.74)',
   },
   aurora: {
-    label: 'Aurora',
+    get label() {
+      return i18nT('stats.year.card.palette.aurora', { defaultValue: 'Aurora' });
+    },
     from: '#090d22',
     to: '#1f1142',
     accent: '#38bdf8',
@@ -147,7 +260,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(9,13,34,0.72)',
   },
   vinyl: {
-    label: 'Vinyl Gold',
+    get label() {
+      return i18nT('stats.year.card.palette.vinyl', { defaultValue: 'Vinyl Gold' });
+    },
     from: '#161108',
     to: '#2c1d0a',
     accent: '#facc15',
@@ -157,7 +272,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(20,14,6,0.74)',
   },
   crimson: {
-    label: 'Crimson',
+    get label() {
+      return i18nT('stats.year.card.palette.crimson', { defaultValue: 'Crimson' });
+    },
     from: '#1e0810',
     to: '#4c1026',
     accent: '#fb7185',
@@ -167,7 +284,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(26,7,14,0.7)',
   },
   neon: {
-    label: 'Cyber Neon',
+    get label() {
+      return i18nT('stats.year.card.palette.neon', { defaultValue: 'Cyber Neon' });
+    },
     from: '#07061a',
     to: '#1a0938',
     accent: '#22d3ee',
@@ -177,7 +296,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(9,6,26,0.76)',
   },
   chrome: {
-    label: 'Liquid Chrome',
+    get label() {
+      return i18nT('stats.year.card.palette.chrome', { defaultValue: 'Liquid Chrome' });
+    },
     from: '#14171c',
     to: '#262d38',
     accent: '#e2e8f0',
@@ -187,7 +308,9 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     scrim: 'rgba(15,18,24,0.74)',
   },
   editorial: {
-    label: 'Editorial Cream',
+    get label() {
+      return i18nT('stats.year.card.palette.editorial', { defaultValue: 'Editorial Cream' });
+    },
     from: '#f2ece1',
     to: '#dfd5c3',
     accent: '#c2410c',
@@ -209,15 +332,47 @@ export const YEAR_CARD_STAT_DEFS: {
   label: string;
   format: (totals: YearTotals) => string;
 }[] = [
-  { key: 'plays', label: 'Plays', format: (t) => (t.plays ?? 0).toLocaleString() },
-  { key: 'minutes', label: 'Listening time', format: (t) => describeListeningTime(t.minutes ?? 0) },
-  { key: 'artists', label: 'Artists', format: (t) => (t.artists ?? 0).toLocaleString() },
-  { key: 'albums', label: 'Albums', format: (t) => (t.albums ?? 0).toLocaleString() },
-  { key: 'tracks', label: 'Tracks', format: (t) => (t.tracks ?? 0).toLocaleString() },
+  {
+    key: 'plays',
+    get label() {
+      return i18nT('stats.year.card.stat.plays', { defaultValue: 'Plays' });
+    },
+    format: (t) => (t.plays ?? 0).toLocaleString(dateLocale()),
+  },
+  {
+    key: 'minutes',
+    get label() {
+      return i18nT('stats.year.card.stat.minutes', { defaultValue: 'Listening time' });
+    },
+    format: (t) => describeListeningTime(t.minutes ?? 0),
+  },
+  {
+    key: 'artists',
+    get label() {
+      return i18nT('stats.year.card.stat.artists', { defaultValue: 'Artists' });
+    },
+    format: (t) => (t.artists ?? 0).toLocaleString(dateLocale()),
+  },
+  {
+    key: 'albums',
+    get label() {
+      return i18nT('stats.year.card.stat.albums', { defaultValue: 'Albums' });
+    },
+    format: (t) => (t.albums ?? 0).toLocaleString(dateLocale()),
+  },
+  {
+    key: 'tracks',
+    get label() {
+      return i18nT('stats.year.card.stat.tracks', { defaultValue: 'Tracks' });
+    },
+    format: (t) => (t.tracks ?? 0).toLocaleString(dateLocale()),
+  },
   {
     key: 'active_days',
-    label: 'Days with music',
-    format: (t) => (t.active_days ?? 0).toLocaleString(),
+    get label() {
+      return i18nT('stats.year.card.stat.activeDays', { defaultValue: 'Days with music' });
+    },
+    format: (t) => (t.active_days ?? 0).toLocaleString(dateLocale()),
   },
 ];
 
@@ -328,9 +483,19 @@ export function buildYearCardModel(
 
   const highlight = top
     ? {
-        label: 'Your number one',
+        label: i18nT('stats.year.card.highlight.label', { defaultValue: 'Your number one' }),
         name: top.name,
-        sub: track ? `On repeat: ${track.name}` : `${top.plays.toLocaleString()} plays`,
+        sub: track
+          ? i18nT('stats.year.card.highlight.onRepeat', {
+              track: track.name,
+              defaultValue: 'On repeat: {{track}}',
+            })
+          : i18nT('stats.year.card.highlight.plays', {
+              count: top.plays,
+              formatted: top.plays.toLocaleString(dateLocale()),
+              defaultValue_one: '{{formatted}} play',
+              defaultValue_other: '{{formatted}} plays',
+            }),
       }
     : null;
 
@@ -356,7 +521,10 @@ export function buildYearCardModel(
     options.texture && YEAR_CARD_TEXTURES.includes(options.texture) ? options.texture : 'smooth';
 
   const customTitle = (options.headline ?? '').trim();
-  let titleLines = ['Your Year', 'in Listening'];
+  let titleLines = [
+    i18nT('stats.year.card.title.line1', { defaultValue: 'Your Year' }),
+    i18nT('stats.year.card.title.line2', { defaultValue: 'in Listening' }),
+  ];
   if (customTitle) {
     const words = customTitle.split(/\s+/);
     if (words.length >= 3 && customTitle.length > 16) {
@@ -372,8 +540,16 @@ export function buildYearCardModel(
     const persona = deriveListeningPersona(year);
     const age = deriveListeningAge(year);
     badgeText = age
-      ? `${persona.title}  ·  Listening Age ${age.listeningAge}`
-      : `${persona.title}  ·  ${persona.soundStatus}`;
+      ? i18nT('stats.year.card.badge.withAge', {
+          persona: persona.title,
+          age: age.listeningAge,
+          defaultValue: '{{persona}}  ·  Listening Age {{age}}',
+        })
+      : i18nT('stats.year.card.badge.withStatus', {
+          persona: persona.title,
+          status: persona.soundStatus,
+          defaultValue: '{{persona}}  ·  {{status}}',
+        });
   }
 
   const receiptTracks = (year.top_tracks ?? []).slice(0, 6).map((t) => ({
@@ -466,7 +642,7 @@ export function drawYearCard(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const isLight = palette.label === 'Paper' || palette.label === 'Editorial Cream';
+  const isLight = palette === YEAR_CARD_PALETTES.paper || palette === YEAR_CARD_PALETTES.editorial;
   // Subtle studio radial spotlight behind the layout (skip on light paper so it stays crisp)
   if (!isLight) {
     const glow = ctx.createRadialGradient(W * 0.78, H * 0.14, 0, W * 0.78, H * 0.14, W * 0.76);
@@ -709,12 +885,26 @@ function drawTradingCardPoster(
   ctx.fillStyle = palette.accent;
   ctx.font = font(800, 26, s);
   ctx.textAlign = 'left';
-  ctx.fillText(`★  ${tc?.rarity ?? 'MYTHIC'} EDITION`, M, topY);
+  ctx.fillText(
+    i18nT('stats.year.card.trading.rarityEdition', {
+      rarity: tc?.rarity ?? 'MYTHIC',
+      defaultValue: '★  {{rarity}} EDITION',
+    }),
+    M,
+    topY,
+  );
 
   ctx.textAlign = 'right';
   ctx.fillStyle = palette.text;
   ctx.font = font(800, 32, s);
-  ctx.fillText(`PWR ${tc?.power ?? 99}`, W - M, topY);
+  ctx.fillText(
+    i18nT('stats.year.card.trading.power', {
+      power: tc?.power ?? 99,
+      defaultValue: 'PWR {{power}}',
+    }),
+    W - M,
+    topY,
+  );
   ctx.textAlign = 'left';
 
   // Framed artist portrait
@@ -757,7 +947,12 @@ function drawTradingCardPoster(
   ctx.fillText(
     ellipsize(
       ctx,
-      tc?.topTrack ? `SIGNATURE TRACK: ${tc.topTrack.toUpperCase()}` : model.period.toUpperCase(),
+      tc?.topTrack
+        ? i18nT('stats.year.card.trading.signatureTrack', {
+            track: tc.topTrack.toUpperCase(),
+            defaultValue: 'SIGNATURE TRACK: {{track}}',
+          })
+        : model.period.toUpperCase(),
       artW,
     ),
     M,
@@ -772,7 +967,14 @@ function drawTradingCardPoster(
   ctx.fillStyle = palette.muted;
   ctx.font = font(700, 20, s);
   ctx.textAlign = 'left';
-  ctx.fillText(`SOULSYNC COLLECTOR SERIES  ·  ${tc?.edition ?? '#01'}`, M, H - pad - 28 * s);
+  ctx.fillText(
+    i18nT('stats.year.card.trading.footer', {
+      edition: tc?.edition ?? '#01',
+      defaultValue: 'SOULSYNC COLLECTOR SERIES  ·  {{edition}}',
+    }),
+    M,
+    H - pad - 28 * s,
+  );
 }
 
 /** Layout 7: Music Festival Lineup Poster (Headliner / Sub-headliners / Undercard). */
@@ -806,7 +1008,11 @@ function drawFestivalPoster(
   ctx.textAlign = 'center';
   ctx.fillStyle = palette.accent;
   ctx.font = font(800, 24, s);
-  ctx.fillText(spaced('SOULSYNC PRESENTS'), cx, 118 * s);
+  ctx.fillText(
+    spaced(i18nT('stats.year.card.festival.presents', { defaultValue: 'SOULSYNC PRESENTS' })),
+    cx,
+    118 * s,
+  );
 
   ctx.fillStyle = palette.text;
   ctx.font = font(800, 56, s);
@@ -831,7 +1037,11 @@ function drawFestivalPoster(
     // Tier 1: MASSIVE HEADLINER
     ctx.fillStyle = palette.accent;
     ctx.font = font(800, 22, s);
-    ctx.fillText('★  HEADLINING ALL YEAR  ★', cx, y - 68 * s);
+    ctx.fillText(
+      i18nT('stats.year.card.festival.headliner', { defaultValue: '★  HEADLINING ALL YEAR  ★' }),
+      cx,
+      y - 68 * s,
+    );
 
     ctx.fillStyle = palette.text;
     ctx.font = font(900, 88, s);
@@ -858,7 +1068,13 @@ function drawFestivalPoster(
     if (lineup.undercard.length) {
       ctx.fillStyle = palette.accent;
       ctx.font = font(700, 20, s);
-      ctx.fillText('WITH SPECIAL GUESTS & ANTHEMS', cx, y + 12 * s);
+      ctx.fillText(
+        i18nT('stats.year.card.festival.guests', {
+          defaultValue: 'WITH SPECIAL GUESTS & ANTHEMS',
+        }),
+        cx,
+        y + 12 * s,
+      );
       y += 52 * s;
       ctx.fillStyle = palette.muted;
       ctx.font = font(600, 26, s);
@@ -949,7 +1165,11 @@ function drawReceiptPoster(ctx: CanvasRenderingContext2D, model: YearCardModel):
   ctx.fillStyle = ink;
   ctx.textAlign = 'center';
   ctx.font = `800 ${Math.round(38 * s)}px ${mono}`;
-  ctx.fillText('SOULSYNC RECORDS', cx, ry + 84 * s);
+  ctx.fillText(
+    i18nT('stats.year.card.receipt.records', { defaultValue: 'SOULSYNC RECORDS' }),
+    cx,
+    ry + 84 * s,
+  );
   ctx.fillStyle = dim;
   ctx.font = `600 ${Math.round(20 * s)}px ${mono}`;
   ctx.fillText(model.titleLines.join(' ').toUpperCase(), cx, ry + 118 * s);
@@ -975,9 +1195,9 @@ function drawReceiptPoster(ctx: CanvasRenderingContext2D, model: YearCardModel):
   ctx.fillStyle = dim;
   ctx.font = `700 ${Math.round(18 * s)}px ${mono}`;
   ctx.textAlign = 'left';
-  ctx.fillText('QTY  ITEM', left, y);
+  ctx.fillText(i18nT('stats.year.card.receipt.columns', { defaultValue: 'QTY  ITEM' }), left, y);
   ctx.textAlign = 'right';
-  ctx.fillText('PLAYS', right, y);
+  ctx.fillText(i18nT('stats.year.card.receipt.playsColumn', { defaultValue: 'PLAYS' }), right, y);
   y += 38 * s;
 
   // Itemized top songs
@@ -992,7 +1212,7 @@ function drawReceiptPoster(ctx: CanvasRenderingContext2D, model: YearCardModel):
       y,
     );
     ctx.textAlign = 'right';
-    ctx.fillText(tr.plays.toLocaleString(), right, y);
+    ctx.fillText(tr.plays.toLocaleString(dateLocale()), right, y);
     y += 26 * s;
     ctx.fillStyle = dim;
     ctx.font = `500 ${Math.round(18 * s)}px ${mono}`;
@@ -1023,7 +1243,11 @@ function drawReceiptPoster(ctx: CanvasRenderingContext2D, model: YearCardModel):
     ctx.fillStyle = dim;
     ctx.font = `600 ${Math.round(18 * s)}px ${mono}`;
     ctx.textAlign = 'left';
-    ctx.fillText('#1 ARTIST', left, y);
+    ctx.fillText(
+      i18nT('stats.year.card.receipt.topArtist', { defaultValue: '#1 ARTIST' }),
+      left,
+      y,
+    );
     ctx.fillStyle = ink;
     ctx.font = `800 ${Math.round(24 * s)}px ${mono}`;
     ctx.textAlign = 'right';
@@ -1048,7 +1272,12 @@ function drawReceiptPoster(ctx: CanvasRenderingContext2D, model: YearCardModel):
   ctx.fillStyle = dim;
   ctx.font = `600 ${Math.round(17 * s)}px ${mono}`;
   ctx.fillText(
-    ellipsize(ctx, model.badgeText?.toUpperCase() ?? 'THANK YOU FOR LISTENING', rw - pad * 2),
+    ellipsize(
+      ctx,
+      model.badgeText?.toUpperCase() ??
+        i18nT('stats.year.card.receipt.thanks', { defaultValue: 'THANK YOU FOR LISTENING' }),
+      rw - pad * 2,
+    ),
     cx,
     ry + rh - 44 * s,
   );

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 
+import { dateLocale, useTranslation } from '@/i18n';
+
 import type { ArtistTradingCard, DioramaSceneId } from '../-year.persona';
 import type { YearInListening } from '../-year.types';
 
@@ -28,6 +30,7 @@ const SPRINT_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#a855f7', '#34d399'];
  * overtake each other before crowning your #1.
  */
 export function ArtistSprintSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const frames = year.artist_sprint ?? [];
   const reduced = prefersReducedMotion();
   const [frameIdx, setFrameIdx] = useState(() => (reduced ? Math.max(0, frames.length - 1) : 0));
@@ -94,34 +97,71 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
 
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Top artist sprint</p>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.sprintKicker', { defaultValue: 'Top artist sprint' })}
+      </p>
       <div className={styles.sprintTitleRow}>
-        <h2 className={styles.heroSmall}>{current?.label ?? 'The Race for #1'}</h2>
+        <h2 className={styles.heroSmall}>
+          {current?.label ??
+            t('stats.year.interactive.sprintTitle', { defaultValue: 'The Race for #1' })}
+        </h2>
         {leadChanged ? (
-          <span className={styles.leadChangeBadge}>⚡ LEAD CHANGE</span>
+          <span className={styles.leadChangeBadge}>
+            {t('stats.year.interactive.sprintLeadChange', { defaultValue: '⚡ LEAD CHANGE' })}
+          </span>
         ) : finished ? (
-          <span className={styles.finishFlagBadge}>🏁 FINAL STANDINGS</span>
+          <span className={styles.finishFlagBadge}>
+            {t('stats.year.interactive.sprintFinalStandings', {
+              defaultValue: '🏁 FINAL STANDINGS',
+            })}
+          </span>
         ) : null}
       </div>
       <p className={styles.lede}>
         {leader && leader.cumulative > 0
-          ? `${leader.name} leads the pack with ${leader.cumulative.toLocaleString()} cumulative plays.`
-          : 'Watch how your top five artists battled across the year.'}
+          ? t('stats.year.interactive.sprintLeaderLede', {
+              count: leader.cumulative,
+              name: leader.name,
+              formatted: leader.cumulative.toLocaleString(dateLocale()),
+              defaultValue: '{{name}} leads the pack with {{formatted}} cumulative plays.',
+            })
+          : t('stats.year.interactive.sprintLede', {
+              defaultValue: 'Watch how your top five artists battled across the year.',
+            })}
       </p>
 
-      <div className={styles.sprintTrack} role="region" aria-label="Top artist sprint race">
+      <div
+        className={styles.sprintTrack}
+        role="region"
+        aria-label={t('stats.year.interactive.sprintRaceAria', {
+          defaultValue: 'Top artist sprint race',
+        })}
+      >
         <div className={styles.sprintProgressStrip} aria-hidden="true">
           <span style={{ width: `${racePct}%` }} />
         </div>
         {leader && sorted[1] && leader.cumulative > 0 ? (
           <div className={styles.sprintTelemetryRow}>
             <span>
-              Lead margin:{' '}
-              <b>+{(leader.cumulative - sorted[1].cumulative).toLocaleString()} plays</b> over{' '}
+              {t('stats.year.interactive.sprintLeadMargin', { defaultValue: 'Lead margin:' })}{' '}
+              <b>
+                {t('stats.year.interactive.sprintLeadMarginValue', {
+                  count: leader.cumulative - sorted[1].cumulative,
+                  formatted: (leader.cumulative - sorted[1].cumulative).toLocaleString(
+                    dateLocale(),
+                  ),
+                  defaultValue: '+{{formatted}} plays',
+                })}
+              </b>{' '}
+              {t('stats.year.interactive.sprintLeadMarginOver', { defaultValue: 'over' })}{' '}
               {sorted[1].name}
             </span>
             <span>
-              Month {frameIdx + 1} of {frames.length}
+              {t('stats.year.interactive.sprintMonth', {
+                month: frameIdx + 1,
+                total: frames.length,
+                defaultValue: 'Month {{month}} of {{total}}',
+              })}
             </span>
           </div>
         ) : null}
@@ -142,7 +182,7 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
                 <div className={styles.sprintLabelRow}>
                   <span className={styles.sprintName}>{entry.name}</span>
                   <span className={styles.sprintScore}>
-                    {entry.cumulative.toLocaleString()}
+                    {entry.cumulative.toLocaleString(dateLocale())}
                     {entry.monthly > 0 ? <em> +{entry.monthly}</em> : null}
                   </span>
                 </div>
@@ -167,16 +207,29 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
           className={styles.sprintAction}
           onClick={() => (frameIdx >= frames.length - 1 ? replay() : setRunning((r) => !r))}
         >
-          {frameIdx >= frames.length - 1 ? '↻ Replay race' : running ? '⏸ Pause race' : '▶ Resume'}
+          {frameIdx >= frames.length - 1
+            ? t('stats.year.interactive.sprintReplay', { defaultValue: '↻ Replay race' })
+            : running
+              ? t('stats.year.interactive.sprintPause', { defaultValue: '⏸ Pause race' })
+              : t('stats.year.interactive.sprintResume', { defaultValue: '▶ Resume' })}
         </button>
-        <div className={styles.sprintTimeline} role="tablist" aria-label="Race months">
+        <div
+          className={styles.sprintTimeline}
+          role="tablist"
+          aria-label={t('stats.year.interactive.sprintMonthsAria', {
+            defaultValue: 'Race months',
+          })}
+        >
           {frames.map((fr, idx) => (
             <button
               key={fr.month}
               type="button"
               role="tab"
               aria-selected={idx === frameIdx}
-              aria-label={`Jump race to ${fr.label}`}
+              aria-label={t('stats.year.interactive.sprintJumpAria', {
+                month: fr.label,
+                defaultValue: 'Jump race to {{month}}',
+              })}
               className={`${styles.sprintMonthDot}${idx === frameIdx ? ` ${styles.sprintMonthActive}` : ''}${
                 idx < frameIdx ? ` ${styles.sprintMonthDone}` : ''
               }`}
@@ -206,6 +259,7 @@ function HoloTradingCard({
   activeVideo: boolean;
   onSelectVideo: (artist: string, title?: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const [flipped, setFlipped] = useState(false);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50 });
 
@@ -247,7 +301,11 @@ function HoloTradingCard({
         role="button"
         tabIndex={0}
         aria-pressed={flipped}
-        aria-label={`${card.name} ${card.rarity} trading card. Press to flip for stats.`}
+        aria-label={t('stats.year.interactive.cardAria', {
+          name: card.name,
+          rarity: card.rarity,
+          defaultValue: '{{name}} {{rarity}} trading card. Press to flip for stats.',
+        })}
         onClick={() => setFlipped((f) => !f)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -261,7 +319,12 @@ function HoloTradingCard({
           <div className={styles.holoGlare} aria-hidden="true" />
           <div className={styles.holoTopRow}>
             <span className={styles.holoRarity}>{card.rarity}</span>
-            <span className={styles.holoPower}>PWR {card.power}</span>
+            <span className={styles.holoPower}>
+              {t('stats.year.interactive.cardPower', {
+                power: card.power,
+                defaultValue: 'PWR {{power}}',
+              })}
+            </span>
           </div>
           <div className={styles.holoPortrait}>
             <ArtOr
@@ -275,33 +338,57 @@ function HoloTradingCard({
           </div>
           <div className={styles.holoNameBlock}>
             <strong className={styles.holoName}>{card.name}</strong>
-            <span className={styles.holoSub}>{card.plays.toLocaleString()} plays</span>
+            <span className={styles.holoSub}>
+              {t('stats.year.interactive.cardPlays', {
+                count: card.plays,
+                formatted: card.plays.toLocaleString(dateLocale()),
+                defaultValue: '{{formatted}} plays',
+              })}
+            </span>
           </div>
           <div className={styles.holoFooter}>
             <span>{card.edition}</span>
-            <span>Tap to flip ↻</span>
+            <span>
+              {t('stats.year.interactive.cardFlipHint', { defaultValue: 'Tap to flip ↻' })}
+            </span>
           </div>
         </div>
 
         {/* Back Face */}
         <div className={styles.holoFaceBack}>
           <div className={styles.holoTopRow}>
-            <span className={styles.holoRarity}>#{card.rank} STATS</span>
-            <span className={styles.holoPower}>{card.sharePct}% SHARE</span>
+            <span className={styles.holoRarity}>
+              {t('stats.year.interactive.cardRankStats', {
+                rank: card.rank,
+                defaultValue: '#{{rank}} STATS',
+              })}
+            </span>
+            <span className={styles.holoPower}>
+              {t('stats.year.interactive.cardShare', {
+                pct: card.sharePct,
+                defaultValue: '{{pct}}% SHARE',
+              })}
+            </span>
           </div>
           <strong className={styles.holoBackTitle}>{card.name}</strong>
           <dl className={styles.holoStatList}>
             <div>
-              <dt>Plays</dt>
-              <dd>{card.plays.toLocaleString()}</dd>
+              <dt>{t('stats.year.interactive.cardStatPlays', { defaultValue: 'Plays' })}</dt>
+              <dd>{card.plays.toLocaleString(dateLocale())}</dd>
             </div>
             <div>
-              <dt>Months at #1</dt>
+              <dt>
+                {t('stats.year.interactive.cardStatMonthsAtOne', { defaultValue: 'Months at #1' })}
+              </dt>
               <dd>{card.monthsOnTop}</dd>
             </div>
             {card.topTrack ? (
               <div>
-                <dt>Signature Track</dt>
+                <dt>
+                  {t('stats.year.interactive.cardStatSignatureTrack', {
+                    defaultValue: 'Signature Track',
+                  })}
+                </dt>
                 <dd>{card.topTrack}</dd>
               </div>
             ) : null}
@@ -314,7 +401,9 @@ function HoloTradingCard({
               onSelectVideo(card.name, card.topTrack);
             }}
           >
-            {activeVideo ? '🎬 Previewing MV' : '🎬 Watch Official MV'}
+            {activeVideo
+              ? t('stats.year.interactive.cardMvPreviewing', { defaultValue: '🎬 Previewing MV' })
+              : t('stats.year.interactive.cardMvWatch', { defaultValue: '🎬 Watch Official MV' })}
           </button>
         </div>
       </div>
@@ -332,24 +421,33 @@ export function TradingCardsSlide({
   activeVideoArtist: string | null;
   onSelectVideo: (artist: string, title?: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const cards = useMemo(() => buildTradingCards(year), [year]);
   const [allFlipped, setAllFlipped] = useState(false);
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Collector&apos;s edition</p>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.cardsKicker', { defaultValue: "Collector's edition" })}
+      </p>
       <div className={styles.cardsTitleBar}>
-        <h2 className={styles.heroSmall}>Your Top 5 Trading Cards</h2>
+        <h2 className={styles.heroSmall}>
+          {t('stats.year.interactive.cardsTitle', { defaultValue: 'Your Top 5 Trading Cards' })}
+        </h2>
         <button
           type="button"
           className={styles.flipAllBtn}
           onClick={() => setAllFlipped((f) => !f)}
         >
-          {allFlipped ? '↻ Show Fronts' : '↻ Flip All Cards'}
+          {allFlipped
+            ? t('stats.year.interactive.cardsShowFronts', { defaultValue: '↻ Show Fronts' })
+            : t('stats.year.interactive.cardsFlipAll', { defaultValue: '↻ Flip All Cards' })}
         </button>
       </div>
       <p className={styles.lede}>
-        Tilt for holographic foil, tap any card to flip for deep stats, or press Play MV to sync
-        their official music video on stage.
+        {t('stats.year.interactive.cardsLede', {
+          defaultValue:
+            'Tilt for holographic foil, tap any card to flip for deep stats, or press Play MV to sync their official music video on stage.',
+        })}
       </p>
       <div className={styles.holoDeck}>
         {cards.map((card) => (
@@ -374,6 +472,7 @@ export function SongQuizSlide({
   year: YearInListening;
   onRevealNext: () => void;
 }) {
+  const { t } = useTranslation();
   const quiz = useMemo(() => buildSongQuiz(year), [year]);
   const [picked, setPicked] = useState<number | null>(null);
   if (!quiz) return null;
@@ -384,8 +483,12 @@ export function SongQuizSlide({
 
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Quick check before the reveal</p>
-      <h2 className={styles.heroSmall}>Guess your #1 song</h2>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.quizKicker', { defaultValue: 'Quick check before the reveal' })}
+      </p>
+      <h2 className={styles.heroSmall}>
+        {t('stats.year.interactive.quizTitle', { defaultValue: 'Guess your #1 song' })}
+      </h2>
       <p className={styles.lede}>{quiz.clue}</p>
 
       {answered && correct ? (
@@ -437,9 +540,17 @@ export function SongQuizSlide({
                 <span>{opt.artist}</span>
               </span>
               {answered ? (
-                <span className={styles.quizPlays}>{opt.plays.toLocaleString()} plays</span>
+                <span className={styles.quizPlays}>
+                  {t('stats.year.interactive.quizOptionPlays', {
+                    count: opt.plays,
+                    formatted: opt.plays.toLocaleString(dateLocale()),
+                    defaultValue: '{{formatted}} plays',
+                  })}
+                </span>
               ) : (
-                <span className={styles.quizBadge}>Pick</span>
+                <span className={styles.quizBadge}>
+                  {t('stats.year.interactive.quizPick', { defaultValue: 'Pick' })}
+                </span>
               )}
             </button>
           );
@@ -450,11 +561,21 @@ export function SongQuizSlide({
         <div className={styles.quizResult}>
           <p className={styles.quizFeedback}>
             {correct
-              ? `Nailed it! "${winner.name}" ran away with ${winner.plays.toLocaleString()} plays.`
-              : `Close! It was "${winner.name}" with ${winner.plays.toLocaleString()} plays.`}
+              ? t('stats.year.interactive.quizFeedbackCorrect', {
+                  count: winner.plays,
+                  name: winner.name,
+                  formatted: winner.plays.toLocaleString(dateLocale()),
+                  defaultValue: 'Nailed it! "{{name}}" ran away with {{formatted}} plays.',
+                })
+              : t('stats.year.interactive.quizFeedbackClose', {
+                  count: winner.plays,
+                  name: winner.name,
+                  formatted: winner.plays.toLocaleString(dateLocale()),
+                  defaultValue: 'Close! It was "{{name}}" with {{formatted}} plays.',
+                })}
           </p>
           <button type="button" className={styles.openingCta} onClick={onRevealNext}>
-            See your #1 song →
+            {t('stats.year.interactive.quizSeeReveal', { defaultValue: 'See your #1 song →' })}
           </button>
         </div>
       ) : null}
@@ -464,6 +585,7 @@ export function SongQuizSlide({
 
 /** Musical Time Machine: Listening Age, release-decade bars, and Intro/Outro year bookends. */
 export function ListeningAgeSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const age = useMemo(() => deriveListeningAge(year), [year]);
   const intro = year.intro_track;
   const outro = year.outro_track;
@@ -471,14 +593,23 @@ export function ListeningAgeSlide({ year }: { year: YearInListening }) {
 
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Musical time machine</p>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.ageKicker', { defaultValue: 'Musical time machine' })}
+      </p>
       {age ? (
         <>
           <div className={styles.ageDialWrap}>
             <div className={styles.ageDial}>
-              <span className={styles.ageDialLabel}>LISTENING AGE</span>
+              <span className={styles.ageDialLabel}>
+                {t('stats.year.interactive.ageDialLabel', { defaultValue: 'LISTENING AGE' })}
+              </span>
               <strong className={styles.ageDialNumber}>{age.listeningAge}</strong>
-              <span className={styles.ageDialYear}>Era {age.releaseYear}</span>
+              <span className={styles.ageDialYear}>
+                {t('stats.year.interactive.ageEra', {
+                  year: age.releaseYear,
+                  defaultValue: 'Era {{year}}',
+                })}
+              </span>
             </div>
             <div className={styles.ageCopy}>
               <h2 className={styles.heroSmall}>{age.eraTitle}</h2>
@@ -503,14 +634,20 @@ export function ListeningAgeSlide({ year }: { year: YearInListening }) {
           </div>
         </>
       ) : (
-        <h2 className={styles.heroSmall}>Bookends of your year</h2>
+        <h2 className={styles.heroSmall}>
+          {t('stats.year.interactive.bookendsTitle', { defaultValue: 'Bookends of your year' })}
+        </h2>
       )}
 
       {intro || outro ? (
         <div className={styles.bookendsGrid}>
           {intro ? (
             <div className={styles.bookendCard}>
-              <span className={styles.bookendTag}>First play of the year</span>
+              <span className={styles.bookendTag}>
+                {t('stats.year.interactive.bookendFirst', {
+                  defaultValue: 'First play of the year',
+                })}
+              </span>
               <strong>{intro.name}</strong>
               <span>
                 {intro.artist}
@@ -520,7 +657,9 @@ export function ListeningAgeSlide({ year }: { year: YearInListening }) {
           ) : null}
           {outro ? (
             <div className={styles.bookendCard}>
-              <span className={styles.bookendTag}>Latest spin</span>
+              <span className={styles.bookendTag}>
+                {t('stats.year.interactive.bookendLatest', { defaultValue: 'Latest spin' })}
+              </span>
               <strong>{outro.name}</strong>
               <span>
                 {outro.artist}
@@ -536,6 +675,7 @@ export function ListeningAgeSlide({ year }: { year: YearInListening }) {
 
 /** Authentic thermal-paper Listening Receipt with instant 1-click PNG download. */
 export function ReceiptSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const tracks = (year.top_tracks ?? []).slice(0, 8);
   const persona = useMemo(() => deriveListeningPersona(year), [year]);
   const [saved, setSaved] = useState(false);
@@ -567,20 +707,36 @@ export function ReceiptSlide({ year }: { year: YearInListening }) {
 
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Itemized summary</p>
-      <h2 className={styles.heroSmall}>Your Listening Receipt</h2>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.receiptKicker', { defaultValue: 'Itemized summary' })}
+      </p>
+      <h2 className={styles.heroSmall}>
+        {t('stats.year.interactive.receiptTitle', { defaultValue: 'Your Listening Receipt' })}
+      </h2>
 
       <TiltGlassCard className={styles.receiptTilt} intensity={7}>
-        <div className={styles.receiptPaper} aria-label="Your year listening receipt">
+        <div
+          className={styles.receiptPaper}
+          aria-label={t('stats.year.interactive.receiptAria', {
+            defaultValue: 'Your year listening receipt',
+          })}
+        >
           <div className={styles.receiptHeader}>
             <strong>SOULSYNC RECORDS</strong>
             <span>{year.period.label.toUpperCase()}</span>
-            <span>ORDER #{String(year.totals.plays).padStart(6, '0')}</span>
+            <span>
+              {t('stats.year.interactive.receiptOrder', {
+                order: String(year.totals.plays).padStart(6, '0'),
+                defaultValue: 'ORDER #{{order}}',
+              })}
+            </span>
           </div>
           <div className={styles.receiptDivider} />
           <div className={styles.receiptCols}>
-            <span>QTY &nbsp; ITEM</span>
-            <span>PLAYS</span>
+            <span>
+              {t('stats.year.interactive.receiptColQtyItem', { defaultValue: 'QTY   ITEM' })}
+            </span>
+            <span>{t('stats.year.interactive.receiptColPlays', { defaultValue: 'PLAYS' })}</span>
           </div>
           <ol className={styles.receiptItems}>
             {tracks.map((tr, idx) => (
@@ -592,26 +748,44 @@ export function ReceiptSlide({ year }: { year: YearInListening }) {
                     <small>{tr.artist}</small>
                   </span>
                 </span>
-                <span className={styles.receiptItemRight}>{tr.plays.toLocaleString()}</span>
+                <span className={styles.receiptItemRight}>
+                  {tr.plays.toLocaleString(dateLocale())}
+                </span>
               </li>
             ))}
           </ol>
           <div className={styles.receiptDivider} />
           <div className={styles.receiptTotals}>
             <div>
-              <span>SUBTOTAL TIME</span>
+              <span>
+                {t('stats.year.interactive.receiptSubtotalTime', { defaultValue: 'SUBTOTAL TIME' })}
+              </span>
               <strong>{describeListeningTime(year.totals.minutes).toUpperCase()}</strong>
             </div>
             <div>
-              <span>NEW DISCOVERIES</span>
-              <strong>{(year.discoveries ?? []).length.toLocaleString()} ACTS</strong>
+              <span>
+                {t('stats.year.interactive.receiptNewDiscoveries', {
+                  defaultValue: 'NEW DISCOVERIES',
+                })}
+              </span>
+              <strong>
+                {t('stats.year.interactive.receiptDiscoveriesValue', {
+                  count: (year.discoveries ?? []).length,
+                  formatted: (year.discoveries ?? []).length.toLocaleString(dateLocale()),
+                  defaultValue: '{{formatted}} ACTS',
+                })}
+              </strong>
             </div>
             <div>
-              <span>TOTAL PLAYS</span>
-              <strong>{year.totals.plays.toLocaleString()}</strong>
+              <span>
+                {t('stats.year.interactive.receiptTotalPlays', { defaultValue: 'TOTAL PLAYS' })}
+              </span>
+              <strong>{year.totals.plays.toLocaleString(dateLocale())}</strong>
             </div>
             <div>
-              <span>SOUND STATUS</span>
+              <span>
+                {t('stats.year.interactive.receiptSoundStatus', { defaultValue: 'SOUND STATUS' })}
+              </span>
               <strong>{persona.soundStatus.toUpperCase()}</strong>
             </div>
           </div>
@@ -625,12 +799,18 @@ export function ReceiptSlide({ year }: { year: YearInListening }) {
               />
             ))}
           </div>
-          <p className={styles.receiptThanks}>OWNED BY YOU · PLAYED ON SOULSYNC</p>
+          <p className={styles.receiptThanks}>
+            {t('stats.year.interactive.receiptThanks', {
+              defaultValue: 'OWNED BY YOU · PLAYED ON SOULSYNC',
+            })}
+          </p>
         </div>
       </TiltGlassCard>
 
       <button type="button" className={styles.copyButton} onClick={downloadReceipt}>
-        {saved ? 'Receipt saved!' : '⬇ Save receipt PNG'}
+        {saved
+          ? t('stats.year.interactive.receiptSaved', { defaultValue: 'Receipt saved!' })
+          : t('stats.year.interactive.receiptSavePng', { defaultValue: '⬇ Save receipt PNG' })}
       </button>
     </div>
   );
@@ -812,10 +992,13 @@ function DioramaCanvas({
 
 /** Spotify-2026-inspired Listening Place: live 60fps procedural atmospheric diorama postcard. */
 export function ListeningPlaceSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const place = useMemo(() => deriveListeningPlaceDetail(year), [year]);
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Your listening place</p>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.placeKicker', { defaultValue: 'Your listening place' })}
+      </p>
       <div className={styles.dioramaPostcard}>
         <DioramaCanvas scene={place.scene} palette={place.palette} />
         <div className={styles.dioramaOverlay}>
@@ -831,11 +1014,14 @@ export function ListeningPlaceSlide({ year }: { year: YearInListening }) {
 
 /** Spotify-2026-inspired Sound Status: editorial relationship visual with linked artist portraits. */
 export function SoundStatusSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const status = useMemo(() => deriveSoundStatusDetail(year), [year]);
   const pair = status.featured.length >= 2;
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>Your sound status</p>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.statusKicker', { defaultValue: 'Your sound status' })}
+      </p>
       <div className={styles.statusVisualStage}>
         {pair ? (
           <div className={styles.statusTriangleVisual}>
@@ -886,19 +1072,28 @@ export function SoundStatusSlide({ year }: { year: YearInListening }) {
 
 /** Spotify-2026-inspired "Your Year as a Book": interactive 3D hardcover book you can open. */
 export function YearBookSlide({ year }: { year: YearInListening }) {
+  const { t } = useTranslation();
   const book = useMemo(() => deriveYearBook(year), [year]);
   const [opened, setOpened] = useState(false);
 
   return (
     <div className={styles.slide}>
-      <p className={styles.kicker}>If your year were a book</p>
+      <p className={styles.kicker}>
+        {t('stats.year.interactive.bookKicker', { defaultValue: 'If your year were a book' })}
+      </p>
       <div className={styles.bookScene}>
         <div
           className={`${styles.book3d}${opened ? ` ${styles.bookOpened}` : ''}`}
           role="button"
           tabIndex={0}
           aria-pressed={opened}
-          aria-label={opened ? 'Close your year book' : 'Open your year book to read the blurb'}
+          aria-label={
+            opened
+              ? t('stats.year.interactive.bookCloseAria', { defaultValue: 'Close your year book' })
+              : t('stats.year.interactive.bookOpenAria', {
+                  defaultValue: 'Open your year book to read the blurb',
+                })
+          }
           onClick={() => setOpened((o) => !o)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -912,7 +1107,12 @@ export function YearBookSlide({ year }: { year: YearInListening }) {
             <span className={styles.bookPageKicker}>{book.edition}</span>
             <h3 className={styles.bookPageTitle}>{book.title}</h3>
             <p className={styles.bookPageBlurb}>{book.blurb}</p>
-            <span className={styles.bookPageFoot}>{book.chapters} Chapters · SoulSync Press</span>
+            <span className={styles.bookPageFoot}>
+              {t('stats.year.interactive.bookChapters', {
+                count: book.chapters,
+                defaultValue: '{{count}} Chapters · SoulSync Press',
+              })}
+            </span>
           </div>
 
           {/* Front Hardcover (swings open in 3D!) */}
@@ -933,15 +1133,23 @@ export function YearBookSlide({ year }: { year: YearInListening }) {
             </div>
             <div className={styles.bookCoverBottom}>
               <span>{book.genreTag}</span>
-              <span>{opened ? 'Tap to close' : 'Tap to open →'}</span>
+              <span>
+                {opened
+                  ? t('stats.year.interactive.bookTapClose', { defaultValue: 'Tap to close' })
+                  : t('stats.year.interactive.bookTapOpen', { defaultValue: 'Tap to open →' })}
+              </span>
             </div>
           </div>
         </div>
       </div>
       <p className={styles.footnote}>
         {opened
-          ? 'Tap the cover again to close it.'
-          : 'Tap the hardcover to crack it open and read your year’s synopsis.'}
+          ? t('stats.year.interactive.bookFootnoteClose', {
+              defaultValue: 'Tap the cover again to close it.',
+            })
+          : t('stats.year.interactive.bookFootnoteOpen', {
+              defaultValue: 'Tap the hardcover to crack it open and read your year’s synopsis.',
+            })}
       </p>
     </div>
   );

@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import { HTTPError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { SpotifyHistorySummary, SpotifyPlayRow } from './-spotify-history';
 import type {
@@ -53,7 +54,12 @@ export async function fetchStatsCached(range: StatsRange): Promise<StatsCachedPa
       if (isNoStatsYetMessage(payload.error)) {
         return getEmptyStatsPayload();
       }
-      throw new Error(payload.error || 'Failed to load listening stats');
+      throw new Error(
+        payload.error ||
+          i18nT('stats.api.loadListeningStatsFailed', {
+            defaultValue: 'Failed to load listening stats',
+          }),
+      );
     }
     return payload;
   } catch (error) {
@@ -83,7 +89,12 @@ export async function fetchListenbrainzListeningImportStatus(): Promise<Listenbr
 export async function fetchStatsDbStorage(): Promise<StatsDbStoragePayload> {
   const payload = await readJson<StatsDbStoragePayload>(apiClient.get('stats/db-storage'));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load database storage');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.loadDbStorageFailed', {
+          defaultValue: 'Failed to load database storage',
+        }),
+    );
   }
   return payload;
 }
@@ -93,7 +104,12 @@ export async function fetchStatsLibraryDiskUsage(): Promise<StatsLibraryDiskUsag
     apiClient.get('stats/library-disk-usage'),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load library disk usage');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.loadDiskUsageFailed', {
+          defaultValue: 'Failed to load library disk usage',
+        }),
+    );
   }
   return payload;
 }
@@ -103,7 +119,9 @@ export async function triggerListeningStatsSync(): Promise<void> {
     apiClient.post('listening-stats/sync'),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Sync failed');
+    throw new Error(
+      payload.error || i18nT('stats.api.syncFailed', { defaultValue: 'Sync failed' }),
+    );
   }
 }
 
@@ -116,7 +134,10 @@ export async function runLastfmListeningImport(
     }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Last.fm import failed');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.lastfmImportFailed', { defaultValue: 'Last.fm import failed' }),
+    );
   }
   return payload;
 }
@@ -130,7 +151,10 @@ export async function runListenbrainzListeningImport(
     }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'ListenBrainz import failed');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.listenbrainzImportFailed', { defaultValue: 'ListenBrainz import failed' }),
+    );
   }
   return payload;
 }
@@ -162,7 +186,12 @@ export async function fetchStatsListeningEvents(
     apiClient.get('stats/listening-events', { searchParams, timeout: 30_000 }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load listening details');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.loadListeningDetailsFailed', {
+          defaultValue: 'Failed to load listening details',
+        }),
+    );
   }
   return payload;
 }
@@ -196,7 +225,12 @@ export async function streamStatsTrack(
     }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Track not found in library or any source');
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.trackNotFound', {
+          defaultValue: 'Track not found in library or any source',
+        }),
+    );
   }
   return payload.result ?? null;
 }
@@ -243,7 +277,13 @@ export type SpotifyBatchResult = {
 };
 
 function checked(payload: SpotifyHistoryResponse): SpotifyHistorySummary {
-  if (!payload.success) throw new Error(payload.error || 'Spotify history request failed');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.spotifyHistoryFailed', {
+          defaultValue: 'Spotify history request failed',
+        }),
+    );
   return payload;
 }
 
@@ -260,7 +300,11 @@ export async function sendSpotifyHistoryBatch(
       json: { rows, include_in_stats: includeInStats },
     }),
   );
-  if (!payload.success) throw new Error(payload.error || 'Could not send these plays');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.sendPlaysFailed', { defaultValue: 'Could not send these plays' }),
+    );
   return payload;
 }
 
@@ -284,7 +328,11 @@ export async function removeSpotifyHistory(): Promise<number> {
   const payload = await readJson<{ success: boolean; error?: string; removed?: number }>(
     apiClient.delete('listening-import/spotify'),
   );
-  if (!payload.success) throw new Error(payload.error || 'Could not remove the import');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.removeImportFailed', { defaultValue: 'Could not remove the import' }),
+    );
   return payload.removed ?? 0;
 }
 
@@ -316,7 +364,11 @@ export async function sendHistoryBatch(
       json: { rows, include_in_stats: includeInStats },
     }),
   );
-  if (!payload.success) throw new Error(payload.error || 'Could not send these plays');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.sendPlaysFailed', { defaultValue: 'Could not send these plays' }),
+    );
   return payload;
 }
 
@@ -343,7 +395,11 @@ export async function removeHistory(source: HistorySource): Promise<number> {
   const payload = await readJson<{ success: boolean; error?: string; removed?: number }>(
     apiClient.delete(`listening-import/${source}`),
   );
-  if (!payload.success) throw new Error(payload.error || 'Could not remove the import');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('stats.api.removeImportFailed', { defaultValue: 'Could not remove the import' }),
+    );
   return payload.removed ?? 0;
 }
 

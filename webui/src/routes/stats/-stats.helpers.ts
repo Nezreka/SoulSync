@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type {
   StatsArtistRow,
   StatsCachedPayload,
@@ -81,13 +83,13 @@ export function visibleStatsEnrichmentServices(jiosaavnEnabled: boolean, bandcam
 export function getStatsRangeLabel(range: StatsRange): string {
   switch (range) {
     case '7d':
-      return '7 Days';
+      return i18nT('stats.helpers.range7d', { defaultValue: '7 Days' });
     case '30d':
-      return '30 Days';
+      return i18nT('stats.helpers.range30d', { defaultValue: '30 Days' });
     case '12m':
-      return '12 Months';
+      return i18nT('stats.helpers.range12m', { defaultValue: '12 Months' });
     case 'all':
-      return 'All Time';
+      return i18nT('stats.helpers.rangeAll', { defaultValue: 'All Time' });
   }
 }
 
@@ -95,13 +97,13 @@ export function getStatsRangeLabel(range: StatsRange): string {
 export function statsRangePhrase(range: StatsRange): string {
   switch (range) {
     case '7d':
-      return 'in the last 7 days';
+      return i18nT('stats.helpers.rangePhrase7d', { defaultValue: 'in the last 7 days' });
     case '30d':
-      return 'in the last 30 days';
+      return i18nT('stats.helpers.rangePhrase30d', { defaultValue: 'in the last 30 days' });
     case '12m':
-      return 'in the last 12 months';
+      return i18nT('stats.helpers.rangePhrase12m', { defaultValue: 'in the last 12 months' });
     case 'all':
-      return 'all time';
+      return i18nT('stats.helpers.rangePhraseAll', { defaultValue: 'all time' });
   }
 }
 
@@ -135,37 +137,76 @@ export function periodSentence(
   const artists = overview.unique_artists ?? 0;
   if (!tracks || !artists) return [];
   const parts: PeriodSentencePart[] = [
-    { text: 'You played ' },
-    { text: `${tracks.toLocaleString('en-US')} ${tracks === 1 ? 'song' : 'songs'}`, strong: true },
-    { text: ' by ' },
+    { text: i18nT('stats.helpers.periodYouPlayed', { defaultValue: 'You played ' }) },
     {
-      text: `${artists.toLocaleString('en-US')} ${artists === 1 ? 'artist' : 'artists'}`,
+      text: i18nT('stats.helpers.periodTracks', {
+        count: tracks,
+        formatted: tracks.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} song',
+        defaultValue_other: '{{formatted}} songs',
+      }),
+      strong: true,
+    },
+    { text: i18nT('stats.helpers.periodBy', { defaultValue: ' by ' }) },
+    {
+      text: i18nT('stats.helpers.periodArtists', {
+        count: artists,
+        formatted: artists.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} artist',
+        defaultValue_other: '{{formatted}} artists',
+      }),
       strong: true,
     },
   ];
   if (overview.total_time_ms) {
     parts.push(
-      { text: ' for ' },
+      { text: i18nT('stats.helpers.periodFor', { defaultValue: ' for ' }) },
       { text: formatListeningTime(overview.total_time_ms), strong: true },
     );
   }
   parts.push({ text: '.' });
   const tail: PeriodSentencePart[][] = [];
-  if (extras.topGenre) tail.push([{ text: 'mostly ' }, { text: extras.topGenre, strong: true }]);
+  if (extras.topGenre)
+    tail.push([
+      { text: i18nT('stats.helpers.periodMostly', { defaultValue: 'mostly ' }) },
+      { text: extras.topGenre, strong: true },
+    ]);
   const slot = formatPeakSlot(extras.peak?.weekday, extras.peak?.hour);
   if (slot) {
     const [day, hour] = slot.split(' ');
-    tail.push([{ text: 'most often on ' }, { text: `${day} around ${hour}`, strong: true }]);
+    tail.push([
+      { text: i18nT('stats.helpers.periodMostOftenOn', { defaultValue: 'most often on ' }) },
+      {
+        text: i18nT('stats.helpers.periodDayAroundHour', {
+          day,
+          hour,
+          defaultValue: '{{day}} around {{hour}}',
+        }),
+        strong: true,
+      },
+    ]);
   }
   const days = RANGE_DAYS[range];
   if (days && extras.activeDays) {
     tail.push([
-      { text: `${Math.min(extras.activeDays, days)} of the ${days} days`, strong: true },
-      { text: ' had music in them' },
+      {
+        text: i18nT('stats.helpers.periodDaysActive', {
+          count: Math.min(extras.activeDays, days),
+          days,
+          defaultValue: '{{count}} of the {{days}} days',
+        }),
+        strong: true,
+      },
+      { text: i18nT('stats.helpers.periodDaysHadMusic', { defaultValue: ' had music in them' }) },
     ]);
   }
   tail.forEach((clause, index) => {
-    const lead = index === 0 ? ' ' : index === tail.length - 1 ? ', and ' : ', ';
+    const lead =
+      index === 0
+        ? ' '
+        : index === tail.length - 1
+          ? i18nT('stats.helpers.periodLeadAnd', { defaultValue: ', and ' })
+          : i18nT('stats.helpers.periodLeadComma', { defaultValue: ', ' });
     const [first, ...rest] = clause;
     const text =
       index === 0 ? first.text.charAt(0).toUpperCase() + first.text.slice(1) : first.text;
@@ -183,19 +224,28 @@ export function formatCompactNumber(value: number | null | undefined): string {
   if (!value) return '0';
   if (value >= 1_000_000) return `${stripTrailingZero((value / 1_000_000).toFixed(1))}M`;
   if (value >= 1_000) return `${stripTrailingZero((value / 1_000).toFixed(1))}K`;
-  return value.toLocaleString('en-US');
+  return value.toLocaleString(dateLocale());
 }
 
 export function formatListeningTime(totalMs: number | null | undefined): string {
-  if (!totalMs) return '0h';
+  if (!totalMs) return i18nT('stats.helpers.timeZero', { defaultValue: '0h' });
   const hours = Math.floor(totalMs / 3_600_000);
   const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  return hours > 0
+    ? i18nT('stats.helpers.timeHoursMinutes', {
+        hours,
+        minutes,
+        defaultValue: '{{hours}}h {{minutes}}m',
+      })
+    : i18nT('stats.helpers.timeMinutes', { minutes, defaultValue: '{{minutes}}m' });
 }
 
 export function formatTotalDuration(totalMs: number | null | undefined): string {
-  if (!totalMs) return '0h';
-  return `${Math.floor(totalMs / 3_600_000)}h`;
+  if (!totalMs) return i18nT('stats.helpers.timeZero', { defaultValue: '0h' });
+  return i18nT('stats.helpers.timeHours', {
+    hours: Math.floor(totalMs / 3_600_000),
+    defaultValue: '{{hours}}h',
+  });
 }
 
 // the history stores utc as "YYYY-MM-DD HH:MM:SS". a bare stamp like that
@@ -214,39 +264,71 @@ export function formatRelativePlayedAt(
   if (!dateStr) return '';
   const diff = now - parsePlayedAt(dateStr).getTime();
   const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60)
+    return i18nT('stats.helpers.playedMinutesAgo', { n: minutes, defaultValue: '{{n}}m ago' });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24)
+    return i18nT('stats.helpers.playedHoursAgo', { n: hours, defaultValue: '{{n}}h ago' });
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
+  if (days < 30)
+    return i18nT('stats.helpers.playedDaysAgo', { n: days, defaultValue: '{{n}}d ago' });
+  return i18nT('stats.helpers.playedMonthsAgo', {
+    n: Math.floor(days / 30),
+    defaultValue: '{{n}}mo ago',
+  });
 }
 
+const BYTE_UNITS = [
+  { key: 'stats.helpers.bytesB', defaultValue: '{{size}} B' },
+  { key: 'stats.helpers.bytesKb', defaultValue: '{{size}} KB' },
+  { key: 'stats.helpers.bytesMb', defaultValue: '{{size}} MB' },
+  { key: 'stats.helpers.bytesGb', defaultValue: '{{size}} GB' },
+  { key: 'stats.helpers.bytesTb', defaultValue: '{{size}} TB' },
+] as const;
+
 export function formatBytes(value: number | null | undefined): string {
-  if (!value || value <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  if (!value || value <= 0) return i18nT('stats.helpers.bytesZero', { defaultValue: '0 B' });
   let index = 0;
   let next = value;
-  while (next >= 1024 && index < units.length - 1) {
+  while (next >= 1024 && index < BYTE_UNITS.length - 1) {
     next /= 1024;
     index += 1;
   }
-  return `${next.toFixed(next < 10 ? 2 : 1)} ${units[index]}`;
+  const unit = BYTE_UNITS[index];
+  return i18nT(unit.key, {
+    size: next.toFixed(next < 10 ? 2 : 1),
+    defaultValue: unit.defaultValue,
+  });
 }
 
 export function groupDbStorageTables(tables: StatsDbStorageTable[]): StatsDbStorageTable[] {
   const top = tables.slice(0, 8);
   const rest = tables.slice(8);
   const restSize = rest.reduce((sum, table) => sum + table.size, 0);
-  return restSize > 0 ? [...top, { name: 'Other', size: restSize }] : top;
+  return restSize > 0
+    ? [
+        ...top,
+        { name: i18nT('stats.helpers.storageOther', { defaultValue: 'Other' }), size: restSize },
+      ]
+    : top;
 }
 
 export function formatDbStorageValue(size: number, method: string | null | undefined): string {
   if (method === 'dbstat') {
-    if (size > 1_048_576) return `${(size / 1_048_576).toFixed(1)} MB`;
-    return `${Math.round(size / 1024)} KB`;
+    if (size > 1_048_576)
+      return i18nT('stats.helpers.dbValueMb', {
+        size: (size / 1_048_576).toFixed(1),
+        defaultValue: '{{size}} MB',
+      });
+    return i18nT('stats.helpers.dbValueKb', {
+      size: Math.round(size / 1024),
+      defaultValue: '{{size}} KB',
+    });
   }
-  return `${size.toLocaleString('en-US')} rows`;
+  return i18nT('stats.helpers.dbValueRows', {
+    n: size.toLocaleString(dateLocale()),
+    defaultValue: '{{n}} rows',
+  });
 }
 
 export function getTopArtistBubbles(artists: StatsArtistRow[]) {
@@ -317,14 +399,45 @@ export function isNewSincePrevious(
 // ── When you listen (stats P3) ───────────────────────────────────────────────
 
 /** Sunday-first, matching SQLite's strftime('%w'). */
-export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WEEKDAY_REFERENCE_UTC = Date.UTC(2024, 0, 7); // 2024-01-07 is a Sunday
+const DAY_MS = 86_400_000;
+
+let weekdayLabelCache: { locale: string | undefined; labels: string[] } | null = null;
+
+/**
+ * Short weekday names, Sunday first, in the interface language.
+ *
+ * `Intl` names the days; the week starts on a Sunday so index 0 matches the
+ * weekday numbers SQLite's strftime('%w') hands us.
+ */
+export function weekdayLabels(): string[] {
+  // English keeps English weekday names whatever the browser runs in;
+  // dateLocale() answers undefined for en so the rest of Intl follows the browser.
+  const locale = dateLocale() ?? 'en-US';
+  if (weekdayLabelCache && weekdayLabelCache.locale === locale) return weekdayLabelCache.labels;
+  const formatter = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
+  const labels = Array.from({ length: 7 }, (_, index) =>
+    formatter.format(new Date(WEEKDAY_REFERENCE_UTC + index * DAY_MS)),
+  );
+  weekdayLabelCache = { locale, labels };
+  return labels;
+}
+
+/** One short weekday name (0 = Sunday), or undefined for an impossible day. */
+export function weekdayLabel(index: number): string | undefined {
+  if (!Number.isInteger(index)) return undefined;
+  return weekdayLabels()[index];
+}
 
 /** "9pm", "12am", "1pm" — a heatmap axis nobody has to decode. */
 export function formatHourLabel(hour: number): string {
   const h = ((hour % 24) + 24) % 24;
-  if (h === 0) return '12am';
-  if (h === 12) return '12pm';
-  return h < 12 ? `${h}am` : `${h - 12}pm`;
+  if (h === 0) return i18nT('stats.helpers.hourMidnight', { defaultValue: '12am' });
+  if (h === 12) return i18nT('stats.helpers.hourNoon', { defaultValue: '12pm' });
+  const h24 = String(h).padStart(2, '0');
+  return h < 12
+    ? i18nT('stats.helpers.hourAm', { h, h24, defaultValue: '{{h}}am' })
+    : i18nT('stats.helpers.hourPm', { h: h - 12, h24, defaultValue: '{{h}}pm' });
 }
 
 /**
@@ -350,7 +463,11 @@ export function formatPeakSlot(
   hour: number | null | undefined,
 ): string | null {
   if (typeof weekday !== 'number' || typeof hour !== 'number') return null;
-  const day = WEEKDAY_LABELS[weekday];
+  const day = weekdayLabel(weekday);
   if (!day) return null;
-  return `${day} ${formatHourLabel(hour)}`;
+  return i18nT('stats.helpers.peakSlot', {
+    day,
+    hour: formatHourLabel(hour),
+    defaultValue: '{{day}} {{hour}}',
+  });
 }

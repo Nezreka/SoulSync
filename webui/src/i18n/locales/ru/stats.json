@@ -1,0 +1,1152 @@
+{
+  "stats": {
+    "api": {
+      "lastfmImportFailed": "Импорт из Last.fm не удался",
+      "listenbrainzImportFailed": "Импорт из ListenBrainz не удался",
+      "loadDbStorageFailed": "Не удалось загрузить данные о хранилище базы",
+      "loadDiskUsageFailed": "Не удалось узнать, сколько места занимает библиотека",
+      "loadListeningDetailsFailed": "Не удалось загрузить сведения о прослушивании",
+      "loadListeningStatsFailed": "Не удалось загрузить статистику прослушивания",
+      "removeImportFailed": "Не удалось удалить импорт",
+      "sendPlaysFailed": "Не удалось отправить эти прослушивания",
+      "spotifyHistoryFailed": "Запрос истории Spotify не удался",
+      "syncFailed": "Синхронизация не удалась",
+      "trackNotFound": "Трек не найден ни в библиотеке, ни в источниках"
+    },
+    "helpers": {
+      "bytesB": "{{size}} Б",
+      "bytesGb": "{{size}} ГБ",
+      "bytesKb": "{{size}} КБ",
+      "bytesMb": "{{size}} МБ",
+      "bytesTb": "{{size}} ТБ",
+      "bytesZero": "0 Б",
+      "dbValueKb": "{{size}} КБ",
+      "dbValueMb": "{{size}} МБ",
+      "dbValueRows": "Строк: {{n}}",
+      "hourAm": "{{h24}}:00",
+      "hourMidnight": "полночь",
+      "hourNoon": "полдень",
+      "hourPm": "{{h24}}:00",
+      "peakSlot": "{{day}} {{hour}}",
+      "periodArtists_few": "{{formatted}}",
+      "periodArtists_many": "{{formatted}}",
+      "periodArtists_one": "{{formatted}}",
+      "periodArtists_other": "{{formatted}}",
+      "periodBy": ", исполнителей — ",
+      "periodDayAroundHour": "{{day}} в {{hour}}",
+      "periodDaysActive": "{{count}} из {{days}} дней",
+      "periodDaysHadMusic": " — с музыкой",
+      "periodFor": ", время — ",
+      "periodLeadAnd": ", и ",
+      "periodLeadComma": ", ",
+      "periodMostOftenOn": "чаще всего — ",
+      "periodMostly": "в основном ",
+      "periodTracks_few": "треков — {{formatted}}",
+      "periodTracks_many": "треков — {{formatted}}",
+      "periodTracks_one": "треков — {{formatted}}",
+      "periodTracks_other": "треков — {{formatted}}",
+      "periodYouPlayed": "За период: ",
+      "playedDaysAgo": "{{n}} дн. назад",
+      "playedHoursAgo": "{{n}} ч назад",
+      "playedMinutesAgo": "{{n}} мин назад",
+      "playedMonthsAgo": "{{n}} мес. назад",
+      "range12m": "12 месяцев",
+      "range30d": "30 дней",
+      "range7d": "7 дней",
+      "rangeAll": "За всё время",
+      "rangePhrase12m": "за последние 12 месяцев",
+      "rangePhrase30d": "за последние 30 дней",
+      "rangePhrase7d": "за последние 7 дней",
+      "rangePhraseAll": "за всё время",
+      "storageOther": "Прочее",
+      "timeHours": "{{hours}} ч",
+      "timeHoursMinutes": "{{hours}} ч {{minutes}} мин",
+      "timeMinutes": "{{minutes}} мин",
+      "timeZero": "0 ч"
+    },
+    "import": {
+      "spotify": {
+        "artistsCount_few": "{{formatted}} артиста",
+        "artistsCount_many": "{{formatted}} артистов",
+        "artistsCount_one": "{{formatted}} артист",
+        "artistsCount_other": "{{formatted}} артиста",
+        "leftOut": "Не учтено: {{parts}}.",
+        "leftPodcast_few": "{{formatted}} подкаста и клипа",
+        "leftPodcast_many": "{{formatted}} подкастов и клипов",
+        "leftPodcast_one": "{{formatted}} подкаст или клип",
+        "leftPodcast_other": "{{formatted}} подкаста и клипа",
+        "leftPrivate_few": "{{formatted}} прослушивания в приватном режиме",
+        "leftPrivate_many": "{{formatted}} прослушиваний в приватном режиме",
+        "leftPrivate_one": "{{formatted}} прослушивание в приватном режиме",
+        "leftPrivate_other": "{{formatted}} прослушивания в приватном режиме",
+        "leftShort_few": "{{formatted}} прослушивания короче 30 секунд",
+        "leftShort_many": "{{formatted}} прослушиваний короче 30 секунд",
+        "leftShort_one": "{{formatted}} прослушивание короче 30 секунд",
+        "leftShort_other": "{{formatted}} прослушивания короче 30 секунд",
+        "playsCount_few": "{{formatted}} прослушивания",
+        "playsCount_many": "{{formatted}} прослушиваний",
+        "playsCount_one": "{{formatted}} прослушивание",
+        "playsCount_other": "{{formatted}} прослушивания",
+        "summaryLine": "{{plays}}, {{artists}}: сопоставлено с библиотекой — {{matched}}",
+        "summaryLineSpan": "{{plays}} с {{first}} по {{last}}, {{artists}}: сопоставлено с библиотекой — {{matched}}",
+        "summaryLineYear": "{{plays}} за {{year}}, {{artists}}: сопоставлено с библиотекой — {{matched}}",
+        "zipDamaged": "Похоже, этот zip-архив повреждён.",
+        "zipNotZip": "Это не zip-файл.",
+        "zipTooLarge": "Этот zip слишком большой, чтобы прочитать его здесь: выберите вместо него json-файл истории внутри архива."
+      },
+      "spotifyUi": {
+        "currentTitle": "Ваша история {{name}}",
+        "dialogTitle": "Импорт истории {{name}}",
+        "filesPicked": "Выбрано файлов: {{count}}",
+        "importButton": "Импорт",
+        "importStopped": "Импорт остановлен.",
+        "imported": "Импортировано",
+        "importing": "Импорт…",
+        "includeInStats": "Учитывать эти прослушивания в статистике и в «Вашем музыкальном годе». Если выключено, они остаются только для миксов и рекомендаций.",
+        "linkedNote": "Уже были в вашей истории: {{formatted}} — из ListenBrainz или Last.fm, поэтому они связаны, а не добавлены дважды.",
+        "noPlays": "Нет прослушиваний музыки для импорта.",
+        "noSpotifyHistory": "В этих файлах не найдено истории Spotify.",
+        "noWatchHistory": "В этих файлах не найден watch-history.json.",
+        "progressAria": "Прогресс импорта истории {{name}}",
+        "reading": "Чтение экспорта…",
+        "removeButton": "Убрать этот импорт",
+        "removeConfirmBody": "Все прослушивания, добавленные этим импортом, уходят из вашей истории. Прослушивания из ListenBrainz и Last.fm остаются.",
+        "removeConfirmButton": "Убрать",
+        "removeConfirmTitle": "Удалить историю {{name}}?",
+        "removeFailed": "Не удалось удалить импорт",
+        "removedToast_few": "Убрано импортированных прослушиваний: {{formatted}}",
+        "removedToast_many": "Убрано импортированных прослушиваний: {{formatted}}",
+        "removedToast_one": "Убрано импортированных прослушиваний: {{formatted}}",
+        "removedToast_other": "Убрано импортированных прослушиваний: {{formatted}}",
+        "saveFailed": "Не удалось сохранить",
+        "sending": "Отправка прослушиваний · {{sent}} из {{total}}",
+        "spotifyDrop": "Перетащите сюда zip- или json-файлы или выберите их",
+        "spotifyLead": "Запросите свои данные у Spotify в разделе «Аккаунт» → «Конфиденциальность», затем выберите zip-архив, который он пришлёт (или файлы StreamingHistory и Streaming_History_Audio внутри него). Файл читается здесь, на этом устройстве. Передаются только прослушивания музыки от 30 секунд и дольше: подкасты, аудиокниги и прослушивания в приватном режиме остаются за бортом.",
+        "youtubeDrop": "Перетащите сюда zip из Takeout или watch-history.json, или выберите файл",
+        "youtubeLead": "На takeout.google.com выберите только YouTube и YouTube Music, укажите формат истории JSON, затем выберите zip, который пришлёт Google (или watch-history.json внутри него — для большого экспорта это быстрее). Файл читается здесь, на этом устройстве. Отправляются только прослушивания YouTube Music: видео, поисковые запросы и удалённые видео не учитываются. Takeout не сообщает, сколько вы слушали, поэтому каждое прослушивание считается один раз."
+      },
+      "youtube": {
+        "leftOut": "Не учтено: {{parts}}.",
+        "leftRemoved_few": "{{formatted}} удалённых видео",
+        "leftRemoved_many": "{{formatted}} удалённых видео",
+        "leftRemoved_one": "{{formatted}} удалённое видео",
+        "leftRemoved_other": "{{formatted}} удалённых видео",
+        "leftVideos_few": "{{formatted}} видео YouTube",
+        "leftVideos_many": "{{formatted}} видео YouTube",
+        "leftVideos_one": "{{formatted}} видео YouTube",
+        "leftVideos_other": "{{formatted}} видео YouTube"
+      }
+    },
+    "page": {
+      "activity": {
+        "barAria": "{{date}}: прослушиваний — {{n}}",
+        "busiest": "Самый насыщенный: ",
+        "empty": "Пока нечего отображать в графике.",
+        "readoutPlays": ", прослушиваний — {{formatted}}"
+      },
+      "album": {
+        "noTracks": "В библиотеке пока нет треков: {{name}}",
+        "playAria": "Воспроизвести {{name}}",
+        "playFailed": "Не удалось воспроизвести этот альбом",
+        "topNote": "Обложка запускает альбом",
+        "topTitle": "Лучшие альбомы"
+      },
+      "artist": {
+        "globalListenersWorldwide": "Слушателей по всему миру: {{formatted}}",
+        "listeners": "Слушателей: {{formatted}}",
+        "mostPlayed": "Самый прослушиваемый артист",
+        "openAria": "Открыть карточку артиста {{name}}",
+        "topNote": "Нажмите на артиста, чтобы открыть его страницу",
+        "topTitle": "Лучшие артисты"
+      },
+      "card": {
+        "activity": "Активность прослушивания",
+        "activityNote": "Прослушивания по времени. Нажмите на столбец, чтобы увидеть, что вы слушали.",
+        "clock": "Когда вы слушаете",
+        "clockNote": "Часы по дням недели",
+        "dbStorage": "Хранилище базы данных",
+        "diskUsage": "Место на диске библиотеки",
+        "neverPlayed": "Ни разу не воспроизводилось",
+        "neverPlayedNote": "Самые крупные альбомы, которые у вас есть, но вы не начали слушать",
+        "ownVsPlay": "Что у вас есть и что вы слушаете",
+        "ownVsPlayNote": "По жанрам, как доля от каждого",
+        "recent": "Недавно прослушанное"
+      },
+      "clock": {
+        "busiestDay": "самый насыщенный день",
+        "cellAria": "{{weekday}} {{hour}}, прослушиваний: {{n}}",
+        "cellTitle_few": "{{weekday}} {{hour}} — {{count}} прослушивания",
+        "cellTitle_many": "{{weekday}} {{hour}} — {{count}} прослушиваний",
+        "cellTitle_one": "{{weekday}} {{hour}} — {{count}} прослушивание",
+        "cellTitle_other": "{{weekday}} {{hour}} — {{count}} прослушивания",
+        "dayStreak_few": "дня подряд",
+        "dayStreak_many": "дней подряд",
+        "dayStreak_one": "день подряд",
+        "dayStreak_other": "дня подряд",
+        "empty": "В этом диапазоне пока нет прослушиваний.",
+        "longestStreak": "самая длинная серия",
+        "peakSlot": "пиковое время"
+      },
+      "coverage": {
+        "note": "Доля ваших треков, сопоставленных каждым источником",
+        "title": "Покрытие метаданных"
+      },
+      "db": {
+        "measuring": "Измерение таблиц…",
+        "reportFailed": "Не удалось измерить таблицы",
+        "total": "Общий размер"
+      },
+      "delta": {
+        "change": "{{direction}}{{pct}}% {{period}}",
+        "down": "−",
+        "flat": "без изменений",
+        "new": "раньше не было",
+        "up": "+"
+      },
+      "detail": {
+        "empty": "Прослушиваний не найдено",
+        "eyebrow": "Детали прослушивания",
+        "loading": "Загрузка деталей прослушивания…",
+        "loadingSummary": "Поиск подходящих прослушиваний…",
+        "modalAria": "Детали прослушивания",
+        "noSelection": "Детали прослушивания не выбраны",
+        "selectedDay": "Выбранный день",
+        "showingLatest": "Показаны последние {{formatted}} прослушиваний",
+        "totalPlays_few": "{{formatted}} прослушивания",
+        "totalPlays_many": "{{formatted}} прослушиваний",
+        "totalPlays_one": "{{formatted}} прослушивание",
+        "totalPlays_other": "{{formatted}} прослушивания",
+        "unknownArtist": "Неизвестный артист"
+      },
+      "disk": {
+        "deepScanPending": "Запустите глубокое сканирование, чтобы заполнить данные (в ожидании треков: {{pending}})",
+        "empty": "В библиотеке пока нет треков",
+        "measured": "Измерено треков: {{measured}}",
+        "measuredPending": "Измерено треков: {{measured}} (ждут глубокого сканирования: {{pending}})",
+        "measuring": "Оценка вашей библиотеки…",
+        "reportFailed": "Не удалось измерить библиотеку прямо сейчас. Попробуйте снова через минуту."
+      },
+      "duration": {
+        "hours": "{{n}} ч",
+        "hoursMinutes": "{{hours}} ч {{minutes}} мин",
+        "minutes": "{{n}} мин"
+      },
+      "empty": {
+        "description": "Включите «Статистику прослушиваний» в настройках, чтобы начать отслеживать прослушивания с вашего медиасервера.",
+        "noData": "Данных пока нет",
+        "title": "Данных о прослушиваниях пока нет"
+      },
+      "error": {
+        "unknown": "Неизвестная ошибка"
+      },
+      "figure": {
+        "albums": "Альбомы",
+        "artists": "Артисты",
+        "listeningTime": "время прослушивания",
+        "plays": "Прослушивания",
+        "tracks": "Треки"
+      },
+      "format": {
+        "barTitle": "{{fmt}}: треков — {{n}} ({{pct}}%)",
+        "note": "По числу треков",
+        "title": "Форматы"
+      },
+      "health": {
+        "aria": "Здоровье библиотеки",
+        "database": "база данных",
+        "neverPlayed": "ни разу не воспроизводилось",
+        "ofMusic": "музыки",
+        "yearsEndToEnd": "{{years}} года, если слушать подряд"
+      },
+      "hero": {
+        "aria": "Этот период"
+      },
+      "history": {
+        "accountFallback": "Учётная запись не указана",
+        "aria": {
+          "resume": "Продолжить историю {{service}}",
+          "retry": "Повторить историю {{service}}",
+          "sync": "Синхронизировать историю {{service}}",
+          "syncing": "Синхронизация истории {{service}}"
+        },
+        "checkAccount": "Проверьте свою учётную запись в настройках и повторите попытку.",
+        "checking": "Проверка настроек…",
+        "configure": "Не настроено",
+        "configureService": "Настроить {{service}} в настройках",
+        "detail": "{{phase}} · добавлено: {{added}}",
+        "groupAria": "Синхронизация истории {{service}}",
+        "lastSynced": "Синхронизировано {{when}}",
+        "lastSyncedNext": "Синхронизировано {{when}} · следующая проверка через {{next}}",
+        "manageAccount": "Изменяется в настройках аккаунта",
+        "paused": "Синхронизация приостановлена",
+        "progressAria": "Прогресс синхронизации {{service}}",
+        "ready": "Готово к синхронизации",
+        "resume": "Возобновить синхронизацию",
+        "retry": "Повторить синхронизацию",
+        "settingsHint": "Использует аккаунт из настроек. Синхронизируйте один раз — дальше обновления будут ежечасными.",
+        "starting": "Запуск синхронизации",
+        "syncingProgress": "Синхронизация · {{progress}}%",
+        "upToDate": "Актуально"
+      },
+      "import": {
+        "spotify": "Импорт истории Spotify",
+        "spotifyTitle": "Импортировать историю прослушивания из экспорта приватности Spotify",
+        "youtube": "Импорт истории YouTube Music",
+        "youtubeTitle": "Импортируйте историю YouTube Music из Google Takeout"
+      },
+      "loadFailed": "Не удалось загрузить статистику прослушивания",
+      "loading": "Загрузка статистики прослушивания…",
+      "neverPlayed": {
+        "empty": "Всё, что у вас есть, уже прослушано.",
+        "trackCount": "Треков: {{n}}"
+      },
+      "ownVsPlay": {
+        "empty": "Пока недостаточно помеченных артистов для сравнения.",
+        "gapMoreOwned": "Вы владеете этим больше, чем слушаете",
+        "gapMorePlayed": "Вы слушаете это чаще, чем владеете",
+        "legendGap": "Число — разрыв в пунктах",
+        "legendOwned": "Доля вашей библиотеки",
+        "legendPlayed": "Доля ваших прослушиваний",
+        "mostPlayed": "Чаще всего:",
+        "ownedTitle": "{{pct}}% вашей библиотеки (треков: {{tracks}})",
+        "playedTitle": "{{pct}}% ваших прослушиваний ({{n}})"
+      },
+      "play": {
+        "notFound": "Трек не найден ни в библиотеке, ни в источниках",
+        "searching": "Ищем {{title}}..."
+      },
+      "playButton": "Воспроизвести",
+      "plays": "Прослушиваний: {{formatted}}",
+      "previous12m": "к прошлым 12 месяцам",
+      "previous30d": "к прошлым 30 дням",
+      "previous7d": "к прошлым 7 дням",
+      "rangeAria": "Диапазон статистики прослушивания",
+      "recent": {
+        "empty": "Нет недавних прослушиваний"
+      },
+      "showAll": "Показать все {{total}}",
+      "showFewer": "Показать меньше",
+      "standalone": {
+        "mode": "Автономный режим: ручная синхронизация недоступна",
+        "title": "SoulSync standalone не использует внешний медиа-сервер, поэтому ручная синхронизация статистики прослушивания недоступна."
+      },
+      "sub": {
+        "empty": "Ваши прослушивания, когда они появятся",
+        "library": "Что сегодня в вашей библиотеке",
+        "listening": "Прослушиваний: {{formatted}} {{range}}"
+      },
+      "sync": {
+        "aria": "Синхронизировать статистику прослушивания",
+        "failed": "Синхронизация не удалась",
+        "lastSynced": "Последняя синхронизация: {{when}}",
+        "notSynced": "Ещё не синхронизировано",
+        "now": "Синхронизировать",
+        "syncing": "Синхронизация…"
+      },
+      "tab": {
+        "library": "Библиотека",
+        "listening": "Прослушивания"
+      },
+      "tabsAria": "Раздел статистики",
+      "title": "Статистика",
+      "toast": {
+        "lastfmFailed": "Импорт из Last.fm не удался",
+        "lastfmStarted": "Запущен импорт прослушиваний из Last.fm",
+        "listenbrainzFailed": "Импорт из ListenBrainz не удался",
+        "listenbrainzStarted": "Запущен импорт прослушиваний из ListenBrainz",
+        "synced": "Статистика прослушивания обновлена",
+        "syncing": "Синхронизация данных прослушивания..."
+      },
+      "track": {
+        "topTitle": "Лучшие треки"
+      },
+      "tracksCount": "Треков: {{formatted}}",
+      "year": "Ваш год"
+    },
+    "server": {
+      "connectLastfm": "Сначала подключите Last.fm в разделе «Мои аккаунты»",
+      "connectListenbrainz": "Сначала подключите ListenBrainz в разделе «Мои аккаунты»",
+      "finishImportFailed": "Не удалось завершить импорт",
+      "historyReadFailed": "Не удалось прочитать импортированную историю",
+      "importerUnavailable": "Импортёр {{service}} недоступен",
+      "includeInStatsRequired": "требуется параметр include_in_stats",
+      "listeningDetails": "Детали прослушивания",
+      "nothingImportedYet": "Импорта пока нет",
+      "nothingPlayed": "В этом году ничего не прослушано — сохранять нечего",
+      "playlistDescription": "Ваши самые прослушиваемые песни за {{year}} — из «Вашего музыкального года».",
+      "removeImportFailed": "Не удалось удалить импорт",
+      "rowsNotList": "параметр rows должен быть списком",
+      "savePlaylistFailed": "Не удалось сохранить плейлист",
+      "saveThatFailed": "Не удалось сохранить",
+      "sendTooMany": "за один раз можно отправить не больше {{limit}} прослушиваний",
+      "sharedHistoryLocked": "Общая история: аккаунт {{service}} меняет только администратор. Подключите свой {{service}} в разделе «Мои аккаунты».",
+      "storePlaysFailed": "Не удалось сохранить эти прослушивания",
+      "syncWorkerMissing": "Обработчик статистики прослушиваний не запущен",
+      "weekday": {
+        "0": "Воскресенье",
+        "1": "Понедельник",
+        "2": "Вторник",
+        "3": "Среда",
+        "4": "Четверг",
+        "5": "Пятница",
+        "6": "Суббота"
+      },
+      "weekdayHour": "{{day}}, {{hour}}",
+      "yearReady": "Ваш музыкальный год за {{year}} готов",
+      "yourYear": "Ваш {{year}} год"
+    },
+    "year": {
+      "api": {
+        "albumFailed": "Не удалось загрузить этот альбом",
+        "loadFailed": "Не удалось загрузить ваш музыкальный год",
+        "savePlaylistFailed": "Не удалось сохранить плейлист"
+      },
+      "card": {
+        "aspect": {
+          "post": "Пост",
+          "square": "Квадрат",
+          "story": "История"
+        },
+        "badge": {
+          "withAge": "{{persona}}  ·  Музыкальный возраст {{age}}",
+          "withStatus": "{{persona}}  ·  {{status}}"
+        },
+        "festival": {
+          "guests": "СО СПЕЦИАЛЬНЫМИ ГОСТЯМИ И ХИТАМИ",
+          "headliner": "★  ГЛАВНЫЙ АРТИСТ ВЕСЬ ГОД  ★",
+          "presents": "SOULSYNC ПРЕДСТАВЛЯЕТ"
+        },
+        "highlight": {
+          "label": "Ваш номер один",
+          "onRepeat": "На повторе: {{track}}",
+          "plays_few": "{{formatted}} прослушивания",
+          "plays_many": "{{formatted}} прослушиваний",
+          "plays_one": "{{formatted}} прослушивание",
+          "plays_other": "{{formatted}} прослушивания"
+        },
+        "layout": {
+          "festival": {
+            "blurb": "Постер с лайн-апом хедлайнеров музыкального фестиваля",
+            "label": "Фестиваль"
+          },
+          "minimal": {
+            "blurb": "Только текст, без обложек",
+            "label": "Минимальный"
+          },
+          "mosaic": {
+            "blurb": "Стена всего подряд",
+            "label": "Мозаика"
+          },
+          "poster": {
+            "blurb": "Одна обложка, на всю ширину",
+            "label": "Постер"
+          },
+          "receipt": {
+            "blurb": "Подробный чек на термобумаге о прослушиваниях",
+            "label": "Чек"
+          },
+          "stack": {
+            "blurb": "Сетка обложек поверх цифр",
+            "label": "Стопка"
+          },
+          "trading": {
+            "blurb": "Коллекционная фольгированная карточка артиста",
+            "label": "Голо-карточка"
+          },
+          "vinyl": {
+            "blurb": "12-дюймовая виниловая пластинка выглядывает из конверта вашего трека №1",
+            "label": "Винил"
+          }
+        },
+        "palette": {
+          "aurora": "Северное сияние",
+          "chrome": "Жидкий хром",
+          "crimson": "Багровый",
+          "editorial": "Кремовый редакционный",
+          "ink": "Чернила",
+          "midnight": "Полночь",
+          "neon": "Кибер-неон",
+          "paper": "Бумага",
+          "sunset": "Закат",
+          "vinyl": "Виниловое золото"
+        },
+        "receipt": {
+          "columns": "КОЛ-ВО  ПОЗИЦИЯ",
+          "playsColumn": "ПРОСЛУШИВАНИЯ",
+          "records": "SOULSYNC RECORDS",
+          "thanks": "СПАСИБО, ЧТО СЛУШАЛИ",
+          "topArtist": "АРТИСТ №1"
+        },
+        "stat": {
+          "activeDays": "Дни с музыкой",
+          "albums": "Альбомы",
+          "artists": "Артисты",
+          "minutes": "Время прослушивания",
+          "plays": "Прослушивания",
+          "tracks": "Треки"
+        },
+        "texture": {
+          "grid": "Студийная сетка",
+          "halftone": "Полутон",
+          "smooth": "Гладкая",
+          "topo": "Топография"
+        },
+        "title": {
+          "line1": "Ваш год",
+          "line2": "в музыке"
+        },
+        "trading": {
+          "footer": "КОЛЛЕКЦИОННАЯ СЕРИЯ SOULSYNC  ·  {{edition}}",
+          "power": "СИЛА {{power}}",
+          "rarityEdition": "★  ИЗДАНИЕ {{rarity}}",
+          "signatureTrack": "ГЛАВНЫЙ ТРЕК: {{track}}"
+        }
+      },
+      "cinema": {
+        "aroundHour": "Пик — {{hour}}",
+        "centerPlays": "Прослушиваний: {{formatted}}",
+        "clockAria": "24-часовая шкала прослушиваний с пиком в {{hour}}",
+        "closeReelAria": "Закрыть предпросмотр ролика",
+        "dnaKicker": "Ваша музыкальная ДНК",
+        "downloadVideo": "Скачать видео",
+        "favoriteHour": "ваш любимый час",
+        "hourPlaysTitle": "{{hour}}: прослушиваний — {{formatted}}",
+        "listeningPlace": "Место прослушивания: {{value}}",
+        "liveCinemaReel": "Живой киноролик",
+        "passport": "ЗВУКОВОЙ ПАСПОРТ SOULSYNC · {{year}}",
+        "pause": "Пауза",
+        "peakDayLede": "Самый активный день недели — {{day}}.",
+        "peakHourLede": "Чаще, чем в любой другой час, именно тогда вы нажимали «воспроизвести».",
+        "play": "Воспроизвести",
+        "quiet": "тихо",
+        "reelPreviewAria": "Предпросмотр ролика «Ваш музыкальный год»",
+        "replay": "Повторить",
+        "restart": "Перезапустить",
+        "rhythmTitle": "Ваш суточный ритм",
+        "soundStatus": "Музыкальный статус: {{value}}",
+        "tick12a": "0:00",
+        "tick12p": "12:00",
+        "tick6a": "6:00",
+        "tick6p": "18:00",
+        "verified": "ПРОВЕРЕНО",
+        "weekdayAria": "Прослушивания по дням недели",
+        "weekendShare": "{{share}}% на выходных",
+        "weeklyPulse": "Недельный пульс",
+        "whenYouListened": "Когда вы слушали"
+      },
+      "helpers": {
+        "hourAm": "{{h24}}:00",
+        "hourMidnight": "полночь",
+        "hourNoon": "полдень",
+        "hourPm": "{{h24}}:00",
+        "timeDays_few": "{{n}} дня",
+        "timeDays_many": "{{n}} дней",
+        "timeDays_one": "{{n}} день",
+        "timeDays_other": "{{n}} дня",
+        "timeMinutes": "{{n}} минут",
+        "timeMinutes_few": "{{n}} минуты",
+        "timeMinutes_many": "{{n}} минут",
+        "timeMinutes_one": "{{n}} минута",
+        "timeMinutes_other": "{{n}} минуты",
+        "timeZero": "0 минут"
+      },
+      "interactive": {
+        "ageDialLabel": "ВОЗРАСТ ПО МУЗЫКЕ",
+        "ageEra": "Эпоха {{year}}",
+        "ageKicker": "Музыкальная машина времени",
+        "bookChapters": "{{count}} глав · SoulSync Press",
+        "bookChapters_few": "{{count}} главы · SoulSync Press",
+        "bookChapters_many": "{{count}} глав · SoulSync Press",
+        "bookChapters_one": "{{count}} глава · SoulSync Press",
+        "bookChapters_other": "{{count}} главы · SoulSync Press",
+        "bookCloseAria": "Закрыть книгу года",
+        "bookFootnoteClose": "Нажмите на обложку ещё раз, чтобы закрыть её.",
+        "bookFootnoteOpen": "Нажмите на твёрдый переплёт, чтобы раскрыть книгу и прочитать аннотацию к вашему году.",
+        "bookKicker": "Если бы ваш год был книгой",
+        "bookOpenAria": "Откройте книгу года, чтобы прочитать аннотацию",
+        "bookTapClose": "Нажмите, чтобы закрыть",
+        "bookTapOpen": "Нажмите, чтобы открыть →",
+        "bookendFirst": "Первое прослушивание года",
+        "bookendLatest": "Последнее прослушивание",
+        "bookendsTitle": "Начало и конец вашего года",
+        "cardAria": "{{name}} {{rarity}} — коллекционная карточка. Нажмите, чтобы перевернуть и увидеть статистику.",
+        "cardFlipHint": "Нажмите, чтобы перевернуть ↻",
+        "cardMvPreviewing": "🎬 Просмотр клипа",
+        "cardMvWatch": "🎬 Смотреть официальный клип",
+        "cardPlays": "{{formatted}} прослушиваний",
+        "cardPlays_few": "{{formatted}} прослушивания",
+        "cardPlays_many": "{{formatted}} прослушиваний",
+        "cardPlays_one": "{{formatted}} прослушивание",
+        "cardPlays_other": "{{formatted}} прослушивания",
+        "cardPower": "СИЛА {{power}}",
+        "cardRankStats": "СТАТИСТИКА #{{rank}}",
+        "cardShare": "ДОЛЯ {{pct}}%",
+        "cardStatMonthsAtOne": "Месяцы на первом месте",
+        "cardStatPlays": "Прослушивания",
+        "cardStatSignatureTrack": "Трек-визитка",
+        "cardsFlipAll": "↻ Перевернуть все карточки",
+        "cardsKicker": "Коллекционное издание",
+        "cardsLede": "Наклоните карточку — и увидите голографическую фольгу, нажмите на любую, чтобы перевернуть её и узнать подробную статистику, или нажмите «Смотреть официальный клип», чтобы клип артиста появился на сцене.",
+        "cardsShowFronts": "↻ Показать лицевые стороны",
+        "cardsTitle": "Ваши топ-5 коллекционных карточек",
+        "placeKicker": "Место, где вы слушаете",
+        "quizFeedbackClose": "Почти! Это «{{name}}» — {{formatted}} прослушиваний.",
+        "quizFeedbackClose_few": "Почти! Это «{{name}}» — {{formatted}} прослушивания.",
+        "quizFeedbackClose_many": "Почти! Это «{{name}}» — {{formatted}} прослушиваний.",
+        "quizFeedbackClose_one": "Почти! Это «{{name}}» — {{formatted}} прослушивание.",
+        "quizFeedbackClose_other": "Почти! Это «{{name}}» — {{formatted}} прослушивания.",
+        "quizFeedbackCorrect": "В точку! «{{name}}» впереди с {{formatted}} прослушиваниями.",
+        "quizFeedbackCorrect_few": "В точку! «{{name}}» впереди с {{formatted}} прослушиваниями.",
+        "quizFeedbackCorrect_many": "В точку! «{{name}}» впереди с {{formatted}} прослушиваниями.",
+        "quizFeedbackCorrect_one": "В точку! «{{name}}» впереди с {{formatted}} прослушиванием.",
+        "quizFeedbackCorrect_other": "В точку! «{{name}}» впереди с {{formatted}} прослушиваниями.",
+        "quizKicker": "Быстрая проверка перед раскрытием",
+        "quizOptionPlays": "{{formatted}} прослушиваний",
+        "quizOptionPlays_few": "{{formatted}} прослушивания",
+        "quizOptionPlays_many": "{{formatted}} прослушиваний",
+        "quizOptionPlays_one": "{{formatted}} прослушивание",
+        "quizOptionPlays_other": "{{formatted}} прослушивания",
+        "quizPick": "Выбрать",
+        "quizSeeReveal": "Показать песню №1 →",
+        "quizTitle": "Угадайте свою песню №1",
+        "receiptAria": "Чек за ваши прослушивания за год",
+        "receiptColPlays": "ПРОСЛУШ.",
+        "receiptColQtyItem": "КОЛ-ВО   ПОЗИЦИЯ",
+        "receiptDiscoveriesValue": "{{formatted}} ОТКРЫТИЙ",
+        "receiptDiscoveriesValue_few": "{{formatted}} ОТКРЫТИЯ",
+        "receiptDiscoveriesValue_many": "{{formatted}} ОТКРЫТИЙ",
+        "receiptDiscoveriesValue_one": "{{formatted}} ОТКРЫТИЕ",
+        "receiptDiscoveriesValue_other": "{{formatted}} ОТКРЫТИЯ",
+        "receiptKicker": "Подробный итог",
+        "receiptNewDiscoveries": "НОВЫЕ ОТКРЫТИЯ",
+        "receiptOrder": "ЗАКАЗ №{{order}}",
+        "receiptSavePng": "⬇ Сохранить чек в PNG",
+        "receiptSaved": "Чек сохранён!",
+        "receiptSoundStatus": "МУЗЫКАЛЬНЫЙ СТАТУС",
+        "receiptSubtotalTime": "ИТОГО ВРЕМЕНИ",
+        "receiptThanks": "ПРИНАДЛЕЖИТ ВАМ · ВОСПРОИЗВЕДЕНО НА SOULSYNC",
+        "receiptTitle": "Чек за ваши прослушивания",
+        "receiptTotalPlays": "ВСЕГО ПРОСЛУШИВАНИЙ",
+        "sprintFinalStandings": "🏁 ИТОГОВЫЕ РЕЗУЛЬТАТЫ",
+        "sprintJumpAria": "Перейти к месяцу {{month}}",
+        "sprintKicker": "Гонка лучших артистов",
+        "sprintLeadChange": "⚡ СМЕНА ЛИДЕРА",
+        "sprintLeadMargin": "Отрыв лидера:",
+        "sprintLeadMarginOver": "от",
+        "sprintLeadMarginValue": "+{{formatted}} прослушиваний",
+        "sprintLeadMarginValue_few": "+{{formatted}} прослушивания",
+        "sprintLeadMarginValue_many": "+{{formatted}} прослушиваний",
+        "sprintLeadMarginValue_one": "+{{formatted}} прослушивание",
+        "sprintLeadMarginValue_other": "+{{formatted}} прослушивания",
+        "sprintLeaderLede": "{{name}} лидирует: {{formatted}} прослушиваний",
+        "sprintLeaderLede_few": "{{name}} лидирует: {{formatted}} прослушивания",
+        "sprintLeaderLede_many": "{{name}} лидирует: {{formatted}} прослушиваний",
+        "sprintLeaderLede_one": "{{name}} лидирует: {{formatted}} прослушивание",
+        "sprintLeaderLede_other": "{{name}} лидирует: {{formatted}} прослушивания",
+        "sprintLede": "Смотрите, как пятеро ваших лучших артистов боролись за первое место весь год.",
+        "sprintMonth": "Месяц {{month}} из {{total}}",
+        "sprintMonthsAria": "Месяцы гонки",
+        "sprintPause": "⏸ Пауза",
+        "sprintRaceAria": "Гонка лучших артистов",
+        "sprintReplay": "↻ Повторить гонку",
+        "sprintResume": "▶ Продолжить",
+        "sprintTitle": "Гонка за первое место",
+        "statusKicker": "Ваш музыкальный статус"
+      },
+      "persona": {
+        "age": {
+          "analog": {
+            "blurb": "Тёплое насыщение ленты, вневременной грув и студийное мастерство золотой эпохи.",
+            "title": "Легенда аналогового винила"
+          },
+          "eighty": {
+            "blurb": "Мощные синтезаторы, культовые хуки и заряженная энергия восьмидесятых.",
+            "title": "Классика неоновой кассеты"
+          },
+          "nineties": {
+            "blurb": "Ваш саундтрек держится на сырых записях девяностых, определивших эпоху.",
+            "title": "Соул золотой эры 90-х"
+          },
+          "now": {
+            "blurb": "Ваши уши всегда на переднем крае свежих релизов.",
+            "title": "Волна «здесь и сейчас»"
+          },
+          "tens": {
+            "blurb": "Фестивальные пики, классика на стыке жанров и максимальная переслушиваемость 2010-х.",
+            "title": "Пик ностальгии по 2010-м"
+          },
+          "y2k": {
+            "blurb": "Записанные CD, культовые гимны 2000-х и ни одного пропуска из того десятилетия.",
+            "title": "Путешественник из эпохи Y2K"
+          }
+        },
+        "albumPurist": {
+          "desc": "«{{album}}» — опора ваших полок: прослушиваний за год — {{plays}}.",
+          "tagline": "От первого трека до финального затухания. Вы слушаете так, как задумано слушать пластинки.",
+          "title": "Пурист альбомов"
+        },
+        "book": {
+          "albumPurist": {
+            "subtitle": "Жизнь внутри целых пластинок",
+            "title": "От стороны A до конечной канавки"
+          },
+          "blurb": "Издание {{year}} года. Прослушиваний: {{plays}}, активных глав: {{chapters}}. Главный герой года — {{artist}}.",
+          "blurbEra": "Издание {{year}} года. Прослушиваний: {{plays}}, активных глав: {{chapters}}. Главный герой года — {{artist}}. Уши остались настроены на {{decade}} ({{era}}).",
+          "blurbTrack": "Издание {{year}} года. Прослушиваний: {{plays}}, активных глав: {{chapters}}. Главный герой года — {{artist}} и непреодолимая тяга к «{{track}}».",
+          "blurbTrackEra": "Издание {{year}} года. Прослушиваний: {{plays}}, активных глав: {{chapters}}. Главный герой года — {{artist}} и непреодолимая тяга к «{{track}}». Уши остались настроены на {{decade}} ({{era}}).",
+          "dawnChaser": {
+            "subtitle": "Утренние ритуалы и {{artist}}",
+            "title": "Первый свет, громкие колонки"
+          },
+          "edition": "ПЕРВОЕ ИЗДАНИЕ · {{year}}",
+          "fallbackArtist": "Звук",
+          "fallbackGenre": "Эклектичные треки",
+          "fallbackSubtitle": "В главной роли: {{artist}}",
+          "fallbackTitle": "Звук {{year}}",
+          "firstListenScout": {
+            "subtitle": "Новых миров открыто: {{n}}",
+            "title": "Альманах искателя пластинок"
+          },
+          "goldenHour": {
+            "subtitle": "Ваше, прослушанное и запомненное",
+            "title": "Отобранная полка"
+          },
+          "ironStreaker": {
+            "subtitle": "Непрерывный сигнал: {{n}} дн.",
+            "title": "Всегда в эфире"
+          },
+          "loopAlchemist": {
+            "subtitle": "И другие песни, которые вы не пропустили",
+            "title": "{{artist}}: личное евангелие"
+          },
+          "midnightDevotee": {
+            "subtitle": "Ночные частоты: {{genre}}",
+            "title": "Ноты после полуночи"
+          },
+          "sonicNomad": {
+            "subtitle": "Голосов за год: {{n}}",
+            "title": "Паспорт в никуда"
+          }
+        },
+        "dawnChaser": {
+          "desc": "Утренние сессии задавали ваш ритм.",
+          "descArtist": "Утренние сессии задавали ваш ритм, а саундтрек ваших пробуждений — {{artist}}.",
+          "tagline": "Вы задаёте тон дню раньше, чем остынет первый кофе.",
+          "title": "Ловец рассветов"
+        },
+        "daypart": {
+          "afternoon": "День",
+          "evening": "Вечер",
+          "lateNight": "Ночь",
+          "morning": "Утро"
+        },
+        "firstListenScout": {
+          "desc": "В вашей истории прослушиваний появилось новых артистов: {{n}} — они дали {{pct}}% прослушиваний за год.",
+          "tagline": "Всегда в погоне за новой одержимостью раньше всех остальных.",
+          "title": "Разведчик виниловых ящиков"
+        },
+        "goldenHour": {
+          "desc": "Прослушиваний: {{plays}}, артистов: {{artists}} — и каждая песня живёт в вашей собственной библиотеке.",
+          "tagline": "Уравновешенная полка: ваше по праву и прослушано осознанно.",
+          "title": "Вдумчивый коллекционер"
+        },
+        "ironStreaker": {
+          "desc": "В этом году игла не поднималась {{days}} дн.",
+          "descStreak": "В этом году игла не поднималась {{days}} дн., а рекорд — серия из {{streak}} дн.",
+          "tagline": "Музыка для вас не фон. Это пульс дня.",
+          "title": "Неудержимый ритм"
+        },
+        "loopAlchemist": {
+          "descArtist": "На {{artist}} пришлось {{pct}}% всего вашего года.",
+          "descFallback": "Вы глубоко погружаетесь в песни, которые для вас важнее всего.",
+          "descTrack": "На {{artist}} пришлось {{pct}}% всего вашего года, а «{{track}}» звучал чаще всего — запусков: {{plays}}.",
+          "tagline": "Если запись попадает вам в душу, вы живёте внутри неё.",
+          "title": "Истинный фанат"
+        },
+        "midnightDevotee": {
+          "desc": "Ночные часы несли ваш саундтрек.",
+          "descArtist": "Ночные часы несли ваш саундтрек. Поздние сессии: {{artist}}.",
+          "tagline": "Ваши лучшие записи оживают, когда весь мир отключается.",
+          "title": "Архитектор полуночи"
+        },
+        "mood": {
+          "artistCountdown": "Лучшие артисты",
+          "artistSprint": "Гонка артистов",
+          "busiestDay": "Самый насыщенный день",
+          "calendar": "Календарь года",
+          "card": "Мастерская сувениров",
+          "discoveries": "Открытия",
+          "listeningAge": "Машина времени",
+          "listeningPlace": "Место прослушивания",
+          "months": "Музыкальные эпохи",
+          "opening": "Вступление",
+          "persona": "Музыкальная ДНК",
+          "receipt": "Ваш чек",
+          "songCountdown": "Лучшие песни",
+          "songQuiz": "Викторина о лучшей песне",
+          "soundStatus": "Музыкальный статус",
+          "streak": "Серия",
+          "topAlbums": "Лучшие альбомы",
+          "topArtist": "Номер один",
+          "topGenre": "Ваш звук",
+          "topTrack": "На повторе",
+          "totals": "Сколько вы слушали",
+          "tradingCards": "Коллекционные карточки",
+          "when": "Звуковые часы",
+          "yearBook": "Ваш год как книга"
+        },
+        "placeDetail": {
+          "backstageStrobe": {
+            "atmosphere": "{{streak}} дн. подряд без единого перерыва, а хедлайнер — {{artist}}: чистая преданность главной сцене из первого ряда.",
+            "coordinates": "34.0522° с. ш. · ГЛАВНАЯ СЦЕНА",
+            "subtitle": "Саб-бас пробивает пол, лазеры режут дымку.",
+            "title": "Арена саундчека за кулисами"
+          },
+          "fallbackArtist": "ваш артист №1",
+          "fallbackGenre": "ваши любимые записи",
+          "neonRain": {
+            "atmosphere": "Ночной плейлист: {{genre}} и {{artist}} — звучит как гонка под натриевыми фонарями в час ночи.",
+            "coordinates": "35.6762° с. ш. · ГЛУБОКАЯ НОЧЬ",
+            "subtitle": "Мокрый асфальт, неоновые отражения и никаких ограничений скорости.",
+            "title": "Полуночная трасса в свете дождя"
+          },
+          "rooftopSunset": {
+            "atmosphere": "Опора года — {{genre}} и {{artist}}: год прошёл в той самой точке, где день превращается в электрический вечер.",
+            "coordinates": "40.7128° с. ш. · ЗОЛОТОЙ ЧАС",
+            "subtitle": "Силуэт города в фиолетовом сиянии, колонки на всю мощность в сумерках.",
+            "title": "Терраса на крыше в золотой час"
+          },
+          "sunriseCafe": {
+            "atmosphere": "Вы задаёте тон с самого утра: утренний плейлист — {{artist}}, пока остальной мир ещё не включил музыку.",
+            "coordinates": "48.8566° с. ш. · ЗОЛОТОЕ УТРО",
+            "subtitle": "Тёплый пар эспрессо, золотые лучи из окна и свежий разгон.",
+            "title": "Залитое солнцем кафе на углу в 7 утра"
+          },
+          "vinylLounge": {
+            "atmosphere": "Новых артистов в вашем плейлисте за год: {{n}} — чистая энергия находок в музыкальном магазине поздним вечером.",
+            "coordinates": "51.5072° с. ш. · РЕДКИЕ ТРЕКИ",
+            "subtitle": "Тёплые ламповые усилители, скрытые би-сайды и стопки свежего винила.",
+            "title": "Подпольный лаунж искателя пластинок"
+          }
+        },
+        "placeShort": {
+          "backstage": "Закулисный лаунж на саундчеке",
+          "frontRow": "Первый ряд в центре, под стробоскопами",
+          "neonRain": "Ночная поездка под неоном и дождём",
+          "rooftop": "Комната для прослушивания на крыше в золотой час",
+          "sunlitCounter": "Стойка в кофейне в 7 утра под солнцем",
+          "vinylCrate": "Подвальная лавка винила"
+        },
+        "quiz": {
+          "clue": "Подсказка: число запусков воспроизведения — {{plays}}.",
+          "clueAlbum": "Подсказка: число запусков воспроизведения — {{plays}}, альбом «{{album}}»."
+        },
+        "season": {
+          "autumn": "Осень",
+          "spring": "Весна",
+          "summer": "Лето",
+          "winter": "Зима"
+        },
+        "sonicNomad": {
+          "desc": "Вы прошли через разных артистов ({{artists}}) и альбомы ({{albums}}), ни разу не застряв на одном месте.",
+          "tagline": "Ни одна колея не удержит ваш вкус надолго.",
+          "title": "Звуковой кочевник"
+        },
+        "soundStatus": {
+          "committed": "Серьёзные отношения",
+          "explorer": "Серийный исследователь",
+          "hopelesslyDevoted": "Безнадёжная преданность",
+          "loyal": "Верность груву",
+          "options": "Варианты открыты",
+          "situationship": "Полуночный роман без обязательств"
+        },
+        "soundStatusDetail": {
+          "committed": {
+            "description": "{{n}} дн. — вы возвращались и включали то, что у вас действительно есть на полке.",
+            "headline": "Стабильно с любимыми",
+            "headlineArtist": "Стабильно весь год: {{artist}}"
+          },
+          "devoted": {
+            "description": "На одного артиста пришлось {{pct}}% всего вашего года. Если вы влюбились в звук, остальные даже рядом не стоят.",
+            "headline": "Всё на {{artist}}"
+          },
+          "explorer": {
+            "description": "Вы не стали остепеняться — и в вашей истории библиотеки впервые появились новые артисты ({{n}}).",
+            "headline": "Новые одержимости: {{n}}",
+            "label": "Свобода и поиск"
+          },
+          "nomad": {
+            "description": "Каждую неделю — новое настроение, новая колея и ни капли страха сменить волну по дороге.",
+            "headline": "Артистов в ротации: {{n}}"
+          },
+          "situationship": {
+            "desc": "Ваш настоящий саундтрек просыпается, когда город затихает.",
+            "descArtist": "Ваш настоящий саундтрек просыпается, когда город затихает, и чаще всего на повторе — {{artist}}.",
+            "headline": "Ответы на сообщения — только после 22:00",
+            "label": "Полуночный роман без обязательств"
+          },
+          "triangle": {
+            "description": "Вы весь год метались туда-сюда — прослушиваний: {{plays}} против {{rivalPlays}}, и оба не хотели отпускать.",
+            "headline": "Выбор между {{artist}} и {{rival}}",
+            "label": "Любовный треугольник"
+          }
+        },
+        "timeComparison": {
+          "albums": "Музыки хватит на полных альбомов подряд: {{albums}}.",
+          "flights": "Полных виниловых альбомов от начала до конца: примерно {{albums}} — или беспосадочных перелётов из Нью-Йорка в Токио: {{flights}}.",
+          "hours_few": "Это {{formatted}} полных часа с музыкой в комнате.",
+          "hours_many": "Это {{formatted}} полных часов с музыкой в комнате.",
+          "hours_one": "Это {{formatted}} полный час с музыкой в комнате.",
+          "hours_other": "Это {{formatted}} полных часа с музыкой в комнате."
+        },
+        "trait": {
+          "discovery": "Искра открытий",
+          "discoveryValue": "Новых артистов: {{n}}",
+          "loyalty": "Верность лучшему артисту",
+          "rhythm": "Ежедневный ритм",
+          "rhythmPerDay": "Прослушиваний в день: {{n}}",
+          "rhythmPlays": "Прослушиваний: {{n}}"
+        }
+      },
+      "soundtrack": {
+        "playContext": "Ваш год"
+      },
+      "story": {
+        "albumNoTracks": "Треков из «{{album}}» в библиотеке пока нет",
+        "albumPlayError": "Не удалось воспроизвести этот альбом",
+        "albumsKicker": "Альбомы, в которых вы жили",
+        "albumsNote": "Нажмите на альбом, чтобы воспроизвести.",
+        "aroundHour": "Пик — {{hour}}",
+        "artistsFormatted": "{{formatted}} артистов",
+        "artistsFormatted_few": "{{formatted}} артиста",
+        "artistsFormatted_many": "{{formatted}} артистов",
+        "artistsFormatted_one": "{{formatted}} артист",
+        "artistsFormatted_other": "{{formatted}} артиста",
+        "aspectAria": "{{label}} {{ratio}}",
+        "autoPlay": "Автовоспроизведение",
+        "autoPlayAria": "Автовоспроизведение истории",
+        "autoPlayPauseAria": "Приостановить автовоспроизведение истории",
+        "autoPlaying": "Играет",
+        "back": "Назад",
+        "backdropsOffAria": "Выключить фоны из музыкальных клипов",
+        "backdropsOnAria": "Включить фоны из музыкальных клипов",
+        "biggestDayLede": "ваш самый насыщенный день — {{formatted}} прослушиваний",
+        "biggestDayLede_few": "ваш самый насыщенный день — {{formatted}} прослушивания",
+        "biggestDayLede_many": "ваш самый насыщенный день — {{formatted}} прослушиваний",
+        "biggestDayLede_one": "ваш самый насыщенный день — {{formatted}} прослушивание",
+        "biggestDayLede_other": "ваш самый насыщенный день — {{formatted}} прослушивания",
+        "busiestDayKicker": "Ваш самый насыщенный день",
+        "calendarAria": "Календарь вашего года: {{count}} дней с музыкой",
+        "calendarAria_few": "Календарь вашего года: {{count}} дня с музыкой",
+        "calendarAria_many": "Календарь вашего года: {{count}} дней с музыкой",
+        "calendarAria_one": "Календарь вашего года: {{count}} день с музыкой",
+        "calendarAria_other": "Календарь вашего года: {{count}} дня с музыкой",
+        "calendarKicker": "Каждый день",
+        "calendarReadoutHint": "Наведите на любой квадрат, чтобы посмотреть этот день",
+        "cardCopied": "Скопировано",
+        "cardCopy": "Копировать",
+        "cardPreviewAria": "Предпросмотр вашей годовой карточки",
+        "cardRecordError": "Не удалось записать видео.",
+        "cardRenderError": "Не удалось отрисовать карточку.",
+        "cardRendering": "Отрисовка…",
+        "cardSaveImage": "Сохранить изображение",
+        "cardSaved": "Сохранено",
+        "chaptersAria": "Главы истории",
+        "closeAria": "Закрыть ваш год",
+        "customHeadlineAria": "Свой заголовок карточки",
+        "dayTitle": "{{date}}: {{detail}}",
+        "daysFormatted": "{{formatted}} дней",
+        "daysFormatted_few": "{{formatted}} дня",
+        "daysFormatted_many": "{{formatted}} дней",
+        "daysFormatted_one": "{{formatted}} день",
+        "daysFormatted_other": "{{formatted}} дня",
+        "daysWithMusicUnit": "дней с музыкой",
+        "daysWithMusicUnit_few": "дня с музыкой",
+        "daysWithMusicUnit_many": "дней с музыкой",
+        "daysWithMusicUnit_one": "день с музыкой",
+        "daysWithMusicUnit_other": "дня с музыкой",
+        "discoveriesKicker": "Вы нашли их в этом году",
+        "discoveriesNote": "Артисты, чьё самое первое прослушивание в вашей истории пришлось на этот год.",
+        "discoveryNewPill": "НОВОЕ",
+        "dominantGenreBadge": "ГЛАВНЫЙ ЖАНР · {{share}}",
+        "done": "Готово",
+        "emptyYear": "За этот период пока ничего не прослушано — как только в SoulSync появится история прослушиваний, ваш год появится здесь.",
+        "factArtists": "Артисты",
+        "factDaysWithMusic": "Дни с музыкой",
+        "factOfMusic": "музыки",
+        "genreKicker": "Ваш звук",
+        "genreNote": "Из жанров, известных вашей библиотеке, для артистов, которых вы слушали.",
+        "genreShareLede": "{{share}} от всего, что вы слушали",
+        "headlineDefault": "По умолчанию",
+        "headlineOnRepeat": "Весь год на повторе",
+        "headlineSoundtrack": "Саундтрек {{year}}",
+        "headlineUnwrapped": "Итоги {{year}}",
+        "heroTitle": "Ваш музыкальный год",
+        "jumpToSlide": "Перейти к слайду: {{label}}",
+        "legendCustomHeadline": "Свой заголовок",
+        "legendLayout": "Макет",
+        "legendLess": "Меньше",
+        "legendMore": "Ещё",
+        "legendNumbers": "Цифры",
+        "legendSize": "Размер",
+        "legendSurfaceFinish": "Текстура",
+        "legendTheme": "Палитра",
+        "loadError": "Не удалось прочитать ваш год.",
+        "loading": "Читаем ваш год…",
+        "loudestMonth": "{{label}} — самый активный месяц",
+        "mixtapeBrand": "HI-FI CHROME",
+        "mixtapeSideA": "СТОРОНА A · ТОП-5 ГИМНОВ",
+        "monthArtistDot": " · {{artist}}",
+        "monthEmpty": "{{label}}: ничего не слушали",
+        "monthLedBy": ", лидер — {{artist}}",
+        "monthPlays": "{{label}}: {{formatted}} прослушиваний",
+        "monthPlays_few": "{{label}}: {{formatted}} прослушивания",
+        "monthPlays_many": "{{label}}: {{formatted}} прослушиваний",
+        "monthPlays_one": "{{label}}: {{formatted}} прослушивание",
+        "monthPlays_other": "{{label}}: {{formatted}} прослушивания",
+        "monthsKicker": "По месяцам",
+        "mostlyArtist": "В основном {{artist}}.",
+        "mute": "Без звука",
+        "muteSoundtrackAria": "Выключить звук саундтрека",
+        "mvMuteAria": "Выключить звук клипа",
+        "mvMuted": "Клип без звука",
+        "mvOff": "Клипы отключены",
+        "mvOn": "Клипы включены",
+        "mvSoundAria": "Воспроизвести клип со звуком",
+        "mvSoundOn": "Звук клипа",
+        "next": "Далее",
+        "nextSoundtrackAria": "Следующая песня саундтрека",
+        "nothingPlayed": "Ничего не воспроизводилось",
+        "nowPlaying": "Сейчас играет",
+        "openingLede": "Двенадцать месяцев, одна история. Поехали.",
+        "peakSessionBadge": "★ ПИКОВАЯ СЕССИЯ ПРОСЛУШИВАНИЯ",
+        "playAlbumAria": "Воспроизвести: {{album}}",
+        "playSoundtrack": "Включите свой саундтрек",
+        "playSoundtrackAria": "Воспроизвести ваш саундтрек: {{title}}",
+        "playStory": "Воспроизвести историю",
+        "playlistSave": "Сохранить как плейлист",
+        "playlistSaveError": "Не удалось сохранить плейлист",
+        "playlistSaving": "Сохранение…",
+        "playlistSizeAria": "Сколько песен",
+        "playlistSizeChip": "Топ-{{size}}",
+        "playlistUpdate": "Обновить плейлист",
+        "playsCount": "{{count}} прослушиваний",
+        "playsCount_few": "{{count}} прослушивания",
+        "playsCount_many": "{{count}} прослушиваний",
+        "playsCount_one": "{{count}} прослушивание",
+        "playsCount_other": "{{count}} прослушивания",
+        "playsFormatted": "{{formatted}} прослушиваний",
+        "playsFormatted_few": "{{formatted}} прослушивания",
+        "playsFormatted_many": "{{formatted}} прослушиваний",
+        "playsFormatted_one": "{{formatted}} прослушивание",
+        "playsFormatted_other": "{{formatted}} прослушивания",
+        "playsUnit": "прослушиваний",
+        "playsUnit_few": "прослушивания",
+        "playsUnit_many": "прослушиваний",
+        "playsUnit_one": "прослушивание",
+        "playsUnit_other": "прослушивания",
+        "podiumAria": "Подиум лучших трёх артистов",
+        "quietDay": "тихий день",
+        "receiptPeek": "Чек",
+        "receiptPeekAria": "Открыть чек прослушиваний",
+        "receiptPeekTitle": "Посмотреть чек прослушиваний",
+        "recordingProgress": "Запись {{progress}}% · Стоп",
+        "remixAria": "Другой стиль карточки",
+        "remixLook": "Другой стиль",
+        "savePlaylistNote": "Ваши самые прослушиваемые песни в одном плейлисте, который можно сохранить.",
+        "savePlaylistSavedNote": "Плейлист «{{name}}»: лучших песен — {{count}}. Сохранение ещё раз обновит его.",
+        "savePlaylistTitle": "Сохранить ваш год как плейлист",
+        "saveVideo": "Сохранить видео",
+        "saveVideoAria": "Сохранить ваш год как видео",
+        "shareOfYear": "{{percent}}% вашего года",
+        "skipSoundtrackTitle": "Перейти к следующей песне саундтрека года",
+        "soundtrackAria": "Ваш саундтрек",
+        "statsLimitTitle": "На карточке помещается до {{max}}",
+        "stopRecordingAria": "Остановить запись видео",
+        "streakKicker": "Ваша самая длинная серия",
+        "streakRange": "{{from}} — {{to}}.",
+        "streakUnit": "дней подряд с музыкой",
+        "streakUnit_few": "дня подряд с музыкой",
+        "streakUnit_many": "дней подряд с музыкой",
+        "streakUnit_one": "день подряд с музыкой",
+        "streakUnit_other": "дня подряд с музыкой",
+        "studioKicker": "Таким был ваш год",
+        "studioTitle": "Мастерская карточек-сувениров",
+        "toastPlaylistSaved": "Сохранено: «{{name}}» — песен: {{count}}",
+        "toastPlaylistUpdated": "Обновлено: «{{name}}» — песен: {{count}}",
+        "toggleArtwork": "Включать обложки",
+        "toggleBadge": "Штамп «Музыкальная ДНК»",
+        "toggleRunnersUp": "Показать артистов на 2–4 местах",
+        "topArtistBadge": "👑 АРТИСТ ГОДА №1",
+        "topArtistKicker": "Ваш номер один",
+        "topArtistMonthsNote": "Лучший артист месяца в {{monthsOnTop}} из {{totalMonths}} месяцев.",
+        "topArtistsKicker": "Ваши лучшие артисты",
+        "topHourLede": "Чаще, чем в любой другой час, именно тогда вы нажимали «воспроизвести».",
+        "topHourWithDayNote": "Чаще всего вы запускали воспроизведение — {{hour}}.",
+        "topSongsKicker": "Ваши лучшие песни",
+        "topTrackAllOn": " — в один день: {{first}}",
+        "topTrackBadge": "♪ ТРЕК ГОДА №1",
+        "topTrackFirstLast": " — первый раз: {{first}}, последний: {{last}}",
+        "topTrackKicker": "На повторе",
+        "totalsKicker": "Вы слушали",
+        "totalsTimesUnit": "прослушиваний",
+        "totalsTimesUnit_few": "прослушивания",
+        "totalsTimesUnit_many": "прослушиваний",
+        "totalsTimesUnit_one": "прослушивание",
+        "totalsTimesUnit_other": "прослушивания",
+        "unmute": "Включить звук",
+        "unmuteSoundtrackAria": "Включить звук саундтрека",
+        "watchReel": "Смотреть ролик",
+        "watchReelAria": "Смотреть ролик вашего года",
+        "whenKicker": "Когда вы слушали"
+      },
+      "video": {
+        "calendarTitle": "{{formatted}} дней с музыкой",
+        "calendarTitle_few": "{{formatted}} дня с музыкой",
+        "calendarTitle_many": "{{formatted}} дней с музыкой",
+        "calendarTitle_one": "{{formatted}} день с музыкой",
+        "calendarTitle_other": "{{formatted}} дня с музыкой",
+        "dayPlaysArtist": "{{formatted}} прослушиваний · в основном {{artist}}",
+        "dayPlaysArtist_few": "{{formatted}} прослушивания · в основном {{artist}}",
+        "dayPlaysArtist_many": "{{formatted}} прослушиваний · в основном {{artist}}",
+        "dayPlaysArtist_one": "{{formatted}} прослушивание · в основном {{artist}}",
+        "dayPlaysArtist_other": "{{formatted}} прослушивания · в основном {{artist}}",
+        "errCannotRecord": "Этот браузер не может записывать видео",
+        "errNoCanvas": "Нет холста",
+        "genreSub": "{{percent}}% от всего, что вы слушали",
+        "heavyRotation": "На постоянном повторе",
+        "kickerCalendar": "Каждый день",
+        "kickerMonths": "По месяцам",
+        "kickerNumberOne": "Ваш номер один",
+        "kickerOnRepeat": "На повторе",
+        "kickerPeakDay": "Ваш самый насыщенный день",
+        "kickerPersona": "Ваша музыкальная ДНК",
+        "kickerPlays": "Вы нажали «воспроизвести»",
+        "kickerSound": "Ваш звук",
+        "kickerStreak": "Ваша самая длинная серия",
+        "kickerTopArtists": "Ваши лучшие артисты",
+        "madeWith": "Сделано в SoulSync",
+        "monthsSub": "Самый активный месяц",
+        "monthsSubLed": "Самый активный месяц · лидер — {{artist}}",
+        "plays": "{{formatted}} прослушиваний",
+        "playsSub": "прослушиваний · {{time}} музыки",
+        "playsSub_few": "прослушивания · {{time}} музыки",
+        "playsSub_many": "прослушиваний · {{time}} музыки",
+        "playsSub_one": "прослушивание · {{time}} музыки",
+        "playsSub_other": "прослушивания · {{time}} музыки",
+        "plays_few": "{{formatted}} прослушивания",
+        "plays_many": "{{formatted}} прослушиваний",
+        "plays_one": "{{formatted}} прослушивание",
+        "plays_other": "{{formatted}} прослушивания",
+        "streakDays": "{{count}} дней",
+        "streakDays_few": "{{count}} дня",
+        "streakDays_many": "{{count}} дней",
+        "streakDays_one": "{{count}} день",
+        "streakDays_other": "{{count}} дня",
+        "streakSub": "подряд с музыкой",
+        "title": "Ваш музыкальный год",
+        "watermark": "SOULSYNC · ВАШ МУЗЫКАЛЬНЫЙ ГОД"
+      }
+    }
+  }
+}

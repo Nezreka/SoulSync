@@ -16,6 +16,7 @@ import traceback
 from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
+from core.i18n import tr
 from core.listening_scope import (
     listening_owner,
     owner_key,
@@ -642,7 +643,7 @@ def get_listening_events(
                                             owner=listening_owner(database, profile_id))
     clauses: list[str] = []
     params: list[Any] = []
-    title = 'Listening details'
+    title = tr('stats.server.listeningDetails')
 
     if filter_type == 'date':
         if not date:
@@ -671,7 +672,9 @@ def get_listening_events(
         clauses.append("CAST(strftime('%w', lh.played_at, 'localtime') AS INTEGER) = ?")
         clauses.append("CAST(strftime('%H', lh.played_at, 'localtime') AS INTEGER) = ?")
         params.extend([weekday_i, hour_i])
-        title = f"{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekday_i]} {hour_i:02d}:00"
+        title = tr('stats.server.weekdayHour',
+                   day=tr(f'stats.server.weekday.{weekday_i}'),
+                   hour=f'{hour_i:02d}:00')
     elif filter_type == 'hour':
         if hour is None:
             raise ValueError('hour is required')
