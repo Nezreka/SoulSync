@@ -135,13 +135,33 @@ def unreachable_message(stored_path: str) -> str:
 
     playback can stream a track from the media server when the file isn't on
     this machine. sample studio can't, it needs the actual file.
+
+    The worker thread has no request, so `tr()` here answers the source
+    language; the API re-renders the sentence for the reader with
+    `unreachable_path()` below (see `localize_error_status` in api/sample.py).
     """
-    return (
-        f"SoulSync can't open this file on disk ({stored_path}). Playback can "
-        "stream it from your media server, but Sample Studio needs the file "
-        "itself. Add the folder that holds your music under Settings > Library "
-        "so SoulSync can reach it."
-    )
+    from core.i18n import tr
+
+    return tr("sampleStudio.server.unreachable", path=stored_path)
+
+
+def unreachable_path(text: str) -> Optional[str]:
+    """The stored path back out of an `unreachable_message()`, or None.
+
+    Lets the API mint the same sentence in the reader's language instead of
+    handing out the English one the background worker recorded.
+    """
+    from core.i18n import SOURCE_LANGUAGE, translate
+
+    template = translate(SOURCE_LANGUAGE, "sampleStudio.server.unreachable")
+    marker = "{{path}}"
+    if marker not in template:
+        return None
+    before, after = template.split(marker, 1)
+    end = len(text) - len(after)
+    if end < len(before) or not text.startswith(before) or not text.endswith(after):
+        return None
+    return text[len(before):end]
 
 
 def track_source(track_id: str) -> tuple:

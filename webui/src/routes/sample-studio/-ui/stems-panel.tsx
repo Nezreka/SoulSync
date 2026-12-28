@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { requestStems, stemAudioUrl, studioStemsStatusQueryOptions } from '../-sample-studio.api';
 import { STEM_LABEL, type StemName, type StemsInfo, type TrackId } from '../-sample-studio.types';
@@ -17,17 +18,27 @@ interface StemsPanelProps {
 
 /** Map the worker status to a human message. */
 function separationStatusMessage(info: StemsInfo | undefined, isFetching: boolean): string {
-  if (!info) return 'Ready to separate';
+  const ready = i18nT('sampleStudio.stems.statusReady', { defaultValue: 'Ready to separate' });
+  if (!info) return ready;
   const s = info.status;
-  if (s === 'done') return 'Stems ready';
-  if (s.startsWith('error')) return s.slice('error:'.length).trim() || 'Separation failed';
+  if (s === 'done') return i18nT('sampleStudio.stems.statusDone', { defaultValue: 'Stems ready' });
+  if (s.startsWith('error'))
+    return (
+      s.slice('error:'.length).trim() ||
+      i18nT('sampleStudio.stems.statusFailed', { defaultValue: 'Separation failed' })
+    );
   if (s === 'running') {
     const pct = typeof info.progress === 'number' ? Math.round(info.progress * 100) : null;
-    return pct !== null ? `Separating… ${pct}%` : 'Separating…';
+    return pct !== null
+      ? i18nT('sampleStudio.stems.statusSeparatingPct', {
+          defaultValue: 'Separating… {{pct}}%',
+          pct,
+        })
+      : i18nT('sampleStudio.stems.statusSeparating', { defaultValue: 'Separating…' });
   }
-  if (s === 'queued') return 'Queued…';
-  if (isFetching) return 'Checking…';
-  return 'Ready to separate';
+  if (s === 'queued') return i18nT('sampleStudio.stems.statusQueued', { defaultValue: 'Queued…' });
+  if (isFetching) return i18nT('sampleStudio.stems.statusChecking', { defaultValue: 'Checking…' });
+  return ready;
 }
 
 /**
@@ -35,11 +46,19 @@ function separationStatusMessage(info: StemsInfo | undefined, isFetching: boolea
  * (onnxruntime missing). A calm setup note, never a button that fails.
  */
 function StemsSetupNote() {
+  const { t } = useTranslation();
   return (
     <div className={styles.setupBox}>
-      <p className={styles.setupTitle}>Stem separation needs one small install</p>
+      <p className={styles.setupTitle}>
+        {t('sampleStudio.stems.setupTitle', {
+          defaultValue: 'Stem separation needs one small install',
+        })}
+      </p>
       <p className={styles.hint}>
-        Run this where you start SoulSync, then restart it. The Docker image already has it.
+        {t('sampleStudio.stems.setupHint', {
+          defaultValue:
+            'Run this where you start SoulSync, then restart it. The Docker image already has it.',
+        })}
       </p>
       <pre className={styles.setupCode}>pip install onnxruntime</pre>
     </div>
@@ -145,6 +164,7 @@ function useStemMixer(trackId: TrackId | null, stems: StemName[]) {
 }
 
 export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsPanelProps) {
+  const { t } = useTranslation();
   const [separating, setSeparating] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
 
@@ -184,7 +204,11 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
       void statusQuery.refetch();
     } catch (err) {
       setSeparating(false);
-      setRequestError(err instanceof Error ? err.message : 'Could not start separation');
+      setRequestError(
+        err instanceof Error
+          ? err.message
+          : t('sampleStudio.stems.startFailed', { defaultValue: 'Could not start separation' }),
+      );
     }
   };
 
@@ -192,21 +216,25 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
   const message = separationStatusMessage(info, statusQuery.isFetching);
 
   return (
-    <section className={styles.stemsPanel} aria-label="Stem separation">
+    <section
+      className={styles.stemsPanel}
+      aria-label={t('sampleStudio.stems.sectionAria', { defaultValue: 'Stem separation' })}
+    >
       <header className={styles.panelHeader}>
-        <span>Stems</span>
+        <span>{t('sampleStudio.stems.title', { defaultValue: 'Stems' })}</span>
       </header>
 
       <div className={styles.body}>
         {!done && !busy && !failed && stemsAvailable && (
           <>
             <p className={styles.hint}>
-              Split this track into drums, vocals, bass, and everything else, then chop from any one
-              of them. Runs on your server, a few minutes for a full song, and it&apos;s saved once
-              done.
+              {t('sampleStudio.stems.intro', {
+                defaultValue:
+                  "Split this track into drums, vocals, bass, and everything else, then chop from any one of them. Runs on your server, a few minutes for a full song, and it's saved once done.",
+              })}
             </p>
             <button type="button" className={styles.primary} onClick={() => void startSeparation()}>
-              Separate stems
+              {t('sampleStudio.stems.separate', { defaultValue: 'Separate stems' })}
             </button>
           </>
         )}
@@ -216,16 +244,23 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
         {busy && (
           <div className={styles.progress} role="status" aria-live="polite">
             <Spinner className={styles.spinner} />
-            <span>{message}. This takes a few minutes, keep editing meanwhile.</span>
+            <span>
+              {t('sampleStudio.stems.busyNote', {
+                defaultValue: '{{message}}. This takes a few minutes, keep editing meanwhile.',
+                message,
+              })}
+            </span>
           </div>
         )}
 
         {failed && !busy && stemsAvailable && (
           <div className={styles.error} role="alert">
-            <p className={styles.errorTitle}>Separation failed</p>
+            <p className={styles.errorTitle}>
+              {t('sampleStudio.stems.statusFailed', { defaultValue: 'Separation failed' })}
+            </p>
             <p className={styles.errorDetail}>{message}</p>
             <button type="button" className={styles.primary} onClick={() => void startSeparation()}>
-              Try again
+              {t('sampleStudio.common.tryAgain', { defaultValue: 'Try again' })}
             </button>
           </div>
         )}
@@ -243,14 +278,24 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
                 type="button"
                 className={styles.playAll}
                 onClick={() =>
-                  void mixer.playAll().catch(() => setRequestError('Could not play stems'))
+                  void mixer.playAll().catch(() =>
+                    setRequestError(
+                      t('sampleStudio.stems.playFailed', {
+                        defaultValue: 'Could not play stems',
+                      }),
+                    ),
+                  )
                 }
               >
                 {mixer.playing ? <StopIcon size={12} /> : <PlayIcon size={12} />}
-                {mixer.playing ? 'Stop' : 'Play all'}
+                {mixer.playing
+                  ? t('sampleStudio.stems.stop', { defaultValue: 'Stop' })
+                  : t('sampleStudio.stems.playAll', { defaultValue: 'Play all' })}
               </button>
               <span className={styles.hint}>
-                Solo or mute stems live, then tap one to chop from it.
+                {t('sampleStudio.stems.mixerHint', {
+                  defaultValue: 'Solo or mute stems live, then tap one to chop from it.',
+                })}
               </span>
             </div>
             <ul className={styles.stemList}>
@@ -262,7 +307,16 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
                       type="button"
                       className={styles.stemName}
                       onClick={() => onSelectStem(selected ? null : stem)}
-                      title={selected ? 'Back to the full mix' : `Chop from ${labelFor(stem)}`}
+                      title={
+                        selected
+                          ? t('sampleStudio.stems.backToMix', {
+                              defaultValue: 'Back to the full mix',
+                            })
+                          : t('sampleStudio.stems.chopFrom', {
+                              defaultValue: 'Chop from {{stem}}',
+                              stem: labelFor(stem),
+                            })
+                      }
                     >
                       {selected ? '◉' : '○'} {labelFor(stem)}
                     </button>
@@ -272,7 +326,10 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
                         className={`${styles.mini} ${mixer.solo === stem ? styles.soloOn : ''}`}
                         onClick={() => mixer.toggleSolo(stem)}
                         aria-pressed={mixer.solo === stem}
-                        title={`Solo ${labelFor(stem)}`}
+                        title={t('sampleStudio.stems.solo', {
+                          defaultValue: 'Solo {{stem}}',
+                          stem: labelFor(stem),
+                        })}
                       >
                         S
                       </button>
@@ -281,7 +338,10 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
                         className={`${styles.mini} ${mixer.muted.has(stem) ? styles.muteOn : ''}`}
                         onClick={() => mixer.toggleMute(stem)}
                         aria-pressed={mixer.muted.has(stem)}
-                        title={`Mute ${labelFor(stem)}`}
+                        title={t('sampleStudio.stems.mute', {
+                          defaultValue: 'Mute {{stem}}',
+                          stem: labelFor(stem),
+                        })}
                       >
                         M
                       </button>
@@ -292,7 +352,7 @@ export default function StemsPanel({ trackId, activeStem, onSelectStem }: StemsP
             </ul>
             {activeStem && (
               <button type="button" className={styles.ghost} onClick={() => onSelectStem(null)}>
-                ← Back to full mix
+                {t('sampleStudio.stems.backToFullMix', { defaultValue: '← Back to full mix' })}
               </button>
             )}
           </>

@@ -23,6 +23,7 @@ import zipfile
 
 from flask import request, send_file
 
+from core.i18n import tr
 from core.sample.ids import track_key
 from database.music_database import get_database
 from utils.logging_config import get_logger
@@ -90,7 +91,7 @@ def _resolve_source_path(track_id: str, stem: str | None) -> str:
         if not path or not os.path.isfile(path):
             raise SampleHttpError(
                 "STEMS_MISSING",
-                "split the track first, from the Stems panel under the editor",
+                tr("sampleStudio.server.stemsMissing"),
                 409,
             )
         return path
@@ -189,7 +190,11 @@ def fetch_analysis(track_id: str, retry: bool = False):
         if row is not None:
             _, signature = sample_worker.track_source(track_id)
             if signature is None:
-                raise SampleHttpError("FILE_MISSING", "analysis source is not reachable in this library", 409)
+                raise SampleHttpError(
+                    "FILE_MISSING",
+                    tr("sampleStudio.server.analysisNotReachable"),
+                    409,
+                )
             if sample_store.is_current(track_id, row):
                 return _analysis_payload(row, "done"), 200
             # Older analyzer results for this exact file can remain visible;
@@ -202,7 +207,7 @@ def fetch_analysis(track_id: str, retry: bool = False):
         if status == "done":  # finished between the two checks
             row = sample_store.get_analysis(track_id)
             return _analysis_payload(row, "done"), 200
-        payload = _analysis_payload(row, status) if row else {"track_id": track_id, "status": status}
+        payload = _analysis_payload(row, status) if row else {"track_id": track_id, "status": localize_error_status(status)}
         return payload, 202
     except SampleHttpError:
         raise
@@ -213,8 +218,27 @@ def fetch_analysis(track_id: str, retry: bool = False):
 
 def _analysis_payload(row: dict, status: str) -> dict:
     out = {k: v for k, v in row.items() if k != "source_sig"}
-    out["status"] = status
+    out["status"] = localize_error_status(status)
     return out
+
+
+def localize_error_status(status: str) -> str:
+    """An `error: …` status in the reader's language.
+
+    The analysis worker runs outside any request, so the one sentence meant for
+    people (an unreachable file) is recorded in the source language. The
+    endpoint that hands the status out is the boundary where the language is
+    known, so it is minted again here.
+    """
+    if not isinstance(status, str) or not status.startswith("error:"):
+        return status
+    tail = status[len("error:"):].strip()
+    from core.sample import worker as sample_worker
+
+    path = sample_worker.unreachable_path(tail)
+    if path is None:
+        return status
+    return "error: " + sample_worker.unreachable_message(path)
 
 
 def enqueue_track_analysis(track_id: str):
@@ -229,7 +253,7 @@ def enqueue_track_analysis(track_id: str):
 
         status = sample_worker.enqueue_analysis(track_id)
         if status.startswith("error:"):
-            return {"track_id": track_id, "status": status}, 422
+            return {"track_id": track_id, "status": localize_error_status(status)}, 422
         return {"track_id": track_id, "status": status}, 200
     except SampleHttpError:
         raise
@@ -369,7 +393,7 @@ def _source_bpm_for_stretch(track_id: str, target_bpm) -> float | None:
     if not row or not row.get("bpm") or not sample_store.is_current(track_id, row):
         raise SampleHttpError(
             "BPM_UNKNOWN",
-            "target_bpm needs the track's BPM — open it in Studio once so analysis runs",
+            tr("sampleStudio.server.bpmNeededForStretch"),
             409,
         )
     return float(row["bpm"])
@@ -390,7 +414,7 @@ def _delay_bpm(track_id: str, target_bpm, fx) -> float | None:
     if not row or not row.get("bpm") or not sample_store.is_current(track_id, row):
         raise SampleHttpError(
             "BPM_UNKNOWN",
-            "delay follows the beat, so it needs the track's tempo. give the analysis a moment",
+            tr("sampleStudio.server.bpmNeededForDelay"),
             409,
         )
     return float(row["bpm"])
@@ -465,11 +489,15 @@ def save_chop(track_id: str, start_s: float, end_s: float, pitch_st: float,
 
     name = (name or "").strip()
     if not name:
-        raise SampleHttpError("BAD_REQUEST", "name is required", 400)
+        raise SampleHttpError("BAD_REQUEST", tr("sampleStudio.server.nameRequired"), 400)
     if len(name) > 120:
-        raise SampleHttpError("BAD_REQUEST", "name is too long (120 chars max)", 400)
+        raise SampleHttpError("BAD_REQUEST", tr("sampleStudio.server.nameTooLong"), 400)
     if format not in _CHOP_FORMATS:
-        raise SampleHttpError("BAD_REQUEST", f"format must be one of {_CHOP_FORMATS}", 400)
+        raise SampleHttpError(
+            "BAD_REQUEST",
+            tr("sampleStudio.server.formatNotAllowed", formats=", ".join(_CHOP_FORMATS)),
+            400,
+        )
     tags = [str(t)[:40] for t in (tags or [])][:20]
 
     try:
@@ -581,7 +609,7 @@ def trim_selection(track_id: str, start_s: float, end_s: float,
     if not end_s > start_s >= 0:
         raise SampleHttpError("BAD_REQUEST", "need 0 <= start_s < end_s", 400)
     if end_s - start_s > sample_render.MAX_CHOP_SECONDS:
-        raise SampleHttpError("BAD_REQUEST", "selection too long to trim", 400)
+        raise SampleHttpError("BAD_REQUEST", tr("sampleStudio.server.selectionTooLong"), 400)
     path = _resolve_source_path(track_id, stem)
     y, sr, _ = sample_render.decode_region(path, start_s, end_s)
     bounds = sounding_bounds(y, sr)
@@ -678,7 +706,7 @@ def _stems_payload(track_id: str, status: str, method: str) -> dict:
 
     payload: dict = {
         "track_id": track_id,
-        "status": status,
+        "status": localize_error_status(status),
         "method": method,
         "stems": [],
         "labels": {},
@@ -688,7 +716,7 @@ def _stems_payload(track_id: str, status: str, method: str) -> dict:
         info = sample_store.get_stems(track_id, method)
         if info:
             payload["stems"] = list(info["stems"].keys())
-            payload["labels"] = {s: stems_mod.STEM_LABELS[s] for s in payload["stems"]}
+            payload["labels"] = {s: tr(f"sampleStudio.server.stem.{s}") for s in payload["stems"]}
             payload["backend"] = info["backend"]
         else:
             # rows vanished (files deleted, source replaced) — say so, allow retry
@@ -717,7 +745,7 @@ def separate_stems(track_id: str, backend: str | None = None, method: str | None
         # refuse honestly instead of downloading a model the server can't run
         raise SampleHttpError(
             "STEMS_UNAVAILABLE",
-            "stem separation needs onnxruntime installed on the server (pip install onnxruntime)",
+            tr("sampleStudio.server.stemsUnavailable"),
             409,
         )
     try:

@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { DelayParams, DelayTime, RenderFx } from '../-sample-studio.types';
 
 import styles from './sample-studio-page.module.css';
@@ -19,6 +21,7 @@ const DEFAULT_DELAY: DelayParams = { time: '1/4', feedback: 0.35, mix: 0.25 };
  * param flows identically to preview and save.
  */
 export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
+  const { t } = useTranslation();
   const set = (patch: Partial<RenderFx>) => onChange({ ...fx, ...patch });
   const setDelay = (patch: Partial<DelayParams>) =>
     set({ delay: { ...(fx.delay ?? DEFAULT_DELAY), ...patch } });
@@ -34,12 +37,19 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
           data-on={fx.normalize}
           disabled={disabled}
           onClick={() => set({ normalize: !fx.normalize })}
-          title="Match the loudest peak to full scale"
+          title={t('sampleStudio.fx.normalizeTitle', {
+            defaultValue: 'Match the loudest peak to full scale',
+          })}
           aria-pressed={fx.normalize}
         >
-          {fx.normalize ? '◉' : '○'} Peak normalize
+          {fx.normalize ? '◉' : '○'}{' '}
+          {t('sampleStudio.fx.normalize', { defaultValue: 'Peak normalize' })}
         </button>
-        <span className={styles.pitchValue}>loudest peak to full scale — not a loudness boost</span>
+        <span className={styles.pitchValue}>
+          {t('sampleStudio.fx.normalizeHint', {
+            defaultValue: 'loudest peak to full scale — not a loudness boost',
+          })}
+        </span>
       </div>
 
       <div className={styles.pitchRow}>
@@ -49,17 +59,19 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
           data-on={fx.reverse}
           disabled={disabled}
           onClick={() => set({ reverse: !fx.reverse })}
-          title="Play the chop backwards"
+          title={t('sampleStudio.fx.reverseTitle', { defaultValue: 'Play the chop backwards' })}
           aria-pressed={fx.reverse}
         >
-          {fx.reverse ? '◉' : '○'} Reverse
+          {fx.reverse ? '◉' : '○'} {t('sampleStudio.fx.reverse', { defaultValue: 'Reverse' })}
         </button>
-        <span className={styles.pitchValue}>flips the chop end to front</span>
+        <span className={styles.pitchValue}>
+          {t('sampleStudio.fx.reverseHint', { defaultValue: 'flips the chop end to front' })}
+        </span>
       </div>
 
       <div className={styles.pitchRow}>
         <label className={styles.pitchLabel}>
-          Fade
+          {t('sampleStudio.fx.fade', { defaultValue: 'Fade' })}
           <input
             type="range"
             min={0.5}
@@ -69,10 +81,17 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
             disabled={disabled}
             onChange={(e) => set({ fadeMs: Number(e.target.value) })}
             className={styles.sliderCtl}
-            aria-label="Fade length in milliseconds"
+            aria-label={t('sampleStudio.fx.fadeAria', {
+              defaultValue: 'Fade length in milliseconds',
+            })}
           />
         </label>
-        <span className={styles.pitchValue}>{fx.fadeMs} ms in/out — so it never clicks</span>
+        <span className={styles.pitchValue}>
+          {t('sampleStudio.fx.fadeValue', {
+            defaultValue: '{{ms}} ms in/out — so it never clicks',
+            ms: fx.fadeMs,
+          })}
+        </span>
       </div>
 
       <div className={styles.pitchRow}>
@@ -82,10 +101,10 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
           data-on={spaceOn}
           disabled={disabled}
           onClick={() => set({ space: spaceOn ? null : 0.5 })}
-          title="A little room on the chop"
+          title={t('sampleStudio.fx.spaceTitle', { defaultValue: 'A little room on the chop' })}
           aria-pressed={spaceOn}
         >
-          {spaceOn ? '◉' : '○'} Space
+          {spaceOn ? '◉' : '○'} {t('sampleStudio.fx.space', { defaultValue: 'Space' })}
         </button>
         {spaceOn && (
           <>
@@ -98,12 +117,23 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
               disabled={disabled}
               onChange={(e) => set({ space: Number(e.target.value) })}
               className={styles.sliderCtl}
-              aria-label="Reverb length in seconds"
+              aria-label={t('sampleStudio.fx.spaceAria', {
+                defaultValue: 'Reverb length in seconds',
+              })}
             />
-            <span className={styles.pitchValue}>{(fx.space ?? 0.5).toFixed(2)} s of room</span>
+            <span className={styles.pitchValue}>
+              {t('sampleStudio.fx.spaceValue', {
+                defaultValue: '{{seconds}} s of room',
+                seconds: (fx.space ?? 0.5).toFixed(2),
+              })}
+            </span>
           </>
         )}
-        {!spaceOn && <span className={styles.pitchValue}>dry — no reverb</span>}
+        {!spaceOn && (
+          <span className={styles.pitchValue}>
+            {t('sampleStudio.fx.spaceOff', { defaultValue: 'dry — no reverb' })}
+          </span>
+        )}
       </div>
 
       <div className={styles.pitchRow}>
@@ -115,16 +145,20 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
           onClick={() => set({ delay: delayOn ? null : { ...DEFAULT_DELAY } })}
           title={
             bpmKnown
-              ? 'Echo that follows the beat'
-              : "Delay follows the beat — it needs the track's tempo first"
+              ? t('sampleStudio.fx.delayOnTitle', { defaultValue: 'Echo that follows the beat' })
+              : t('sampleStudio.fx.delayOffTitle', {
+                  defaultValue: "Delay follows the beat — it needs the track's tempo first",
+                })
           }
           aria-pressed={delayOn}
         >
-          {delayOn ? '◉' : '○'} Delay
+          {delayOn ? '◉' : '○'} {t('sampleStudio.fx.delay', { defaultValue: 'Delay' })}
         </button>
         {!bpmKnown ? (
           <span className={styles.pitchValue}>
-            needs the track&apos;s tempo — analyzing when you open it
+            {t('sampleStudio.fx.delayNeedsTempo', {
+              defaultValue: "needs the track's tempo — analyzing when you open it",
+            })}
           </span>
         ) : delayOn ? (
           <>
@@ -133,11 +167,11 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
               disabled={disabled}
               onChange={(e) => setDelay({ time: e.target.value as DelayTime })}
               className={styles.bpmInput}
-              aria-label="Delay time"
+              aria-label={t('sampleStudio.fx.delayTimeAria', { defaultValue: 'Delay time' })}
             >
-              {DELAY_TIMES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+              {DELAY_TIMES.map((dt) => (
+                <option key={dt} value={dt}>
+                  {dt}
                 </option>
               ))}
             </select>
@@ -150,8 +184,10 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
               disabled={disabled}
               onChange={(e) => setDelay({ feedback: Number(e.target.value) })}
               className={styles.sliderCtl}
-              aria-label="Delay feedback"
-              title="Feedback: how much echo feeds back into itself"
+              aria-label={t('sampleStudio.fx.feedbackAria', { defaultValue: 'Delay feedback' })}
+              title={t('sampleStudio.fx.feedbackTitle', {
+                defaultValue: 'Feedback: how much echo feeds back into itself',
+              })}
             />
             <input
               type="range"
@@ -162,8 +198,10 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
               disabled={disabled}
               onChange={(e) => setDelay({ mix: Number(e.target.value) })}
               className={styles.sliderCtl}
-              aria-label="Delay mix"
-              title="Mix: how loud the echo sits"
+              aria-label={t('sampleStudio.fx.mixAria', { defaultValue: 'Delay mix' })}
+              title={t('sampleStudio.fx.mixTitle', {
+                defaultValue: 'Mix: how loud the echo sits',
+              })}
             />
             <span className={styles.pitchValue}>
               {fx.delay?.time ?? '1/4'} · fb {(fx.delay?.feedback ?? 0).toFixed(2)} · mix{' '}
@@ -171,12 +209,17 @@ export function FxPanel({ fx, onChange, bpmKnown, disabled }: FxPanelProps) {
             </span>
           </>
         ) : (
-          <span className={styles.pitchValue}>echo that follows the beat</span>
+          <span className={styles.pitchValue}>
+            {t('sampleStudio.fx.delayIdle', { defaultValue: 'echo that follows the beat' })}
+          </span>
         )}
       </div>
 
       <div className={styles.statusLine}>
-        What you hear in the preview is what lands in the stash — FX render into both.
+        {t('sampleStudio.fx.footnote', {
+          defaultValue:
+            'What you hear in the preview is what lands in the stash — FX render into both.',
+        })}
       </div>
     </div>
   );
