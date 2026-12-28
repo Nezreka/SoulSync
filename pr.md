@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. #3004 to #3101, with android app 1.0.27 and roku 0.3.27.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. #3004 to #3102, with android app 1.0.27 and roku 0.3.27.
 
 ## before you update
 
@@ -127,7 +127,7 @@
 - **plex's played songs, not all of them.** every half hour every song was loaded to find the ones with a play, which took the server from 0.7 to 2.9 gb. the guide, chapter pictures and skip markers hold a fraction of what they did, and song analysis 135 mb between songs instead of 300 to 440.
 - **things that were never let go.** album groups, download locks, export jobs and more stayed in memory until a restart, thanks @Randomname653 (#3074 to #3080).
 - **rust where it counts.** matching, waveforms, tempo, key and skip markers run natively in docker, and everything still works without it (#3057, #3063, #3072).
-- **backups run in the background (#3091)** and make room for whoever is playing something, and so do scans (#3094).
+- **backups run in the background (#3091)** and make room for whoever is playing something, and so do scans and the guide (#3094, #3102).
 - **quicker pages.** a genre row on the music page took 2 to 5 seconds on 74,000 releases and takes 0.1 now, continue watching a fifth of its time, and the count of your formats, every half hour, about a second instead of 30.
 - **a library update** writes less, thanks @DCFrost (#3009, #3014), and **@rogerr90** keeps long jobs moving when musicbrainz doesn't answer (#3011, #3012).
 

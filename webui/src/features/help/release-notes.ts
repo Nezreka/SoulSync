@@ -197,7 +197,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3101).',
+        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3102).',
         page: 'tools',
       },
     ],
