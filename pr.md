@@ -22,7 +22,7 @@
 - **let someone in by link, without an account.** the host makes a link or shows its code. a guest gives a name, hears the party's songs, chats and asks for songs, nothing else. turn the link off and they're out.
 - **share a playlist for as long as you like (#3066).** list only, or play from here. it shows the playlist as it is now, and new link ends the old one.
 - **follow a playlist from someone else's soulsync.** paste its link under playlists > shared. a list becomes a playlist here that refreshes every day and can get what you don't have. one that plays from the other server keeps nothing on yours.
-- **a catalog of shared playlists (#3107).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist or song, and follow it. it comes through metasync and opens with metasync's next version.
+- **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist, song, genre or your own tags, and follow it. it comes through metasync and opens with metasync's next version.
 - **invite more people** while a party is on.
 
 ## playing music

@@ -23,6 +23,15 @@ export interface CatalogFilter {
   value: string;
 }
 
+/** one server's Rock is another's rock, and the catalog matches both */
+const same = (a: CatalogFilter | null, b: CatalogFilter) =>
+  a?.kind === b.kind && a.value.toLowerCase() === b.value.toLowerCase();
+
+const chipsOf = (entry: CatalogEntry): CatalogFilter[] => [
+  ...(entry.genres ?? []).map((value) => ({ kind: 'genre' as const, value })),
+  ...(entry.user_tags ?? []).map((value) => ({ kind: 'tag' as const, value })),
+];
+
 function TagChips({
   entry,
   filter,
@@ -32,15 +41,12 @@ function TagChips({
   filter: CatalogFilter | null;
   onPick: (next: CatalogFilter) => void;
 }) {
-  const chips: CatalogFilter[] = [
-    ...(entry.genres ?? []).map((value) => ({ kind: 'genre' as const, value })),
-    ...(entry.user_tags ?? []).map((value) => ({ kind: 'tag' as const, value })),
-  ];
+  const chips = chipsOf(entry);
   if (!chips.length) return null;
   return (
     <div className={f.tags}>
       {chips.map((chip) => {
-        const on = filter?.kind === chip.kind && filter.value === chip.value;
+        const on = same(filter, chip);
         return (
           <button
             key={`${chip.kind}:${chip.value}`}
@@ -159,21 +165,16 @@ export function CatalogSearch() {
         filter?.kind === 'tag' ? filter.value : '',
       ),
     enabled: asked !== '',
+    // a tap on a genre keeps the list up till the shorter one is here
+    placeholderData: (before, query) => (query?.queryKey[2] === asked ? before : undefined),
   });
-  const pick = (next: CatalogFilter) =>
-    setFilter((cur) => (cur?.kind === next.kind && cur.value === next.value ? null : next));
+  const pick = (next: CatalogFilter) => setFilter((cur) => (same(cur, next) ? null : next));
   // the genres and tags on show, plus the active filter when the results
   // under it no longer carry it (or there are none)
   const browse: CatalogFilter[] = [];
-  for (const entry of found.data?.results ?? []) {
-    for (const chip of [
-      ...(entry.genres ?? []).map((value) => ({ kind: 'genre' as const, value })),
-      ...(entry.user_tags ?? []).map((value) => ({ kind: 'tag' as const, value })),
-    ])
-      if (!browse.some((b) => b.kind === chip.kind && b.value === chip.value)) browse.push(chip);
-  }
-  if (filter && !browse.some((b) => b.kind === filter.kind && b.value === filter.value))
-    browse.push(filter);
+  for (const entry of found.data?.results ?? [])
+    for (const chip of chipsOf(entry)) if (!browse.some((b) => same(b, chip))) browse.push(chip);
+  if (filter && !browse.some((b) => same(b, filter))) browse.push(filter);
   return (
     <div>
       <form
@@ -231,7 +232,7 @@ export function CatalogSearch() {
                 </button>
               ) : null}
               {browse.map((chip) => {
-                const on = filter?.kind === chip.kind && filter.value === chip.value;
+                const on = same(filter, chip);
                 return (
                   <button
                     key={`${chip.kind}:${chip.value}`}

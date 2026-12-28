@@ -781,8 +781,8 @@ def test_the_publish_cap_is_said_in_plain_words(db, shelf, monkeypatch):
     state = CAT.set_published(db, _config(), shelf["pid"], shelf["playlist_id"], True,
                               origin="https://me.example")
     assert state["published"] is True
-    assert state["last_error"] == ("that server already has 10 playlists in the catalog, "
-                                   "the limit for one server. unpublish one to make room.")
+    assert state["last_error"] == ("this server already has 10 playlists in the catalog, the most one "
+                                   "server can have. Unpublish one to make room")
 
 
 def test_search_passes_genre_and_tag_to_the_node(db, monkeypatch):
@@ -883,10 +883,38 @@ def test_stored_tags_are_capped_on_the_way_out(db, shelf):
 
 
 def test_deleting_a_playlist_takes_its_catalog_row(db, shelf):
-    """tags kept across an unpublish must not outlive the playlist: a
-    future playlist reusing the rowid would inherit them"""
+    """tags kept across an unpublish must not outlive the playlist"""
     CAT.save_user_tags(db, shelf["pid"], shelf["playlist_id"], ["workout"])
     assert db.delete_mirrored_playlist(shelf["playlist_id"], profile_id=shelf["pid"])
+    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"]) is None
+
+
+def test_a_published_playlist_deleted_here_leaves_the_catalog(db, shelf, node):
+    """the row went with the playlist, so nothing was left to take it out by
+    and it stayed public for good"""
+    _link(db, shelf)
+    cfg = _config()
+    CAT.save_user_tags(db, shelf["pid"], shelf["playlist_id"], ["workout"])
+    CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    assert db.delete_mirrored_playlist(shelf["playlist_id"], profile_id=shelf["pid"])
+    node.calls.clear()
+    CAT.refresh_published(db, cfg)
+    (call,) = node.calls
+    assert call["url"].endswith("/local/catalog/unpublish")
+    assert call["json"] == {"entry_key": CAT.entry_key(shelf["pid"], shelf["playlist_id"])}
+    assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"]) is None
+
+
+def test_a_deleted_persons_tags_go_once_it_is_out(db, shelf, node):
+    _link(db, shelf)
+    cfg = _config()
+    CAT.save_user_tags(db, shelf["pid"], shelf["playlist_id"], ["workout"])
+    CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    with db._get_connection() as conn:
+        CAT.profile_deleted(conn.cursor(), shelf["pid"])
+        conn.execute("DELETE FROM mirrored_playlists WHERE id = ?", (shelf["playlist_id"],))
+        conn.commit()
+    CAT.refresh_published(db, cfg)
     assert CAT.for_playlist(db, shelf["pid"], shelf["playlist_id"]) is None
 
 

@@ -182,6 +182,29 @@ describe('Catalog search', () => {
     expect(queries.every((q) => q.get('genre') === null)).toBe(true);
   });
 
+  it('has one chip for a genre two servers spell differently', async () => {
+    search = {
+      configured: true,
+      results: [
+        { ...ENTRY, genres: ['Rock'], user_tags: [] },
+        { ...STREAM, genres: ['rock'], user_tags: [] },
+      ],
+    };
+    wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText('Road Songs')).toBeTruthy();
+    // the browse row's one, and each result's own
+    expect(screen.getAllByRole('button', { name: /^rock$/i })).toHaveLength(3);
+    fireEvent.click(screen.getAllByRole('button', { name: /^rock$/i })[0]);
+    // the list stays while the shorter one is fetched
+    expect(screen.getByText('Road Songs')).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole('button', { name: /^rock$/i })
+        .every((b) => b.getAttribute('aria-pressed') === 'true'),
+    ).toBe(true);
+  });
+
   it('renders hostile tag strings as plain text', async () => {
     const hostile = '<img src=x onerror=alert(1)>';
     search = {

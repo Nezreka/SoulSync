@@ -286,7 +286,9 @@ function CatalogTags({
     mutationFn: (next: string[]) => setCatalogUserTags(playlistId, next),
     onSuccess: () => {
       setError(null);
-      void queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+      // pending until the list has them: a tag added before that was built on
+      // the old ones and took the last one out again
+      return queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
     },
     onError: async (e) => {
       setError(await refusalText(e, "Couldn't save the tags."));
@@ -302,8 +304,9 @@ function CatalogTags({
     if (save.isPending || busy) return;
     const tag = draft.trim().toLowerCase();
     if (!tag) return;
-    setDraft('');
-    if (!tags.includes(tag)) save.mutate([...tags, tag]);
+    if (tags.includes(tag)) setDraft('');
+    // one that's refused stays, to be shortened
+    else save.mutate([...tags, tag], { onSuccess: () => setDraft('') });
   };
   return (
     <div className={c.catalogTags}>
@@ -319,7 +322,7 @@ function CatalogTags({
               <button
                 type="button"
                 aria-label={`Remove tag ${tag}`}
-                disabled={save.isPending}
+                disabled={save.isPending || busy}
                 onClick={() => save.mutate(tags.filter((t) => t !== tag))}
                 data-nav
               >
@@ -334,7 +337,8 @@ function CatalogTags({
           className={c.catalogTagInput}
           type="text"
           value={draft}
-          disabled={save.isPending || busy}
+          // not disabled: that took the cursor out after every tag
+          readOnly={save.isPending || busy}
           placeholder="workout, christmas, break-up…"
           aria-label="Add a tag"
           onChange={(e) => setDraft(e.target.value)}

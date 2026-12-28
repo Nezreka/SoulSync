@@ -282,7 +282,7 @@ describe('Publish to the catalog', () => {
 
   it('says the catalog cap in its own words, not as a reachability failure', async () => {
     const cap =
-      'that server already has 10 playlists in the catalog, the limit for one server. unpublish one to make room.';
+      'this server already has 10 playlists in the catalog, the most one server can have. Unpublish one to make room';
     const plink = {
       ...LINK,
       id: 7,
@@ -298,7 +298,9 @@ describe('Publish to the catalog', () => {
     made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
     wrap(<ShareLinkHost />);
     act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
-    expect((await screen.findByRole('status')).textContent).toContain(cap);
+    expect((await screen.findByRole('status')).textContent).toBe(
+      `It isn't in the catalog yet: ${cap}. SoulSync tries again every day.`,
+    );
     expect(screen.queryByText(/could not be reached/)).toBeNull();
   });
 
@@ -353,12 +355,72 @@ describe('Publish to the catalog', () => {
     fireEvent.change(input, { target: { value: 'one' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    // while that save is pending the input is disabled, and Enter on it
+    // while that save is pending the field can't be typed in, and Enter on it
     // (or a click that slips through) sends nothing more
-    expect(input.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
     fireEvent.change(input, { target: { value: 'two' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(sent).toHaveLength(1);
+  });
+
+  it('adds the next tag to the one just saved, and keeps one that is refused', async () => {
+    let tags: string[] = [];
+    let refuse = false;
+    const row = () => ({
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: false, last_error: null, user_tags: tags },
+    });
+    const saves: string[][] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Request) => {
+        const answer = (status: number, body: object) =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          });
+        if (input.method === 'GET') {
+          // the list comes back a moment after the save has
+          await new Promise((r) => setTimeout(r, 30));
+          return answer(200, { links: [row()] });
+        }
+        const asked = JSON.parse(await input.clone().text()) as { user_tags?: string[] };
+        if (!asked.user_tags)
+          return answer(201, {
+            link: row(),
+            url: 'https://me.example/share/abc',
+            reach: 'anywhere',
+            no_login: false,
+          });
+        saves.push(asked.user_tags);
+        if (refuse) return answer(400, { error: 'bad_tags', message: 'Up to 24 characters.' });
+        tags = asked.user_tags;
+        return answer(200, { catalog: row().catalog });
+      }),
+    );
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    const field = (await screen.findByLabelText('Add a tag')) as HTMLInputElement;
+    const enter = async (tag: string) => {
+      await waitFor(() => expect(field.readOnly).toBe(false));
+      fireEvent.change(field, { target: { value: tag } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+    };
+    await enter('one');
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await enter('two');
+    await waitFor(() => expect(saves).toEqual([['one'], ['one', 'two']]));
+    refuse = true;
+    await enter('far too long');
+    expect((await screen.findByRole('alert')).textContent).toContain('Up to 24 characters.');
+    expect(field.value).toBe('far too long');
   });
 
   it('shows the saved tags, and adds and removes them through the publish endpoint', async () => {

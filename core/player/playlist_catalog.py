@@ -54,8 +54,9 @@ ERROR_WORDS = {
     "metasync_not_configured": "MetaSync isn't set up on this server yet",
     "node_unreachable": "MetaSync didn't answer",
     "no_catalog": "the catalog takes a newer MetaSync than this one",
-    "publish_cap_reached": "that server already has 10 playlists in the catalog, "
-                           "the limit for one server. unpublish one to make room.",
+    # no full stop: it's read out in the middle of a line
+    "publish_cap_reached": "this server already has 10 playlists in the catalog, the most one "
+                           "server can have. Unpublish one to make room",
 }
 
 
@@ -213,8 +214,7 @@ def state_of(db, profile_id: int, playlist_id: int) -> Dict[str, Any]:
 # browse by. what normalization can't fix (too many, too long) is refused
 MOST_TAGS = 8
 LONGEST_TAG = 24
-TAG_WORDS = ("tags are up to 8, each up to 24 characters. "
-             "shorten or drop a tag and save again.")
+TAG_WORDS = "A playlist can have up to 8 tags of up to 24 characters each."
 
 
 def _catalog_len(value: str) -> int:
@@ -531,9 +531,11 @@ def _take_down(db, config_manager: Any, profile_id: int, playlist_id: int, *,
         return _save(db, profile_id, playlist_id, published=False, share_url=None, last_error=_err(answer))
     with db._get_connection() as conn:
         # a row carrying the maker's own tags stays: the tags are theirs to
-        # keep for the next publish, and a tagless row goes as before
+        # keep for the next publish, and a tagless row goes as before. one
+        # whose playlist is gone has no next publish
         conn.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? AND published = 0 "
-                     "AND (user_tags IS NULL OR user_tags = '[]')",
+                     "AND (user_tags IS NULL OR user_tags = '[]' OR NOT EXISTS (SELECT 1 FROM mirrored_playlists m "
+                     "WHERE m.id = playlist_catalog.playlist_id AND m.profile_id = playlist_catalog.profile_id))",
                      (int(profile_id), int(playlist_id)))
         # a kept row is done being taken out: no error stands over it
         conn.execute("UPDATE playlist_catalog SET last_error = NULL "
@@ -541,6 +543,16 @@ def _take_down(db, config_manager: Any, profile_id: int, playlist_id: int, *,
                      (int(profile_id), int(playlist_id)))
         conn.commit()
     return state_of(db, profile_id, playlist_id)
+
+
+def playlist_deleted(cursor, profile_id: int, playlist_id: int) -> None:
+    """deleted here, so it leaves the catalog at the next daily pass. the row
+    has to stay for that: gone with its playlist, the playlist stayed public"""
+    ids = (int(profile_id), int(playlist_id))
+    cursor.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? "
+                   "AND published = 0 AND last_error IS NULL", ids)
+    cursor.execute("UPDATE playlist_catalog SET published = 0, share_url = NULL, user_tags = NULL, last_error = ? "
+                   "WHERE profile_id = ? AND playlist_id = ?", (TAKING_DOWN, *ids))
 
 
 def profile_deleted(cursor, profile_id: int) -> None:
@@ -604,5 +616,6 @@ def refresh_published(db, config_manager: Any) -> None:
 
 
 __all__ = ["CatalogError", "LEGACY_WORDS", "NOT_CONFIGURED", "NO_CATALOG", "TAG_WORDS", "build_payload", "configured",
-           "ensure_tables", "entry_key", "for_playlist", "normalize_user_tags", "profile_deleted", "public_address", "publish_entry",
+           "ensure_tables", "entry_key", "for_playlist", "normalize_user_tags", "playlist_deleted", "profile_deleted",
+           "public_address", "publish_entry",
            "refresh_published", "save_user_tags", "search_catalog", "set_published", "state_of", "sync_playlist", "unpublish_entry"]
