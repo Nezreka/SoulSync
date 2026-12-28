@@ -19,9 +19,16 @@ from core.text.normalize import spell_out_umlauts
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
 from core.matching.artist_aliases import symbol_name_in, symbol_names_match
-from core.matching.script_compat import has_strong_nonlatin
+from core.matching.script_compat import has_strong_nonlatin, is_cross_script_mismatch
 from core.imports.reassign_album import is_placeholder_title
-from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
+from core.text.title_match import (
+    another_number,
+    bare_name,
+    is_trailing_version_qualifier,
+    numbers_conflict,
+    strip_with_credits,
+    titles_plausibly_same,
+)
 from core.text.track_prefix import strip_track_prefix
 
 
@@ -230,6 +237,13 @@ def _similarity_score_cached(engine, str1: str, str2: str) -> float:
 
 
 _SIMILARITY_ENGINE = None
+
+
+#: "03. Song", "03 Song", "3 - Song": the place in somebody's playlist. "99 Problems" is a name
+_UPLOAD_NUMBER = re.compile(r'^\s*(?:0\d\s*[.)-]?\s+|\d{1,2}\s*[.)]\s+|\d{1,2}\s+-\s+)')
+_UPLOAD_NOISE = re.compile(r'\b(?:[48]k|\d{3,4}p|hd|hq)\b', re.IGNORECASE)
+#: "I. Allegro con brio"
+_MOVEMENT_NUMBER = re.compile(r'^\s*(?:[ivxl]+|\d+)\.\s+', re.IGNORECASE)
 
 
 class MusicMatchingEngine:
@@ -2336,6 +2350,41 @@ class MusicMatchingEngine:
             if len(run) >= 2 and run in squashed:
                 return True, wanted_base, cand_base, best
         return False, wanted_base, cand_base, best
+
+    def title_is_the_song(self, wanted_name: str, candidate_title: str, artist: str = '') -> bool:
+        """Does a source's title name the wanted song by itself, whatever artist
+        and length say? Another song of the artist in the same length is what
+        those two let through. Alike without its brackets, guests and version
+        (and not by letters alone, #769), or all of it inside the longer title of
+        an upload; and not the next one of a row ("Song 2").
+
+        Of 5000 downloads from the stores the right ones were at 0.53 and more,
+        another song at 0.46 and less. Two alphabets ("Судно", "Sudno") can't be
+        told apart by letters, that is up to the artist and the length."""
+        if self._names_the_song(wanted_name, candidate_title, artist):
+            return True
+        # what an uploader writes around it: "03. Song", "Song 4K"
+        bare = _UPLOAD_NOISE.sub(' ', _UPLOAD_NUMBER.sub('', candidate_title or '')).strip()
+        if bare and bare != (candidate_title or '').strip() and self._names_the_song(wanted_name, bare, artist):
+            return True
+        # a store may call a movement by its own name, without the work
+        movement = _MOVEMENT_NUMBER.sub('', re.split(r':\s+', wanted_name or '')[-1])
+        return bool(movement) and movement != (wanted_name or '') and acceleration.ratio(
+            bare_name(movement), bare_name(_MOVEMENT_NUMBER.sub('', candidate_title or ''))) >= 0.9
+
+    def _names_the_song(self, wanted_name: str, candidate_title: str, artist: str) -> bool:
+        if is_cross_script_mismatch(bare_name(wanted_name), bare_name(candidate_title)):
+            return True
+        if another_number(wanted_name, candidate_title):
+            return False
+        agree, _wanted, _found, alike = self.base_titles_agree(wanted_name, candidate_title, artist, floor=0.5)
+        if agree and alike < 0.5:       # the title in its own script stands in the candidate's
+            return True
+        wanted, found = bare_name(wanted_name), bare_name(candidate_title)
+        alike = max(alike, acceleration.ratio(wanted, found))
+        words = set(re.findall(r'\w+', wanted))
+        return (alike >= 0.5 and titles_plausibly_same(wanted, found, alike)
+                or bool(words) and words <= set(re.findall(r'\w+', found)))
 
     def preferred_match_ids(self, spotify_track, results, preferred: str) -> set:
         """ids of the candidates that really are the asked-for version OF THIS TRACK.

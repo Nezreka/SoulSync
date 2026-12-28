@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from difflib import SequenceMatcher
-from typing import Optional, Dict, Any, Tuple, List
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from enum import Enum
 from utils.logging_config import get_logger
 from core.acoustid_client import AcoustIDClient
@@ -504,6 +504,7 @@ class AcoustIDVerification:
         context: Optional[Dict[str, Any]] = None,
         min_score: Optional[float] = None,
         expected_duration_s: Optional[float] = None,
+        source_length_s: Optional[Callable[[float], float]] = None,
         require_enabled: bool = True,
     ) -> Tuple[VerificationResult, str]:
         """
@@ -531,6 +532,8 @@ class AcoustIDVerification:
                 exposes it as a job setting; the download uses the constant.
             expected_duration_s: the metadata source's length for the expected
                 track. only pass it when it doesn't come from the file itself.
+            source_length_s: for a song in the library, from the file's length
+                to the nearest one its sources give (whose.length_at_sources).
             require_enabled: False for a check a person started by hand (the
                 library scan run from Tools). the download verification
                 setting is about new downloads, not about that (#2042).
@@ -674,6 +677,7 @@ class AcoustIDVerification:
                 _accept_version = str(context.get('_preferred_version_taken') or '') or None
 
             _file_duration_s = _file_duration_seconds(audio_file_path)
+            _source_length_s = source_length_s(_file_duration_s) if source_length_s and _file_duration_s else None
             outcome = _core_evaluate(
                 expected_track_name, expected_artist_name, recordings,
                 fingerprint_score=best_score,
@@ -681,8 +685,10 @@ class AcoustIDVerification:
                 accept_version=_accept_version,
                 file_duration_s=_file_duration_s,
                 expected_duration_s=expected_duration_s,
+                source_length_s=_source_length_s,
             )
-            if (outcome.decision == _CoreDecision.FAIL
+            # another name for the recording doesn't change how long it is
+            if (outcome.decision == _CoreDecision.FAIL and not outcome.by_length
                     or (outcome.decision == _CoreDecision.SKIP
                         and best_score >= 0.95)):
                 # Same recording, different release title (#1700): the
@@ -717,6 +723,7 @@ class AcoustIDVerification:
                             accept_version=_accept_version,
                             file_duration_s=_file_duration_s,
                             expected_duration_s=expected_duration_s,
+                            source_length_s=_source_length_s,
                         )
                 except Exception as e:
                     logger.debug(

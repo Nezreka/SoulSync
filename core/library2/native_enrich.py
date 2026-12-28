@@ -607,17 +607,6 @@ def default_artwork_fetcher(name: str, source_ids: Dict[str, str]) -> Optional[s
 _HAS_A_RULE = frozenset({"genres", "image_url", "year", "release_date"})
 
 
-def names_another_version(has: Any, title: Any) -> bool:
-    """``title`` is another recording's or edition's than ``has``: "Song" for
-    "Song (Instrumental)" (a playlist wanting the instrumental lost it, #2549),
-    "Song (X Remix)" for "Song". a provider may spell a title another way, it
-    never makes another thing of the row"""
-    from core.library2.version_words import versions_differ
-    from core.text.title_match import another_version
-    has, title = str(has or ""), str(title or "")
-    return bool(has and title) and (versions_differ(has, title) or another_version(has, title))
-
-
 def _title_of(conn: Any, entity_type: str, entity_id: int) -> Any:
     row = conn.execute(f"SELECT title FROM lib2_{entity_type}s WHERE id=?", (int(entity_id),)).fetchone()
     return row[0] if row else None
@@ -644,6 +633,8 @@ def _apply_descriptive_metadata(
     from core.library2 import locks
     from core.library2.field_history import note_source, refused
     from core.library2.genre_source import source_order as genres_ranked
+    from core.library2.hand_back import chosen_by_hand
+    from core.library2.version_words import names_another_version, renames
     if locks.blocks_entity(entity_type, entity_id, "metadata", "Metadata refresh", conn=conn):
         return None
 
@@ -673,8 +664,12 @@ def _apply_descriptive_metadata(
         value = getattr(metadata, attribute, None)
         if value is None or taken is not None and column in taken:
             continue
-        if column == "title" and names_another_version(_title_of(conn, entity_type, entity_id), value):
-            continue
+        if column == "title":
+            has = _title_of(conn, entity_type, entity_id)
+            # the release somebody picked says what the row is called
+            if names_another_version(has, value) or renames(has, value) and not (
+                    provider and chosen_by_hand(conn, entity_type, entity_id, provider)):
+                continue
         if attribute == "genres":
             if entity_type in ("artist", "album"):
                 # #2487: the genre source order, and one spelling per genre

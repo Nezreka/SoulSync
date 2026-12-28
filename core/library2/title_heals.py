@@ -16,7 +16,8 @@ default. A heal needs all of:
 * the album is not itself a version (live or remix by type, secondary type or
   title). there "Song - Live" is the release's own word, and an enriched live
   album passes every gate above: provider id, plain tracklist, verified file,
-* no title set by hand, no lock, and no earlier heal of this track undone.
+* no title set by hand, no lock, no earlier heal of this track undone, and
+  nobody took this very title back (``field_history.refused``).
 
 What is left is a judgement, not proof: a studio album whose verified file
 names a version its provider's tracklist leaves out. That is why every heal
@@ -180,6 +181,9 @@ def heal_version_title(conn: Any, file_id: int, file_title: Any) -> bool:
                 (int(row["id"]),)).fetchone():
             return False  # the user undid one: the file never wins again
         new_title = str(file_title).strip()
+        from core.library2.field_history import refused
+        if refused(conn, 'track', row["id"], 'title', new_title):
+            return False  # taken back elsewhere, the file still has the wrong name
         cur = conn.execute(
             "UPDATE lib2_tracks SET title=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND title=?",
             (new_title, int(row["id"]), row["title"]))

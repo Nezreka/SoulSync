@@ -514,26 +514,36 @@ class YouTubeSearchResult:
 
     def _parse_title_metadata(self):
         """Extract artist and title from YouTube video title"""
-        patterns = [
-            r'^(.+?)\s*[-–—]\s*(.+)$',  # Artist - Title
-            r'^(.+?)\s*:\s*(.+)$',      # Artist: Title
-            r'^(.+?)\s+by\s+(.+)$',     # Title by Artist (reversed)
-        ]
+        # no artist in it: the entire title is the song, the channel its artist
+        self.parsed_artist, self.parsed_title = split_video_title(self.title, self.channel) or (
+            self.channel, self.title)
 
-        for pattern in patterns:
-            match = re.match(pattern, self.title, re.IGNORECASE)
-            if match:
-                if 'by' in pattern:
-                    self.parsed_title = match.group(1).strip()
-                    self.parsed_artist = match.group(2).strip()
-                else:
-                    self.parsed_artist = match.group(1).strip()
-                    self.parsed_title = match.group(2).strip()
-                return
 
-        # Fallback: treat entire title as song title, channel as artist
-        self.parsed_title = self.title
-        self.parsed_artist = self.channel
+def split_video_title(title: str, channel: str = '') -> Optional[Tuple[str, str]]:
+    """(artist, song) of a video called "Artist - Song", "Artist: Song" or "Song
+    by Artist", None when it names no artist.
+
+    A hyphen inside a word splits nothing, nor does anything inside a bracket:
+    "Painter (Double-Edged Sword)" was the song "Edged Sword)" by "Painter
+    (Double", and "Song (from Film: The Album)" was "The Album)"."""
+    patterns = [
+        r'^(.+?)(?:\s*[–—]\s*|\s+-\s*|-\s+)(.+)$',
+        r'^(.+?)\s*:\s*(.+)$',
+    ]
+    # "Nova Vale-Paper Lanterns" on Nova Vale's own channel
+    own = re.sub(r'(?i)\s*-\s*topic$|vevo$|\s+', '', channel or '')
+    if own:
+        patterns.insert(0, '^(' + r'\s*'.join(re.escape(letter) for letter in own) + r')-(\S.*)$')
+
+    def whole(part: str) -> bool:
+        return all(part.count(start) <= part.count(end) for start, end in ('()', '[]'))
+
+    for pattern in patterns:
+        match = re.match(pattern, title or '', re.IGNORECASE)
+        if match and whole(match.group(1)):
+            return match.group(1).strip(), match.group(2).strip()
+    match = re.match(r'^(.+?)\s+by\s+(.+)$', title or '', re.IGNORECASE)
+    return (match.group(2).strip(), match.group(1).strip()) if match and whole(match.group(1)) else None
 
 
 from core.download_plugins.base import DownloadSourcePlugin
@@ -1205,31 +1215,15 @@ class YouTubeClient(DownloadSourcePlugin):
         artist = None
         track_title = title
 
-        # Common YouTube title patterns: "Artist - Title", "Artist: Title", etc.
-        patterns = [
-            r'^(.+?)\s*[-–—]\s*(.+)$',  # Artist - Title
-            r'^(.+?)\s*:\s*(.+)$',      # Artist: Title
-            r'^(.+?)\s+by\s+(.+)$',     # Title by Artist (reversed)
-        ]
-
         # a full (not flat) extract of a music upload names the song and
         # artist itself, which beats guessing from the title
         meta_track = str(entry.get('track') or '').strip()
         meta_artist = str(entry.get('artist') or entry.get('creator') or '').strip()
         if meta_track and meta_artist:
             artist, track_title = meta_artist, meta_track
-            patterns = []
-
-        for pattern in patterns:
-            match = re.match(pattern, title, re.IGNORECASE)
-            if match:
-                if 'by' in pattern:
-                    track_title = match.group(1).strip()
-                    artist = match.group(2).strip()
-                else:
-                    artist = match.group(1).strip()
-                    track_title = match.group(2).strip()
-                break
+        else:
+            artist, track_title = split_video_title(
+                title, entry.get('uploader') or entry.get('channel') or '') or (None, title)
 
         # Fallback: use uploader/channel as artist
         if not artist:

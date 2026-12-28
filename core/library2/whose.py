@@ -272,6 +272,23 @@ def answers(conn: Any, track_id: int) -> Dict[str, Any]:
     return claims
 
 
+def length_at_sources(conn: Any, track_id: int, length: Any) -> int:
+    """how long the song is at the sources it is matched to: of what they say
+    the one nearest to ``length``, 0 when none says. The matches were picked by
+    the file's length, so this speaks against a file, never for it"""
+    from core.library2.version_words import names_another_version
+    from core.library2.worker_support import stored_provider_id
+    row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
+    if row is None:
+        return 0
+    lengths = [number(claim["duration_ms"]) for service, claim in answers(conn, track_id).items()
+               if isinstance(claim, dict) and number(claim.get("duration_ms"))
+               and str(claim.get("provider_entity_id") or "") == str(
+                   stored_provider_id(conn, "track", track_id, service) or "none")
+               and not names_another_version(row[0], claim.get("title"))]
+    return min(lengths, key=lambda one: abs(one - number(length)), default=0)
+
+
 def _credits(artists: Iterable[Any]) -> Tuple[List[Tuple[str, str]], bool]:
     """(name, id) of whatever a source sends, names or dicts, and whether it
     said Various Artists. those are nobody"""

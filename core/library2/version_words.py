@@ -15,10 +15,13 @@ from __future__ import annotations
 import re
 from typing import Any, FrozenSet, Pattern
 
+from core.acceleration import ratio
+from core.text.title_match import SPED_UP_RE, another_number, another_version, maybe_another_cut, names_apart
+
 RECORDING: Pattern[str] = re.compile(
     r"\b(live|acoustic|unplugged|remix|remixed|rmx|demo|instrumental|karaoke|"
     r"radio edit|radio version|single edit|album edit|extended|"
-    r"a\s?cappella|sped up|slowed|reverb|club mix|dub mix|vip mix)\b",
+    r"a\s?cappella|spee?d[\s-]*up|slowed|reverb|club mix|dub mix|vip mix)\b",
     re.IGNORECASE,
 )
 
@@ -33,12 +36,57 @@ DEDUP_3_6_1: Pattern[str] = re.compile(
 
 def version_words(title: str, pattern: Pattern[str] = RECORDING) -> FrozenSet[str]:
     """the version words ``title`` carries, lower-cased, spaces folded"""
-    return frozenset(" ".join(m.group(1).lower().split()) for m in pattern.finditer(title or ""))
+    return frozenset(" ".join(SPED_UP_RE.sub("sped up", m.group(1).lower()).split())
+                     for m in pattern.finditer(title or ""))
 
 
 def versions_differ(one: str, two: str, pattern: Pattern[str] = RECORDING) -> bool:
     """the two titles name different versions of a song"""
     return version_words(one, pattern) != version_words(two, pattern)
+
+
+def names_another_version(has: Any, title: Any) -> bool:
+    """``title`` is another recording's or edition's than ``has``: "Song" for
+    "Song (Instrumental)" (a playlist wanting the instrumental lost it, #2549),
+    "Song (X Remix)" or "Song 2" for "Song". a provider may spell a title
+    another way, it never makes another thing of the row"""
+    has, title = str(has or ""), str(title or "")
+    return bool(has and title) and (versions_differ(has, title) or another_version(has, title)
+                                    or another_number(has, title))
+
+
+_GUEST: Pattern[str] = re.compile(r"[\(\[]\s*(?:feat|ft|featuring|with)\b[^\)\]]*[\)\]]|\s(?:feat\.?|ft\.?|featuring)\s.*$",
+                                  re.IGNORECASE)
+_REMASTER: Pattern[str] = re.compile(r"\b(?:\d{4}\s+(?:digital(?:ly)?\s+)?)?remaster(?:ed)?(?:\s+\d{4})?\b", re.IGNORECASE)
+
+_EDITION: Pattern[str] = re.compile(
+    r"[\(\[][^\)\]]*\b(?:deluxe|expanded|edition|bonus|anniversary|explicit|reissue)\b[^\)\]]*[\)\]]", re.IGNORECASE)
+
+
+def renames(has: Any, title: Any) -> bool:
+    """would ``title`` give the row another name instead of spelling the one it
+    ``has``? A source corrects how a title is written, it never replaces it,
+    adds to it or takes from it: "Night Ferry" for "Harbour", the release with
+    both songs, "Harbour (Deep Mix)" or "Harbour Remixes". A guest, a
+    remaster and an edition ("(Deluxe)") are no other name, "Track 8" is none yet, and a title in another
+    script can't be told"""
+    from core.imports.reassign_album import is_placeholder_title
+    from core.matching.script_compat import is_cross_script_mismatch
+    has, title = str(has or ""), str(title or "")
+    if not (has and title) or is_placeholder_title(has) or is_cross_script_mismatch(has, title):
+        return False
+    one, other = (re.findall(r"\w+", _plain(_REMASTER.sub(" ", _EDITION.sub(" ", _GUEST.sub(" ", text)))))
+                  for text in (has, title))
+    if sorted(one) == sorted(other):
+        return False
+    return (names_another_version(has, title) or maybe_another_cut(has, title) or names_apart(has, title)
+            or ratio("".join(one), "".join(other)) < 0.85)
+
+
+def _plain(title: str) -> str:
+    """as typed on a keyboard without accents"""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", title.casefold()) if not unicodedata.combining(c))
 
 
 # a bracketed part, or a " - " tail, of a title

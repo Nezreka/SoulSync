@@ -104,6 +104,33 @@ def test_require_verified_keeps_its_own_message(tmp_path, monkeypatch):
     assert "require verified" in context["_acoustid_message"]
 
 
+# ── AcoustID could not be asked: a rate limit, an outage ────────────────────
+
+def test_only_verified_means_one_nobody_could_ask_about_is_held(tmp_path, monkeypatch):
+    """the switch says only verified files come in, and 39 of 40 unchecked ones
+    in one library had come in through a lookup that failed"""
+    triggers, context = _run(tmp_path, monkeypatch, actual=256.3, acoustid="error",
+                             profile={"acoustid_required": True})
+    assert triggers == ["acoustid_unverified"]
+    assert context["_acoustid_not_asked"] is True
+    assert "could not be asked" in context["_acoustid_message"]
+
+
+def test_without_the_switch_it_goes_in_for_review(tmp_path, monkeypatch):
+    from core.matching.verification_status import UNVERIFIED, status_for_import
+    triggers, context = _run(tmp_path, monkeypatch, actual=256.3, acoustid="error")
+    assert triggers == ["imported"]
+    assert status_for_import(context) == UNVERIFIED
+
+
+def test_a_check_that_breaks_is_held_too(tmp_path, monkeypatch):
+    def breaks(_context, **_k):
+        raise RuntimeError("no such column")
+    monkeypatch.setattr(import_pipeline, "get_import_clean_title", breaks)
+    triggers, _ = _run(tmp_path, monkeypatch, actual=256.3, profile={"acoustid_required": True})
+    assert triggers == ["acoustid_unverified"]
+
+
 def test_the_profile_switch_is_on_until_turned_off(tmp_path):
     from database.music_database import MusicDatabase
     db = MusicDatabase(str(tmp_path / "m.db"))
