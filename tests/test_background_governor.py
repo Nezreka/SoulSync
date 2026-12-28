@@ -348,3 +348,22 @@ def test_a_conversion_nobody_watches_does_not_hold_back_work(monkeypatch):
         return p.transcodes, p.cpu_transcodes
     idle, busy = sampled(0), sampled(1)
     assert busy == (idle[0] + 1, idle[1] + 1)
+
+
+@pytest.mark.parametrize("pressure,mode,waits", [
+    (Pressure(playing=1, cpu=10), "smart", False),
+    (Pressure(holders=["scan"]), "smart", False),
+    (Pressure(cpu_transcodes=1), "smart", True),
+    (Pressure(playing=1, cpu=95), "smart", True),
+    (Pressure(games=1), "smart", True),
+    (Pressure(cpu_transcodes=1, at=10), "smart", False),
+    (Pressure(cpu_transcodes=1), "always", False),
+])
+def test_scan_batches_yield_briefly_to_playback_without_waiting_on_themselves(monkeypatch, pressure, mode, waits):
+    monitor, _, _ = make(pressure, mode=mode)
+    monitor.refresh()
+    monkeypatch.setattr(governor, "current_governor", lambda: monitor)
+    sleeps = []
+    monkeypatch.setattr(governor.time, "sleep", sleeps.append)
+    governor.yield_scan_batch()
+    assert sleeps == ([0.05] if waits else [])

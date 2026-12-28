@@ -14204,7 +14204,9 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
                 except Exception:
                     logger.debug("Stream proxy on_error callback failed", exc_info=True)
 
-    return Response(_gen(), status=upstream.status_code, headers=passthrough)
+    response = Response(_gen(), status=upstream.status_code, headers=passthrough)
+    response.call_on_close(upstream.close)  # disconnected before iteration
+    return response
 
 
 def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False,

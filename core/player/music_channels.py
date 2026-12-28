@@ -156,13 +156,12 @@ def owned_where(conn, hide_explicit: bool = False) -> Tuple[str, str]:
     hides explicit music adds to it. its channels were built from every track
     all the same, so a kids profile's guide listed songs that were then
     refused when their turn came."""
-    from core.library2.sql_util import owned_sql, scope_visibility_sql
+    from core.library2.sql_util import owned_sql
 
-    where = [owned_sql("track", "t")]
-    visible = scope_visibility_sql("track", "t")
-    if visible:
-        where.append(visible)
-    owned = " AND ".join(where)
+    # owned_sql already includes the caller's scope and personal membership.
+    # Visibility is broader (owned OR wanted, plus unowned shared entries).
+    # Testing both repeated up to two file lookups per owned track.
+    owned = owned_sql("track", "t")
     clean = ""
     if hide_explicit:
         from core.subsonic.library import _has_overrides, track_explicit_sql
@@ -192,7 +191,8 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
         WHERE t.mood IS NOT NULL AND t.mood != '' AND {owned}
         GROUP BY t.album_id, t.mood
     """)  # noqa: S608
-    channels = plan([tuple(r) for r in albums], [tuple(r) for r in track_moods])
+    channels = plan(map(tuple, albums), map(tuple, track_moods))
+    del albums, track_moods
     # #2332: out of season, no christmas channel and no carols on the others
     from core.holiday_music import genres_say_holiday, policy
     holiday = policy()

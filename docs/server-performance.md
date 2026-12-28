@@ -38,3 +38,25 @@ For repeatable comparisons, use the same read-only database, profile, explicit f
 The web client requests a background job with `Prefer: respond-async` on `POST /api/database/backup` or `POST /api/video/backups`. Clients that omit the header still receive the completed result. On HTTP 202, append `/status/<job_id>` to the same path and poll with an authenticated admin GET. While `pending` is true, `stage` identifies the step. When available, `done` and `total` measure progress within that step. Read `result.success` at completion.
 
 The server keeps the latest eight jobs in memory across both libraries. Poll the same process that accepted the job. After a restart or missing status, check the backup list before starting another backup. The shared lock covers copying, verification, rotation and music companion backups. Scheduled and background copies can pause briefly under playback pressure in WAL mode. The extra pauses are capped at ten seconds per main database copy. The server log records stage durations, pause count and source WAL size after publication.
+
+## Sustained load
+
+Run `python -m scripts.benchmark_sustained --cycles 24 --days 31 --idle-seconds 2` in a fresh process. The script builds a temporary WAL database and verifies six snapshots while a second connection commits writes. It alternates the original pacing with a simulated idle governor and uses smaller steps to exercise the pauses. Compare the two sets of elapsed milliseconds on the same drive. Verification and write latency can dominate on slow storage.
+
+Each cycle then advances twelve synthetic channels through the requested number of calendar days, fills Discover with distinct responses, waits, and prints a JSON sample. Check the trend after the first cycle. The guide keeps at most eight days per channel. Discover keeps at most 256 shelf answers and 32 MiB of payloads across profiles. Process memory also includes allocator overhead, database mappings and other caches. This test exercises retention over simulated dates. It does not replicate months of real playback.
+
+The ownership benchmark in `scripts.benchmark_server` also compares mood grouping with and without the partial index for tagged tracks. On existing libraries the background backfill builds the index once. A library with more tagged tracks will have a larger index.
+
+## Investigating memory and playback
+
+Compare `track_resolve` with `track_response` on the normal stream route. The second timer includes preparing the response, conversion waits and opening the upstream request for a relay. It ends before the client plays the bytes. Measure time to first audio and stalls on the client with the same media, network and quality during both idle and busy periods.
+
+For a short investigation, use the admin memory endpoints in order. Start tracing with `GET /api/debug/memory/start`, exercise playback and refreshes, then sample `GET /api/debug/memory/report` after a busy period and again after an idle period. Finish with `GET /api/debug/memory/stop`. Tracing adds CPU and memory overhead. It stays off by default.
+
+Compare `process_start` and `process_now` for RSS, private memory where available, direct child processes, threads, cache counts and TCP totals including CLOSE_WAIT. Restricted systems can omit some fields. `tracer_mb` measures the tracer's own bookkeeping. A rise in RSS alone cannot identify a Python allocation or prove a leak.
+
+## Backup space and pacing
+
+A recent idle governor sample allows shorter pauses after fast WAL steps. The full pause remains on a busy or slow drive and when no sample is available. Music and video scans yield briefly between batches during playback pressure. A scan never waits on its own background hold.
+
+For rolling copies, compare sampled peak WAL bytes with the initial size. Free SQLite pages are space the database can reuse internally. They still count toward ordinary backup size. Cross-drive transfers can skip aligned zero runs in the destination file. Actual space savings depend on the filesystem and the data. The full logical size is still required by the preflight check, and verification reads back the entire file. No live database is vacuumed or rewritten to reclaim space.

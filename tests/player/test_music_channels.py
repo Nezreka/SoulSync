@@ -140,3 +140,32 @@ def test_a_profile_that_hides_explicit_music_gets_channels_without_it(tmp_path):
     assert "music-genre-hip-hop" in everything
     assert set(clean) == {"music-genre-jazz"}
     assert len(clean["music-genre-jazz"]["tracks"]) == 25
+
+def test_scope_membership_and_mood_index_preserve_order_and_counts(tmp_path, monkeypatch):
+    from core.library2 import schema
+    from core.library_scope import library_scope
+    from tests import lib2_seed
+
+    monkeypatch.setattr("core.library_scope.any_own_library_exists", lambda: True)
+    conn = lib2_seed.row_conn(str(tmp_path / "channels.db"))
+    schema.ensure_library_v2_schema(conn, run_backfills=False)
+    for owner in (None, 2, 3):
+        for i in range(24):
+            tid = lib2_seed.track(conn, "Band", "Album", f"{owner} take {i}", mood="Relaxed",
+                                  duration=180000, album_cols={"genres": json.dumps(["Jazz"])})
+            if owner:
+                conn.execute("UPDATE lib2_track_files SET owner_profile_id=? WHERE track_id=?", (owner, tid))
+    conn.commit()
+    with library_scope(2):
+        before = mc.read(conn)
+        assert schema._ensure_track_mood_index(conn.cursor())
+        assert not schema._ensure_track_mood_index(conn.cursor())
+        assert mc.read(conn) == before
+    for scope, prefix in [(2, "2 "), (3, "3 "), ("shared", "None ")]:
+        with library_scope(scope):
+            channels = mc.read(conn)
+        assert channels
+        for channel in channels:
+            assert channel["count"] == 24
+            assert all(t[1].startswith(prefix) for t in channel["tracks"])
+    conn.close()

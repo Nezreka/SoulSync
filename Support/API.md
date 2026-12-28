@@ -1171,7 +1171,7 @@ The copies live in `player-cache/songs` beside the music database (`SOULSYNC_SON
 - `POST /api/player/cast-token` for such a track gives `content_type` of the copy, and `cast-stream` sends it.
 - The converting settings below carry `song_cache: {bytes, songs, gb, gb_range}`; `PUT` takes `song_cache_gb` (1-500). `POST /api/player/converting/song-cache/clear` (admin) empties it and answers like the GET, plus `cleared`.
 
-Refusals are `{error, message}`: `403 restricted` for something over the profile's limits, `404` for something not in the library or without a file. Podcast episodes don't come here: they stream from the feed's host through the podcast side's audio proxy.
+Refusals are `{error, message}`: `403 restricted` for something over the profile's limits, `404` for something not in the library or without a file. Podcast episodes don't come here: they stream from the feed's host through the podcast side's audio proxy. `GET /api/podcasts/show?url=<feed>` is a show with its episodes; a page that lists shows adds `limit=<n>` (the newest n, plus any this profile is part way through) and `brief=1` (no notes, descriptions as plain text up to 300 characters, an episode's picture only when it isn't the show's), since a whole feed can be several MB.
 
 #### Converting video for a browser
 

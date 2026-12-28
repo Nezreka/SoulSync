@@ -78,17 +78,40 @@ def _shelf_database():
         return None
 
 
-def _store_shelf(key, resp, warmed):
+# A TTL alone leaves every profile, query and generation resident until
+# expiry. Bound both payload bytes and the number of keys held per process.
+_MAX_SHELVES = 256
+_MAX_SHELF_BYTES = 32 * 1024 * 1024
+
+
+def shelf_counts():
+    with _discover_shelf_guard:
+        return {"shelves": len(_DISCOVER_SHELF_CACHE),
+                "shelf_bytes": sum(len(v[1][0]) for v in _DISCOVER_SHELF_CACHE.values()),
+                "shelf_builds": len(_discover_shelf_builds)}
+
+
+def _remember_shelf(key, answer):
     now = time.time()
+    cache = _DISCOVER_SHELF_CACHE
+    with _discover_shelf_guard:
+        cache.pop(key, None)
+        for stale in [k for k, v in cache.items() if v[0] <= now]:
+            del cache[stale]
+        size = len(answer[0])
+        if size > _MAX_SHELF_BYTES:
+            return
+        size += sum(len(v[1][0]) for v in cache.values())
+        while cache and (len(cache) >= _MAX_SHELVES or size > _MAX_SHELF_BYTES):
+            size -= len(cache.pop(next(iter(cache)))[1][0])
+        cache[key] = (now + _DISCOVER_SHELF_TTL_S, answer)
+
+
+def _store_shelf(key, resp, warmed):
     if resp.status_code != 200:
         return
-    # keys now carry a generation/source id, so old ones become
-    # unreachable rather than overwritten. drop the expired ones
-    # instead of letting them accumulate for the process's life.
-    for stale in [k for k, v in list(_DISCOVER_SHELF_CACHE.items()) if v[0] <= now]:
-        _DISCOVER_SHELF_CACHE.pop(stale, None)
     answer = (resp.get_data(), resp.status_code, resp.content_type)
-    _DISCOVER_SHELF_CACHE[key] = (now + _DISCOVER_SHELF_TTL_S, answer)
+    _remember_shelf(key, answer)
     if warmed:
         # only what the warmer asks for: it asks again, so a kept answer is
         # replaced soon after it is served
@@ -101,13 +124,14 @@ def shelf_key(name, path, profile_id, extra, language):
     return (name, path, profile_id, extra, language, _SHELF_FORMAT)
 
 
-def _kept_shelf(key):
+def _kept_shelf(key, *, remember=True):
     """The warmer's last answer, from before a restart or a late sweep."""
     kept = shelf_store.load(_shelf_database(), f"shelf_{key[0]}", key)
     if not kept:
         return None
     answer = (kept[0].encode("utf-8"), kept[1], kept[2])
-    _DISCOVER_SHELF_CACHE[key] = (time.time() + _DISCOVER_SHELF_TTL_S, answer)
+    if remember:
+        _remember_shelf(key, answer)
     return answer
 
 
@@ -123,29 +147,43 @@ def _discover_shelf_cache(key_extra=None):
             key = shelf_key(fn.__name__, request.full_path, get_current_profile_id(), extra,
                             _request_language())
             from core.discovery.warm_refresh import refreshing
-            if refreshing():
-                resp = make_response(fn(*args, **kwargs))
-                _store_shelf(key, resp, warmed=True)
-                return resp
+            warm = refreshing()
 
             def cached():
                 hit = _DISCOVER_SHELF_CACHE.get(key)
-                answer = hit[1] if hit and time.time() < hit[0] else None
-                return answer and Response(answer[0], status=answer[1], content_type=answer[2])
+                return hit[1] if hit and time.time() < hit[0] else None
 
-            found = cached()
-            if found:
-                return found
+            def reply(answer):
+                return Response(answer[0], status=answer[1], content_type=answer[2])
+
+            # A valid answer stays available throughout the warm refresh.
+            initial = cached()
+            if initial and not warm:
+                return reply(initial)
             with _discover_shelf_guard:
                 building = _discover_shelf_builds.setdefault(key, [threading.Lock(), 0])
                 building[1] += 1
             try:
+                if not warm and building[0].locked():
+                    # After a restart, a sweep can already be rebuilding a
+                    # shelf that has a valid disk copy. Do not queue readers
+                    # behind it or overwrite a just-refreshed memory entry.
+                    kept = _kept_shelf(key, remember=False)
+                    if kept:
+                        return reply(cached() or kept)
                 with building[0]:
-                    found = cached() or (_kept_shelf(key) and cached())
-                    if found:
-                        return found
+                    found = cached()
+                    if warm:
+                        # Refresh even inside the TTL, except when a concurrent
+                        # builder already supplied a fresh answer.
+                        if found and found is not initial:
+                            return reply(found)
+                    else:
+                        found = found or _kept_shelf(key)
+                        if found:
+                            return reply(found)
                     resp = make_response(fn(*args, **kwargs))
-                    _store_shelf(key, resp, warmed=False)
+                    _store_shelf(key, resp, warmed=warm)
                     return resp
             finally:
                 with _discover_shelf_guard:
@@ -165,11 +203,12 @@ def invalidate_discover_shelf_cache(prefix=None):
     exactly like curation having done nothing.
     """
     shelf_store.drop(_shelf_database(), "shelf_*" if prefix is None else f"shelf_{prefix}")
-    if prefix is None:
-        _DISCOVER_SHELF_CACHE.clear()
-        return
-    for key in [k for k in _DISCOVER_SHELF_CACHE if k[0] == prefix]:
-        _DISCOVER_SHELF_CACHE.pop(key, None)
+    with _discover_shelf_guard:
+        if prefix is None:
+            _DISCOVER_SHELF_CACHE.clear()
+            return
+        for key in [k for k in _DISCOVER_SHELF_CACHE if k[0] == prefix]:
+            _DISCOVER_SHELF_CACHE.pop(key, None)
 
 
 def _discover_bylt_key():

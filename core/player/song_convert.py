@@ -499,6 +499,11 @@ _probe_locks = weakref.WeakValueDictionary()
 _probe_guard = threading.Lock()
 
 
+def cache_counts() -> Dict[str, int]:
+    with _lock:
+        return {"song_probes": len(_memo), "song_conversions": len(_running)}
+
+
 def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
     """the file's facts: from memory, the index, or one ffprobe. a file
     ffprobe can't read is remembered as such (codec ''), so it isn't probed
@@ -532,9 +537,13 @@ def _load_facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts
         if old_key and old_key != key:
             # the file changed: its old copy is no use to anyone
             _drop_key(old_key)
-    if len(_memo) >= MEMO_SIZE:
-        _memo.clear()
-    _memo[path] = (size, mtime_ns, facts)
+    # Evict only the oldest probe. Clearing the entire memo here forced
+    # unrelated playing songs back through the on-disk index on a seek.
+    with _probe_guard:
+        _memo.pop(path, None)
+        if len(_memo) >= MEMO_SIZE:
+            _memo.pop(next(iter(_memo)))
+        _memo[path] = (size, mtime_ns, facts)
     return facts
 
 
@@ -610,6 +619,7 @@ def start(song: Song) -> Optional[_Job]:
 
 # how much of a song is read at once, ahead of ffmpeg
 PIECE = 8 * 1024 * 1024
+_readers = threading.BoundedSemaphore(JOBS)
 
 
 def _read_ahead(path: str, stop: threading.Event) -> None:
@@ -617,6 +627,10 @@ def _read_ahead(path: str, stop: threading.Event) -> None:
     it in memory. ffmpeg asks for a little at a time, and on a drive that's
     busy (a share scan, downloads) every ask waits in line: a song took 30
     seconds and more to start, read like this it takes 8"""
+    # A blocked read on a network share may outlive the conversion. Keep
+    # these optional reads bounded without queuing playback behind them.
+    if not _readers.acquire(blocking=False):
+        return
     try:
         piece = bytearray(PIECE)
         with open(path, "rb", buffering=0) as f:
@@ -624,6 +638,8 @@ def _read_ahead(path: str, stop: threading.Event) -> None:
                 pass
     except OSError:
         pass  # ffmpeg says what's wrong with it
+    finally:
+        _readers.release()
 
 
 _ORIG_RUN = subprocess.run

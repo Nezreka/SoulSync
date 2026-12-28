@@ -70,13 +70,23 @@ def people_busy(now: Optional[float] = None) -> bool:
 
 def wait_for_quiet(max_wait: float = BUSY_WAIT_SECONDS, sleep=time.sleep,
                    clock=time.monotonic) -> bool:
-    """wait while a person's request is in flight; True when it went quiet"""
-    deadline = clock() + max_wait
-    while people_busy(clock()):
-        if clock() >= deadline:
+    """Wait briefly for foreground requests and playback pressure to subside."""
+    from core.background_work.governor import HEAVY, SAMPLE_SECONDS, current_governor
+    monitor = current_governor()
+    start = clock()
+    while True:
+        now = clock()
+        # A long conversion must not add the full page wait to every shelf.
+        # Give it one governor sampling interval between requests.
+        if people_busy(now):
+            budget = max_wait
+        elif monitor and monitor.pressed(HEAVY):
+            budget = min(max_wait, SAMPLE_SECONDS)
+        else:
+            return True
+        if now - start >= budget:
             return False
         sleep(BUSY_POLL_SECONDS)
-    return True
 
 
 def recently_seen(now: Optional[float] = None) -> set:

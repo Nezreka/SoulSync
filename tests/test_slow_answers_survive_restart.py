@@ -156,3 +156,70 @@ def test_a_database_that_is_gone_leaves_the_shelf_to_answer(shelf, monkeypatch):
     assert ask(warmer=True) == 2
     routes.invalidate_discover_shelf_cache()
     assert ask() == 3
+
+def test_shelf_budget_survives_renewals_and_oversized_reads(shelf, monkeypatch):
+    ask, _ = shelf
+    monkeypatch.setattr(routes, "_MAX_SHELVES", 2)
+    for n in range(8):
+        assert ask(path=f"/shelf?q={n}") == n + 1
+    assert routes.shelf_counts()["shelves"] == 2
+    monkeypatch.setattr(routes, "_MAX_SHELF_BYTES", 1)
+    assert ask(warmer=True) == 9
+    _restart()
+    # Over-budget answers on disk are still usable without retaining them.
+    assert ask() == 9
+    assert routes.shelf_counts()["shelf_bytes"] == 0
+
+
+def test_a_warming_shelf_shares_cold_work_and_keeps_serving_valid_hits(shelf, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    ask, calls = shelf
+    entered, release = threading.Event(), threading.Event()
+    store = routes._store_shelf
+
+    def hold(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return store(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "_store_shelf", hold)
+    with ThreadPoolExecutor(2) as pool:
+        for cold in (True, False):
+            entered.clear()
+            release.clear()
+            warming = pool.submit(ask, True)
+            try:
+                assert entered.wait(5)
+                client = pool.submit(ask)
+                if not cold:
+                    assert client.result(timeout=3) == 1
+            finally:
+                release.set()
+            assert warming.result() == (1 if cold else 2)
+            assert client.result() == 1
+    assert ask() == len(calls) == 2
+    assert routes.shelf_counts()["shelf_builds"] == 0
+
+def test_a_slow_refresh_after_restart_does_not_block_a_kept_shelf(shelf, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    ask, _ = shelf
+    assert ask(warmer=True) == 1
+    _restart()
+    entered, release = threading.Event(), threading.Event()
+    store = routes._store_shelf
+
+    def hold(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return store(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "_store_shelf", hold)
+    with ThreadPoolExecutor(2) as pool:
+        warming = pool.submit(ask, True)
+        try:
+            assert entered.wait(5)
+            assert pool.submit(ask).result(timeout=3) == 1
+        finally:
+            release.set()
+        assert warming.result() == 2
+    assert ask() == 2

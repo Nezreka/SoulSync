@@ -10,7 +10,7 @@ from time import perf_counter
 
 _lock = Lock()
 _samples = {name: deque(maxlen=256) for name in (
-    "track_resolve", "song_probe", "song_slot", "song_ffmpeg", "song_hit", "song_wait",
+    "track_resolve", "track_response", "song_probe", "song_slot", "song_ffmpeg", "song_hit", "song_wait",
     "guide_inputs", "guide_fingerprint", "guide_schedule", "guide_build", "channel_build", "channel_timeout",
     "hls_hit", "hls_miss", "hls_session", "hls_wait", "hls_store",
 )}

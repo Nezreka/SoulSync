@@ -570,7 +570,10 @@ def _probe_rows(database, rows, total, *, progress, stats,
 
     pending: list = []
     unresolved: List[Dict[str, Any]] = []
+    from core.background_work.governor import yield_scan_batch
     for i, row in enumerate(rows):
+        if i and i % 64 == 0:
+            yield_scan_batch()
         if progress and i % 25 == 0:
             progress("scan", i, total)
         if len(pending) >= _OBSERVATION_FLUSH_BATCH:
