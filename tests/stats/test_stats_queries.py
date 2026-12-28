@@ -490,6 +490,34 @@ def test_get_top_tracks_enriches_with_album_thumb(db, fix_url, monkeypatch):
     assert result[0]['album_id'] == alb
 
 
+@pytest.mark.parametrize("played_as, wanted", [
+    ("Ada, Bo, Cy", "own"),      # the song's artist line, as a play is written down
+    ("Bo", "own"),               # somebody on it
+    ("Ada", "album"),            # the album's own artist wins over a credit
+])
+def test_a_song_by_several_people_is_found(db, fix_url, monkeypatch, played_as, wanted):
+    """its card had no cover in your top songs and did nothing"""
+    from core.stats.enrich import enrich_stats_items
+    monkeypatch.setattr("core.metadata.normalize_image_url", fix_url)
+    ada, bo = _seed_artist(db, "Ada"), _seed_artist(db, "Bo")
+    label = _seed_artist(db, "A label")
+    song = _seed_track(db, _seed_album(db, label, "Remixes", thumb="own"), label, "Away", file_path="/m/1.flac")
+    _seed_track(db, _seed_album(db, ada, "Solo", thumb="album"), ada, "Away", file_path="/m/2.flac")
+    _seed_track(db, _seed_album(db, ada, "Else", thumb="else"), ada, "Away (Live)", file_path="/m/3.flac")
+    _lib2(db, "UPDATE lib2_tracks SET track_artist = 'Ada, Bo, Cy' WHERE id = ?", (song,))
+    for who in (ada, bo):
+        _lib2(db, "INSERT INTO lib2_track_artists (track_id, artist_id) VALUES (?, ?)", (song, who))
+
+    monkeypatch.setattr(db, "get_top_tracks", lambda *a, **kw: [{'name': 'Away', 'artist': played_as}])
+    live = queries.get_top_tracks(db, fix_url, time_range='all', limit=10)[0]
+    kept = {'top_tracks': [{'name': 'Away', 'artist': played_as}, {'name': 'Away', 'artist': 'Dee'}]}
+    enrich_stats_items(db, kept)
+    for found in (live, kept['top_tracks'][0], queries.resolve_track(db, fix_url, "Away", played_as)):
+        assert found['image_url'] == f"FIXED::{wanted}"
+        assert (found['id'] == song) == (wanted == "own")
+    assert 'id' not in kept['top_tracks'][1]
+
+
 def test_get_top_tracks_unmatched_record_passed_through(db, fix_url, monkeypatch):
     monkeypatch.setattr(db, "get_top_tracks", lambda tr, lim, profile_id=None: [{'name': 'Phantom', 'artist': 'Nobody'}])
     result = queries.get_top_tracks(db, fix_url, time_range='all', limit=10)

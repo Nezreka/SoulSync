@@ -9,6 +9,8 @@ install (fresh, or just restarted) least able to explain why.
 
 from __future__ import annotations
 
+import json
+
 from utils.logging_config import get_logger
 
 logger = get_logger("stats_enrich")
@@ -220,9 +222,40 @@ def enrich_stats_items(db, cache):
                 for row in cursor.fetchall():
                     track_rows.setdefault((_fold(row[0]), row[1]), row)
 
+            # a song by several names ("Ada, Bo") or on a sampler: the artist
+            # of the album isn't who the play names, the song's own line is
+            others = sorted({
+                _sqlite_fold(t.get('name')) for t in top_tracks
+                if t.get('name') and t.get('artist')
+                and (_fold(t.get('name')), _name_key(t.get('artist'))) not in track_rows
+            })
+            by_credit = {}
+            for i in range(0, len(others), 500):
+                sub = others[i:i + 500]
+                cursor.execute(
+                    f"""
+                    SELECT t.title, t.track_artist,
+                           al.image_url, t.id,
+                           COALESCE(ar.canonical_artist_id, ar.id), al.id,
+                           (SELECT json_group_array(credit.name_key) FROM lib2_track_artists ta
+                              JOIN lib2_artists credit ON credit.id = ta.artist_id
+                             WHERE ta.track_id = t.id)
+                    FROM lib2_tracks t
+                    JOIN lib2_albums al ON al.id = t.album_id
+                    JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                    WHERE LOWER(t.title) IN ({','.join(['?'] * len(sub))})
+                    ORDER BY t.id
+                    """,
+                    sub,
+                )
+                for row in cursor.fetchall():
+                    for who in (_name_key(row[1]), *json.loads(row[6] or '[]')):
+                        if who:
+                            by_credit.setdefault((_fold(row[0]), who), row)
+
             for track in top_tracks:
                 key = (_fold(track.get('name')), _name_key(track.get('artist')))
-                r = track_rows.get(key)
+                r = track_rows.get(key) or by_credit.get(key)
                 if r:
                     track['image_url'] = _fix_image(r[2]) or None
                     track['id'] = r[3]
