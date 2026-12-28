@@ -51,6 +51,7 @@ ERROR_WORDS = {
     "no_pool_configured": "the catalog pool is not set up on the MetaSync node yet",
     "metasync_not_configured": "MetaSync isn't set up on this server yet",
     "node_unreachable": "MetaSync didn't answer",
+    "no_catalog": "the catalog takes a newer MetaSync than this one",
 }
 
 
@@ -67,6 +68,7 @@ def _err(answer: Dict[str, Any]) -> str:
 LEGACY_WORDS = ("This link was made before catalog publishing existed. "
                 "Turn it for a new link once (Settings, Shared links, New link), then publish again.")
 NOT_CONFIGURED = "metasync_not_configured"
+NO_CATALOG = "no_catalog"
 TAKING_DOWN = "it's being taken out"
 
 
@@ -123,6 +125,10 @@ def _call(config: Any, method: str, path: str, *, timeout: Any = TIMEOUT,
     try:
         parsed = resp.json()
     except ValueError:
+        # a node from before the catalog has no such address and answers with
+        # a page: 404, or 400 for a post. one that has it always says json
+        if resp.status_code in (400, 404):
+            return False, {"error": NO_CATALOG}
         parsed = {}
     if not isinstance(parsed, dict):
         parsed = {"value": parsed}
@@ -327,11 +333,14 @@ def _take_down(db, config_manager: Any, profile_id: int, playlist_id: int, *,
                timeout: Any = WRITE_TIMEOUT) -> Dict[str, Any]:
     """out of the catalog, and it stays wanted out: what can't be taken
     down now is tried again every day (refresh_published)"""
+    prior = for_playlist(db, profile_id, playlist_id)
     # written down first: a push on its way sees it and takes itself back.
     # the stored URL goes with the listing: it carries the token
     _save(db, profile_id, playlist_id, published=False, share_url=None, last_error=TAKING_DOWN)
     ok, answer = unpublish_entry(config_manager, entry_key(profile_id, playlist_id), timeout=timeout)
-    if not ok:
+    # a node without a catalog can't have put it in one
+    never_in = answer.get("error") == NO_CATALOG and not (prior or {}).get("last_published_at")
+    if not ok and not never_in:
         return _save(db, profile_id, playlist_id, published=False, share_url=None, last_error=_err(answer))
     with db._get_connection() as conn:
         conn.execute("DELETE FROM playlist_catalog WHERE profile_id = ? AND playlist_id = ? AND published = 0",
@@ -400,6 +409,6 @@ def refresh_published(db, config_manager: Any) -> None:
         logger.debug("catalog refresh failed", exc_info=True)
 
 
-__all__ = ["CatalogError", "LEGACY_WORDS", "NOT_CONFIGURED", "build_payload", "configured",
+__all__ = ["CatalogError", "LEGACY_WORDS", "NOT_CONFIGURED", "NO_CATALOG", "build_payload", "configured",
            "ensure_tables", "entry_key", "for_playlist", "profile_deleted", "public_address", "publish_entry", "refresh_published",
            "search_catalog", "set_published", "state_of", "sync_playlist", "unpublish_entry"]

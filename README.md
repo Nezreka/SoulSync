@@ -338,7 +338,7 @@ It shows the playlist as it is now, so a song you add today is there today. In *
 
 ### Publish a playlist to the catalog
 
-With MetaSync connected, a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
+With MetaSync connected (a version that has the catalog), a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
 
 To find one, open **Music > Playlists > Catalog** in the player and search by playlist, person, artist or song.
 

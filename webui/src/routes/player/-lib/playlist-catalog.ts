@@ -35,7 +35,7 @@ export interface CatalogSearch {
   configured: boolean;
   results: CatalogEntry[];
   /** set when the node could not be reached: the search failed, the
-   * catalog is not empty */
+   * catalog is not empty. no_catalog: this metasync is from before it */
   error?: string | null;
 }
 

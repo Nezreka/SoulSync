@@ -2,7 +2,7 @@
 
 **Skins.** 47 looks for Now Playing on the web, 15 of them a whole player: a desktop from 1995, a pocket player with a click wheel, a stack of hi-fi. Make one and share it on your server.
 
-**Together.** A jukebox where one device plays and everybody picks, guests by link without an account, playlists you can share, and playlists you can follow from someone else's SoulSync.
+**Together.** A jukebox where one device plays and everybody picks, guests by link without an account, playlists you can share, and playlists you can follow from someone else's SoulSync. A catalog to find them in opens with the next MetaSync.
 
 **Music.** DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994).
 
@@ -18,6 +18,6 @@
 
 **Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
 
-**Fixes.** #3004 to #3105. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1 and @imanhaikal for PRs, and everyone who reported.
+**Fixes.** #3004 to #3107. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1 and @imanhaikal for PRs, and everyone who reported.
 
 With Android app 1.0.27 and Roku 0.3.27. Full notes on GitHub.

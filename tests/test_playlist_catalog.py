@@ -192,6 +192,37 @@ def test_node_failure_records_last_error_and_the_intent_stands(db, shelf, monkey
     assert state["published"] is True and state["last_error"] == "MetaSync didn't answer"
 
 
+class _OldNode(Node):
+    """a node from before the catalog: a page for an address it doesn't know"""
+
+    def __call__(self, method, url, **kw):
+        super().__call__(method, url, **kw)
+        old = _Resp(404 if method == "GET" else 400)
+        old.json = lambda: json.loads("<!doctype html>")
+        return old
+
+
+def test_an_older_metasync_is_named_as_that(db, shelf, monkeypatch):
+    _link(db, shelf)
+    cfg = _config()
+    monkeypatch.setattr(CAT.requests, "request", _OldNode())
+    state = CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    assert state["published"] is True and "newer MetaSync" in state["last_error"]
+    assert CAT.search_catalog(cfg, "road", 25, 0) == (False, {"error": "no_catalog"})
+    # it never got in, so there's nothing to take out
+    state = CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], False)
+    assert state == {"published": False, "last_error": None}
+
+
+def test_one_that_got_in_is_not_forgotten_by_an_older_metasync(db, shelf, node, monkeypatch):
+    _link(db, shelf)
+    cfg = _config()
+    CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], True, origin="https://me.example")
+    monkeypatch.setattr(CAT.requests, "request", _OldNode())
+    state = CAT.set_published(db, cfg, shelf["pid"], shelf["playlist_id"], False)
+    assert state["published"] is False and "newer MetaSync" in state["last_error"]
+
+
 def test_no_metasync_no_intent(db, shelf, node):
     _link(db, shelf)
     with pytest.raises(CAT.CatalogError) as e:

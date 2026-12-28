@@ -1404,7 +1404,7 @@ A playlist link from someone else's SoulSync, followed by a profile here. Needs 
 Playlists published to MetaSync, for anyone with a SoulSync server to find. For someone signed in: a device's token does neither.
 
 - `POST /api/playlist-catalog/publish` with `{playlist_id, published}`: your own playlist, in or out. Needs `share.links`, and going in needs a live link. `{catalog: {published, last_error}}`. `last_error` is what the last try ran into; it's tried again every day, and with `published` false it may still be listed until then. `409 no_live_link`, `409 legacy_link` (made before 3.7.6: rotate it once), `409 no_origin` (this server has no address outside), `400 metasync_not_configured`.
-- `GET /api/playlist-catalog/search?q=&limit=&offset=`: `{configured, results: [{entry_key, publisher_fingerprint, name, description, owner_name, server_name, mode, track_count, tracks, share_url, published_at, updated_at, already_followed, from_here}], error?}`. Needs `music.access`. Follow one with its `share_url` (above).
+- `GET /api/playlist-catalog/search?q=&limit=&offset=`: `{configured, results: [{entry_key, publisher_fingerprint, name, description, owner_name, server_name, mode, track_count, tracks, share_url, published_at, updated_at, already_followed, from_here}], error?}`. `error: "no_catalog"`: this MetaSync is older than the catalog. Needs `music.access`. Follow one with its `share_url` (above).
 - In `GET /api/share-links`, a playlist link has `catalog`, the same `{published, last_error}`. Ending the link takes the playlist out for good; a new address (`rotate`) keeps it in.
 
 #### Album order

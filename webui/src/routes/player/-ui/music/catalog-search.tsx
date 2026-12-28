@@ -141,6 +141,10 @@ export function CatalogSearch() {
           The catalog comes through MetaSync. An admin can connect it in Settings, under
           Connections, MetaSync.
         </Empty>
+      ) : found.data?.error === 'no_catalog' ? (
+        <Empty title="Your MetaSync doesn't have the catalog yet">
+          It comes with a newer version of MetaSync. An admin can update it.
+        </Empty>
       ) : found.data?.error ? (
         <Empty title="Couldn't reach the catalog">
           The MetaSync node didn't answer, so nothing could be searched. Try again in a moment.

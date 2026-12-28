@@ -117,6 +117,14 @@ describe('Catalog search', () => {
     expect(screen.queryByText(/Nothing in the catalog by that name/)).toBeNull();
   });
 
+  it('says an older metasync has no catalog, not that it is down', async () => {
+    search = { configured: true, results: [], error: 'no_catalog' };
+    wrap(<CatalogSearch />);
+    await ask();
+    expect(await screen.findByText(/Your MetaSync doesn't have the catalog yet/)).toBeTruthy();
+    expect(screen.queryByText(/Try again in a moment/)).toBeNull();
+  });
+
   it('points at the metasync settings when no node is configured', async () => {
     search = { configured: false, results: [] };
     wrap(<CatalogSearch />);
