@@ -231,3 +231,68 @@ def test_it_says_what_this_profile_may_change(mdb):
     p = mdb.get_mirrored_playlist(mine)
     assert P.may_change(p, collab.EDITOR) == {"songs": True, "playlist": False}
     assert P.may_change(p, collab.VIEWER) == {"songs": False, "playlist": False}
+
+
+def test_concurrent_matches_share_work_but_isolate_strict_and_clean_reads(mdb, lib, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    started, release, joined = (threading.Event() for _ in range(3))
+    real = L.Library.find_tracks
+    calls = []
+
+    def find(self, wanted):
+        calls.append(wanted)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(10)
+        return real(self, wanted)
+
+    original = P._match_reads.lead_or_join
+
+    def enter(key, fn, timeout):
+        if P._match_reads.running(key):
+            joined.set()
+        return original(key, fn, timeout)
+
+    monkeypatch.setattr(L.Library, "find_tracks", find)
+    monkeypatch.setattr(P._match_reads, "lead_or_join", enter)
+    rows = [{"track_name": "Geyser", "artist_name": "Mitski"}]
+
+    def read(strict=False, clean=False):
+        return P._matched(mdb, rows, scope="shared", hide_explicit=clean, playlist_id=2, strict=strict)
+
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            first = pool.submit(read)
+            assert started.wait(10)
+            second = pool.submit(read)
+            assert joined.wait(10)
+            assert len(calls) == 1
+            assert read(clean=True)[0] == [lib["Geyser"]]
+            assert read(strict=True)[0] == [lib["Geyser"]]
+        finally:
+            release.set()
+        assert first.result() == second.result()
+        assert first.result()[0] == [lib["Geyser"]]
+    assert len([w for w in calls if w]) == 3
+
+
+def test_failed_match_retries_and_large_metadata_is_not_retained(mdb, lib, monkeypatch):
+    rows = [{"track_name": "Geyser", "artist_name": "Mitski", "extra_data": "x" * 100000}]
+    real = L.Library.find_tracks
+
+    def fail(*args):
+        raise RuntimeError("temporary")
+
+    def read():
+        return P._matched(mdb, rows, scope="shared", hide_explicit=False, playlist_id=2)
+
+    monkeypatch.setattr(L.Library, "find_tracks", fail)
+    assert read()[0] == [None]
+    assert not P._matches
+    monkeypatch.setattr(L.Library, "find_tracks", real)
+    assert read()[0] == [lib["Geyser"]]
+    assert len(repr(next(iter(P._matches)))) < 2000
+    rows[0]["track_name"] = "missing"
+    assert read()[0] == [None]

@@ -71,3 +71,25 @@ def test_a_song_that_arrives_moves_only_itself(tmp_path):
     new = lib2_seed.track(c, "Late", "Arrival", "New song", owned=True)
     after = shuffle_song_ids(c, count=20, seed="music|Mon Dec 21 2026")
     assert [i for i in after if i != new] == before[:len(after) - (new in after)]
+
+
+def test_guide_rows_match_full_rows_without_copy_counts(tmp_path):
+    from core.library2.queries import guide_song_rows
+    from core.player.guide.assembly import music_pool_tracks
+    c, have, _ = _library(tmp_path)
+    try:
+        c.execute("UPDATE lib2_tracks SET track_artist='Guest' WHERE id % 2 = 1")
+        assert guide_song_rows(c, []) == []
+        for seed in ("today", "tomorrow"):
+            ids = shuffle_song_ids(c, count=30, seed=seed)
+            assert set(ids) <= have
+            expected = music_pool_tracks(song_rows(c, ids))
+            seen = []
+            c.set_trace_callback(seen.append)
+            rows = guide_song_rows(c, ids)
+            c.set_trace_callback(None)
+            assert music_pool_tracks(rows) == expected
+            assert len(seen) == 1 and "lib2_track_files" not in seen[0]
+            assert set(rows[0]) == {"id", "title", "artist_name", "duration", "album_id"}
+    finally:
+        c.close()

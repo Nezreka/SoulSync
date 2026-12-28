@@ -173,6 +173,12 @@ _match_reads = SingleFlight("playlist-match")
 _match_lock = threading.Lock()
 
 
+def cache_counts() -> Dict[str, int]:
+    with _match_lock:
+        return {"playlists": len(_matches),
+                "rows": sum(len(value[0]) for _, value in _matches.values())}
+
+
 def _forget_matches() -> None:
     with _match_lock:
         _matches.clear()

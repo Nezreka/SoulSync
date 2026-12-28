@@ -114,7 +114,10 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
 
     for p in picked:
         detail = answers.get(f"/api/player/playlists/{p['id']}") or {}
-        songs = ((detail.get("playlist") or {}).get("songs")) or []
+        # The guide retains these inputs for previews. Exclude image URLs,
+        # edit keys and other metadata that never reaches a channel.
+        songs = [{field: song.get(field) for field in ("track_id", "title", "artist", "duration_ms", "album_id")}
+                 for song in ((detail.get("playlist") or {}).get("songs") or [])]
         out["playlists"].append({"id": p["id"], "name": p.get("name"), "songs": songs})
     if pool_path:
         out["music_pool"] = (answers.get(pool_path) or {}).get("songs") or []
@@ -338,6 +341,16 @@ def stale(who: Optional[str] = None) -> None:
                 st["dirty"] = now
                 # a build already reading the inputs may have read them before the change
                 st["again"] = True
+
+
+def cache_counts() -> Dict[str, int]:
+    """Cheap process-local counts to compare with memory across idle periods."""
+    with _lock:
+        guides = [st["built"] for st in _state.values() if st.get("built")]
+        return {"guides": len(guides),
+                "channels": sum(len(g.get("channels", ())) for g in guides),
+                "scheduled_channels": sum(len(g.get("days", ())) for g in guides),
+                "building": sum(_alive(st) for st in _state.values())}
 
 
 def _let_go(now: float) -> None:
