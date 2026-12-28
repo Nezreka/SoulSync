@@ -132,6 +132,8 @@ Click the sidebar player to open the **Now Playing modal** — a full-screen exp
 
 ![Now Playing view with large album art and ambient glow](player-nowplaying.jpg)
 
+**The manager and the web player share the sound.** Music you started in the manager plays on when you open the player (\`/player\`) and has its controls in the bar at the bottom there. Music from the player plays on when you go back, in a small player at the bottom of the manager. Only one of them plays at a time: start a show or a song on one side and the other side stops. **Back to SoulSync** takes you to the page you opened the player from. A film or episode stops when you leave the player and keeps your place.
+
 **Visuals** move to the music behind Now Playing: eighteen of them, in the sidebar player's **Settings** tab and under the visuals button of the web player. **V** goes to the next one.
 
 **MilkDrop** is one of them, the Winamp classic with 470 presets. It moves to another preset by itself on the beat: every 15 or 30 seconds, every minute, with each song, or never. **H** is the next preset and **Shift+H** the one before. Mark the ones you like and turn on **Only favourites** to stay with those. It's downloaded the first time you pick it (about 0.8 MB) and needs WebGL 2; without that you see Aurora. Some presets flash, so pick another visual if that bothers you. With reduced motion on it runs slower and calmer.
@@ -392,7 +394,7 @@ Nothing shows in a private session, or for songs from a playlist that doesn't co
 | \`M\` | Mute / Unmute |
 | \`Escape\` | Close Now Playing modal |
 
-With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page.
+With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page. In the player (\`/player\`) the keys are for what plays in the player.
 
 **Media Session API** — SoulSync integrates with your OS media controls (lock screen, system tray) for play/pause, next/previous, and seek.
 `

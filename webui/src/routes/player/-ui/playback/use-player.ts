@@ -6,6 +6,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { joinPage } from '@/features/playback/one-at-a-time';
 import { visiting } from '@/platform/share-visit';
 
 import type { PlayOptions, PlayerState } from '../../-engine/engine';
@@ -24,7 +25,10 @@ export function getEngine(): PlayerEngine {
   if (!engine) {
     engine = new PlayerEngine(browserDeps());
     // one music queue across your devices, and one playing tab per browser
-    if (!visiting()) installQueueSync(engine);
+    if (!visiting()) {
+      installQueueSync(engine);
+      joinPage(engine);
+    }
     // the page going away or out of sight: save where we are now
     const save = () => engine?.saveNow();
     document.addEventListener('visibilitychange', () => document.hidden && save());

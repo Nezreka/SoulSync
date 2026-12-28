@@ -10,6 +10,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useCardSize, type CardSizeRange } from '@/components/card-size';
+import { useLibraryMusic } from '@/features/playback/library-music';
+import { useLastSide } from '@/features/playback/one-at-a-time';
 import { appURL } from '@/platform/url-base';
 
 import type { PlayerLibrary } from '../-player.types';
@@ -38,6 +40,7 @@ import { PlayerBootOverlay } from './boot-loader';
 import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
 import { ItemInfoHost } from './item-info';
+import { ManagerLink } from './manager-link';
 import { AddToPlaylistHost } from './music/add-to-playlist';
 import { AdventureHost } from './music/sonic-adventure';
 import { NoticeHost } from './notice';
@@ -45,6 +48,7 @@ import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
 import { PlaceSwitcher } from './place-switcher';
 import { FourKAskHost } from './playback/fourk-ask';
+import { LibraryBar } from './playback/library-bar';
 import { MusicView } from './playback/music-view';
 import { ElsewhereBar, OtherBrowserHost, useElsewhere } from './playback/other-browser';
 import { usePlayerSync } from './playback/presence';
@@ -53,6 +57,7 @@ import { ResumeAsk } from './playback/resume';
 import { ServerOrderHost } from './playback/server-orders';
 import { TransportBar } from './playback/transport-bar';
 import { ChannelBanner } from './playback/tuner';
+import { getEngine } from './playback/use-player';
 import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
@@ -211,12 +216,12 @@ function MoreSheet({
           </span>
           <span>Settings</span>
         </Link>
-        <a className={s.moreItem} href={appURL('/')} data-nav>
+        <ManagerLink className={s.moreItem} data-nav>
           <span className={s.navIcon}>
             <ExitIcon />
           </span>
           <span>Back to SoulSync</span>
-        </a>
+        </ManagerLink>
       </nav>
     </Sheet>
   );
@@ -456,9 +461,8 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           </span>
           <span className={s.navLabel}>Settings</span>
         </Link>
-        <a
+        <ManagerLink
           className={s.managerLink}
-          href={appURL('/')}
           title={collapsed ? 'Back to SoulSync' : undefined}
           data-nav
         >
@@ -466,7 +470,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             <ExitIcon />
           </span>
           <span className={s.navLabel}>Back to SoulSync</span>
-        </a>
+        </ManagerLink>
         <button
           type="button"
           className={s.collapseBtn}
@@ -504,6 +508,10 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
   const nowPlaying = useNowPlaying();
   const elsewhere = useElsewhere();
   const jukebox = useJukebox();
+  // the manager's music, when that started last or nothing is on in here
+  const managerLast = useLastSide() === 'manager';
+  const library = useLibraryMusic();
+  const music = managerLast || !nowPlaying ? library : null;
   // the header sits clear over a hero at the top, and goes solid once the
   // page scrolls under it, so nothing reads through the search bar
   const [scrolled, setScrolled] = useState(false);
@@ -565,6 +573,10 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       document.title = before;
       delete document.body.dataset.playerOpen;
       document.documentElement.classList.remove('ss-player-boot');
+      // music goes on in the manager (playback/player-mini.tsx). a video has
+      // nowhere to be there: it stops, and its place is kept
+      const engine = getEngine();
+      if (engine.getState().kind === 'video') engine.stop();
     };
   }, []);
 
@@ -575,7 +587,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       className={s.app}
       ref={rootRef}
       data-player-root
-      data-bar={nowPlaying || jukebox || elsewhere ? 'true' : undefined}
+      data-bar={music || nowPlaying || jukebox || elsewhere ? 'true' : undefined}
       data-side-collapsed={collapsed ? 'true' : undefined}
       style={
         {
@@ -608,7 +620,9 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
           <Outlet />
         </div>
       </main>
-      {nowPlaying ? (
+      {music ? (
+        <LibraryBar music={music} />
+      ) : nowPlaying ? (
         <TransportBar />
       ) : jukebox ? (
         <JukeboxBar room={jukebox} />

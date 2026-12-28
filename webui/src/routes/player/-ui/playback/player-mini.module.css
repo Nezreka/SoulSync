@@ -1,0 +1,170 @@
+/* the player app's music in the manager: where the manager's mini player is,
+   left of the floating buttons (static/style.css, .media-player) */
+
+.mini {
+  position: fixed;
+  right: 188px;
+  bottom: 24px;
+  z-index: var(--z-modal);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 360px;
+  padding: 10px 12px 9px;
+  overflow: hidden;
+  border: 1px solid var(--line-a14);
+  border-radius: var(--radius-card);
+  background: linear-gradient(180deg, rgba(var(--n24-rgb), 0.97), rgb(var(--n10-rgb)));
+  box-shadow:
+    0 18px 50px var(--shadow-a55),
+    0 0 46px rgba(var(--accent-rgb), 0.14),
+    inset 0 1px 0 var(--elev-a08);
+  color: var(--text-1);
+  animation: miniIn var(--dur-moderate) var(--ease-standard) both;
+}
+
+@keyframes miniIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+/* its place, and it comes back with its song */
+:global(body[data-player-music]) :global(#media-player) {
+  display: none;
+}
+
+.progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--elev-a10);
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.song {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.art {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--elev-a08);
+}
+
+.art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title,
+.sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.song:hover .title {
+  text-decoration: underline;
+}
+
+.sub {
+  color: var(--fg-a55);
+  font-size: 11.5px;
+}
+
+.ctl,
+.play {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-circle);
+  background: none;
+  color: var(--fg-a70);
+  cursor: pointer;
+}
+
+.ctl svg {
+  width: 17px;
+  height: 17px;
+}
+
+.ctl:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+.play {
+  background: var(--accent);
+  color: rgb(var(--on-accent-rgb));
+}
+
+.play svg {
+  width: 18px;
+  height: 18px;
+}
+
+.mini button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  /* above the search bar, as the manager's own */
+  .mini {
+    right: 10px;
+    bottom: 62px;
+    left: 10px;
+    width: auto;
+  }
+
+  .ctl,
+  .play {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini {
+    animation: none;
+  }
+}
