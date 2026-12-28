@@ -25,7 +25,7 @@ import {
   SubtitlesIcon,
   VolumeIcon,
 } from './icons';
-import { PopMenu } from './menu';
+import { type MenuOption, PopMenu } from './menu';
 import s from './playback.module.css';
 import {
   BRIGHTNESS_STEPS,
@@ -57,11 +57,16 @@ export function SpeedMenu({ rate }: { rate: number }) {
   );
 }
 
-export function SleepMenu({ state }: { state: PlayerState }) {
-  const sleep = state.sleep;
-  const left =
-    sleep && 'until' in sleep ? Math.max(0, Math.ceil((sleep.until - Date.now()) / 60_000)) : null;
-  const options = [
+/** what the timer says: "12m", "end". undefined: it's off */
+export function sleepLeft({ sleep }: PlayerState): string | undefined {
+  if (!sleep) return undefined;
+  if (!('until' in sleep)) return 'end';
+  return `${Math.max(0, Math.ceil((sleep.until - Date.now()) / 60_000))}m`;
+}
+
+export function sleepOptions(state: PlayerState): MenuOption[] {
+  const { sleep } = state;
+  return [
     ...[5, 15, 30, 45, 60, 90].map((m) => ({
       key: String(m),
       label: `${m} minutes`,
@@ -82,13 +87,16 @@ export function SleepMenu({ state }: { state: PlayerState }) {
       ? [{ key: 'off', label: 'Turn off', onSelect: () => getEngine().setSleep(null) }]
       : []),
   ];
+}
+
+export function SleepMenu({ state }: { state: PlayerState }) {
   return (
     <PopMenu
-      label={sleep ? 'Sleep timer on' : 'Sleep timer'}
+      label={state.sleep ? 'Sleep timer on' : 'Sleep timer'}
       title="Stop playing after"
       icon={<SleepIcon />}
-      badge={left !== null ? `${left}m` : sleep ? 'end' : undefined}
-      options={options}
+      badge={sleepLeft(state)}
+      options={sleepOptions(state)}
     />
   );
 }

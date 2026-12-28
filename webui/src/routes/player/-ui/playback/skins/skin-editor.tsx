@@ -81,6 +81,17 @@ const PARTS: Record<string, readonly (readonly [string, string, string])[]> = {
     ['mark', 'Print', '#3A2413'],
     ['needle', 'Needle', '#D6402B'],
   ],
+  desktop: [
+    ['face', 'Window', '#C4C7CB'],
+    ['title', 'Title bar', '#1B2A86'],
+    ['title2', 'Title bar, right', '#1B2A86'],
+    ['paper', 'Paper', '#FFFFFF'],
+    ['ink', 'Words', '#0E0E12'],
+    ['played', 'Song, played', '#1414C8'],
+    ['ahead', 'Song, ahead', '#2CC9D2'],
+    ['glass', 'Glass', '#040A05'],
+    ['lamp', 'Lamps', '#22E83C'],
+  ],
   globe: [
     ['base', 'Foot', '#4A2F1C'],
     ['snow', 'Snow', '#FFFFFF'],

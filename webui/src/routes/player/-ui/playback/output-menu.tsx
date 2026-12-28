@@ -15,7 +15,8 @@ import { notify } from '../notice';
 import { HeadphonesIcon } from './icons';
 import { PopMenu, type MenuOption } from './menu';
 
-export function OutputMenu() {
+/** every output there is. null: this browser can't pick one */
+export function useOutputs(): { label: string; options: MenuOption[] } | null {
   const { chosen, missing, outputs, more } = useAudioOutput();
   useEffect(() => void refreshOutputs(), []);
   if (!canPickOutput()) return null;
@@ -55,12 +56,18 @@ export function OutputMenu() {
           if (!ok && more === 'allow') notify("Your browser didn't allow it", 'info');
         }),
     });
+  return { label: chosen && !missing ? chosen.label : 'default', options };
+}
+
+export function OutputMenu() {
+  const outputs = useOutputs();
+  if (!outputs) return null;
   return (
     <PopMenu
-      label={`Output: ${chosen && !missing ? chosen.label : 'default'}`}
+      label={`Output: ${outputs.label}`}
       title="Play through"
       icon={<HeadphonesIcon />}
-      options={options}
+      options={outputs.options}
     />
   );
 }

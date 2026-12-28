@@ -13,10 +13,11 @@
  * previous, l lyrics, q queue, v next visual, s skins, escape back to the bar.
  *
  * a skin (-skins/) changes what's in the middle, what's behind it and every
- * colour. the first one, cover, is this page as it has always been.
+ * colour. the first one, cover, is this page as it has always been. some are
+ * the whole player, keys and all (skins/desktop).
  */
 
-import { type CSSProperties, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 
 import { visiting } from '@/platform/share-visit';
 
@@ -39,6 +40,7 @@ import { isFollowedSong } from '../../-lib/playlist-follows';
 import { useCover } from '../../-skins/cover';
 import { lookOf, lookStyle } from '../../-skins/look';
 import { DEFAULT_SKIN } from '../../-skins/shelf';
+import { WHOLE } from '../../-skins/skin';
 import { drawable } from '../../-skins/stages';
 import { useSkins } from '../../-skins/store';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
@@ -68,6 +70,7 @@ import { PlayOnMenu } from './play-on-menu';
 import { QueueActions, QueueList } from './queue-list';
 import { RepeatButton } from './repeat-button';
 import { SeekBar, type SeekShape } from './seek-bar';
+import { DesktopPlayer } from './skins/desktop/desktop-player';
 import { SkinBackdrop } from './skins/skin-backdrop';
 import { SkinPicker } from './skins/skin-picker';
 import { SkinStage } from './skins/skin-stage';
@@ -232,6 +235,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const resting = useScreenSaver(music && playing && !picking);
   useWakeLock(playing);
   const spacePresses = useSpacePressesButton();
+  /** a skin that is the whole player has keys of its own. true: it took this one */
+  const ownKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null);
   const chapterIndex = long ? chapterAt(state.chapters, state.position) : -1;
   const chapter = chapterIndex >= 0 ? state.chapters[chapterIndex] : null;
 
@@ -246,6 +251,11 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         )
       )
         return;
+      if (!picking && !eqOpen && ownKeys.current?.(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       const v = engine.getState();
       const act: Record<string, () => void> = {
         ' ': () => engine.toggle(),
@@ -300,6 +310,76 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   /** the second a hand on the skin holds the song at */
   const [held, setHeld] = useState<number | null>(null);
   const stage = look && on.stage !== 'cover' ? on.stage : null;
+  const whole = look && WHOLE.has(on.stage) ? look : null;
+  const heading = whole ? (
+    <DesktopPlayer
+      state={state}
+      look={whole}
+      art={cover.img}
+      wave={wave}
+      marks={marks}
+      quality={qualityChip}
+      word={state.status === 'error' ? state.error : (loading?.title ?? together)}
+      still={reducedMotion}
+      resting={resting && !eqOpen}
+      held={held}
+      onHold={setHeld}
+      keys={ownKeys}
+      onClose={onClose}
+      onSkins={() => setPicking((v) => !v)}
+      onEq={() => setEqOpen((v) => !v)}
+      onStats={() => setStatsOpen((v) => !v)}
+    />
+  ) : (
+    <header className={s.top}>
+      <button
+        type="button"
+        className={s.round}
+        aria-label="Back to the bar (keeps playing)"
+        title="Minimize (esc)"
+        onClick={onClose}
+        data-nav
+      >
+        <ChevronDownBigIcon />
+      </button>
+      <div className={s.from}>
+        <span className={s.fromLabel}>Playing from</span>
+        {item.href ? (
+          <PlayerLink href={item.href} className={s.fromName} onClick={onClose} data-nav>
+            {item.parentTitle ?? item.subtitle ?? 'your library'}
+          </PlayerLink>
+        ) : (
+          <span className={s.fromName}>{item.parentTitle ?? item.subtitle ?? 'your library'}</span>
+        )}
+      </div>
+      <div className={s.topEnd}>
+        {visiting() || item.missing || state.room ? null : <PlayOnMenu state={state} />}
+        {music ? (
+          <button
+            type="button"
+            className={s.round}
+            aria-label="Skins"
+            title="Skins (s)"
+            aria-expanded={picking}
+            onClick={() => setPicking((v) => !v)}
+            data-nav
+          >
+            <SkinsIcon />
+          </button>
+        ) : null}
+        {music ? <VisualsMenu /> : null}
+        <button
+          type="button"
+          className={s.round}
+          aria-label="Stop and close"
+          onClick={() => engine.stop()}
+          data-nav
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    </header>
+  );
   return inPlayer(
     <div
       className={look ? `${s.view} ${sk.skinned}` : s.view}
@@ -316,56 +396,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         <Visuals art={art} music={music} title={item.title} />
       )}
 
-      <header className={s.top}>
-        <button
-          type="button"
-          className={s.round}
-          aria-label="Back to the bar (keeps playing)"
-          title="Minimize (esc)"
-          onClick={onClose}
-          data-nav
-        >
-          <ChevronDownBigIcon />
-        </button>
-        <div className={s.from}>
-          <span className={s.fromLabel}>Playing from</span>
-          {item.href ? (
-            <PlayerLink href={item.href} className={s.fromName} onClick={onClose} data-nav>
-              {item.parentTitle ?? item.subtitle ?? 'your library'}
-            </PlayerLink>
-          ) : (
-            <span className={s.fromName}>
-              {item.parentTitle ?? item.subtitle ?? 'your library'}
-            </span>
-          )}
-        </div>
-        <div className={s.topEnd}>
-          {visiting() || item.missing || state.room ? null : <PlayOnMenu state={state} />}
-          {music ? (
-            <button
-              type="button"
-              className={s.round}
-              aria-label="Skins"
-              title="Skins (s)"
-              aria-expanded={picking}
-              onClick={() => setPicking((v) => !v)}
-              data-nav
-            >
-              <SkinsIcon />
-            </button>
-          ) : null}
-          {music ? <VisualsMenu /> : null}
-          <button
-            type="button"
-            className={s.round}
-            aria-label="Stop and close"
-            onClick={() => engine.stop()}
-            data-nav
-          >
-            <CloseIcon />
-          </button>
-        </div>
-      </header>
+      {heading}
 
       {statsOpen ? (
         <StatsOverlay state={state} video={null} onClose={() => setStatsOpen(false)} />
@@ -384,244 +415,248 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         />
       ) : null}
 
-      <main className={s.stage}>
-        <section className={s.now}>
-          {look && stage === 'poster' ? (
-            <div className={sk.gap} />
-          ) : look && stage ? (
-            <SkinStage
-              state={state}
-              look={look}
-              art={cover.img}
-              artist={item.subtitle ?? ''}
-              wave={wave}
-              still={reducedMotion}
-              onHold={setHeld}
-            />
-          ) : (
-            <div
-              className={s.art}
-              data-playing={playing ? 'true' : undefined}
-              style={
-                look
-                  ? { borderRadius: `calc(var(--u) * ${Math.round((on.corner / 16) * 100) / 100})` }
-                  : undefined
-              }
-            >
-              {item.animatedArtwork && !reducedMotion ? (
-                <video
-                  className={s.artVideo}
-                  src={item.animatedArtwork}
-                  poster={art ?? undefined}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                />
-              ) : art ? (
-                <RetryImg src={art} alt="" />
-              ) : (
-                <span className={s.artBlank} />
-              )}
-            </div>
-          )}
-          <div className={s.meta}>
-            <div className={s.titles}>
-              <h1 className={s.title}>{item.title}</h1>
-              <div className={s.sub}>
-                {chapter?.title ?? item.subtitle ?? ''}
-                {item.parentTitle && music ? (
-                  <>
-                    {(chapter?.title ?? item.subtitle) ? ' · ' : ''}
-                    {item.href ? (
-                      <PlayerLink href={item.href} onClick={onClose} data-nav>
-                        {item.parentTitle}
-                      </PlayerLink>
-                    ) : (
-                      item.parentTitle
-                    )}
-                  </>
-                ) : null}
+      {whole ? null : (
+        <main className={s.stage}>
+          <section className={s.now}>
+            {look && stage === 'poster' ? (
+              <div className={sk.gap} />
+            ) : look && stage ? (
+              <SkinStage
+                state={state}
+                look={look}
+                art={cover.img}
+                artist={item.subtitle ?? ''}
+                wave={wave}
+                still={reducedMotion}
+                onHold={setHeld}
+              />
+            ) : (
+              <div
+                className={s.art}
+                data-playing={playing ? 'true' : undefined}
+                style={
+                  look
+                    ? {
+                        borderRadius: `calc(var(--u) * ${Math.round((on.corner / 16) * 100) / 100})`,
+                      }
+                    : undefined
+                }
+              >
+                {item.animatedArtwork && !reducedMotion ? (
+                  <video
+                    className={s.artVideo}
+                    src={item.animatedArtwork}
+                    poster={art ?? undefined}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                  />
+                ) : art ? (
+                  <RetryImg src={art} alt="" />
+                ) : (
+                  <span className={s.artBlank} />
+                )}
               </div>
-              {qualityChip ? (
+            )}
+            <div className={s.meta}>
+              <div className={s.titles}>
+                <h1 className={s.title}>{item.title}</h1>
+                <div className={s.sub}>
+                  {chapter?.title ?? item.subtitle ?? ''}
+                  {item.parentTitle && music ? (
+                    <>
+                      {(chapter?.title ?? item.subtitle) ? ' · ' : ''}
+                      {item.href ? (
+                        <PlayerLink href={item.href} onClick={onClose} data-nav>
+                          {item.parentTitle}
+                        </PlayerLink>
+                      ) : (
+                        item.parentTitle
+                      )}
+                    </>
+                  ) : null}
+                </div>
+                {qualityChip ? (
+                  <button
+                    type="button"
+                    className={s.qualityChip}
+                    data-tone={qualityChip.tone}
+                    data-quality-chip="true"
+                    title="Tap for stats for nerds"
+                    onClick={() => setStatsOpen((v) => !v)}
+                    data-nav
+                  >
+                    {qualityChip.label}
+                  </button>
+                ) : null}
+                {item.missing ? (
+                  <span className={s.qualityChip}>
+                    {state.source?.clip
+                      ? '30 s clip'
+                      : [
+                          isFollowedSong(item.id) ? 'Shared playlist' : 'Not in your library',
+                          state.source?.service,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                  </span>
+                ) : null}
+                {together ? <div className={s.loading}>{together}</div> : null}
+                {loading ? <div className={s.loading}>{loading.title}</div> : null}
+                {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
+              </div>
+              {music && !item.barred && !visiting() ? <SongActions item={item} journeys /> : null}
+            </div>
+            <div className={s.seek}>
+              <SeekBar
+                size="large"
+                shape={look ? (on.seek as SeekShape) : undefined}
+                position={held ?? state.position}
+                duration={state.duration}
+                buffered={state.buffered}
+                chapters={state.chapters}
+                marks={marks}
+                waveform={waveform}
+                mixOutAt={
+                  music && state.transitionPlan && state.transitionPlan.fadeSec > 0
+                    ? state.transitionPlan.mixOutSec
+                    : null
+                }
+                mixFadeSec={music ? state.transitionPlan?.fadeSec : null}
+                mixLabel={music ? mixLabel : null}
+                onSeek={(t) => engine.seek(t)}
+              />
+            </div>
+            <div className={s.transport}>
+              {long ? (
                 <button
                   type="button"
-                  className={s.qualityChip}
-                  data-tone={qualityChip.tone}
-                  data-quality-chip="true"
-                  title="Tap for stats for nerds"
-                  onClick={() => setStatsOpen((v) => !v)}
+                  className={s.side}
+                  aria-label="Back 15 seconds"
+                  onClick={() => engine.skip(-15)}
                   data-nav
                 >
-                  {qualityChip.label}
+                  <BackSecondsIcon n={15} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={s.side}
+                  aria-label="Shuffle"
+                  aria-pressed={state.queue.shuffle}
+                  disabled={state.room}
+                  onClick={() => engine.toggleShuffle()}
+                  data-nav
+                >
+                  <ShuffleIcon />
+                </button>
+              )}
+              <button
+                type="button"
+                className={s.skip}
+                aria-label="Previous"
+                onClick={() => engine.previous()}
+                data-nav
+              >
+                <PrevIcon />
+              </button>
+              <button
+                type="button"
+                className={s.play}
+                aria-label={playing ? 'Pause' : 'Play'}
+                onClick={() => engine.toggle()}
+                data-nav
+              >
+                {playing ? <PauseIcon /> : <PlayIcon />}
+              </button>
+              <button
+                type="button"
+                className={s.skip}
+                aria-label="Next"
+                onClick={() => engine.next()}
+                data-nav
+              >
+                <NextIcon />
+              </button>
+              {long ? (
+                <button
+                  type="button"
+                  className={s.side}
+                  aria-label="Forward 30 seconds"
+                  onClick={() => engine.skip(30)}
+                  data-nav
+                >
+                  <ForwardSecondsIcon n={30} />
+                </button>
+              ) : (
+                <RepeatButton state={state} className={s.side} />
+              )}
+            </div>
+            <div className={s.extras}>
+              <ChannelButtons state={state} />
+              {music && !visiting() && !state.room ? (
+                <button
+                  type="button"
+                  className={s.autoMixPill}
+                  data-mode={autoMixMode}
+                  aria-label={`AutoMix: ${autoMixModeLabel(autoMixMode)}`}
+                  title={mixLabel ?? `AutoMix: ${autoMixModeLabel(autoMixMode)}`}
+                  onClick={() => {
+                    cycleAutoMixMode();
+                    engine.refreshTransitionPlan();
+                  }}
+                  data-nav
+                >
+                  AutoMix: {autoMixModeLabel(autoMixMode)}
                 </button>
               ) : null}
-              {item.missing ? (
-                <span className={s.qualityChip}>
-                  {state.source?.clip
-                    ? '30 s clip'
-                    : [
-                        isFollowedSong(item.id) ? 'Shared playlist' : 'Not in your library',
-                        state.source?.service,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                </span>
+              {visiting() || item.barred ? null : <MarkButton item={item} />}
+              <VolumeControl volume={state.volume} muted={state.muted} />
+              <OutputMenu />
+              {music ? (
+                <button
+                  type="button"
+                  className={s.eqBtn}
+                  aria-pressed={eqEnabled}
+                  data-active={eqEnabled ? 'true' : undefined}
+                  onClick={() => setEqOpen((v) => !v)}
+                  title="10-band equalizer"
+                  data-nav
+                >
+                  {eqEnabled ? `EQ · ${eqState.device}` : 'EQ'}
+                </button>
               ) : null}
-              {together ? <div className={s.loading}>{together}</div> : null}
-              {loading ? <div className={s.loading}>{loading.title}</div> : null}
-              {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
+              {long ? <SpeedMenu rate={state.rate} /> : null}
+              <SleepMenu state={state} />
             </div>
-            {music && !item.barred && !visiting() ? <SongActions item={item} journeys /> : null}
-          </div>
-          <div className={s.seek}>
-            <SeekBar
-              size="large"
-              shape={look ? (on.seek as SeekShape) : undefined}
-              position={held ?? state.position}
-              duration={state.duration}
-              buffered={state.buffered}
-              chapters={state.chapters}
-              marks={marks}
-              waveform={waveform}
-              mixOutAt={
-                music && state.transitionPlan && state.transitionPlan.fadeSec > 0
-                  ? state.transitionPlan.mixOutSec
-                  : null
-              }
-              mixFadeSec={music ? state.transitionPlan?.fadeSec : null}
-              mixLabel={music ? mixLabel : null}
-              onSeek={(t) => engine.seek(t)}
-            />
-          </div>
-          <div className={s.transport}>
-            {long ? (
-              <button
-                type="button"
-                className={s.side}
-                aria-label="Back 15 seconds"
-                onClick={() => engine.skip(-15)}
-                data-nav
-              >
-                <BackSecondsIcon n={15} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={s.side}
-                aria-label="Shuffle"
-                aria-pressed={state.queue.shuffle}
-                disabled={state.room}
-                onClick={() => engine.toggleShuffle()}
-                data-nav
-              >
-                <ShuffleIcon />
-              </button>
-            )}
-            <button
-              type="button"
-              className={s.skip}
-              aria-label="Previous"
-              onClick={() => engine.previous()}
-              data-nav
-            >
-              <PrevIcon />
-            </button>
-            <button
-              type="button"
-              className={s.play}
-              aria-label={playing ? 'Pause' : 'Play'}
-              onClick={() => engine.toggle()}
-              data-nav
-            >
-              {playing ? <PauseIcon /> : <PlayIcon />}
-            </button>
-            <button
-              type="button"
-              className={s.skip}
-              aria-label="Next"
-              onClick={() => engine.next()}
-              data-nav
-            >
-              <NextIcon />
-            </button>
-            {long ? (
-              <button
-                type="button"
-                className={s.side}
-                aria-label="Forward 30 seconds"
-                onClick={() => engine.skip(30)}
-                data-nav
-              >
-                <ForwardSecondsIcon n={30} />
-              </button>
-            ) : (
-              <RepeatButton state={state} className={s.side} />
-            )}
-          </div>
-          <div className={s.extras}>
-            <ChannelButtons state={state} />
-            {music && !visiting() && !state.room ? (
-              <button
-                type="button"
-                className={s.autoMixPill}
-                data-mode={autoMixMode}
-                aria-label={`AutoMix: ${autoMixModeLabel(autoMixMode)}`}
-                title={mixLabel ?? `AutoMix: ${autoMixModeLabel(autoMixMode)}`}
-                onClick={() => {
-                  cycleAutoMixMode();
-                  engine.refreshTransitionPlan();
-                }}
-                data-nav
-              >
-                AutoMix: {autoMixModeLabel(autoMixMode)}
-              </button>
-            ) : null}
-            {visiting() || item.barred ? null : <MarkButton item={item} />}
-            <VolumeControl volume={state.volume} muted={state.muted} />
-            <OutputMenu />
-            {music ? (
-              <button
-                type="button"
-                className={s.eqBtn}
-                aria-pressed={eqEnabled}
-                data-active={eqEnabled ? 'true' : undefined}
-                onClick={() => setEqOpen((v) => !v)}
-                title="10-band equalizer"
-                data-nav
-              >
-                {eqEnabled ? `EQ · ${eqState.device}` : 'EQ'}
-              </button>
-            ) : null}
-            {long ? <SpeedMenu rate={state.rate} /> : null}
-            <SleepMenu state={state} />
-          </div>
-        </section>
+          </section>
 
-        <section className={s.panel} aria-label="Lyrics and what's next">
-          <div className={s.tabs} role="tablist">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                className={s.tab}
-                onClick={() => setTab(t.id)}
-                data-nav
-              >
-                {t.icon}
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <div className={s.panelBody}>
-            {tab === 'lyrics' && music && !item.barred ? <LyricsPanel state={state} /> : null}
-            {tab === 'chapters' ? <ChapterList state={state} /> : null}
-            {tab === 'queue' ? <UpNextList state={state} /> : null}
-          </div>
-        </section>
-      </main>
+          <section className={s.panel} aria-label="Lyrics and what's next">
+            <div className={s.tabs} role="tablist">
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  className={s.tab}
+                  onClick={() => setTab(t.id)}
+                  data-nav
+                >
+                  {t.icon}
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className={s.panelBody}>
+              {tab === 'lyrics' && music && !item.barred ? <LyricsPanel state={state} /> : null}
+              {tab === 'chapters' ? <ChapterList state={state} /> : null}
+              {tab === 'queue' ? <UpNextList state={state} /> : null}
+            </div>
+          </section>
+        </main>
+      )}
     </div>,
   );
 }
