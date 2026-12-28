@@ -58,6 +58,26 @@ def test_unknown_server_entities_never_create_catalogue_rows(cur):
     assert cur.execute("SELECT COUNT(*) FROM lib2_track_files").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize('stored,scanned,expected', [
+    (None, 2003, 2003), (0, 2003, 2003), (2003, 1999, 2003), (2003, None, 2003), (None, None, None),
+])
+def test_scan_fills_a_missing_album_year_and_keeps_a_known_one(cur, stored, scanned, expected):
+    artist, album, _, _ = _imported(cur)
+    cur.execute("UPDATE lib2_albums SET year=? WHERE id=?", (stored, album))
+    assert upsert_album(cur, server_source="navidrome", server_id="70", artist_id=artist,
+                        title="Absolution", year=scanned) == album
+    assert cur.execute("SELECT year FROM lib2_albums WHERE id=?", (album,)).fetchone()[0] == expected
+
+
+def test_scan_leaves_the_missing_year_of_a_locked_album(cur):
+    from core.library2 import locks
+    artist, album, _, _ = _imported(cur)
+    locks.set_lock(cur.connection, "album", album, list(locks.SCOPES))
+    assert upsert_album(cur, server_source="navidrome", server_id="70", artist_id=artist,
+                        title="Absolution", year=2003) == album
+    assert cur.execute("SELECT year FROM lib2_albums WHERE id=?", (album,)).fetchone()[0] is None
+
+
 @pytest.mark.parametrize('server', ['navidrome', 'plex', 'jellyfin'])
 def test_server_can_recognize_an_owned_featured_artist_without_solo_albums(cur, server):
     _, _, track, _ = _imported(cur)

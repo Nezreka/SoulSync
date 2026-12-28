@@ -379,12 +379,15 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
                            (_genre_owner(server_source), album_id))
     else:
         album_id = int(row[0])
-        if not allow_create or _held(cursor, "album", album_id):
+        held = _held(cursor, "album", album_id)
+        if not allow_create or held:
+            # A scan fills a missing year; it never changes one, and a locked album keeps its own.
             cursor.execute(
-                "UPDATE lib2_albums SET track_count=COALESCE(?,track_count),"
+                "UPDATE lib2_albums SET year=COALESCE(NULLIF(year,0),?,year),"
+                "track_count=COALESCE(?,track_count),"
                 "duration=COALESCE(?,duration),"
                 "updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                (track_count, duration, album_id))
+                (None if held else year, track_count, duration, album_id))
             upsert_mapping(cursor, "album", album_id, server_source, server_id)
             return album_id
         genres_json = _server_genres(cursor, "lib2_albums", album_id, server_source, genres_json)
