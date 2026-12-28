@@ -84,6 +84,35 @@ def test_health_ignores_a_deleted_file(db):
     assert db.get_library_health()['format_breakdown'] == {}
 
 
+def test_the_formats_are_counted_without_reading_the_files_table(db):
+    """half a minute of disk each half hour on a 312k library: every row was
+    read to ask whether its file is still there"""
+    from core.library2.queries import ensure_album_sort_indexes
+    artist = _artist(db, 'Muse')
+    for n in range(4):
+        _track(db, artist, title=f'A{n}', path=f'/m/a{n}.flac')
+    _track(db, artist, title='Gone', path='/m/gone.flac', file_state='missing')
+    _track(db, artist, title='Mp3', path='/m/b.mp3')
+    _track(db, artist, title='Blank', path='  ')
+    with closing(db._get_connection()) as conn:
+        ensure_album_sort_indexes(conn)
+    asked, connect = [], db._get_connection
+
+    def tracing():
+        conn = connect()
+        conn.set_trace_callback(asked.append)
+        return conn
+    db._get_connection = tracing
+    assert db.get_library_health()['format_breakdown'] == {'FLAC': 4, 'MP3': 1}
+    formats = [sql for sql in asked if "'FLAC'" in sql]
+    with closing(connect()) as conn:
+        plans = [row[3] for sql in formats for row in conn.execute('EXPLAIN QUERY PLAN ' + sql)
+                 if ' f ' in row[3] + ' ']
+    assert len(formats) == 2
+    assert 'COVERING INDEX idx_lib2_track_files_path' in plans[0]
+    assert 'idx_lib2_track_files_gone' in plans[1]
+
+
 def test_health_reports_unplayed_share_and_duration(db):
     artist = _artist(db, 'Muse')
     _track(db, artist, title='Played', path='/m/a.flac', play_count=3, duration=1000)

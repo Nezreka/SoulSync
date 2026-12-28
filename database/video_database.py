@@ -779,13 +779,17 @@ def _landed_copies(conn, kind: str) -> dict:
     that lags, or never sees a library at all when it isn't picked. so a
     below-cutoff grab landed, its wish stayed open for an upgrade, the drain
     saw nothing owned, and grabbed the same release again every hour (shark
-    tank S18E02 34 times in two days, a jellyfin user's specials the same)."""
+    tank S18E02 34 times in two days, a jellyfin user's specials the same).
+
+    the id is asked as a number first: as text alone every title was compared
+    with every grab (1.2s of each drain on 3,400 shows)."""
     if kind == "movie":
         sql = ("SELECT 'movie', COALESCE(CASE WHEN h.media_source='tmdb' "
                "  THEN CAST(h.media_id AS INTEGER) END, m.tmdb_id), NULL, NULL, "
                "COALESCE(h.resolution, h.quality_label), h.dest_path "
                "FROM video_download_history h LEFT JOIN movies m "
-               "  ON h.media_source='library' AND CAST(m.id AS TEXT)=CAST(h.media_id AS TEXT) "
+               "  ON h.media_source='library' AND m.id=CAST(h.media_id AS INTEGER) "
+               "  AND CAST(m.id AS TEXT)=CAST(h.media_id AS TEXT) "
                "WHERE h.outcome='completed' AND h.dest_path IS NOT NULL "
                "  AND h.kind='movie' ORDER BY h.id DESC")
     else:
@@ -794,7 +798,8 @@ def _landed_copies(conn, kind: str) -> dict:
                "h.season_number, h.episode_number, "
                "COALESCE(h.resolution, h.quality_label), h.dest_path "
                "FROM video_download_history h LEFT JOIN shows s "
-               "  ON h.media_source='library' AND CAST(s.id AS TEXT)=CAST(h.media_id AS TEXT) "
+               "  ON h.media_source='library' AND s.id=CAST(h.media_id AS INTEGER) "
+               "  AND CAST(s.id AS TEXT)=CAST(h.media_id AS TEXT) "
                "WHERE h.outcome='completed' AND h.dest_path IS NOT NULL "
                "  AND h.season_number IS NOT NULL AND h.episode_number IS NOT NULL "
                "ORDER BY h.id DESC")
