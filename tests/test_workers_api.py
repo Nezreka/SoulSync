@@ -27,11 +27,14 @@ CFG = web_server.config_manager
 
 
 @pytest.fixture(autouse=True)
-def _clean_workers():
+def _clean_workers(monkeypatch):
     """each test starts from: no workers, no claims, no jobs, and every
     track anyone seeded earlier already analyzed, so the only songs on
     offer are the ones the test itself seeds."""
     from core.analysis.music_analysis import ensure_tables
+    # the routes ask for the database by this name: another test file can have
+    # left it on a file of its own, and then the two of us look at different ones
+    monkeypatch.setenv("DATABASE_PATH", str(DB.database_path))
     ensure_tables(DB)
     with DB._get_connection() as conn:
         store.ensure_tables(conn.cursor())

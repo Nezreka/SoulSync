@@ -111,6 +111,7 @@ LEFT_OUT = {
     '/api/qobuz/auth/login': 'a sign-in',
     '/api/qobuz/auth/token': 'a sign-in',
     '/api/v1/api-keys-internal/generate': 'an api key',
+    '/api/workers/settings': 'lets another computer in, a person decides that',
     '/api/dev-mode': 'behind a password, for the developers',
     '/api/devices/upnp': 'opens a port on the router',
     '/api/library/folder-watch/refresh': 'follows a setting, no setting itself',
