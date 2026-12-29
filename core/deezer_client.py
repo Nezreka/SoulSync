@@ -709,13 +709,25 @@ class DeezerClient:
 
         return tracks
 
-    def _search_tracks_with_query(self, api_query: str, limit: int) -> List[Track]:
+    @rate_limited
+    def get_artist_radio(self, artist_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+        """songs by an artist and by artists like them, as deezer sends them"""
+        data = self._api_get(f'artist/{artist_id}/radio', {'limit': limit}) or {}
+        return [t for t in data.get('data') or [] if isinstance(t, dict)]
+
+    @rate_limited
+    def search_tracks_from(self, query: str, start: int, limit: int = 100) -> List[Track]:
+        """free text from the ``start``-th hit on, for a list longer than one page"""
+        return self._search_tracks_with_query(query, limit, start=start) if query else []
+
+    def _search_tracks_with_query(self, api_query: str, limit: int, start: int = 0) -> List[Track]:
         """Cache-aware single API call. Pulled out so the
         ``search_tracks`` orchestration can call this twice (advanced
         query → free-text fallback) without duplicating the cache +
         parse + store dance."""
         cache = get_metadata_cache()
-        cached_results = cache.get_search_results('deezer', 'track', api_query, limit)
+        cache_query = f"{api_query} [from {start}]" if start else api_query
+        cached_results = cache.get_search_results('deezer', 'track', cache_query, limit)
         if cached_results is not None:
             tracks = []
             for raw in cached_results:
@@ -726,7 +738,10 @@ class DeezerClient:
             if tracks:
                 return tracks
 
-        data = self._api_get('search/track', {'q': api_query, 'limit': min(limit, 100)})
+        params = {'q': api_query, 'limit': min(limit, 100)}
+        if start:
+            params['index'] = start
+        data = self._api_get('search/track', params)
         if not data or 'data' not in data:
             return []
 
@@ -740,7 +755,7 @@ class DeezerClient:
         entries = [(str(td.get('id', '')), td) for td in raw_items if td.get('id')]
         if entries:
             cache.store_entities_bulk('deezer', 'track', entries)
-            cache.store_search_results('deezer', 'track', api_query, limit,
+            cache.store_search_results('deezer', 'track', cache_query, limit,
                                        [str(td.get('id', '')) for td in raw_items if td.get('id')])
 
         return tracks

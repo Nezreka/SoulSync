@@ -713,12 +713,16 @@ def _catalogue_album_songs(ctx, row: Dict[str, Any], album: Dict[str, Any]) -> L
     return songs
 
 
-def _catalogue_album(ctx, n: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """(row, album dict without songs) for xal-<n>, or not found"""
+def _catalogue_album(ctx, n: int, *, opened: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """(row, album dict without songs) for xal-<n>, or not found. ``opened``:
+    it's this album's own page, worth one question for a missing date. a
+    list of songs isn't, that would be one per song (#3122)"""
     from core.subsonic import catalogue as C
     row = C.get(ctx.db, "album", n) if _catalogue_on(ctx) else None
     if not row:
         raise R.not_found("Album")
+    if opened:
+        row = C.with_date(ctx.db, row)
     artist_id = None
     if row.get("artist_provider_id"):
         # read, filed only the first time: an answer listing songs
@@ -782,7 +786,7 @@ def get_album(ctx):
     kind, aid = L.parse_id(_required("id"), L.ALBUM, C.XALBUM)
     if kind == C.XALBUM:
         # #2564: an album you don't own, its full tracklist on the fly
-        row, album = _catalogue_album(ctx, aid)
+        row, album = _catalogue_album(ctx, aid, opened=True)
         songs = _catalogue_album_songs(ctx, row, album)
         album.update(C.album_id3(row, album.get("artistId"), songs=songs))
         album["song"] = songs
@@ -1026,6 +1030,9 @@ def _unowned_skip(ctx, kind: str, offset: int, on_page: int) -> int:
     return max(0, offset - len(found[("artist", "album", "song").index(kind)]))
 
 
+_LINKED_A_PAGE = 100
+
+
 def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     from core.subsonic import on_the_fly as OTF
     owned = ctx.lib.songs(songs)
@@ -1041,10 +1048,12 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     extra = OTF.search_unowned(
         ctx.conn, ctx.db, q, limit=skip + song_count - len(owned),
         owned_pairs=owned_pairs, external_search=_hooks.get("otf_search"),
-        profile_id=ctx.profile_id,
-    )[skip:]
+        profile_id=ctx.profile_id, skip=skip,
+    )
     if _catalogue_on(ctx):
-        extra = [_link_catalogue_album(ctx, song) for song in extra]
+        # a page. an app that asks for 500 only counts them (#3124): the rest
+        # get their album when their page is asked for
+        extra = [_link_catalogue_album(ctx, song) for song in extra[:_LINKED_A_PAGE]] + extra[_LINKED_A_PAGE:]
     return owned + extra
 
 
@@ -2795,8 +2804,12 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
         owned_pairs=owned_pairs,
     )
     if not unowned and catalogue_artist:
-        # nothing similar stored for them yet: their own popular songs
-        unowned = _catalogue_top_songs(ctx, catalogue_artist, "", count, set())
+        # nothing similar stored for them yet: deezer's radio for them, then
+        # their own popular songs. it was those alone (#3125)
+        from core.library2.song_search import fold
+        unowned = _catalogue_top_songs(ctx, catalogue_artist, "", count, set(), radio=True)
+        unowned += _catalogue_top_songs(ctx, catalogue_artist, "", count - len(unowned),
+                                        {fold(s.get("title") or "") for s in unowned})
     return _interleave_radio(owned, unowned, count)
 
 
@@ -2894,9 +2907,11 @@ def get_top_songs(ctx):
     return {"topSongs": {"song": songs}}
 
 
-def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set) -> List[Dict[str, Any]]:
+def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, *,
+                         radio: bool = False) -> List[Dict[str, Any]]:
     """an artist's popular songs from the catalogue, on the fly, linked to
-    their album (#2564). ``skip``: folded titles already listed"""
+    their album (#2564). ``skip``: folded titles already listed. ``radio``:
+    their radio instead, songs by artists like them too (#3125)"""
     from core.library2.song_search import fold
     from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
@@ -2913,7 +2928,7 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set) 
         return []
     page_artist_id = artist_id if kind else "%s-%s" % (C.XARTIST, row["id"])
     out = []
-    for t in C.top_tracks(row, count + len(skip)):
+    for t in C.radio_tracks(row) if radio else C.top_tracks(row, count + len(skip)):
         if fold(t["title"]) in skip:
             continue
         main = (t.get("artists") or [t["artist"]])[0]
@@ -3080,7 +3095,7 @@ def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
             _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
     fake_row = {
         "duration": int(updated.get("duration_ms") or 0),
-        "bitrate": int(updated.get("bitrate") or 192),
+        "bitrate": int(updated.get("bitrate") or OTF.LIKELY_KBPS),
     }
     return fake_row, local
 
