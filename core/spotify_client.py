@@ -1,6 +1,7 @@
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth, SpotifyClientCredentials
 from typing import Dict, List, Optional, Any
+import json
 import re
 import time
 import threading
@@ -176,6 +177,65 @@ _ESCALATION_MAX = 14400     # 4 hours max ban
 _BASE_UNKNOWN_BAN = 1800    # 30 min default when Retry-After header is missing
 _BASE_MAX_RETRIES_BAN = 14400  # 4 hours default when spotipy exhausted all retries (severe rate limit)
 
+# where the ban is kept for the next start
+_BAN_KEY = 'spotify_rate_limit_ban'
+_saved_ban_read = False
+
+
+def _save_ban(ban: Optional[Dict[str, Any]]) -> None:
+    """Keep the ban for the next start, or forget it (None)."""
+    try:
+        from database.music_database import get_database
+
+        if ban:
+            get_database().set_metadata(_BAN_KEY, json.dumps(ban))
+        else:
+            get_database().delete_metadata(_BAN_KEY)
+    except Exception as e:
+        logger.debug("spotify ban not saved: %s", e)
+
+
+def _restore_ban() -> None:
+    """Pick up the ban a restart interrupted, once per process.
+
+    Spotify doesn't forget it when we restart, and calling during a ban can
+    earn a longer one."""
+    global _saved_ban_read, _rate_limit_until, _rate_limit_retry_after, _rate_limit_endpoint
+    global _rate_limit_set_at, _rate_limit_ban_ended_at
+    with _rate_limit_lock:
+        if _saved_ban_read:
+            return
+        _saved_ban_read = True
+    try:
+        from database.music_database import get_database
+
+        ban = json.loads(get_database().get_metadata(_BAN_KEY) or '{}')
+        until = float(ban.get('until') or 0)
+        retry_after = int(ban.get('retry_after') or 0)
+        set_at = float(ban.get('set_at') or 0)
+        endpoint = ban.get('endpoint')
+    except Exception as e:
+        logger.debug("saved spotify ban not readable: %s", e)
+        return
+
+    now = time.time()
+    if until + _POST_BAN_COOLDOWN <= now:
+        return
+    with _rate_limit_lock:
+        if until <= _rate_limit_until:
+            return
+        _rate_limit_until = until
+        _rate_limit_retry_after = retry_after
+        _rate_limit_endpoint = endpoint
+        _rate_limit_set_at = set_at
+        if until <= now:
+            # it ran out while we were down: only the cooldown is left
+            _rate_limit_ban_ended_at = until
+    if until > now:
+        logger.warning("Spotify's rate limit ban from before the restart still holds for %ds",
+                       int(until - now))
+
+
 class SpotifyRateLimitError(Exception):
     """Raised when Spotify API calls are blocked due to active global rate limit ban."""
     def __init__(self, retry_after, endpoint=None):
@@ -210,6 +270,7 @@ def _set_global_rate_limit(retry_after_seconds, endpoint_name, has_real_header=F
                     f"ban escalated to {retry_after_seconds}s"
                 )
 
+        ban = None
         new_until = now + retry_after_seconds
         # Only update if this extends the existing ban
         if new_until > _rate_limit_until:
@@ -217,6 +278,8 @@ def _set_global_rate_limit(retry_after_seconds, endpoint_name, has_real_header=F
             _rate_limit_retry_after = retry_after_seconds
             _rate_limit_endpoint = endpoint_name
             _rate_limit_set_at = now
+            ban = {'until': new_until, 'retry_after': retry_after_seconds,
+                   'endpoint': endpoint_name, 'set_at': now}
             logger.warning(
                 f"GLOBAL RATE LIMIT ACTIVATED: {retry_after_seconds}s ban "
                 f"(expires {time.strftime('%H:%M:%S', time.localtime(new_until))}) "
@@ -235,6 +298,8 @@ def _set_global_rate_limit(retry_after_seconds, endpoint_name, has_real_header=F
                 )
             except Exception as e:
                 logger.debug("api_call_tracker record rate_limit_ban: %s", e)
+    if ban:
+        _save_ban(ban)
     try:
         from core.metadata.status import publish_spotify_status
 
@@ -318,6 +383,7 @@ def _clear_rate_limit():
         _rate_limit_ban_ended_at = 0
         _rate_limit_hit_count = 0
         _rate_limit_first_hit = 0
+    _save_ban(None)
     logger.info("Global rate limit ban cleared (including post-ban cooldown)")
     try:
         from core.metadata.status import publish_spotify_status
@@ -705,6 +771,7 @@ class SpotifyClient:
         self._auth_cache_time: float = 0
         self._login_refused = False
         self._AUTH_CACHE_TTL = 900  # 15 minutes — auth status doesn't change mid-session
+        _restore_ban()
         self._setup_client()
 
     def _is_spotify_id(self, id_str: str) -> bool:
