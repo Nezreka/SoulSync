@@ -2288,12 +2288,18 @@ class SoulseekClient(DownloadSourcePlugin):
         artist_name: str,
         quality_profile_id=None,
         expected_tracks=None,
-        require_full_coverage: bool = False,
+        require_full_coverage: bool | None = None,
     ) -> List[AlbumResult]:
         """Folders that could be this release, best first; empty if none qualifies."""
         from core.downloads.size_limit import is_silence_fraud_folder
-        from core.downloads.soulseek_identity import assign_album_tracks, is_exact_release_match
+        from core.downloads.soulseek_identity import (
+            assign_album_tracks,
+            is_exact_release_match,
+            whole_release_only,
+        )
 
+        if require_full_coverage is None:
+            require_full_coverage = whole_release_only()
         min_coverage = 1.0 if require_full_coverage else 0.8
         scored = []
         for album in albums:
