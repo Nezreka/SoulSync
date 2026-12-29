@@ -738,6 +738,7 @@
     "listenbrainz": {
       "byCreator": "by {{creator}}",
       "groupDailyJams": "Daily Jams",
+      "groupNeighbours": "Music Neighbours",
       "groupTopDiscoveries": "Top Discoveries",
       "groupTopMissedRecordings": "Top Missed Recordings",
       "groupWeeklyExploration": "Weekly Exploration",

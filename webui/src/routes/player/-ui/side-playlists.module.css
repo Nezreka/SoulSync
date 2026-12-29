@@ -1,0 +1,141 @@
+/* your playlists in the sidebar */
+
+.lists {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.1);
+  min-width: 0;
+  margin-bottom: calc(var(--u) * 1.1);
+}
+
+.label {
+  padding: 0 calc(var(--u) * 0.85) calc(var(--u) * 0.35);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.7);
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.list,
+.folder,
+.all {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.7);
+  width: 100%;
+  min-width: 0;
+  padding: calc(var(--u) * 0.32) calc(var(--u) * 0.85);
+  padding-left: calc(var(--u) * (0.85 + 0.9 * var(--depth, 0)));
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.88);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.list:hover,
+.folder:hover,
+.all:hover {
+  background: var(--elev-a06);
+  color: var(--pl-text);
+}
+
+.list[data-here='true'] {
+  background: var(--elev-a10);
+  color: var(--pl-text);
+}
+
+.list[data-over='true'] {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--pl-text);
+}
+
+/* what's inside doesn't get the drag, or the row would lose it */
+.list[data-over='true'] > * {
+  pointer-events: none;
+}
+
+.cover {
+  flex: none;
+  width: calc(var(--u) * 1.9);
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+}
+
+.list .cover > span[data-size] {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: inherit;
+}
+
+.name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: calc(var(--u) * 1.9);
+  color: var(--pl-text-3);
+}
+
+.turn svg {
+  width: calc(var(--u) * 0.95);
+  height: calc(var(--u) * 0.95);
+  transition: transform var(--dur-fast) ease;
+}
+
+.folder[aria-expanded='true'] .turn svg {
+  transform: rotate(90deg);
+}
+
+.lists[data-collapsed='true'] {
+  align-items: center;
+}
+
+.lists[data-collapsed='true'] .list {
+  justify-content: center;
+  width: calc(var(--u) * 3);
+  padding-inline: 0;
+}
+
+.lists[data-collapsed='true'] .name {
+  display: none;
+}
+
+/* the name that hangs at the mouse while songs are dragged */
+:global([data-song-drag]) {
+  position: fixed;
+  top: -200px;
+  left: 0;
+  max-width: 260px;
+  overflow: hidden;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: rgb(var(--on-accent-rgb));
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn svg {
+    transition: none;
+  }
+}

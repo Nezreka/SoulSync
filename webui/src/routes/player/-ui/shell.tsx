@@ -73,6 +73,7 @@ import { Search } from './search';
 import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
 import { ShareLinkHost } from './share-link';
 import { Sheet } from './sheet';
+import { SIDE_PLAYLISTS, SidePlaylists } from './side-playlists';
 import { JukeboxBar, useJukebox } from './social/jukebox-bar';
 import { ListenTogetherHost } from './social/listen-together';
 import { SendSheetHost } from './social/send-sheet';
@@ -305,6 +306,8 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
     [...(prefs?.server?.sidebar_hidden ?? []), ...(mine?.sidebar_hidden ?? [])],
   );
   const currentId = onLibrary ? `lib:${onLibrary}` : (current?.to ?? '');
+  const listsToo =
+    sections.music && !sections.visiting && !mine?.sidebar_hidden?.includes(SIDE_PLAYLISTS);
   return (
     <nav className={s.side} aria-label="Player" data-collapsed={collapsed ? 'true' : undefined}>
       <div className={s.brand}>
@@ -354,6 +357,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           </div>
         );
       })}
+      {listsToo ? <SidePlaylists collapsed={collapsed} /> : null}
       <button
         type="button"
         className={s.navMore}

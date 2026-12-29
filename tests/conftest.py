@@ -1284,9 +1284,11 @@ def _fresh_soulseek_session_and_koito_probe():
     from core import listenbrainz_client, soulseek_session
     soulseek_session._reset_for_tests()
     listenbrainz_client._KOITO_SERVERS.clear()
+    listenbrainz_client._KNOWN_TOKENS.clear()
     yield
     soulseek_session._reset_for_tests()
     listenbrainz_client._KOITO_SERVERS.clear()
+    listenbrainz_client._KNOWN_TOKENS.clear()
 
 
 @pytest.fixture(autouse=True)

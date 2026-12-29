@@ -53,6 +53,7 @@
 - **other editions** of an album are a pick on its page.
 - **playlist folders**, and folders in folders. drag a playlist in.
 - **several songs at once.** tick songs in any list, then play them, queue them or put them on a playlist.
+- **your playlists are in the player's sidebar.** drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
@@ -65,6 +66,7 @@
 
 - **somewhere else to go.** the music page has an explore tab: cities, record labels, producers, movements, years, and the artists around one you play. what's close to you comes first, then a step away, then new ground.
 - **every card plays.** it opens as a mix with your songs, and the best known ones by artists you don't have.
+- **from listeners like you.** with listenbrainz connected, a playlist of what people with your taste played most last month and you haven't heard. it says who they are, sits with the other listenbrainz playlists and in the player's discover, and can be synced.
 - **it's worked out at home.** a map of 73,000 artists, drawn from listenbrainz's public domain statistics, comes down once a month (5 mb). nothing about what you play is sent anywhere.
 - **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
 - **a page with no genres or label** shows what metasync knows, marked as such.
@@ -296,6 +298,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 **things that were never let go**
 
+- **listenbrainz is asked whose token it is once in ten minutes.** discover asked it 12 times to open. when it checks for a browser instead of answering, which listenbrainz and musicbrainz do now and then, soulsync leaves them alone for a while and you no longer look signed out.
 - **your browser's store** kept every script and cover soulsync ever showed. old ones go now, and a file that can't change isn't asked for again.
 - album groups, download locks, finished exports, beatport lookups, processed downloads and settled usenet jobs stayed in memory until a restart, thanks @Randomname653 (#3076 to #3080, #3087).
 - beatport saves each track once instead of twice, and you choose how long the discovery pool keeps a song. a shorter time makes backups smaller too, thanks @savemosca (#3068, #3069).

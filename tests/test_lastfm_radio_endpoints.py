@@ -53,7 +53,8 @@ def test_search_survives_blank_listeners_and_hides_the_placeholder_star(client, 
     assert rows[1]['image_url'] == 'http://img/real.jpg'
 
 
-def test_reading_a_trackless_radio_never_deletes_it(client, monkeypatch):
+@pytest.mark.parametrize('ours', ['lastfm_radio_abc123def456', 'music_neighbours'])
+def test_reading_a_trackless_radio_never_deletes_it(client, monkeypatch, ours):
     """a cache-miss read used to delete-then-refetch; a lastfm pseudo-mbid
     can't be refetched from the LB api, so the read DESTROYED the playlist."""
     deleted = []
@@ -83,7 +84,7 @@ def test_reading_a_trackless_radio_never_deletes_it(client, monkeypatch):
     from api import listenbrainz_routes
     monkeypatch.setattr(listenbrainz_routes, '_get_profile_lb_manager',
                         lambda: (_SpyManager(), 'u', 'lb'))
-    r = client.get('/api/discover/listenbrainz/playlist/lastfm_radio_abc123def456')
+    r = client.get(f'/api/discover/listenbrainz/playlist/{ours}')
     assert r.status_code == 404
     assert 'regenerate' in r.get_json()['error']
     assert deleted == []
