@@ -385,6 +385,35 @@ def test_their_playlists_come_with_a_way_to_follow_them(rig, monkeypatch):
     assert [(p["name"], p["share_url"], p["already_followed"]) for p in found] == [("Mix", link, False)]
 
 
+def test_your_own_page_shows_what_others_see(rig, monkeypatch):
+    music_db, player_db = rig["music_db"], rig["player_db"]
+    me = music_db.create_profile("Mee")
+    _own_pile(music_db, me)
+    _seed_plays(music_db, me, "Band A")
+    player_db.create_social_profile(me, profile_key="k" * 64)
+    player_db.update_social_profile(me, enabled=True, handle="mee", bio="hi", show_top_plays=True)
+    ask = lambda: rig["app"].test_client().get(f"/api/social/view/mee?profile_id={me}").get_json()  # noqa: E731
+
+    # without metasync: what this server would send
+    body = ask()
+    assert (body["profile"]["bio"], body["profile"]["display_name"]) == ("hi", "Mee")
+    assert body["profile"]["stats_snapshot"]["period_30d"]["play_count"] == 3
+    assert (body["taste_match"], body["in_their_rotation"]) == (None, [])
+    assert body["own"] == {"on_metasync": False, "visibility": "code_only", "show_top_plays": True,
+                           "show_playlists": True}
+    # switched off, it isn't on the page either
+    player_db.update_social_profile(me, show_top_plays=False)
+    body = ask()
+    assert body["profile"]["stats_snapshot"] is None and body["own"]["show_top_plays"] is False
+    # with metasync: how it stands there
+    node = _Node(monkeypatch, mee={"id": "p1", "handle": "mee", "display_name": "Out there", "bio": "old"})
+    body = ask()
+    assert (body["profile"]["display_name"], body["profile"]["bio"]) == ("Out there", "old")
+    assert body["own"]["on_metasync"] is True and "k" * 64 not in str(body)
+    node.answers["mee"] = (False, {"error": "not_found"})
+    assert ask()["own"]["on_metasync"] is False
+
+
 def test_a_friend_request_says_what_metasync_said(rig, monkeypatch):
     me, = _joined(rig, "Mee")
     _Node(monkeypatch, request=(False, {"error": "blocked"}))

@@ -1875,11 +1875,6 @@
     "help": "Off by default.",
     "type": "boolean"
   },
-  "soulseek.whole_release_only": {
-    "label": "Only take whole albums",
-    "help": "Off by default.",
-    "type": "boolean"
-  },
   "soulseek.preferred_version": {
     "label": "Prefer a version when one exists",
     "help": "Spotify often only carries one cut of a track.",
@@ -1924,6 +1919,11 @@
     "label": "Music library folder",
     "help": "Your main music library.",
     "type": "string"
+  },
+  "soulseek.whole_release_only": {
+    "label": "Only take whole albums",
+    "help": "Off by default.",
+    "type": "boolean"
   },
   "soundcloud_download.oauth_token": {
     "label": "OAuth token",

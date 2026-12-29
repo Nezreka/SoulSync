@@ -898,7 +898,7 @@ Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste i
             body: `
 Open **Friends** in the player. With MetaSync connected (a version that has profiles) you can be friends with people on other SoulSync servers. Everybody in your house with a profile shows up without it.
 
-**Your profile.** Pick a name others find you by, a picture, and who can see your page: everybody, people with your friend code, or only friends. Nothing is shared until **Show my profile** is on and saved.
+**Your profile.** Pick a name others find you by, a picture, and who can see your page: everybody, people with your friend code, or only friends. Nothing is shared until **Show my profile** is on and saved. **See your page** then opens it the way others see it.
 
 - **Show what I'm playing** is off at first. Friends then see the song as it plays here. A private session is never shown.
 - **Show what I play most** sends your top artists, albums and songs of the last 30 days and 6 months. If your profile has no Last.fm or ListenBrainz of its own, what you play is counted together with the rest of the house, so it isn't sent.

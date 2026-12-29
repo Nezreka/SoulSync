@@ -10,7 +10,7 @@ import { useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
 
-import type { SnapshotPeriod, TasteBreakdown, TopArtist } from './-social.types';
+import type { SnapshotPeriod, SocialView, TasteBreakdown, TopArtist } from './-social.types';
 
 import { libraryThumb, remoteImage } from '../-lib/images';
 import { CardRail, Empty, PageTitle, PlayerLink, styles as k } from '../-ui/kit';
@@ -75,6 +75,23 @@ function Breakdown({ breakdown }: { breakdown: TasteBreakdown | null }) {
       ))}
       {both.length ? <p className={s.note}>You both play {both.join(', ')}.</p> : null}
     </section>
+  );
+}
+
+/** on your own page: who gets to see it, and whether it's out there yet */
+function OwnNote({ own }: { own: NonNullable<SocialView['own']> }) {
+  const who = {
+    public: 'Anybody can find this page.',
+    code_only: 'People with your friend code can see this page.',
+    friends_only: 'Only your friends see this page.',
+  }[own.visibility];
+  return (
+    <p className={s.note} role="status">
+      This is how others see you. {who}
+      {own.on_metasync
+        ? ''
+        : ' MetaSync didn’t answer just now, so this is what your server would send.'}
+    </p>
   );
 }
 
@@ -178,7 +195,7 @@ function FriendProfilePage() {
       </>
     );
 
-  const { profile, taste_match, taste_breakdown, in_their_rotation, playlists } = view.data;
+  const { profile, taste_match, taste_breakdown, in_their_rotation, playlists, own } = view.data;
   const snapshot = profile.stats_snapshot;
   const albums = snapshot?.top_albums ?? [];
   const made = blend.data;
@@ -194,8 +211,14 @@ function FriendProfilePage() {
           <PresenceLine presence={profile.presence} />
         </span>
         <span className={s.actions}>
-          <TasteBadge match={taste_match} />
-          {snapshot ? (
+          {own ? (
+            <PlayerLink href="/player/social?tab=profile" className={k.btn} data-nav>
+              Edit your profile
+            </PlayerLink>
+          ) : (
+            <TasteBadge match={taste_match} />
+          )}
+          {snapshot && !own ? (
             <button
               type="button"
               className={k.btnPrimary}
@@ -215,9 +238,10 @@ function FriendProfilePage() {
               Open the blend
             </PlayerLink>
           ) : null}
-          <FriendButton profileId={profileId} handle={profile.handle} />
+          {own ? null : <FriendButton profileId={profileId} handle={profile.handle} />}
         </span>
       </div>
+      {own ? <OwnNote own={own} /> : null}
       {made ? (
         <p className={s.feedback} data-kind="ok" role="status">
           {`${made.name}: ${made.track_count} songs, ${made.owned_count} of them in your library. It's with your playlists.`}
@@ -242,7 +266,9 @@ function FriendProfilePage() {
           {albums.length ? (
             <div>
               <div className={s.sectionHead}>
-                <h2 className={k.sectionTitle}>Albums they play most</h2>
+                <h2 className={k.sectionTitle}>
+                  {own ? 'Albums you play most' : 'Albums they play most'}
+                </h2>
               </div>
               <div className={s.grid}>
                 {albums.map((a) => (
@@ -257,6 +283,12 @@ function FriendProfilePage() {
             </div>
           ) : null}
         </section>
+      ) : own ? (
+        <Empty title={own.show_top_plays ? 'No plays to show yet' : 'Your plays are hidden'}>
+          {own.show_top_plays
+            ? 'What you play most shows up here after you’ve listened for a while.'
+            : 'Turn on “Show what I play most” in your profile to show them.'}
+        </Empty>
       ) : (
         <Empty title="They keep their plays to themselves">
           With both of you sharing what you play, this page shows how close your tastes are.
@@ -266,7 +298,7 @@ function FriendProfilePage() {
       {playlists.length ? (
         <section>
           <div className={s.sectionHead}>
-            <h2 className={k.sectionTitle}>Their playlists</h2>
+            <h2 className={k.sectionTitle}>{own ? 'Your playlists' : 'Their playlists'}</h2>
           </div>
           <div className={s.list}>
             {playlists.map((entry) => (

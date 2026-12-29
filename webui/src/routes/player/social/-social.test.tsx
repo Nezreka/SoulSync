@@ -15,11 +15,13 @@ vi.mock('@tanstack/react-router', async (original) => ({
   createFileRoute: () => (options: object) => ({
     options,
     useParams: () => ({ handle: 'nightowl' }),
+    useSearch: () => search,
   }),
   useRouteContext: () => ({ shell: { profile: { profileId: 4 } } }),
   Link: ({ to, children }: Record<string, never>) => <a href={to}>{children}</a>,
 }));
 const said: string[] = [];
+let search: { tab?: 'profile' } = {};
 let allowed = true;
 vi.mock('../-ui/sections', () => ({ useSections: () => ({ friends: allowed }) }));
 vi.mock('../-ui/notice', () => ({ notify: (text: string) => said.push(text) }));
@@ -67,6 +69,7 @@ beforeEach(() => {
   said.length = 0;
   sent.length = 0;
   allowed = true;
+  search = {};
   answer = { ok: true };
   overview = { ...EMPTY };
   view = {
@@ -139,6 +142,60 @@ describe('friends', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].path).toBe('/api/social/friends/remove');
     expect(sent[0].body.friendship_id).toBe('f3');
+  });
+});
+
+describe('your own page', () => {
+  const own = {
+    on_metasync: true,
+    visibility: 'public' as const,
+    show_top_plays: true,
+    show_playlists: true,
+  };
+
+  it('is one button away from the form, once there is one', async () => {
+    overview = { ...EMPTY, profile: OWN };
+    search = { tab: 'profile' };
+    show(FriendsRoute);
+    expect(await screen.findByRole('link', { name: 'See your page' })).toHaveAttribute(
+      'href',
+      '/player/social/me',
+    );
+  });
+
+  it('is not offered while nothing is shown to anybody', async () => {
+    overview = { ...EMPTY, profile: { ...OWN, enabled: false } };
+    search = { tab: 'profile' };
+    show(FriendsRoute);
+    await screen.findByRole('button', { name: 'Save profile' });
+    expect(screen.queryByRole('link', { name: 'See your page' })).toBeNull();
+  });
+
+  it('says who sees it, and offers no friendship or blend with yourself', async () => {
+    const stats_snapshot = { period_30d: { top_artists: [{ name: 'Band', play_count: 3 }] } };
+    view = {
+      ...view,
+      own,
+      profile: { ...view.profile, stats_snapshot } as SocialView['profile'],
+    };
+    overview = { ...EMPTY, profile: OWN };
+    show(FriendRoute);
+    expect(await screen.findByText(/Anybody can find this page\./)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit your profile' })).toBeInTheDocument();
+    expect(screen.getAllByText('Band').length).toBeGreaterThan(0);
+    for (const name of ['Make a blend', 'Add friend'])
+      expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
+  it('says when MetaSync is away, and why plays are missing', async () => {
+    view = {
+      ...view,
+      own: { ...own, on_metasync: false, visibility: 'friends_only', show_top_plays: false },
+    };
+    show(FriendRoute);
+    const note = await screen.findByText(/Only your friends see this page\./);
+    expect(note).toHaveTextContent('this is what your server would send');
+    expect(screen.getByText('Your plays are hidden')).toBeInTheDocument();
   });
 });
 

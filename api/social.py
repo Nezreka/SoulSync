@@ -379,10 +379,13 @@ def view(handle: str):
     if err is not None:
         return err
     player_db, music_db = get_player_database(), get_database()
-    my_snapshot = _my_snapshot(music_db, pid)
     handle = MS.clean_handle(handle)
     if not handle:
         return _no("that profile wasn't found", 404)
+    mine = player_db.get_social_profile(pid)
+    if mine and mine.get("enabled") and str(mine.get("handle") or "").lower() == handle:
+        return jsonify(_own_view(mine, music_db))
+    my_snapshot = _my_snapshot(music_db, pid)
 
     # a housemate's handle answers locally, node or no node — under
     # the same content gates as the household cards
@@ -425,6 +428,31 @@ def _to_follow(music_db, profile_id: int, raw: Any) -> List[Dict[str, Any]]:
         if cleaned:
             out.append({**cleaned, "tracks": cleaned["tracks"][:500]})
     return out
+
+
+def _own_view(row: Dict[str, Any], music_db) -> Dict[str, Any]:
+    """your own page, with what your switches let others see. MetaSync says how
+    it stands there; without it your server says what it would send"""
+    pid = int(row["profile_id"])
+    answer: Dict[str, Any] = {}
+    if MS.CAT.configured(config_manager):
+        answer = MS.get_by_handle(config_manager, str(row["handle"]), row)
+    there = bool(answer) and answer.get("ok") is not False and "error" not in answer
+    if there:
+        card = _friend_card(answer, source="metasync")
+    else:
+        card = _friend_card({**{k: row.get(k) or "" for k in ("handle", "bio", "avatar_data_url", "avatar_color")},
+                             "display_name": row.get("display_name") or _profile_name(music_db, pid),
+                             "stats_snapshot": _my_snapshot(music_db, pid) if row.get("show_top_plays") else None},
+                            source="metasync")
+    card["presence"] = _local_presence(pid) if row.get("show_now_playing") else None
+    playlists = _to_follow(music_db, pid, answer.get("playlists")) if there else []
+    return {"profile": {**card, "stats_snapshot": _linked(music_db, card.get("stats_snapshot"))},
+            "taste_match": None, "taste_breakdown": None, "in_their_rotation": [],
+            "playlists": playlists,
+            "own": {"on_metasync": there, "visibility": row.get("visibility") or "code_only",
+                    "show_top_plays": bool(row.get("show_top_plays")),
+                    "show_playlists": bool(row.get("show_playlists"))}}
 
 
 def _view_body(card: Dict[str, Any], my_snapshot: Optional[Dict[str, Any]], music_db,
