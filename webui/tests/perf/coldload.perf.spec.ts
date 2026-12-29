@@ -7,8 +7,9 @@ import { createServer, type Server } from 'node:http';
 import { extname, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
+import { extraHandlers } from '../theme/theme-fixtures';
 import { routeHandlers, shellHandlers } from '../visual/fixtures';
-import { renderIndex } from '../visual/harness';
+import { renderIndex, staticFile } from '../visual/harness';
 
 /**
  * cold first-load measurement. a real http server (gzip, latency) so the
@@ -23,7 +24,6 @@ import { renderIndex } from '../visual/harness';
  *   data only after the scripts (ci runs this).
  */
 
-const STATIC = resolve(process.cwd(), 'static');
 const API_MS = Number(process.env.PERF_API_MS ?? 150);
 const NET = process.env.PERF_NET ?? 'lan';
 const RUNS = Number(process.env.PERF_RUNS ?? 3);
@@ -69,6 +69,9 @@ let origin = '';
 const gz = new Map<string, Buffer>();
 
 function handlersFor(name: string): RequestHandler[] {
+  // with nothing to show the player only says something went wrong
+  if (name === 'player')
+    return [...extraHandlers['player-home'], ...extraHandlers.shell, ...shellHandlers];
   return [...shellHandlers, ...(routeHandlers[name] ?? [])];
 }
 
@@ -135,12 +138,11 @@ async function answerGet(u: string, headers: Record<string, string>) {
 }
 
 test.beforeAll(async () => {
-  const index = signedIn(renderIndex());
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const path = decodeURIComponent(url.pathname);
     if (path.startsWith('/static/')) {
-      const file = resolve(STATIC, path.slice('/static/'.length));
+      const file = staticFile(path.slice('/static/'.length));
       try {
         let body = gz.get(file);
         if (!body) {
@@ -194,7 +196,7 @@ test.beforeAll(async () => {
       }
       return;
     }
-    const body = gzipSync(index);
+    const body = gzipSync(signedIn(renderIndex(path, /^\/player(\/|$)/.test(path))));
     res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
     res.end(body);
   });
@@ -231,6 +233,7 @@ interface Sample {
   jsBytes: number;
   cssBytes: number;
   apis: { url: string; start: number; end: number }[];
+  files: { file: string; start: number; end: number; kb: number }[];
   early: { started: string[]; used: string[]; unused: { url: string; why: string }[] } | null;
 }
 
@@ -245,7 +248,11 @@ async function measure(page: Page, path: string): Promise<Sample> {
     // visible text over time: innerText skips display:none, so hidden pages
     // and the boot screen don't count
     const sample = () => {
-      if (document.body) w.__perf.text.push([performance.now(), document.body.innerText.length]);
+      // the player lies over the manager: only its own text is on the screen
+      const seen = location.pathname.startsWith('/player')
+        ? document.querySelector<HTMLElement>('[data-player-root]')
+        : document.body;
+      if (seen) w.__perf.text.push([performance.now(), seen.innerText.length]);
     };
     const timer = setInterval(sample, 50);
     setTimeout(() => clearInterval(timer), 15_000);
@@ -315,6 +322,14 @@ async function measure(page: Page, path: string): Promise<Sample> {
       .sort((a, b) => a.start - b.start);
     const shellOnly =
       /\/api\/(profiles|setup|weather|auth|onboarding|settings\/appearance|system|version|notifications|status)/;
+    const files = res
+      .filter((r) => /\.(js|css)$/.test(new URL(r.name).pathname))
+      .map((r) => ({
+        file: new URL(r.name).pathname.replace('/static/', ''),
+        start: Math.round(r.startTime),
+        end: Math.round(r.responseEnd),
+        kb: Math.round(r.encodedBodySize / 1024),
+      }));
     const pageApis = apis.filter((a) => !shellOnly.test(a.url));
     const sum = (re: RegExp) =>
       res
@@ -336,6 +351,7 @@ async function measure(page: Page, path: string): Promise<Sample> {
       jsBytes: sum(/\.js$/),
       cssBytes: sum(/\.css$/),
       apis,
+      files,
     };
   });
 }
@@ -377,7 +393,8 @@ for (const { name, path } of PAGES) {
     summary.jsKB = Math.round(samples[0].jsBytes / 1024);
     summary.cssKB = Math.round(samples[0].cssBytes / 1024);
     const early = samples[samples.length - 1].early;
-    report[name] = { summary, apis: samples[samples.length - 1].apis, early };
+    const { apis, files } = samples[samples.length - 1];
+    report[name] = { summary, apis, files, early };
     if (early) console.log(name, 'early', JSON.stringify(early));
     if (process.env.PERF_ASSERT) {
       // the shape of a fast load, not stopwatch times (ci runners vary):

@@ -33,7 +33,7 @@ vi.mock('./use-player', () => ({
 import { useLibraryMusic } from '@/features/playback/library-music';
 
 import { LibraryBar } from './library-bar';
-import { PlayerMiniHost } from './player-mini';
+import { PlayerMiniHost } from './player-mini-host';
 
 const song = { type: 'track', id: '7', title: 'Golden Hour', subtitle: 'Moloko' };
 const plays = (item: object, more = {}) => ({
@@ -56,8 +56,9 @@ afterEach(() => vi.clearAllMocks());
 describe('the player’s music in the manager', () => {
   const button = (name: string) => screen.getByRole('button', { name });
 
-  it('has its controls, and the way back to now playing', () => {
+  it('has its controls, and the way back to now playing', async () => {
     render(<PlayerMiniHost />);
+    await screen.findByRole('region');
     expect(document.body.dataset.playerMusic).toBe('');
     fireEvent.click(button('Pause'));
     fireEvent.click(button('Previous'));
@@ -70,15 +71,16 @@ describe('the player’s music in the manager', () => {
     expect(navigate).toHaveBeenCalledWith('/player');
   });
 
-  it('skips in a book instead of leaving it', () => {
+  it('skips in a book instead of leaving it', async () => {
     h.state = plays({ type: 'audiobook', id: 'B1', title: 'Dune' });
     render(<PlayerMiniHost />);
+    await screen.findByRole('region');
     fireEvent.click(button('Rewind 15 seconds'));
     fireEvent.click(button('Forward 30 seconds'));
     expect(h.engine.skip.mock.calls).toEqual([[-15], [30]]);
   });
 
-  it('is only there for the player’s own music, outside the player', () => {
+  it('is only there for the player’s own music, outside the player', async () => {
     h.last = 'manager';
     const view = render(<PlayerMiniHost />);
     const none = () => expect(screen.queryByRole('region')).toBeNull();
@@ -89,7 +91,7 @@ describe('the player’s music in the manager', () => {
     none();
     h.path = '/playlists';
     view.rerender(<PlayerMiniHost />);
-    expect(screen.getByRole('region')).toBeInTheDocument();
+    expect(await screen.findByRole('region')).toBeInTheDocument();
     h.state = plays({ type: 'movie', id: '1', title: 'Jumanji' }, { kind: 'video' });
     view.rerender(<PlayerMiniHost />);
     none();

@@ -6,13 +6,13 @@ import type { AppRouterContext } from '@/app/router';
 import { SideTurnedOff } from '@/components/not-part-of-profile/side-turned-off';
 import { PageFrame } from '@/components/page-header';
 import { MUSIC_PAGES, useSideOff } from '@/platform/features';
-import { waitForShellContext, type ShellPageId } from '@/platform/shell/bridge';
+import { earlyShellContext, waitForShellContext, type ShellPageId } from '@/platform/shell/bridge';
 import { useShellBridge } from '@/platform/shell/route-controllers';
 import { resolveShellPageFromPath } from '@/platform/shell/route-manifest';
 
 import { VideoDownloadsBadgePoller } from './active-downloads/-vdl.use-downloads';
 import { IssueDomainHost } from './issues/-ui/issue-domain-host';
-import { PlayerMiniHost } from './player/-ui/playback/player-mini';
+import { PlayerMiniHost } from './player/-ui/playback/player-mini-host';
 import { AutoSyncHost } from './sync/-ui/autosync-host';
 
 /** the music page an address opens, or null. /dashboard?media=video is the
@@ -49,7 +49,9 @@ function MusicSideOff({ page }: { page: ShellPageId }) {
 export const Route = createRootRouteWithContext<AppRouterContext>()({
   // nothing here may ask the server: every page change waits for it. /status
   // did, and it asks the media server first (useShellStatus reads it now)
-  beforeLoad: async () => ({ shell: await waitForShellContext() }),
+  beforeLoad: async ({ location }) => ({
+    shell: earlyShellContext(location.pathname) ?? (await waitForShellContext()),
+  }),
   component: () => (
     <>
       <Page />

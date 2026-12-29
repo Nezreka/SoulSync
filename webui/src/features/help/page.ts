@@ -7,6 +7,10 @@
 
 import { normalizeShellPath } from '@/platform/shell/route-manifest';
 
+/** the ? button, and where the sheet covers the whole page */
+export const BUTTON_ID = 'helper-float-btn';
+export const PHONE_QUERY = '(max-width: 768px)';
+
 const VIDEO_MEDIA = new Set(['video', 'tv', 'movie', 'movies', 'shows']);
 
 /** the shared pages the games sidebar opens with ?media=games, as its own ids */

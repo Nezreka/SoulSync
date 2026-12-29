@@ -119,6 +119,9 @@
         // the sides off for the whole server (#2783)
         window.SOULSYNC_SIDES_OFF = {{ (sides_off or []) | tojson }};
         window.SOULSYNC_MUSIC_ONLY = {{ (music_only_server or false) | tojson }};
+        // opening /player with nothing to ask first: the app starts ahead of
+        // the manager's scripts (src/app/player-first.ts)
+        window.SOULSYNC_PLAYER_FIRST = {{ (player_first or false) | tojson }};
         window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
         (function (p) {
             if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
@@ -152,6 +155,14 @@
          Inline and before every stylesheet: a script after a stylesheet waits
          for it. See static/early-data.js. -->
     <script>{% include 'static/early-data.js' %}</script>
+    <!-- fetch-dedupe must load BEFORE the React bundle and every split module,
+         so all frameworks share one wire request per identical GET burst. -->
+    <script>{% include 'static/fetch-dedupe.js' %}</script>
+    <!-- profile-api-gate: answers api calls this profile can't have with a local
+         403, so a member's page load doesn't send a burst of 4xx (#1763). after
+         fetch-dedupe so refused calls never reach it. Both are inline: the
+         player starts before the scripts at the bottom are in. -->
+    <script>{% include 'static/profile-api-gate.js' %}</script>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png', v=static_v) }}">
     <link rel="manifest" href="{{ url_for('static', filename='manifest.json', v=static_v) }}">
     <meta name="theme-color" content="{{ initial_accent_color }}">
@@ -269,7 +280,7 @@
             }
         } catch (e) { /* no localStorage → default (show) */ }
     </script>
-    {{ vite_assets('head')|safe }}
+    {{ vite_assets('head', path=request.path, first=player_first)|safe }}
 </head>
 
 <body
@@ -1161,7 +1172,7 @@
                 <!-- what this profile may open (#2156): cuts the nav down to the
                      server-rendered profile before first paint. before the #1909
                      replay below, which counts what this left showing. -->
-                <script src="{{ url_for('static', filename='profile-nav.js', v=static_v) }}"></script>
+                <script>{% include 'static/profile-nav.js' %}</script>
 
                 <!-- what this profile chose to see (#1909). the full rule and the
                      server's answer live in shell/features.ts; this only replays the
@@ -1219,7 +1230,7 @@
 
                 <!-- fold Wanted, Downloads and Maintenance into one entry each. last, so it
                      counts what the permissions and the features above left showing -->
-                <script src="{{ url_for('static', filename='nav-hubs.js', v=static_v) }}"></script>
+                <script>{% include 'static/nav-hubs.js' %}</script>
 
                 <!-- one place to choose what shows, for every profile (#1909) -->
                 <div class="sidebar-customize">
@@ -3635,19 +3646,12 @@
         </div>
     </div>
 
-    <!-- fetch-dedupe must load BEFORE the React bundle and every split module,
-         so all frameworks share one wire request per identical GET burst. -->
-    <script src="{{ url_for('static', filename='fetch-dedupe.js', v=static_v) }}"></script>
-    <!-- profile-api-gate: answers api calls this profile can't have with a local
-         403, so a member's page load doesn't send a burst of 4xx (#1763). after
-         fetch-dedupe so refused calls never reach it. -->
-    <script src="{{ url_for('static', filename='profile-api-gate.js', v=static_v) }}"></script>
     <!-- scrollbar-fade: toggles .is-scrolling on whatever element is scrolling
          so scrollbars.css section 4 can brighten/fade thumbs. Standalone,
          dependency-free, safe to load before every other module. -->
     <script src="{{ url_for('static', filename='scrollbar-fade.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='vendor/socket.io.min.js', v=static_v) }}"></script>
-    {{ vite_assets('body')|safe }}
+    {{ vite_assets('body', first=player_first)|safe }}
     <!-- Split modules (was: script.js) — core.js must load first, init.js before shell-bridge.js -->
     <script src="{{ url_for('static', filename='core.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='shared-helpers.js', v=static_v) }}"></script>

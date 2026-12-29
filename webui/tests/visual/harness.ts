@@ -1,11 +1,18 @@
 import type { Page } from '@playwright/test';
 
 import { getResponse, type RequestHandler } from 'msw';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 
 const WEBUI = process.cwd();
 const STATIC = resolve(WEBUI, 'static');
+/** a file under /static as the server sends it: the build's copy without
+ *  comments when there is one (core/webui/small_static.py) */
+export function staticFile(name: string): string {
+  const small = resolve(STATIC, 'dist/small', name);
+  return /\.(js|css)$/.test(name) && existsSync(small) ? small : resolve(STATIC, name);
+}
+
 /** A made-up origin: every request to it is answered by `installShell`. */
 export const ORIGIN = 'http://soulsync.visual';
 
@@ -27,13 +34,40 @@ const MIME: Record<string, string> = {
   '.html': 'text/html',
 };
 
-function viteAssets(placement: 'head' | 'body') {
+type Manifest = Record<string, { file: string; css?: string[]; imports?: string[] }>;
+
+/** core/webui/assets.py _page_keys: the page a path opens and the frames around it */
+function pageKeys(manifest: Manifest, path: string): string[] {
+  const asked = path.split('/').filter(Boolean);
+  const frames: [number, string][] = [];
+  let best: [string, string] | null = null;
+  for (const key of Object.keys(manifest)) {
+    const name = /^src\/routes\/(.+)\.tsx\?tsr-split=component$/.exec(key)?.[1];
+    if (!name) continue;
+    let parts = name.replaceAll('.', '/').split('/');
+    const kind = parts.at(-1) ?? '';
+    if (kind === 'route' || kind === 'index') parts.pop();
+    parts = parts.map((part) => part.replace(/_+$/, ''));
+    if (parts.includes('$') || parts.length > asked.length) continue;
+    if (parts.some((part, i) => !part.startsWith('$') && part !== asked[i])) continue;
+    if (kind === 'route' && parts.length) frames.push([parts.length, key]);
+    else if (parts.length === asked.length) {
+      const fit = parts.map((part) => (part.startsWith('$') ? '0' : '1')).join('');
+      if (!best || fit > best[0]) best = [fit, key];
+    }
+  }
+  const keys = frames.sort((a, b) => a[0] - b[0]).map(([, key]) => key);
+  return best ? [...keys, best[1]] : keys;
+}
+
+function viteAssets(placement: 'head' | 'body', path?: string, first = false) {
   const manifestPath = resolve(STATIC, 'dist/.vite/manifest.json');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Manifest;
   const entry = manifest['src/app/main.tsx'];
   if (placement === 'head') {
     // core/webui/assets.py: modulepreload the entry and its static imports, and
-    // link their stylesheets too, a shared chunk's before the entry's own
+    // link their stylesheets too, a shared chunk's before the entry's own, and
+    // the same for the page being opened
     const files: string[] = [];
     const styles: string[] = [];
     const walk = (key: string) => {
@@ -44,16 +78,20 @@ function viteAssets(placement: 'head' | 'body') {
       for (const css of meta.css ?? []) if (!styles.includes(css)) styles.push(css);
     };
     walk('src/app/main.tsx');
+    if (path) for (const key of pageKeys(manifest, path)) walk(key);
     return [
       ...files.map((file) => `<link rel="modulepreload" href="/static/dist/${file}">`),
       ...styles.map((css) => `<link rel="stylesheet" href="/static/dist/${css}">`),
+      first ? `<script type="module" async src="/static/dist/${entry.file}"></script>` : '',
     ].join('\n');
   }
+  if (first) return '';
   return `<script type="module" src="/static/dist/${entry.file}"></script>`;
 }
 
 /** Render webui/index.html the way Flask would, with default appearance settings. */
-export function renderIndex() {
+/** first: /player opened by somebody signed in (web_server.py player_first) */
+export function renderIndex(path?: string, first = false) {
   // Use the English shell catalogs Flask embeds before the first paint.
   const resources = Object.assign(
     {},
@@ -83,6 +121,7 @@ export function renderIndex() {
     'profile_gate_rules | tojson': 'null',
     // the signed-in profile the shell boots with: none in the screenshots
     'boot_profile | tojson': 'null',
+    '(player_first or false) | tojson': String(first),
     soulsync_base_version: '0.0.0',
     // web_server.py's build id meta tag (a fixed value: screenshots must not change per build)
     soulsync_build: 'visual-test',
@@ -101,7 +140,9 @@ export function renderIndex() {
     return flags[cond] ? body : '';
   });
   html = html.replace(/\{\{\s*url_for\('static', filename='([^']+)'[^}]*\}\}/g, '/static/$1');
-  html = html.replace(/\{\{\s*vite_assets\('(head|body)'\)\|safe\s*\}\}/g, (_, p) => viteAssets(p));
+  html = html.replace(/\{\{\s*vite_assets\('(head|body)'[^)]*\)\|safe\s*\}\}/g, (_, p) =>
+    viteAssets(p, path, first),
+  );
   html = html.replace(/\{\{\s*(.+?)\s*\}\}/g, (_, expr) => {
     const key = /^t\('([\w.]+)'\)$/.exec(expr)?.[1];
     if (key) {
@@ -141,17 +182,16 @@ export function renderIndex() {
  */
 export async function installShell(page: Page, handlers: RequestHandler[] = []): Promise<string[]> {
   const missing: string[] = [];
-  const index = renderIndex();
   await page.route(/.*/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== ORIGIN) return route.abort();
     if (request.resourceType() === 'document') {
-      return route.fulfill({ body: index, contentType: 'text/html' });
+      return route.fulfill({ body: renderIndex(url.pathname), contentType: 'text/html' });
     }
     const path = decodeURIComponent(url.pathname);
     if (path.startsWith('/static/')) {
-      const file = resolve(STATIC, path.slice('/static/'.length));
+      const file = staticFile(path.slice('/static/'.length));
       try {
         const body = readFileSync(file);
         const contentType = MIME[extname(file)] ?? 'application/octet-stream';

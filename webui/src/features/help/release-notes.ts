@@ -9,7 +9,7 @@
  *
  * The vanilla side can read them from window.SoulSyncReleaseNotes, which
  * installReleaseNotes() publishes (and announces with ss:release-notes-ready).
- * mountHelpHost() calls it as the bundle starts.
+ * rest.ts calls it, with the first thing asked of help.
  *
  * At release time, edit only this file:
  *   1. Replace RELEASES[0] with the new version: its month, headline,

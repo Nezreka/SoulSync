@@ -184,3 +184,49 @@ def test_static_ui_uses_existing_album_placeholder_asset():
             stale_refs.append(path.name)
 
     assert stale_refs == []
+
+
+def _pages(*names):
+    split = "?tsr-split=component"
+    manifest = {"src/app/main.tsx": {"file": "assets/main.js", "isEntry": True, "imports": ["_kit.js"]},
+                "_kit.js": {"file": "assets/kit.js", "css": ["assets/kit.css"]}}
+    for name in names:
+        plain = name.replace("/", "-")
+        manifest[f"src/routes/{name}.tsx{split}"] = {
+            "file": f"assets/{plain}.js", "css": [f"assets/{plain}.css"], "imports": ["_kit.js"]}
+    return manifest
+
+
+def test_the_opened_pages_files_are_asked_for_with_the_entry():
+    manifest = _pages("player/route", "player/index", "player/tv/index", "player/tv/$showId",
+                      "player/tv/$showId_.episode.$episodeId", "player/tv/network.$name", "library/route", "$")
+
+    def files(path):
+        head = build_webui_vite_assets("head", dev=False, path=path, manifest_loader=lambda: manifest)
+        links = [line.split('href="/static/dist/assets/')[1].split('"')[0] for line in head.splitlines()]
+        # once each, the page's own after what every page has
+        assert len(links) == len(set(links)) and links[:3] == ["main.js", "kit.js", "kit.css"]
+        return [link for link in links[3:] if link.endswith(".js")]
+
+    assert files(None) == []
+    assert files("/player") == ["player-route.js", "player-index.js"]
+    assert files("/player/tv/") == ["player-route.js", "player-tv-index.js"]
+    assert files("/player/tv/42") == ["player-route.js", "player-tv-$showId.js"]
+    assert files("/player/tv/42/episode/7") == ["player-route.js", "player-tv-$showId_.episode.$episodeId.js"]
+    # the word wins over the $name in its place
+    assert files("/player/tv/network/hbo") == ["player-route.js", "player-tv-network.$name.js"]
+    assert files("/library/anything/below") == ["library-route.js"]
+    assert files("/not/a/page") == []
+
+
+def test_the_player_starts_ahead_of_the_pages_own_scripts():
+    manifest = _pages("player/route", "player/index")
+    head = build_webui_vite_assets("head", dev=False, path="/player", first=True, manifest_loader=lambda: manifest)
+    assert head.splitlines()[-1] == '<script type="module" async src="/static/dist/assets/main.js"></script>'
+    assert build_webui_vite_assets("body", dev=False, first=True, manifest_loader=lambda: manifest) == ""
+    # everywhere else it waits for them, at the end of the page
+    assert "async" not in build_webui_vite_assets("head", dev=False, path="/library", manifest_loader=lambda: manifest)
+    assert build_webui_vite_assets("body", dev=False, manifest_loader=lambda: manifest).startswith('<script type="module" src=')
+    # the vite dev server's client can only sit in the body
+    assert build_webui_vite_assets("head", dev=True, first=True) == ""
+    assert "@vite/client" in build_webui_vite_assets("body", dev=True, first=True)

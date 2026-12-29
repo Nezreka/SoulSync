@@ -13,6 +13,7 @@ import type { KeyboardEvent } from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import type { ActivityJob, JobAction } from './api';
+import type { Tab } from './tabs';
 
 import d from '../server-activity/drawer.module.css';
 import { CloseIcon, OpenIcon, RetryIcon } from '../server-activity/icons';
@@ -32,9 +33,6 @@ import {
 } from './format';
 import j from './jobs.module.css';
 import { useActivity, useClock } from './live';
-
-export type Tab = 'running' | 'recent';
-export const TABS: Tab[] = ['running', 'recent'];
 
 const EXIT_MS = 420;
 const WAITING = new Set(['paused', 'interrupted']);

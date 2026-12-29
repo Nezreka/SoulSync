@@ -16,12 +16,11 @@ import s from './help.module.css';
 import { Icon } from './icons';
 import { openReleaseNotes } from './links';
 import { VIEWS } from './outlet';
+import { BUTTON_ID, PHONE_QUERY } from './page';
 import { canGoBack, currentView, useHelpStore } from './store';
 import { Kbd } from './ui';
 import { VIEW_META } from './views';
 
-export const BUTTON_ID = 'helper-float-btn';
-export const PHONE_QUERY = '(max-width: 768px)';
 const EXIT_MS = 220;
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';

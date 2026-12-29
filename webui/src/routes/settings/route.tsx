@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
+import { mountSettingsHost } from '@/features/settings/host';
 import { nav, navToSearch } from '@/features/settings/nav';
 import { SettingsPage } from '@/features/settings/settings-page';
 import { LegacyRouteController } from '@/platform/shell/route-controllers';
@@ -63,6 +64,8 @@ function SettingsRouteComponent() {
 }
 
 function SettingsRoutePage() {
+  // the tabs and what the shell reaches them through, before the page draws
+  useState(() => mountSettingsHost());
   const search = Route.useSearch();
   const { media, tab, view, kind, open } = search;
   const navigate = Route.useNavigate();

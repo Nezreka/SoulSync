@@ -16,8 +16,8 @@ import {
   libraryV2EnabledQueryOptions,
   libraryV2WantedQueryOptions,
 } from './-library-v2.api';
+import { recallIndex } from './-library-v2.index-memory';
 import { libraryV2SearchSchema } from './-library-v2.types';
-import { recallIndex } from './-ui/library-collection';
 import { LibraryV2Page } from './-ui/library-v2-page';
 
 export const Route = createFileRoute('/library')({

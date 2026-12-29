@@ -8,7 +8,10 @@
  * counts what a cold load of any page downloads before it can draw: the
  * react entry and every chunk it imports statically (what index.html
  * modulepreloads), its css, the shell bundle, and every classic script and
- * stylesheet index.html links. gzip sizes, the way the server sends them.
+ * stylesheet index.html links. every other page is a file of its own and
+ * comes when it's opened, so a page's code that shows up here is imported by
+ * something every page has: a type, a key or a helper belongs in a file of
+ * its own then. gzip sizes, the way the server sends them.
  *
  * only the total is budgeted, with 5% slack: code moving between the
  * buckets (the classic scripts into the react entry, page by page) is not
@@ -34,6 +37,12 @@ if (!existsSync(manifestPath)) {
 }
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
+// the server sends the build's copy without comments (scripts/small-static.mjs)
+const small = (name) => {
+  const copy = resolve(dist, 'small', name);
+  return existsSync(copy) ? copy : resolve(webui, 'static', name);
+};
+
 const gz = (file) => gzipSync(readFileSync(file), { level: 6 }).length;
 
 function entryFiles(key, seen = new Set()) {
@@ -49,21 +58,38 @@ if (!entry) {
   process.exit(1);
 }
 
+// the shared link's page and the apps' screensaver are not the app: a shared
+// chunk that holds a bit of main.tsx's own would start all of it there (chunks.ts)
+for (const alone of ['src/share/main.tsx', 'src/screensaver-embed/main.tsx']) {
+  if (manifest[alone] && !entryFiles(alone).includes(entry.file)) continue;
+  console.error(`bundle-budget: ${alone} brings the whole app along. see webui/chunks.ts.`);
+  process.exit(1);
+}
+
 const index = readFileSync(resolve(webui, 'index.html'), 'utf8');
 const linked = (re) =>
   [...index.matchAll(re)]
     .map((m) => m[1])
     .filter((f) => !f.startsWith('dist/'))
-    .map((f) => resolve(webui, 'static', f));
+    .map(small);
 const classicScripts = linked(/<script src="\{\{ url_for\('static', filename='([^']+)'/g);
 const legacyCss = linked(
   /<link rel="stylesheet" href="\{\{ url_for\('static', filename='([^']+)'/g,
 );
 
+const start = new Set(entryFiles('src/app/main.tsx'));
+const entryCss = [
+  ...new Set(
+    Object.values(manifest)
+      .filter((meta) => start.has(meta.file))
+      .flatMap((meta) => meta.css ?? []),
+  ),
+];
+
 const sum = (files) => files.reduce((n, f) => n + gz(f), 0);
 const measured = {
   'entry js (gzip)': sum(entryFiles('src/app/main.tsx').map((f) => resolve(dist, f))),
-  'entry css (gzip)': sum((entry.css ?? []).map((f) => resolve(dist, f))),
+  'entry css (gzip)': sum(entryCss.map((f) => resolve(dist, f))),
   'shell.js (gzip)': gz(resolve(dist, 'shell.js')),
   'classic scripts in index.html (gzip)': sum(classicScripts),
   'stylesheets in index.html (gzip)': sum(legacyCss),

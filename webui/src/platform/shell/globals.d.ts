@@ -60,6 +60,14 @@ declare global {
     finishRemovals?: () => Promise<void>;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */
     SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
+    /** index.html: /player was opened and nothing comes before it (app/player-first.ts) */
+    SOULSYNC_PLAYER_FIRST?: boolean;
+    /** static/profile-api-gate.js: api calls wait until somebody is in, and one
+     *  the profile may not make is refused here (#1763) */
+    SoulSyncProfileGate?: {
+      setProfile(profile: SoulSyncNavProfile | null): void;
+      open(): void;
+    };
     /** the sides off for the whole server when the page was served (#2783) */
     SOULSYNC_SIDES_OFF?: string[];
     /** SOULSYNC_MUSIC_ONLY is set on the server: no switch here changes it (#2973) */

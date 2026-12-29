@@ -10,6 +10,7 @@ import { LibrarySearchHost } from '@/routes/library/-ui/interactive-search-host'
 import { UseFileHost } from '@/routes/library/-ui/use-file-host';
 import { routeTree } from '@/routeTree.gen';
 
+import { isMissingFile } from './other-pages';
 import { createAppQueryClient } from './query-client';
 
 export interface AppRouterContext {
@@ -107,11 +108,32 @@ declare module '@tanstack/react-router' {
  * copy.
  */
 export function DefaultErrorComponent({ error }: { error?: unknown }) {
-  const detail = errorReport(error);
+  const missing = isMissingFile(error);
+  const detail = missing ? '' : errorReport(error);
   // the server's log gets it too, so the admin's Problems list shows it
   useEffect(() => {
-    if (error != null) reportBrowserError('react', error);
-  }, [error]);
+    if (error != null && !missing) reportBrowserError('react', error);
+  }, [error, missing]);
+  // nothing broke: this tab is older than the server, or the server is away
+  if (missing)
+    return (
+      <div role="alert" className="app-error-boundary">
+        <h2>This page couldn't be loaded</h2>
+        <p>
+          SoulSync was updated since this tab was opened, or it can't be reached right now. Reload
+          to go on.
+        </p>
+        <div className="app-error-boundary__actions">
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            onClick={() => window.location.reload()}
+          >
+            Reload
+          </button>
+        </div>
+      </div>
+    );
   return (
     <div role="alert" className="app-error-boundary">
       <h2>Something went wrong</h2>

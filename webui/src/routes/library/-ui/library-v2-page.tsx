@@ -163,6 +163,7 @@ import {
   type LibraryV2MetadataEntity,
   type LibraryV2MatchSearchResult,
 } from '../-library-v2.api';
+import { rememberIndex } from '../-library-v2.index-memory';
 import { useLibraryChanged, useMaintenanceChanged } from '../-library-v2.live';
 import { albumQueueRows, artistQueueRows, playlistTrack, queueableRows } from '../-library-v2.play';
 import { copiesNote, releaseLeads, withoutShadowEntries } from '../-library-v2.releases';
@@ -283,7 +284,6 @@ import {
   ShowMissingProvider,
   LibraryOverview,
   OverviewToggle,
-  rememberIndex,
   useIndexScrollMemory,
   useOverviewOpen,
 } from './library-collection';

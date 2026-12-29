@@ -4,9 +4,10 @@
  * gone, so the page is React from the title down.
  */
 
+import { Suspense, lazy } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import { ManagerPage } from './manager-page';
+const ManagerPage = lazy(() => import('./manager-page').then((m) => ({ default: m.ManagerPage })));
 
 const PAGE_ID = 'video-library';
 let root: Root | null = null;
@@ -15,7 +16,11 @@ function mount(): void {
   const el = document.querySelector<HTMLElement>('[data-video-manager-root]');
   if (!el || root) return;
   root = createRoot(el);
-  root.render(<ManagerPage />);
+  root.render(
+    <Suspense fallback={null}>
+      <ManagerPage />
+    </Suspense>,
+  );
 }
 
 export function mountVideoLibraryManagerHost(): void {

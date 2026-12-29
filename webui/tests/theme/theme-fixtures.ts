@@ -546,6 +546,10 @@ const playerShell = [
   http.get('*/api/player/notifications', json({ notifications: [], unread: 0, latest_id: 0 })),
   http.get('*/api/player/guide/reminders', json({ reminders: [] })),
   http.get('*/api/player/guide/premieres', json({ premieres: [] })),
+  http.get(
+    '*/api/games/player/catalog',
+    json({ ready: true, games: [], systems: [], continue_playing: [], live_sessions: [] }),
+  ),
   http.get('*/api/player/offline/settings', () =>
     HttpResponse.json({
       success: true,
