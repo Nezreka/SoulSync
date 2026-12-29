@@ -12,6 +12,7 @@ import type {
   BlendResult,
   ProfileSaveBody,
   PublicCard,
+  SaveResult,
   SocialOverview,
   SocialView,
 } from './-social.types';
@@ -26,6 +27,8 @@ export const socialOverviewQuery = (profileId: number) =>
         apiClient.get('social/overview', { searchParams: { profile_id: profileId } }),
       ),
     staleTime: 30_000,
+    // what friends are playing moves on while the page is open
+    refetchInterval: 60_000,
     enabled: profileId > 0,
   });
 
@@ -54,12 +57,11 @@ export const socialSearchQuery = (q: string, profileId: number) =>
       ).results ?? [],
     staleTime: MINUTE,
     enabled: profileId > 0 && q.trim().length >= 2,
+    retry: false,
   });
 
 export const saveSocialProfile = (body: ProfileSaveBody) =>
-  readJson<{ ok: boolean; profile?: unknown }>(
-    apiClient.post('social/profile/save', { json: body }),
-  );
+  readJson<SaveResult>(apiClient.post('social/profile/save', { json: body }));
 
 export const rotateFriendCode = (profileId: number) =>
   readJson<{ ok: boolean; friend_code: string }>(
@@ -97,8 +99,13 @@ export const removeFriend = (profileId: number, friendshipId: string) =>
     }),
   );
 
-/** outgoing requests are cancelled through the same remove call */
-export const cancelFriendRequest = removeFriend;
+/** a friend goes by handle: their card carries no friendship id */
+export const unfriend = (profileId: number, handle: string) =>
+  readJson<{ ok: boolean }>(
+    apiClient.post('social/friends/remove', {
+      json: { profile_id: profileId, target_handle: handle },
+    }),
+  );
 
 export const createBlend = (profileId: number, targetHandle: string) =>
   readJson<BlendResult>(

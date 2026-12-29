@@ -62,8 +62,8 @@ export function SocialAvatar({
 
 export function TasteBadge({ match }: { match: number | null | undefined }) {
   if (match === null || match === undefined || !Number.isFinite(match)) return null;
-  const pct = match <= 1 ? Math.round(match * 100) : Math.round(match);
-  return <span className={s.matchBadge}>{pct}% Taste Match</span>;
+  // 0 to 100 already: 0.8 is less than one percent, not eighty
+  return <span className={s.matchBadge}>{Math.round(match)}% match</span>;
 }
 
 export function PresenceLine({ presence }: { presence: SocialPresence | null | undefined }) {
@@ -76,7 +76,7 @@ export function PresenceLine({ presence }: { presence: SocialPresence | null | u
       <span>
         {fresh.paused ? 'Paused: ' : 'Now playing: '}
         {fresh.track_title}
-        {fresh.artist_name ? ` — ${fresh.artist_name}` : ''}
+        {fresh.artist_name ? ` · ${fresh.artist_name}` : ''}
       </span>
     </span>
   );

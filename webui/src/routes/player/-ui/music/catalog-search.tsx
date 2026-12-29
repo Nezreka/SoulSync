@@ -65,14 +65,16 @@ function TagChips({
   );
 }
 
-function EntryRow({
+/** a published playlist: what's on it, and following it */
+export function EntryRow({
   entry,
-  filter,
+  filter = null,
   onPick,
 }: {
   entry: CatalogEntry;
-  filter: CatalogFilter | null;
-  onPick: (next: CatalogFilter) => void;
+  filter?: CatalogFilter | null;
+  /** a genre or tag was picked to search by; without it they aren't shown */
+  onPick?: (next: CatalogFilter) => void;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -84,6 +86,7 @@ function EntryRow({
         queryClient.invalidateQueries({ queryKey: ['player', 'playlist-follows'] }),
         queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] }),
         queryClient.invalidateQueries({ queryKey: ['player', 'playlist-catalog'] }),
+        queryClient.invalidateQueries({ queryKey: ['player', 'social', 'view'] }),
       ]);
     },
     onError: notifyError("Couldn't follow that playlist"),
@@ -130,7 +133,7 @@ function EntryRow({
         </span>
       </div>
       {entry.description ? <p className={f.desc}>{entry.description}</p> : null}
-      <TagChips entry={entry} filter={filter} onPick={onPick} />
+      {onPick ? <TagChips entry={entry} filter={filter} onPick={onPick} /> : null}
       {open ? (
         <div className={f.tracks}>
           {entry.tracks.map((t, i) => (

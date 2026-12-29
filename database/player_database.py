@@ -46,7 +46,7 @@ SOCIAL_PROFILE_COLUMNS = (
     "owner_private_key_enc", "owner_public_key", "handle", "display_name",
     "bio", "avatar_data_url", "avatar_color", "visibility", "show_now_playing",
     "show_top_plays", "show_playlists", "friend_code",
-    "accepted_friend_count", "last_synced_at", "last_error",
+    "accepted_friend_count", "last_synced_at", "last_error", "hidden_at",
 )
 
 _SOCIAL_UPDATABLE = frozenset(SOCIAL_PROFILE_COLUMNS) - {"profile_id"}
@@ -73,7 +73,8 @@ def ensure_social_tables(conn: sqlite3.Connection) -> None:
             friend_code TEXT,
             accepted_friend_count INTEGER NOT NULL DEFAULT 0,
             last_synced_at REAL,
-            last_error TEXT
+            last_error TEXT,
+            hidden_at REAL
         )""")
 
 
@@ -127,7 +128,23 @@ class PlayerDatabase:
     def list_social_profiles(self) -> list:
         with self._get_connection() as conn:
             ensure_social_tables(conn)
-            rows = conn.execute("SELECT * FROM social_profiles_local ORDER BY profile_id").fetchall()
+            rows = conn.execute("SELECT * FROM social_profiles_local WHERE profile_id > 0 "
+                                "ORDER BY profile_id").fetchall()
+        return [_social_row(r) for r in rows]
+
+    # a deleted profile's row waits under -id until metasync has let go of it:
+    # it holds the only key that can take the page down there
+    def set_aside_social_profile(self, profile_id: int) -> None:
+        with self._get_connection() as conn:
+            ensure_social_tables(conn)
+            conn.execute("UPDATE OR REPLACE social_profiles_local SET profile_id = -profile_id, enabled = 0 "
+                         "WHERE profile_id = ?", (int(profile_id),))
+            conn.commit()
+
+    def removed_social_profiles(self) -> list:
+        with self._get_connection() as conn:
+            ensure_social_tables(conn)
+            rows = conn.execute("SELECT * FROM social_profiles_local WHERE profile_id < 0").fetchall()
         return [_social_row(r) for r in rows]
 
     def list_enabled_social_profiles(self) -> list:

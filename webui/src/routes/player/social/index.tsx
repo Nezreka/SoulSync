@@ -1,9 +1,7 @@
 /**
- * /player/social — MetaSync Social (§7.3): Friends & Live (household and
- * cross-server friends, live Now Playing, requests, Find Friends) and
- * My Profile (your @handle, avatar, visibility, and the Genre Lift &
- * Obscurity telemetry card). everything here is opt-in: nothing is shared
- * until the profile is enabled and saved.
+ * friends, on this server and on others (metasync): what they're playing,
+ * requests, finding somebody, and your own profile. nothing is shared until
+ * you make one and switch it on.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,22 +9,26 @@ import { createFileRoute, useRouteContext } from '@tanstack/react-router';
 import { useRef, useState, type ReactNode } from 'react';
 
 import { refusalText } from '@/app/api-client';
+import { putOnClipboard } from '@/platform/copy-text';
 
 import type {
   BaselinesTelemetry,
-  FriendCard,
   OwnProfile,
   PendingCard,
   SocialOverview,
   SocialVisibility,
 } from './-social.types';
 
+import { useDebounced } from '../-lib/use-debounced';
 import { Empty, PageTitle, Tabs, styles as k } from '../-ui/kit';
+import { NotPartOfProfile } from '../-ui/not-part';
+import { notify } from '../-ui/notice';
+import { useSections } from '../-ui/sections';
 import { avatarDataUrlFromFile } from './-social-avatar';
 import { FriendCardView, SocialAvatar } from './-social-ui';
 import {
-  cancelFriendRequest,
   deleteSocialProfile,
+  removeFriend,
   requestFriend,
   respondFriend,
   rotateFriendCode,
@@ -44,25 +46,29 @@ type Tab = 'friends' | 'profile';
 
 function useSocialActions() {
   const qc = useQueryClient();
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['player', 'social'] });
-  const [error, setError] = useState<string | null>(null);
-  const run = async (fn: () => Promise<unknown>) => {
-    setError(null);
+  return async (fn: () => Promise<unknown>, done?: string) => {
     try {
       await fn();
-      refresh();
+      if (done) notify(done);
+      void qc.invalidateQueries({ queryKey: ['player', 'social'] });
     } catch (e) {
-      setError(await refusalText(e, 'Something went wrong. Try again in a moment.'));
+      notify(await refusalText(e, "That didn't work. Try again in a moment."), 'error');
     }
   };
-  return { run, error };
 }
+
+type Run = ReturnType<typeof useSocialActions>;
 
 function SocialPage() {
   const { shell } = useRouteContext({ from: '/player' });
   const profileId = shell.profile?.profileId ?? 0;
   const [tab, setTab] = useState<Tab>('friends');
-  const overview = useQuery(socialOverviewQuery(profileId));
+  const { friends: allowed } = useSections();
+  const overview = useQuery({
+    ...socialOverviewQuery(profileId),
+    enabled: !!allowed && !!profileId,
+  });
+  if (!allowed) return <NotPartOfProfile what="Friends" />;
   return (
     <>
       <PageTitle>Friends</PageTitle>
@@ -71,23 +77,28 @@ function SocialPage() {
         onChange={setTab}
         label="Social"
         options={[
-          { value: 'friends', label: 'Friends & Live' },
-          { value: 'profile', label: 'My Profile' },
+          { value: 'friends', label: 'Friends' },
+          { value: 'profile', label: 'Your profile' },
         ]}
       />
       {overview.isLoading ? (
         <div className={k.skeleton} style={{ height: '40vh', marginTop: '1.5rem' }} />
       ) : overview.isError ? (
         <Empty title="Couldn't load your friends">
-          The social side of the server didn't answer. Try again in a moment.
+          The server didn't answer. Try again in a moment.
         </Empty>
       ) : overview.data ? (
         tab === 'friends' ? (
-          <FriendsTab profileId={profileId} data={overview.data} />
+          <FriendsTab
+            profileId={profileId}
+            data={overview.data}
+            onProfile={() => setTab('profile')}
+          />
         ) : (
           <ProfileTab
             profileId={profileId}
             profile={overview.data.profile}
+            listening={overview.data.listening}
             telemetry={overview.data.baselines_telemetry}
           />
         )
@@ -96,14 +107,14 @@ function SocialPage() {
   );
 }
 
-// ── Friends & Live ─────────────────────────────────────────────────────
+// ── friends ────────────────────────────────────────────────────────────
 
 function PendingRow({ card, children }: { card: PendingCard; children: ReactNode }) {
   return (
     <div className={s.row}>
       <SocialAvatar card={card.profile} size={38} />
       <span className={s.rowText}>
-        <span className={s.name}>{card.profile.display_name}</span>
+        <span className={s.name}>{card.profile.display_name || `@${card.profile.handle}`}</span>
         <span className={s.handle}>@{card.profile.handle}</span>
       </span>
       <span className={s.actions}>{children}</span>
@@ -111,33 +122,50 @@ function PendingRow({ card, children }: { card: PendingCard; children: ReactNode
   );
 }
 
-function FriendsTab({ profileId, data }: { profileId: number; data: SocialOverview }) {
-  const { run, error } = useSocialActions();
+function FriendsTab({
+  profileId,
+  data,
+  onProfile,
+}: {
+  profileId: number;
+  data: SocialOverview;
+  onProfile: () => void;
+}) {
+  const run = useSocialActions();
+  const on = !!data.profile?.enabled;
   return (
     <div className={s.stack} style={{ marginTop: '1.5rem' }}>
-      {error ? (
-        <p className={s.feedback} data-kind="error" role="alert">
-          {error}
-        </p>
-      ) : null}
-
-      <section>
-        <div className={s.sectionHead}>
-          <h2 className={k.sectionTitle}>Friends</h2>
+      {data.friends.length ? (
+        <section className={s.grid}>
+          {data.friends.map((f) => (
+            <FriendCardView key={f.profile_id} friend={f} />
+          ))}
+        </section>
+      ) : !data.configured ? (
+        <Empty title="Friends on other servers need MetaSync">
+          An admin can connect it in Settings, under Connections. Everybody in this house with a
+          profile shows up here without it.
+        </Empty>
+      ) : !on ? (
+        <Empty title="Make a profile to have friends here">
+          You pick a name and what it shows. Then people on other SoulSync servers can find you, and
+          you them.
+        </Empty>
+      ) : data.trouble ? (
+        <Empty title="Your friends can't be shown right now">{`Reason: ${data.trouble}.`}</Empty>
+      ) : (
+        <Empty title="No friends yet">
+          Search for somebody below, or swap friend codes. You see what they're playing when they
+          share it.
+        </Empty>
+      )}
+      {on ? null : (
+        <div>
+          <button type="button" className={k.btnPrimary} onClick={onProfile} data-nav>
+            {data.profile ? 'Switch your profile on' : 'Make your profile'}
+          </button>
         </div>
-        {data.friends.length ? (
-          <div className={s.grid}>
-            {data.friends.map((f) => (
-              <FriendCardView key={f.profile_id} friend={f} />
-            ))}
-          </div>
-        ) : (
-          <Empty title="No friends yet">
-            Find friends below by their @handle or friend code. Friends on other SoulSync servers
-            show up here with what they're playing, when they choose to share it.
-          </Empty>
-        )}
-      </section>
+      )}
 
       {data.household.length ? (
         <section>
@@ -145,11 +173,8 @@ function FriendsTab({ profileId, data }: { profileId: number; data: SocialOvervi
             <h2 className={k.sectionTitle}>In this house</h2>
           </div>
           <div className={s.grid}>
-            {data.household.map((f: FriendCard) => (
-              <div key={f.profile_id} className={s.card}>
-                <FriendCardView friend={f} />
-                <span className={s.tag}>Household — same server</span>
-              </div>
+            {data.household.map((f) => (
+              <FriendCardView key={f.profile_id} friend={f} />
             ))}
           </div>
         </section>
@@ -210,7 +235,7 @@ function FriendsTab({ profileId, data }: { profileId: number; data: SocialOvervi
                 <button
                   type="button"
                   className={k.btn}
-                  onClick={() => void run(() => cancelFriendRequest(profileId, card.friendship_id))}
+                  onClick={() => void run(() => removeFriend(profileId, card.friendship_id))}
                   data-nav
                 >
                   Cancel
@@ -221,32 +246,45 @@ function FriendsTab({ profileId, data }: { profileId: number; data: SocialOvervi
         </section>
       ) : null}
 
-      <FindFriends profileId={profileId} myCode={data.profile?.friend_code ?? ''} run={run} />
+      {on && data.configured ? (
+        <FindFriends profileId={profileId} myCode={data.profile?.friend_code ?? ''} run={run} />
+      ) : null}
+
+      {data.blocked?.length ? (
+        <section>
+          <div className={s.sectionHead}>
+            <h2 className={k.sectionTitle}>Blocked</h2>
+          </div>
+          <div className={s.list}>
+            {data.blocked.map((card) => (
+              <PendingRow key={card.friendship_id} card={card}>
+                <button
+                  type="button"
+                  className={k.btn}
+                  onClick={() => void run(() => removeFriend(profileId, card.friendship_id))}
+                  data-nav
+                >
+                  Unblock
+                </button>
+              </PendingRow>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }
 
-function FindFriends({
-  profileId,
-  myCode,
-  run,
-}: {
-  profileId: number;
-  myCode: string;
-  run: (fn: () => Promise<unknown>) => Promise<void>;
-}) {
+function FindFriends({ profileId, myCode, run }: { profileId: number; myCode: string; run: Run }) {
   const [q, setQ] = useState('');
+  const typed = useDebounced(q.trim(), 350);
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
-  const results = useQuery(socialSearchQuery(q, profileId));
+  const results = useQuery(socialSearchQuery(typed, profileId));
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(myCode);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
+    if (!(await putOnClipboard(myCode))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
   return (
     <section>
@@ -256,18 +294,18 @@ function FindFriends({
       <div className={s.stack}>
         <div className={s.field}>
           <label className={s.fieldLabel} htmlFor="social-search">
-            Search by @handle
+            Search by name
           </label>
           <input
             id="social-search"
             className={k.fieldInput}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="someone's @handle or name"
+            placeholder="A name or @handle"
             autoComplete="off"
           />
         </div>
-        {q.trim().length >= 2 && results.data?.length ? (
+        {typed.length >= 2 && results.data?.length ? (
           <div className={s.list}>
             {results.data.map((card) => (
               <div key={card.profile_id} className={s.row}>
@@ -281,7 +319,10 @@ function FindFriends({
                   type="button"
                   className={k.btnPrimary}
                   onClick={() =>
-                    void run(() => requestFriend(profileId, { target_handle: card.handle }))
+                    void run(
+                      () => requestFriend(profileId, { target_handle: card.handle }),
+                      `Asked @${card.handle}.`,
+                    )
                   }
                   data-nav
                 >
@@ -290,15 +331,22 @@ function FindFriends({
               </div>
             ))}
           </div>
-        ) : q.trim().length >= 2 && !results.isLoading && results.data ? (
-          <p className={s.note}>Nobody public matches that yet. A friend code finds anyone.</p>
+        ) : typed.length >= 2 && results.isError ? (
+          <p className={s.note} role="alert">
+            MetaSync didn't answer, so nobody can be searched for right now.
+          </p>
+        ) : typed.length >= 2 && !results.isLoading && results.data ? (
+          <p className={s.note}>
+            Nobody by that name. Not everybody can be searched for: ask them for their friend code.
+          </p>
         ) : null}
 
         <form
           className={s.field}
           onSubmit={(e) => {
             e.preventDefault();
-            if (code.trim()) void run(() => requestFriend(profileId, { target_code: code.trim() }));
+            if (code.trim())
+              void run(() => requestFriend(profileId, { target_code: code.trim() }), 'Asked.');
           }}
         >
           <label className={s.fieldLabel} htmlFor="social-code">
@@ -328,21 +376,19 @@ function FindFriends({
                 {copied ? 'Copied' : 'Copy'}
               </button>
               <span className={s.fieldHelp}>
-                Anyone with this code can find you and send a request, whatever your visibility.
+                Give it to somebody and they can ask to be your friend.
               </span>
             </span>
           </div>
         ) : (
-          <p className={s.note}>
-            Your friend code appears once your profile is enabled and saved, under My Profile.
-          </p>
+          <p className={s.note}>Your friend code shows up here once MetaSync has your profile.</p>
         )}
       </div>
     </section>
   );
 }
 
-// ── My Profile ─────────────────────────────────────────────────────────
+// ── your profile ───────────────────────────────────────────────────────
 
 const AVATAR_COLORS = [
   '#e5484d',
@@ -362,11 +408,13 @@ function Toggle({
   help,
   on,
   onChange,
+  disabled,
 }: {
   label: string;
-  help: string;
+  help: ReactNode;
   on: boolean;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className={s.toggleRow}>
@@ -380,6 +428,7 @@ function Toggle({
         aria-checked={on}
         aria-label={label}
         className={s.switch}
+        disabled={disabled}
         onClick={() => onChange(!on)}
         data-nav
       />
@@ -387,28 +436,54 @@ function Toggle({
   );
 }
 
+type Listening = SocialOverview['listening'];
+
 function ProfileTab({
   profileId,
   profile,
+  listening,
   telemetry,
 }: {
   profileId: number;
   profile: OwnProfile | null;
+  listening: Listening;
   telemetry: BaselinesTelemetry | null;
 }) {
+  // a deleted profile leaves an empty form
+  const [round, setRound] = useState(0);
   return (
     <div className={s.stack} style={{ marginTop: '1.5rem' }}>
       <ProfileForm
-        key={profile ? `${profile.profile_id}:${profile.handle}` : 'new'}
+        key={round}
         profileId={profileId}
         profile={profile}
+        listening={listening}
+        onDeleted={() => setRound((n) => n + 1)}
       />
-      <TelemetryCard telemetry={telemetry} profile={profile} />
+      <TelemetryCard telemetry={telemetry} />
     </div>
   );
 }
 
-function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnProfile | null }) {
+const TOP_PLAYS_HELP: Record<Listening, string> = {
+  own: 'Your most played artists, albums and songs of the last 30 days and 6 months. It’s what a match is worked out from.',
+  household:
+    'Your most played artists, albums and songs of the last 30 days and 6 months. On this server they count in what profiles without a Last.fm or ListenBrainz of their own play too.',
+  shared:
+    'What you play is counted together with the rest of the house, so it isn’t sent as yours. Connect your own Last.fm or ListenBrainz in Settings to keep it apart.',
+};
+
+function ProfileForm({
+  profileId,
+  profile,
+  listening,
+  onDeleted,
+}: {
+  profileId: number;
+  profile: OwnProfile | null;
+  listening: Listening;
+  onDeleted: () => void;
+}) {
   const qc = useQueryClient();
   const [enabled, setEnabled] = useState(profile?.enabled ?? false);
   const [handle, setHandle] = useState(profile?.handle ?? '');
@@ -422,7 +497,7 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
   const [showNowPlaying, setShowNowPlaying] = useState(profile?.show_now_playing ?? false);
   const [showTopPlays, setShowTopPlays] = useState(profile?.show_top_plays ?? true);
   const [showPlaylists, setShowPlaylists] = useState(profile?.show_playlists ?? true);
-  const [friendCode, setFriendCode] = useState(profile?.friend_code ?? '');
+  const friendCode = profile?.friend_code ?? '';
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -442,8 +517,20 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
         show_top_plays: showTopPlays,
         show_playlists: showPlaylists,
       }),
-    onSuccess: () => {
-      setFeedback({ kind: 'ok', text: 'Saved. Your profile is as you left it here.' });
+    onSuccess: (r) => {
+      setFeedback(
+        r.sent
+          ? { kind: 'ok', text: enabled ? 'Saved.' : 'Saved. Nothing is shared any more.' }
+          : r.code === 'metasync_not_configured'
+            ? {
+                kind: 'ok',
+                text: 'Saved for this house. MetaSync isn’t set up on this server, so nobody else sees it.',
+              }
+            : {
+                kind: 'error',
+                text: `Saved here, but not on MetaSync yet: ${r.message ?? 'it didn’t answer'}. SoulSync tries again once a day.`,
+              },
+      );
       void qc.invalidateQueries({ queryKey: ['player', 'social'] });
     },
     onError: async (e) =>
@@ -455,20 +542,19 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
 
   const rotate = useMutation({
     mutationFn: () => rotateFriendCode(profileId),
-    onSuccess: (r) => {
-      setFriendCode(r.friend_code);
+    onSuccess: () => {
       setFeedback({ kind: 'ok', text: 'New friend code. The old one no longer finds you.' });
       void qc.invalidateQueries({ queryKey: ['player', 'social'] });
     },
     onError: async (e) =>
-      setFeedback({ kind: 'error', text: await refusalText(e, "Couldn't rotate your code.") }),
+      setFeedback({ kind: 'error', text: await refusalText(e, "Couldn't change your code.") }),
   });
 
   const remove = useMutation({
     mutationFn: () => deleteSocialProfile(profileId),
     onSuccess: () => {
-      setFeedback({ kind: 'ok', text: 'Profile deleted.' });
-      void qc.invalidateQueries({ queryKey: ['player', 'social'] });
+      notify('Your profile is deleted.');
+      void qc.invalidateQueries({ queryKey: ['player', 'social'] }).then(onDeleted);
     },
     onError: async (e) =>
       setFeedback({ kind: 'error', text: await refusalText(e, "Couldn't delete your profile.") }),
@@ -493,8 +579,8 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
       }}
     >
       <Toggle
-        label="Social profile on"
-        help="Off means no profile, no presence, nothing shared. You can turn it off any time."
+        label="Show my profile"
+        help="Off, nobody finds you and nothing is shared. Friends you have keep your name."
         on={enabled}
         onChange={setEnabled}
       />
@@ -510,7 +596,9 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
           placeholder="yourname"
           autoComplete="off"
         />
-        <span className={s.fieldHelp}>Lowercase letters, numbers, . _ - — 3 to 24 characters.</span>
+        <span className={s.fieldHelp}>
+          3 to 24 lowercase letters or numbers. A dot, dash or underscore can go in between.
+        </span>
       </div>
       <div className={s.field}>
         <label className={s.fieldLabel} htmlFor="social-name">
@@ -538,7 +626,7 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
       </div>
 
       <div className={s.field}>
-        <span className={s.fieldLabel}>Avatar</span>
+        <span className={s.fieldLabel}>Picture</span>
         <span className={k.fieldRow}>
           <SocialAvatar
             card={{
@@ -567,13 +655,11 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
             }}
           />
         </span>
-        <span className={s.fieldHelp}>
-          Cropped to a square and shrunk to fit the 24 KB profile limit, as WebP.
-        </span>
+        <span className={s.fieldHelp}>It’s cut to a square and made small.</span>
       </div>
 
       <div className={s.field}>
-        <span className={s.fieldLabel}>Avatar colour (when there's no picture)</span>
+        <span className={s.fieldLabel}>Colour without a picture</span>
         <span className={s.swatches}>
           {AVATAR_COLORS.map((c) => (
             <button
@@ -606,29 +692,28 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
           value={visibility}
           onChange={(e) => setVisibility(e.target.value as SocialVisibility)}
         >
-          <option value="public">Public — anyone can find it by @handle</option>
-          <option value="code_only">Friend code only — the code finds you, search doesn't</option>
-          <option value="friends_only">
-            Friends only — invisible until you're already friends
-          </option>
+          <option value="public">Everybody: they can search for you and see your page</option>
+          <option value="code_only">People with your friend code</option>
+          <option value="friends_only">Only friends see your page</option>
         </select>
       </div>
 
       <Toggle
-        label="Share Now Playing"
-        help="Explicit opt-in: friends can see what you're playing, live. Off by default, and nothing is ever sent while it's off."
+        label="Show what I'm playing"
+        help="Live, as you play it here. A private session is never shown."
         on={showNowPlaying}
         onChange={setShowNowPlaying}
       />
       <Toggle
-        label="Share top plays"
-        help="Your 30-day and 6-month top artists, albums and songs — what Taste Match is made from."
-        on={showTopPlays}
+        label="Show what I play most"
+        help={TOP_PLAYS_HELP[listening]}
+        on={showTopPlays && listening !== 'shared'}
+        disabled={listening === 'shared'}
         onChange={setShowTopPlays}
       />
       <Toggle
-        label="Share playlists"
-        help="Your public playlists show on your profile for friends to follow or mirror."
+        label="Show my playlists"
+        help="The ones you published to the catalog. Friends can follow them from your page."
         on={showPlaylists}
         onChange={setShowPlaylists}
       />
@@ -645,11 +730,11 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
               disabled={rotate.isPending}
               data-nav
             >
-              Rotate code
+              New code
             </button>
           </span>
           <span className={s.fieldHelp}>
-            Rotating gives you a new code and retires the old one. Friendships don't change.
+            A new code makes the old one useless. Your friends stay.
           </span>
         </div>
       ) : null}
@@ -703,86 +788,44 @@ function ProfileForm({ profileId, profile }: { profileId: number; profile: OwnPr
       </span>
       {profile && confirmDelete ? (
         <span className={s.fieldHelp}>
-          Deleting removes the profile, its presence and its friendships everywhere. Your @handle is
-          held for you for 90 days.
+          Your page and your friends are gone for good. Nobody else gets your @handle for 90 days.
         </span>
       ) : null}
     </form>
   );
 }
 
-function TelemetryCard({
-  telemetry,
-  profile,
-}: {
-  telemetry: BaselinesTelemetry | null;
-  profile: OwnProfile | null;
-}) {
+/** you, next to everybody else: only shown once there's something to say */
+function TelemetryCard({ telemetry }: { telemetry: BaselinesTelemetry | null }) {
   const lift = telemetry?.genre_lift ?? [];
-  const percentile = telemetry?.obscurity?.percentile ?? telemetry?.obscurity_percentile;
-  const score =
-    telemetry?.obscurity?.score ??
-    telemetry?.obscurity_score ??
-    profile?.stats_snapshot?.obscurity_score;
-  if (!lift.length && percentile === undefined && score === undefined) {
-    return (
-      <section>
-        <div className={s.sectionHead}>
-          <h2 className={k.sectionTitle}>Genre Lift & Obscurity</h2>
-        </div>
-        <Empty title="Nothing to compare yet">
-          Once your top plays are built and the network baselines are in, this card shows the genres
-          you lean into harder than everyone else, and how deep your taste runs.
-        </Empty>
-      </section>
-    );
-  }
+  const rare = telemetry?.obscurity_percentile ?? null;
+  if (!lift.length && rare === null) return null;
   return (
     <section>
       <div className={s.sectionHead}>
-        <h2 className={k.sectionTitle}>Genre Lift & Obscurity</h2>
-        {telemetry?.week ? <span className={s.note}>Baselines: {telemetry.week}</span> : null}
+        <h2 className={k.sectionTitle}>You and everybody else</h2>
       </div>
       <div className={s.telemetryGrid}>
-        <div className={s.card}>
-          <span className={s.fieldLabel}>Genres you lean into</span>
-          {lift.length ? (
+        {lift.length ? (
+          <div className={s.card}>
+            <span className={s.fieldLabel}>Genres you play more than most</span>
             <div>
               {lift.map((g) => (
                 <div key={g.genre} className={s.liftRow}>
                   <span>{g.genre}</span>
-                  <span className={s.liftValue}>
-                    {g.lift.toFixed(1)}×
-                    {g.plays ? <span className={s.playsLine}> · {g.plays} plays</span> : null}
-                  </span>
+                  <span className={s.liftValue}>{g.lift.toFixed(1)} times</span>
                 </div>
               ))}
             </div>
-          ) : (
-            <span className={s.note}>No genre clears 1.5× the baseline yet.</span>
-          )}
-        </div>
-        <div className={s.card}>
-          <span className={s.fieldLabel}>Obscurity</span>
-          {percentile !== undefined ? (
-            <>
-              <span className={s.bigStat}>{Math.round(percentile)}th</span>
-              <span className={s.note}>
-                percentile — your top artists run deeper than that share of listeners.
-              </span>
-            </>
-          ) : score !== undefined ? (
-            <>
-              <span className={s.bigStat}>{Math.round(score)}</span>
-              <span className={s.note}>obscurity score out of 100, against the baselines.</span>
-            </>
-          ) : (
-            <span className={s.note}>Not enough top plays to place you yet.</span>
-          )}
-          {telemetry?.obscurity?.label ? (
-            <span className={s.tag}>{telemetry.obscurity.label}</span>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
+        {rare !== null ? (
+          <div className={s.card}>
+            <span className={s.fieldLabel}>How far off the beaten track</span>
+            <span className={s.bigStat}>{Math.round(rare)}%</span>
+            <span className={s.note}>of artists are better known than the ones you play most.</span>
+          </div>
+        ) : null}
       </div>
     </section>
   );

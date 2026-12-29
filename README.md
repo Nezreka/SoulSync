@@ -349,6 +349,12 @@ With MetaSync connected (a version that has the catalog), a playlist you share c
 
 To find one, open **Music > Playlists > Catalog** in the player and search by playlist, person, artist or song.
 
+### Friends on other servers
+
+With MetaSync connected (a version that has profiles), **Friends** in the player lets people on different SoulSync servers find each other. Make a profile with a name of your own, pick what it shows, and swap friend codes or search. You see what a friend is playing, how close your tastes are and which of their artists you don't have, you can follow the playlists they published, and one button makes a playlist from both of you. Everybody in the house with a profile shows up there too, without MetaSync.
+
+Nothing is shared until you make a profile and switch it on. What you're playing is its own switch, off at first, and a private session is never shown. If a profile has no Last.fm or ListenBrainz of its own, what it plays is counted with the rest of the house, so its top plays aren't sent. Delete the profile and it's taken off MetaSync too. Children's profiles don't have it, and an admin can take the right **Friends on other servers** from any profile.
+
 ### Follow a playlist from another server
 
 Got a playlist link from someone who runs their own SoulSync? In the player, **Playlists > Add by link** and paste it. SoulSync shows what it is before you follow it.

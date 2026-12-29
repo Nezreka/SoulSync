@@ -122,3 +122,40 @@ def test_stop_during_send_is_not_resurrected_by_the_beat():
     assert rig.sync.beat(3, session()) is False
     assert rig.cleared == [3]  # the beat cleared the push it just made
     assert rig.sync.stop(3) is False  # and nothing remains to clear
+
+
+def test_nothing_is_looked_up_for_somebody_who_never_joined():
+    asked = []
+    sync = P.PresenceSync(get_row=lambda pid: None, is_private=lambda pid, s: asked.append(pid),
+                          send=lambda r, p: None, clear=lambda r: None)
+    assert sync.beat(3, session()) is False
+    assert asked == []
+
+
+def test_the_last_word_is_said_last():
+    # a stop right after a play: said the other way round, the song would
+    # stay up on metasync
+    import threading
+    line, said, first, go = P._Line(), [], threading.Event(), threading.Event()
+
+    def slow():
+        first.set()
+        go.wait(5)
+        said.append("play one")
+
+    line.put(3, slow)
+    assert first.wait(5)
+    done = threading.Event()
+    line.put(3, lambda: said.append("play two"))        # overtaken by the stop: never said
+    line.put(3, lambda: (said.append("stop"), done.set()))
+    go.set()
+    assert done.wait(5)
+    assert said == ["play one", "stop"]
+
+
+def test_a_call_that_fails_does_not_end_the_line():
+    import threading
+    line, done = P._Line(), threading.Event()
+    line.put(1, lambda: 1 / 0)
+    line.put(2, done.set)
+    assert done.wait(5)

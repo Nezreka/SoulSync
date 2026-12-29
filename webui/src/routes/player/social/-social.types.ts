@@ -1,3 +1,5 @@
+import type { CatalogEntry } from '../-lib/playlist-catalog';
+
 /**
  * MetaSync Social (design-metasync-social.md §7): the wire shapes of
  * api/social.py, exactly as the backend contract names them. every string
@@ -6,12 +8,26 @@
 
 export type SocialVisibility = 'public' | 'code_only' | 'friends_only';
 
+/** your page of them, or else the key of the music around them (explore) */
+export interface ArtistWay {
+  artist_id?: number | null;
+  image_url?: string | null;
+  key?: string | null;
+}
+
+export interface TopArtist extends ArtistWay {
+  mbid?: string;
+  name: string;
+  play_count: number;
+  genres?: string[];
+}
+
 /** one period of the §3.1 stats_snapshot (v1 spec): a rolling summary, never a log */
 export interface SnapshotPeriod {
   minutes?: number;
   play_count?: number;
   unique_artists?: number;
-  top_artists?: { mbid?: string; name: string; play_count: number; genres?: string[] }[];
+  top_artists?: TopArtist[];
   top_tracks?: {
     recording_mbid?: string;
     release_group_mbid?: string;
@@ -28,7 +44,6 @@ export interface StatsSnapshot {
   period_30d?: SnapshotPeriod;
   period_6m?: SnapshotPeriod;
   top_albums?: { release_group_mbid?: string; title: string; artist: string; play_count: number }[];
-  obscurity_score?: number;
   computed_at?: string;
 }
 
@@ -39,13 +54,6 @@ export interface SocialPresence {
   paused: boolean;
   /** ISO string, or epoch seconds / milliseconds — the backend's clock, not ours */
   updated_at: string | number;
-}
-
-export interface SocialPlaylistRef {
-  entry_key: string;
-  name: string;
-  track_count?: number;
-  mode?: 'mirror' | 'stream';
 }
 
 export interface PublicCard {
@@ -62,7 +70,6 @@ export interface FriendCard extends PublicCard {
   presence: SocialPresence | null;
   taste_match: number | null;
   stats_snapshot: StatsSnapshot | null;
-  playlists: SocialPlaylistRef[];
 }
 
 export interface PendingCard {
@@ -79,7 +86,6 @@ export interface OwnProfile extends PublicCard {
   show_now_playing: boolean;
   show_top_plays: boolean;
   show_playlists: boolean;
-  stats_snapshot?: StatsSnapshot | null;
 }
 
 /** Genre Lift & Obscurity, computed locally against the SIN baselines (§7.2) */
@@ -87,16 +93,12 @@ export interface GenreLiftEntry {
   genre: string;
   lift: number;
   plays?: number;
-  share?: number;
-  baseline_share?: number;
 }
 
 export interface BaselinesTelemetry {
-  week?: string;
   genre_lift?: GenreLiftEntry[];
-  obscurity_percentile?: number;
-  obscurity_score?: number;
-  obscurity?: { percentile?: number; score?: number; label?: string } | null;
+  /** null: the baselines know none of your artists */
+  obscurity_percentile?: number | null;
 }
 
 export interface SocialOverview {
@@ -105,10 +107,17 @@ export interface SocialOverview {
   friends: FriendCard[];
   incoming: PendingCard[];
   outgoing: PendingCard[];
+  blocked?: PendingCard[];
   baselines_telemetry: BaselinesTelemetry | null;
+  /** whose plays this profile's top plays are: its own, its own and those of
+   * everybody without an account (the admin's), or everybody's (nothing is sent) */
+  listening: 'own' | 'household' | 'shared';
+  /** metasync is set up on this server */
+  configured: boolean;
+  /** why friends on other servers can't be shown right now */
+  trouble: string | null;
 }
 
-/** the parts of a % Taste Match, however the backend breaks them down */
 /** the shape api/social.py actually sends (telemetry.taste_breakdown):
  * a combined score, per-period artist overlap + genre similarity as
  * 0..1 fractions, and the shared artist names */
@@ -121,10 +130,8 @@ export interface TasteBreakdown {
   shared_artists?: string[];
 }
 
-export interface RotationItem {
-  name?: string;
-  title?: string;
-  artist?: string;
+export interface RotationItem extends ArtistWay {
+  name: string;
   play_count?: number;
   genres?: string[];
 }
@@ -134,7 +141,15 @@ export interface SocialView {
   taste_match: number | null;
   taste_breakdown: TasteBreakdown | null;
   in_their_rotation: RotationItem[];
-  playlists: SocialPlaylistRef[];
+  playlists: CatalogEntry[];
+}
+
+/** saved here. sent: metasync has it too, else message says why not */
+export interface SaveResult {
+  ok: boolean;
+  sent: boolean;
+  message?: string;
+  code?: string;
 }
 
 export interface BlendResult {

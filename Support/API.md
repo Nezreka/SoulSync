@@ -1557,6 +1557,18 @@ A watchlist holds up to 1000 titles. Draw only what your catalog has: a title th
 
 ---
 
+## Friends on other servers
+
+The player's Friends page (web `/player/social`). Every call needs the right **Friends on other servers** (`music.social`: on, off for children) and takes the caller's own `profile_id`; another profile's answers `403`. Friends on this server work without MetaSync, everybody else needs a MetaSync that has profiles. A refusal is `{ok: false, error, message}` with the same plain words in both.
+
+- `GET /api/social/overview?profile_id=`: the whole page: `profile` (your own, `null` before there is one: `handle`, `display_name`, `bio`, `avatar_data_url`, `avatar_color`, `enabled`, `visibility`, `friend_code`, the three `show_*` switches), `household` and `friends` (cards with `presence`, `taste_match` 0 to 100 and `stats_snapshot`), `incoming`, `outgoing` and `blocked` (`{friendship_id, profile, created_at}`), `baselines_telemetry` (`genre_lift`, `obscurity_percentile`, either may be missing or `null`), `listening`, `configured` and `trouble` (why friends on other servers can't be shown, else `null`). `listening` says whose plays your top plays are: `own`, `household` (yours and those of profiles without an account of their own) or `shared` (not yours alone, so they are never sent).
+- `GET /api/social/view/<handle>?profile_id=`: one page: `profile`, `taste_match`, `taste_breakdown` (fractions, 0 to 1), `in_their_rotation` (artists they play and you don't have) and `playlists` (the ones they published, as in the playlist catalog). An artist has `artist_id` when it's in your library, else a `key` for `/api/player/discover/<key>`. `404` when it isn't there or isn't for you to see.
+- `POST /api/social/profile/save` with the profile's fields and `enabled`. `sent` says whether MetaSync has it too; if not, `code` and `message` say why, and it's tried again once a day. With `enabled: false` the page is emptied on MetaSync and only friends still see the name.
+- `POST /api/social/profile/rotate-code`: a new `friend_code`. `POST /api/social/profile/delete`: gone here and on MetaSync, friends included.
+- `POST /api/social/friends/request` with `{target_handle}` or `{target_code}`; `/respond` with `{friendship_id, action: accept | decline | block}`; `/remove` with `{friendship_id}` (takes a request back, lifts a block) or `{target_handle}` (lets a friend go).
+- `GET /api/social/search?q=&profile_id=`: people who can be searched for. `502` when MetaSync didn't answer.
+- `POST /api/social/blend` with `{target_handle}`: a playlist from both your top plays: `{playlist_id, name, track_count, owned_count, missing_count}`. Asked again, the same playlist is made new.
+
 ## Person pages
 
 The player's actor and crew pages (web `/player/person/<tmdb_id>`, the phone and TV apps) read two routes. Both use the signed-in session or a paired device, and both keep a kids profile's rating cap: an over-cap title, and any still from one, never comes back.

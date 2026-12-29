@@ -13,8 +13,9 @@ quarantine/review playback). when a profile stops, or a beat arrives
 with the gate newly closed, the node's presence is cleared exactly
 once.
 
-the node call itself never rides the player's request: sends run on a
-daemon thread, and a beat only re-sends when the track or the paused
+the node call itself never rides the player's request: one thread does
+them in order (a clear must not be overtaken by the send before it, and
+only the last one of a profile matters), and a beat only re-sends when the track or the paused
 state changed, or the heartbeat interval passed (the node debounces
 further, 1 push / 5s per profile).
 """
@@ -91,6 +92,9 @@ class PresenceSync:
             return False
         pid = int(profile_id)
         row = self._get_row(pid)
+        if not gate_open(row, private=False):       # nearly everybody: nothing more to look up
+            self._clear_once(pid, row)
+            return False
         try:
             private = bool(self._is_private(pid, session))
         except Exception:  # noqa: BLE001 - can't tell means it counts as private: say nothing
@@ -155,42 +159,62 @@ class PresenceSync:
 
 def _real_is_private(profile_id: int, session: Any) -> bool:
     from core.personalized import listening_privacy
+    from core.social.access import allowed
     from database.music_database import get_database
 
     db = get_database()
+    if not allowed(db, profile_id):     # the right was taken away since
+        return True
     if listening_privacy.in_private_session(db, profile_id):
         return True
     return listening_privacy.private_context(db, profile_id, getattr(session, "context", None))
 
 
-def _async(fn: Callable, *args: Any) -> None:
-    threading.Thread(target=fn, args=args, daemon=True).start()
+class _Line:
+    """what still has to be said to the node: the last word per profile, one
+    after the other. the thread ends when there's nothing left"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._next: Dict[int, Callable[[], None]] = {}
+        self._going = False
+
+    def put(self, profile_id: int, say: Callable[[], None]) -> None:
+        with self._lock:
+            self._next[int(profile_id)] = say
+            if self._going:
+                return
+            self._going = True
+        threading.Thread(target=self._run, name="social-presence", daemon=True).start()
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                if not self._next:
+                    self._going = False
+                    return
+                say = self._next.pop(next(iter(self._next)))
+            try:
+                say()
+            except Exception:  # noqa: BLE001 - presence is best-effort, always
+                logger.debug("presence call failed", exc_info=True)
+
+
+_line = _Line()
 
 
 def _real_send(row: Dict[str, Any], payload: Dict[str, Any]) -> None:
-    def run() -> None:
-        try:
-            from core.settings import config_manager
-            from core.social import metasync_social as MS
+    from core.settings import config_manager
+    from core.social import metasync_social as MS
 
-            MS.push_presence(config_manager, row, payload)
-        except Exception:  # noqa: BLE001 - presence is best-effort, always
-            logger.debug("presence push failed", exc_info=True)
-
-    _async(run)
+    _line.put(row["profile_id"], lambda: MS.push_presence(config_manager, row, payload))
 
 
 def _real_clear(row: Dict[str, Any]) -> None:
-    def run() -> None:
-        try:
-            from core.settings import config_manager
-            from core.social import metasync_social as MS
+    from core.settings import config_manager
+    from core.social import metasync_social as MS
 
-            MS.clear_presence(config_manager, row)
-        except Exception:  # noqa: BLE001
-            logger.debug("presence clear failed", exc_info=True)
-
-    _async(run)
+    _line.put(row["profile_id"], lambda: MS.clear_presence(config_manager, row))
 
 
 _sync: Optional[PresenceSync] = None
@@ -226,28 +250,4 @@ def on_stop(profile_id: int) -> None:
         logger.debug("social presence stop failed", exc_info=True)
 
 
-def presence_tick() -> None:
-    """the same offer, made from current player state instead of a beat:
-    every live music session in core/player/presence.py is offered to
-    the gate, and profiles whose screens have all gone quiet are
-    cleared. for a periodic caller; the beat hook above is the primary
-    path and this is its backstop"""
-    try:
-        from core.player import presence as player_presence
-
-        live_profiles = set()
-        for session in player_presence.everyone():
-            if session.item_type == "track":
-                live_profiles.add(int(session.profile_id))
-                _default_sync().beat(int(session.profile_id), session)
-        sync = _default_sync()
-        with sync._lock:
-            known = list(sync._live)
-        for pid in known:
-            if pid not in live_profiles:
-                sync.stop(pid)
-    except Exception:  # noqa: BLE001
-        logger.debug("social presence tick failed", exc_info=True)
-
-
-__all__ = ["PresenceSync", "gate_open", "on_beat", "on_stop", "presence_tick"]
+__all__ = ["PresenceSync", "gate_open", "on_beat", "on_stop"]

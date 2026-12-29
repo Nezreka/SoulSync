@@ -18,11 +18,18 @@ pile's taste-only imports (spotify / youtube takeout kept out of
 stats) — build_snapshot reads inside listening_scope.stats_view, the
 same view the stats page uses, so the snapshot and the stats page
 always agree about what counts.
+
+whose listening it is matters more than anything else here. a profile
+without an account of its own reads the shared pile (profile 1's), so its
+"top artists" are the household's. that's fine on its own stats page, and
+not something to send out under its name: snapshot_for has nothing for it.
 """
 
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -277,9 +284,51 @@ def build_snapshot(music_db, profile_id: int, *, now: Optional[datetime] = None)
     return snapshot
 
 
+def keeps_own(music_db, profile_id: int) -> bool:
+    """is the listening this profile sees its own?"""
+    from core.listening_scope import listening_owner
+    return listening_owner(music_db, int(profile_id)) == int(profile_id)
+
+
+def counts_others(music_db, profile_id: int) -> bool:
+    """the shared pile holds what everybody without an account of their own
+    plays. whoever it's sent for should know that"""
+    from core.listening_scope import SHARED_OWNER
+    if int(profile_id) != SHARED_OWNER:
+        return False
+    try:
+        return any(int(p["id"]) != SHARED_OWNER and not keeps_own(music_db, int(p["id"]))
+                   for p in music_db.get_all_profiles())
+    except Exception:  # noqa: BLE001 - can't tell: say so rather than not
+        return True
+
+
+KEEP_S = 600
+_kept: Dict[Any, Any] = {}
+_kept_lock = threading.Lock()
+
+
+def snapshot_for(music_db, profile_id: int, *, fresh: bool = False) -> Optional[Dict[str, Any]]:
+    """the profile's snapshot, None when the listening isn't its own. the page
+    asks for one per person in the house, so each is kept ten minutes"""
+    if not keeps_own(music_db, profile_id):
+        return None
+    key = (str(getattr(music_db, "database_path", id(music_db))), int(profile_id))
+    with _kept_lock:
+        had = _kept.get(key)
+    if had and not fresh and time.monotonic() - had[0] < KEEP_S:
+        return had[1]
+    made = build_snapshot(music_db, profile_id)
+    with _kept_lock:
+        _kept[key] = (time.monotonic(), made)
+    return made
+
+
 def rebuild_all_enabled(player_db=None, music_db=None, config=None) -> Dict[str, Any]:
     """the daily automation pass: rebuild every enabled profile's
-    snapshot and re-sync it to the node. best-effort per profile — one
+    snapshot and re-sync it to the node, and finish what couldn't be told
+    to it before: a profile switched off, not allowed any more or deleted
+    is taken off there too. best-effort per profile — one
     profile's failure is its last_error, never the pass's. wired into
     the metasync charts daily handler (core/automation/handlers/
     metasync_charts.py), beside the catalog refresh that rides it"""
@@ -295,14 +344,21 @@ def rebuild_all_enabled(player_db=None, music_db=None, config=None) -> Dict[str,
         from core.settings import config_manager
         config = config_manager
     results: Dict[str, Any] = {}
-    for row in player_db.list_enabled_social_profiles():
+    from core.social.access import allowed
+
+    MS.finish_removals(player_db, config)
+    for row in player_db.list_social_profiles():
         pid = int(row["profile_id"])
+        on = row["enabled"] and allowed(music_db, pid)
+        if not on and not MS.still_out(row):
+            continue
         try:
-            results[str(pid)] = MS.sync_profile(player_db, music_db, config, pid)
+            results[str(pid)] = (MS.sync_profile(player_db, music_db, config, pid) if on
+                                 else MS.hide_profile(player_db, config, pid))
         except Exception as e:  # noqa: BLE001 - one profile never stops the pass
             logger.warning("social snapshot rebuild failed for profile %s: %s", pid, e)
             results[str(pid)] = {"ok": False, "error": str(e)}
     return {"profiles": results, "count": len(results)}
 
 
-__all__ = ["build_snapshot", "rebuild_all_enabled"]
+__all__ = ["build_snapshot", "counts_others", "keeps_own", "rebuild_all_enabled", "snapshot_for"]

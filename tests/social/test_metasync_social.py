@@ -49,11 +49,11 @@ class FakeNode:
         body = kw.get("json") or kw.get("params") or {}
         self.calls.append((method, path, body))
         answer = self.answers.get((method, path))
-        if answer is None:
-            return True, {}
         if callable(answer):
-            return answer(method, path, body)
-        return answer
+            answer = answer(method, path, body)
+        ok, said = answer if answer is not None else (True, {})
+        # a change is answered the way the node does it (service._social_write)
+        return ok, {"ok": True, "pools": [{"pool": "sin", "ok": True}], "result": said} if ok and method != "GET" else said
 
     def calls_to(self, path):
         return [c for c in self.calls if c[1] == path]
@@ -184,6 +184,9 @@ def test_friends_refreshes_accepted_count(player_db, config, monkeypatch):
     node.answers[("GET", "/local/social/friends")] = (
         True, {"friends": [{"id": "a"}, {"id": "b"}], "incoming": [], "outgoing": []})
     MS.ensure_local_profile(player_db, config, 9)
+    # never sent there: nobody can know it, so nobody is asked
+    assert MS.friends(player_db, config, 9)["friends"] == [] and node.calls == []
+    player_db.update_social_profile(9, sin_profile_id="sin-9")
     answer = MS.friends(player_db, config, 9)
     assert len(answer["friends"]) == 2
     assert player_db.get_social_profile(9)["accepted_friend_count"] == 2
@@ -205,6 +208,7 @@ def test_delete_keeps_local_row_when_the_node_delete_fails(player_db, config, mo
 def test_delete_removes_local_row_when_node_says_gone(player_db, config, monkeypatch):
     node = FakeNode(monkeypatch)
     node.answers[("DELETE", "/local/social/profile")] = (False, {"error": "not_found"})
+    node.answers[("POST", "/local/social/profile/reclaim")] = (False, {"error": "not_found"})
     MS.ensure_local_profile(player_db, config, 4)
     player_db.update_social_profile(4, sin_profile_id="sin-4")
     result = MS.delete_profile(player_db, config, 4)
@@ -237,3 +241,124 @@ def test_payload_carries_snapshot_and_no_playlists(player_db, music_db, config):
     assert payload["playlist_entry_keys"] == []
     assert payload["owner_public_key"] == row["owner_public_key"]
     json.dumps(payload)  # the whole payload must be JSON-shaped
+
+
+def _out_there(player_db, config, pid, **kw):
+    MS.ensure_local_profile(player_db, config, pid)
+    return player_db.update_social_profile(pid, enabled=True, handle="ann", display_name="Ann", bio="hello",
+                                           sin_profile_id=f"sin-{pid}", last_synced_at=1.0, **kw)
+
+
+def test_not_found_after_a_new_portal_key_is_not_gone(player_db, config, monkeypatch):
+    # metasync says "not found" to a server whose key was changed. believing
+    # that would throw away the only key to a page that's still up
+    node = FakeNode(monkeypatch)
+    row = _out_there(player_db, config, 4)
+    # and the node hands "not found" on as a yes
+    assert MS.delete_profile(player_db, config, 4)["ok"] is True
+    assert [c[0] for c in node.calls] == ["DELETE", "POST", "DELETE"]
+    assert node.calls[0][2]["profile_key"] == row["profile_key"] != node.calls[2][2]["profile_key"]
+    assert player_db.get_social_profile(4) is None
+
+
+def test_switched_off_here_is_off_there(player_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    _out_there(player_db, config, 4, visibility="public", show_now_playing=True)
+    player_db.update_social_profile(4, enabled=False)
+    assert MS.hide_profile(player_db, config, 4)["ok"] is True
+    (_, _, sent), = node.calls
+    assert sent["visibility"] == "friends_only" and sent["bio"] == ""
+    assert not (sent["show_now_playing"] or sent["show_top_plays"] or sent["show_playlists"])
+    assert sent["stats_snapshot"] == {} and sent["playlist_entry_keys"] == []
+    row = player_db.get_social_profile(4)
+    assert row["visibility"] == "public" and row["bio"] == "hello"     # as it was, for next time
+    assert MS.hide_profile(player_db, config, 4)["ok"] is True and len(node.calls) == 1   # once is enough
+
+
+def test_the_daily_pass_finishes_what_metasync_did_not_hear(player_db, music_db, config, monkeypatch):
+    from core.social import snapshots
+    node = FakeNode(monkeypatch)
+    node.answers[("POST", "/local/social/profile")] = (False, {"error": "node_unreachable"})
+    pid = music_db.create_profile("Ann")
+    _out_there(player_db, config, pid)
+    player_db.update_social_profile(pid, enabled=False)
+    assert MS.hide_profile(player_db, config, pid)["ok"] is False
+    del node.answers[("POST", "/local/social/profile")]
+    snapshots.rebuild_all_enabled(player_db, music_db, config)
+    assert node.calls[-1][2]["visibility"] == "friends_only"
+    before = len(node.calls)
+    snapshots.rebuild_all_enabled(player_db, music_db, config)
+    assert len(node.calls) == before                                    # hidden: left alone
+
+
+def test_somebody_not_allowed_any_more_is_taken_off(player_db, music_db, config, monkeypatch):
+    from core.social import access, snapshots
+    node = FakeNode(monkeypatch)
+    pid = music_db.create_profile("Kid")
+    _out_there(player_db, config, pid)
+    monkeypatch.setattr(access, "allowed", lambda db, p: False)
+    snapshots.rebuild_all_enabled(player_db, music_db, config)
+    assert node.calls[-1][2]["visibility"] == "friends_only"
+
+
+def test_a_deleted_profile_takes_its_page_along(player_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    node.answers[("DELETE", "/local/social/profile")] = (False, {"error": "node_unreachable"})
+    row = _out_there(player_db, config, 4)
+    monkeypatch.setattr(MS.threading, "Thread", lambda target, args, daemon: type("T", (), {
+        "start": lambda self: target(*args)})())
+    MS.profile_removed(player_db, config, 4)
+    player_db.delete_profile_data(4)
+    assert player_db.list_social_profiles() == []                       # gone from here
+    kept, = player_db.removed_social_profiles()                         # but for its key
+    assert kept["owner_private_key_enc"] == row["owner_private_key_enc"]
+    del node.answers[("DELETE", "/local/social/profile")]
+    node.answers[("POST", "/local/social/profile/reclaim")] = (False, {"error": "not_found"})
+    MS.finish_removals(player_db, config)
+    assert player_db.removed_social_profiles() == []
+    # the next one with that number starts from nothing
+    assert player_db.get_social_profile(4) is None
+
+
+def test_only_what_is_shared_leaves_the_house(player_db, music_db, config, monkeypatch):
+    monkeypatch.setattr(MS, "_published_entry_keys", lambda db, pid: ["one"])
+    row = _out_there(player_db, config, 1)
+    out = MS.build_payload(player_db, music_db, config, row)
+    assert out["stats_snapshot"]["period_30d"]["play_count"] == 0 and out["playlist_entry_keys"] == ["one"]
+    out = MS.build_payload(player_db, music_db, config, {**row, "show_top_plays": False, "show_playlists": False})
+    assert out["stats_snapshot"] == {} and out["playlist_entry_keys"] == []
+
+
+@pytest.mark.parametrize("handle", ["../catalog/search", "a?as_profile_key=x", "x", "Name With Spaces", ""])
+def test_a_handle_is_a_handle_before_it_is_an_address(config, monkeypatch, handle):
+    node = FakeNode(monkeypatch)
+    assert MS.get_by_handle(config, handle)["ok"] is False
+    assert node.calls == []
+
+
+def test_a_metasync_from_before_social_is_told_apart(player_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    node.answers[("POST", "/local/social/profile")] = (False, {"error": CAT.NO_CATALOG})
+    _out_there(player_db, config, 1)
+    assert "newer MetaSync" in MS.hide_profile(player_db, config, 1)["error"]
+
+
+def test_a_friend_is_let_go_by_handle(player_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    _out_there(player_db, config, 4)
+    node.answers[("POST", "/local/social/friends/request")] = (True, {"ok": True, "status": "accepted",
+                                                                      "friendship_id": "f7"})
+    assert MS.unfriend(player_db, config, 4, "bob").get("ok") is not False
+    assert node.calls_to("/local/social/friends/remove")[-1][2]["friendship_id"] == "f7"
+
+
+def test_the_first_save_brings_the_friend_code_home(player_db, music_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    node.answers[("POST", "/local/social/profile")] = (True, {"id": "sin-1", "friend_code": "SS-AAAA-BBBB"})
+    node.answers[("POST", "/local/social/profile/rotate-code")] = (True, {"friend_code": "SS-CCCC-DDDD"})
+    MS.ensure_local_profile(player_db, config, 1)
+    player_db.update_social_profile(1, enabled=True, handle="ann", display_name="Ann")
+    out = MS.sync_profile(player_db, music_db, config, 1)
+    assert out["profile"]["friend_code"] == "SS-AAAA-BBBB" and out["profile"]["synced"]
+    assert player_db.get_social_profile(1)["sin_profile_id"] == "sin-1"
+    assert MS.rotate_code(player_db, config, 1)["friend_code"] == "SS-CCCC-DDDD"

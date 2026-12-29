@@ -390,6 +390,7 @@ const PART_LABELS: [string, string][] = [
   ['music.videos', 'Music videos'],
   ['music.sample_studio', 'Sample Studio'],
   ['music.apps', 'music apps'],
+  ['music.social', 'friends on other servers'],
 ];
 
 const VIDEO_PART_LABELS: [string, string][] = [

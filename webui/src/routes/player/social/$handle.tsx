@@ -1,109 +1,148 @@
 /**
- * /player/social/$handle — a friend's (or a public) profile: their 30-day
- * and 6-month top artists and albums from the stats_snapshot, the % Taste
- * Match and what it's made of, "In their rotation" (their top artists that
- * aren't in your library or history), their public playlists, and a
- * Create Blend button.
+ * a friend's page (or anybody's you may see): what they've been playing, how
+ * close that is to you, the artists you don't have yet, their playlists to
+ * follow, and a playlist made from both of you.
  */
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useRouteContext } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
 
-import type { SnapshotPeriod, TasteBreakdown } from './-social.types';
+import type { SnapshotPeriod, TasteBreakdown, TopArtist } from './-social.types';
 
-import { Empty, PageTitle, PlayerLink, styles as k } from '../-ui/kit';
+import { libraryThumb, remoteImage } from '../-lib/images';
+import { CardRail, Empty, PageTitle, PlayerLink, styles as k } from '../-ui/kit';
+import { EntryRow } from '../-ui/music/catalog-search';
+import { discoverHref } from '../-ui/music/discover-card';
+import { NotPartOfProfile } from '../-ui/not-part';
+import { notify } from '../-ui/notice';
+import { useSections } from '../-ui/sections';
 import { PresenceLine, SocialAvatar, TasteBadge } from './-social-ui';
-import { createBlend, socialViewQuery } from './-social.api';
+import {
+  createBlend,
+  requestFriend,
+  socialOverviewQuery,
+  socialViewQuery,
+  unfriend,
+} from './-social.api';
 import s from './-social.module.css';
 
 export const Route = createFileRoute('/player/social/$handle')({
   component: FriendProfilePage,
 });
 
-function asScore(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? (v <= 1 ? v * 100 : v) : null;
-}
+const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'play' : 'plays'}`;
 
-function Breakdown({
-  breakdown,
-  match,
-}: {
-  breakdown: TasteBreakdown | null;
-  match: number | null;
-}) {
-  if (!breakdown && match === null) return null;
-  const rows: { label: string; value: number }[] = [];
-  const push = (label: string, v: unknown) => {
-    const score = asScore(v);
-    if (score !== null) rows.push({ label, value: score });
-  };
-  if (breakdown) {
-    push('Artists · last 30 days', breakdown.per_period?.period_30d?.artist_overlap);
-    push('Genres · last 30 days', breakdown.per_period?.period_30d?.genre_similarity);
-    push('Artists · last 6 months', breakdown.per_period?.period_6m?.artist_overlap);
-    push('Genres · last 6 months', breakdown.per_period?.period_6m?.genre_similarity);
-  }
-  const sharedArtists = breakdown?.shared_artists ?? [];
+/** your page of an artist, or else the music around them */
+const artistCard = (a: TopArtist) => ({
+  key: a.name,
+  title: a.name,
+  subtitle: plays(a.play_count),
+  art: libraryThumb(a.image_url) ?? remoteImage(a.image_url),
+  href: a.artist_id
+    ? `/player/music/artist/${a.artist_id}`
+    : a.key
+      ? discoverHref(a.key)
+      : undefined,
+  shape: 'square' as const,
+});
+
+function Breakdown({ breakdown }: { breakdown: TasteBreakdown | null }) {
+  if (!breakdown) return null;
+  const { period_30d: month, period_6m: half } = breakdown.per_period ?? {};
+  const rows = [
+    { label: 'Artists, last 30 days', value: month?.artist_overlap },
+    { label: 'Genres, last 30 days', value: month?.genre_similarity },
+    { label: 'Artists, last 6 months', value: half?.artist_overlap },
+    { label: 'Genres, last 6 months', value: half?.genre_similarity },
+  ];
+  const both = breakdown.shared_artists ?? [];
   return (
     <section>
       <div className={s.sectionHead}>
-        <h2 className={k.sectionTitle}>Taste Match</h2>
-        <TasteBadge match={match} />
+        <h2 className={k.sectionTitle}>What you share</h2>
       </div>
-      {rows.map((row) => (
-        <div key={row.label} className={s.breakRow}>
-          <span className={s.note} style={{ textTransform: 'capitalize' }}>
-            {row.label}
-          </span>
+      {rows.map(({ label, value = 0 }) => (
+        <div key={label} className={s.breakRow}>
+          <span className={s.note}>{label}</span>
           <span className={s.bar}>
-            <span
-              className={s.barFill}
-              style={{ width: `${Math.min(100, Math.max(0, row.value))}%` }}
-            />
+            <span className={s.barFill} style={{ width: `${Math.min(100, value * 100)}%` }} />
           </span>
-          <span className={s.liftValue}>{Math.round(row.value)}%</span>
+          <span className={s.liftValue}>{Math.round(value * 100)}%</span>
         </div>
       ))}
-      {sharedArtists.length ? (
-        <p className={s.note}>You both play: {sharedArtists.join(', ')}</p>
-      ) : null}
+      {both.length ? <p className={s.note}>You both play {both.join(', ')}.</p> : null}
     </section>
   );
 }
 
-function PeriodBlock({ title, period }: { title: string; period: SnapshotPeriod | undefined }) {
-  if (!period) return null;
-  const artists = period.top_artists ?? [];
-  const genres = period.top_genres ?? [];
-  if (!artists.length && !genres.length && !period.play_count) return null;
+function Period({ title, period }: { title: string; period: SnapshotPeriod | undefined }) {
+  if (!period?.top_artists?.length) return null;
+  const facts = [
+    period.play_count ? plays(period.play_count) : '',
+    period.unique_artists ? `${period.unique_artists.toLocaleString()} artists` : '',
+    period.minutes && period.minutes >= 60
+      ? `${Math.round(period.minutes / 60).toLocaleString()} hours`
+      : '',
+    ...(period.top_genres ?? []).slice(0, 4).map((g) => g.name),
+  ].filter(Boolean);
   return (
-    <div className={s.card}>
-      <span className={s.fieldLabel}>{title}</span>
-      {period.play_count ? (
-        <span className={s.note}>
-          {period.play_count} plays
-          {period.unique_artists ? ` · ${period.unique_artists} artists` : ''}
-          {period.minutes ? ` · ${Math.round(period.minutes / 60)}h listened` : ''}
-        </span>
-      ) : null}
-      {artists.map((a) => (
-        <div key={a.name} className={s.liftRow}>
-          <span>{a.name}</span>
-          <span className={s.playsLine}>{a.play_count} plays</span>
-        </div>
-      ))}
-      {genres.length ? (
-        <span className={s.note}>
-          {genres
-            .slice(0, 5)
-            .map((g) => g.name)
-            .join(' · ')}
-        </span>
-      ) : null}
+    <div>
+      <CardRail title={title} round cards={period.top_artists.map(artistCard)} />
+      <p className={s.note}>{facts.join(' · ')}</p>
     </div>
+  );
+}
+
+function FriendButton({ profileId, handle }: { profileId: number; handle: string }) {
+  const qc = useQueryClient();
+  const overview = useQuery(socialOverviewQuery(profileId)).data;
+  const [sure, setSure] = useState(false);
+  const change = useMutation({
+    mutationFn: (add: boolean) =>
+      add ? requestFriend(profileId, { target_handle: handle }) : unfriend(profileId, handle),
+    onSuccess: (_, add) => {
+      setSure(false);
+      notify(add ? `Asked @${handle}.` : `@${handle} is no longer a friend.`);
+      void qc.invalidateQueries({ queryKey: ['player', 'social'] });
+    },
+    onError: async (e) =>
+      notify(await refusalText(e, "That didn't work. Try again in a moment."), 'error'),
+  });
+  const is = (list: { handle: string }[] | undefined) => !!list?.some((x) => x.handle === handle);
+  if (!overview?.profile?.enabled || !overview.configured || is(overview.household)) return null;
+  if (is(overview.outgoing.map((x) => x.profile))) return <span className={s.tag}>Asked</span>;
+  if (is(overview.incoming.map((x) => x.profile)))
+    return (
+      <PlayerLink href="/player/social" className={k.btn} data-nav>
+        Wants to be friends
+      </PlayerLink>
+    );
+  if (!is(overview.friends))
+    return (
+      <button
+        type="button"
+        className={k.btn}
+        disabled={change.isPending}
+        onClick={() => change.mutate(true)}
+        data-nav
+      >
+        Add friend
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      className={sure ? s.dangerBtn : k.btn}
+      disabled={change.isPending}
+      onClick={() => (sure ? change.mutate(false) : setSure(true))}
+      onBlur={() => setSure(false)}
+      data-nav
+    >
+      {sure ? 'Really remove?' : 'Remove friend'}
+    </button>
   );
 }
 
@@ -111,19 +150,21 @@ function FriendProfilePage() {
   const { shell } = useRouteContext({ from: '/player' });
   const profileId = shell.profile?.profileId ?? 0;
   const { handle } = Route.useParams();
-  const view = useQuery(socialViewQuery(handle, profileId));
-  const [blendNote, setBlendNote] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const { friends: allowed } = useSections();
+  const view = useQuery({
+    ...socialViewQuery(handle, profileId),
+    enabled: !!allowed && !!profileId && !!handle,
+  });
 
   const blend = useMutation({
     mutationFn: () => createBlend(profileId, handle),
-    onSuccess: (r) =>
-      setBlendNote(
-        `Made “${r.name}” — ${r.track_count} songs, ${r.owned_count} already in your library, ${r.missing_count} to find.`,
-      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['player', 'playlists'] }),
     onError: async (e) =>
-      setBlendNote(await refusalText(e, "Couldn't make the blend. Try again in a moment.")),
+      notify(await refusalText(e, "Couldn't make the blend. Try again in a moment."), 'error'),
   });
 
+  if (!allowed) return <NotPartOfProfile what="Friends" />;
   if (view.isLoading)
     return <div className={k.skeleton} style={{ height: '50vh', marginTop: '2rem' }} />;
   if (view.isError || !view.data)
@@ -131,8 +172,8 @@ function FriendProfilePage() {
       <>
         <PageTitle>@{handle}</PageTitle>
         <Empty title="That profile isn't visible">
-          They may have it set to friends only or by friend code, or it doesn't exist. If you're
-          friends, their server may just be unreachable right now.
+          They may only show it to friends, or it doesn't exist. If you are friends, MetaSync may
+          not be reachable right now.
         </Empty>
       </>
     );
@@ -140,107 +181,85 @@ function FriendProfilePage() {
   const { profile, taste_match, taste_breakdown, in_their_rotation, playlists } = view.data;
   const snapshot = profile.stats_snapshot;
   const albums = snapshot?.top_albums ?? [];
-  const blendResult = blend.data;
+  const made = blend.data;
 
   return (
     <div className={s.stack}>
       <div className={s.headerCard}>
         <SocialAvatar card={profile} size={72} />
         <span className={s.who}>
-          <span className={s.name} style={{ fontSize: '1.25rem' }}>
-            {profile.display_name}
-          </span>
+          <h1 className={s.bigName}>{profile.display_name || `@${profile.handle}`}</h1>
           <span className={s.handle}>@{profile.handle}</span>
           {profile.bio ? <span className={s.bio}>{profile.bio}</span> : null}
           <PresenceLine presence={profile.presence} />
         </span>
-        <TasteBadge match={taste_match ?? profile.taste_match} />
         <span className={s.actions}>
-          <button
-            type="button"
-            className={k.btnPrimary}
-            onClick={() => blend.mutate()}
-            disabled={blend.isPending}
-            data-nav
-          >
-            {blend.isPending ? 'Blending…' : 'Create Blend'}
-          </button>
-          {blendResult?.playlist_id ? (
+          <TasteBadge match={taste_match} />
+          {snapshot ? (
+            <button
+              type="button"
+              className={k.btnPrimary}
+              onClick={() => blend.mutate()}
+              disabled={blend.isPending}
+              data-nav
+            >
+              {blend.isPending ? 'Blending…' : made ? 'Blend again' : 'Make a blend'}
+            </button>
+          ) : null}
+          {made ? (
             <PlayerLink
-              href={`/player/music/playlist/${blendResult.playlist_id}`}
+              href={`/player/music/playlist/${made.playlist_id}`}
               className={k.btn}
               data-nav
             >
               Open the blend
             </PlayerLink>
           ) : null}
+          <FriendButton profileId={profileId} handle={profile.handle} />
         </span>
       </div>
-      {blendNote ? (
-        <p className={s.feedback} data-kind={blend.isError ? 'error' : 'ok'} role="status">
-          {blendNote}
+      {made ? (
+        <p className={s.feedback} data-kind="ok" role="status">
+          {`${made.name}: ${made.track_count} songs, ${made.owned_count} of them in your library. It's with your playlists.`}
         </p>
       ) : null}
 
-      <Breakdown breakdown={taste_breakdown} match={taste_match ?? profile.taste_match} />
+      <Breakdown breakdown={taste_breakdown} />
 
-      {in_their_rotation.length ? (
-        <section>
-          <div className={s.sectionHead}>
-            <h2 className={k.sectionTitle}>In their rotation</h2>
-            <span className={s.note}>In their top plays, not in your library or history</span>
-          </div>
-          <div className={s.rail}>
-            {in_their_rotation.map((item, i) => (
-              <div key={`${item.name ?? item.title ?? 'item'}:${i}`} className={s.railCard}>
-                <div className={s.name}>{item.name ?? item.title}</div>
-                {item.artist ? <div className={s.handle}>{item.artist}</div> : null}
-                {item.play_count ? (
-                  <div className={s.playsLine}>{item.play_count} plays</div>
-                ) : null}
-                {item.genres?.length ? (
-                  <div className={s.playsLine}>{item.genres.join(' · ')}</div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <CardRail
+        title="They play these, you don't have them"
+        round
+        cards={in_their_rotation.map((a) => ({
+          ...artistCard({ ...a, artist_id: null, play_count: a.play_count ?? 0 }),
+          subtitle: a.genres?.length ? a.genres.slice(0, 2).join(', ') : undefined,
+        }))}
+      />
 
       {snapshot ? (
-        <section>
-          <div className={s.sectionHead}>
-            <h2 className={k.sectionTitle}>Top plays</h2>
-            {snapshot.computed_at ? (
-              <span className={s.note}>
-                As of {new Date(snapshot.computed_at).toLocaleDateString()}
-              </span>
-            ) : null}
-          </div>
-          <div className={s.twoCol}>
-            <PeriodBlock title="Last 30 days" period={snapshot.period_30d} />
-            <PeriodBlock title="Last 6 months" period={snapshot.period_6m} />
-          </div>
+        <section className={s.stack}>
+          <Period title="Last 30 days" period={snapshot.period_30d} />
+          <Period title="Last 6 months" period={snapshot.period_6m} />
           {albums.length ? (
-            <>
-              <div className={s.sectionHead} style={{ marginTop: '1.2rem' }}>
-                <h3 className={k.sectionTitle}>Top albums</h3>
+            <div>
+              <div className={s.sectionHead}>
+                <h2 className={k.sectionTitle}>Albums they play most</h2>
               </div>
               <div className={s.grid}>
                 {albums.map((a) => (
                   <div key={`${a.title}:${a.artist}`} className={s.card}>
                     <span className={s.name}>{a.title}</span>
-                    <span className={s.handle}>{a.artist}</span>
-                    <span className={s.playsLine}>{a.play_count} plays</span>
+                    <span className={s.handle}>
+                      {a.artist} · {plays(a.play_count)}
+                    </span>
                   </div>
                 ))}
               </div>
-            </>
+            </div>
           ) : null}
         </section>
       ) : (
-        <Empty title="No top plays shared">
-          They aren't sharing their top plays, or there's nothing in them yet.
+        <Empty title="They keep their plays to themselves">
+          With both of you sharing what you play, this page shows how close your tastes are.
         </Empty>
       )}
 
@@ -250,32 +269,10 @@ function FriendProfilePage() {
             <h2 className={k.sectionTitle}>Their playlists</h2>
           </div>
           <div className={s.list}>
-            {playlists.map((pl) => (
-              <div key={pl.entry_key} className={s.row}>
-                <span className={s.rowText}>
-                  <span className={s.name}>{pl.name}</span>
-                  {pl.track_count ? <span className={s.handle}>{pl.track_count} songs</span> : null}
-                </span>
-                {/* following a catalog playlist runs on its share link
-                    (playlist-follows.ts), which this view doesn't carry —
-                    only the entry key. until the view carries a link, the
-                    button is honest about it instead of guessing one. */}
-                <button
-                  type="button"
-                  className={k.btn}
-                  aria-disabled="true"
-                  title="Follow this playlist from Discover's catalog search, where its share link lives"
-                  data-nav
-                >
-                  Follow / Mirror
-                </button>
-              </div>
+            {playlists.map((entry) => (
+              <EntryRow key={entry.share_url} entry={entry} />
             ))}
           </div>
-          <p className={s.note}>
-            Following runs on a playlist's share link, which lives in Discover's catalog search —
-            this page only carries its catalog key, so the follow starts there.
-          </p>
         </section>
       ) : null}
     </div>

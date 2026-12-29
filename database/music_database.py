@@ -1954,7 +1954,8 @@ class MusicDatabase:
             # changes. after every profile column above it reads
             self._add_permission_layers(cursor)
             # "Use music apps" starts off on the Kids template (listen anywhere)
-            self._music_apps_off_for_kids(cursor)
+            self._off_for_kids(cursor, "music.apps", "perm_music_apps_v1")
+            self._off_for_kids(cursor, "music.social", "perm_music_social_v1")
             # paired devices and invite codes (core/connect)
             self._add_connect_tables(cursor)
             # per-profile api keys, the proxy username link (core/security)
@@ -6500,13 +6501,13 @@ class MusicDatabase:
         except Exception as e:
             logger.error(f"Error in permission layers migration: {e}")
 
-    def _music_apps_off_for_kids(self, cursor):
-        """once: the built-in Kids template gets "Use music apps" off. a
-        template saved before the row existed reads it as its default (on),
-        so the built-in is written to say off, unless someone already set
-        it. children who follow Kids follow it there."""
+    def _off_for_kids(self, cursor, perm: str, mark: str):
+        """once: the built-in Kids template gets this right off. a template
+        saved before the row existed reads it as its default (on), so the
+        built-in is written to say off, unless someone already set it.
+        children who follow Kids follow it there."""
         try:
-            cursor.execute("SELECT value FROM metadata WHERE key = 'perm_music_apps_v1' LIMIT 1")
+            cursor.execute("SELECT value FROM metadata WHERE key = ? LIMIT 1", (mark,))
             if cursor.fetchone():
                 return
             cursor.execute("SELECT id, perms FROM permission_templates WHERE slug = 'kids' AND builtin = 1")
@@ -6516,13 +6517,13 @@ class MusicDatabase:
                     perms = json.loads(row[1] or "{}")
                 except (TypeError, ValueError):
                     perms = None
-                if isinstance(perms, dict) and "music.apps" not in perms:
-                    perms["music.apps"] = False
+                if isinstance(perms, dict) and perm not in perms:
+                    perms[perm] = False
                     cursor.execute("UPDATE permission_templates SET perms = ?, updated_at = CURRENT_TIMESTAMP "
                                    "WHERE id = ?", (json.dumps(perms, sort_keys=True), row[0]))
-            cursor.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('perm_music_apps_v1', '1')")
+            cursor.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, '1')", (mark,))
         except Exception as e:
-            logger.error(f"Error in music apps permission migration: {e}")
+            logger.error(f"Error in the kids template's {perm} migration: {e}")
 
     def _add_connect_tables(self, cursor):
         try:

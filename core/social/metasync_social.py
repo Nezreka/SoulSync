@@ -19,8 +19,9 @@ a fresh profile_key takes over, so the @handle and friend graph survive.
 from __future__ import annotations
 
 import base64
-import hashlib
+import re
 import secrets
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -39,6 +40,15 @@ ERROR_WORDS = {
     "profile_not_found": "that profile wasn't found",
     "not_found": "that profile wasn't found",
     "blocked": "this request can't be sent",
+    "bad_code": "that doesn't look like a friend code",
+    "cannot_friend_self": "that's you",
+    "friend_cap_reached": "one of you has as many friends as fit",
+    "pending_cap_reached": "you have as many open requests as fit. Take one back first",
+    "not_pending": "that request isn't open any more",
+    "rate_limited": "that was a bit much at once. Try again in a minute",
+    "shared_key_cannot_publish": "this server's MetaSync key can only read. An admin needs one of its own",
+    "no_pool_configured": "MetaSync isn't connected to anybody yet",
+    "owner_key_unreadable": "this profile's key can't be read on this server",
 }
 
 # publish refusals that mean "your portal key no longer owns this
@@ -50,6 +60,17 @@ ERROR_WORDS = {
 # 409 must NOT trigger it: handle_taken is a 409 too, and reclaiming
 # cannot fix a taken handle — it would burn the one-shot reclaim and
 # still fail
+HANDLE_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,23}")
+_CODE_RE = re.compile(r"[A-Za-z0-9-]{4,40}")
+
+
+def clean_handle(raw: Any) -> str:
+    """a handle as the node knows it, '' for anything else: it becomes part
+    of an address, so nothing else may get that far"""
+    handle = str(raw or "").strip().lstrip("@").lower()
+    return handle if HANDLE_RE.fullmatch(handle) else ""
+
+
 _RECLAIM_CODES = {"not_found", "profile_not_found", "owner_key_mismatch",
                   "owner_key_in_use", "owner_proof_required"}
 
@@ -68,7 +89,14 @@ def _fail(answer: Dict[str, Any]) -> Dict[str, Any]:
 def _call(config: Any, method: str, path: str, **kw: Any) -> Tuple[bool, Dict[str, Any]]:
     """one ask of the node, through the catalog's client (same node,
     same key, same answer shapes)"""
-    return CAT._call(config, method, path, **kw)
+    ok, answer = CAT._call(config, method, path, **kw)
+    if not ok and answer.get("error") == CAT.NO_CATALOG:
+        return False, {**answer, "error": "no_social"}      # a node from before this
+    # what metasync said to a change comes wrapped, beside a line per pool
+    inner = answer.get("result")
+    if ok and isinstance(inner, dict):
+        return True, inner
+    return ok, answer
 
 
 # ── identity ─────────────────────────────────────────────────────────────
@@ -177,8 +205,11 @@ def build_payload(player_db, music_db, config: Any, row: Dict[str, Any],
                   snapshot: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     from core.social import snapshots
 
-    if snapshot is None:
-        snapshot = snapshots.build_snapshot(music_db, int(row["profile_id"]))
+    # what isn't shared doesn't leave the house, whatever the node does with it
+    if not row.get("show_top_plays"):
+        snapshot = None
+    elif snapshot is None:
+        snapshot = snapshots.snapshot_for(music_db, int(row["profile_id"]), fresh=True)
     payload: Dict[str, Any] = {
         "profile_key": row["profile_key"],
         "handle": row.get("handle") or "",
@@ -191,14 +222,15 @@ def build_payload(player_db, music_db, config: Any, row: Dict[str, Any],
         "show_top_plays": bool(row.get("show_top_plays")),
         "show_playlists": bool(row.get("show_playlists")),
         "owner_public_key": row.get("owner_public_key") or "",
-        "stats_snapshot": snapshot,
-        "playlist_entry_keys": _published_entry_keys(music_db, int(row["profile_id"])),
+        "stats_snapshot": snapshot or {},
+        "playlist_entry_keys": (_published_entry_keys(music_db, int(row["profile_id"]))
+                                if row.get("show_playlists") else []),
     }
     return payload
 
 
 def _persist_sync(player_db, profile_id: int, answer: Dict[str, Any]) -> Dict[str, Any]:
-    fixes: Dict[str, Any] = {"last_synced_at": time.time(), "last_error": None}
+    fixes: Dict[str, Any] = {"last_synced_at": time.time(), "last_error": None, "hidden_at": None}
     sin_id = answer.get("id") or answer.get("profile_id")
     if sin_id:
         fixes["sin_profile_id"] = str(sin_id)
@@ -222,22 +254,93 @@ def sync_profile(player_db, music_db, config: Any, profile_id: int,
         signature = _sign(config, row, f"create:{row['profile_key']}:{row.get('handle') or ''}:{timestamp}")
         if signature:
             payload["owner_proof"] = {"timestamp": timestamp, "signature": signature}
-    ok, answer = _call(config, "POST", "/local/social/profile", json=payload, timeout=CAT.WRITE_TIMEOUT)
+    ok, answer, reclaimed = _publish(player_db, config, row, payload)
     if ok:
         saved = _persist_sync(player_db, profile_id, answer)
-        return {"ok": True, "profile": local_view(saved)}
-    if row.get("sin_profile_id") and _is_reclaim_trigger(answer):
-        reclaimed = _reclaim(player_db, config, row)
-        if reclaimed.get("ok"):
-            row = player_db.get_social_profile(profile_id) or row
-            payload = build_payload(player_db, music_db, config, row, snapshot)
-            ok, answer = _call(config, "POST", "/local/social/profile", json=payload,
-                               timeout=CAT.WRITE_TIMEOUT)
-            if ok:
-                saved = _persist_sync(player_db, profile_id, answer)
-                return {"ok": True, "profile": local_view(saved), "reclaimed": True}
+        return {"ok": True, "profile": local_view(saved), **({"reclaimed": True} if reclaimed else {})}
     player_db.update_social_profile(profile_id, last_error=_words(answer))
     return _fail(answer)
+
+
+def _publish(player_db, config: Any, row: Dict[str, Any],
+             payload: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], bool]:
+    """hand the profile over: (ok, answer, reclaimed). after a portal key
+    rotation it's taken back with the owner key first, and sent once more"""
+    ok, answer = _call(config, "POST", "/local/social/profile", json=payload, timeout=CAT.WRITE_TIMEOUT)
+    if ok or not row.get("sin_profile_id") or not _is_reclaim_trigger(answer):
+        return ok, answer, False
+    back = _reclaim(player_db, config, row)
+    if not back.get("ok"):
+        return False, {"error": back["code"]} if _is_gone({"error": back.get("code")}) else answer, False
+    row = player_db.get_social_profile(int(row["profile_id"])) or row
+    ok, answer = _call(config, "POST", "/local/social/profile",
+                       json={**payload, "profile_key": row["profile_key"]}, timeout=CAT.WRITE_TIMEOUT)
+    return ok, answer, True
+
+
+def still_out(row: Dict[str, Any]) -> bool:
+    """is there a profile on metasync that this server hasn't hidden?"""
+    return bool(row.get("sin_profile_id") and not row.get("hidden_at"))
+
+
+def hide_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
+    """switched off here, so off there: nobody finds it, and friends see a name
+    and nothing else. the friends and the @handle are there when it's
+    switched on again. what fails is done again by the daily pass"""
+    row = player_db.get_social_profile(profile_id)
+    if row is None or not still_out(row):
+        return {"ok": True}
+    quiet = {**row, "visibility": "friends_only", "show_now_playing": False,
+             "show_top_plays": False, "show_playlists": False, "bio": "", "avatar_data_url": ""}
+    payload = build_payload(player_db, None, config, quiet)
+    ok, answer, _ = _publish(player_db, config, row, payload)
+    if ok or _is_gone(answer):
+        player_db.update_social_profile(profile_id, hidden_at=time.time(), last_error=None)
+        return {"ok": True}
+    player_db.update_social_profile(profile_id, last_error=_words(answer))
+    return _fail(answer)
+
+
+def finish_removals(player_db, config: Any) -> None:
+    """profiles deleted here whose page is still on metasync"""
+    for row in player_db.removed_social_profiles():
+        if _delete_there(player_db, config, row)[0]:
+            player_db.delete_social_profile(int(row["profile_id"]))
+
+
+def _delete_there(player_db, config: Any, row: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+    """(it's gone, the answer). the node calls a page it can't find deleted, and
+    after a new portal key it can't find ours. so the owner key asks for it
+    back: "not found" is the proof, anything it gets is deleted for real"""
+    def ask(key: Any) -> Tuple[bool, Dict[str, Any]]:
+        return _call(config, "DELETE", "/local/social/profile", json={"profile_key": key},
+                     timeout=CAT.WRITE_TIMEOUT)
+
+    ok, answer = ask(row["profile_key"])
+    if not ok and not _is_gone(answer):
+        return False, answer
+    back = _reclaim(player_db, config, row)
+    if back.get("ok"):
+        again = player_db.get_social_profile(int(row["profile_id"])) or row
+        return ask(again["profile_key"])
+    code = str(back.get("code") or "node_unreachable")
+    # a key that can't be read can't be asked again either
+    return code == "owner_key_unreadable" or _is_gone({"error": code}), {"error": code}
+
+
+def profile_removed(player_db, config: Any, profile_id: int) -> None:
+    """a whole profile is deleted from this server. its row holds the only key
+    to the page on metasync, so it stays, out of the way, until that's gone"""
+    row = player_db.get_social_profile(profile_id)
+    if row is None or not row.get("sin_profile_id"):
+        return
+    player_db.set_aside_social_profile(profile_id)
+    threading.Thread(target=finish_removals, args=(player_db, config), daemon=True).start()
+
+
+def _is_gone(answer: Dict[str, Any]) -> bool:
+    return (str(answer.get("error") or "") in ("not_found", "profile_not_found", "http_404")
+            or answer.get("status") == 404)
 
 
 def _is_reclaim_trigger(answer: Dict[str, Any]) -> bool:
@@ -258,7 +361,8 @@ def _reclaim(player_db, config: Any, row: Dict[str, Any]) -> Dict[str, Any]:
     signature = _sign(config, row,
                       f"reclaim:{row['sin_profile_id']}:{new_key}:{timestamp}:{nonce}")
     if signature is None:
-        return {"ok": False, "error": "the profile's owner key can't be read, so it can't be reclaimed"}
+        return {"ok": False, "error": "the profile's owner key can't be read, so it can't be reclaimed",
+                "code": "owner_key_unreadable"}
     ok, answer = _call(config, "POST", "/local/social/profile/reclaim",
                        json={"profile_id": row["sin_profile_id"], "new_profile_key": new_key,
                              "timestamp": timestamp, "nonce": nonce, "signature": signature,
@@ -309,13 +413,8 @@ def delete_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
                 "error": "this profile is published to MetaSync, but no node is "
                          "configured to unpublish it — the local copy is kept "
                          "so the published one isn't orphaned"}
-    ok, answer = _call(config, "DELETE", "/local/social/profile",
-                       json={"profile_key": row["profile_key"]}, timeout=CAT.WRITE_TIMEOUT)
-    if ok:
-        player_db.delete_social_profile(profile_id)
-        return {"ok": True}
-    code = str(answer.get("error") or "")
-    if code in ("not_found", "profile_not_found", "http_404") or answer.get("status") == 404:
+    gone, answer = _delete_there(player_db, config, row)
+    if gone:
         player_db.delete_social_profile(profile_id)
         return {"ok": True}
     return _fail(answer)
@@ -328,28 +427,28 @@ def search(config: Any, q: str, limit: int = 20, offset: int = 0) -> Dict[str, A
 
 
 def get_by_handle(config: Any, handle: str, viewer_row: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    handle = clean_handle(handle)
+    if not handle:
+        return _fail({"error": "profile_not_found"})
     params = {}
-    if viewer_row and viewer_row.get("profile_key"):
+    if viewer_row and viewer_row.get("sin_profile_id"):
         params["as_profile_key"] = viewer_row["profile_key"]
     ok, answer = _call(config, "GET", f"/local/social/profile/{handle}", params=params)
-    return answer if ok else _fail(answer)
-
-
-def get_by_code(config: Any, code: str) -> Dict[str, Any]:
-    ok, answer = _call(config, "GET", f"/local/social/profile/code/{code}")
     return answer if ok else _fail(answer)
 
 
 def friends(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
     """the node's friend lists for this profile; a successful fetch also
     refreshes the cached accepted_friend_count the presence gate reads"""
-    row = ensure_local_profile(player_db, config, profile_id)
+    row = player_db.get_social_profile(profile_id)
+    if not row or not row.get("sin_profile_id"):
+        return {"friends": [], "incoming": [], "outgoing": []}      # never sent: nobody can know it
     ok, answer = _call(config, "GET", "/local/social/friends",
                        params={"profile_key": row["profile_key"]})
     if not ok:
         return _fail(answer)
     accepted = answer.get("friends")
-    if isinstance(accepted, list):
+    if isinstance(accepted, list) and len(accepted) != int(row.get("accepted_friend_count") or 0):
         player_db.update_social_profile(profile_id, accepted_friend_count=len(accepted))
     return answer
 
@@ -371,7 +470,9 @@ def friend_request(player_db, config: Any, profile_id: int, *,
     if target_handle:
         body["target_handle"] = target_handle
     if target_code:
-        body["target_code"] = target_code
+        if not _CODE_RE.fullmatch(str(target_code).strip()):
+            return _fail({"error": "bad_code"})
+        body["target_code"] = str(target_code).strip()
     ok, answer = _call(config, "POST", "/local/social/friends/request", json=body,
                        timeout=CAT.WRITE_TIMEOUT)
     if not ok:
@@ -403,6 +504,18 @@ def friend_remove(player_db, config: Any, profile_id: int, friendship_id: str) -
     return answer
 
 
+def unfriend(player_db, config: Any, profile_id: int, handle: str) -> Dict[str, Any]:
+    """the friends list has no friendship ids. asking somebody who is a friend
+    already changes nothing and says which one it is; if they had left
+    meanwhile, the request that made is taken back with it"""
+    asked = friend_request(player_db, config, profile_id, target_handle=handle)
+    if asked.get("ok") is False:
+        return asked
+    if not asked.get("friendship_id"):
+        return _fail({"error": "not_found"})
+    return friend_remove(player_db, config, profile_id, str(asked["friendship_id"]))
+
+
 def baselines(config: Any) -> Dict[str, Any]:
     ok, answer = _call(config, "GET", "/local/social/baselines")
     return answer if ok else _fail(answer)
@@ -422,13 +535,8 @@ def clear_presence(config: Any, row: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True} if ok else _fail(answer)
 
 
-def profile_key_digest(profile_key: str) -> str:
-    """§7.1 names the column 'profile_key (SHA-256)': the key is a
-    random token already, this digest is for logs that must not carry it"""
-    return hashlib.sha256(str(profile_key).encode("utf-8")).hexdigest()[:12]
-
-
-__all__ = ["baselines", "build_payload", "clear_presence", "delete_profile", "ensure_local_profile",
-           "friend_remove", "friend_request", "friend_respond", "friends", "generate_owner_keypair",
-           "generate_profile_key", "get_by_code", "get_by_handle", "local_view", "push_presence",
-           "rotate_code", "search", "sync_profile"]
+__all__ = ["baselines", "build_payload", "clean_handle", "clear_presence", "delete_profile",
+           "ensure_local_profile", "finish_removals", "friend_remove", "friend_request", "friend_respond",
+           "friends", "generate_owner_keypair", "generate_profile_key", "get_by_handle", "hide_profile",
+           "local_view", "profile_removed", "push_presence", "rotate_code", "search", "still_out",
+           "sync_profile", "unfriend"]
