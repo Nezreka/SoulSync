@@ -22,8 +22,10 @@ from core.automation.deps import AutomationDeps
 
 # Outer poll cap — covers extreme worst case (long Plex scans on
 # huge libraries). Past this point we surface a clear timeout error
-# so users notice rather than letting the trigger hang forever.
-_SCAN_TIMEOUT_SECONDS = 1800
+# so users notice rather than letting the trigger hang forever. the scan
+# manager waits for a server that says it is still scanning (navidrome) up to
+# its own cap, so this one is a little longer than that
+_SCAN_TIMEOUT_SECONDS = 6 * 3600 + 600
 
 # Per-phase poll intervals.
 _POLL_SCHEDULED_SECONDS = 2
@@ -128,12 +130,12 @@ def auto_scan_library(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str,
 
             time.sleep(_POLL_UNKNOWN_SECONDS)
         else:
-            # 30-min timeout reached
+            # the outer cap reached
             deps.update_progress(
                 automation_id,
                 status='error',
                 phase='Timed out',
-                log_line='Library scan timed out after 30 minutes',
+                log_line=f'Library scan timed out after {_SCAN_TIMEOUT_SECONDS // 60} minutes',
                 log_type='error',
             )
             return {'status': 'error', 'reason': 'Timed out', '_manages_own_progress': True}

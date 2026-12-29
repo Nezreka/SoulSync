@@ -2,6 +2,7 @@
 
 import threading
 import time
+from typing import Optional
 from utils.logging_config import get_logger
 
 logger = get_logger("web_scan_manager")
@@ -350,6 +351,14 @@ class WebScanManager:
             return None
 
     EXACT_POLL_SECONDS = 10
+    # a scan still running after the first 5 minutes is a long one: every
+    # status read is a request the server answers (navidrome records the
+    # player on each), so it is read once a minute
+    LONG_SCAN_POLL_SECONDS = 60
+    LONG_SCAN_AFTER_SECONDS = 300
+    # a server that says it is still scanning is waited for up to this long;
+    # the 30 minute cap only stands for servers that can't say
+    EXACT_SCAN_CAP_SECONDS = 6 * 3600
 
     @staticmethod
     def scan_finished(baseline, state, seen_scanning) -> bool:
@@ -404,8 +413,32 @@ class WebScanManager:
         return client if callable(getattr(client, "get_scan_state", None)) else None
 
     def _poll_seconds(self) -> int:
-        return self.EXACT_POLL_SECONDS if (
-            self._scan_baseline is not None and self._state_client()) else 30
+        if self._scan_baseline is not None and self._state_client():
+            elapsed = time.time() - self._scan_start_time if self._scan_start_time else 0
+            return (self.LONG_SCAN_POLL_SECONDS if elapsed > self.LONG_SCAN_AFTER_SECONDS
+                    else self.EXACT_POLL_SECONDS)
+        return 30
+
+    def _exact_state_now(self) -> Optional[str]:
+        """'scanning' or 'done' when the server reports its own scan state,
+        None when it can't say (no such client, unreadable state, not picked
+        up yet): then the 30 minute cap applies as before"""
+        if self._scan_baseline is None:
+            return None
+        client = self._state_client()
+        if client is None:
+            return None
+        try:
+            state = client.get_scan_state()
+        except Exception as e:
+            logger.debug(f"Web scan: scan state unreadable ({e})")
+            return None
+        if state and state.get("scanning"):
+            self._seen_scanning = True
+            return 'scanning'
+        if self.scan_finished(self._scan_baseline, state, self._seen_scanning):
+            return 'done'
+        return None
 
     def _read_task_monitor_state(self):
         if not (self._scan_baseline and self._scan_baseline.get("task_monitor")):
@@ -504,8 +537,41 @@ class WebScanManager:
                     return
 
                 # Check for timeout. plex, jellyfin and navidrome have no
-                # outcome to read, so the update after a long scan still runs
-                if self._scan_start_time and (time.time() - self._scan_start_time) > self._max_scan_time:
+                # outcome to read, so the update after a long scan still runs.
+                # a server that says it is still scanning (navidrome) is not
+                # done at 30 minutes: on a large library its scans take up to
+                # 3 hours, and taking one for done ran the completion work and
+                # the follow-up scan against a server still busy scanning
+                elapsed = time.time() - self._scan_start_time if self._scan_start_time else 0
+                exact = (self._exact_state_now()
+                         if self._scan_start_time and elapsed > self._max_scan_time else None)
+                if exact == 'done':
+                    logger.info(f"Web scan completion reported by the server after {elapsed:.0f} seconds")
+                    with self._lock:
+                        self._scan_progress = {
+                            "status": "completed",
+                            "message": "Scan completed successfully"
+                        }
+                    self._handle_scan_completion()
+                    return
+                if exact == 'scanning':
+                    if elapsed <= self.EXACT_SCAN_CAP_SECONDS:
+                        if not getattr(self, '_long_scan_noted', False):
+                            self._long_scan_noted = True
+                            logger.info(f"Web scan still running on the server after {elapsed:.0f} "
+                                        "seconds: waiting for it to finish")
+                        self._schedule_completion_poll(check_completion)
+                        return
+                    logger.warning(f"Web scan still running on the server after {elapsed:.0f} "
+                                   "seconds: given up on, unverified")
+                    with self._lock:
+                        self._scan_progress = {
+                            "status": "timeout",
+                            "message": "Scan still running on the server - given up on",
+                        }
+                    self._handle_scan_completion(outcome="timeout")
+                    return
+                if self._scan_start_time and elapsed > self._max_scan_time:
                     logger.warning(f"Web scan timed out after {self._max_scan_time} seconds")
                     with self._lock:
                         self._scan_progress = {
@@ -634,6 +700,7 @@ class WebScanManager:
             self._scan_progress = {}
             self._scan_baseline = None
             self._seen_scanning = False
+            self._long_scan_noted = False
             # Don't clear callbacks - they might be reused
 
     def shutdown(self):
