@@ -182,6 +182,7 @@
 - **discord without a file to run.** the app shows your song on your profile by itself.
 - **settings > this computer** in the player: change server, start with the computer, open it to your phones and tvs, updates.
 - windows and macs ask on the first start, the app isn't signed.
+- **or straight from the browser.** installed from there, the player gets an icon of its own that opens the player, not the manager. when the server doesn't answer you get a page that says so and goes on by itself once it's back (on https).
 
 ## ai and apps
 
@@ -220,7 +221,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
 - **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
 - **the first page** is a third of its size, 1.6 mb instead of 4.8. every page is a file of its own now, and settings, help and the big windows come when you open them.
-- **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 0.9 seconds, it was 2.7.
+- **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 1 second, it was 2.7. the dashboard, library, discover and settings are there in 2.1 to 2.5 seconds, they took 2.7 to 3.2.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
@@ -288,6 +289,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 **things that were never let go**
 
+- **your browser's store** kept every script and cover soulsync ever showed. old ones go now, and a file that can't change isn't asked for again.
 - album groups, download locks, finished exports, beatport lookups, processed downloads and settled usenet jobs stayed in memory until a restart, thanks @Randomname653 (#3076 to #3080, #3087).
 - beatport saves each track once instead of twice, and you choose how long the discovery pool keeps a song. a shorter time makes backups smaller too, thanks @savemosca (#3068, #3069).
 

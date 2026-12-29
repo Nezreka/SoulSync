@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { useCardSize, type CardSizeRange } from '@/components/card-size';
 import { useLibraryMusic } from '@/features/playback/library-music';
 import { useLastSide } from '@/features/playback/one-at-a-time';
+import { installAsPlayer } from '@/platform/install-as';
 import { appURL } from '@/platform/url-base';
 
 import type { PlayerLibrary } from '../-player.types';
@@ -573,8 +574,10 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
     // flashes; keep it while the player is up, and drop it on the way out so
     // Back into a manager page shows the manager
     document.documentElement.classList.add('ss-player-boot');
+    const installAsBefore = installAsPlayer();
     return () => {
       document.title = before;
+      installAsBefore();
       delete document.body.dataset.playerOpen;
       document.documentElement.classList.remove('ss-player-boot');
       // music goes on in the manager (playback/player-mini.tsx). a video has
