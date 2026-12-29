@@ -279,6 +279,9 @@ AREAS: Tuple[Area, ...] = (
                 "history_retention_days"), save="POST /api/chat/settings"),
     Area("metasync", "The addresses MetaSync talks to.", "/api/metasync", names=("node_url", "pool_url"),
          save="PUT /api/metasync/settings"),
+    Area("metasync_hear", "Hear, song identification: fingerprint the library, ask the network, answer asks.",
+         "/api/metasync/hear", names=("compute_enabled", "network_ask_enabled", "answering_enabled"),
+         save="PUT /api/metasync/hear"),
     Area("giveback", "What is sent to public databases for others: fingerprints, isrcs, releases.", "/api/giveback",
          at="switches", save="PUT /api/giveback/settings", careful=True),
 
