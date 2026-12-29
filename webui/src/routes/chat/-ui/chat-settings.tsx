@@ -8,6 +8,8 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { chatApi, type ChatApi } from '../-chat.api';
 import {
   AVATAR_COUNT,
@@ -68,6 +70,7 @@ export function ChatSettings({
   /** sharing what's playing turned off: clear it from the room */
   onNowPlayingOff: () => void;
 }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>('profile');
   const [form, setForm] = useState<ChatSettingsForm | null>(null);
   const [keys, setKeys] = useState({ giphy: false, filepost: false });
@@ -94,13 +97,18 @@ export function ChatSettings({
         if (b.badge !== undefined) store.set('chat_badge', cleanBadge(b.badge ?? ''));
       })
       .catch((e: unknown) => {
-        toast(e instanceof Error ? e.message : 'Could not load chat settings', 'error');
+        toast(
+          e instanceof Error
+            ? e.message
+            : t('chat.settings.loadFailed', { defaultValue: 'Could not load chat settings' }),
+          'error',
+        );
         onClose();
       });
     return () => {
       alive = false;
     };
-  }, [api, onClose]);
+  }, [api, onClose, t]);
 
   const set = <K extends keyof ChatSettingsForm>(k: K, v: ChatSettingsForm[K]) =>
     setForm((f) => (f ? { ...f, [k]: v } : f));
@@ -125,19 +133,26 @@ export function ChatSettings({
       .saveSettings(saveBody(form))
       .then((res) => {
         if (res.badge !== undefined) store.set('chat_badge', cleanBadge(res.badge ?? ''));
-        toast('Chat settings saved');
+        toast(t('chat.settings.saved', { defaultValue: 'Chat settings saved' }));
         onSaved(res.room);
         onClose();
       })
-      .catch((e: unknown) => toast(e instanceof Error ? e.message : 'Settings not saved', 'error'))
+      .catch((e: unknown) =>
+        toast(
+          e instanceof Error
+            ? e.message
+            : t('chat.settings.saveFailed', { defaultValue: 'Settings not saved' }),
+          'error',
+        ),
+      )
       .finally(() => setSaving(false));
   };
 
   const tabs: [Tab, string][] = [
-    ['profile', 'Profile'],
-    ['alerts', 'Notifications'],
-    ['room', 'Room'],
-    ['integrations', 'Integrations'],
+    ['profile', t('chat.settings.profile', { defaultValue: 'Profile' })],
+    ['alerts', t('chat.settings.notifications', { defaultValue: 'Notifications' })],
+    ['room', t('chat.settings.room', { defaultValue: 'Room' })],
+    ['integrations', t('chat.settings.integrations', { defaultValue: 'Integrations' })],
   ];
   const problem = form ? badgeProblem(form.badge) : null;
 
@@ -150,17 +165,28 @@ export function ChatSettings({
         className="chat-settings-modal chat-set--tabs"
         role="dialog"
         aria-modal="true"
-        aria-label="Chat settings"
+        aria-label={t('chat.settings.title', { defaultValue: 'Chat settings' })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
         <div className="chat-set-head">
-          <h3 className="chat-set-title">Chat settings</h3>
-          <button type="button" className="chat-set-x" aria-label="Close" onClick={onClose}>
+          <h3 className="chat-set-title">
+            {t('chat.settings.title', { defaultValue: 'Chat settings' })}
+          </h3>
+          <button
+            type="button"
+            className="chat-set-x"
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
         <div className="chat-set-shell">
-          <nav className="chat-set-nav" role="tablist" aria-label="Chat settings sections">
+          <nav
+            className="chat-set-nav"
+            role="tablist"
+            aria-label={t('chat.settings.sections', { defaultValue: 'Chat settings sections' })}
+          >
             {tabs.map(([k, label]) => (
               <button
                 key={k}
@@ -187,7 +213,9 @@ export function ChatSettings({
           </nav>
           <div className="chat-set-body">
             {!form ? (
-              <div className="chat-set-desc">Loading…</div>
+              <div className="chat-set-desc">
+                {t('chat.settings.loading', { defaultValue: 'Loading…' })}
+              </div>
             ) : tab === 'profile' ? (
               <section className="chat-set-panel">
                 <div className="chat-set-me">
@@ -208,40 +236,66 @@ export function ChatSettings({
                     )}
                   </span>
                   <div className="chat-set-me-text">
-                    <div className="chat-set-me-name">{selfName || 'You'}</div>
+                    <div className="chat-set-me-name">
+                      {selfName || t('chat.settings.you', { defaultValue: 'You' })}
+                    </div>
                     <div className="chat-set-desc">
                       {selfName
-                        ? `Soulseek: ${selfName}`
-                        : 'Soulseek name not reported by slskd yet'}
+                        ? t('chat.settings.soulseekName', {
+                            defaultValue: 'Soulseek: {{name}}',
+                            name: selfName,
+                          })
+                        : t('chat.settings.soulseekMissing', {
+                            defaultValue: 'Soulseek name not reported by slskd yet',
+                          })}
                     </div>
                   </div>
                 </div>
                 <div className="chat-set-h">
-                  Badge <span className="chat-set-h-note">shows next to your name in the room</span>
+                  {t('chat.settings.badgeHeading', { defaultValue: 'Badge' })}{' '}
+                  <span className="chat-set-h-note">
+                    {t('chat.settings.badgeNote', {
+                      defaultValue: 'shows next to your name in the room',
+                    })}
+                  </span>
                 </div>
                 <label className="chat-set-field">
-                  <span className="chat-set-row-title">Flair badge</span>
+                  <span className="chat-set-row-title">
+                    {t('chat.settings.badgeLabel', { defaultValue: 'Flair badge' })}
+                  </span>
                   <input
                     className="chat-input"
                     type="text"
                     maxLength={24}
-                    placeholder="e.g. vinyl nerd"
+                    placeholder={t('chat.settings.badgePlaceholder', {
+                      defaultValue: 'e.g. vinyl nerd',
+                    })}
                     autoComplete="off"
                     value={form.badge}
                     onChange={(e) => set('badge', e.target.value)}
                   />
                   <span className="chat-set-desc">
-                    {problem ?? 'A short tag shown next to your name.'}
+                    {problem ??
+                      t('chat.settings.badgeHint', {
+                        defaultValue: 'A short tag shown next to your name.',
+                      })}
                   </span>
                 </label>
                 <div className="chat-set-h">
-                  Avatar <span className="chat-set-h-note">saves as soon as you pick one</span>
+                  {t('chat.settings.avatarHeading', { defaultValue: 'Avatar' })}{' '}
+                  <span className="chat-set-h-note">
+                    {t('chat.settings.avatarNote', {
+                      defaultValue: 'saves as soon as you pick one',
+                    })}
+                  </span>
                 </div>
                 <div className="chat-avpicker">
                   <button
                     type="button"
                     className={`chat-avpick chat-avpick--none${avatar ? '' : ' chat-avpick--on'}`}
-                    title="No avatar (use initials)"
+                    title={t('chat.settings.noAvatar', {
+                      defaultValue: 'No avatar (use initials)',
+                    })}
                     onClick={() => pick(0)}
                   >
                     ×
@@ -253,7 +307,10 @@ export function ChatSettings({
                         key={i}
                         type="button"
                         className={`chat-avpick${i === avatar ? ' chat-avpick--on' : ''}`}
-                        title={`Avatar ${i}`}
+                        title={t('chat.settings.avatarTitle', {
+                          defaultValue: 'Avatar {{number}}',
+                          number: i,
+                        })}
                         aria-pressed={i === avatar}
                         onClick={() => pick(i)}
                       >
@@ -264,33 +321,55 @@ export function ChatSettings({
               </section>
             ) : tab === 'alerts' ? (
               <section className="chat-set-panel">
-                <div className="chat-set-h">Notifications</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.notifications', { defaultValue: 'Notifications' })}
+                </div>
                 <Switch
-                  title="Mention sound"
-                  desc="Play a sound when someone mentions or replies to you. This browser only."
+                  title={t('chat.settings.mentionSound', { defaultValue: 'Mention sound' })}
+                  desc={t('chat.settings.mentionSoundDesc', {
+                    defaultValue:
+                      'Play a sound when someone mentions or replies to you. This browser only.',
+                  })}
                   on={ping}
                   set={setPing}
                 />
-                <div className="chat-set-h">Privacy</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.privacy', { defaultValue: 'Privacy' })}
+                </div>
                 <Switch
-                  title="Share what I'm playing"
-                  desc="Everyone in the Soulseek room can see it. This browser only."
+                  title={t('chat.settings.sharePlaying', {
+                    defaultValue: "Share what I'm playing",
+                  })}
+                  desc={t('chat.settings.sharePlayingDesc', {
+                    defaultValue: 'Everyone in the Soulseek room can see it. This browser only.',
+                  })}
                   on={np}
                   set={setNp}
                 />
-                <div className="chat-set-h">P2P Transfers</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.p2pTransfers', { defaultValue: 'P2P Transfers' })}
+                </div>
                 <Switch
-                  title="Auto-accept Wanted shares"
-                  desc="Download files shared to you for your Wanted requests without asking first."
+                  title={t('chat.settings.autoAccept', {
+                    defaultValue: 'Auto-accept Wanted shares',
+                  })}
+                  desc={t('chat.settings.autoAcceptDesc', {
+                    defaultValue:
+                      'Download files shared to you for your Wanted requests without asking first.',
+                  })}
                   on={autoshare}
                   set={setAutoshare}
                 />
               </section>
             ) : tab === 'room' ? (
               <section className="chat-set-panel">
-                <div className="chat-set-h">Community room</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.communityRoom', { defaultValue: 'Community room' })}
+                </div>
                 <label className="chat-set-field">
-                  <span className="chat-set-row-title">Room name</span>
+                  <span className="chat-set-row-title">
+                    {t('chat.settings.roomName', { defaultValue: 'Room name' })}
+                  </span>
                   <input
                     className="chat-input"
                     type="text"
@@ -300,30 +379,49 @@ export function ChatSettings({
                     value={form.room}
                     onChange={(e) => set('room', e.target.value)}
                   />
-                  <span className="chat-set-desc">Soulseek room names are case-sensitive.</span>
+                  <span className="chat-set-desc">
+                    {t('chat.settings.roomNameHint', {
+                      defaultValue: 'Soulseek room names are case-sensitive.',
+                    })}
+                  </span>
                 </label>
                 <Switch
-                  title="Auto-join"
-                  desc="Join the community room when SoulSync connects."
+                  title={t('chat.settings.autoJoin', { defaultValue: 'Auto-join' })}
+                  desc={t('chat.settings.autoJoinDesc', {
+                    defaultValue: 'Join the community room when SoulSync connects.',
+                  })}
                   on={form.autoJoin}
                   set={(v) => set('autoJoin', v)}
                 />
                 <Switch
-                  title="Let other profiles send"
-                  desc="Other SoulSync profiles can post in the room as this Soulseek account."
+                  title={t('chat.settings.memberSend', {
+                    defaultValue: 'Let other profiles send',
+                  })}
+                  desc={t('chat.settings.memberSendDesc', {
+                    defaultValue:
+                      'Other SoulSync profiles can post in the room as this Soulseek account.',
+                  })}
                   on={form.memberSend}
                   set={(v) => set('memberSend', v)}
                 />
                 <div className="chat-set-h">Soulseek</div>
                 <Switch
-                  title={'Answer "prove you\'re human"'}
-                  desc="Auto-answer the challenges some users send before a download."
+                  title={t('chat.settings.autoProve', {
+                    defaultValue: 'Answer "prove you\'re human"',
+                  })}
+                  desc={t('chat.settings.autoProveDesc', {
+                    defaultValue: 'Auto-answer the challenges some users send before a download.',
+                  })}
                   on={form.autoProve}
                   set={(v) => set('autoProve', v)}
                 />
-                <div className="chat-set-h">History</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.history', { defaultValue: 'History' })}
+                </div>
                 <label className="chat-set-field">
-                  <span className="chat-set-row-title">Keep chat history (days)</span>
+                  <span className="chat-set-row-title">
+                    {t('chat.settings.retention', { defaultValue: 'Keep chat history (days)' })}
+                  </span>
                   <input
                     className="chat-input"
                     type="number"
@@ -335,56 +433,92 @@ export function ChatSettings({
                     onChange={(e) => set('retention', e.target.value)}
                   />
                   <span className="chat-set-desc">
-                    Room messages older than this are pruned daily. 0 = keep everything (up to 5,000
-                    messages per room).
+                    {t('chat.settings.retentionHint', {
+                      defaultValue:
+                        'Room messages older than this are pruned daily. 0 = keep everything (up to 5,000 messages per room).',
+                    })}
                   </span>
                 </label>
               </section>
             ) : (
               <section className="chat-set-panel">
-                <div className="chat-set-h">GIFs</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.gifs', { defaultValue: 'GIFs' })}
+                </div>
                 <label className="chat-set-field">
-                  <span className="chat-set-row-title">GIPHY API key</span>
+                  <span className="chat-set-row-title">
+                    {t('chat.settings.giphyKey', { defaultValue: 'GIPHY API key' })}
+                  </span>
                   <input
                     className="chat-input"
                     type="password"
                     autoComplete="off"
-                    placeholder={keys.giphy ? '••••••••  (configured)' : 'not set'}
+                    placeholder={
+                      keys.giphy
+                        ? t('chat.settings.keyConfigured', {
+                            defaultValue: '••••••••  (configured)',
+                          })
+                        : t('chat.settings.keyNotSet', { defaultValue: 'not set' })
+                    }
                     value={form.giphyKey}
                     onChange={(e) => set('giphyKey', e.target.value)}
                   />
                   <span className="chat-set-desc">
-                    Free at developers.giphy.com. Enables GIF search. Leave blank to keep the
-                    current key.
+                    {t('chat.settings.giphyKeyHint', {
+                      defaultValue:
+                        'Free at developers.giphy.com. Enables GIF search. Leave blank to keep the current key.',
+                    })}
                   </span>
                 </label>
-                <div className="chat-set-h">File sharing</div>
+                <div className="chat-set-h">
+                  {t('chat.settings.fileSharing', { defaultValue: 'File sharing' })}
+                </div>
                 <label className="chat-set-field">
-                  <span className="chat-set-row-title">filepost.dev API key</span>
+                  <span className="chat-set-row-title">
+                    {t('chat.settings.filepostKey', { defaultValue: 'filepost.dev API key' })}
+                  </span>
                   <input
                     className="chat-input"
                     type="password"
                     autoComplete="off"
-                    placeholder={keys.filepost ? '••••••••  (configured)' : 'not set'}
+                    placeholder={
+                      keys.filepost
+                        ? t('chat.settings.keyConfigured', {
+                            defaultValue: '••••••••  (configured)',
+                          })
+                        : t('chat.settings.keyNotSet', { defaultValue: 'not set' })
+                    }
                     value={form.filepostKey}
                     onChange={(e) => set('filepostKey', e.target.value)}
                   />
                   <span className="chat-set-desc">
-                    Free at filepost.dev. Enables file sharing in chat. Leave blank to keep the
-                    current key.
+                    {t('chat.settings.filepostKeyHint', {
+                      defaultValue:
+                        'Free at filepost.dev. Enables file sharing in chat. Leave blank to keep the current key.',
+                    })}
                   </span>
                 </label>
                 <label className="chat-set-field">
-                  <span className="chat-set-row-title">Shared files expire after</span>
+                  <span className="chat-set-row-title">
+                    {t('chat.settings.expiry', { defaultValue: 'Shared files expire after' })}
+                  </span>
                   <select
                     className="chat-input"
                     value={form.filepostExpiry}
                     onChange={(e) => set('filepostExpiry', e.target.value)}
                   >
-                    <option value="">Never (permanent link)</option>
-                    <option value="24h">24 hours</option>
-                    <option value="7d">7 days</option>
-                    <option value="30d">30 days</option>
+                    <option value="">
+                      {t('chat.settings.expiryNever', { defaultValue: 'Never (permanent link)' })}
+                    </option>
+                    <option value="24h">
+                      {t('chat.settings.expiry24h', { defaultValue: '24 hours' })}
+                    </option>
+                    <option value="7d">
+                      {t('chat.settings.expiry7d', { defaultValue: '7 days' })}
+                    </option>
+                    <option value="30d">
+                      {t('chat.settings.expiry30d', { defaultValue: '30 days' })}
+                    </option>
                   </select>
                 </label>
               </section>
@@ -393,7 +527,7 @@ export function ChatSettings({
         </div>
         <div className="chat-set-foot">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -401,7 +535,9 @@ export function ChatSettings({
             disabled={!form || saving}
             onClick={save}
           >
-            {saving ? 'Saving…' : 'Save'}
+            {saving
+              ? t('chat.settings.saving', { defaultValue: 'Saving…' })
+              : t('common.action.save', { defaultValue: 'Save' })}
           </button>
         </div>
       </div>

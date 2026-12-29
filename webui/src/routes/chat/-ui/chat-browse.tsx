@@ -7,6 +7,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ChatUserCard as CardData } from '../-chat.api';
 
 import { chatApi, type ChatApi } from '../-chat.api';
@@ -28,13 +30,6 @@ function toast(message: string, type: 'success' | 'error' | 'info' = 'success') 
   (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
 }
 
-const FORMATS: [FormatFilter, string][] = [
-  ['all', 'All'],
-  ['flac', 'FLAC / Lossless'],
-  ['320', 'MP3 320k'],
-  ['vbr', 'VBR / Other'],
-];
-
 export function ChatShareBrowser({
   user,
   api = chatApi,
@@ -48,6 +43,7 @@ export function ChatShareBrowser({
   onMessage: (user: string) => void;
   onListsChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [dirs, setDirs] = useState<ShareDir[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [card, setCard] = useState<CardData | null>(null);
@@ -69,7 +65,13 @@ export function ChatShareBrowser({
       .shares(user)
       .then((r) => alive && setDirs(r.directories ?? []))
       .catch(
-        (e: unknown) => alive && setError(e instanceof Error ? e.message : 'Could not browse'),
+        (e: unknown) =>
+          alive &&
+          setError(
+            e instanceof Error
+              ? e.message
+              : t('chat.browse.loadFailed', { defaultValue: 'Could not browse' }),
+          ),
       );
     api
       .user(user)
@@ -78,7 +80,7 @@ export function ChatShareBrowser({
     return () => {
       alive = false;
     };
-  }, [api, user, tries]);
+  }, [api, user, tries, t]);
 
   const loadFolder = async (dir: string): Promise<ShareFile[] | null> => {
     if (cache[dir]) return cache[dir]!;
@@ -92,7 +94,13 @@ export function ChatShareBrowser({
       setCache((c) => ({ ...c, [dir]: files }));
       return files;
     } catch {
-      toast(`Could not read the files in ${baseName(dir)}`, 'error');
+      toast(
+        t('chat.browse.readFilesFailed', {
+          defaultValue: 'Could not read the files in {{name}}',
+          name: baseName(dir),
+        }),
+        'error',
+      );
       return null;
     } finally {
       setLoading((l) => ({ ...l, [dir]: false }));
@@ -107,16 +115,29 @@ export function ChatShareBrowser({
 
   const download = async (files: ShareFile[], what: string) => {
     if (!files.length) {
-      toast('Nothing selected', 'info');
+      toast(t('chat.browse.nothingSelected', { defaultValue: 'Nothing selected' }), 'info');
       return false;
     }
     try {
       const r = await api.downloadFrom(user, files);
       const n = r.queued || files.length;
-      toast(`Queued ${n} file${n === 1 ? '' : 's'} from ${what}, check Downloads`, 'success');
+      toast(
+        t('chat.browse.queued', {
+          count: n,
+          what,
+          defaultValue_one: 'Queued {{count}} file from {{what}}, check Downloads',
+          defaultValue_other: 'Queued {{count}} files from {{what}}, check Downloads',
+        }),
+        'success',
+      );
       return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not queue downloads', 'error');
+      toast(
+        e instanceof Error
+          ? e.message
+          : t('chat.browse.queueFailed', { defaultValue: 'Could not queue downloads' }),
+        'error',
+      );
       return false;
     }
   };
@@ -131,21 +152,36 @@ export function ChatShareBrowser({
     status?.presence ||
     status?.status ||
     (status?.isOnline === true
-      ? 'Online'
+      ? t('chat.browse.online', { defaultValue: 'Online' })
       : status?.isOnline === false
-        ? 'Offline'
-        : 'Soulseek Peer');
+        ? t('chat.browse.offline', { defaultValue: 'Offline' })
+        : t('chat.browse.peer', { defaultValue: 'Soulseek Peer' }));
   const info = card?.info;
   const hist = card?.history;
+  const formats: [FormatFilter, string][] = [
+    ['all', t('chat.browse.formatAll', { defaultValue: 'All' })],
+    ['flac', t('chat.browse.formatFlac', { defaultValue: 'FLAC / Lossless' })],
+    ['320', t('chat.browse.format320', { defaultValue: 'MP3 320k' })],
+    ['vbr', t('chat.browse.formatVbr', { defaultValue: 'VBR / Other' })],
+  ];
 
   const flip = (list: 'friends' | 'blocked' | 'bookmarks') => {
     const on = flipList(list, user);
     bump((n) => n + 1);
     onListsChanged();
     const words = {
-      friends: [`${user} is a friend`, `${user} isn't a friend any more`],
-      blocked: [`${user} is blocked`, `${user} is unblocked`],
-      bookmarks: [`${user} bookmarked`, `${user} unbookmarked`],
+      friends: [
+        t('chat.browse.friendAdded', { defaultValue: '{{user}} is a friend', user }),
+        t('chat.browse.friendRemoved', { defaultValue: "{{user}} isn't a friend any more", user }),
+      ],
+      blocked: [
+        t('chat.browse.blockedToast', { defaultValue: '{{user}} is blocked', user }),
+        t('chat.browse.unblocked', { defaultValue: '{{user}} is unblocked', user }),
+      ],
+      bookmarks: [
+        t('chat.browse.bookmarkedToast', { defaultValue: '{{user}} bookmarked', user }),
+        t('chat.browse.unbookmarked', { defaultValue: '{{user}} unbookmarked', user }),
+      ],
     }[list];
     toast(words[on ? 0 : 1]!, 'success');
   };
@@ -157,7 +193,10 @@ export function ChatShareBrowser({
         className="chat-peer-drawer visible"
         role="dialog"
         aria-modal="true"
-        aria-label={`${user}'s shares`}
+        aria-label={t('chat.browse.sharesAria', {
+          defaultValue: "{{user}}'s shares",
+          user,
+        })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
         <div className="chat-peer-hero">
@@ -174,12 +213,14 @@ export function ChatShareBrowser({
             </div>
             <div className="chat-peer-hero-actions">
               <button type="button" className="chat-peer-bm-btn" onClick={() => flip('bookmarks')}>
-                {onList('bookmarks', user) ? '★ Bookmarked' : '⭐ Bookmark'}
+                {onList('bookmarks', user)
+                  ? t('chat.browse.bookmarkedBtn', { defaultValue: '★ Bookmarked' })
+                  : t('chat.browse.bookmarkBtn', { defaultValue: '⭐ Bookmark' })}
               </button>
               <button
                 type="button"
                 className="chat-peer-close"
-                title="Close (Esc)"
+                title={t('chat.browse.closeTitle', { defaultValue: 'Close (Esc)' })}
                 onClick={onClose}
               >
                 ×
@@ -188,25 +229,31 @@ export function ChatShareBrowser({
           </div>
           <div className="chat-peer-telemetry">
             <div className="chat-peer-stat-card">
-              <span className="chat-peer-stat-lbl">Queue Length</span>
+              <span className="chat-peer-stat-lbl">
+                {t('chat.browse.queueLength', { defaultValue: 'Queue Length' })}
+              </span>
               <span className="chat-peer-stat-val">{info?.queueLength ?? '—'}</span>
             </div>
             <div className="chat-peer-stat-card">
-              <span className="chat-peer-stat-lbl">Free Slots</span>
+              <span className="chat-peer-stat-lbl">
+                {t('chat.browse.freeSlots', { defaultValue: 'Free Slots' })}
+              </span>
               <span
                 className={`chat-peer-stat-val${info?.hasFreeUploadSlot ? ' chat-peer-stat-val--good' : ''}`}
               >
                 {info
                   ? info.hasFreeUploadSlot
-                    ? 'Yes'
+                    ? t('chat.browse.yes', { defaultValue: 'Yes' })
                     : info.uploadSlots
                       ? String(info.uploadSlots)
-                      : 'Free'
+                      : t('chat.browse.free', { defaultValue: 'Free' })
                   : '—'}
               </span>
             </div>
             <div className="chat-peer-stat-card">
-              <span className="chat-peer-stat-lbl">Shared Folders</span>
+              <span className="chat-peer-stat-lbl">
+                {t('chat.browse.sharedFolders', { defaultValue: 'Shared Folders' })}
+              </span>
               <span className="chat-peer-stat-val">{dirs ? dirs.length : '—'}</span>
             </div>
           </div>
@@ -214,20 +261,33 @@ export function ChatShareBrowser({
             {hist && hist.downloads > 0 ? (
               <div className="chat-peer-history-pill">
                 ⭐{' '}
-                {`${hist.downloads} downloads${hist.success_rate != null ? ` · ${hist.success_rate}% success` : ''}${
-                  hist.total_bytes ? ` · ${fmtBytes(hist.total_bytes)}` : ''
-                }`}
+                {`${t('chat.browse.downloads', {
+                  count: hist.downloads,
+                  defaultValue_one: '{{count}} download',
+                  defaultValue_other: '{{count}} downloads',
+                })}${
+                  hist.success_rate != null
+                    ? ` · ${t('chat.browse.successRate', {
+                        defaultValue: '{{rate}}% success',
+                        rate: hist.success_rate,
+                      })}`
+                    : ''
+                }${hist.total_bytes ? ` · ${fmtBytes(hist.total_bytes)}` : ''}`}
               </div>
             ) : null}
             <div className="chat-peer-actions">
               <button type="button" className="chat-peer-act-btn" onClick={() => flip('friends')}>
-                {onList('friends', user) ? '★ Friend' : '⭐ Friend'}
+                {onList('friends', user)
+                  ? t('chat.browse.friendOn', { defaultValue: '★ Friend' })
+                  : t('chat.browse.friendOff', { defaultValue: '⭐ Friend' })}
               </button>
               <button type="button" className="chat-peer-act-btn" onClick={() => flip('blocked')}>
-                {onList('blocked', user) ? '✓ Blocked' : '🚫 Block'}
+                {onList('blocked', user)
+                  ? t('chat.browse.blockedOn', { defaultValue: '✓ Blocked' })
+                  : t('chat.browse.blockOff', { defaultValue: '🚫 Block' })}
               </button>
               <button type="button" className="chat-peer-act-btn" onClick={() => onMessage(user)}>
-                💬 Message
+                {t('chat.browse.message', { defaultValue: '💬 Message' })}
               </button>
             </div>
           </div>
@@ -238,11 +298,15 @@ export function ChatShareBrowser({
             <input
               className="chat-browse-filter-input"
               type="text"
-              placeholder="Filter folders or search files…"
+              placeholder={t('chat.browse.filterPlaceholder', {
+                defaultValue: 'Filter folders or search files…',
+              })}
               autoComplete="off"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              aria-label="Filter folders or search files"
+              aria-label={t('chat.browse.filterAria', {
+                defaultValue: 'Filter folders or search files',
+              })}
             />
             <div className="chat-browse-tree-tools">
               <button
@@ -254,16 +318,18 @@ export function ChatShareBrowser({
                   shown.slice(0, 40).forEach((d) => void loadFolder(d.name));
                 }}
               >
-                Expand all
+                {t('chat.browse.expandAll', { defaultValue: 'Expand all' })}
               </button>
               <button type="button" className="chat-peer-act-btn" onClick={() => setOpen({})}>
-                Collapse all
+                {t('chat.browse.collapseAll', { defaultValue: 'Collapse all' })}
               </button>
             </div>
           </div>
           <div className="chat-browse-format-filters">
-            <span className="chat-fmt-filter-label">Format:</span>
-            {FORMATS.map(([k, label]) => (
+            <span className="chat-fmt-filter-label">
+              {t('chat.browse.formatLabel', { defaultValue: 'Format:' })}
+            </span>
+            {formats.map(([k, label]) => (
               <button
                 key={k}
                 type="button"
@@ -287,17 +353,23 @@ export function ChatShareBrowser({
                   className="modal-button modal-button--primary"
                   onClick={() => setTries((n) => n + 1)}
                 >
-                  Try again
+                  {t('chat.browse.tryAgain', { defaultValue: 'Try again' })}
                 </button>
               </div>
             </>
           ) : !dirs ? (
             <div className="chat-folder-loading">
-              <span className="chat-spinner-micro" /> Asking {user} for their shares…
+              <span className="chat-spinner-micro" />{' '}
+              {t('chat.browse.asking', {
+                defaultValue: 'Asking {{user}} for their shares…',
+                user,
+              })}
             </div>
           ) : !shown.length ? (
             <div className="chat-gif-hint">
-              {dirs.length ? 'No folders match that filter' : 'Nothing shared'}
+              {dirs.length
+                ? t('chat.browse.noMatch', { defaultValue: 'No folders match that filter' })
+                : t('chat.browse.empty', { defaultValue: 'Nothing shared' })}
             </div>
           ) : (
             shown.map((d) => {
@@ -314,7 +386,11 @@ export function ChatShareBrowser({
                     <button
                       type="button"
                       className={`chat-folder-chevron${isOpen ? ' chat-folder-chevron--expanded' : ''}`}
-                      title={isOpen ? 'Collapse' : 'Expand'}
+                      title={
+                        isOpen
+                          ? t('chat.browse.collapse', { defaultValue: 'Collapse' })
+                          : t('chat.browse.expand', { defaultValue: 'Expand' })
+                      }
                       aria-expanded={isOpen}
                       onClick={() => toggle(d.name)}
                     >
@@ -331,20 +407,32 @@ export function ChatShareBrowser({
                         ) : null}
                       </div>
                       <span className="chat-folder-meta">
-                        {d.file_count} file{d.file_count === 1 ? '' : 's'}
+                        {t('chat.browse.fileCount', {
+                          count: d.file_count,
+                          defaultValue_one: '{{count}} file',
+                          defaultValue_other: '{{count}} files',
+                        })}
                       </span>
                     </div>
                     <div className="chat-folder-actions">
                       <button
                         type="button"
                         className="chat-folder-dl-btn"
-                        title="Download the whole folder"
+                        title={t('chat.browse.downloadFolderTitle', {
+                          defaultValue: 'Download the whole folder',
+                        })}
                         onClick={() => {
-                          toast(`Fetching files in ${baseName(d.name)}…`, 'info');
+                          toast(
+                            t('chat.browse.fetching', {
+                              defaultValue: 'Fetching files in {{name}}…',
+                              name: baseName(d.name),
+                            }),
+                            'info',
+                          );
                           void loadFolder(d.name).then((f) => f && download(f, baseName(d.name)));
                         }}
                       >
-                        ⬇ Download Folder
+                        {t('chat.browse.downloadFolder', { defaultValue: '⬇ Download Folder' })}
                       </button>
                     </div>
                   </div>
@@ -352,11 +440,16 @@ export function ChatShareBrowser({
                     <div className="chat-folder-children">
                       {loading[d.name] && !files ? (
                         <div className="chat-folder-loading">
-                          <span className="chat-spinner-micro" /> Loading files in{' '}
-                          {baseName(d.name)}…
+                          <span className="chat-spinner-micro" />{' '}
+                          {t('chat.browse.loadingFiles', {
+                            defaultValue: 'Loading files in {{name}}…',
+                            name: baseName(d.name),
+                          })}
                         </div>
                       ) : !files?.length ? (
-                        <div className="chat-folder-empty">No matching files</div>
+                        <div className="chat-folder-empty">
+                          {t('chat.browse.noFiles', { defaultValue: 'No matching files' })}
+                        </div>
                       ) : (
                         <>
                           <div className="chat-folder-subhead">
@@ -376,7 +469,12 @@ export function ChatShareBrowser({
                                 }
                               />
                               <span className="chat-file-name">
-                                Select all in this folder ({files.length} tracks)
+                                {t('chat.browse.selectAll', {
+                                  count: files.length,
+                                  defaultValue_one: 'Select all in this folder ({{count}} track)',
+                                  defaultValue_other:
+                                    'Select all in this folder ({{count}} tracks)',
+                                })}
                               </span>
                             </label>
                           </div>
@@ -413,7 +511,9 @@ export function ChatShareBrowser({
                                 <button
                                   type="button"
                                   className="chat-file-quick-dl"
-                                  title="Download this track"
+                                  title={t('chat.browse.downloadTrack', {
+                                    defaultValue: 'Download this track',
+                                  })}
                                   onClick={(e) => {
                                     e.preventDefault();
                                     void download([x], baseName(x.filename));
@@ -438,7 +538,11 @@ export function ChatShareBrowser({
           <div className="chat-browse-dock">
             <div className="chat-dock-info">
               <span className="chat-dock-title">
-                {totals.count} file{totals.count === 1 ? '' : 's'} selected
+                {t('chat.browse.selected', {
+                  count: totals.count,
+                  defaultValue_one: '{{count}} file selected',
+                  defaultValue_other: '{{count}} files selected',
+                })}
               </span>
               <span className="chat-dock-meta">{fmtBytes(totals.bytes)}</span>
             </div>
@@ -448,7 +552,7 @@ export function ChatShareBrowser({
                 className="chat-dock-btn chat-dock-btn--clear"
                 onClick={() => setSelected({})}
               >
-                Clear
+                {t('chat.browse.clear', { defaultValue: 'Clear' })}
               </button>
               <button
                 type="button"
@@ -461,7 +565,9 @@ export function ChatShareBrowser({
                     .finally(() => setQueueing(false));
                 }}
               >
-                {queueing ? 'Queueing…' : 'Download Selected'}
+                {queueing
+                  ? t('chat.browse.queueing', { defaultValue: 'Queueing…' })
+                  : t('chat.browse.downloadSelected', { defaultValue: 'Download Selected' })}
               </button>
             </div>
           </div>

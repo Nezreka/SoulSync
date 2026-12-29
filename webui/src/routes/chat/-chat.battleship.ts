@@ -5,15 +5,46 @@
  * automatic and truthful, from the board only you hold; the reveal at the
  * end checks every answer against the fingerprint.
  */
+import { t as i18nT } from '@/i18n';
 
 export const BS_W = 10;
 export const BS_H = 10;
 export const BS_FLEET = [
-  { id: '1', name: 'Carrier', len: 5 },
-  { id: '2', name: 'Battleship', len: 4 },
-  { id: '3', name: 'Cruiser', len: 3 },
-  { id: '4', name: 'Submarine', len: 3 },
-  { id: '5', name: 'Destroyer', len: 2 },
+  {
+    id: '1',
+    get name() {
+      return i18nT('chat.arcade.shipCarrier', { defaultValue: 'Carrier' });
+    },
+    len: 5,
+  },
+  {
+    id: '2',
+    get name() {
+      return i18nT('chat.arcade.shipBattleship', { defaultValue: 'Battleship' });
+    },
+    len: 4,
+  },
+  {
+    id: '3',
+    get name() {
+      return i18nT('chat.arcade.shipCruiser', { defaultValue: 'Cruiser' });
+    },
+    len: 3,
+  },
+  {
+    id: '4',
+    get name() {
+      return i18nT('chat.arcade.shipSubmarine', { defaultValue: 'Submarine' });
+    },
+    len: 3,
+  },
+  {
+    id: '5',
+    get name() {
+      return i18nT('chat.arcade.shipDestroyer', { defaultValue: 'Destroyer' });
+    },
+    len: 2,
+  },
 ] as const;
 
 export const EMPTY_BOARD = '.'.repeat(BS_W * BS_H);
@@ -77,7 +108,10 @@ export function placeAt(d: Draft, idx: number): { draft: Draft; error?: string }
   const ship = BS_FLEET[i]!;
   const cells = d.board.split('');
   if (!fits(cells, idx, d.horiz, ship.len))
-    return { draft: { ...d, next: i }, error: 'It does not fit there' };
+    return {
+      draft: { ...d, next: i },
+      error: i18nT('chat.arcade.bsNoFit', { defaultValue: 'It does not fit there' }),
+    };
   for (let j = 0; j < ship.len; j++) cells[idx + (d.horiz ? j : j * BS_W)] = ship.id;
   const board = cells.join('');
   // the next ship still to place (chat.js kept pointing at the one just

@@ -111,7 +111,9 @@ describe('sending one', () => {
   });
 
   it('surfaces the server reason, which names the half that did not fit', () => {
-    // the api client turns the server's error into the thrown message
-    expect(SEND).toContain('e instanceof Error && e.message ? e.message');
+    // the api client turns the server's error into the thrown message;
+    // without one, the localized fallback is shown
+    expect(SEND).toContain('e instanceof Error && e.message');
+    expect(SEND).toContain('chat.logic.overlayShareFailed');
   });
 });

@@ -11,6 +11,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ChatApi } from './-chat.api';
 import type { ChatProtocolEvent } from './-chat.types';
 
@@ -309,7 +311,14 @@ export function useJukebox(o: {
     setVolume(volRef.current);
     void startPlayer(room, deps, nowRef.current).then((ok) => {
       // youtube.com didn't answer: say so rather than sit silent
-      if (!ok) toast("YouTube didn't load, so the jukebox can't play here", 'error');
+      if (!ok) {
+        toast(
+          i18nT('chat.jukebox.youtubeFailed', {
+            defaultValue: "YouTube didn't load, so the jukebox can't play here",
+          }),
+          'error',
+        );
+      }
     });
   }, [room, canSend, deps, toast]);
 
@@ -318,9 +327,15 @@ export function useJukebox(o: {
       if (!r?.id) return;
       if (await send(subEvent(r))) {
         setOpen(true);
-        toast('♫ Added to the room queue', 'success');
+        toast(
+          i18nT('chat.jukebox.added', { defaultValue: '♫ Added to the room queue' }),
+          'success',
+        );
       } else {
-        toast('That could not be queued', 'error');
+        toast(
+          i18nT('chat.jukebox.queueFailed', { defaultValue: 'That could not be queued' }),
+          'error',
+        );
       }
     },
     [send, toast],
@@ -376,7 +391,14 @@ export function useJukebox(o: {
     toggleRadio: () => {
       const on = stRef.current.radio;
       void send({ k: 'jbx.radio', on: on ? 0 : 1 });
-      toast(on ? '📻 Auto-DJ off' : '📻 Auto-DJ on: the queue keeps itself fed', 'info');
+      toast(
+        on
+          ? i18nT('chat.jukebox.radioOff', { defaultValue: '📻 Auto-DJ off' })
+          : i18nT('chat.jukebox.radioOn', {
+              defaultValue: '📻 Auto-DJ on: the queue keeps itself fed',
+            }),
+        'info',
+      );
     },
     /** /tune: in when something plays, out when we're in */
     tuneToggle: () => {
@@ -384,7 +406,8 @@ export function useJukebox(o: {
       else if (stRef.current.now) {
         setOpen(true);
         tuneIn();
-      } else toast('Nothing is playing', 'info');
+      } else
+        toast(i18nT('chat.jukebox.nothingPlaying', { defaultValue: 'Nothing is playing' }), 'info');
     },
     resolve: api.jukeboxResolve,
   };

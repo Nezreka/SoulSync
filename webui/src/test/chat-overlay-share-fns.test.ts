@@ -114,7 +114,7 @@ describe('the overlay picker is a real modal', () => {
 
   it('reads the fields the templates endpoint really returns', () => {
     // layer_count and kind come from list_overlay_templates
-    expect(PICKER).toContain('t.layer_count');
+    expect(PICKER).toContain('row.layer_count');
     expect(PICKER).toContain('d.templates');
   });
 

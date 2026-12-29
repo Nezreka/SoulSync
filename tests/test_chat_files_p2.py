@@ -368,7 +368,7 @@ def test_frontend_file_wiring():
     # the page is React since the handover: the composer's 📎 and the cog's key
     ui = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
     composer = (ui / "chat-composer.tsx").read_text(encoding="utf-8")
-    assert 'title="Share a file (filepost.dev)"' in composer and "<AttachPanel" in composer
+    assert "Share a file (filepost.dev)" in composer and "<AttachPanel" in composer
     assert "filepost.dev API key" in (ui / "chat-settings.tsx").read_text(encoding="utf-8")
 
 

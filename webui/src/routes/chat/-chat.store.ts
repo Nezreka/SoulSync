@@ -2,6 +2,8 @@
 // in -chat.store.test.ts). the hook in -use-chat.ts does the fetching and
 // timing; nothing here touches the network or the DOM.
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   ChatConversation,
   ChatMessage,
@@ -247,7 +249,13 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
       );
       const expired = keep.map((p) =>
         p._pending && a.now - (Date.parse(p.timestamp ?? '') || 0) >= 45_000
-          ? { ...p, _pending: false, _failed: 'not confirmed by Soulseek' }
+          ? {
+              ...p,
+              _pending: false,
+              _failed: i18nT('chat.logic.notConfirmedSoulseek', {
+                defaultValue: 'not confirmed by Soulseek',
+              }),
+            }
           : p,
       );
       return {

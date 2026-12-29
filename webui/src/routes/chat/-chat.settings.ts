@@ -5,6 +5,7 @@
  * pick, and what a save sends: a key field only when one was typed,
  * so an untouched blank never clears a configured key.
  */
+import { t as i18nT } from '@/i18n';
 
 /** 1-99 cartoons, 100 reserved, 101-244 games (api/chat.py AVATAR_COUNT) */
 export const AVATAR_COUNT = 244;
@@ -97,9 +98,13 @@ export function cleanBadge(raw: string): string {
 export function badgeProblem(raw: string): string | null {
   const b = String(raw ?? '').trim();
   if (!b) return null;
-  if (/[<>&"']/.test(b)) return 'Plain text only';
+  if (/[<>&"']/.test(b)) {
+    return i18nT('chat.settings.badgePlain', { defaultValue: 'Plain text only' });
+  }
   if (cleanBadge(b)) return null;
-  return 'Staff words like "admin" or "dev", and profanity, aren\'t allowed';
+  return i18nT('chat.settings.badgeNotAllowed', {
+    defaultValue: 'Staff words like "admin" or "dev", and profanity, aren\'t allowed',
+  });
 }
 
 export interface ChatSettingsBody {

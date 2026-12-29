@@ -3,6 +3,8 @@
 // the grouping the list draws. no DOM, no fetch: every rule here is the same
 // one webui/static/chat.js uses, so the two pages agree while both exist.
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { ChatChannelCategory, ChatMessage, ChatReaction, ChatThread } from './-chat.types';
 
 import { cleanBadge } from './-chat.settings';
@@ -10,14 +12,18 @@ import { cleanBadge } from './-chat.settings';
 /** channels are tags inside the SoulSync room, not separate rooms */
 export const CHAT_CHANNELS: readonly ChatChannelCategory[] = [
   {
-    cat: 'Community',
+    get cat() {
+      return i18nT('chat.logic.catCommunity', { defaultValue: 'Community' });
+    },
     items: [
       { slug: 'general', name: 'general' },
       { slug: 'off-topic', name: 'off-topic' },
     ],
   },
   {
-    cat: 'Support',
+    get cat() {
+      return i18nT('chat.logic.catSupport', { defaultValue: 'Support' });
+    },
     items: [
       { slug: 'help', name: 'help' },
       { slug: 'bugs', name: 'bugs' },
@@ -147,7 +153,13 @@ export function mergeMessages(
   for (let i = 0; i < out.length; i++) {
     const m = out[i]!;
     if (m._pending && now - tsMs(m.timestamp) >= PENDING_TTL_MS) {
-      out[i] = { ...m, _pending: false, _failed: 'not confirmed by the room' };
+      out[i] = {
+        ...m,
+        _pending: false,
+        _failed: i18nT('chat.logic.notConfirmedRoom', {
+          defaultValue: 'not confirmed by the room',
+        }),
+      };
       changed = true;
     }
   }
@@ -461,16 +473,20 @@ export function fmtTime(ts: string | undefined, now: Date = new Date()): string 
   if (!ts) return '';
   const d = new Date(String(ts).replace(' ', 'T'));
   if (Number.isNaN(d.getTime())) return '';
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hm = d.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === now.toDateString()
     ? hm
-    : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm}`;
+    : `${d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' })} ${hm}`;
 }
 
 export function dayLabel(ts: string | undefined): string {
   const d = new Date(String(ts ?? '').replace(' ', 'T'));
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
+  return d.toLocaleDateString(dateLocale(), {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
 }
 
 export interface MessageGroup {
@@ -644,9 +660,21 @@ export function buildRoomPayload(opts: {
 export function typingLine(names: readonly string[]): string {
   const n = [...names].sort();
   if (!n.length) return '';
-  if (n.length === 1) return `${n[0]} is typing…`;
-  if (n.length === 2) return `${n[0]} and ${n[1]} are typing…`;
-  return `${n.length} people are typing…`;
+  if (n.length === 1) {
+    return i18nT('chat.logic.typingOne', { defaultValue: '{{name}} is typing…', name: n[0] });
+  }
+  if (n.length === 2) {
+    return i18nT('chat.logic.typingTwo', {
+      defaultValue: '{{name}} and {{other}} are typing…',
+      name: n[0],
+      other: n[1],
+    });
+  }
+  return i18nT('chat.logic.typingMany', {
+    count: n.length,
+    defaultValue_one: '{{count}} person is typing…',
+    defaultValue_other: '{{count}} people are typing…',
+  });
 }
 
 /** the local people lists chat.js keeps in this browser */

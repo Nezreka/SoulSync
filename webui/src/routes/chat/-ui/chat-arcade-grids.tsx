@@ -6,6 +6,8 @@
  */
 import type { KeyboardEvent } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ArcGame } from '../-chat.arcade';
 
 import { canVote, chatGames } from '../-chat.arcade';
@@ -36,8 +38,6 @@ function canAct(c: ArcCtx, game: ArcGame): boolean {
   );
 }
 
-const PARTIAL = 'Picked up mid-game: the room archive had already rolled past the start.';
-
 function Shell({
   c,
   game,
@@ -57,6 +57,7 @@ function Shell({
   extra?: React.ReactNode;
   score?: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const toMove = chatGames()!.toMove(game);
   return (
     <div className="chat-arc-board-wrap">
@@ -78,19 +79,33 @@ function Shell({
           roomSeat={game.roomSeat === 'w'}
         />
       </div>
-      {game.partial ? <div className="chat-arc-note">{PARTIAL}</div> : null}
+      {game.partial ? (
+        <div className="chat-arc-note">
+          {t('chat.arcade.partialNoteGrids', {
+            defaultValue: 'Picked up mid-game: the room archive had already rolled past the start.',
+          })}
+        </div>
+      ) : null}
       <Ballot
         game={game}
         label={(uci) =>
           game.variant === 'connect4'
-            ? `column ${Number.parseInt(uci, 10) + 1}`
+            ? t('chat.arcade.ballotColumn', {
+                defaultValue: 'column {{n}}',
+                n: Number.parseInt(uci, 10) + 1,
+              })
             : uci === 'p'
-              ? 'pass'
-              : `square ${uci}`
+              ? t('chat.arcade.ballotPass', { defaultValue: 'pass' })
+              : t('chat.arcade.ballotSquare', { defaultValue: 'square {{n}}', n: uci })
         }
       />
       <div className="chat-arc-status" role="status">
-        {statusText(c, game, `Your move: ${verb}.`, (who) => `Waiting on ${who}.`)}
+        {statusText(
+          c,
+          game,
+          t('chat.arcade.statusYourMoveVerb', { defaultValue: 'Your move: {{verb}}.', verb }),
+          (who) => t('chat.arcade.statusWaiting', { defaultValue: 'Waiting on {{who}}.', who }),
+        )}
       </div>
       <Ack c={c} game={game} />
       {extra}
@@ -101,6 +116,7 @@ function Shell({
 }
 
 export function Connect4Board({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const { t } = useTranslation();
   const cg = chatGames()!;
   const cols = cg.C4_COLS;
   const rows = cg.C4_ROWS;
@@ -119,7 +135,13 @@ export function Connect4Board({ c, game }: { c: ArcCtx; game: ArcGame }) {
           key={`${r}:${col}`}
           className={`chat-arc-c4cell${live ? ' chat-arc-c4cell--live' : ''}`}
           {...(live
-            ? playProps(`Drop in column ${col + 1}`, () => c.arc.play(game, String(col)))
+            ? playProps(
+                t('chat.arcade.dropInColumn', {
+                  defaultValue: 'Drop in column {{n}}',
+                  n: col + 1,
+                }),
+                () => c.arc.play(game, String(col)),
+              )
             : {})}
         >
           <span
@@ -135,12 +157,12 @@ export function Connect4Board({ c, game }: { c: ArcCtx; game: ArcGame }) {
       game={game}
       top={{ glyph: '🟡' }}
       bottom={{ glyph: '🔴' }}
-      verb="pick a column"
+      verb={t('chat.arcade.verbPickColumn', { defaultValue: 'pick a column' })}
       board={
         <div
           className={`chat-arc-c4board${game.status === 'over' ? ' chat-arc-board--over' : ''}`}
           role="grid"
-          aria-label="Connect 4 board"
+          aria-label={t('chat.arcade.connect4BoardAria', { defaultValue: 'Connect 4 board' })}
         >
           {cells}
         </div>
@@ -150,6 +172,7 @@ export function Connect4Board({ c, game }: { c: ArcCtx; game: ArcGame }) {
 }
 
 export function OthelloBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const { t } = useTranslation();
   const cg = chatGames()!;
   const body = String(game.fen || '').split(' ')[0] || '';
   const turn = String(game.fen || '').split(' ')[1] || 'w';
@@ -167,7 +190,12 @@ export function OthelloBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
       <div
         key={i}
         className={`chat-arc-othcell${live ? ' chat-arc-othcell--live' : ''}`}
-        {...(live ? playProps(`Play square ${i + 1}`, () => c.arc.play(game, String(i))) : {})}
+        {...(live
+          ? playProps(
+              t('chat.arcade.playSquare', { defaultValue: 'Play square {{n}}', n: i + 1 }),
+              () => c.arc.play(game, String(i)),
+            )
+          : {})}
       >
         {who === 'w' ? (
           <span className="chat-arc-othdisc chat-arc-othdisc--dark" />
@@ -185,7 +213,7 @@ export function OthelloBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
       game={game}
       top={{ glyph: '⚪' }}
       bottom={{ glyph: '⚫' }}
-      verb="pick a glowing square"
+      verb={t('chat.arcade.verbPickSquare', { defaultValue: 'pick a glowing square' })}
       score={
         <span className="chat-arc-othscore">
           ⚫ {score.w} · {score.b} ⚪
@@ -197,10 +225,12 @@ export function OthelloBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
             <button
               type="button"
               className="chat-arc-btn chat-arc-btn--go"
-              title="No legal move anywhere: the turn passes"
+              title={t('chat.arcade.othelloPassHint', {
+                defaultValue: 'No legal move anywhere: the turn passes',
+              })}
               onClick={() => c.arc.play(game, 'p')}
             >
-              No moves: pass
+              {t('chat.arcade.othelloPassButton', { defaultValue: 'No moves: pass' })}
             </button>
           </div>
         ) : null
@@ -209,7 +239,7 @@ export function OthelloBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
         <div
           className={`chat-arc-othboard${game.status === 'over' ? ' chat-arc-board--over' : ''}`}
           role="grid"
-          aria-label="Othello board"
+          aria-label={t('chat.arcade.othelloBoardAria', { defaultValue: 'Othello board' })}
         >
           {cells}
         </div>
@@ -219,6 +249,7 @@ export function OthelloBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
 }
 
 export function GomokuBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const { t } = useTranslation();
   const body = String(game.fen || '').split(' ')[0] || '';
   const acting = canAct(c, game);
   // the newest stone wears a ring, so the board reads at a glance
@@ -234,8 +265,13 @@ export function GomokuBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
         key={i}
         className={`chat-arc-gmkcell${live ? ' chat-arc-gmkcell--live' : ''}`}
         {...(live
-          ? playProps(`Place a stone, row ${Math.floor(i / 15) + 1} column ${(i % 15) + 1}`, () =>
-              c.arc.play(game, String(i)),
+          ? playProps(
+              t('chat.arcade.gomokuPlaceAria', {
+                defaultValue: 'Place a stone, row {{row}} column {{col}}',
+                row: Math.floor(i / 15) + 1,
+                col: (i % 15) + 1,
+              }),
+              () => c.arc.play(game, String(i)),
             )
           : {})}
       >
@@ -253,12 +289,12 @@ export function GomokuBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
       game={game}
       top={{ glyph: '⚪' }}
       bottom={{ glyph: '⚫' }}
-      verb="place a stone"
+      verb={t('chat.arcade.verbPlaceStone', { defaultValue: 'place a stone' })}
       board={
         <div
           className={`chat-arc-gmkboard${game.status === 'over' ? ' chat-arc-board--over' : ''}`}
           role="grid"
-          aria-label="Gomoku board"
+          aria-label={t('chat.arcade.gomokuBoardAria', { defaultValue: 'Gomoku board' })}
         >
           {cells}
         </div>
