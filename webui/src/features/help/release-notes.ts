@@ -71,8 +71,8 @@ export const RELEASES: Release[] = [
     features: [
       'Skins for Now Playing: 47 looks in the web player, the same ones the phone and the TV have. A desktop from 1995, a pocket player with a click wheel and a stack of hi-fi are whole players. Make your own and share it with everyone on your server.',
       'Jukebox: one phone, TV or computer plays, everybody else picks the songs from their own and takes turns. The host plays, pauses and skips.',
-      "Let someone into your listening party by link, without an account: they hear the party's songs, chat and ask for songs, nothing else, until you turn the link off.",
-      'Share a playlist for as long as you like, as a list only or to play from here (#3066).',
+      "Let someone into your listening party by link, without an account: they hear the party's songs, chat and ask for songs, nothing else, until you turn the link off. The link can ask for a PIN, and guests who may add songs can look through your artists and albums (#3121).",
+      'Share a playlist for as long as you like, as a list only or to play from here (#3066). If you allow it, its songs can be downloaded, and another SoulSync copies the ones it lacks into its Import folder (#3121).',
       "Follow a playlist from someone else's SoulSync: a list is refreshed every day and can get what you don't have, one that plays from the other server keeps nothing on yours.",
       'A catalog of shared playlists: tick publish when you share one, and other SoulSync servers can find it under Playlists, Catalog, also by genre or by tags of your own, and follow it. It comes through MetaSync and opens with its next version (#3107, #3110).',
       "Songs you don't own count for MetaSync's charts too: plays from ListenBrainz and Last.fm keep which recording they were. Only IDs and counts leave your server, and only when you're connected (#3113).",
@@ -84,6 +84,7 @@ export const RELEASES: Release[] = [
       'A star for any album or artist, in your library or not, with a Favorites tab, and artist pages count down to what is announced: one click gets it on release day (#3114).',
       'Playlist folders in the player, five new looks for covers made from your own album art, and the other editions of an album on its page (#3114).',
       'Explore: cities, record labels, producers and years to wander through, closest to what you play first. Every card opens as a mix that plays, and what is close to you is worked out on your own server (#3120).',
+      "A friend's music in your own library: for a linked server, their artists, albums and songs you don't have stand between yours with their name on them, also in search, shuffle and music apps. They play from their server and nothing is copied (#3121).",
       'Friends on other servers: make a profile in the player, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
       'Paste a setlist.fm show or tour and it becomes a playlist. Paste driving directions from Google Maps and get music by artists from the towns on the way, as long as the drive (#3114).',
       'The Endless ring draws a song that never ends as a circle, with every place it can jump to (#3114).',
