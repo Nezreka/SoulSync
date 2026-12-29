@@ -11891,7 +11891,24 @@ class MusicDatabase:
         whether there is a library at all, without counting all of it"""
         from core.library2.sql_util import on_server_sql
         on_sql, on_params = on_server_sql('track', 't', server_source)
+        most = int(most)
         with self._get_connection() as conn:
+            # the two indexed ways onto the server first. the one statement
+            # walked lib2_tracks in index order, where the ~300k rows with no
+            # server stamp come first and each asks the mappings table: 80-280 s
+            # per incremental update with a cold disk, background work paused.
+            # enough found here is the answer; fewer, and the exact count below
+            seen = {row[0] for row in conn.execute(
+                f"SELECT t.id FROM lib2_tracks t WHERE t.server_source=? AND {_owned_track()} LIMIT ?",
+                (server_source, most))}
+            if len(seen) < most:
+                seen.update(row[0] for row in conn.execute(
+                    "SELECT t.id FROM lib2_media_server_mappings m"
+                    " JOIN lib2_tracks t ON t.id=m.entity_id"
+                    f" WHERE m.entity_type='track' AND m.server_source=? AND {_owned_track()} LIMIT ?",
+                    (server_source, most)))
+            if len(seen) >= most:
+                return most
             return int(conn.execute(
                 f"SELECT COUNT(*) FROM (SELECT 1 FROM lib2_tracks t "
                 f"WHERE {on_sql} AND {_owned_track()} LIMIT ?)",

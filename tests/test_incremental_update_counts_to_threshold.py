@@ -52,3 +52,23 @@ def test_the_update_never_counts_the_library(held, full):
     worker._get_artists_for_navidrome_incremental_update = lambda: ["recent"]
     assert worker._get_artists_for_incremental_update() == (["everyone"] if full else ["recent"])
     assert worker.full_refresh is full and asked == [("navidrome", 100)]
+
+
+def test_enough_tracks_on_the_server_skip_the_walk(db):
+    """the one statement walked lib2_tracks in index order, rows with no server
+    stamp first, each asking the mappings: minutes on a cold disk. once the
+    indexed ways onto the server find enough, the walk is not run"""
+    statements = []
+    real = db._get_connection
+
+    def traced():
+        conn = real()
+        raw = getattr(conn, '_conn', None) or getattr(conn, 'connection', None) or conn
+        raw.set_trace_callback(statements.append)
+        return conn
+    db._get_connection = traced
+    assert db.count_server_tracks_up_to("navidrome", 5) == 5
+    assert not any("m.entity_id=t.id" in s for s in statements)
+    statements.clear()
+    assert db.count_server_tracks_up_to("navidrome", 100) == 7   # fewer: the exact count
+    assert any("m.entity_id=t.id" in s for s in statements)
