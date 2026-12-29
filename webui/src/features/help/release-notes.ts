@@ -90,7 +90,7 @@ export const RELEASES: Release[] = [
       'From listeners like you: with ListenBrainz connected, a playlist of what people with your taste played last month and you have not heard, saying who they are.',
       'Explore: cities, record labels, producers and years to wander through, closest to what you play first. Every card opens as a mix that plays, and what is close to you is worked out on your own server (#3120).',
       "A friend's music in your own library: for a linked server, their artists, albums and songs you don't have stand between yours with their name on them, also in search, shuffle and music apps. They play from their server and nothing is copied (#3121).",
-      'Friends on other servers: make a profile in the player, see your page the way they do, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
+      'Friends on other servers: make a profile in the player, dress your page in one of six looks with your own accent colour, see it the way they do, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
       'Paste a setlist.fm show or tour and it becomes a playlist. Paste driving directions from Google Maps and get music by artists from the towns on the way, as long as the drive (#3114).',
       'The Endless ring draws a song that never ends as a circle, with every place it can jump to (#3114).',
       'Hear is getting ready: hold your phone up to a song and your own library says what it is. It opens with the next app and the next MetaSync (#3126).',

@@ -1,4 +1,5 @@
 import type { CatalogEntry } from '../-lib/playlist-catalog';
+import type { PlaylistSong } from '../-player.api';
 
 /**
  * MetaSync Social (design-metasync-social.md §7): the wire shapes of
@@ -22,28 +23,40 @@ export interface TopArtist extends ArtistWay {
   genres?: string[];
 }
 
+/** a song they play a lot, with your copy of it when you have one */
+export interface TopSong extends Pick<
+  PlaylistSong,
+  'position' | 'title' | 'artist' | 'album' | 'duration_ms' | 'image_url' | 'track_id'
+> {
+  album_id: number | null;
+  artist_id: number | null;
+  unplayable: 'missing' | 'explicit' | null;
+  play_count: number;
+}
+
+export interface TopAlbum {
+  title: string;
+  artist: string;
+  play_count: number;
+  /** your copy */
+  album_id?: number | null;
+  image_url?: string | null;
+}
+
 /** one period of the §3.1 stats_snapshot (v1 spec): a rolling summary, never a log */
 export interface SnapshotPeriod {
   minutes?: number;
   play_count?: number;
   unique_artists?: number;
   top_artists?: TopArtist[];
-  top_tracks?: {
-    recording_mbid?: string;
-    release_group_mbid?: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration_ms?: number;
-    play_count: number;
-  }[];
+  top_tracks?: TopSong[];
   top_genres?: { name: string; share: number }[];
 }
 
 export interface StatsSnapshot {
   period_30d?: SnapshotPeriod;
   period_6m?: SnapshotPeriod;
-  top_albums?: { release_group_mbid?: string; title: string; artist: string; play_count: number }[];
+  top_albums?: TopAlbum[];
   computed_at?: string;
 }
 
@@ -52,6 +65,10 @@ export interface SocialPresence {
   artist_name: string;
   album_name?: string;
   paused: boolean;
+  duration_ms?: number;
+  position_ms?: number;
+  /** your copy of it (only on their page) */
+  song?: TopSong | null;
   /** ISO string, or epoch seconds / milliseconds — the backend's clock, not ours */
   updated_at: string | number;
 }
@@ -63,6 +80,11 @@ export interface PublicCard {
   bio: string;
   avatar_data_url: string;
   avatar_color: string;
+  /** how their page is dressed (-looks.ts) */
+  template_id?: string;
+  accent?: string | null;
+  /** in a search: this one is you */
+  you?: boolean;
 }
 
 export interface FriendCard extends PublicCard {
@@ -136,15 +158,28 @@ export interface RotationItem extends ArtistWay {
   genres?: string[];
 }
 
+export interface SharedArtist extends ArtistWay {
+  name: string;
+  mine: number;
+  theirs: number;
+}
+
 export interface SocialView {
   profile: FriendCard;
   taste_match: number | null;
   taste_breakdown: TasteBreakdown | null;
   in_their_rotation: RotationItem[];
   playlists: CatalogEntry[];
+  /** the artists you both play, with who plays them how much */
+  shared?: SharedArtist[];
+  shared_genres?: string[];
+  /** the month they joined, 2026-12 */
+  since?: string | null;
   /** your own page: how it stands with others */
   own?: {
     on_metasync: boolean;
+    /** metasync doesn't have the look you picked (it may be too old for looks) */
+    look_waits?: boolean;
     visibility: SocialVisibility;
     show_top_plays: boolean;
     show_playlists: boolean;
@@ -155,6 +190,8 @@ export interface SocialView {
 export interface SaveResult {
   ok: boolean;
   sent: boolean;
+  /** everything but the look: metasync doesn't know looks yet */
+  look_waits?: boolean;
   message?: string;
   code?: string;
 }
@@ -176,6 +213,8 @@ export interface ProfileSaveBody {
   bio: string;
   avatar_data_url: string;
   avatar_color: string;
+  template_id: string;
+  accent: string | null;
   visibility: SocialVisibility;
   show_now_playing: boolean;
   show_top_plays: boolean;

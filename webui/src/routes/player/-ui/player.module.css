@@ -360,6 +360,8 @@
   padding: calc(var(--u) * 1) var(--pl-gutter);
   border-bottom: 1px solid transparent;
   background: linear-gradient(180deg, rgba(var(--pl-ink-rgb), 0.92), rgba(var(--pl-ink-rgb), 0));
+  /* or the shade starts over under the border: a dark line across a banner */
+  background-origin: border-box;
   transition:
     background var(--dur-base) ease,
     border-color var(--dur-base) ease;
@@ -371,6 +373,19 @@
 .header[data-scrolled='true'] {
   border-bottom-color: var(--pl-line);
   background: var(--pl-bg);
+}
+
+/* over a page with colours of its own (a friend's profile), light or dark: no
+   shade, and what's up here stands on its own ground */
+.main:has([data-dressed]) > .header:not([data-scrolled='true']) {
+  background: none;
+}
+
+.main:has([data-dressed]) > .header:not([data-scrolled='true']) .headerEnd {
+  border-radius: var(--radius-pill);
+  background: rgba(var(--pl-0f121c-rgb), 0.72);
+  box-shadow: 0 0 0 calc(var(--u) * 0.35) rgba(var(--pl-0f121c-rgb), 0.72);
+  backdrop-filter: blur(16px);
 }
 
 .page {
@@ -1645,7 +1660,8 @@
       transparent 55%
     ),
     linear-gradient(150deg, hsl(var(--fb-hue) 45% 30%), hsl(calc(var(--fb-hue) + 25) 55% 14%));
-  color: var(--fg-a85);
+  /* white in the light theme too: the colour behind it stays dark */
+  color: rgba(var(--white-rgb), 0.85);
 }
 
 .artFallbackText {

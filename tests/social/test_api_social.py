@@ -399,7 +399,7 @@ def test_your_own_page_shows_what_others_see(rig, monkeypatch):
     assert (body["profile"]["bio"], body["profile"]["display_name"]) == ("hi", "Mee")
     assert body["profile"]["stats_snapshot"]["period_30d"]["play_count"] == 3
     assert (body["taste_match"], body["in_their_rotation"]) == (None, [])
-    assert body["own"] == {"on_metasync": False, "visibility": "code_only", "show_top_plays": True,
+    assert body["own"] == {"on_metasync": False, "look_waits": False, "visibility": "code_only", "show_top_plays": True,
                            "show_playlists": True}
     # switched off, it isn't on the page either
     player_db.update_social_profile(me, show_top_plays=False)

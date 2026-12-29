@@ -42,6 +42,8 @@ export const socialViewQuery = (handle: string, profileId: number) =>
         }),
       ),
     staleTime: 30_000,
+    // what they're playing moves on while you look
+    refetchInterval: 60_000,
     enabled: profileId > 0 && handle.length > 0,
     retry: false,
   });

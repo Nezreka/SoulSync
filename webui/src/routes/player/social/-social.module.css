@@ -1,11 +1,29 @@
-/* MetaSync Social pages: friend cards, the profile form, a friend's page.
-   built on the player's own tokens (player.module.css), like every page. */
+/* the friends page and what its two tabs share. built on the player's own
+   tokens (player.module.css). a profile page has -profile.module.css, the form
+   -profile-editor.module.css */
 
 .stack {
   display: flex;
   flex-direction: column;
   gap: calc(var(--u) * 2.2);
-  max-width: calc(var(--u) * 84);
+}
+
+/* who you have, and beside it (or below, on a small screen) finding more */
+.sides {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: calc(var(--u) * 2.2) calc(var(--u) * 2);
+  margin-top: calc(var(--u) * 1.5);
+}
+
+.sides > .stack {
+  flex: 1 1 calc(var(--u) * 22);
+  min-width: 0;
+}
+
+.sides > .stack:first-child {
+  flex: 3 1 calc(var(--u) * 40);
 }
 
 .sectionHead {
@@ -41,6 +59,50 @@
 
 a.card:hover {
   background: var(--elev-a10);
+}
+
+.friend {
+  position: relative;
+  padding-top: calc(var(--u) * 4.2);
+  overflow: hidden;
+}
+
+/* their own banner, melting into the card. the name stays below it */
+.strip {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--u) * 5.4);
+  mask-image: linear-gradient(180deg, black 45%, transparent);
+}
+
+.strip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--pf-focus-at);
+  transition: transform var(--dur-slowest) var(--pl-ease);
+}
+
+.friend:hover .strip img {
+  transform: scale(1.05);
+}
+
+.friend > :not(.strip) {
+  position: relative;
+}
+
+.friend .cardTop {
+  align-items: flex-end;
+}
+
+.ring {
+  --avatar-size: calc(var(--u) * 4);
+
+  display: grid;
+  flex: none;
+  padding: calc(var(--u) * 0.16);
+  border-radius: var(--radius-circle);
+  background: linear-gradient(140deg, var(--accent), var(--pf-accent-to));
 }
 
 .cardTop {
@@ -83,13 +145,6 @@ a.card:hover {
   white-space: nowrap;
 }
 
-.bigName {
-  margin: 0;
-  font-size: calc(var(--u) * 1.5);
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
 .handle {
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.85);
@@ -128,16 +183,6 @@ a.card:hover {
   background: var(--accent);
 }
 
-.tag {
-  align-self: flex-start;
-  padding: calc(var(--u) * 0.18) calc(var(--u) * 0.55);
-  border-radius: var(--radius-pill);
-  background: var(--elev-a10);
-  color: var(--pl-text-2);
-  font-size: calc(var(--u) * 0.78);
-  font-weight: 600;
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -169,13 +214,6 @@ a.card:hover {
   flex-direction: column;
   /* the buttons go below a name rather than over it */
   min-width: min(100%, calc(var(--u) * 11));
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--u) * 1.1);
-  max-width: calc(var(--u) * 44);
 }
 
 .field {
@@ -332,63 +370,4 @@ a.card:hover {
   font-size: calc(var(--u) * 0.98);
   font-weight: 600;
   cursor: pointer;
-}
-
-.telemetryGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 15), 1fr));
-  gap: calc(var(--u) * 0.8);
-}
-
-.liftRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: calc(var(--u) * 0.8);
-  padding: calc(var(--u) * 0.45) 0;
-  border-bottom: 1px solid var(--pl-line);
-}
-
-.liftValue {
-  font-weight: 700;
-}
-
-.bigStat {
-  font-size: calc(var(--u) * 2);
-  font-weight: 750;
-  letter-spacing: -0.02em;
-}
-
-.bar {
-  display: block;
-  height: calc(var(--u) * 0.55);
-  border-radius: var(--radius-pill);
-  background: var(--elev-a14);
-  overflow: hidden;
-}
-
-.barFill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-}
-
-.breakRow {
-  display: grid;
-  grid-template-columns: calc(var(--u) * 12) minmax(0, calc(var(--u) * 26)) calc(var(--u) * 3.4);
-  align-items: center;
-  gap: calc(var(--u) * 0.8);
-  padding: calc(var(--u) * 0.35) 0;
-}
-
-.headerCard {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--u) * 1.2);
-  padding: calc(var(--u) * 1.4);
-  border: 1px solid var(--pl-line);
-  border-radius: var(--radius-card);
-  background: var(--elev-a06);
 }
