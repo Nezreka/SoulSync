@@ -27647,6 +27647,11 @@ app.register_blueprint(_bp_ra())
 from api.sides import create_blueprint as _bp_sides
 app.register_blueprint(_bp_sides())
 
+# process-isolated user plugin SDK & Dual MCP plugin-dev keys (api/plugins.py)
+from api.plugins import configure as _cfg_plugins, create_blueprint as _bp_plugins
+_cfg_plugins(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_plugins())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
