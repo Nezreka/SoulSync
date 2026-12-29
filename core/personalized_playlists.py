@@ -59,6 +59,10 @@ _OWNED_IDS_MIN_AGE = 60.0
 # cost, up to two hours; a quick build keeps the limits above.
 _OWNED_IDS_COST_FACTOR = 60.0
 _OWNED_IDS_MAX_KEEP = 7200.0
+# a build slower than this isn't paid by somebody opening a page: they get the
+# answer there is while a new one is made behind them, and it's kept on disk,
+# so the first page after a restart has one too (#2816: 48s for hidden gems)
+_OWNED_IDS_SLOW_S = 3.0
 
 # the three id lists, as the old per-connection filter read them. a pool row
 # is owned when any of its three ids is in the matching list.
@@ -165,6 +169,54 @@ def _build_owned_pool_ids_by_reading_all(conn) -> Tuple[int, ...]:
             conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
 
 
+def _next_to(db_file: str):
+    from types import SimpleNamespace
+    return SimpleNamespace(database_path=db_file)
+
+
+def _owned_ids_from_disk(db_file: str):
+    """the answer from before a restart. used at once, and built again"""
+    import time as _time
+    from core.discovery import shelf_store
+    kept = shelf_store.load(_next_to(db_file), "owned_pool", db_file)
+    if not isinstance(kept, list) or len(kept) != 2:
+        return None
+    hit = (None, _time.monotonic() - _OWNED_IDS_MAX_KEEP - 1, tuple(int(i) for i in kept[1]))
+    with _owned_pool_guard:
+        _owned_pool_cost.setdefault(db_file, float(kept[0]))
+        return _owned_pool_cache.setdefault(db_file, hit)
+
+
+def _build_and_keep(conn, db_file: str, stamp: Any) -> Tuple[Any, float, Tuple[int, ...]]:
+    import time as _time
+    started = _time.monotonic()
+    ids = _build_owned_pool_ids(conn)
+    cost = _owned_pool_cost[db_file] = _time.monotonic() - started
+    hit = _owned_pool_cache[db_file] = (stamp, _time.monotonic(), ids)
+    if cost > _OWNED_IDS_SLOW_S:
+        from core.discovery import shelf_store
+        shelf_store.save(_next_to(db_file), "owned_pool", db_file, [cost, list(ids)])
+    return hit
+
+
+def _build_behind(db_file: str, building: threading.Lock) -> None:
+    """a new answer on a connection of its own. one at a time"""
+    def run() -> None:
+        import sqlite3
+        from contextlib import closing
+        if not building.acquire(blocking=False):
+            return
+        try:
+            with closing(sqlite3.connect(db_file, timeout=30)) as conn:
+                _build_and_keep(conn, db_file, _owned_pool_stamp(conn))
+        except Exception as e:  # noqa: BLE001 - the old answer stays, the next page asks again
+            logger.debug("owned pool ids weren't rebuilt: %s", e)
+        finally:
+            building.release()
+    if not building.locked():
+        threading.Thread(target=run, name="owned-pool-ids", daemon=True).start()
+
+
 def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
     """(build token, ids): from the process cache while it is fresh, else
     built once however many shelves ask at the same moment."""
@@ -180,11 +232,15 @@ def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
         return (age < max(_OWNED_IDS_TTL, earned)
                 and (hit[0] == stamp or age < max(_OWNED_IDS_MIN_AGE, earned)))
 
-    hit = _owned_pool_cache.get(db_file)
+    hit = _owned_pool_cache.get(db_file) or _owned_ids_from_disk(db_file)
     if hit is not None and fresh(hit):
         return hit[1], hit[2]
     with _owned_pool_guard:
         building = _owned_pool_builds.setdefault(db_file, threading.Lock())
+    from core.discovery.warm_refresh import refreshing
+    if hit is not None and _owned_pool_cost.get(db_file, 0.0) > _OWNED_IDS_SLOW_S and not refreshing():
+        _build_behind(db_file, building)
+        return hit[1], hit[2]
     # one build at a time. while it runs, a shelf that has an older answer
     # uses it; only the very first ask has to wait
     if not building.acquire(blocking=hit is None):
@@ -193,11 +249,7 @@ def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
         hit = _owned_pool_cache.get(db_file)
         if hit is not None and fresh(hit):
             return hit[1], hit[2]
-        started = _time.monotonic()
-        ids = _build_owned_pool_ids(conn)
-        _owned_pool_cost[db_file] = _time.monotonic() - started
-        hit = (stamp, _time.monotonic(), ids)
-        _owned_pool_cache[db_file] = hit
+        hit = _build_and_keep(conn, db_file, stamp)
         return hit[1], hit[2]
     finally:
         building.release()
