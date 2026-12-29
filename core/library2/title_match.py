@@ -8,7 +8,7 @@ both sides fold the same way.
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, Tuple
+from typing import Dict, Iterable, List, Tuple
 
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                              "abcdefghijklmnopqrstuvwxyz")
@@ -88,4 +88,42 @@ def resolve_title_artist_pairs(cursor, pairs: Iterable[Tuple[str, str]],
     return result
 
 
-__all__ = ["resolve_title_artist_pairs", "sqlite_lower", "title_fold"]
+def _leads(credit) -> List[str]:
+    """the main artist a line of several could mean: what stands before the
+    first comma, ";" or feat., then its very first name"""
+    from core.matching.artist_credit import tokens
+
+    names, seps = tokens(credit)
+    if len(names) < 2:
+        return []
+    lead = names[0]
+    for (kind, raw), name in zip(seps, names[1:], strict=True):
+        if kind in ("comma", "hard", "marker"):
+            break
+        lead += raw + name
+    return [n for n in dict.fromkeys((lead, names[0])) if n != credit]
+
+
+def link_plays(cursor, plays: Iterable[Tuple[str, str]]) -> Dict[Tuple[str, str], int]:
+    """``{(title_fold(title), name_key(artist)): track_id}`` for the plays found,
+    ``plays`` being (title, artist) as the source wrote them. a song by several
+    people is filed under its album's artist, so a line naming all of them that
+    matches nobody is tried again by its first name (#3119)."""
+    from core.matching.artist_credit import name_key
+
+    lines: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    for title, artist in plays:
+        if title:
+            lines.setdefault((title_fold(title), name_key(artist)), (title, artist))
+    found = resolve_title_artist_pairs(cursor, [(title, key[1]) for key, (title, _a) in lines.items()])
+    tries = {key: [(title, name_key(lead)) for lead in _leads(artist)]
+             for key, (title, artist) in lines.items() if key not in found}
+    by_lead = resolve_title_artist_pairs(cursor, [t for some in tries.values() for t in some])
+    for key, some in tries.items():
+        hit = next((by_lead[title_fold(t), k] for t, k in some if (title_fold(t), k) in by_lead), None)
+        if hit is not None:
+            found[key] = hit
+    return found
+
+
+__all__ = ["link_plays", "resolve_title_artist_pairs", "sqlite_lower", "title_fold"]

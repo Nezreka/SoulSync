@@ -463,17 +463,16 @@ class ListenBrainzListeningImportWorker:
         def _key(name: Any) -> str:
             return normalize_name(str(name or ""))
 
-        from core.library2.title_match import resolve_title_artist_pairs, title_fold
+        from core.library2.title_match import link_plays, title_fold
 
-        pairs = {(ev.get("title"), _key(ev.get("artist")))
-                 for ev in events if ev.get("title")}
-        if not pairs:
+        plays = {(ev.get("title"), ev.get("artist")) for ev in events if ev.get("title")}
+        if not plays:
             return
         conn = self.db._get_connection()
         try:
             # review 5 R5-H-5: sqlite's LOWER() folds only A-Z, so a title
             # with a non-ascii capital never matched a python-lowered key
-            found = resolve_title_artist_pairs(conn.cursor(), pairs)
+            found = link_plays(conn.cursor(), plays)
             for ev in events:
                 ev["lib2_track_id"] = found.get((
                     title_fold(ev.get("title")),

@@ -170,7 +170,7 @@ def resolve_library_tracks(database, events: List[Dict[str, Any]]) -> None:
     the library knows it), then by title and artist like the other imports."""
     if not events:
         return
-    from core.library2.title_match import resolve_title_artist_pairs, title_fold
+    from core.library2.title_match import link_plays, title_fold
     from core.library2.importer import normalize_name
 
     conn = database._get_connection()
@@ -188,9 +188,8 @@ def resolve_library_tracks(database, events: List[Dict[str, Any]]) -> None:
             if ev.get("track_id") in by_spotify:
                 ev["lib2_track_id"] = by_spotify[ev["track_id"]]
         rest = [ev for ev in events if ev.get("lib2_track_id") is None]
-        pairs = {(ev["title"], normalize_name(ev["artist"])) for ev in rest}
-        if pairs:
-            found = resolve_title_artist_pairs(conn.cursor(), pairs)
+        if rest:
+            found = link_plays(conn.cursor(), {(ev["title"], ev["artist"]) for ev in rest})
             for ev in rest:
                 ev["lib2_track_id"] = found.get((title_fold(ev["title"]), normalize_name(ev["artist"])))
     finally:
