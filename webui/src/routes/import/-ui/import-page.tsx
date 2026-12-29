@@ -15,6 +15,7 @@ import type { ImportQueueEntry } from '../-import.types';
 import { importInboxQueryOptions } from '../-import.api';
 import { getQueueProgressPercent, getQueueStatusText } from '../-import.helpers';
 import { useImportQueueWorkflow } from '../-import.store';
+import { FinishedCleanup } from './finished-cleanup';
 import styles from './import-page.module.css';
 import { fallbackImage, GearIcon, RefreshIcon, useInboxRefresh } from './import-shared';
 import { SettingsDrawer } from './settings-drawer';
@@ -29,6 +30,7 @@ export function ImportPage() {
   useReactPageShell('import');
   const { t } = useTranslation();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   const inbox = useQuery(importInboxQueryOptions());
   const { refresh, refreshing } = useInboxRefresh();
 
@@ -70,7 +72,15 @@ export function ImportPage() {
         <ImportJobs />
         <Outlet />
       </PageFrame>
-      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDrawer
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        onCleanup={() => {
+          setSettingsOpen(false);
+          setCleanupOpen(true);
+        }}
+      />
+      <FinishedCleanup open={cleanupOpen} onOpenChange={setCleanupOpen} />
     </>
   );
 }

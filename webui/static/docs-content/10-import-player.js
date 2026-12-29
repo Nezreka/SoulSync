@@ -63,6 +63,25 @@ With the switch on, a watcher checks the folder on a timer, identifies each item
 A folder imports as one album. When the release it picked is missing some of the folder's songs, the same album's other editions are tried first, and the one that holds the most of the folder wins. Files no edition holds stay in the import folder, and **What happened** on the row lists each one with the reason. **Retry** and **Fix match** keep what's left on the release the rest of the folder went to, so the album never ends up split over two releases in your library.
 
 The gear opens the settings: the confidence line, how often the folder is checked, whether matches import without asking, and which quality profile they are checked against.
+
+**Clear finished folders** in there removes a folder from the import folder once every song in it was imported or is in your library already. Covers, cue sheets and logs go with it. Anything else in the folder keeps it.
+`
+        },
+        {
+            id: 'imp-cleanup',
+            title: 'Clean Up Finished Folders',
+            lede: 'Clear away what older imports left in the import folder.',
+            body: `
+**Clear finished folders** only acts when an import ends. For everything that was finished before you switched it on, open **History** on the Import page and press **Clean up finished folders…** (it's in the settings too).
+
+SoulSync goes over every finished folder and compares each song with your library as it is now. A song can go when your library has the same recording on the same release, in a file that's there, opens, is as long and is at least as good. Open a folder to see its songs, where your library has each one, and why the others stay:
+
+- It isn't in your library, or only on another release
+- More than one song in your library could be it
+- Your library's file is missing, damaged or not as long
+- The one in the import folder is better, or doesn't open
+
+Nothing is picked for you. Tick what should go and press **Delete**. Each song is checked once more right before. **There's no recycle bin for this**: the files are gone for good, your library's own files stay.
 `
         },
         {

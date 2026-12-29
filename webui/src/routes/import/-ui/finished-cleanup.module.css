@@ -1,0 +1,144 @@
+/* the clean-up of finished imports: folders with a tick, songs under them */
+
+.head,
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.head {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--fg-a80);
+  font-size: 13.5px;
+}
+
+.folders,
+.files,
+.kept {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kept {
+  margin-top: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.folder {
+  border-top: 1px solid var(--elev-a08);
+}
+
+.folderRow {
+  padding: 8px 0;
+}
+
+.folderName {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.name {
+  display: block;
+  color: var(--text-1);
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.name em {
+  margin-left: 8px;
+  color: var(--fg-a50);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.sub,
+.why,
+.count {
+  color: var(--fg-a50);
+  font-size: 12px;
+}
+
+.sub,
+.why {
+  display: block;
+}
+
+.why {
+  color: var(--fg-a80);
+}
+
+.count {
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.files {
+  padding: 0 0 8px 30px;
+}
+
+.file {
+  display: flex;
+  gap: 10px;
+  padding: 5px 0;
+}
+
+.fileText {
+  min-width: 0;
+}
+
+.path {
+  overflow-wrap: anywhere;
+}
+
+.working {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+  color: var(--fg-a80);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  width: 100%;
+  height: 6px;
+  accent-color: rgb(var(--accent-light-rgb));
+}
+
+.sure {
+  flex: 1;
+  min-width: 200px;
+  color: var(--text-1);
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .folderRow {
+    flex-wrap: wrap;
+  }
+
+  .count {
+    flex-basis: 100%;
+    padding-left: 30px;
+    text-align: left;
+  }
+
+  .files {
+    padding-left: 14px;
+  }
+}

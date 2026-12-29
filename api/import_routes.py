@@ -8,6 +8,8 @@ attribute). bodies byte-identical; only the decorator changed and
 dev_mode_enabled / hydrabase_worker became getters.
 """
 
+import uuid
+
 from flask import Blueprint, current_app, jsonify, request
 
 from core.imports.album import build_album_import_match_payload
@@ -326,6 +328,55 @@ def _process_import(kind, data):
                 return operation()
         payload, status = import_jobs.submit(get_current_profile_id(), key, kind, data, background)
     return jsonify(payload), status
+
+
+def _finished_job(kind, data, work):
+    """go over the finished folders in the background: hundreds of files on a
+    slow disk take minutes. ``work(worker, staging, step)`` gives the answer."""
+    from core.imports.jobs import import_jobs
+    from core.imports.staging import get_staging_path
+    worker = auto_import_worker
+    if worker is None:
+        return jsonify(success=False, error='Auto-import not available'), 500
+    progress = {'done': 0, 'total': 0}
+
+    def step(done, total):
+        progress.update(done=done, total=total)
+
+    payload, status = import_jobs.submit(
+        get_current_profile_id(), uuid.uuid4().hex, kind, data,
+        lambda: ({'success': True, **work(worker, get_staging_path(), step)}, 200), progress=progress)
+    return jsonify(payload), status
+
+
+@bp.route('/api/import/finished/look', methods=['POST'])
+@requires("music.import")
+def import_finished_look():
+    """what finished imports left in the import folder, and which of it the
+    library has (#3159). a job: read it at /api/import/jobs/<job_id>."""
+    from core.imports import finished_cleanup
+    return _finished_job('finished-look', {}, lambda worker, staging, step: {
+        'folders': finished_cleanup.look(get_database(), worker, staging, config_manager, progress=step)})
+
+
+@bp.route('/api/import/finished/clear', methods=['POST'])
+@requires("music.import")
+def import_finished_clear():
+    """delete the picked leftovers that are still in the library. each one is
+    looked at again first."""
+    from core.imports import finished_cleanup
+    from core.imports.routes import invalidate_staging_scan_cache
+    files = (request.get_json(silent=True) or {}).get('files')
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files):
+        return jsonify(success=False, error='No files picked'), 400
+
+    def work(worker, staging, step):
+        try:
+            return finished_cleanup.clear(get_database(), worker, staging, config_manager, files, progress=step)
+        finally:
+            invalidate_staging_scan_cache()
+
+    return _finished_job('finished-clear', files, work)
 
 
 @bp.route('/api/import/jobs/<job_id>', methods=['GET'])

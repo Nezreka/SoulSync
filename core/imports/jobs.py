@@ -21,7 +21,8 @@ class ImportJobs:
         self.jobs = {}
         self.keys = {}
 
-    def submit(self, owner, key, kind, data, operation):
+    def submit(self, owner, key, kind, data, operation, progress=None):
+        """``progress``: a dict the operation keeps up to date, shown to whoever asks."""
         fingerprint = hashlib.sha256(json.dumps([kind, data], sort_keys=True).encode()).hexdigest()
         with self.lock:
             now = time.monotonic()
@@ -39,7 +40,7 @@ class ImportJobs:
                 return {'success': False, 'error': 'Import queue is full; try again later'}, 429
             job_id = uuid.uuid4().hex
             job = dict(owner=owner, key=key, fingerprint=fingerprint,
-                       state='queued', finished=None, result=None, status=None)
+                       state='queued', finished=None, result=None, status=None, progress=progress)
             self.jobs[job_id] = job
             self.keys[(owner, key)] = job_id
 
@@ -71,8 +72,11 @@ class ImportJobs:
             job = self.jobs.get(job_id)
             if not job or job['owner'] != owner:
                 return {'success': False, 'error': 'Import job unavailable; check imported files before resubmitting'}, 404
-            return {'success': True, 'job_id': job_id, 'state': job['state'],
-                    'result': job['result'], 'status': job['status']}, 200
+            payload = {'success': True, 'job_id': job_id, 'state': job['state'],
+                       'result': job['result'], 'status': job['status']}
+            if job['progress'] is not None:
+                payload['progress'] = dict(job['progress'])
+            return payload, 200
 
 
 import_jobs = ImportJobs()

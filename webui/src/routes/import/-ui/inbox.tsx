@@ -48,6 +48,7 @@ import {
   timeAgo,
   TRACK_OUTCOME_META,
 } from '../-import.inbox';
+import { FinishedCleanup } from './finished-cleanup';
 import styles from './import-page.module.css';
 import {
   confirmAction,
@@ -89,6 +90,7 @@ export function Inbox({
   });
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [focused, setFocused] = useState<string | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
 
   const payload = inbox.data;
 
@@ -358,6 +360,8 @@ export function Inbox({
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (target?.isContentEditable || event.metaKey || event.ctrlKey || event.altKey) return;
+      // a window over the list has its own keys: a and d would answer behind it
+      if (target?.closest?.('[role="dialog"]')) return;
       if (visible.length === 0) return;
       const index = focused ? visible.findIndex((item) => item.key === focused) : -1;
       const current = index >= 0 ? visible[index] : null;
@@ -484,6 +488,11 @@ export function Inbox({
           </FilterPill>
         </div>
         <div className={styles.toolbarSpacer} />
+        {filter === 'history' && counts.history > 0 ? (
+          <Button variant="ghost" size="sm" onClick={() => setCleanupOpen(true)}>
+            {t('import.cleanup.open', { defaultValue: 'Clean up finished folders…' })}
+          </Button>
+        ) : null}
         {filter === 'history' && counts.history > 0 ? (
           <Button
             variant="ghost"
@@ -650,6 +659,7 @@ export function Inbox({
           </div>
         ) : null}
       </UploadZone>
+      <FinishedCleanup open={cleanupOpen} onOpenChange={setCleanupOpen} />
     </>
   );
 }

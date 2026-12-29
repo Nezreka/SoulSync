@@ -5,6 +5,8 @@ import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type {
+  FinishedClearPayload,
+  FinishedFolder,
   ImportAlbum,
   ImportAlbumMatch,
   ImportAlbumMatchPayload,
@@ -106,20 +108,28 @@ export async function matchImportAlbum(input: {
   );
 }
 
-type ImportJobResponse = {
+type JobAnswer = { success: boolean; error?: string };
+type ImportJobResponse<T> = {
   job_id?: string;
   state?: 'queued' | 'running' | 'complete';
-  result?: ImportProcessPayload;
+  result?: T;
   status?: number;
+  progress?: JobStep;
 };
+type JobStep = { done: number; total: number };
+type JobWatch = { onStep?: (step: JobStep) => void; signal?: AbortSignal };
 
-async function runImportJob(path: string, json: unknown): Promise<ImportProcessPayload> {
+async function runImportJob<T extends JobAnswer = ImportProcessPayload>(
+  path: string,
+  json: unknown,
+  { onStep, signal }: JobWatch = {},
+): Promise<T> {
   // getRandomValues also works on plain HTTP LAN installs, where randomUUID
   // is unavailable. Retain the old timeout for servers predating async imports.
   const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('');
-  const accepted = await readJson<ImportJobResponse & ImportProcessPayload>(
+  const accepted = await readJson<ImportJobResponse<T> & T>(
     apiClient.post(path, {
       json,
       headers: { Prefer: 'respond-async', 'Idempotency-Key': key },
@@ -131,15 +141,17 @@ async function runImportJob(path: string, json: unknown): Promise<ImportProcessP
   let failures = 0;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    let job: ImportJobResponse;
+    signal?.throwIfAborted();
+    let job: ImportJobResponse<T>;
     try {
-      job = await readJson<ImportJobResponse>(apiClient.get(`import/jobs/${accepted.job_id}`));
+      job = await readJson<ImportJobResponse<T>>(apiClient.get(`import/jobs/${accepted.job_id}`));
       failures = 0;
     } catch (error) {
       failures += 1;
       if (failures >= 3 || (error instanceof Error && error.name === 'HTTPError')) throw error;
       continue;
     }
+    if (job.progress) onStep?.(job.progress);
     if (job.state === 'complete') {
       if (!job.result)
         throw new Error(
@@ -161,6 +173,24 @@ export async function processImportAlbumTrack(input: {
   match: ImportAlbumMatch;
 }): Promise<ImportProcessPayload> {
   return runImportJob('import/album/process', { album: input.album, matches: [input.match] });
+}
+
+/** what finished imports left in the import folder, each song judged (#3159) */
+export async function lookAtFinishedFolders(watch?: JobWatch): Promise<FinishedFolder[]> {
+  const answer = await runImportJob<JobAnswer & { folders?: FinishedFolder[] }>(
+    'import/finished/look',
+    {},
+    watch,
+  );
+  return answer.folders ?? [];
+}
+
+/** delete the picked leftovers. the server judges each one again first */
+export async function clearFinishedFiles(
+  files: string[],
+  watch?: JobWatch,
+): Promise<FinishedClearPayload> {
+  return runImportJob<FinishedClearPayload>('import/finished/clear', { files }, watch);
 }
 
 export async function searchImportTracks(query: string): Promise<ImportTrackSearchPayload> {
