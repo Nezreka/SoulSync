@@ -47,6 +47,7 @@ SOCIAL_PROFILE_COLUMNS = (
     "bio", "avatar_data_url", "avatar_color", "visibility", "show_now_playing",
     "show_top_plays", "show_playlists", "friend_code",
     "accepted_friend_count", "last_synced_at", "last_error", "hidden_at",
+    "template_id", "accent",
 )
 
 _SOCIAL_UPDATABLE = frozenset(SOCIAL_PROFILE_COLUMNS) - {"profile_id"}
@@ -74,8 +75,15 @@ def ensure_social_tables(conn: sqlite3.Connection) -> None:
             accepted_friend_count INTEGER NOT NULL DEFAULT 0,
             last_synced_at REAL,
             last_error TEXT,
-            hidden_at REAL
+            hidden_at REAL,
+            template_id TEXT,
+            accent TEXT
         )""")
+    # a profile from before the page templates
+    have = {r[1] for r in conn.execute("PRAGMA table_info(social_profiles_local)")}
+    for column in ("template_id", "accent"):
+        if column not in have:
+            conn.execute(f"ALTER TABLE social_profiles_local ADD COLUMN {column} TEXT")
 
 
 def _social_row(row: Optional[sqlite3.Row]) -> Optional[dict]:
