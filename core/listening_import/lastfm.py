@@ -471,6 +471,12 @@ def normalize_lastfm_scrobble(track: Dict[str, Any]) -> Optional[Dict[str, Any]]
         "duration_ms": _int(track.get("duration"), 0),
         "server_source": SOURCE,
         "lib2_track_id": None,
+        # Last.fm's track mbid is the MusicBrainz recording id, present
+        # on some tracks and absent on others; kept as an id in its own
+        # right (it used to survive only inside track_id) so the play
+        # can key the listen_track signal even when the install does
+        # not own the song.
+        "musicbrainz_recording_id": mbid or None,
         # an attested Last.fm play: may be forwarded to ListenBrainz, just
         # never back to Last.fm (dedup marks scrobbled_lastfm on insert).
         "scrobble_eligible": 1,

@@ -536,6 +536,13 @@ def normalize_listenbrainz_listen(item: Dict[str, Any]) -> Optional[Dict[str, An
         "duration_ms": duration_ms,
         "server_source": SOURCE,
         "db_track_id": None,
+        # the listen's own recording MBID, kept as an id in its own right
+        # (it used to survive only inside track_id, where nothing could
+        # key on it): this is what lets a play of a song the install does
+        # not own count for the listen_track signal. recording_msid is a
+        # MessyBrainz id, NOT a MusicBrainz recording id — never stored
+        # as one.
+        "musicbrainz_recording_id": recording_mbid or None,
         # an attested ListenBrainz listen: may be forwarded to Last.fm, just
         # never back to ListenBrainz (dedup marks scrobbled_listenbrainz).
         "scrobble_eligible": 1,
