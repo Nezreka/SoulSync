@@ -656,10 +656,14 @@ describe('use a file I have: from this computer', () => {
     server.use(
       http.get('/api/library/v2/songs', () => HttpResponse.json({ success: true, songs: [song] })),
       http.post('/api/library/v2/use-file/upload', async ({ request }) => {
-        const form = await request.formData();
+        // read as text: newer nodes trip over jsdom's File in formData()
+        const form = await request.text();
         sentAs.push(
           Object.fromEntries(
-            ['upload', 'name', 'size', 'offset'].map((key) => [key, form.get(key) as string]),
+            ['upload', 'name', 'size', 'offset'].map((key) => [
+              key,
+              new RegExp(`name="${key}"\\r\\n\\r\\n(.*)\\r\\n`).exec(form)?.[1] ?? '',
+            ]),
           ),
         );
         const answer = answers.shift();
