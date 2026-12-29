@@ -20,6 +20,7 @@ import type { SongRef } from '../../-player.api';
 
 import { clock } from '../../-engine/timeline';
 import { songCount, songFromItem } from '../../-lib/playlists';
+import { carrySongs, dragsHere } from '../../-lib/song-drag';
 import { playlistEdits, playlistQuery, playlistsQuery } from '../../-player.api';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
 import {
@@ -111,7 +112,7 @@ interface RowActs {
   target: (row: TrackRow, index: number) => Omit<ContextMenuTarget, 'x' | 'y'>;
   like: (row: TrackRow) => void;
   move: (from: number, to: number) => void;
-  dragStart: (index: number) => void;
+  dragStart: (index: number, e: DragEvent) => void;
   /** is a row of this list being dragged */
   dragOver: (index: number) => boolean;
   dragEnd: () => void;
@@ -128,6 +129,7 @@ const Row = memo(function Row({
   showArt,
   showAlbum,
   movable,
+  carried,
   removable,
   dragging,
   over,
@@ -144,6 +146,8 @@ const Row = memo(function Row({
   showArt: boolean;
   showAlbum: boolean;
   movable: boolean;
+  /** it can be dragged to a playlist */
+  carried: boolean;
   removable: boolean;
   dragging: boolean;
   over: 'before' | 'after' | undefined;
@@ -179,10 +183,11 @@ const Row = memo(function Row({
             ? `Click to request "${row.title}"`
             : (row.why ?? 'Not in your library')
       }
-      draggable={movable}
+      draggable={movable || (carried && !!row.song)}
       onDragStart={(e) => {
-        act.dragStart(index);
-        e.dataTransfer.effectAllowed = 'move';
+        // a name in it is a link, and goes its own way
+        if ((e.target as Element).closest('a')) return;
+        act.dragStart(index, e.nativeEvent);
       }}
       onDragOver={(e) => {
         if (act.dragOver(index)) e.preventDefault();
@@ -405,6 +410,7 @@ export function TrackList({
   const playingId = player.item?.type === 'track' ? player.item.id : null;
   const hasActivePlayback = !!player.item;
   const paused = player.status === 'paused';
+  const [carried] = useState(dragsHere);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [optimisticLiked, setOptimisticLiked] = useState<Record<string, boolean>>({});
@@ -532,7 +538,17 @@ export function TrackList({
     move: (from, to) => {
       if (to >= 0 && to < rows.length) onMove?.(from, to);
     },
-    dragStart: setDrag,
+    dragStart: (index, e) => {
+      const together = ticks.picked.has(rows[index].key)
+        ? rows.filter((r) => ticks.picked.has(r.key))
+        : [rows[index]];
+      carrySongs(
+        e,
+        together.flatMap((r) => r.song ?? []),
+        !!onMove,
+      );
+      if (onMove) setDrag(index);
+    },
     dragOver: (index) => {
       if (drag === null) return false;
       setOver(index);
@@ -554,7 +570,7 @@ export function TrackList({
     target: (row, i) => now.current.target(row, i),
     like: (row) => now.current.like(row),
     move: (a, b) => now.current.move(a, b),
-    dragStart: (i) => now.current.dragStart(i),
+    dragStart: (i, e) => now.current.dragStart(i, e),
     dragOver: (i) => now.current.dragOver(i),
     dragEnd: () => now.current.dragEnd(),
     drop: (i) => now.current.drop(i),
@@ -589,6 +605,7 @@ export function TrackList({
             showArt={!!showArt}
             showAlbum={!!showAlbum}
             movable={!!onMove}
+            carried={carried}
             removable={!!onRemove}
             dragging={drag === index}
             over={

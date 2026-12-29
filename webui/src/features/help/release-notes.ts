@@ -82,6 +82,7 @@ export const RELEASES: Release[] = [
       'The queue can be dragged, cleared and undone, playlists sort by sound and show songs that would fit, and each browser picks its sound quality.',
       'Who made an album: its players, writers, producers and engineers, what its songs sample and who sampled them. Click a name for everything they worked on. Reviews from CritiqueBrainz are there too (#3114).',
       'A star for any album or artist, in your library or not, with a Favorites tab, and artist pages count down to what is announced: one click gets it on release day (#3114).',
+      "Your playlists are in the player's sidebar: drag a song, several ticked ones or a whole album onto one.",
       'Tick several songs in any list, keep the queue as a playlist, and see which of your playlists an artist is on.',
       'Playlist folders in the player, five new looks for covers made from your own album art, and the other editions of an album on its page (#3114).',
       'Keep a playlist out of the library: what it downloads plays from the playlist alone, in the player and in music apps, and comes into the library when you like or add a song. One that left the playlist is deleted a day later (#3121).',

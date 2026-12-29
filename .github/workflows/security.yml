@@ -26,6 +26,10 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+          # cryptography 48 is the last one that runs on a mac with an intel
+          # chip, and only those get it. these two are in decrypting pkcs#7 and
+          # in building certificate paths, and we do neither
+          allow-ghsas: GHSA-g6cj-pr64-35w5, GHSA-jwv3-5hgf-82ww
 
   libraries:
     if: github.event_name != 'pull_request' && github.repository == 'Nezreka/SoulSync'

@@ -213,6 +213,8 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 
 **Several songs at once**: every list of songs has **Select** in a song's menu, and a checkbox on each row while you point at it. Tick the ones you want, or hold Shift for a whole stretch, then play them, put them in the queue or add them to a playlist.
 
+**Your playlists in the sidebar**: on a computer they're listed under the pages of \`/player\`, in the order of your shelf and with its folders. Drag a song onto one to add it, all the ticked songs together, or an album by its card. The list comes into view while you drag, and a notice offers **Undo** after. **Settings, Sidebar** hides it.
+
 **A playlist by sound**: pick **By sound** under Sort on a playlist's page and its songs follow each other by sound, key and tempo. A line says how many songs it could go by (songs that aren't in your library, or haven't been analysed yet, stay behind the song they're behind now). **Keep this order** makes it the playlist's own, for playlists you can edit.
 
 **Songs that would fit** are at the bottom of every playlist you can edit, each with its reason. The play button plays one from your library, **Add** puts it in the playlist.

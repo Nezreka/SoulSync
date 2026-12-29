@@ -120,7 +120,7 @@ def test_fresh_empty_database_needs_no_snapshot(tmp_path, monkeypatch):
 ])
 def test_search_downloads_wait_for_upgrade_without_reaching_handler(monkeypatch, endpoint, path):
     from core.library2 import migration_gate
-    tree = ast.parse((Path(__file__).parents[2] / 'web_server.py').read_text())
+    tree = ast.parse((Path(__file__).parents[2] / 'web_server.py').read_text(encoding='utf-8'))
     selected = []
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_MIGRATION_BLOCKED_ENDPOINTS' for t in node.targets):

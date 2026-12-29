@@ -53,6 +53,7 @@
 - **other editions** of an album are a pick on its page.
 - **playlist folders**, and folders in folders. drag a playlist in.
 - **several songs at once.** tick songs in any list, then play them, queue them or put them on a playlist.
+- **your playlists are in the player's sidebar.** drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
