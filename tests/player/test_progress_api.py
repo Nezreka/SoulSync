@@ -348,8 +348,9 @@ def test_every_player_route_declares_its_access():
     # the equalizer's curves and headphones (3, #3059), the skins people share (2)
     # and a listening party's doorbell (#3121)
     # playlists includes folders (3) and the favorites of the music side (3, #3114),
-    # and bringing in what a playlist keeps out of the library (#3121)
-    assert len(own) == 90 and len(library) == 17 and len(music) == 2 and len(playlists) == 17
+    # bringing in what a playlist keeps out of the library (#3121) and an
+    # artist's page asking which ones have their songs
+    assert len(own) == 90 and len(library) == 17 and len(music) == 2 and len(playlists) == 18
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 5       # and explore's two (#3120)
     for rule in discover:

@@ -11,6 +11,8 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
+import type { Tab } from './tabs';
+
 import { getSettings } from './api';
 import d from './drawer.module.css';
 import { browserZone, serverWord } from './format';
@@ -21,9 +23,6 @@ import { useLiveActivity, useNow } from './live';
 import { NowPlaying } from './now-playing';
 import { RANGES, Stats, prefetchStats } from './stats';
 import { Segmented } from './ui';
-
-export type Tab = 'now' | 'history' | 'stats';
-export const TABS: Tab[] = ['now', 'history', 'stats'];
 
 const EXIT_MS = 420;
 const PREFETCH_DELAY_MS = 250;

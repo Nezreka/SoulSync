@@ -774,9 +774,14 @@ def _inject_boot_profile():
     from core.security.session_profile import boot_profile
     from core.permissions import can as _can
     from core import sides
-    return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
-                                         lambda pid: get_database().get_profile(pid),
-                                         can=lambda perm: _can(None, perm)),
+    boot = boot_profile(getattr(g, 'profile_id', None),
+                        lambda pid: get_database().get_profile(pid),
+                        can=lambda perm: _can(None, perm))
+    return {'boot_profile': boot,
+            # the player starts ahead of the manager's scripts when nothing has
+            # to be asked first (webui/src/app/player-first.ts)
+            'player_first': bool(boot) and (request.path + '/').startswith('/player/')
+                            and _setup_finished(),
             # the sides off for the whole server (#2783), so a deep link into
             # one lands on its turned-off page from the first frame
             'sides_off': sides.off_sides(),

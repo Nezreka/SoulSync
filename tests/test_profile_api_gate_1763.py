@@ -43,8 +43,9 @@ def test_loaded_after_dedupe_and_before_every_app_script():
     def at(name):
         return _HTML.index(f"filename='{name}'")
 
-    gate_at = at("profile-api-gate.js")
-    assert at("fetch-dedupe.js") < gate_at
+    # both are in <head>, inside the page: the player starts before the files are in
+    gate_at = _HTML.index("{% include 'static/profile-api-gate.js' %}")
+    assert _HTML.index("{% include 'static/fetch-dedupe.js' %}") < gate_at < _HTML.index("vite_assets('head'")
     for later in ("dist/shell.js", "core.js", "init.js", "video/video-side.js"):
         assert gate_at < at(later), later
 

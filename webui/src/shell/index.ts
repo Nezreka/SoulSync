@@ -23,6 +23,7 @@ import {
   startSettingsShell,
   switchSettingsTab,
   toggleSourceCard,
+  whenSettingsShow,
 } from '@/features/settings/shell';
 
 import {
@@ -188,6 +189,7 @@ export const SHELL_WINDOW_EXPORTS = {
   initializeSettings,
   openSettingsPage,
   switchSettingsTab,
+  whenSettingsShow,
   loadSettingsData,
   saveSettings,
   setSettingsSaveState,

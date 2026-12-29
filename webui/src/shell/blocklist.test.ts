@@ -225,6 +225,7 @@ describe('the window contract', () => {
       'toggleWatchlistHistoryRun',
       'unblockEntry',
       'weatherPreviewPresets',
+      'whenSettingsShow',
     ]);
     // importing the entry assigned them
     expect(window.openBlocklistModal).toBe(SHELL_WINDOW_EXPORTS.openBlocklistModal);

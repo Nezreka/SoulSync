@@ -73,9 +73,9 @@ def test_page_renders_it_before_the_sidebar():
     """#2156: the template hands it to profile-nav.js, loaded under the nav"""
     html = (ROOT / 'webui' / 'index.html').read_text(encoding='utf-8')
     rendered = html.index('window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }}')
-    nav_script = html.index("filename='profile-nav.js'")
+    nav_script = html.index("include 'static/profile-nav.js'")
     video_nav = html.index('<nav class="sidebar-nav video-nav"')
     features_replay = html.index("localStorage.getItem('ss_features')")
     assert rendered < video_nav < nav_script < features_replay
     server = (ROOT / 'web_server.py').read_text(encoding='utf-8')
-    assert "'boot_profile': boot_profile(getattr(g, 'profile_id', None)" in server
+    assert "boot = boot_profile(getattr(g, 'profile_id', None)" in server

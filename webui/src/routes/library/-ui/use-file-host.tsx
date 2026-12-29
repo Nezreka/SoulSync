@@ -1,12 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
+import { Suspense, lazy, useSyncExternalStore } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import { LIBRARY_V2_QUERY_KEY } from '../-library-v2.api';
 import { wishlistUseFileTarget } from '../-library-v2.use-file';
-import { UseFileModal } from './use-file-modal';
+
+const UseFileModal = lazy(() =>
+  import('./use-file-modal').then((m) => ({ default: m.UseFileModal })),
+);
 
 /**
  * "Use a file I have" opened from outside an album page: a wishlist row.
@@ -90,18 +93,20 @@ export function UseFileHost() {
   );
   if (!open) return null;
   return (
-    <UseFileModal
-      key={open.key}
-      trackId={open.trackId}
-      title={open.title}
-      albumTitle={open.albumTitle}
-      artistName={open.artistName}
-      eyebrow={t('library.useFileHost.eyebrow', { defaultValue: 'On your wishlist' })}
-      onLinked={() => {
-        void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
-        for (const listener of linkedListeners) listener();
-      }}
-      onClose={closeUseFile}
-    />
+    <Suspense fallback={null}>
+      <UseFileModal
+        key={open.key}
+        trackId={open.trackId}
+        title={open.title}
+        albumTitle={open.albumTitle}
+        artistName={open.artistName}
+        eyebrow={t('library.useFileHost.eyebrow', { defaultValue: 'On your wishlist' })}
+        onLinked={() => {
+          void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+          for (const listener of linkedListeners) listener();
+        }}
+        onClose={closeUseFile}
+      />
+    </Suspense>
   );
 }

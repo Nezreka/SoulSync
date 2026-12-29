@@ -6,7 +6,8 @@ import { AppRouterProvider, createAppRouter } from '@/app/router';
 import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
 
-import { EXPLORER_PLAYLISTS_QUERY_KEY, ExplorerPage } from './-ui/explorer-page';
+import { EXPLORER_PLAYLISTS_QUERY_KEY } from './-explorer.api';
+import { ExplorerPage } from './-ui/explorer-page';
 import { Route } from './route';
 
 /**

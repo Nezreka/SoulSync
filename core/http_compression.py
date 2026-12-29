@@ -31,6 +31,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Callable, Optional, Tuple
 
+from core.webui.small_static import small_copy
 from utils.logging_config import get_logger
 
 logger = get_logger("http_compression")
@@ -284,6 +285,9 @@ def make_static_view(app, original_view: Callable, *, immutable: Callable[[str],
             if ext in STATIC_EXTENSIONS and not request.headers.get("Range") and enabled():
                 encoding = choose_encoding(request.headers.get("Accept-Encoding"))
                 full = safe_join(app.static_folder, filename)
+                if encoding and full:
+                    # the build's copy without comments, while it fits the file
+                    full = small_copy(app.static_folder, filename) or full
                 if encoding and full and os.path.isfile(full):
                     variant = static_variant(full, encoding)
                     if variant is not None:

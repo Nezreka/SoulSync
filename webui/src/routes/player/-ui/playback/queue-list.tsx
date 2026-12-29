@@ -7,6 +7,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { currentPlace } from '@/platform/place';
 import { visiting } from '@/platform/share-visit';
 
 import type { PlayerState } from '../../-engine/engine';
@@ -16,7 +17,9 @@ import { upcoming } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
 import { playsElsewhere, steers, useListening } from '../../-lib/listening';
 import { itemLine } from '../../-lib/missing-songs';
+import { songFromItem } from '../../-lib/playlists';
 import { GripIcon } from '../icons';
+import { openAddToPlaylist } from '../music/add-to-playlist';
 import { notify } from '../notice';
 import { RetryImg } from '../retry-img';
 import { CloseIcon } from './icons';
@@ -255,12 +258,13 @@ export function QueueList({
   );
 }
 
-/** order what's next so it flows, or clear it; both can be undone */
+/** order what's next so it flows, keep the queue as a playlist, or clear what's
+ *  next. flowing and clearing can be undone */
 export function QueueActions({ state }: { state: PlayerState }) {
   const engine = getEngine();
   const [flowing, setFlowing] = useState(false);
   const next = upcoming(state.queue);
-  if (state.room || !next.length) return null;
+  if (state.room) return null;
   const songs = next.filter((x) => x.item.type === 'track').length;
 
   const flow = async () => {
@@ -283,8 +287,26 @@ export function QueueActions({ state }: { state: PlayerState }) {
     const undo = engine.clearUpcoming();
     if (undo) notify("Cleared what's next", 'info', { label: 'Undo', run: undo });
   };
+  // all of it, not what plays by itself afterwards. a friend's songs join no
+  // playlist of yours
+  const keeps = currentPlace()
+    ? []
+    : state.queue.items
+        .filter((x, i) => i <= state.queue.index || !x.similar)
+        .flatMap((x) => songFromItem(x) ?? []);
   return (
     <>
+      {keeps.length >= 2 ? (
+        <button
+          type="button"
+          className={s.action}
+          title="Put this queue on a playlist"
+          onClick={() => openAddToPlaylist(keeps)}
+          data-nav
+        >
+          Save
+        </button>
+      ) : null}
       {songs >= 2 && state.item?.type === 'track' ? (
         <button
           type="button"
@@ -297,9 +319,11 @@ export function QueueActions({ state }: { state: PlayerState }) {
           {flowing ? 'Ordering…' : 'Flow order'}
         </button>
       ) : null}
-      <button type="button" className={s.action} onClick={clear} data-nav>
-        Clear
-      </button>
+      {next.length ? (
+        <button type="button" className={s.action} onClick={clear} data-nav>
+          Clear
+        </button>
+      ) : null}
     </>
   );
 }

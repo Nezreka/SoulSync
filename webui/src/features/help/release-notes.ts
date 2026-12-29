@@ -9,7 +9,7 @@
  *
  * The vanilla side can read them from window.SoulSyncReleaseNotes, which
  * installReleaseNotes() publishes (and announces with ss:release-notes-ready).
- * mountHelpHost() calls it as the bundle starts.
+ * rest.ts calls it, with the first thing asked of help.
  *
  * At release time, edit only this file:
  *   1. Replace RELEASES[0] with the new version: its month, headline,
@@ -82,6 +82,7 @@ export const RELEASES: Release[] = [
       'The queue can be dragged, cleared and undone, playlists sort by sound and show songs that would fit, and each browser picks its sound quality.',
       'Who made an album: its players, writers, producers and engineers, what its songs sample and who sampled them. Click a name for everything they worked on. Reviews from CritiqueBrainz are there too (#3114).',
       'A star for any album or artist, in your library or not, with a Favorites tab, and artist pages count down to what is announced: one click gets it on release day (#3114).',
+      'Tick several songs in any list, keep the queue as a playlist, and see which of your playlists an artist is on.',
       'Playlist folders in the player, five new looks for covers made from your own album art, and the other editions of an album on its page (#3114).',
       'Keep a playlist out of the library: what it downloads plays from the playlist alone, in the player and in music apps, and comes into the library when you like or add a song. One that left the playlist is deleted a day later (#3121).',
       'Explore: cities, record labels, producers and years to wander through, closest to what you play first. Every card opens as a mix that plays, and what is close to you is worked out on your own server (#3120).',
@@ -131,7 +132,8 @@ export const RELEASES: Release[] = [
       'Spotify signs in again after a new app (#3060), a Last.fm key without Pro keeps scrobbling (#3054), and live updates work behind an HTTPS proxy (#3025).',
       'The library upgrade stays finished and one unreadable file no longer fails it (#2542), the managed preset switches its jobs on, thanks to @adityaanikam (#3035), and Fix all safe counts what it takes (#3085).',
       'A settings export without credentials really has none in it, and the diagnostics file hides your location, account names and sign-in links.',
-      'Faster pages: a genre row opens in 0.1 seconds instead of 2 to 5 on 74,000 releases, Continue Watching takes a fifth of its time, playlists only redraw the row that changed, and the first page loads 384 KB less.',
+      'Faster pages: a genre row opens in 0.1 seconds instead of 2 to 5 on 74,000 releases, Continue Watching takes a fifth of its time, playlists only redraw the row that changed, and Hidden Gems no longer waits half a minute after a restart (#2816).',
+      'A quick start: the first page is a third of its size, and the player shows your music after 0.9 seconds on a slow line instead of 2.7. Pages stay quick while the server is busy, most of all on Windows.',
       'Faster stats: counting your file formats takes a second instead of half a minute of disk every half hour, genres and listening heatmaps take half their time, and the artists on your server are counted in a tenth of it (#3102, #3103).',
       "Faster guide and music channels: Top Tracks are found 88 times faster, a show's answer is a third of its size, and a channel is made new before it runs out, so nobody waits (#3091, #3094, #3102).",
       'Faster playing: a song that has to be converted starts in seconds on a busy drive instead of half a minute, two devices on one song check it once, and a stream nobody watches is closed right away (#3084, #3094).',

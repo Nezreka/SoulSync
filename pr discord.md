@@ -16,7 +16,7 @@
 
 **Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins can add to it (#3138).
 
-**Faster and lighter.** Genre rows open in 0.1 seconds, a Plex update with nothing new reads nothing, and the guide, stats, games and matching got quicker.
+**Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 seconds, and the guide, stats, games and matching got quicker.
 
 **Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
 

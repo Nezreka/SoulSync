@@ -50,6 +50,12 @@ export const useLastSide = (): Side | null =>
   );
 
 const engineStarted = () => !!engine && STARTED.has(engine.getState().status);
+/** music or a film is on, in the manager or in /player */
+export const somethingPlays = (): boolean =>
+  engineStarted() ||
+  Array.from(document.querySelectorAll<HTMLMediaElement>('audio, video')).some(
+    (el) => !el.paused && !el.ended,
+  );
 const playerOpen = () => document.body.dataset.playerOpen !== undefined;
 const libraryOpen = () => document.body.classList.contains('np-modal-open');
 

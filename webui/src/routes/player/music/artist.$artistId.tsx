@@ -14,7 +14,8 @@ import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
 import { atFriendsQuery, friendAlbumCard, useMergedFriends } from '../-lib/merged-friends';
 import { albumName, isHere, pageReleases } from '../-lib/music';
 import { artistItems } from '../-lib/play-items';
-import { artistPageQuery, artistQueue, topTracksQuery } from '../-player.api';
+import { playlistHoldsCard } from '../-lib/playlists';
+import { artistPageQuery, artistPlaylistsQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { FromNetwork, LabelLink, MusicGenreLinks } from '../-ui/links';
@@ -142,6 +143,14 @@ function AtFriends({ artistId }: { artistId: number }) {
         ...(friends.length === 1 ? { from: undefined } : {}),
       }))}
     />
+  ) : null;
+}
+
+function OnYourPlaylists({ artistId }: { artistId: number }) {
+  // on a friend's server the playlists would be theirs
+  const { data } = useQuery({ ...artistPlaylistsQuery(artistId), enabled: !currentPlace() });
+  return data?.length ? (
+    <CardRail title="On your playlists" cards={data.map(playlistHoldsCard)} />
   ) : null;
 }
 
@@ -324,6 +333,7 @@ function ArtistPage() {
       ) : null}
 
       {discFilter === 'all' ? <AtFriends artistId={a.id} /> : null}
+      {discFilter === 'all' ? <OnYourPlaylists artistId={a.id} /> : null}
       <PluginRows place="artist" id={a.id} />
 
       {looking ? (

@@ -1,10 +1,13 @@
-import { useSyncExternalStore } from 'react';
+import { Suspense, lazy, useSyncExternalStore } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { t as i18nT } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
-import { InteractiveSearchModal } from './interactive-search';
+// on every page, opened on few
+const InteractiveSearchModal = lazy(() =>
+  import('./interactive-search').then((m) => ({ default: m.InteractiveSearchModal })),
+);
 
 /**
  * The one Interactive Search for a song (#2751), opened from outside the
@@ -168,18 +171,20 @@ export function LibrarySearchHost() {
   if (!open) return null;
   // The server decides whether this profile may grab; a refusal shows on the row.
   return (
-    <InteractiveSearchModal
-      key={open.key}
-      canWrite
-      initialQuery={open.label}
-      entity={open.kind === 'library' ? { trackId: open.trackId } : undefined}
-      downloadTaskId={open.kind === 'task' ? open.taskId : undefined}
-      wishlistTrackId={open.kind === 'wishlist' ? open.wishlistTrackId : undefined}
-      requestPick={
-        open.kind === 'request' ? { profileId: open.profileId, trackId: open.trackId } : undefined
-      }
-      onPicked={open.kind === 'request' ? open.onPicked : undefined}
-      onClose={closeLibrarySearch}
-    />
+    <Suspense fallback={null}>
+      <InteractiveSearchModal
+        key={open.key}
+        canWrite
+        initialQuery={open.label}
+        entity={open.kind === 'library' ? { trackId: open.trackId } : undefined}
+        downloadTaskId={open.kind === 'task' ? open.taskId : undefined}
+        wishlistTrackId={open.kind === 'wishlist' ? open.wishlistTrackId : undefined}
+        requestPick={
+          open.kind === 'request' ? { profileId: open.profileId, trackId: open.trackId } : undefined
+        }
+        onPicked={open.kind === 'request' ? open.onPicked : undefined}
+        onClose={closeLibrarySearch}
+      />
+    </Suspense>
   );
 }

@@ -14,6 +14,8 @@ import { NoticeHost } from '../notice';
 import { QueueActions, QueueList } from './queue-list';
 
 const h = vi.hoisted(() => ({ engine: null as unknown }));
+const add = vi.hoisted(() => vi.fn());
+vi.mock('../music/add-to-playlist', () => ({ openAddToPlaylist: add }));
 vi.mock('./use-player', () => ({ getEngine: () => h.engine, usePlayer: () => ({ item: null }) }));
 
 const track = (id: string, more: Partial<PlayItem> = {}): PlayItem => ({
@@ -149,6 +151,17 @@ describe('the queue as rows', () => {
     act(() => engine.append([track('9')]));
     undo();
     expect(order()).toBe('1239');
+  });
+
+  it('goes on a playlist whole, without what plays by itself afterwards', async () => {
+    await show([track('1'), track('2'), track('3'), track('4', { similar: true })]);
+    act(() => engine.jump(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(add.mock.calls[0][0].map((x: { title: string }) => x.title)).toEqual([
+      'song 1',
+      'song 2',
+      'song 3',
+    ]);
   });
 
   it('flows, and undo is the order it had', async () => {

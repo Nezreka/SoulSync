@@ -192,6 +192,7 @@ OPTED_IN = {
     "player.player_explore": A.PLAYBACK,
     "player.player_explore_seen": A.PLAYBACK,
     "player.artist_top_tracks": A.PLAYBACK,
+    "player.artist_on_playlists": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,
     # and from an album, an artist or a playlist

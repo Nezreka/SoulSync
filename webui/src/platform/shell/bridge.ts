@@ -90,6 +90,20 @@ function isVideoPageId(pageId: string): pageId is VideoPageId {
   return pageId.startsWith('video-');
 }
 
+/** the player's first page, before the manager's scripts are in: the profile
+ *  the page was sent for (app/player-first.ts). null for every other page, and
+ *  once the shell can say it itself */
+export function earlyShellContext(pathname: string): ShellContext | null {
+  const profile = window.SOULSYNC_PLAYER_FIRST ? window.SOULSYNC_BOOT_PROFILE : null;
+  if (!profile || getShellContext()) return null;
+  if (!/^\/player(\/|$)/.test(normalizeShellPath(pathname))) return null;
+  return {
+    // nothing in /player asks the bridge, and who does looks whether it's there
+    bridge: null as unknown as ShellBridge,
+    profile: { profileId: Number(profile.id), isAdmin: Boolean(profile.is_admin) },
+  };
+}
+
 export async function waitForShellContext(): Promise<ShellContext> {
   const currentContext = getShellContext();
   if (currentContext) return currentContext;

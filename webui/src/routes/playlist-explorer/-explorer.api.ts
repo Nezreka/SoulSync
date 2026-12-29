@@ -22,6 +22,9 @@ import type {
   MirroredPlaylist,
 } from './-explorer.types';
 
+/** the picker's list, which the route warms */
+export const EXPLORER_PLAYLISTS_QUERY_KEY = ['playlist-explorer', 'mirrored-playlists'];
+
 /**
  * _explorerLoadPlaylists (:50).
  *

@@ -4,34 +4,22 @@
  * goes back to the player, with now playing open.
  */
 
-import { useRouterState } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
-import { useLastSide } from '@/features/playback/one-at-a-time';
 import { useTranslation } from '@/i18n';
 
 import { current } from '../../-engine/queue';
 import { LONG_FORM } from '../../-engine/types';
 import { itemLine } from '../../-lib/missing-songs';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from '../icons';
-import { useWayBack } from '../manager-link';
 import { RetryImg } from '../retry-img';
 import { BackSecondsIcon, CloseIcon, ForwardSecondsIcon } from './icons';
 import s from './player-mini.module.css';
 import { usePlayerSync } from './presence';
 import { getEngine, usePlayer, useVideoOpen } from './use-player';
 
-export function PlayerMiniHost() {
-  useWayBack();
-  const last = useLastSide();
-  const inPlayer = useRouterState({
-    select: (r) => /^\/player(\/|$)/.test(r.location.pathname),
-  });
-  return last === 'player' && !inPlayer ? <PlayerMini /> : null;
-}
-
-function PlayerMini() {
+export function PlayerMini() {
   const { t } = useTranslation();
   const state = usePlayer();
   usePlayerSync();

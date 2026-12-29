@@ -13,6 +13,7 @@ import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
 import { usePlaysMissing } from '../-lib/missing-songs';
 import { fileQuality, ownedReleases } from '../-lib/music';
 import { albumSongs, isLibTrackOwned } from '../-lib/play-items';
+import { playlistHoldsCard } from '../-lib/playlists';
 import { sharePageLink } from '../-lib/share';
 import { SHARE_LINKS_PERMISSION } from '../-lib/share-links';
 import { albumMoreQuery, albumQuery, artistQuery, requestMusicTrack } from '../-player.api';
@@ -435,14 +436,7 @@ function AlbumPage() {
       {(albumMore.data?.featured_on.length ?? 0) > 0 ? (
         <CardRail
           title="Featured on your playlists"
-          cards={(albumMore.data?.featured_on ?? []).map((pl) => ({
-            key: `feat-pl-${pl.id}`,
-            title: pl.name,
-            subtitle: `${pl.matched_tracks} ${pl.matched_tracks === 1 ? 'track' : 'tracks'}`,
-            art: libraryThumb(pl.image_url) ?? remoteImage(pl.image_url),
-            href: `/player/music/playlist/${pl.id}`,
-            shape: 'square' as const,
-          }))}
+          cards={(albumMore.data?.featured_on ?? []).map(playlistHoldsCard)}
         />
       ) : null}
 

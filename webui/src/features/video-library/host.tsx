@@ -5,18 +5,15 @@
  * the page moves on; a second mount on the same element re-renders in place.
  */
 
-import type { ReactNode } from 'react';
-
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type ReactNode, Suspense, lazy } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import type { PageSlots } from './library-tab';
 import type { EpisodeListProps, TitleKind } from './types';
 
 import { createAppQueryClient } from '../../app/query-client';
-import { ChannelLibrary } from './channel-library';
-import { EpisodeList } from './episode-list';
 import { type PageCommand, sendCommand } from './library-store';
-import { LibraryTab, type PageSlots } from './library-tab';
 
 export interface VideoLibraryTabApi {
   mount: (
@@ -43,6 +40,12 @@ declare global {
   }
 }
 
+const ChannelLibrary = lazy(() =>
+  import('./channel-library').then((m) => ({ default: m.ChannelLibrary })),
+);
+const EpisodeList = lazy(() => import('./episode-list').then((m) => ({ default: m.EpisodeList })));
+const LibraryTab = lazy(() => import('./library-tab').then((m) => ({ default: m.LibraryTab })));
+
 const roots = new WeakMap<HTMLElement, Root>();
 
 // these islands mount outside the app's router, so they don't get its query
@@ -51,7 +54,11 @@ const roots = new WeakMap<HTMLElement, Root>();
 let islandQueryClient: QueryClient | null = null;
 function withQueries(node: ReactNode) {
   islandQueryClient ??= createAppQueryClient();
-  return <QueryClientProvider client={islandQueryClient}>{node}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={islandQueryClient}>
+      <Suspense fallback={null}>{node}</Suspense>
+    </QueryClientProvider>
+  );
 }
 
 export const videoLibraryTab: VideoLibraryTabApi = {

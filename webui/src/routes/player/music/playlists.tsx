@@ -116,7 +116,7 @@ function FlowBanner({ card }: { card: Card }) {
 }
 
 /** the new-playlist dialog: a name (and a description if you like) */
-export function NewPlaylist({
+function NewPlaylist({
   onClose,
   folder = null,
 }: {

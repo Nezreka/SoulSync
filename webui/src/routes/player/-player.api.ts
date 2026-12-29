@@ -1273,10 +1273,24 @@ export const topTracksQuery = (artistId: number) =>
     staleTime: 5 * MINUTE,
   });
 
+/** your playlists with songs an artist is on */
+export const artistPlaylistsQuery = (artistId: number) =>
+  queryOptions({
+    queryKey: ['player', 'playlists', 'with-artist', artistId],
+    queryFn: async () =>
+      (
+        await readJson<{ playlists: AlbumMorePlaylist[] }>(
+          apiClient.get(`player/music/artist/${artistId}/playlists`),
+        )
+      ).playlists,
+    staleTime: MINUTE,
+  });
+
 export interface AlbumMorePlaylist {
   id: number;
   name: string;
   image_url?: string | null;
+  cover_tiles?: string[];
   track_count: number;
   matched_tracks: number;
 }

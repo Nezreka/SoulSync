@@ -108,6 +108,49 @@ def featured_on_playlists(db: Any, album_id: int, profile_id: Optional[int]) -> 
     return out[:12]
 
 
+def playlists_with_artist(db: Any, artist_id: int, profile_id: int, limit: int = 12) -> List[Dict[str, Any]]:
+    """this profile's playlists with songs this artist is on, the ones with
+    most of them first. by name: a playlist keeps the names of its songs, also
+    of those that aren't here. a guest in the credit counts, another act whose
+    name only contains this one doesn't"""
+    from core.matching.artist_credit import split_names
+    from core.player.playlists import summary
+    from core.text.normalize import credit_name_key
+
+    with db._get_connection() as conn:
+        wanted = {credit_name_key(r[0]) for r in conn.execute(
+            """SELECT name FROM lib2_artists
+                WHERE COALESCE(canonical_artist_id, id) =
+                      (SELECT COALESCE(canonical_artist_id, id) FROM lib2_artists WHERE id = ?)""",
+            (int(artist_id),)) if r[0]} - {""}
+        if not wanted:
+            return []
+        rows = conn.execute(
+            """SELECT p.id, t.artist_name, COUNT(*)
+                 FROM mirrored_playlists p JOIN mirrored_playlist_tracks t ON t.playlist_id = p.id
+                WHERE p.profile_id = ? AND COALESCE(p.is_request_list, 0) = 0
+                GROUP BY p.id, t.artist_name""", (int(profile_id),)).fetchall()
+    # the same few names are on many playlists: each is read once
+    by_them: Dict[str, bool] = {}
+    songs: Dict[int, int] = {}
+    for playlist_id, credit, count in rows:
+        if credit not in by_them:
+            key = credit_name_key(credit)
+            by_them[credit] = key in wanted or (
+                any(name in key for name in wanted)
+                and any(credit_name_key(name) in wanted for name in split_names(credit)))
+        if by_them[credit]:
+            songs[int(playlist_id)] = songs.get(int(playlist_id), 0) + int(count)
+    out = []
+    for playlist_id, count in sorted(songs.items(), key=lambda x: (-x[1], x[0]))[:max(1, min(int(limit), 50))]:
+        p = db.get_mirrored_playlist(playlist_id)
+        if p:
+            shown = summary(p)
+            out.append({**{k: shown[k] for k in ("id", "name", "image_url", "cover_tiles", "track_count")},
+                        "matched_tracks": count})
+    return out
+
+
 def _same_genre(conn: Any, album_id: int, genre: str, cap: int) -> List[int]:
     """owned albums of ``genre``. every album begins looking somewhere else in
     the library (always the same place for the same album): from the top it was

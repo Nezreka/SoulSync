@@ -52,6 +52,8 @@
 - **coming soon.** an artist's page counts down to what's announced, and one click gets it on release day.
 - **other editions** of an album are a pick on its page.
 - **playlist folders**, and folders in folders. drag a playlist in.
+- **several songs at once.** tick songs in any list, then play them, queue them or put them on a playlist.
+- **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
 - **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
@@ -217,7 +219,8 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
 - **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
-- **the first page** loads 384 kb less. the guides come when you open help.
+- **the first page** is a third of its size, 1.6 mb instead of 4.8. every page is a file of its own now, and settings, help and the big windows come when you open them.
+- **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 0.9 seconds, it was 2.7.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.

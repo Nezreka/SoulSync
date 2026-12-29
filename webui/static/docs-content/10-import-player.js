@@ -209,7 +209,9 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 
 ![The queue list inside Now Playing](player-queue.jpg)
 
-**Changing what's next** in \`/player\`: open the queue in the bar at the bottom, or Up Next in full screen. Drag a song by its handle, or focus the handle, press Enter and move it with the arrow keys. The × takes a song out, **Clear** empties everything after the song that's playing, and **Flow order** sorts it by sound, key and tempo. A notice offers **Undo** after a removal, a clear or a new order. Songs you add go before the ones SoulSync added by itself to keep the music going.
+**Changing what's next** in \`/player\`: open the queue in the bar at the bottom, or Up Next in full screen. Drag a song by its handle, or focus the handle, press Enter and move it with the arrow keys. The × takes a song out, **Clear** empties everything after the song that's playing, and **Flow order** sorts it by sound, key and tempo. A notice offers **Undo** after a removal, a clear or a new order. Songs you add go before the ones SoulSync added by itself to keep the music going. **Save** keeps the queue as a playlist, without the songs that were only added to keep the music going.
+
+**Several songs at once**: every list of songs has **Select** in a song's menu, and a checkbox on each row while you point at it. Tick the ones you want, or hold Shift for a whole stretch, then play them, put them in the queue or add them to a playlist.
 
 **A playlist by sound**: pick **By sound** under Sort on a playlist's page and its songs follow each other by sound, key and tempo. A line says how many songs it could go by (songs that aren't in your library, or haven't been analysed yet, stay behind the song they're behind now). **Keep this order** makes it the playlist's own, for playlists you can edit.
 

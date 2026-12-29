@@ -5,11 +5,15 @@
  * window.SoulSyncActivityDrawer to open and close this.
  */
 
-import { useEffect, useState } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { Drawer, TABS, type Tab } from './drawer';
+import { FirstShown } from '@/platform/first-shown';
+
 import { pushActivity } from './live';
+import { TABS, type Tab } from './tabs';
+
+const Drawer = lazy(() => import('./drawer').then((m) => ({ default: m.Drawer })));
 
 const HOST_ID = 'soulsync-server-activity-root';
 export const READY_EVENT = 'ss:server-activity-ready';
@@ -51,7 +55,11 @@ export function ServerActivityHost() {
     state = { open, tab };
   }, [open, tab]);
 
-  return <Drawer open={open} tab={tab} onTab={setTab} onClose={() => setOpen(false)} />;
+  return (
+    <FirstShown when={open}>
+      <Drawer open={open} tab={tab} onTab={setTab} onClose={() => setOpen(false)} />
+    </FirstShown>
+  );
 }
 
 export function installDrawerApi(): void {

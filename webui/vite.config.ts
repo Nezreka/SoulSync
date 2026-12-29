@@ -1,12 +1,26 @@
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath } from 'vite';
+
+import { sharedFiles } from './chunks';
+
+const at = (file: string) => normalizePath(path.resolve(import.meta.dirname, file));
+const entries = {
+  main: at('src/app/main.tsx'),
+  // the screensaver alone, for the apps' web view (/player/screensaver-embed)
+  embed: at('src/screensaver-embed/main.tsx'),
+  // a one-time share link's page: the player alone (/share/<token>)
+  share: at('src/share/main.tsx'),
+  // the desktop app's mini player beside the clock (/player/mini)
+  mini: at('src/mini/main.tsx'),
+};
 
 export default defineConfig(({ command }) => ({
   plugins: [
     tanstackRouter({
       target: 'react',
+      autoCodeSplitting: command === 'build',
     }),
     react(),
   ],
@@ -35,15 +49,8 @@ export default defineConfig(({ command }) => ({
     emptyOutDir: true,
     manifest: true,
     rolldownOptions: {
-      input: [
-        path.resolve(import.meta.dirname, 'src/app/main.tsx'),
-        // the screensaver alone, for the apps' web view (/player/screensaver-embed)
-        path.resolve(import.meta.dirname, 'src/screensaver-embed/main.tsx'),
-        // a one-time share link's page: the player alone (/share/<token>)
-        path.resolve(import.meta.dirname, 'src/share/main.tsx'),
-        // the desktop app's mini player beside the clock (/player/mini)
-        path.resolve(import.meta.dirname, 'src/mini/main.tsx'),
-      ],
+      input: Object.values(entries),
+      output: { codeSplitting: { groups: sharedFiles(entries) } },
     },
   },
 }));

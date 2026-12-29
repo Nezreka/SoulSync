@@ -12,17 +12,14 @@
  *   - who is looking, which page, the admin status poll, the version
  */
 
-import { useEffect } from 'react';
+import { lazy, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { FirstShown } from '@/platform/first-shown';
+
 import { getHealth, getStatus, getUpdateInfo, mergeStatus, statusFromHealth } from './api';
-import { currentPageId, viewerIsAdmin } from './page';
-import { installReleaseModal } from './release-modal';
-import { installReleaseNotes } from './release-notes';
-import { closePalette, isPaletteOpen, openPalette } from './search/palette';
-import { BUTTON_ID, HelpSheet, PHONE_QUERY } from './sheet';
+import { BUTTON_ID, currentPageId, PHONE_QUERY, viewerIsAdmin } from './page';
 import { needsAdmin, useHelpStore } from './store';
-import { installTours } from './tours/index';
 import { isViewId } from './views';
 
 const HOST_ID = 'soulsync-help-root';
@@ -31,6 +28,52 @@ const PROFILE_EVENT = 'ss:webui-profile-context-changed';
 /** the admin status refresh; opening the sheet also refreshes it */
 export const STATUS_POLL_MS = 120_000;
 const PAGE_WATCH_MS = 400;
+
+// ── the big part ────────────────────────────────────────────────────────
+
+type Rest = typeof import('./rest');
+let rest: Rest | null = null;
+let restOnItsWay: Promise<Rest> | null = null;
+
+/** the sheet, the search, the release notes and the tours: fetched once */
+export function helpRest(): Promise<Rest> {
+  restOnItsWay ??= import('./rest').then(
+    (m) => {
+      m.installRest();
+      rest = m;
+      return m;
+    },
+    (error: unknown) => {
+      // not kept: the next try asks again
+      restOnItsWay = null;
+      throw error;
+    },
+  );
+  return restOnItsWay;
+}
+
+const HelpSheet = lazy(() => helpRest().then((m) => ({ default: m.HelpSheet })));
+
+/** the version button and the first music card reach these from any page */
+function installStandIns(): void {
+  window.SoulSyncReleaseModal ??= {
+    open: (options) =>
+      void helpRest()
+        .then(() => window.SoulSyncReleaseModal?.open(options))
+        .catch(() => window.showToast?.('Failed to load version information', 'error')),
+    close: () => {},
+    isOpen: () => false,
+  };
+  window.SoulSyncTours ??= {
+    start: (id) => {
+      void helpRest().then(() => window.SoulSyncTours?.start(id));
+      return true;
+    },
+    list: () => [],
+    running: () => false,
+    end: () => {},
+  };
+}
 
 // ── the button ──────────────────────────────────────────────────────────
 
@@ -159,9 +202,9 @@ export function onGlobalKey(event: KeyboardEvent): void {
     event.preventDefault();
     // the palette, from anywhere; Ctrl K again closes it. with the sheet open
     // the same search is its own field, and another modal keeps the keys
-    if (isPaletteOpen()) closePalette();
+    if (rest?.isPaletteOpen()) rest.closePalette();
     else if (store.open) store.openSheet(undefined, { focusSearch: true });
-    else if (!otherModalOpen()) openPalette();
+    else if (!otherModalOpen()) void helpRest().then((m) => m.openPalette());
     return;
   }
   // the sheet's own Esc handles focus inside it; this is Esc from the page beside it
@@ -233,7 +276,11 @@ export function HelpHost() {
     return () => clearInterval(timer);
   }, [open]);
 
-  return <HelpSheet />;
+  return (
+    <FirstShown when={open}>
+      <HelpSheet />
+    </FirstShown>
+  );
 }
 
 export function installHelpApi(): void {
@@ -253,11 +300,7 @@ export function mountHelpHost(): void {
   el.id = HOST_ID;
   // after the floating buttons, so the shared top layer puts the sheet over them on a phone
   document.body.appendChild(el);
-  // the version button opens the release modal, and a page's "Tour: ..." row
-  // needs the tours offered, before anyone opens the sheet
-  installReleaseNotes();
-  installReleaseModal();
-  installTours();
+  installStandIns();
   installHelpApi();
   installHelpKeys();
   createRoot(el).render(<HelpHost />);
