@@ -494,6 +494,9 @@ textarea.vce-input { resize: vertical; min-height: 58px; }
     backdrop-filter: blur(10px);
 }
 
+.vce-said { flex: 1 1 220px; align-self: center; font-size: 13px; color: var(--ink-2); }
+.vce-said--err { color: var(--danger); }
+
 /* ── toast ───────────────────────────────────────────────────────────────── */
 .vce-toast {
     position: fixed; bottom: 26px; left: 50%; transform: translate(-50%, 20px); z-index: 9500;

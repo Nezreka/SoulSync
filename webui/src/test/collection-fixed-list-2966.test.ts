@@ -18,9 +18,11 @@ beforeEach(() => {
     const path = String(url).replace('/api/video/collections', '');
     if (init?.body) sent.push({ path, body: JSON.parse(String(init.body)) });
     const body =
-      path === '/5'
-        ? { ok: true, collection: { id: 5, name: 'Aliens', kind: 'list', definition } }
-        : { ok: true, count: 0, sample: [], collections: [], fields: [] };
+      path === '/5/sync'
+        ? { ok: true, skipped: 'unchanged', total: 8, missing: Array(32).fill({}), wishlisted: 0 }
+        : path === '/5'
+          ? { ok: true, collection: { id: 5, name: 'Aliens', kind: 'list', definition } }
+          : { ok: true, count: 0, sample: [], collections: [], fields: [] };
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
   });
   new Function(JS)();
@@ -78,4 +80,16 @@ it('shows the one library it keeps to, through a change of source, and lets it g
   box.click();
   // '' and not gone: the server puts a mark back that a save leaves out
   expect(await previewed()).toMatchObject({ server_library: '' });
+});
+
+it('what a sync did stays by its button', async () => {
+  definition = { source: 'tmdb_list', list_id: 5 };
+  await edit();
+  document.querySelector<HTMLButtonElement>('[data-act="syncnow"]')!.click();
+  const said = document.querySelector<HTMLElement>('[data-said]')!;
+  await vi.waitFor(() => expect(said.textContent).toContain('Synced'));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(said.textContent).toBe(
+    'Synced, nothing to change · 8 titles in it · 32 titles on the list not in your library',
+  );
 });

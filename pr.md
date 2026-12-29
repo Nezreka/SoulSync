@@ -64,6 +64,8 @@
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
 - **continue watching** has one card a show again. a title you left in its credits is finished, and doesn't sit there for good.
 - **move from kometa (#2966).** a tab in the kometa review pairs every collection on your plex with something soulsync can follow, says what each one gains, and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
+- **imdb doesn't let programs read its lists any more.** soulsync says so now instead of calling them empty, and offers tmdb's films for marvel, star wars, star trek, x-men, alien and predator, and fast & furious (#2966).
+- **what a sync did stays on the page** next to sync now, and after put back you're taken to the line that says it worked (#2966).
 - **christmas music has a channel**, and so do hanukkah, new year's, valentine's, st. patrick's, the fourth of july and halloween when you have 12 songs for them. every holiday film channel has one for kids, pg and under.
 - **a film that's also in your 4k library** doesn't stop its collection from syncing.
 - episode counts leave the specials out (#3031), and converted films show picture subtitles from the first second.

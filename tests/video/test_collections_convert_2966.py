@@ -226,6 +226,30 @@ def test_what_cannot_be_followed_is_refused_before_anything_changes(db, kind, bo
     assert plex.writes == [] and db.list_collection_definitions() == []
 
 
+def _imdb_says_no(source, ref):
+    from core.video.collections.list_sources import ListRefused
+    if source.startswith("imdb"):
+        raise ListRefused("IMDb doesn't let SoulSync read its lists right now")
+    return [{"tmdb_id": n} for n in (1, 2, 3, 4)]
+
+
+def test_a_refused_list_is_called_that_and_its_universe_is_offered(db):
+    """imdb turned programs away, and "its list is empty" sent people looking
+    for a mistake of their own"""
+    _aliens(db)
+    plex = _library(db, Plex(sw={"name": "Star Wars Universe", "members": ["m1", "m2"]},
+                             none={"name": "Date night", "members": ["m1", "m50"]}))
+    item = {"kind": "list", "definition": {"source": "imdb_list", "url": "https://www.imdb.com/list/ls501373412/"}}
+    p = convert.plan_one(db, plex, {"server_id": "sw", **item}, fetcher=_imdb_says_no)
+    assert p["ok"] and p["definition"]["source"] == "tmdb_union" and p["definition"]["collections"] == [10, 1797552]
+    assert p["instead"].startswith("IMDb doesn't let") and "TMDB" in p["label"]
+    p = convert.plan_one(db, plex, {"server_id": "none", **item}, fetcher=_imdb_says_no)
+    assert not p["ok"] and p["error"] == "IMDb doesn't let SoulSync read its lists right now"
+    # and one that is moved with the refused list anyway stays what it was
+    r = _put(db, plex, "sw", item, _imdb_says_no)
+    assert not r["ok"] and "IMDb" in r["error"] and plex.writes == []
+
+
 def test_a_list_with_nothing_in_the_library_is_refused_before_anything_changes(db):
     _aliens(db)
     plex = _library(db, Plex(k1={"members": ["m1"]}))

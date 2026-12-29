@@ -1065,7 +1065,7 @@ YouTube grabs use their own separate quality selector rather than the movie/TV l
 
 - **tmdb_list** — a public TMDB list id
 - **tmdb_chart** — a living chart (trending_movies, top_shows, …)
-- **imdb_list** — an IMDb list id
+- **imdb_list** — an IMDb list id. IMDb has stopped letting programs read its lists, so these find nothing until it does again. The same list on TMDB or MDBList works
 - **plex_watchlist** — your Plex account's watchlist
 
 ## Setting one up
@@ -1077,7 +1077,7 @@ YouTube grabs use their own separate quality selector rather than the movie/TV l
 :::
 
 > [!TIP]
-> Import lists are a great way to share curation duties: let a partner maintain an IMDb list and your library fills itself in.
+> Import lists are a great way to share curation duties: let a partner maintain a TMDB list and your library fills itself in.
 
 There's no per-list schedule — syncing runs through the **Sync Import Lists** automation block, so you decide the cadence with an automation on a schedule. Import-list configuration is admin-only.
 `

@@ -455,3 +455,24 @@ def test_imdb_map_table_upgrades_from_id_only_shape(tmp_path):
     assert db.get_imdb_tmdb("tt2")["movie_poster"] == "https://img/22.jpg"
     old = db.get_imdb_tmdb("tt1")                        # pre-upgrade row intact
     assert old["movie"] == 11 and old["movie_poster"] is None
+
+
+def test_imdb_saying_no_is_not_an_empty_list_and_it_is_left_in_peace(monkeypatch):
+    import requests
+
+    from core.video.collections import list_sources as ls
+    asked = []
+
+    class No:
+        status_code = 403
+
+    monkeypatch.setattr(ls, "_imdb_said_no", [])
+    monkeypatch.setattr(requests, "post", lambda *a, **k: asked.append(1) or No())
+    monkeypatch.setattr(ls, "_COMMUNITY_CACHE", {})
+    fetch = ls.build_list_fetcher(None, engine_factory=lambda: object())
+    for kind in ("movie", "show"):
+        for url in ("ls1234567", "ls7654321"):
+            res = resolve_collection(None, {"media_type": kind, "kind": "list",
+                                            "definition": {"source": "imdb_list", "url": url}}, list_fetcher=fetch)
+            assert not res.ok and res.refused and "IMDb doesn't let" in res.error
+    assert len(asked) == 1

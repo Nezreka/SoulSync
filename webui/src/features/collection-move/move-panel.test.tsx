@@ -183,6 +183,32 @@ it('moves what was chosen the way that was chosen, says how it went, and puts it
   expect(changed).toHaveBeenCalledTimes(2);
 });
 
+it('says when a list can’t be had, and what it would follow instead', async () => {
+  const { posts } = server({
+    plan: [
+      plan('1', {
+        definition: { source: 'tmdb_union', collections: [10] },
+        label: 'Star Wars films on TMDB',
+        instead: 'IMDb doesn’t let SoulSync read its lists right now',
+      }),
+    ],
+    convert: [{ ok: true, server_id: '1', name: 'C1' }],
+  });
+  show([item('1', { label: 'IMDb list', ranked: true })]);
+  await check();
+  await screen.findByText(/It would follow Star Wars films on TMDB instead/);
+  expect(screen.queryByText('IMDb list')).toBeNull();
+  // somebody has to want that
+  expect(box('C1').checked).toBe(false);
+  fireEvent.click(box('C1'));
+  fireEvent.click(screen.getByRole('button', { name: /^Move/ }));
+  await waitFor(() => expect(posts.at(-1)![0]).toBe(''));
+  expect((posts.at(-1)![1].items as object[])[0]).toMatchObject({
+    definition: { source: 'tmdb_union', collections: [10] },
+    ranked: false,
+  });
+});
+
 it('asks about the ones that came later too, and keeps what it knew', async () => {
   const { posts } = server({ plan: [plan('1')] });
   const { rerender } = show([item('1')]);
