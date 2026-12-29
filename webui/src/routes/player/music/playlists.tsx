@@ -425,6 +425,18 @@ function PlaylistsPage() {
               <span>New folder</span>
             </button>
           ) : null}
+          {mine && !open && kind !== 'shared' ? (
+            <button
+              type="button"
+              className={`${s.btn} ${f.newFolder}`}
+              aria-label="Add by link"
+              onClick={() => setAdding(true)}
+              data-nav
+            >
+              <LinkIcon />
+              <span>Add by link</span>
+            </button>
+          ) : null}
           {kind === 'shared' ? (
             <button type="button" className={s.btnPrimary} onClick={() => setAdding(true)} data-nav>
               <LinkIcon />

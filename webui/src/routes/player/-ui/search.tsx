@@ -58,6 +58,7 @@ import {
 } from '../-player.api';
 import { SearchIcon } from './icons';
 import { PlayerLink } from './kit';
+import { openAddByLink } from './music/add-by-link-host';
 import { tuneIn } from './playback/tuner';
 import { playItems } from './playback/use-player';
 import s from './player.module.css';
@@ -1123,6 +1124,20 @@ export function Search() {
                           }}
                         >
                           Open album
+                        </button>
+                      ) : null}
+                      {resolvedLink.from_link ? (
+                        <button
+                          type="button"
+                          className={s.searchLinkBtn}
+                          data-primary="true"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            openAddByLink(raw);
+                            close();
+                          }}
+                        >
+                          Make a playlist
                         </button>
                       ) : null}
                       {resolvedLink.actions?.wishlist ? (

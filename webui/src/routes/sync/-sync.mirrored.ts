@@ -144,6 +144,8 @@ export const MIRRORED_SOURCE_ICONS: Readonly<Record<string, string>> = {
   file: '📄',
   // newpipe playlists are youtube videos, so they wear youtube's mark
   newpipe: '▶',
+  setlistfm: '🎤',
+  road_trip: '🚗',
 };
 
 export function mirroredSourceIcon(source: string | null | undefined): string {
@@ -169,6 +171,8 @@ export const MIRRORED_DETAIL_SOURCE_ICONS: Readonly<Record<string, string>> = {
   qobuz: '♫',
   soulsync: '♥',
   newpipe: '▶',
+  setlistfm: '🎤',
+  road_trip: '🚗',
 };
 
 /** Same keys; an unlisted source falls back to its RAW name (1089). */
@@ -182,6 +186,8 @@ export const MIRRORED_DETAIL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   qobuz: 'Qobuz',
   soulsync: 'SoulSync',
   newpipe: 'NewPipe',
+  setlistfm: 'setlist.fm',
+  road_trip: 'Road trip',
 };
 
 export function mirroredDetailSourceIcon(source: string): string {

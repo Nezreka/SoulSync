@@ -548,6 +548,8 @@ SOURCE_LABELS = {
     "soulsync_mix": "SoulSync mix",
     "newpipe": "NewPipe playlist",
     "shared": "Shared playlist",
+    "setlistfm": "Setlist",
+    "road_trip": "Road trip",
 }
 
 

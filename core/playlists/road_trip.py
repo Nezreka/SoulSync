@@ -1,413 +1,486 @@
-"""Road Trip playlist generator (zero API keys, 100% open data).
+"""a playlist as long as a drive, with music from the towns on the way.
 
-Turns a Google Maps directions URL (including ``maps.app.goo.gl`` short links)
-into a drive-duration-matched playlist of songs tied to towns and local artists
-along the route using OpenStreetMap (Valhalla/OSRM + Nominatim), Wikidata
-SPARQL, and MusicBrainz.
+paste a google maps directions link. the drive is worked out on openstreetmap's
+public servers, wikidata knows which artists come from the towns along it, and
+deezer's charts what they're known for. nothing here needs a key.
+
+the route can start at someone's front door, so it's treated that way: it goes
+to openstreetmap (the page says so before you ask), and nowhere else. wikidata
+only gets points along the road, nothing is logged, and neither the link nor an
+address is kept: the playlist remembers the two towns and how long it takes.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import unquote, urlparse
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import parse_qs, unquote_plus, urljoin, urlparse
 
 import requests
 
+from core import outage
+from core.discovery.nearby_shows import km_between
 from utils.logging_config import get_logger
 
 logger = get_logger("playlists.road_trip")
 
 VALHALLA_URL = "https://valhalla1.openstreetmap.de/route"
 OSRM_URL = "https://routing.openstreetmap.de/routed-car/route/v1/driving"
-NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-WIKIDATA_SPARQL_URL = "https://query.wikidata.org/sparql"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org"
+WIKIDATA_URL = "https://query.wikidata.org/sparql"
+UA = {"User-Agent": "SoulSync (road trips)", "Accept": "application/json"}
+
+MAX_STOPS = 10
+MAX_ANCHORS = 16         # points along the road we ask about
+MAX_ARTISTS = 48
+SONGS_PER_ARTIST = 8
+TOWN_SONGS = 12          # towns whose name we look for in song titles
+PER_TOWN = 4             # artists from one town, so a big city isn't the whole drive
+NOMINATIM_GAP = 1.1      # its rule is one question a second
+LANDS_WITHIN_S = 60      # how close to the drive's length it should end
+
+_nominatim_gate = threading.Lock()
+_nominatim_next = [0.0]
 
 _COORD_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
-_SHORT_MAPS_HOSTS = frozenset({"maps.app.goo.gl", "goo.gl"})
-_MAPS_HOSTS = frozenset({
-    "google.com", "www.google.com", "maps.google.com", "maps.app.goo.gl", "goo.gl",
-})
+_GOOGLE_RE = re.compile(r"^(?:www\.|maps\.)?google\.(?:com|[a-z]{2,3})(?:\.[a-z]{2})?$")
+_SHORT_HOSTS = ("maps.app.goo.gl", "goo.gl")
+_TOWN_KEYS = ("city", "town", "village", "municipality", "hamlet", "suburb", "county", "state", "country")
+
+
+class TripError(ValueError):
+    """what went wrong, in words for the page"""
+
+
+NO_ROUTE = "That link has no start and end. In Google Maps, open the directions and share those."
+NO_START = ("That route starts at \"Your location\", which only your phone knows. "
+            "Type in where you start, and share it again.")
+MAPS_DOWN = "The map service didn't answer. Try again in a moment."
+NO_ROAD = "There's no road between those places."
+NO_MUSIC = "Couldn't find any artists from the towns on that drive."
 
 
 @dataclass(frozen=True)
-class RoadTripCandidate:
+class Song:
     title: str
     artist: str
     duration_s: float
-    route_fraction: float  # 0.0 (origin) .. 1.0 (destination)
+    at: float                    # how far along the drive it belongs, 0 to 1
     place: str = ""
-    reason: str = ""
-    recording_mbid: str = ""
-    artist_mbid: str = ""
+    why: str = ""
     popularity: float = 0.5
+    album: str = ""
+    image_url: str = ""
 
 
-def is_google_maps_directions_url(url: str) -> bool:
+# ── the link ────────────────────────────────────────────────────────────────
+
+def _parsed(url: Any):
     raw = str(url or "").strip()
-    if not raw:
-        return False
-    if "://" not in raw:
-        raw = f"https://{raw}"
+    if not raw or re.search(r"\s", raw):
+        return None
     try:
-        parsed = urlparse(raw)
+        got = urlparse(raw if "://" in raw else f"https://{raw}")
+        return got if got.scheme in ("http", "https") and got.hostname else None
     except ValueError:
+        return None
+
+
+def _is_short(got) -> bool:
+    host = got.hostname.lower()
+    return host == "maps.app.goo.gl" or (host == "goo.gl" and got.path.startswith("/maps"))
+
+
+def is_directions_link(url: Any) -> bool:
+    got = _parsed(url)
+    if got is None:
         return False
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if host in _SHORT_MAPS_HOSTS:
-        return host == "maps.app.goo.gl" or parsed.path.startswith("/maps")
-    if host.endswith(".google.com") or host in _MAPS_HOSTS:
-        return "/maps/dir/" in parsed.path
-    return False
+    if _is_short(got):
+        return True
+    if not _GOOGLE_RE.match(got.hostname.lower()):
+        return False
+    asked = parse_qs(got.query)
+    return "/maps/dir" in got.path or ("daddr" in asked and got.path.startswith("/maps")) or (
+        "daddr" in asked and got.hostname.lower().startswith("maps."))
 
 
-def expand_short_maps_url(url: str, *, timeout: int = 8) -> str:
-    raw = str(url or "").strip()
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if host not in _SHORT_MAPS_HOSTS:
-        return raw
-    resp = requests.get(
-        raw,
-        allow_redirects=True,
-        headers={"User-Agent": "SoulSync/3.7"},
-        timeout=timeout,
-    )
-    return str(resp.url or raw)
+def expand(url: str, *, get: Callable[..., Any] = None) -> str:
+    """the long link behind a shared one. it only ever follows google"""
+    get = get or requests.get
+    for _hop in range(5):
+        got = _parsed(url)
+        if got is None:
+            raise TripError(NO_ROUTE)
+        host = got.hostname.lower()
+        if host == "consent.google.com":        # europe: the real one is in the question
+            url = (parse_qs(got.query).get("continue") or [""])[0]
+            continue
+        if _GOOGLE_RE.match(host):
+            return got.geturl()
+        if host not in _SHORT_HOSTS:
+            raise TripError(NO_ROUTE)
+        try:
+            answer = get(got.geturl(), allow_redirects=False, headers=UA, timeout=8)
+        except requests.RequestException:
+            raise TripError("Google didn't open that link. Try again in a moment.") from None
+        nxt = (answer.headers or {}).get("Location")
+        if not nxt:
+            raise TripError(NO_ROUTE)
+        url = urljoin(got.geturl(), nxt)
+    raise TripError(NO_ROUTE)
 
 
-def parse_google_maps_waypoints(url: str) -> List[str]:
-    """Extract ordered origin/stop/destination tokens from a Google Maps ``/maps/dir/`` URL."""
-    raw = str(url or "").strip()
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    path = parsed.path or ""
-    marker = "/maps/dir/"
-    idx = path.find(marker)
-    if idx < 0:
+def stops(url: str) -> List[str]:
+    """where the drive starts, stops and ends, as the link has them"""
+    got = _parsed(url)
+    if got is None:
         return []
-    tail = path[idx + len(marker):]
-    waypoints: List[str] = []
-    for seg in tail.split("/"):
-        cleaned = unquote(seg).replace("+", " ").strip()
-        if not cleaned or cleaned.startswith("@") or cleaned.startswith("data="):
+    asked = parse_qs(got.query, keep_blank_values=True)
+    one = lambda key: (asked.get(key) or [""])[0].strip()  # noqa: E731
+    if one("daddr") or one("destination"):
+        begin = one("saddr") or one("origin")
+        ends = [x.strip() for x in re.split(r"\s+to:", one("daddr"))] if one("daddr") else []
+        via = [x.strip() for x in one("waypoints").split("|")]
+        if not begin:
+            raise TripError(NO_START)
+        return [x for x in [begin, *via, *ends, one("destination")] if x]
+    _, found, tail = got.path.partition("/maps/dir/")
+    if not found:
+        return []
+    out: List[str] = []
+    for i, part in enumerate(tail.split("/")):
+        word = unquote_plus(part).strip()
+        if word.startswith("@") or word.startswith("data="):
             break
-        waypoints.append(cleaned)
-    return waypoints
-
-
-def _geocode_waypoint(token: str, *, timeout: int = 8) -> Optional[Tuple[float, float, str]]:
-    m = _COORD_RE.match(token)
-    if m:
-        lat, lon = float(m.group(1)), float(m.group(2))
-        if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
-            return (lat, lon, token)
-    resp = requests.get(
-        NOMINATIM_URL,
-        params={"q": token, "format": "json", "limit": 1},
-        headers={"User-Agent": "SoulSync/3.7"},
-        timeout=timeout,
-    )
-    if resp.status_code != 200:
-        return None
-    rows = resp.json() or []
-    if not rows:
-        return None
-    top = rows[0]
-    return (float(top["lat"]), float(top["lon"]), str(top.get("display_name") or token).split(",")[0])
-
-
-def decode_polyline(encoded: str, *, precision: int = 6) -> List[Tuple[float, float]]:
-    """Decode a Valhalla (precision=6) or OSRM/Google (precision=5) polyline."""
-    scale = 10 ** precision
-    coords: List[Tuple[float, float]] = []
-    index = 0
-    lat = 0
-    lon = 0
-    length = len(encoded)
-    while index < length:
-        for is_lon in (False, True):
-            shift = 0
-            result = 0
-            while index < length:
-                b = ord(encoded[index]) - 63
-                index += 1
-                result |= (b & 0x1F) << shift
-                shift += 5
-                if b < 0x20:
-                    break
-            delta = ~(result >> 1) if (result & 1) else (result >> 1)
-            if is_lon:
-                lon += delta
-            else:
-                lat += delta
-        coords.append((lat / scale, lon / scale))
-    return coords
-
-
-def sample_route_points(points: Sequence[Tuple[float, float]], *, max_points: int = 80) -> List[Tuple[float, float, float]]:
-    """Sample up to ``max_points`` evenly spaced ``(lat, lon, route_fraction)`` tuples."""
-    if not points:
-        return []
-    if len(points) == 1:
-        return [(points[0][0], points[0][1], 0.0)]
-    count = min(max(2, max_points), len(points))
-    out: List[Tuple[float, float, float]] = []
-    last = len(points) - 1
-    for i in range(count):
-        frac = i / (count - 1)
-        idx = round(frac * last)
-        lat, lon = points[idx]
-        out.append((lat, lon, frac))
+        if i == 0 and (not word or word.lower() == "my location"):
+            raise TripError(NO_START)
+        if word:
+            out.append(word)
     return out
 
 
-def route_waypoints(coords: Sequence[Tuple[float, float]], *, timeout: int = 15) -> Tuple[float, List[Tuple[float, float]]]:
-    """Compute ``(duration_seconds, polyline_points)`` via Valhalla with OSRM fallback."""
-    if len(coords) < 2:
-        raise ValueError("At least two route waypoints are required")
+# ── the drive ───────────────────────────────────────────────────────────────
+
+def _maps(method: str, url: str, **kw) -> Any:
+    """one answer from openstreetmap, None when it knows nothing. the log never
+    says which question failed: the address is in it"""
     try:
-        body = {
-            "locations": [{"lat": lat, "lon": lon} for lat, lon in coords],
-            "costing": "auto",
-        }
-        resp = requests.post(
-            VALHALLA_URL,
-            json=body,
-            headers={"User-Agent": "SoulSync/3.7"},
-            timeout=timeout,
-        )
-        if resp.status_code == 200:
-            trip = (resp.json() or {}).get("trip") or {}
-            duration_s = float((trip.get("summary") or {}).get("time") or 0.0)
-            pts: List[Tuple[float, float]] = []
-            for leg in trip.get("legs") or []:
-                shape = leg.get("shape") or ""
-                if shape:
-                    pts.extend(decode_polyline(shape, precision=6))
-            if duration_s > 0 and pts:
-                return duration_s, pts
-    except requests.RequestException as exc:
-        logger.debug("Valhalla route failed, trying OSRM: %s", exc)
+        answer = outage.call("openstreetmap", getattr(requests, method), url, headers=UA, timeout=15, **kw)
+        if answer.status_code == 200:
+            return answer.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.debug("a map lookup failed: %s", type(exc).__name__)
+        raise TripError(MAPS_DOWN) from None
+    if answer.status_code == 429 or answer.status_code >= 500:
+        raise TripError(MAPS_DOWN)
+    return None
 
-    coord_str = ";".join(f"{lon:.5f},{lat:.5f}" for lat, lon in coords)
-    resp = requests.get(
-        f"{OSRM_URL}/{coord_str}",
-        params={"overview": "full", "geometries": "polyline"},
-        headers={"User-Agent": "SoulSync/3.7"},
-        timeout=timeout,
-    )
-    if resp.status_code != 200:
-        raise RuntimeError(f"Route lookup failed (HTTP {resp.status_code})")
-    routes = (resp.json() or {}).get("routes") or []
+
+def _nominatim(what: str, **params) -> Any:
+    with _nominatim_gate:           # one at a time, whoever asks
+        wait = _nominatim_next[0] - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _nominatim_next[0] = time.monotonic() + NOMINATIM_GAP
+        return _maps("get", f"{NOMINATIM_URL}/{what}", params={**params, "format": "jsonv2", "addressdetails": 1})
+
+
+def _town(found: Any) -> str:
+    where = (found or {}).get("address") if isinstance(found, dict) else None
+    return next((str(where[k]) for k in _TOWN_KEYS if where.get(k)), "") if isinstance(where, dict) else ""
+
+
+def locate(stop: str) -> Optional[Tuple[float, float, str]]:
+    """a stop as a point, and the town it's in (never the address)"""
+    typed = _COORD_RE.match(stop)
+    if typed:
+        lat, lon = float(typed.group(1)), float(typed.group(2))
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        return lat, lon, _town(_nominatim("reverse", lat=lat, lon=lon, zoom=10))
+    rows = _nominatim("search", q=stop, limit=1)
+    try:
+        return float(rows[0]["lat"]), float(rows[0]["lon"]), _town(rows[0])
+    except (TypeError, KeyError, IndexError, ValueError):
+        return None
+
+
+def decode_polyline(encoded: str, precision: int) -> List[Tuple[float, float]]:
+    out, at, here = [], 0, [0, 0]
+    while at < len(encoded):
+        for axis in (0, 1):
+            shift = value = 0
+            while at < len(encoded):
+                byte = ord(encoded[at]) - 63
+                at += 1
+                value |= (byte & 0x1F) << shift
+                shift += 5
+                if byte < 0x20:
+                    break
+            here[axis] += ~(value >> 1) if value & 1 else value >> 1
+        out.append((here[0] / 10 ** precision, here[1] / 10 ** precision))
+    return out
+
+
+def drive(points: Sequence[Tuple[float, float]]) -> Tuple[float, List[Tuple[float, float]]]:
+    """(seconds, the road). valhalla first, osrm when it's busy"""
+    try:
+        answer = _maps("post", VALHALLA_URL, json={
+            "locations": [{"lat": lat, "lon": lon} for lat, lon in points], "costing": "auto",
+            "directions_type": "none"})
+    except TripError:
+        answer = None
+    trip = (answer or {}).get("trip") if isinstance(answer, dict) else None
+    if trip:
+        road = [p for leg in trip.get("legs") or [] for p in decode_polyline(leg.get("shape") or "", 6)]
+        seconds = float((trip.get("summary") or {}).get("time") or 0)
+        if road and seconds > 0:
+            return seconds, road
+    answer = _maps("get", f"{OSRM_URL}/" + ";".join(f"{lon:.5f},{lat:.5f}" for lat, lon in points),
+                   params={"overview": "full", "geometries": "polyline"})
+    routes = (answer or {}).get("routes") or []
     if not routes:
-        raise RuntimeError("No driving route found between waypoints")
-    best = routes[0]
-    return float(best.get("duration") or 0.0), decode_polyline(str(best.get("geometry") or ""), precision=5)
+        raise TripError(NO_ROAD)
+    return float(routes[0].get("duration") or 0), decode_polyline(str(routes[0].get("geometry") or ""), 5)
 
 
-def schedule_road_trip(
-    candidates: Sequence[RoadTripCandidate],
-    drive_duration_s: float,
-    *,
-    max_tracks: int = 200,
-) -> List[RoadTripCandidate]:
-    """Greedy cost-function scheduler matching tracks to route progress and total drive length.
+def anchors(road: Sequence[Tuple[float, float]]) -> Tuple[List[Tuple[float, float, float]], float]:
+    """evenly spaced points along the road as (lat, lon, how far along), and how
+    many km around each one to look"""
+    if not road:
+        return [], 0.0
+    gone = [0.0]
+    for a, b in zip(road, road[1:], strict=False):
+        gone.append(gone[-1] + km_between(a[0], a[1], b[0], b[1]))
+    total = gone[-1]
+    count = min(MAX_ANCHORS, max(2, math.ceil(total / 20) + 1)) if total > 5 else 1
+    out, at = [], 0
+    for i in range(count):
+        want = total * i / (count - 1) if count > 1 else 0.0
+        while at < len(gone) - 1 and gone[at] < want:
+            at += 1
+        out.append((road[at][0], road[at][1], want / total if total else 0.0))
+    apart = total / (count - 1) if count > 1 else 0.0
+    return out, min(30.0, max(10.0, apart * 0.6))
 
-    Walks from ``elapsed = 0`` to ``drive_duration_s``. At each step picks the
-    unused track minimizing route-position lag + artist-repeat penalty + end-of-
-    drive overshoot penalty (landing cleanly within ~1-2 minutes of the drive).
-    """
-    target_s = max(60.0, float(drive_duration_s or 0.0))
-    pool = [c for c in candidates if c.title and c.artist and c.duration_s > 15.0]
-    if not pool:
+
+# ── who comes from there ────────────────────────────────────────────────────
+
+_FROM_HERE = """SELECT ?place ?placeLabel ?artistLabel ?links WHERE {
+  { SELECT ?place ?artist ?links WHERE {
+      SERVICE wikibase:around {
+        ?place wdt:P625 ?where .
+        bd:serviceParam wikibase:center "Point(%.3f %.3f)"^^geo:wktLiteral .
+        bd:serviceParam wikibase:radius "%.0f" .
+      }
+      ?place wdt:P1082 ?people . FILTER(?people >= 1000)
+      ?artist (wdt:P740|wdt:P19) ?place ; wdt:P434 ?mbid ; wikibase:sitelinks ?links .
+    } ORDER BY DESC(?links) LIMIT 80 }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
+}"""
+
+
+def _from_here(lat: float, lon: float, km: float) -> List[Dict[str, Any]]:
+    """[{artist, place, links}] formed or born around a point, best known first"""
+    try:
+        answer = outage.call("wikidata", requests.get, WIKIDATA_URL, timeout=30, headers={
+            **UA, "Accept": "application/sparql-results+json"},
+            params={"query": _FROM_HERE % (lon, lat, km), "format": "json"})
+        rows = answer.json()["results"]["bindings"] if answer.status_code == 200 else []
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        logger.debug("wikidata had nothing: %s", type(exc).__name__)
         return []
+    out = []
+    for row in rows:
+        said = {k: str((row.get(k) or {}).get("value") or "") for k in ("placeLabel", "artistLabel", "links")}
+        # one without an english name comes back as its number
+        if said["artistLabel"] and not re.match(r"^Q\d+$", said["artistLabel"]):
+            out.append({"artist": said["artistLabel"], "links": int(float(said["links"] or 0)),
+                        "place": "" if re.match(r"^Q\d+$", said["placeLabel"]) else said["placeLabel"]})
+    return sorted(out, key=lambda r: -r["links"])
 
-    chosen: List[RoadTripCandidate] = []
-    used_indices: set[int] = set()
-    used_titles: set[tuple[str, str]] = set()
-    artist_counts: Dict[str, int] = {}
-    elapsed = 0.0
 
-    while len(chosen) < max_tracks and elapsed < target_s - 45.0:
-        remaining = target_s - elapsed
-        progress = min(1.0, elapsed / target_s)
-        best_idx = -1
-        best_cost = math.inf
-
-        for idx, cand in enumerate(pool):
-            if idx in used_indices:
+def artists_along(points: Sequence[Tuple[float, float, float]], km: float, most: int) -> List[Dict[str, Any]]:
+    """[{artist, place, at}]: every stretch of road gets its turn, so the first
+    city doesn't fill the drive"""
+    with ThreadPoolExecutor(max_workers=3) as pool:      # wikidata allows five at once
+        found = list(pool.map(lambda p: _from_here(p[0], p[1], km), points))
+    taken, towns, out = set(), {}, []
+    for turn in range(max((len(rows) for rows in found), default=0)):
+        for (_, _, at), rows in zip(points, found, strict=True):
+            if turn >= len(rows) or len(out) >= most:
                 continue
-            key = (cand.artist.lower(), cand.title.lower())
-            if key in used_titles:
+            row = rows[turn]
+            name, town = row["artist"].casefold(), row["place"].casefold()
+            if name in taken or towns.get(town, 0) >= PER_TOWN:
                 continue
-            # Distance between where the song belongs along the drive and current progress
-            route_dist = abs(cand.route_fraction - progress)
-            repeat_penalty = artist_counts.get(cand.artist.lower(), 0) * 0.45
-            pop_bonus = -0.15 * max(0.0, min(1.0, cand.popularity))
-            # In the final 10 minutes, strongly favor a track that lands right at arrival
-            end_penalty = 0.0
-            if remaining <= 600.0:
-                delta = abs(remaining - cand.duration_s)
-                overshoot = max(0.0, cand.duration_s - remaining)
-                end_penalty = (delta / 180.0) + (overshoot / 60.0)
-            elif cand.duration_s > remaining + 120.0:
-                end_penalty = 2.0
+            taken.add(name)
+            towns[town] = towns.get(town, 0) + 1
+            out.append({"artist": row["artist"], "place": row["place"], "at": at})
+    return out
 
-            cost = route_dist + repeat_penalty + pop_bonus + end_penalty
-            if cost < best_cost:
-                best_cost = cost
-                best_idx = idx
 
-        if best_idx < 0:
+# ── their songs ─────────────────────────────────────────────────────────────
+
+def _plain(title: str) -> str:
+    return re.sub(r"\s*[\(\[].*?[\)\]]|\s+-\s+.*$", "", title).casefold().strip()
+
+
+def songs_for(artists: Sequence[Dict[str, Any]], top: Callable[[str, int], List[Dict[str, Any]]] = None,
+              ) -> List[Song]:
+    from core.holiday_music import policy
+    from core.lastfm_fallback import deezer_top_songs
+    top, season = top or deezer_top_songs, policy()
+    out: List[Song] = []
+    for who in artists:
+        seen = set()
+        for row in top(who["artist"], 20):
+            title, length = str(row.get("name") or ""), int(row.get("duration_ms") or 0) / 1000
+            if not title or not 45 <= length <= 900 or _plain(title) in seen or len(seen) >= SONGS_PER_ARTIST:
+                continue
+            album = row.get("album") or {}
+            if not season.allows_holiday and season.is_holiday(
+                    {"title": title, "artist": who["artist"], "album": album.get("name") or ""}):
+                continue
+            seen.add(_plain(title))
+            out.append(Song(
+                title=title, artist=who["artist"], duration_s=length, at=who["at"], place=who["place"],
+                why=f"From {who['place']}" if who["place"] else "From along the way",
+                popularity=min(1.0, max(0.0, float(row.get("popularity") or 0) / 100)) * (0.9 ** (len(seen) - 1)),
+                album=str(album.get("name") or ""),
+                image_url=str(((album.get("images") or [{}])[0] or {}).get("url") or "")))
+    return out
+
+
+def songs_named_after(artists: Sequence[Dict[str, Any]],
+                      titled: Callable[[str, int], List[Dict[str, Any]]] = None) -> List[Song]:
+    """the best known song with a town's name in it, for the towns you pass"""
+    from core.lastfm_fallback import deezer_songs_titled
+    titled = titled or deezer_songs_titled
+    towns: Dict[str, float] = {}
+    for who in artists:
+        if len(who["place"]) >= 4 and "county" not in who["place"].casefold():
+            towns.setdefault(who["place"], who["at"])
+    names = list(towns)
+    if len(names) > TOWN_SONGS:         # spread over the drive
+        names = [names[round(i * (len(names) - 1) / (TOWN_SONGS - 1))] for i in range(TOWN_SONGS)]
+    out, taken = [], set()
+    for town in names:
+        for row in titled(town, 5):
+            length = int(row.get("duration_ms") or 0) / 1000
+            if not 45 <= length <= 900 or _plain(row["name"]) in taken:
+                continue
+            taken.add(_plain(row["name"]))
+            album = row.get("album") or {}
+            out.append(Song(title=row["name"], artist=row["artists"][0]["name"], duration_s=length, at=towns[town],
+                            place=town, why=f"Has {town} in its name", popularity=1.0,
+                            album=str(album.get("name") or ""),
+                            image_url=str(((album.get("images") or [{}])[0] or {}).get("url") or "")))
             break
-        picked = pool[best_idx]
-        # Stop if adding this track would wildly overshoot a short remaining window
-        if chosen and elapsed + picked.duration_s > target_s + 180.0 and remaining < 120.0:
-            break
-        used_indices.add(best_idx)
-        used_titles.add((picked.artist.lower(), picked.title.lower()))
-        artist_counts[picked.artist.lower()] = artist_counts.get(picked.artist.lower(), 0) + 1
-        chosen.append(picked)
-        elapsed += picked.duration_s
+    return out
 
+
+# ── putting them in order ───────────────────────────────────────────────────
+
+def schedule(songs: Sequence[Song], seconds: float, *, max_tracks: int = 400) -> List[Song]:
+    """songs in the order you pass where they're from, as long as the drive"""
+    pool = list(songs)
+    chosen: List[Song] = []
+    counts: Dict[str, int] = {}
+    gone = 0.0
+    while pool and len(chosen) < max_tracks and gone < seconds - LANDS_WITHIN_S:
+        last = chosen[-1].artist if chosen else None
+        pick = min(pool, key=lambda s, along=gone / seconds, last=last: (
+            abs(s.at - along) * 1.5 + counts.get(s.artist, 0) * 0.4 - s.popularity * 0.2
+            + (2.0 if s.artist == last else 0.0)))
+        pool.remove(pick)
+        chosen.append(pick)
+        counts[pick.artist] = counts.get(pick.artist, 0) + 1
+        gone += pick.duration_s
+    return _land(chosen, pool, seconds)
+
+
+def _land(chosen: List[Song], spare: List[Song], seconds: float) -> List[Song]:
+    """trade a song for one that makes it end when you get there"""
+    for _try in range(3):
+        off = sum(s.duration_s for s in chosen) - seconds
+        if abs(off) <= LANDS_WITHIN_S / 4 or not chosen:
+            break
+        best, trade = abs(off), None
+        for i, old in enumerate(chosen):
+            beside = {chosen[j].artist for j in (i - 1, i + 1) if 0 <= j < len(chosen)}
+            if len(chosen) > 1 and abs(off - old.duration_s) + 1 < best:       # one too many
+                best, trade = abs(off - old.duration_s) + 1, (i, None)
+            for new in spare:
+                # it has to be from about the same stretch
+                if abs(new.at - old.at) > 0.15 or new.artist in beside:
+                    continue
+                left = abs(off - old.duration_s + new.duration_s)
+                if left + 1 < best:
+                    best, trade = left + 1, (i, new)
+        if trade is None:
+            break
+        i, new = trade
+        if new is None:
+            spare.append(chosen.pop(i))
+        else:
+            spare.remove(new)
+            spare.append(chosen[i])
+            chosen[i] = new
     return chosen
 
 
-def _wikidata_artists_along_route(
-    sampled: Sequence[Tuple[float, float, float]], *, timeout: int = 15,
-) -> List[Dict[str, Any]]:
-    """Query Wikidata SPARQL for towns (pop >= 1,000) and local artists near sampled points."""
-    if not sampled:
-        return []
-    # Stride to at most 12 anchor centers to keep the SPARQL query fast and polite.
-    step = max(1, len(sampled) // 12)
-    anchors = list(sampled[::step])[:12]
-    values = " ".join(f'("Point({lon:.4f} {lat:.4f})"^^geo:wktLiteral {frac:.3f})' for lat, lon, frac in anchors)
-    sparql = f"""
-    SELECT DISTINCT ?artistLabel ?mbid ?placeLabel ?frac WHERE {{
-      VALUES (?center ?frac) {{ {values} }}
-      SERVICE wikibase:around {{
-        ?place wdt:P625 ?loc .
-        bd:serviceParam wikibase:center ?center .
-        bd:serviceParam wikibase:radius "15" .
-      }}
-      ?place wdt:P1082 ?pop . FILTER(?pop >= 1000)
-      ?artist (wdt:P740|wdt:P19) ?place ;
-              wdt:P434 ?mbid .
-      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en" . }}
-    }} LIMIT 120
-    """
-    try:
-        resp = requests.get(
-            WIKIDATA_SPARQL_URL,
-            params={"query": sparql, "format": "json"},
-            headers={"Accept": "application/sparql-results+json", "User-Agent": "SoulSync/3.7"},
-            timeout=timeout,
-        )
-        if resp.status_code != 200:
-            return []
-        bindings = ((resp.json() or {}).get("results") or {}).get("bindings") or []
-    except requests.RequestException as exc:
-        logger.debug("Wikidata road-trip query failed: %s", exc)
-        return []
-
-    out: List[Dict[str, Any]] = []
-    seen: set[str] = set()
-    for row in bindings:
-        mbid = str((row.get("mbid") or {}).get("value") or "").strip()
-        name = str((row.get("artistLabel") or {}).get("value") or "").strip()
-        place = str((row.get("placeLabel") or {}).get("value") or "").strip()
-        if not mbid or not name or mbid in seen:
-            continue
-        seen.add(mbid)
-        try:
-            frac = float((row.get("frac") or {}).get("value") or 0.5)
-        except ValueError:
-            frac = 0.5
-        out.append({"artist": name, "artist_mbid": mbid, "place": place, "route_fraction": frac})
-    return out
+def in_words(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    hours, minutes = divmod(minutes, 60)
+    return " ".join(x for x in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "") if x)
 
 
-def _top_recordings_for_artist(artist_mbid: str, *, limit: int = 3, timeout: int = 8) -> List[Dict[str, Any]]:
-    try:
-        resp = requests.get(
-            "https://musicbrainz.org/ws/2/recording",
-            params={"artist": artist_mbid, "limit": limit, "fmt": "json"},
-            headers={"Accept": "application/json", "User-Agent": "SoulSync/3.7"},
-            timeout=timeout,
-        )
-        if resp.status_code != 200:
-            return []
-        return (resp.json() or {}).get("recordings") or []
-    except requests.RequestException:
-        return []
-
-
-def build_road_trip_playlist(maps_url: str) -> Dict[str, Any]:
-    """End-to-end Road Trip builder from a Google Maps directions link."""
-    expanded = expand_short_maps_url(maps_url)
-    tokens = parse_google_maps_waypoints(expanded)
-    if len(tokens) < 2:
-        raise ValueError("Paste a Google Maps directions link with a start and destination")
-
-    geocoded: List[Tuple[float, float, str]] = []
-    for tok in tokens[:8]:
-        pt = _geocode_waypoint(tok)
-        if pt:
-            geocoded.append(pt)
-    if len(geocoded) < 2:
-        raise ValueError("Could not geocode the route start and destination")
-
-    duration_s, poly = route_waypoints([(lat, lon) for lat, lon, _ in geocoded])
-    sampled = sample_route_points(poly, max_points=80)
-    local_artists = _wikidata_artists_along_route(sampled)
-
-    candidates: List[RoadTripCandidate] = []
-    for item in local_artists[:30]:
-        recs = _top_recordings_for_artist(item["artist_mbid"], limit=2)
-        for rec in recs:
-            title = str(rec.get("title") or "").strip()
-            length_ms = int(rec.get("length") or 210_000)
-            if not title:
-                continue
-            candidates.append(RoadTripCandidate(
-                title=title,
-                artist=item["artist"],
-                duration_s=max(30.0, length_ms / 1000.0),
-                route_fraction=item["route_fraction"],
-                place=item["place"],
-                reason=f"From {item['place']}" if item["place"] else "Along your route",
-                recording_mbid=str(rec.get("id") or ""),
-                artist_mbid=item["artist_mbid"],
-            ))
-
-    scheduled = schedule_road_trip(candidates, duration_s)
-    origin_label = geocoded[0][2]
-    dest_label = geocoded[-1][2]
-    mins = max(1, round(duration_s / 60.0))
+def build(url: str, step: Callable[[str], None] = lambda _said: None) -> Dict[str, Any]:
+    """the whole trip: {name, about, seconds, songs, short}"""
+    step("Opening the link")
+    asked = stops(expand(url))
+    if len(asked) < 2:
+        raise TripError(NO_ROUTE)
+    if len(asked) > MAX_STOPS:
+        raise TripError(f"That route has more than {MAX_STOPS} stops. Share it with fewer.")
+    step("Finding the route")
+    places = []
+    for i, stop in enumerate(asked):
+        found = locate(stop)
+        if found is None:
+            raise TripError(
+                f"The map doesn't know {'the start' if i == 0 else 'the end' if i == len(asked) - 1 else f'stop {i}'}"
+                " of that route. Try it with the town's name.")
+        places.append(found)
+    seconds, road = drive([(lat, lon) for lat, lon, _ in places])
+    if seconds < 300:
+        raise TripError("That drive takes less than five minutes, too short for a playlist.")
+    step("Looking up who comes from the towns on the way")
+    points, km = anchors(road)
+    want = min(MAX_ARTISTS, max(6, math.ceil(seconds / 210 / 2 * 1.5)))
+    artists = artists_along(points, km, want)
+    if not artists:
+        raise TripError(NO_MUSIC)
+    step("Picking their songs")
+    songs = schedule(songs_named_after(artists) + songs_for(artists), seconds)
+    if not songs:
+        raise TripError(NO_MUSIC)
+    begin, end = places[0][2], places[-1][2]
+    towns = len({s.place for s in songs if s.place})
+    way = f" from {begin} to {end}" if begin and end and begin != end else f" around {end}" if end else ""
+    long = sum(s.duration_s for s in songs)
     return {
-        "name": f"Road Trip: {origin_label} → {dest_label}",
-        "description": f"Drive-matched playlist ({mins} min) across {len({c.place for c in scheduled if c.place})} towns along your route.",
-        "duration_s": round(duration_s),
-        "origin": origin_label,
-        "destination": dest_label,
-        "source_url": expanded,
-        "tracks": [
-            {
-                "title": c.title,
-                "artist": c.artist,
-                "duration_ms": int(round(c.duration_s * 1000)),
-                "recording_mbid": c.recording_mbid,
-                "artist_mbid": c.artist_mbid,
-                "place": c.place,
-                "reason": c.reason,
-            }
-            for c in scheduled
-        ],
+        "name": f"Road trip: {begin} to {end}" if begin and end and begin != end else
+                f"Road trip: {end}" if end else "Road trip",
+        "about": f"{in_words(seconds)}{way}, with artists from {towns} {'place' if towns == 1 else 'places'} "
+                 "on the way, about where you pass them.",
+        "seconds": round(seconds), "songs": songs,
+        # a long drive through empty country can run out of music
+        "short": round(seconds - long) if seconds - long > 180 else 0,
     }

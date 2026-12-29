@@ -39,6 +39,12 @@ _MBID_RE = re.compile(
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _BANDCAMP_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bandcamp\.com$")
 
+# links that hold no songs of their own, but make a playlist
+PLAYLIST_LINKS = {
+    "setlistfm": ("a setlist", "A playlist of what they played"),
+    "road_trip": ("a drive", "A playlist for this drive"),
+}
+
 # Hosts recognized as pasteable music links (even without scheme).
 KNOWN_LINK_HOSTS = frozenset({
     "open.spotify.com",
@@ -209,9 +215,9 @@ def parse_any_music_link(raw: Any) -> Optional[ParsedLink]:
         return None
 
     # 4c. Google Maps directions -> Road Trip playlist
-    if bare_host in ("maps.app.goo.gl", "maps.google.com", "google.com") or bare_host.endswith(".google.com"):
-        from core.playlists.road_trip import is_google_maps_directions_url
-        if is_google_maps_directions_url(full_url):
+    if bare_host.startswith(("maps.", "google.", "goo.gl")):
+        from core.playlists.road_trip import is_directions_link
+        if is_directions_link(full_url):
             return ParsedLink(
                 service="road_trip",
                 kind="playlist",
@@ -990,6 +996,17 @@ def resolve_music_link(
             ),
             "catalog_chain": [],
         }
+
+    if parsed.service in PLAYLIST_LINKS:
+        # nothing to look up: the player makes a playlist of these itself
+        # (core/playlists/from_link), and only when you ask it to
+        name, title = PLAYLIST_LINKS[parsed.service]
+        return {"available": True, "query": cleaned_raw, "input_service": parsed.service, "source": parsed.service,
+                "resolved_via": parsed.service, "catalog_chain": [], "kind": "playlist", "id": parsed.item_id,
+                "url": parsed.canonical_url, "title": title, "artist": "", "tracks": [], "from_link": True,
+                "message": f"That's a link to {name}. The player makes a playlist of it: "
+                           "Playlists, then Add by link.",
+                "library": {}, "actions": _build_actions({"kind": "playlist"}, {})}
 
     cache_key = f"{parsed.service}:{parsed.kind or '*'}:{parsed.item_id}"
     if use_cache and client_resolver is None and http_get is None:

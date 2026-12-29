@@ -41,6 +41,7 @@ import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
 import { ItemInfoHost } from './item-info';
 import { ManagerLink } from './manager-link';
+import { AddByLinkHost } from './music/add-by-link-host';
 import { AddToPlaylistHost } from './music/add-to-playlist';
 import { PicardHost } from './music/picard-sheet';
 import { FolderHost } from './music/playlist-folders';
@@ -640,6 +641,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <FourKAskHost />
       <ReminderBell />
       <AddToPlaylistHost />
+      <AddByLinkHost />
       <AdventureHost />
       <AddToVideoPlaylistHost />
       <SendSheetHost />

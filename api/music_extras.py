@@ -1,10 +1,6 @@
-"""Phase 2 Music UX & Integrations API blueprint.
-
-Exposes:
-- CritiqueBrainz community album & artist reviews
-- MusicBrainz Picard live Browser Integration handoff
-- Album Liner Notes & Music Person Credits (MusicBrainz relationships)
-- Road Trip playlist generation from Google Maps directions URLs
+"""what the open music world adds to the player: who made an album and what they
+made besides (musicbrainz), what people wrote about it (critiquebrainz), handing
+it to picard, and playlists out of a setlist.fm show or a drive.
 """
 
 from __future__ import annotations
@@ -17,13 +13,16 @@ from core.metadata import liner_notes
 from core.metadata.critiquebrainz import fetch_reviews
 from core.permissions import requires
 from core.player.playlists import _facts as song_facts
-from core.playlists.road_trip import build_road_trip_playlist
+from core.playlists import from_link
 from core.profile_context import admin_only, get_current_profile_id
 from utils.logging_config import get_logger
 
 logger = get_logger("api.music_extras")
 
 get_database = None
+automation_engine = None
+
+_LOOK_GONE = "That took too long ago. Paste the link again."
 
 bp = Blueprint("music_extras", __name__)
 
@@ -159,20 +158,40 @@ def post_picard_open():
         port=int(port) if port.isdigit() else 0))
 
 
-# ── Road Trip Playlist Generator ─────────────────────────────────────────────
+# ── a playlist from a setlist or a drive ────────────────────────────────────
 
-@bp.route("/api/player/music/playlists/road-trip", methods=["POST"])
+@bp.route("/api/player/music/playlists/from-link", methods=["POST"])
 @requires("music.access")
-def post_road_trip():
+def look_at_link():
+    """start looking at a setlist.fm or google maps link (``url``). makes nothing"""
     body = request.get_json(silent=True) or {}
-    url = str(body.get("url") or "").strip()
-    if not url:
-        return jsonify({"error": "Google Maps directions URL is required"}), 400
     try:
-        payload = build_road_trip_playlist(url)
-    except ValueError as exc:
+        return jsonify(from_link.start(get_current_profile_id(), body.get("url"))), 202
+    except from_link.LinkError as exc:
         return jsonify({"error": str(exc)}), 400
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Road Trip generation failed: %s", exc)
-        return jsonify({"error": "Could not build a Road Trip playlist for that route"}), 502
-    return jsonify(payload)
+
+
+@bp.route("/api/player/music/playlists/from-link/<look_id>", methods=["GET"])
+@requires("music.access")
+def link_look(look_id: str):
+    """how it's going, and what the playlist would be once it's there"""
+    look = from_link.state(get_current_profile_id(), look_id)
+    if look is None:
+        return jsonify({"error": _LOOK_GONE}), 404
+    return jsonify(look)
+
+
+@bp.route("/api/player/music/playlists/from-link/<look_id>/make", methods=["POST"])
+@requires("music.access")
+def make_from_link(look_id: str):
+    try:
+        made = from_link.make(get_database(), get_current_profile_id(), look_id)
+    except ValueError:
+        logger.exception("a playlist from a link couldn't be made")
+        return jsonify({"error": "Couldn't make the playlist. Try again."}), 500
+    if made is None:
+        return jsonify({"error": _LOOK_GONE}), 404
+    if automation_engine:
+        automation_engine.emit("mirrored_playlist_created", {
+            "playlist_name": made["name"], "source": made["source"], "track_count": str(made["count"])})
+    return jsonify({"playlist_id": made["playlist_id"], "name": made["name"]}), 201

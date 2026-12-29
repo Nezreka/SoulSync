@@ -1,8 +1,9 @@
-"""Setlist.fm URL & Current-Tour live-sync PlaylistSource adapter."""
+"""playlists from setlist.fm: one show in the order it was played, or everything
+an artist plays on their current tour. the link is the playlist's address, so a
+refresh reads it again: a new song on the tour turns up by itself."""
 
 from __future__ import annotations
 
-import hashlib
 from typing import List, Optional
 
 from core.concerts_client import (
@@ -11,12 +12,14 @@ from core.concerts_client import (
     parse_setlistfm_url,
     setlistfm_configured,
 )
+from core.playlists import source_state
+from core.playlists.source_refs import stable_source_track_id
 from core.playlists.sources.base import (
+    SOURCE_SETLISTFM,
     NormalizedTrack,
     PlaylistDetail,
     PlaylistMeta,
     PlaylistSource,
-    SOURCE_SETLISTFM,
 )
 
 
@@ -33,44 +36,26 @@ class SetlistFMPlaylistSource(PlaylistSource):
         return []
 
     def get_playlist(self, playlist_id: str) -> Optional[PlaylistDetail]:
-        parsed = parse_setlistfm_url(playlist_id)
-        if not parsed:
+        link = parse_setlistfm_url(playlist_id)
+        if not link:
             return None
-        if parsed["kind"] == "single_show":
-            payload = fetch_setlist_by_id(parsed["setlist_id"])
-            stable_id = f"show:{parsed['setlist_id']}"
+        if link["kind"] == "single_show":
+            found, key = fetch_setlist_by_id(link["setlist_id"]), f"show:{link['setlist_id']}"
+            if found is None:
+                source_state.note(source_state.GONE)
         else:
-            payload = fetch_artist_current_tour(parsed["artist_slug"])
-            stable_id = f"tour:{parsed['artist_code']}"
-        if not payload:
+            found = fetch_artist_current_tour(link["artist_slug"], link["artist_code"])
+            key = f"tour:{link['artist_code']}"
+        if not found:
             return None
-
+        # a cover is by whoever wrote it: that's the recording there is to find
         tracks = [
-            NormalizedTrack(
-                position=idx,
-                track_name=t["title"],
-                artist_name=t["artist"],
-                source_track_id=hashlib.sha1(f"{t['artist']}|{t['title']}".encode("utf-8")).hexdigest()[:16],
-                needs_discovery=True,
-                extra={
-                    "is_cover": t.get("is_cover", False),
-                    "performed_by": t.get("performed_by", ""),
-                    "artist_mbid": t.get("artist_mbid", ""),
-                },
-            )
-            for idx, t in enumerate(payload.get("tracks") or [], start=1)
-        ]
-        meta = PlaylistMeta(
-            source=SOURCE_SETLISTFM,
-            source_playlist_id=stable_id,
-            name=str(payload.get("name") or "Setlist.fm Playlist"),
-            track_count=len(tracks),
-            owner=str(payload.get("artist") or "setlist.fm"),
-            description=str(payload.get("tour") or ""),
-            source_url=parsed["url"],
-            extra={"kind": parsed["kind"]},
-        )
-        return PlaylistDetail(meta=meta, tracks=tracks)
+            NormalizedTrack(position=at, track_name=t["title"], artist_name=t["artist"],
+                            source_track_id=stable_source_track_id({"track_name": t["title"], "artist_name": t["artist"]}))
+            for at, t in enumerate(found["tracks"], start=1)]
+        return PlaylistDetail(tracks=tracks, meta=PlaylistMeta(
+            source=SOURCE_SETLISTFM, source_playlist_id=key, name=found["name"], track_count=len(tracks),
+            owner=found["artist"], description=link["url"], source_url=link["url"]))
 
     def refresh_playlist(self, playlist_id: str) -> Optional[PlaylistDetail]:
         return self.get_playlist(playlist_id)

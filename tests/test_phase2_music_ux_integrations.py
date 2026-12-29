@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from core import concerts_client
-from core.playlists import folders, road_trip
-from core.playlists.sources.base import SOURCE_ROAD_TRIP, SOURCE_SETLISTFM
+from core.playlists import folders
+from core.playlists.sources.base import SOURCE_SETLISTFM
 from core.playlists.sources.bootstrap import build_playlist_source_registry
 from core.search.link_resolver import parse_any_music_link as parse_link
 
@@ -73,7 +73,7 @@ def test_link_resolver_parses_setlistfm_and_google_maps_links():
     assert gm is not None and gm.service == "road_trip" and gm.kind == "playlist"
 
 
-def test_playlist_registry_includes_setlistfm_and_road_trip():
+def test_playlist_registry_includes_setlistfm():
     reg = build_playlist_source_registry(
         spotify_client_getter=lambda: None,
         tidal_client_getter=lambda: None,
@@ -81,30 +81,3 @@ def test_playlist_registry_includes_setlistfm_and_road_trip():
         deezer_client_getter=lambda: None,
     )
     assert reg.get_source(SOURCE_SETLISTFM) is not None
-    assert reg.get_source(SOURCE_ROAD_TRIP) is not None
-
-
-# ── Road Trip scheduler & polyline decoding ──────────────────────────────────
-
-def test_road_trip_parses_waypoints_and_schedules_to_drive_duration():
-    waypoints = road_trip.parse_google_maps_waypoints(
-        "https://www.google.com/maps/dir/Seattle,+WA/Tacoma,+WA/Portland,+OR/@46.5,-122.5,7z"
-    )
-    assert waypoints == ["Seattle, WA", "Tacoma, WA", "Portland, OR"]
-
-    # 20-minute drive = 1200s; 10 tracks of 200-240s distributed from 0.0 to 1.0
-    candidates = [
-        road_trip.RoadTripCandidate(
-            title=f"Song {i}",
-            artist=f"Artist {i}",
-            duration_s=210.0 if i % 2 == 0 else 190.0,
-            route_fraction=i / 9.0,
-            place=f"Town {i}",
-        )
-        for i in range(10)
-    ]
-    plan = road_trip.schedule_road_trip(candidates, drive_duration_s=1200.0)
-    total_s = sum(c.duration_s for c in plan)
-    assert 1080.0 <= total_s <= 1320.0
-    # Route progress generally increases along the drive
-    assert plan[0].route_fraction < plan[-1].route_fraction

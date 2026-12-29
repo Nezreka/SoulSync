@@ -121,14 +121,17 @@
   color: var(--pl-text-3);
 }
 
-/* find, ⋯, new folder and new playlist in one line on a phone */
+/* on a phone: find on a line of its own, the buttons under it */
 @media (max-width: 640px) {
   .tools {
+    flex-wrap: wrap;
     width: 100%;
   }
 
-  .tools label {
-    flex: 1;
+  .tools > label:first-child {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
     min-width: 0;
     margin-top: 0;
   }
