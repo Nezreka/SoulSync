@@ -272,6 +272,18 @@ it("believes a server that says the game is over, or someone else's", async () =
   expect(api.config).toHaveBeenCalledTimes(2);
 });
 
+it.each(['connected', 'completed', 'disconnected', 'failed'])(
+  'ignores late %s after the server closes input',
+  async (state) => {
+    await playing();
+    act(() => last().channel.onclose?.());
+    act(() => last().ice(state));
+    await pass(4500);
+    expect(says()).toMatch(/^error\|This stream was closed/);
+    expect(Peer.all).toHaveLength(1);
+  },
+);
+
 it("doesn't fight another screen for the game", async () => {
   await playing();
   act(() => last().channel.onclose?.());

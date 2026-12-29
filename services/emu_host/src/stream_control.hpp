@@ -905,6 +905,23 @@ private:
     std::array<double, kPorts> sent_at_{};
 };
 
+// Run one real frame and show a speculative frame only after the
+// checkpoint succeeded. Failure disables further speculation for this
+// session. An unsaved canonical frame must never be advanced again.
+template<class Run, class Save, class Restore>
+bool run_ahead_tick(int extra, bool &suppress, Run run, Save save, Restore restore) {
+    suppress = true;
+    run();
+    if (!save()) {
+        suppress = false;
+        return false;
+    }
+    for (int i = 1; i < extra; ++i) run();
+    suppress = false;
+    run();
+    return restore();
+}
+
 /**
  * How many run-ahead frames a machine can afford. Each one is the whole game
  * run again inside one frame's time: past what the server can do, the game

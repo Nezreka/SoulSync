@@ -597,7 +597,52 @@ static void a_join_never_replays_a_long_burst() {
     }
 }
 
+static void a_stalled_listener_cannot_hold_the_sound_thread() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    ViewerAudio stalled, live;
+    std::promise<void> entered, release, heard, drained;
+    auto wait = release.get_future();
+    std::vector<uint32_t> stamps;
+    CHECK(stalled.start([&](const ViewerAudio::Packet &p) {
+        stamps.push_back(p.pts);
+        CHECK(p.data.size() == 1 && p.data[0] == p.pts);
+        if (p.pts == 1) {
+            entered.set_value();
+            wait.wait();
+        }
+        if (p.pts == 14) drained.set_value();
+    }));
+    CHECK(live.start([&](const ViewerAudio::Packet &p) {
+        if (p.pts == 14) heard.set_value();
+    }));
+    for (uint8_t i = 1; i <= 14; ++i) {
+        ViewerAudio::Item shared;
+        // Give ordinary packets a generous deadline on a loaded CI runner.
+        auto now = ViewerAudio::Clock::now();
+        if (i != 2) shared = std::make_shared<ViewerAudio::Packet>(
+            ViewerAudio::Packet{i, {i}, i == 7 ? now - 1s : now + 5s});
+        stalled.push(shared, &i, 1, i);
+        live.push(shared, &i, 1, i);
+        if (i == 1) CHECK(entered.get_future().wait_for(2s) == std::future_status::ready);
+    }
+    CHECK(heard.get_future().wait_for(2s) == std::future_status::ready);
+    release.set_value();
+    CHECK(drained.get_future().wait_for(2s) == std::future_status::ready);
+    stalled.stop();
+    live.stop();
+    // 2..6 fell outside the packet limit, 7 aged out while blocked.
+    CHECK((stamps == std::vector<uint32_t>{1, 8, 9, 10, 11, 12, 13, 14}));
+    ViewerAudio::Item shared;
+    uint8_t byte = 9;
+    stalled.push(shared, &byte, ViewerAudio::kMaxBytes + 1, 15);
+    CHECK(!shared);
+    CHECK(stalled.start([](const ViewerAudio::Packet &) {}));
+    stalled.stop();
+}
+
 int main() {
+    a_stalled_listener_cannot_hold_the_sound_thread();
     a_join_never_replays_a_long_burst();
     pad_loss_and_reordering();
     stale_viewer_frame_is_discarded_without_another_push();

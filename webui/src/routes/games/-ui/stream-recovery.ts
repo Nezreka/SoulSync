@@ -67,11 +67,16 @@ export class PictureProgress {
 export function candidateSender(
   send: (candidate: string, mid: string) => Promise<{ ok: boolean }>,
   stale: () => boolean,
+  waitForOffer = false,
 ) {
   let answered = false;
   const pending: Array<() => void> = [];
   function submit(candidate: string, mid: string) {
     if (stale()) return;
+    if (waitForOffer && !answered) {
+      if (pending.length < 64) pending.push(() => submit(candidate, mid));
+      return;
+    }
     const retry = () => {
       if (!stale()) void send(candidate, mid).catch(() => {});
     };

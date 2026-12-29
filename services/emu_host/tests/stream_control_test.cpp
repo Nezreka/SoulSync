@@ -750,7 +750,26 @@ static void recover_a_missing_tap() {
     CHECK(downs == 1);
 }
 
+static void a_failed_checkpoint_stops_run_ahead() {
+    for (int extra : {1, 2, 4}) {
+        for (int fault : {0, 1, 2}) {
+            int runs = 0, shown = 0, restores = 0;
+            bool suppressed = false;
+            const bool ok = run_ahead_tick(extra, suppressed,
+                [&] { ++runs; if (!suppressed) ++shown; },
+                [&] { CHECK(runs == 1); return fault != 1; },
+                [&] { ++restores; return fault != 2; });
+            CHECK(ok == (fault == 0));
+            CHECK(!suppressed);
+            CHECK(runs == (fault == 1 ? 1 : extra + 1));
+            CHECK(shown == (fault == 1 ? 0 : 1));
+            CHECK(restores == shown);
+        }
+    }
+}
+
 int main() {
+    a_failed_checkpoint_stops_run_ahead();
     recover_a_missing_tap();
     rate_tracks_the_payload();
     transfer_cost_probe();

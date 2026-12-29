@@ -645,7 +645,7 @@ public:
 
         // Answerer flow: attach H.264 + Opus RTP packetizers onto the browser's
         // negotiated recvonly transceivers via onTrack before setRemoteDescription(offer).
-        pc_->onTrack([this, native_sync](std::shared_ptr<rtc::Track> track) {
+        pc_->onTrack([this, native_sync, owner = std::weak_ptr<rtc::PeerConnection>(pc_), audio_id = audio_stream_id_](std::shared_ptr<rtc::Track> track) {
             auto desc = track->description();
             if (desc.type() == "video") {
                 int h264_pt = -1;
@@ -660,7 +660,6 @@ public:
                     }
                 }
                 if (h264_pt < 0) h264_pt = 96;
-                offers_hevc_.store(h265_pt >= 0);
                 constexpr uint32_t kVideoSsrc = 4201;
                 // one CNAME and one stream for picture and sound: a browser only
                 // lines up tracks that share both (with the sender reports below);
@@ -671,6 +670,16 @@ public:
                 std::shared_ptr<LossInjector> loss;
                 std::shared_ptr<LinkEmulator> shaper;
                 std::shared_ptr<LinkEmulator> link;
+                const auto on_pli = [this, owner]() {
+                    std::function<void()> kf;
+                    {
+                        std::lock_guard<std::mutex> hlk(mu_);
+                        if (!pc_ || owner.lock() != pc_) return;
+                        pli_received_++;
+                        kf = keyframe_handler_;
+                    }
+                    if (kf) kf();
+                };
                 auto make_chain = [&](int pt, bool is_hevc, bool attach_hooks)
                     -> std::tuple<std::shared_ptr<rtc::MediaHandler>,
                                   std::shared_ptr<rtc::RtpPacketizationConfig>,
@@ -708,16 +717,7 @@ public:
                     // send again: the default 512 were gone before an ask came
                     // back over a slow link
                     pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>(1024));
-                    auto pli = std::make_shared<rtc::PliHandler>([this]() {
-                        pli_received_++;
-                        std::function<void()> kf;
-                        {
-                            std::lock_guard<std::mutex> hlk(mu_);
-                            kf = keyframe_handler_;
-                        }
-                        if (kf) kf();
-                    });
-                    pkt->addToChain(pli);
+                    pkt->addToChain(std::make_shared<rtc::PliHandler>(on_pli));
                     if (attach_hooks && test_hooks()) {
                         link = std::make_shared<LinkEmulator>();
                         link->loss_pct.store(test_link_loss_.load());
@@ -744,15 +744,13 @@ public:
                 }
                 track->setMediaHandler(start_hevc ? h265_pkt : h264_pkt);
                 // a new viewer starts on a keyframe, not the next refresh wave
-                track->onOpen([this]() {
-                    {
-                        std::lock_guard<std::mutex> olk(mu_);
-                        opened_at_ = std::chrono::steady_clock::now();
-                        last_video_sr_ = last_audio_sr_ = {};
-                    }
+                track->onOpen([this, owner]() {
                     std::function<void()> kf, opened;
                     {
-                        std::lock_guard<std::mutex> hlk(mu_);
+                        std::lock_guard<std::mutex> olk(mu_);
+                        if (!pc_ || owner.lock() != pc_) return;
+                        opened_at_ = std::chrono::steady_clock::now();
+                        last_video_sr_ = last_audio_sr_ = {};
                         kf = keyframe_handler_;
                         opened = open_handler_;
                     }
@@ -760,6 +758,8 @@ public:
                     if (kf) kf();
                 });
                 std::lock_guard<std::mutex> tlk(mu_);
+                if (!pc_ || owner.lock() != pc_) return;
+                offers_hevc_.store(h265_pt >= 0);
                 video_track_ = track;
                 h264_pkt_ = h264_pkt;
                 h264_cfg_ = h264_cfg;
@@ -788,7 +788,7 @@ public:
                     red_pt = -1;
                 }
                 constexpr uint32_t kAudioSsrc = 4202;
-                desc.addSSRC(kAudioSsrc, std::string(kStreamCname), audio_stream_id_, "audio");
+                desc.addSSRC(kAudioSsrc, std::string(kStreamCname), audio_id, "audio");
                 track->setDescription(desc);
                 auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
                     kAudioSsrc, kStreamCname, static_cast<uint8_t>(red_pt >= 0 ? red_pt : pt),
@@ -801,6 +801,7 @@ public:
                 opus_pkt->addToChain(audio_loss);
                 track->setMediaHandler(opus_pkt);
                 std::lock_guard<std::mutex> tlk(mu_);
+                if (!pc_ || owner.lock() != pc_) return;
                 audio_track_ = track;
                 audio_rtp_cfg_ = cfg;
                 audio_sr_ = sr;
@@ -828,7 +829,7 @@ public:
             cv->wait_for(glk, wait_ms, [&]() { return gathered->load(); });
         }
         lk.lock();
-        if (!pc_ || !pc_->localDescription().has_value()) {
+        if (pc_ != pc_local || !pc_->localDescription().has_value()) {
             return {{"ok", false}, {"error", "failed to generate local SDP answer"}};
         }
         auto local = pc_->localDescription().value();
@@ -1194,6 +1195,14 @@ class GamePeers : public WebRtcBridge {
         std::string id;
         std::atomic<int64_t> until{0};
         soulsync_stream::ViewerQueue video;
+        soulsync_stream::ViewerAudio audio;
+        void stop() {
+            until = 0;
+            video.stop();
+            audio.stop();
+            bridge.close();
+            id.clear();
+        }
     };
     std::array<Viewer, 8> viewers_;
     // The original bridge stays with the host. P1's guest and P2-P4
@@ -1267,9 +1276,7 @@ public:
         for (auto &v : viewers_) {
             if (v.until.load() <= now()) {
                 if (!v.id.empty()) {
-                    v.video.stop();
-                    v.bridge.close();
-                    v.id.clear();
+                    v.stop();
                 }
                 if (!free) free = &v;
             } else if (v.id == id) {
@@ -1282,10 +1289,7 @@ public:
                     return v.bridge.add_ice_candidate(req.value("candidate", ""), req.value("mid", ""));
                 }
                 if (action != "close" && action != "offer") return {{"ok", false}};
-                v.until = 0;
-                v.video.stop();
-                v.bridge.close();
-                v.id.clear();
+                v.stop();
                 if (action == "close") return {{"ok", true}};
                 free = &v;
             }
@@ -1297,8 +1301,11 @@ public:
         if (result.value("ok", false)) {
             if (!free->video.start([free](const soulsync_stream::Frame &f) {
                     free->bridge.send_h264(f.data.data(), f.data.size(), f.pts, f.hevc);
-                }, [free] { free->bridge.request_viewer_refresh(); })) {
-                free->bridge.close();
+                }, [free] { free->bridge.request_viewer_refresh(); }) ||
+                !free->audio.start([free](const soulsync_stream::ViewerAudio::Packet &p) {
+                    free->bridge.send_opus(p.data.data(), p.data.size(), p.pts);
+                })) {
+                free->stop();
                 return {{"ok", false}};
             }
             free->id = id;
@@ -1369,15 +1376,12 @@ public:
         for (size_t i = 0; i < players_.size(); ++i)
             if (owners_[i].load()) players_[i].send_opus(data, size, pts);
         const auto t = now();
-        for (auto &v : viewers_) if (v.until.load() > t) v.bridge.send_opus(data, size, pts);
+        soulsync_stream::ViewerAudio::Item packet;
+        for (auto &v : viewers_) if (v.until.load() > t) v.audio.push(packet, data, size, pts);
     }
     void close() {
         for (auto &p : players_) p.close();
-        for (auto &v : viewers_) {
-            v.until = 0;
-            v.video.stop();
-            v.bridge.close();
-        }
+        for (auto &v : viewers_) v.stop();
         WebRtcBridge::close();
     }
 };
@@ -3869,37 +3873,31 @@ private:
         run_ahead_now_.store(ra);
         if (own_run_ahead_) {
             options_.set_own_run_ahead(ra);
+            run_fn_();
         } else if (ra > 0 && serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
             fast_states_ = true;  // these states never leave this process
             size_t sz = serialize_size_fn_();
             if (sz > 0) {
                 if (ra_buf_.size() != sz) ra_buf_.resize(sz);
-                // Advance 1 canonical frame with A/V suppressed, save state, run ahead ra-1 more
-                // frames, present the final frame, then restore canonical post-1-frame state.
-                suppress_av_ = true;
-                run_fn_();
-                bool saved = serialize_fn_(ra_buf_.data(), sz);
-                for (int i = 1; i < ra; ++i) {
-                    run_fn_();
+                const bool ok = run_ahead_tick(ra, suppress_av_, run_fn_,
+                    [&] { return serialize_fn_(ra_buf_.data(), sz); },
+                    [&] { return unserialize_fn_(ra_buf_.data(), sz); });
+                if (!ok) {
+                    serialization_ok_.store(false);
+                    run_ahead_now_.store(0);
+                    std::cerr << "[emu-host] run-ahead disabled after core checkpoint failure\n";
                 }
-                suppress_av_ = false;
-                run_fn_();
-                if (saved) {
-                    unserialize_fn_(ra_buf_.data(), sz);
-                }
+            } else {
+                // Some cores temporarily cannot save during a mode change.
+                run_ahead_now_.store(0);
                 fast_states_ = false;
-                last_tick_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                note_ms(frame_ms_, t0);
-                frames_emulated_++;
-                tick_force_zero_input_ = false;
-                apply_pending_state();
-                return;
+                run_fn_();
             }
             fast_states_ = false;
+        } else {
+            suppress_av_ = false;
+            run_fn_();
         }
-
-        suppress_av_ = false;
-        run_fn_();
         last_tick_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         note_ms(frame_ms_, t0);
         frames_emulated_++;
@@ -4608,7 +4606,7 @@ private:
     EncodeProfile encode_{};
     GamePeers webrtc_;
     MediaPipeline media_;
-    bool serialization_ok_ = false;
+    std::atomic<bool> serialization_ok_{false};
     bool own_run_ahead_ = false;  // bsnes: core_options.hpp
     std::atomic<int> requested_run_ahead_{0};
     std::atomic<int> watcher_count_{0};

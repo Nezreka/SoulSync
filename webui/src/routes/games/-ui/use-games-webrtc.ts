@@ -54,7 +54,7 @@ import { isDualSense, isPlayStationPad, padKind, rumblesOnlyDirectly } from './p
 import { type InputMessage, pressLog, pressSender } from './pc-mouse-keyboard';
 import { buildTouchpadClickMessage } from './ps5-touchpad';
 import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
-import { setStereoOffer } from './stream-offer';
+import { lowLatency, setStereoOffer } from './stream-offer';
 import { candidateSender, PadHistory, PictureProgress } from './stream-recovery';
 import {
   AudioBufferTarget,
@@ -239,22 +239,6 @@ const GAMEPAD_TO_RETRO_BIT: ReadonlyArray<readonly [number, number]> = [
   [16, 16], // PS / Guide button (used by Chiaki PS5/PS4 bridge; ignored by retro cores)
   [17, 17], // DualSense / DualShock touchpad click
 ];
-
-interface ChromiumReceiver extends RTCRtpReceiver {
-  playoutDelayHint?: number;
-}
-
-/** the smallest buffer a receiver allows: a game is played, not watched.
- *  jitterBufferTarget is the standard one (Firefox, newer Chromium);
- *  Chromium's own hint alone left Firefox buffering the sound behind */
-function lowLatency(rx: ChromiumReceiver) {
-  rx.playoutDelayHint = 0;
-  try {
-    rx.jitterBufferTarget = 0;
-  } catch {
-    /* an older browser without it */
-  }
-}
 
 interface DualRumbleActuator {
   playEffect?: (
@@ -745,7 +729,7 @@ export function useGamesWebRtc({
         const gaps = new PresentationGaps();
         const decode = new DecodePressure();
         const sound = new AudioBufferTarget();
-        let audioRx: ChromiumReceiver | undefined;
+        let audioRx: RTCRtpReceiver | undefined;
         let audioTargetMs = 0;
         const link = new RTCPeerConnection({ iceServers: cfg.ice_servers });
         pc = link;
@@ -753,8 +737,8 @@ export function useGamesWebRtc({
         // Recv-only video + audio tracks pinned by server to H.264 + 10ms Opus
         const vTrans = link.addTransceiver('video', { direction: 'recvonly' });
         const aTrans = link.addTransceiver('audio', { direction: 'recvonly' });
-        lowLatency(vTrans.receiver as ChromiumReceiver);
-        lowLatency(aTrans.receiver as ChromiumReceiver);
+        lowLatency(vTrans.receiver);
+        lowLatency(aTrans.receiver);
 
         const remoteStream = new MediaStream();
         // the network never connected: say why (the server's hint, #2852) in place of a bare timeout
@@ -765,10 +749,11 @@ export function useGamesWebRtc({
         };
         let shown = 0;
         const progress = new PictureProgress();
+        let channelClosed = false;
         const picture = videoStart(
           remoteStream,
           (message, play) => {
-            if (stale()) return;
+            if (stale() || channelClosed) return;
             if (!message) {
               // on screen: whatever went wrong before is over
               everLive = true;
@@ -785,7 +770,7 @@ export function useGamesWebRtc({
         );
         startup = picture;
         link.addEventListener('iceconnectionstatechange', () => {
-          if (stale()) return;
+          if (stale() || channelClosed) return;
           const st = link.iceConnectionState;
           if (st === 'connected' || st === 'completed') {
             // back by itself. a new connection's own time runs until its picture
@@ -810,7 +795,7 @@ export function useGamesWebRtc({
           if (watching === video || typeof video.requestVideoFrameCallback !== 'function') return;
           watching = video;
           const onFrame: VideoFrameRequestCallback = (_now, meta) => {
-            if (stale() || watching !== video) return;
+            if (stale() || channelClosed || watching !== video) return;
             shown++;
             picture.presented();
             frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
@@ -823,8 +808,8 @@ export function useGamesWebRtc({
           frameId = video.requestVideoFrameCallback(onFrame);
         };
         link.ontrack = (ev) => {
-          if (ev.track.kind === 'audio') audioRx = ev.receiver as ChromiumReceiver;
-          lowLatency(ev.receiver as ChromiumReceiver);
+          if (ev.track.kind === 'audio') audioRx = ev.receiver;
+          lowLatency(ev.receiver);
           remoteStream.addTrack(ev.track);
           if (ev.track.kind !== 'video' || stale()) return;
           const attach = () => {
@@ -842,7 +827,7 @@ export function useGamesWebRtc({
 
         const candidates = candidateSender(
           (candidate, mid) => sendGameWebRtcIce(sessionId, candidate, mid),
-          stale,
+          () => stale() || channelClosed,
         );
         link.onicecandidate = ({ candidate }) => {
           if (candidate?.candidate) candidates.submit(candidate.candidate, candidate.sdpMid ?? '');
@@ -857,7 +842,8 @@ export function useGamesWebRtc({
         dc = channel;
         dcRef.current = channel;
         channel.onclose = () => {
-          if (stale()) return;
+          if (stale() || channelClosed) return;
+          channelClosed = true;
           stopAllRumble();
           // closed by the server, not lost: the game was opened on another
           // screen, or it ended. taking it back unasked would have the two
@@ -984,12 +970,12 @@ export function useGamesWebRtc({
         let reading = false;
         let posting = false;
         statsTimer = window.setInterval(() => {
-          if (reading || stale()) return;
+          if (reading || channelClosed || stale()) return;
           reading = true;
           void link
             .getStats()
             .then((report) => {
-              if (stale()) return;
+              if (stale() || channelClosed) return;
               const sample = stats.read(report);
               if (isRemote && !document.hidden) decode.note(sample, performance.now());
               const { bytesReceived, framesDecoded, newFreezes, ...now } = sample;
