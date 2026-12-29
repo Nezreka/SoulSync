@@ -152,6 +152,9 @@ OPTED_IN = {
     # pinned playlists and the profile's own order of them
     "player.player_pin_playlist": A.PLAYBACK,
     "player.player_order_playlists": A.PLAYBACK,
+    "player.player_music_favorite_ids": A.PLAYBACK,
+    "player.player_music_favorite_songs": A.PLAYBACK,
+    "player.player_music_favorites": A.PLAYBACK,
     "player.player_playlist_folders": A.PLAYBACK,
     "player.player_playlist_into_folder": A.PLAYBACK,
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,

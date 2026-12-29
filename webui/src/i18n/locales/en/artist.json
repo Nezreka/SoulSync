@@ -132,6 +132,14 @@
       "missingExcluded": "Missing · excluded: {{what}}",
       "owned": "✓ Owned"
     },
+    "coming": {
+      "failed": "Couldn't change it",
+      "get": "Get it when it's out",
+      "notWanted": "No longer wanted: {{title}}",
+      "stop": "Don't get it",
+      "title": "Coming soon",
+      "wanted": "The wishlist gets {{title}} when it's out"
+    },
     "concerts": {
       "details": "Details",
       "noneOwned_one": "You don't own any of the {{count}} song from that show",

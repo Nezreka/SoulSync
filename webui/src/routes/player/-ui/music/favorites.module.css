@@ -1,0 +1,161 @@
+/* favorites: the heart on an album's and an artist's page, and their tab */
+
+.heart {
+  display: inline-flex;
+  transition: color 160ms var(--pl-ease);
+}
+
+.heart[data-on] {
+  color: var(--accent);
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+  margin-bottom: calc(var(--u) * 1.2);
+}
+
+.group {
+  display: grid;
+  gap: calc(var(--u) * 0.9);
+  margin-bottom: calc(var(--u) * 2.4);
+}
+
+.cell {
+  display: grid;
+  align-content: start;
+  gap: calc(var(--u) * 0.55);
+  min-width: 0;
+}
+
+.get {
+  justify-self: start;
+  min-height: calc(var(--u) * 2);
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.9);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a04);
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.8);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 140ms var(--pl-ease),
+    border-color 140ms var(--pl-ease);
+}
+
+.get:hover:not(:disabled) {
+  background: var(--elev-a10);
+}
+
+.get:disabled {
+  color: var(--pl-text-3);
+  cursor: default;
+}
+
+/* what an artist has announced: a line each, with its day and its button */
+
+.coming {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--u) * 24)), 1fr));
+  gap: calc(var(--u) * 0.8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 4.6) minmax(0, 1fr);
+  align-items: center;
+  gap: calc(var(--u) * 1);
+  padding: calc(var(--u) * 0.7);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a04);
+}
+
+.cover {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+}
+
+.words {
+  display: grid;
+  justify-items: start;
+  gap: calc(var(--u) * 0.2);
+  min-width: 0;
+}
+
+.title {
+  overflow-wrap: anywhere;
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.95);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.when {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.82);
+}
+
+.when strong {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.words .get {
+  margin-top: calc(var(--u) * 0.35);
+}
+
+/* an album's other editions */
+
+.editions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+  margin: calc(var(--u) * 0.2) 0 calc(var(--u) * 1.2);
+}
+
+.edition {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(var(--u) * 0.45);
+  min-height: calc(var(--u) * 2.1);
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.95);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a04);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.85);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background 140ms var(--pl-ease),
+    color 140ms var(--pl-ease);
+}
+
+.edition small {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.75);
+  font-weight: 500;
+}
+
+.edition:hover {
+  background: var(--elev-a10);
+  color: var(--pl-text);
+}
+
+.edition[aria-current] {
+  border-color: var(--accent);
+  color: var(--pl-text);
+}
+
+.edition[data-away] {
+  border-style: dashed;
+}

@@ -2373,15 +2373,77 @@ def music_sonic_adventure():
 @device_playback
 @requires("music.access")
 def music_album_more(album_id):
-    """'More under an album': playlists featuring this album + sonically similar library albums."""
+    """'More under an album': its other editions, playlists featuring this album,
+    sonically similar library albums."""
+    from api.player_missing import lists_unowned
     from core.player.album_more import album_more
     from core.profile_context import get_current_profile_id
     try:
         limit = request.args.get("limit", 12, type=int) or 12
-        out = album_more(get_database(), album_id, get_current_profile_id(), limit=limit)
+        out = album_more(get_database(), album_id, get_current_profile_id(), limit=limit, missing=lists_unowned())
     except Exception:  # noqa: BLE001
         return _failed("album_more", "Couldn't load related albums and playlists.")
     return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/music/favorites", methods=["GET", "PUT"])
+@device_playback
+@requires("music.access")
+def player_music_favorites():
+    """the albums and artists this profile marked as favorites, in the library
+    or not: the same stars its music apps set. PUT ``{"kind": "album"|"artist",
+    "id", "on"}`` marks one or takes the mark away (``"catalogue": true`` for
+    one the library has never heard of). it wishes for nothing"""
+    from core.player import music_favorites
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        if request.method == "GET":
+            return jsonify({"success": True, **music_favorites.listed(get_database(), pid)})
+        body = request.get_json(silent=True)
+        body = body if isinstance(body, dict) else {}
+        music_favorites.put(get_database(), pid, body.get("kind"), body.get("id"), bool(body.get("on", True)),
+                            catalogue=bool(body.get("catalogue")))
+        return jsonify({"success": True})
+    except music_favorites.FavoriteError as e:
+        return _bad(e)
+    except LookupError:
+        return jsonify({"success": False, "error": "That's not there any more."}), 404
+    except Exception:  # noqa: BLE001
+        return _failed("music favorites", "Couldn't load your favorites." if request.method == "GET"
+                       else "Couldn't save that.")
+
+
+@bp.route("/api/player/music/favorites/ids", methods=["GET"])
+@device_playback
+@requires("music.access")
+def player_music_favorite_ids():
+    """{album: [ids], artist: [ids]}: what a page's star buttons read"""
+    from core.player import music_favorites
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        return jsonify({"success": True, **music_favorites.ids(get_database(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("music favorites", "Couldn't load your favorites.")
+
+
+@bp.route("/api/player/music/favorites/catalogue/<int:catalogue_id>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def player_music_favorite_songs(catalogue_id):
+    """a favorite album the library has never heard of, with its songs, so the
+    page can ask for them"""
+    from core.player import music_favorites
+    try:
+        album = music_favorites.catalogue_songs(get_database(), catalogue_id)
+    except Exception:  # noqa: BLE001
+        return _failed("favorite songs", "Couldn't load that album's songs.")
+    if album is None:
+        return jsonify({"success": False, "error": "That's not there any more."}), 404
+    return jsonify({"success": True, "album": album})
 
 
 @bp.route("/api/player/music/request-track", methods=["POST"])

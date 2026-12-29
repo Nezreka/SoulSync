@@ -68,6 +68,17 @@ export function refreshReleases(): Promise<{ success?: boolean; started?: boolea
   return readJson(apiClient.post('library/v2/release-calendar/refresh'));
 }
 
+/** want an announced release only musicbrainz has: the library files it first */
+export function wantAnnounced(
+  releaseGroupMbid: string,
+): Promise<{ success?: boolean; error?: string }> {
+  return readJson(
+    apiClient.post('library/v2/release-calendar/want', {
+      json: { release_group_mbid: releaseGroupMbid },
+    }),
+  );
+}
+
 /** want a release the library knows (monitor it): the wishlist gets it, on
  *  release day for one that isn't out yet */
 export function setReleaseWanted(

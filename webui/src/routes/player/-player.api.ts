@@ -1269,8 +1269,22 @@ export interface AlbumMoreSimilar {
   reason?: 'sonic' | 'genre';
 }
 
+/** the same album as another record: "Deluxe Edition", or "Standard" */
+export interface AlbumEdition {
+  id: number;
+  title: string;
+  label: string;
+  /** what tells two of one label apart: a year, or how long it is */
+  note?: string;
+  year: number | null;
+  songs: number;
+  here: boolean;
+}
+
 export interface AlbumMore {
   album_id: number;
+  /** this album and its others, empty when there's only this one */
+  editions?: AlbumEdition[];
   featured_on: AlbumMorePlaylist[];
   similar_albums: AlbumMoreSimilar[];
 }

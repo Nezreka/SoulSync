@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import { outIn } from '@/lib/out-in';
 import { usePermOn } from '@/platform/shell/my-permissions';
 
 import type { RailCard } from '../-lib/rails';
@@ -23,6 +24,8 @@ import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit'
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import { LinerNotes, OutsideReviews } from '../-ui/music/credits';
+import { EditionPicker } from '../-ui/music/edition-picker';
+import { FavoriteButton } from '../-ui/music/favorites';
 import m from '../-ui/music/music.module.css';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
@@ -194,6 +197,7 @@ function AlbumPage() {
               </PlayerLink>
             ) : null}
             {a.year ? <span>{a.year}</span> : null}
+            {outIn(a.release_date) ? <span>{outIn(a.release_date)}</span> : null}
             <span>
               {owned.length === a.tracks.length
                 ? `${a.tracks.length} tracks`
@@ -244,6 +248,7 @@ function AlbumPage() {
             {owned.length && !sections.visiting ? (
               <RadioButton from={{ kind: 'album', id: String(a.id) }} title={a.title} />
             ) : null}
+            <FavoriteButton kind="album" id={id} title={a.title} />
             <RateButton
               kind="album"
               id={String(id)}
@@ -328,6 +333,8 @@ function AlbumPage() {
           </>
         }
       />
+
+      <EditionPicker albumId={id} editions={albumMore.data?.editions ?? []} />
 
       <div className={m.albumTrackCard}>
         <TrackList

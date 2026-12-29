@@ -390,6 +390,8 @@ export interface LibraryV2ArtistDetail {
   singles: LibraryV2AlbumSummary[];
   /** releases by other artists this one is credited on (guest spots) */
   appears_on?: LibraryV2AlbumSummary[];
+  /** what they have announced, soonest first (the release calendar's) */
+  coming?: import('./-ui/coming-releases').Coming[];
   /** the artist's own tracks on those releases that are here, and on how
    *  many releases */
   guest_track_count?: number;

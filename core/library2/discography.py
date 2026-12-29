@@ -956,16 +956,22 @@ def _expand_artist_discography(
         stats['auto_monitor_album_ids'] = selected_ids
 
         # Prune provider-only rows that vanished from the provider — but never
-        # rows the user monitored or that grew tracks/files since.
+        # rows anyone wished for (a member's wish is a rule, not the column)
+        # or that grew tracks/files since.
         if provider_result.is_complete:
             stale = conn.execute(
                 """SELECT al.id FROM lib2_album_artists aa
                    JOIN lib2_albums al ON al.id = aa.album_id
                   WHERE aa.artist_id = ? AND al.origin = 'discography'
                     AND al.monitored = 0
-                    AND NOT EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id)""",
+                    AND NOT EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id)
+                    AND NOT EXISTS (SELECT 1 FROM lib2_monitor_rules r
+                                     WHERE r.entity_type = 'album' AND r.entity_id = al.id
+                                       AND r.monitored = 1)""",
                 (artist_id,),
             ).fetchall()
+            # a release somebody marked as a favorite stays where the mark is
+            stale = _without_starred(conn, stale)
             for row in stale:
                 if row["id"] in seen_ids:
                     continue
@@ -999,6 +1005,14 @@ def _expand_artist_discography(
     logger.info("Discography expand for artist %s: +%d new, %d enriched, -%d stale (source=%s)",
                 artist_id, stats["added"], stats["enriched"], stats["removed"], stats["source"])
     return stats
+
+
+def _without_starred(conn, rows: List[Any]) -> List[Any]:
+    if not rows or not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='subsonic_stars'").fetchone():
+        return rows
+    starred = {int(r[0]) for r in conn.execute("SELECT item_id FROM subsonic_stars WHERE kind = 'al'")}
+    return [row for row in rows if int(row["id"]) not in starred]
 
 
 def _uncredited_track_ids(conn, album_id: int, track_ids: List[int]) -> set:

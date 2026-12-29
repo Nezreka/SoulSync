@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { useLeftOut } from '@/features/left-out/left-out';
+import { outIn } from '@/lib/out-in';
 import { currentPlace } from '@/platform/place';
 
 import type { RailCard } from '../-lib/rails';
@@ -16,7 +17,9 @@ import { artistPageQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
+import { ComingSoon } from '../-ui/music/coming';
 import { OutsideReviews } from '../-ui/music/credits';
+import { FavoriteButton } from '../-ui/music/favorites';
 import m from '../-ui/music/music.module.css';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
@@ -143,9 +146,11 @@ function ArtistPage() {
   const a = artist.data;
   if (!a) return <NotFound what="Artist" />;
 
-  const albums = pageReleases(a.albums, a.listing);
-  const eps = pageReleases(a.eps, a.listing);
-  const singles = pageReleases(a.singles, a.listing);
+  // what isn't out has its own place on the page, with its day
+  const out = (list: LibRelease[]) => list.filter((r) => isHere(r) || !outIn(r.release_date));
+  const albums = out(pageReleases(a.albums, a.listing));
+  const eps = out(pageReleases(a.eps, a.listing));
+  const singles = out(pageReleases(a.singles, a.listing));
   const appears = pageReleases(a.appears_on, a.listing);
   const every = [...albums, ...eps, ...singles];
   const allOwned = every.filter(isHere);
@@ -210,6 +215,7 @@ function ArtistPage() {
             {allOwned.length + appears.length && !sections.visiting ? (
               <RadioButton from={{ kind: 'artist', id: String(a.id) }} title={a.name} />
             ) : null}
+            <FavoriteButton kind="artist" id={a.id} title={a.name} />
             <ArtistTaste name={a.name} />
           </>
         }
@@ -261,6 +267,8 @@ function ArtistPage() {
           </div>
         </div>
       ) : null}
+
+      {sections.visiting ? null : <ComingSoon releases={a.coming ?? []} />}
 
       <Popular artistId={a.id} artistName={a.name} />
 

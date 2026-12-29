@@ -63,6 +63,7 @@ import {
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
+import { useFavorite } from './music/favorites';
 import { openInPicard } from './music/picard-sheet';
 import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { fetchAlbumQueue } from './playback/album-queue';
@@ -237,6 +238,13 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   };
   const type = byKind[target.kind];
   return type ? { type, id: target.id } : null;
+}
+
+/** the album or artist a card is about, to mark as a favorite */
+function favoriteThing(target: ContextMenuTarget): { kind: 'album' | 'artist'; id: number } | null {
+  if (target.kind === 'album') return { kind: 'album', id: Number(target.id) };
+  const artist = target.href?.match(/\/player\/music\/artist\/(\d+)$/)?.[1];
+  return artist && target.kind === 'other' ? { kind: 'artist', id: Number(artist) } : null;
 }
 
 /** the song "don't learn my taste from this" is about, when the menu knows it by name */
@@ -463,6 +471,9 @@ export function ContextMenuHost() {
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   const { isAdmin } = useMyPermissions();
   const playsMissing = usePlaysMissing();
+  // an album's or artist's own page has the button already
+  const marked = target && !target.page ? favoriteThing(target) : null;
+  const favorite = useFavorite(marked?.kind ?? null, marked?.id ?? null);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -972,6 +983,15 @@ export function ContextMenuHost() {
       label: 'Rate…',
       icon: <RateStarIcon />,
       run: () => openRateSheet(rate),
+    });
+  }
+  if (favorite.offered) {
+    items.push({
+      key: 'favorite',
+      label: favorite.on ? 'Remove from Favorites' : 'Add to Favorites',
+      icon: <HeartIcon filled={favorite.on} />,
+      run: () => void favorite.toggle(),
+      keepOpen: true,
     });
   }
   if (!isOwned && target.onRequest) {

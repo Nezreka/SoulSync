@@ -87,6 +87,7 @@ import { Route as PlayerSharesShareIdRouteImport } from './routes/player/shares.
 import { Route as PlayerPodcastsPodcastIdRouteImport } from './routes/player/podcasts/$podcastId'
 import { Route as PlayerPersonPersonIdRouteImport } from './routes/player/person.$personId'
 import { Route as PlayerMusicPlaylistsRouteImport } from './routes/player/music/playlists'
+import { Route as PlayerMusicFavoritesRouteImport } from './routes/player/music/favorites'
 import { Route as PlayerMoviesMovieIdRouteImport } from './routes/player/movies/$movieId'
 import { Route as PlayerKeywordNameRouteImport } from './routes/player/keyword.$name'
 import { Route as PlayerCollectionsCollectionIdRouteImport } from './routes/player/collections.$collectionId'
@@ -507,6 +508,11 @@ const PlayerMusicPlaylistsRoute = PlayerMusicPlaylistsRouteImport.update({
   path: '/music/playlists',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerMusicFavoritesRoute = PlayerMusicFavoritesRouteImport.update({
+  id: '/music/favorites',
+  path: '/music/favorites',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerMoviesMovieIdRoute = PlayerMoviesMovieIdRouteImport.update({
   id: '/movies/$movieId',
   path: '/movies/$movieId',
@@ -737,6 +743,7 @@ export interface FileRoutesByFullPath {
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
   '/player/keyword/$name': typeof PlayerKeywordNameRoute
   '/player/movies/$movieId': typeof PlayerMoviesMovieIdRoute
+  '/player/music/favorites': typeof PlayerMusicFavoritesRoute
   '/player/music/playlists': typeof PlayerMusicPlaylistsRoute
   '/player/person/$personId': typeof PlayerPersonPersonIdRoute
   '/player/podcasts/$podcastId': typeof PlayerPodcastsPodcastIdRoute
@@ -841,6 +848,7 @@ export interface FileRoutesByTo {
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
   '/player/keyword/$name': typeof PlayerKeywordNameRoute
   '/player/movies/$movieId': typeof PlayerMoviesMovieIdRoute
+  '/player/music/favorites': typeof PlayerMusicFavoritesRoute
   '/player/music/playlists': typeof PlayerMusicPlaylistsRoute
   '/player/person/$personId': typeof PlayerPersonPersonIdRoute
   '/player/podcasts/$podcastId': typeof PlayerPodcastsPodcastIdRoute
@@ -951,6 +959,7 @@ export interface FileRoutesById {
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
   '/player/keyword/$name': typeof PlayerKeywordNameRoute
   '/player/movies/$movieId': typeof PlayerMoviesMovieIdRoute
+  '/player/music/favorites': typeof PlayerMusicFavoritesRoute
   '/player/music/playlists': typeof PlayerMusicPlaylistsRoute
   '/player/person/$personId': typeof PlayerPersonPersonIdRoute
   '/player/podcasts/$podcastId': typeof PlayerPodcastsPodcastIdRoute
@@ -1062,6 +1071,7 @@ export interface FileRouteTypes {
     | '/player/collections/$collectionId'
     | '/player/keyword/$name'
     | '/player/movies/$movieId'
+    | '/player/music/favorites'
     | '/player/music/playlists'
     | '/player/person/$personId'
     | '/player/podcasts/$podcastId'
@@ -1166,6 +1176,7 @@ export interface FileRouteTypes {
     | '/player/collections/$collectionId'
     | '/player/keyword/$name'
     | '/player/movies/$movieId'
+    | '/player/music/favorites'
     | '/player/music/playlists'
     | '/player/person/$personId'
     | '/player/podcasts/$podcastId'
@@ -1275,6 +1286,7 @@ export interface FileRouteTypes {
     | '/player/collections/$collectionId'
     | '/player/keyword/$name'
     | '/player/movies/$movieId'
+    | '/player/music/favorites'
     | '/player/music/playlists'
     | '/player/person/$personId'
     | '/player/podcasts/$podcastId'
@@ -1892,6 +1904,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMusicPlaylistsRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/music/favorites': {
+      id: '/player/music/favorites'
+      path: '/music/favorites'
+      fullPath: '/player/music/favorites'
+      preLoaderRoute: typeof PlayerMusicFavoritesRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/movies/$movieId': {
       id: '/player/movies/$movieId'
       path: '/movies/$movieId'
@@ -2200,6 +2219,7 @@ interface PlayerRouteRouteChildren {
   PlayerCollectionsCollectionIdRoute: typeof PlayerCollectionsCollectionIdRoute
   PlayerKeywordNameRoute: typeof PlayerKeywordNameRoute
   PlayerMoviesMovieIdRoute: typeof PlayerMoviesMovieIdRoute
+  PlayerMusicFavoritesRoute: typeof PlayerMusicFavoritesRoute
   PlayerMusicPlaylistsRoute: typeof PlayerMusicPlaylistsRoute
   PlayerPersonPersonIdRoute: typeof PlayerPersonPersonIdRoute
   PlayerPodcastsPodcastIdRoute: typeof PlayerPodcastsPodcastIdRoute
@@ -2248,6 +2268,7 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerCollectionsCollectionIdRoute: PlayerCollectionsCollectionIdRoute,
   PlayerKeywordNameRoute: PlayerKeywordNameRoute,
   PlayerMoviesMovieIdRoute: PlayerMoviesMovieIdRoute,
+  PlayerMusicFavoritesRoute: PlayerMusicFavoritesRoute,
   PlayerMusicPlaylistsRoute: PlayerMusicPlaylistsRoute,
   PlayerPersonPersonIdRoute: PlayerPersonPersonIdRoute,
   PlayerPodcastsPodcastIdRoute: PlayerPodcastsPodcastIdRoute,

@@ -4,7 +4,6 @@ and Catalog Favorites / Release Waits."""
 
 from __future__ import annotations
 
-from datetime import date
 import io
 import sqlite3
 from types import SimpleNamespace
@@ -13,7 +12,6 @@ from PIL import Image
 import pytest
 
 from core import concerts_client
-from core import music_bookmarks
 from core.playlists import cover_templates, folders, road_trip
 from core.playlists.sources.base import SOURCE_ROAD_TRIP, SOURCE_SETLISTFM
 from core.playlists.sources.bootstrap import build_playlist_source_registry
@@ -129,32 +127,3 @@ def test_cover_templates_render_valid_images_deterministically(style):
     assert raw_a == raw_b
     with Image.open(io.BytesIO(raw_a)) as img:
         assert img.size == (256, 256)
-
-
-# ── Collapsible Playlist Folders ─────────────────────────────────────────────
-
-def test_catalog_favorites_and_release_wait_countdown(tmp_path):
-    db = _MiniDB(tmp_path)
-    fav = music_bookmarks.add_catalog_favorite(
-        db, 1, kind="album", external_key="mb:rg-1", title="Loveless", subtitle="My Bloody Valentine",
-    )
-    assert fav["kind"] == "album"
-    assert len(music_bookmarks.list_catalog_favorites(db, 1, kind="album")) == 1
-    assert music_bookmarks.remove_catalog_favorite(db, 1, kind="album", external_key="mb:rg-1") is True
-    assert music_bookmarks.list_catalog_favorites(db, 1) == []
-
-    music_bookmarks.add_release_wait(
-        db, 1, release_group_mbid="rg-future", title="Next LP", artist="Band", release_date="2027-01-15",
-    )
-    music_bookmarks.add_release_wait(
-        db, 1, release_group_mbid="rg-today", title="Out Today", artist="Band", release_date="2026-12-28",
-    )
-    waits = music_bookmarks.list_release_waits(db, 1, today=date(2026, 12, 28))
-    by_rg = {w["release_group_mbid"]: w for w in waits}
-    assert by_rg["rg-future"]["days_until"] == 18
-    assert by_rg["rg-today"]["days_until"] == 0
-
-    due = music_bookmarks.due_release_waits(db, today=date(2026, 12, 28))
-    assert [d["release_group_mbid"] for d in due] == ["rg-today"]
-    music_bookmarks.mark_release_wait_triggered(db, due[0]["id"])
-    assert music_bookmarks.due_release_waits(db, today=date(2026, 12, 28)) == []

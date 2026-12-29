@@ -29,6 +29,9 @@ def auto_process_wishlist(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
         if config.get('release_types') in ('all', 'watchlist', 'custom'):
             kwargs['release_filter'] = config['release_types']
         deps.process_wishlist_automatically(**kwargs)
+        # what came out today has songs to wish for now (once an hour at most)
+        from core.library2 import announced
+        announced.start_if_due(deps.get_database, deps.config_manager)
         return {'status': 'completed'}
     except Exception as e:  # noqa: BLE001 — automation handlers must never raise into the engine
         return {'status': 'error', 'error': str(e)}

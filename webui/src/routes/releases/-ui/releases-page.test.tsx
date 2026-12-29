@@ -95,6 +95,10 @@ function stub(data: ReleasesPayload = payload()) {
       posts.push({ url: new URL(request.url).pathname, body: null });
       return HttpResponse.json({ success: true, started: true });
     }),
+    http.post('/api/library/v2/release-calendar/want', async ({ request }) => {
+      posts.push({ url: 'want', body: await request.json() });
+      return HttpResponse.json({ success: true, album_id: 9 });
+    }),
     http.post('/api/library/v2/albums/:id/monitor', async ({ request, params }) => {
       posts.push({ url: `monitor:${String(params.id)}`, body: await request.json() });
       return HttpResponse.json({ success: true });
@@ -191,7 +195,7 @@ describe('the release calendar', () => {
     );
   });
 
-  it('one only MusicBrainz knows links to MusicBrainz and offers no want', async () => {
+  it('one only MusicBrainz knows links to it, and wanting it files it first', async () => {
     mount({ view: 'agenda', date: '2026-12-30' });
     const sel = '[data-release="mb-22222222-2222-2222-2222-222222222222"]';
     await waitFor(() => expect(document.querySelector(sel)).not.toBeNull());
@@ -201,7 +205,15 @@ describe('the release calendar', () => {
       'href',
       'https://musicbrainz.org/release-group/22222222-2222-2222-2222-222222222222',
     );
-    expect(within(dialog).queryByRole('button', { name: /Want it|Get it/ })).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /Want it|Get it/ }));
+    });
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: 'want',
+        body: { release_group_mbid: '22222222-2222-2222-2222-222222222222' },
+      }),
+    );
   });
 
   it('the watchlist scope asks for it, and check now asks MusicBrainz', async () => {

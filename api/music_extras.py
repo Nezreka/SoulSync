@@ -6,7 +6,6 @@ Exposes:
 - Album Liner Notes & Music Person Credits (MusicBrainz relationships)
 - Road Trip playlist generation from Google Maps directions URLs
 - Deterministic local typographic playlist cover templates
-- Non-downloading Catalog Favorites & Pre-Release Wait countdowns
 """
 
 from __future__ import annotations
@@ -18,14 +17,6 @@ from core.integrations.picard import MAX_TRACKS_PER_CALL, open_in_picard
 from core.library2 import credited_songs
 from core.metadata import liner_notes
 from core.metadata.critiquebrainz import fetch_reviews
-from core.music_bookmarks import (
-    add_catalog_favorite,
-    add_release_wait,
-    list_catalog_favorites,
-    list_release_waits,
-    remove_catalog_favorite,
-    remove_release_wait,
-)
 from core.permissions import requires
 from core.playlists.cover_templates import STYLES, generate_template_cover
 from core.player.playlists import _facts as song_facts
@@ -36,7 +27,6 @@ from utils.logging_config import get_logger
 logger = get_logger("api.music_extras")
 
 get_database = None
-get_player_database = None
 
 bp = Blueprint("music_extras", __name__)
 
@@ -51,13 +41,6 @@ def configure(**deps):
 
 def create_blueprint():
     return bp
-
-
-def _player_db():
-    if get_player_database is not None:
-        return get_player_database()
-    from database.player_database import get_player_database as _default_pdb
-    return _default_pdb()
 
 
 # ── who made it, what people wrote about it ─────────────────────────────────
@@ -214,94 +197,3 @@ def post_cover_template():
     raw = generate_template_cover(title, subtitle=subtitle, style=style, size=512, output_format="WEBP")
     data_url = "data:image/webp;base64," + base64.b64encode(raw).decode("ascii")
     return jsonify({"style": style, "styles": list(STYLES), "data_url": data_url})
-
-
-# ── Non-Downloading Catalog Favorites & Release Waits ────────────────────────
-
-@bp.route("/api/player/music/catalog-favorites", methods=["GET"])
-@requires("music.access")
-def api_list_catalog_favorites():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"favorites": []})
-    kind = (request.args.get("kind") or "").strip().lower() or None
-    return jsonify({"favorites": list_catalog_favorites(_player_db(), pid, kind=kind)})
-
-
-@bp.route("/api/player/music/catalog-favorites", methods=["POST"])
-@requires("music.access")
-def api_add_catalog_favorite():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    try:
-        row = add_catalog_favorite(
-            _player_db(),
-            pid,
-            kind=str(body.get("kind") or ""),
-            external_key=str(body.get("external_key") or ""),
-            title=str(body.get("title") or ""),
-            subtitle=str(body.get("subtitle") or ""),
-            image_url=str(body.get("image_url") or ""),
-            metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
-        )
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify({"favorite": row}), 201
-
-
-@bp.route("/api/player/music/catalog-favorites", methods=["DELETE"])
-@requires("music.access")
-def api_remove_catalog_favorite():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    kind = str(body.get("kind") or request.args.get("kind") or "")
-    key = str(body.get("external_key") or request.args.get("external_key") or "")
-    removed = remove_catalog_favorite(_player_db(), pid, kind=kind, external_key=key)
-    return jsonify({"ok": removed})
-
-
-@bp.route("/api/player/music/release-waits", methods=["GET"])
-@requires("music.access")
-def api_list_release_waits():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"waits": []})
-    return jsonify({"waits": list_release_waits(_player_db(), pid)})
-
-
-@bp.route("/api/player/music/release-waits", methods=["POST"])
-@requires("music.access")
-def api_add_release_wait():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    try:
-        row = add_release_wait(
-            _player_db(),
-            pid,
-            release_group_mbid=str(body.get("release_group_mbid") or ""),
-            title=str(body.get("title") or ""),
-            artist=str(body.get("artist") or ""),
-            release_date=str(body.get("release_date") or ""),
-            image_url=str(body.get("image_url") or ""),
-            auto_wishlist=bool(body.get("auto_wishlist", True)),
-        )
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify({"wait": row}), 201
-
-
-@bp.route("/api/player/music/release-waits", methods=["DELETE"])
-@requires("music.access")
-def api_remove_release_wait():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    rg = str(body.get("release_group_mbid") or request.args.get("release_group_mbid") or "")
-    return jsonify({"ok": remove_release_wait(_player_db(), pid, rg)})

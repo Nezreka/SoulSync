@@ -1356,6 +1356,8 @@ li.pickRow {
 }
 
 .latestArt {
+  /* a release without a cover: its stand-in stays in here */
+  position: relative;
   width: calc(var(--u) * 8.5);
   height: calc(var(--u) * 8.5);
   flex: none;

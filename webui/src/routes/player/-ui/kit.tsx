@@ -1020,8 +1020,18 @@ export function Tabs<T extends string>({
   onChange: (value: T) => void;
   label: string;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // on a phone the row is wider than the screen: the picked one is in it
+  useEffect(() => {
+    const row = bar.current;
+    const picked = row?.querySelector('[aria-selected="true"]');
+    if (!row || !picked) return;
+    const [r, p] = [row.getBoundingClientRect(), picked.getBoundingClientRect()];
+    if (p.right > r.right) row.scrollLeft += p.right - r.right;
+    else if (p.left < r.left) row.scrollLeft -= r.left - p.left;
+  }, [value]);
   return (
-    <div className={s.tabs} role="tablist" aria-label={label}>
+    <div className={s.tabs} role="tablist" aria-label={label} ref={bar}>
       {options.map((option) => (
         <button
           key={option.value}
