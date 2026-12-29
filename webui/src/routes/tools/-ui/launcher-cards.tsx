@@ -13,6 +13,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { fetchBlacklist, fetchDiscoveryPoolStats, fetchMetadataCacheStats } from '../-tools.api';
 import { metadataCacheCardCount } from '../-tools.core';
 import { ToolCard } from './tool-card';
@@ -29,6 +31,7 @@ const EM_DASH = '—';
  * markup rather than a class, so it is reproduced inline here.
  */
 export function DiscoveryPoolCard() {
+  const { t } = useTranslation();
   const [matched, setMatched] = useState<string>(EM_DASH);
   const [failed, setFailed] = useState<string>(EM_DASH);
 
@@ -49,13 +52,20 @@ export function DiscoveryPoolCard() {
       variant="launcher"
       id="discovery-pool-card"
       icon="review"
-      title="Match Review"
-      info="View and fix matched/failed identification results across all mirrored playlists"
+      title={t('tools.launcher.matchReviewTitle', { defaultValue: 'Match Review' })}
+      info={t('tools.launcher.matchReviewInfo', {
+        defaultValue:
+          'View and fix matched/failed identification results across all mirrored playlists',
+      })}
       statsId="discovery-pool-stats"
       stats={[
-        { label: 'Matched:', valueId: 'discovery-pool-matched-count', value: matched },
         {
-          label: 'Failed:',
+          label: t('tools.launcher.statMatched', { defaultValue: 'Matched:' }),
+          valueId: 'discovery-pool-matched-count',
+          value: matched,
+        },
+        {
+          label: t('tools.launcher.statFailed', { defaultValue: 'Failed:' }),
           valueId: 'discovery-pool-failed-count',
           value: failed,
           // red only when there is something failed to look at; it used to be
@@ -65,7 +75,7 @@ export function DiscoveryPoolCard() {
       ]}
       controls={
         <button type="button" onClick={() => window.openDiscoveryPoolModal?.()}>
-          Open Match Review
+          {t('tools.launcher.openMatchReview', { defaultValue: 'Open Match Review' })}
         </button>
       }
     />
@@ -77,21 +87,30 @@ export function DiscoveryPoolCard() {
  * live counts — they describe what the tool does rather than reporting numbers.
  */
 export function ManualLibraryMatchCard() {
+  const { t } = useTranslation();
   return (
     <ToolCard
       variant="launcher"
       id="manual-library-match-card"
       icon="link"
-      title="Manual Library Match"
-      info="Map wishlist and playlist source tracks to library tracks you already own"
+      title={t('tools.launcher.manualMatchTitle', { defaultValue: 'Manual Library Match' })}
+      info={t('tools.launcher.manualMatchInfo', {
+        defaultValue: 'Map wishlist and playlist source tracks to library tracks you already own',
+      })}
       statsClassName="tool-card-stats manual-library-match-stats"
       stats={[
-        { label: 'Source:', value: 'Wishlist / Sync' },
-        { label: 'Result:', value: 'Found' },
+        {
+          label: t('tools.launcher.statSource', { defaultValue: 'Source:' }),
+          value: t('tools.launcher.manualMatchSourceValue', { defaultValue: 'Wishlist / Sync' }),
+        },
+        {
+          label: t('tools.launcher.statResult', { defaultValue: 'Result:' }),
+          value: t('tools.launcher.manualMatchResultValue', { defaultValue: 'Found' }),
+        },
       ]}
       controls={
         <button type="button" onClick={() => window.openManualLibraryMatchTool?.()}>
-          Open Library Match
+          {t('tools.launcher.openLibraryMatch', { defaultValue: 'Open Library Match' })}
         </button>
       }
     />
@@ -105,6 +124,7 @@ export function ManualLibraryMatchCard() {
  * those show up.
  */
 export function MetadataCacheCard() {
+  const { t } = useTranslation();
   const [counts, setCounts] = useState({ artists: 0, albums: 0, tracks: 0, hits: 0 });
 
   useEffect(() => {
@@ -128,14 +148,32 @@ export function MetadataCacheCard() {
       variant="launcher"
       id="metadata-cache-card"
       icon="cache"
-      title="Metadata Cache"
+      title={t('tools.launcher.metadataCacheTitle', { defaultValue: 'Metadata Cache' })}
       helpTool="metadata-cache"
-      info={<>Cached API responses from Spotify &amp; iTunes</>}
+      info={t('tools.launcher.metadataCacheInfo', {
+        defaultValue: 'Cached API responses from Spotify & iTunes',
+      })}
       stats={[
-        { label: 'Artists:', valueId: 'mcache-stat-artists', value: counts.artists },
-        { label: 'Albums:', valueId: 'mcache-stat-albums', value: counts.albums },
-        { label: 'Tracks:', valueId: 'mcache-stat-tracks', value: counts.tracks },
-        { label: 'Hits:', valueId: 'mcache-stat-hits', value: counts.hits },
+        {
+          label: t('tools.launcher.statArtists', { defaultValue: 'Artists:' }),
+          valueId: 'mcache-stat-artists',
+          value: counts.artists,
+        },
+        {
+          label: t('tools.launcher.statAlbums', { defaultValue: 'Albums:' }),
+          valueId: 'mcache-stat-albums',
+          value: counts.albums,
+        },
+        {
+          label: t('tools.launcher.statTracks', { defaultValue: 'Tracks:' }),
+          valueId: 'mcache-stat-tracks',
+          value: counts.tracks,
+        },
+        {
+          label: t('tools.launcher.statHits', { defaultValue: 'Hits:' }),
+          valueId: 'mcache-stat-hits',
+          value: counts.hits,
+        },
       ]}
       controls={
         <>
@@ -144,14 +182,14 @@ export function MetadataCacheCard() {
             id="mcache-browse-button"
             onClick={() => window.openMetadataCacheModal?.()}
           >
-            Browse Cache
+            {t('tools.launcher.browseCache', { defaultValue: 'Browse Cache' })}
           </button>
           <button
             type="button"
             className="tool-card-btn-secondary"
             onClick={() => window.openCacheHealthModal?.()}
           >
-            Cache Health
+            {t('tools.launcher.cacheHealth', { defaultValue: 'Cache Health' })}
           </button>
         </>
       }
@@ -165,6 +203,7 @@ export function MetadataCacheCard() {
  * `!success` as empty, and that modal stays vanilla.
  */
 export function BlacklistCard() {
+  const { t } = useTranslation();
   const [count, setCount] = useState(0);
 
   useEffect(() => {
@@ -182,12 +221,20 @@ export function BlacklistCard() {
       variant="launcher"
       id="blacklist-card"
       icon="block"
-      title="Download Blacklist"
-      info="Blocked sources that won't be used for future downloads"
-      stats={[{ label: 'Blocked:', valueId: 'blacklist-count', value: count }]}
+      title={t('tools.launcher.blacklistTitle', { defaultValue: 'Download Blacklist' })}
+      info={t('tools.launcher.blacklistInfo', {
+        defaultValue: "Blocked sources that won't be used for future downloads",
+      })}
+      stats={[
+        {
+          label: t('tools.launcher.statBlocked', { defaultValue: 'Blocked:' }),
+          valueId: 'blacklist-count',
+          value: count,
+        },
+      ]}
       controls={
         <button type="button" onClick={() => window.openBlacklistModal?.()}>
-          View Blacklist
+          {t('tools.launcher.viewBlacklist', { defaultValue: 'View Blacklist' })}
         </button>
       }
     />

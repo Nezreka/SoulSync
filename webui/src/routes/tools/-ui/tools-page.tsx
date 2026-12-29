@@ -11,6 +11,7 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { ToolsMedia } from '../-tools.media';
@@ -66,13 +67,24 @@ export function ToolsPage({ media = 'music', isAdmin = true }: ToolsPageProps) {
  *  waiting in it. */
 export type ToolsTab = 'findings' | 'jobs' | 'history' | 'tools';
 
-const MAINTENANCE_TABS: ReadonlyArray<readonly [ToolsTab, string]> = [
-  ['findings', 'Findings'],
-  ['jobs', 'Jobs'],
-  ['history', 'History'],
-];
+/** Tab captions resolve on every render so they follow the current language. */
+function tabLabel(value: ToolsTab): string {
+  switch (value) {
+    case 'findings':
+      return i18nT('tools.page.tabFindings', { defaultValue: 'Findings' });
+    case 'jobs':
+      return i18nT('tools.page.tabJobs', { defaultValue: 'Jobs' });
+    case 'history':
+      return i18nT('tools.page.tabHistory', { defaultValue: 'History' });
+    case 'tools':
+      return i18nT('tools.page.tabTools', { defaultValue: 'Tools' });
+  }
+}
+
+const MAINTENANCE_TABS: ReadonlyArray<ToolsTab> = ['findings', 'jobs', 'history'];
 
 function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean }) {
+  const { t } = useTranslation();
   const video = media === 'video';
   /* library maintenance changes the shared library, so on the video side it
      lives with the admin profile. everyone else gets the tools they may use. */
@@ -110,9 +122,10 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
     return () => observer.disconnect();
   }, [tab, pending, maintenance]);
 
-  const tabs: ReadonlyArray<readonly [ToolsTab, string]> = maintenance
-    ? [...MAINTENANCE_TABS, ['tools', 'Tools']]
-    : [['tools', 'Tools']];
+  const tabIds: ReadonlyArray<ToolsTab> = maintenance ? [...MAINTENANCE_TABS, 'tools'] : ['tools'];
+  const tabs: ReadonlyArray<readonly [ToolsTab, string]> = tabIds.map(
+    (id): readonly [ToolsTab, string] => [id, tabLabel(id)],
+  );
 
   return (
     <div
@@ -123,13 +136,21 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
       <div className="pgf-page">
         <div className="tools-top">
           <div className="tools-top-text">
-            <h1 className="pgf-title tools-title">Tools</h1>
+            <h1 className="pgf-title tools-title">
+              {t('tools.page.title', { defaultValue: 'Tools' })}
+            </h1>
             <p className="pgf-status tools-sub">
               {/* Says what the Issues page ISN'T, so the two stop reading as
                 duplicates of each other (#1210). */}
               {video
-                ? 'Library maintenance, scans and the studios. Hand-reported problems live on the Issues page.'
-                : 'Library maintenance and scans. Hand-reported problems live on the Issues page.'}
+                ? t('tools.page.subVideo', {
+                    defaultValue:
+                      'Library maintenance, scans and the studios. Hand-reported problems live on the Issues page.',
+                  })
+                : t('tools.page.subMusic', {
+                    defaultValue:
+                      'Library maintenance and scans. Hand-reported problems live on the Issues page.',
+                  })}
             </p>
           </div>
           <div className="tools-top-actions" ref={setHeaderSlot} />
@@ -139,7 +160,12 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
           mode on top of two tabs: the findings only lived in Advanced, so
           every link in Simple quietly switched modes under you. Now each
           thing has one home and the pills say where. */}
-        <div className="tools-tabs" role="tablist" aria-label="Tools sections" ref={tabList}>
+        <div
+          className="tools-tabs"
+          role="tablist"
+          aria-label={t('tools.page.ariaSections', { defaultValue: 'Tools sections' })}
+          ref={tabList}
+        >
           {tabs.map(([value, label]) => (
             <button
               type="button"
@@ -178,9 +204,12 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
           />
         ) : (
           <div className="tools-locked-note" role="note">
-            <strong>Admins only</strong>
+            <strong>{t('tools.page.adminsOnly', { defaultValue: 'Admins only' })}</strong>
             <span>
-              Library maintenance changes the shared library, so it lives with the admin profile.
+              {t('tools.page.adminsOnlyNote', {
+                defaultValue:
+                  'Library maintenance changes the shared library, so it lives with the admin profile.',
+              })}
             </span>
           </div>
         )}
@@ -194,8 +223,11 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
           {video ? (
             <>
               <ToolsSection
-                title="Database &amp; Scanning"
-                blurb="Reading your media server into SoulSync, and keeping the two in step."
+                title={t('tools.page.sectionDatabase', { defaultValue: 'Database & Scanning' })}
+                blurb={t('tools.page.sectionDatabaseBlurb', {
+                  defaultValue:
+                    'Reading your media server into SoulSync, and keeping the two in step.',
+                })}
               >
                 <VideoLibraryScanCard />
                 <VideoServerScanCard />
@@ -203,16 +235,21 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
               {isAdmin ? (
                 <>
                   <ToolsSection
-                    title="Studios"
-                    blurb="The visual editors for posters and collections."
+                    title={t('tools.page.sectionStudios', { defaultValue: 'Studios' })}
+                    blurb={t('tools.page.sectionStudiosBlurb', {
+                      defaultValue: 'The visual editors for posters and collections.',
+                    })}
                   >
                     <VideoStudioCards />
                   </ToolsSection>
                   <ToolsSection
-                    title="Management"
+                    title={t('tools.page.sectionManagement', { defaultValue: 'Management' })}
                     blurb={
                       <>
-                        File names that follow your templates, and what leaves the server.{' '}
+                        {t('tools.page.videoManagementBlurb', {
+                          defaultValue:
+                            'File names that follow your templates, and what leaves the server.',
+                        })}{' '}
                         <BackupsPointer />
                       </>
                     }
@@ -237,11 +274,14 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
    blacklist change the whole install, so the server keeps them for an admin.
    everyone else gets the tools they may use. */
 function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
+  const { t } = useTranslation();
   if (!isAdmin) {
     return (
       <ToolsSection
-        title="Metadata &amp; Cache"
-        blurb="Enriching what SoulSync knows, and fixing what it got wrong."
+        title={t('tools.page.sectionMetadataCache', { defaultValue: 'Metadata & Cache' })}
+        blurb={t('tools.page.sectionMetadataCacheBlurb', {
+          defaultValue: 'Enriching what SoulSync knows, and fixing what it got wrong.',
+        })}
       >
         <DiscoveryPoolCard />
         <ManualLibraryMatchCard />
@@ -251,8 +291,10 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <ToolsSection
-        title="Database &amp; Scanning"
-        blurb="Reading your media server into SoulSync, and keeping the two in step."
+        title={t('tools.page.sectionDatabase', { defaultValue: 'Database & Scanning' })}
+        blurb={t('tools.page.sectionDatabaseBlurb', {
+          defaultValue: 'Reading your media server into SoulSync, and keeping the two in step.',
+        })}
       >
         <DbUpdaterCard />
         <ReconcileIdsCard />
@@ -265,8 +307,10 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
       </ToolsSection>
 
       <ToolsSection
-        title="Metadata &amp; Cache"
-        blurb="Enriching what SoulSync knows, and fixing what it got wrong."
+        title={t('tools.page.sectionMetadataCache', { defaultValue: 'Metadata & Cache' })}
+        blurb={t('tools.page.sectionMetadataCacheBlurb', {
+          defaultValue: 'Enriching what SoulSync knows, and fixing what it got wrong.',
+        })}
       >
         <MetadataUpdaterCard />
         <TagFillsCard />
@@ -275,10 +319,13 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
       </ToolsSection>
 
       <ToolsSection
-        title="Management"
+        title={t('tools.page.sectionManagement', { defaultValue: 'Management' })}
         blurb={
           <>
-            What SoulSync remembers, and what you told it never to download again.{' '}
+            {t('tools.page.musicManagementBlurb', {
+              defaultValue:
+                'What SoulSync remembers, and what you told it never to download again.',
+            })}{' '}
             <BackupsPointer />
           </>
         }
@@ -293,11 +340,12 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
 /* backups of every database, and moving to a new install, are one page in
    Settings. there were cards for them here too, which did half as much. */
 function BackupsPointer() {
+  const { t } = useTranslation();
   return (
     <>
-      Backups live in{' '}
+      {t('tools.page.backupsLiveIn', { defaultValue: 'Backups live in' })}{' '}
       <a className="tools-section-link" href={appURL('/settings?tab=system&view=backups')}>
-        Settings
+        {t('tools.page.settingsLink', { defaultValue: 'Settings' })}
       </a>
       .
     </>

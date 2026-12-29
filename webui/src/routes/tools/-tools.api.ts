@@ -17,6 +17,7 @@
  */
 
 import { runBackup } from '@/app/backup-job';
+import { t as i18nT } from '@/i18n';
 
 import type { FindingGroup, FindingTypeInfo } from './-tools.groups';
 import type { KeepBestSummary } from './-tools.keep-best-bulk';
@@ -82,14 +83,18 @@ export async function fetchRepairProgress(): Promise<Record<string, RepairJobPro
 /** `toggleRepairMaster`. Throws on failure so the caller can toast. */
 export async function toggleRepairMaster(): Promise<{ enabled: boolean }> {
   const response = await fetch(repairUrl('/toggle'), { method: 'POST' });
-  if (!response.ok) throw new Error('Failed to toggle');
+  if (!response.ok) {
+    throw new Error(i18nT('tools.api.failedToggle', { defaultValue: 'Failed to toggle' }));
+  }
   return (await response.json()) as { enabled: boolean };
 }
 
 /** `loadRepairJobs`. */
 export async function fetchRepairJobs(): Promise<RepairJob[]> {
   const response = await fetch(repairUrl('/jobs'));
-  if (!response.ok) throw new Error('Failed to fetch jobs');
+  if (!response.ok) {
+    throw new Error(i18nT('tools.api.failedFetchJobs', { defaultValue: 'Failed to fetch jobs' }));
+  }
   const data = (await response.json()) as { jobs?: RepairJob[] };
   return data.jobs || [];
 }
@@ -143,7 +148,11 @@ export async function stopRepairJob(jobId: string): Promise<{ stopped: boolean }
  */
 export async function fetchRepairHistory(limit = 50): Promise<RepairJobRun[]> {
   const response = await fetch(repairUrl(`/history?limit=${limit}`));
-  if (!response.ok) throw new Error('Failed to fetch history');
+  if (!response.ok) {
+    throw new Error(
+      i18nT('tools.api.failedFetchHistory', { defaultValue: 'Failed to fetch history' }),
+    );
+  }
   const data = (await response.json()) as { runs?: RepairJobRun[] };
   return data.runs || [];
 }
@@ -261,7 +270,11 @@ export async function fetchFindingAlbums(query: FindingAlbumQuery): Promise<Find
 /** `loadRepairFindingsDashboard`. */
 export async function fetchFindingCounts(): Promise<RepairFindingCounts> {
   const response = await fetch(repairUrl('/findings/counts'));
-  if (!response.ok) throw new Error('Failed to fetch counts');
+  if (!response.ok) {
+    throw new Error(
+      i18nT('tools.api.failedFetchCounts', { defaultValue: 'Failed to fetch counts' }),
+    );
+  }
   return (await response.json()) as RepairFindingCounts;
 }
 
@@ -318,7 +331,14 @@ export async function setAutoFix(findingType: string, on: boolean): Promise<Find
     auto_fix: on,
   });
   const data = (await response.json()) as { types?: FindingTypeInfo[]; error?: string };
-  if (!response.ok) throw new Error(data.error || 'Could not change Fix automatically');
+  if (!response.ok) {
+    throw new Error(
+      data.error ||
+        i18nT('tools.api.couldNotChangeAutoFix', {
+          defaultValue: 'Could not change Fix automatically',
+        }),
+    );
+  }
   return data.types || [];
 }
 
@@ -337,7 +357,13 @@ export async function undoFinding(id: number): Promise<UndoFindingResult> {
     const response = await postJson(repairUrl(`/findings/${id}/undo`));
     return (await response.json()) as UndoFindingResult;
   } catch (e) {
-    return { success: false, error: e instanceof Error ? e.message : 'Could not undo that' };
+    return {
+      success: false,
+      error:
+        e instanceof Error
+          ? e.message
+          : i18nT('tools.api.couldNotUndoThat', { defaultValue: 'Could not undo that' }),
+    };
   }
 }
 
@@ -369,7 +395,10 @@ export async function reopenFindingsBulk(
   });
   const data = (await response.json()) as { success?: boolean; reopened?: number; error?: string };
   if (!data.success) {
-    throw new Error(data.error || 'Failed to reopen findings');
+    throw new Error(
+      data.error ||
+        i18nT('tools.api.failedReopenFindings', { defaultValue: 'Failed to reopen findings' }),
+    );
   }
   return data.reopened ?? 0;
 }
@@ -845,7 +874,12 @@ export async function startDatabaseUpdate(
   const response = await postJson('/api/database/update', body);
   const data = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string };
   if (response.ok && data.success !== false) return { ok: true };
-  return { ok: false, error: data.error || 'Failed to start update.' };
+  return {
+    ok: false,
+    error:
+      data.error ||
+      i18nT('tools.api.failedStartUpdate', { defaultValue: 'Failed to start update.' }),
+  };
 }
 
 /** `handleDbUpdateButtonClick`'s stop branch. */
@@ -883,7 +917,10 @@ export async function startReconcileIds(): Promise<StartReconcileResult> {
   const response = await fetch('/api/library/reconcile-embedded-ids', { method: 'POST' });
   if (response.ok) return { ok: true };
   const data = (await response.json().catch(() => ({}))) as { error?: string };
-  return { ok: false, error: data.error || 'could not start' };
+  return {
+    ok: false,
+    error: data.error || i18nT('tools.api.couldNotStart', { defaultValue: 'could not start' }),
+  };
 }
 
 /** `checkAndUpdateReconcileIdsProgress`. */
@@ -952,13 +989,26 @@ export async function startMetadataUpdate(
     ...(photoSource ? { photo_source: photoSource } : {}),
   });
   const data = (await response.json()) as { success?: boolean; error?: string };
-  if (!data.success) throw new Error(data.error || 'Failed to start metadata update');
+  if (!data.success) {
+    throw new Error(
+      data.error ||
+        i18nT('tools.api.failedStartMetadataUpdate', {
+          defaultValue: 'Failed to start metadata update',
+        }),
+    );
+  }
 }
 
 /** `handleMetadataUpdateButtonClick`'s stop branch. */
 export async function stopMetadataUpdate(): Promise<void> {
   const response = await fetch('/api/metadata/stop', { method: 'POST', headers: JSON_HEADERS });
-  if (!response.ok) throw new Error('Failed to stop metadata update');
+  if (!response.ok) {
+    throw new Error(
+      i18nT('tools.api.failedStopMetadataUpdate', {
+        defaultValue: 'Failed to stop metadata update',
+      }),
+    );
+  }
 }
 
 /** `checkMetadataUpdateStatus` / `checkAndRestoreMetadataUpdateState`. */

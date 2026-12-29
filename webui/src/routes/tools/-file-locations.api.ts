@@ -7,6 +7,8 @@
  * undone. One job at a time, polled through /status.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface FileLocationGroup {
   old_root: string;
   new_root: string;
@@ -77,7 +79,10 @@ async function post(path: string, body?: unknown): Promise<StartResult> {
     const data = (await response.json().catch(() => ({}))) as { error?: string };
     return { ok: false, error: data.error || `HTTP ${response.status}` };
   } catch {
-    return { ok: false, error: 'network error' };
+    return {
+      ok: false,
+      error: i18nT('tools.fileLocationsApi.networkError', { defaultValue: 'network error' }),
+    };
   }
 }
 
@@ -108,18 +113,65 @@ export const stopFileLocationJob = () => post('/stop');
 /** what the preview left alone, in words, biggest first. */
 export function leftAloneSummary(counts: FileLocationWalk['counts']): string[] {
   const words: Array<[FileLocationOutcome, string]> = [
-    ['not_found', 'not found anywhere'],
-    ['ambiguous', 'found in more than one place'],
-    ['different_file', 'a different size than recorded'],
-    ['unverified', 'no recorded size to check'],
-    ['outside_library', 'only outside the library folders'],
-    ['partial_match', 'only a filename match'],
-    ['claimed', 'already held by another record'],
-    ['old_root_live', 'old folder still has files'],
+    [
+      'not_found',
+      i18nT('tools.fileLocationsApi.leftAlone.notFound', {
+        defaultValue: 'not found anywhere',
+      }),
+    ],
+    [
+      'ambiguous',
+      i18nT('tools.fileLocationsApi.leftAlone.ambiguous', {
+        defaultValue: 'found in more than one place',
+      }),
+    ],
+    [
+      'different_file',
+      i18nT('tools.fileLocationsApi.leftAlone.differentFile', {
+        defaultValue: 'a different size than recorded',
+      }),
+    ],
+    [
+      'unverified',
+      i18nT('tools.fileLocationsApi.leftAlone.unverified', {
+        defaultValue: 'no recorded size to check',
+      }),
+    ],
+    [
+      'outside_library',
+      i18nT('tools.fileLocationsApi.leftAlone.outsideLibrary', {
+        defaultValue: 'only outside the library folders',
+      }),
+    ],
+    [
+      'partial_match',
+      i18nT('tools.fileLocationsApi.leftAlone.partialMatch', {
+        defaultValue: 'only a filename match',
+      }),
+    ],
+    [
+      'claimed',
+      i18nT('tools.fileLocationsApi.leftAlone.claimed', {
+        defaultValue: 'already held by another record',
+      }),
+    ],
+    [
+      'old_root_live',
+      i18nT('tools.fileLocationsApi.leftAlone.oldRootLive', {
+        defaultValue: 'old folder still has files',
+      }),
+    ],
   ];
   return words
     .map(([key, label]) => [counts[key] ?? 0, label] as const)
     .filter(([n]) => n > 0)
     .sort((a, b) => b[0] - a[0])
-    .map(([n, label]) => `${n.toLocaleString()} ${label}`);
+    .map(([n, label]) =>
+      i18nT('tools.fileLocationsApi.leftAlone.line', {
+        count: n,
+        formatted: n.toLocaleString(),
+        label,
+        defaultValue: '{{formatted}} {{label}}',
+      }),
+    );
 }

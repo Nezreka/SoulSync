@@ -8,6 +8,8 @@
  * core.library2.duplicate_review.keep_best_blockers); these are the words,
  * and the counts the bulk prompt shows before anything runs.
  */
+import { t as i18nT } from '@/i18n';
+
 import type { RepairFinding } from './-tools.types';
 
 export type NeedsYouReason = 'same_recording' | 'playlist' | 'protected';
@@ -21,28 +23,60 @@ export const NEEDS_YOU_ORDER: readonly NeedsYouReason[] = [
 
 /** short, for the row badge's line */
 export const NEEDS_YOU_SHORT: Record<NeedsYouReason, string> = {
-  same_recording: 'confirm it is the same recording',
-  playlist: 'a copy is in a playlist the kept copy is not in',
-  protected: 'every other copy is protected',
+  get same_recording() {
+    return i18nT('tools.keepBest.short.sameRecording', {
+      defaultValue: 'confirm it is the same recording',
+    });
+  },
+  get playlist() {
+    return i18nT('tools.keepBest.short.playlist', {
+      defaultValue: 'a copy is in a playlist the kept copy is not in',
+    });
+  },
+  get protected() {
+    return i18nT('tools.keepBest.short.protected', {
+      defaultValue: 'every other copy is protected',
+    });
+  },
 };
 
 /** the counted form, for the prompt and the run's toast */
 function countedWords(reason: string, n: number): string {
-  const one = n === 1;
   switch (reason) {
     case 'same_recording':
-      return `${n} named differently, so you confirm ${one ? 'it is' : 'each is'} the same recording`;
+      return i18nT('tools.keepBest.counted.sameRecording', {
+        count: n,
+        defaultValue_one: '{{count}} named differently, so you confirm it is the same recording',
+        defaultValue_other:
+          '{{count}} named differently, so you confirm each is the same recording',
+      });
     case 'playlist':
-      return `${n} with a copy in a playlist the kept copy is not in`;
+      return i18nT('tools.keepBest.counted.playlist', {
+        count: n,
+        defaultValue: '{{count}} with a copy in a playlist the kept copy is not in',
+      });
     case 'protected':
-      return `${n} where every other copy is protected`;
+      return i18nT('tools.keepBest.counted.protected', {
+        count: n,
+        defaultValue: '{{count}} where every other copy is protected',
+      });
     case 'acoustid_pick':
       // #2609: a fingerprint also matches samples, so wrong-song findings never fix on their own
-      return `${n} wrong song${one ? '' : 's'} where you pick Retag, Re-download or Delete`;
+      return i18nT('tools.keepBest.counted.acoustidPick', {
+        count: n,
+        defaultValue_one: '{{count}} wrong song where you pick Retag, Re-download or Delete',
+        defaultValue_other: '{{count}} wrong songs where you pick Retag, Re-download or Delete',
+      });
     case 'unproven_release':
-      return `${n} not proven to be one release`;
+      return i18nT('tools.keepBest.counted.unprovenRelease', {
+        count: n,
+        defaultValue: '{{count}} not proven to be one release',
+      });
     default:
-      return `${n} for another reason`;
+      return i18nT('tools.keepBest.counted.other', {
+        count: n,
+        defaultValue: '{{count}} for another reason',
+      });
   }
 }
 
@@ -53,7 +87,12 @@ export function needsYouLine(finding: Pick<RepairFinding, 'needs_you'>): string 
   const words = NEEDS_YOU_ORDER.filter((reason) => reasons.includes(reason)).map(
     (reason) => NEEDS_YOU_SHORT[reason],
   );
-  return words.length ? `Needs you: ${words.join(', and ')}` : null;
+  return words.length
+    ? i18nT('tools.keepBest.needsYouLine', {
+        defaultValue: 'Needs you: {{reasons}}',
+        reasons: words.join(', and '),
+      })
+    : null;
 }
 
 export interface KeepBestTally {
@@ -122,9 +161,18 @@ export function needsYouClause(
 ): string {
   if (!held) return '';
   const list = needsYouList(needs);
-  return `, ${held} need${held === 1 ? 's' : ''} you and stay${held === 1 ? 's' : ''} open${
-    list.length ? ` (${list.join('; ')})` : ''
-  }`;
+  return list.length
+    ? i18nT('tools.keepBest.clause.withList', {
+        count: held,
+        list: list.join('; '),
+        defaultValue_one: ', {{count}} needs you and stays open ({{list}})',
+        defaultValue_other: ', {{count}} need you and stay open ({{list}})',
+      })
+    : i18nT('tools.keepBest.clause', {
+        count: held,
+        defaultValue_one: ', {{count}} needs you and stays open',
+        defaultValue_other: ', {{count}} need you and stay open',
+      });
 }
 
 /** a pair to look at before confirming it is one recording */

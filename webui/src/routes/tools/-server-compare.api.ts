@@ -6,6 +6,8 @@
  * are the same file. Admin only.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface SideCounts {
   measured_at?: string;
   artists?: number;
@@ -129,10 +131,14 @@ export const linkMatches = (pairs: Array<{ track_id: number; server_id: string }
 
 /** a number, or what to show when a side couldn't give it */
 export function countText(side: SideCounts | null | undefined, key: keyof SideCounts): string {
-  if (!side || side.error) return 'Not available';
+  if (!side || side.error) {
+    return i18nT('tools.serverCompareApi.notAvailable', { defaultValue: 'Not available' });
+  }
   const v = side[key];
   if (typeof v === 'number') return v.toLocaleString();
-  return side.unavailable?.includes(String(key)) ? 'Not available' : '—';
+  return side.unavailable?.includes(String(key))
+    ? i18nT('tools.serverCompareApi.notAvailable', { defaultValue: 'Not available' })
+    : '—';
 }
 
 /** server minus SoulSync, signed; null when either side is unknown */
@@ -147,11 +153,23 @@ export function difference(
 }
 
 const KIND_LABEL: Record<string, string> = {
-  manual: 'Compared',
-  deep_before: 'Before a deep scan',
-  deep_after: 'After a deep scan',
-  full_before: 'Before a full refresh',
-  full_after: 'After a full refresh',
+  get manual() {
+    return i18nT('tools.serverCompareApi.kind.manual', { defaultValue: 'Compared' });
+  },
+  get deep_before() {
+    return i18nT('tools.serverCompareApi.kind.deepBefore', { defaultValue: 'Before a deep scan' });
+  },
+  get deep_after() {
+    return i18nT('tools.serverCompareApi.kind.deepAfter', { defaultValue: 'After a deep scan' });
+  },
+  get full_before() {
+    return i18nT('tools.serverCompareApi.kind.fullBefore', {
+      defaultValue: 'Before a full refresh',
+    });
+  },
+  get full_after() {
+    return i18nT('tools.serverCompareApi.kind.fullAfter', { defaultValue: 'After a full refresh' });
+  },
 };
 
 export const snapshotLabel = (kind: string) => KIND_LABEL[kind] ?? kind;

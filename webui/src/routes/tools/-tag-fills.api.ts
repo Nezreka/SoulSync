@@ -7,6 +7,8 @@
  * can be undone one file or one run at a time.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { readTagChanges, type TagChange } from './-tools.finding-copy';
 
 export type TagFillMode = 'off' | 'fill' | 'update';
@@ -79,7 +81,10 @@ async function post(path: string, body?: unknown): Promise<TagFillResult> {
     if (response.ok) return { ok: true, kept: data.kept };
     return { ok: false, error: data.error || `HTTP ${response.status}` };
   } catch {
-    return { ok: false, error: 'network error' };
+    return {
+      ok: false,
+      error: i18nT('tools.tagFillsApi.networkError', { defaultValue: 'network error' }),
+    };
   }
 }
 
@@ -149,18 +154,48 @@ export const undoTagFillRun = (run: string) => post('/undo-run', { run });
 export const startTagFill = () => post('/run');
 
 export const MODE_WORDS: Record<TagFillMode, string> = {
-  off: 'Off',
-  fill: 'Fill empty tags',
-  update: 'Fill and update',
+  get off() {
+    return i18nT('tools.tagFillsApi.mode.off', { defaultValue: 'Off' });
+  },
+  get fill() {
+    return i18nT('tools.tagFillsApi.mode.fill', { defaultValue: 'Fill empty tags' });
+  },
+  get update() {
+    return i18nT('tools.tagFillsApi.mode.update', { defaultValue: 'Fill and update' });
+  },
 };
-
-const count = (n: number, one: string, many = `${one}s`) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** "214 tags in 63 files", or with covers "… and 4 covers" */
 export function fillWords(fields: number, files: number, covers = 0): string {
-  const tags = `${count(fields, 'tag')} in ${count(files, 'file')}`;
-  return covers ? `${tags}, ${count(covers, 'cover')}` : tags;
+  const tags = i18nT('tools.tagFillsApi.fill.tags', {
+    count: fields,
+    formatted: fields.toLocaleString(),
+    defaultValue_one: '{{formatted}} tag',
+    defaultValue_other: '{{formatted}} tags',
+  });
+  const filesText = i18nT('tools.tagFillsApi.fill.files', {
+    count: files,
+    formatted: files.toLocaleString(),
+    defaultValue_one: '{{formatted}} file',
+    defaultValue_other: '{{formatted}} files',
+  });
+  const inFiles = i18nT('tools.tagFillsApi.fill.inFiles', {
+    tags,
+    files: filesText,
+    defaultValue: '{{tags}} in {{files}}',
+  });
+  if (!covers) return inFiles;
+  const coversText = i18nT('tools.tagFillsApi.fill.covers', {
+    count: covers,
+    formatted: covers.toLocaleString(),
+    defaultValue_one: '{{formatted}} cover',
+    defaultValue_other: '{{formatted}} covers',
+  });
+  return i18nT('tools.tagFillsApi.fill.withCovers', {
+    tags: inFiles,
+    covers: coversText,
+    defaultValue: '{{tags}}, {{covers}}',
+  });
 }
 
 /** one run in a line: when, who, what */
@@ -168,16 +203,40 @@ export function runWords(run: TagFillRun): string {
   const when = (run.at || '').slice(0, 16).replace('T', ' ');
   const who =
     run.source === 'job'
-      ? 'Library Re-tag'
+      ? i18nT('tools.tagFillsApi.source.job', { defaultValue: 'Library Re-tag' })
       : run.source === 'edition'
-        ? 'Edition switch'
-        : 'on its own';
-  if (run.undone >= run.files) return `${when} · ${who} · undone`;
+        ? i18nT('tools.tagFillsApi.source.edition', { defaultValue: 'Edition switch' })
+        : i18nT('tools.tagFillsApi.source.queue', { defaultValue: 'on its own' });
+  if (run.undone >= run.files) {
+    return i18nT('tools.tagFillsApi.run.undoneLine', {
+      when,
+      who,
+      defaultValue: '{{when}} · {{who}} · undone',
+    });
+  }
   const what = fillWords(run.fields, run.files, run.covers);
-  return `${when} · ${who} · ${what}${run.undone ? ` · ${run.undone.toLocaleString()} undone` : ''}`;
+  if (run.undone) {
+    return i18nT('tools.tagFillsApi.run.lineWithUndone', {
+      when,
+      who,
+      what,
+      count: run.undone,
+      undone: run.undone.toLocaleString(),
+      defaultValue: '{{when}} · {{who}} · {{what}} · {{undone}} undone',
+    });
+  }
+  return i18nT('tools.tagFillsApi.run.line', {
+    when,
+    who,
+    what,
+    defaultValue: '{{when}} · {{who}} · {{what}}',
+  });
 }
 
 /** the file's name, from its library path */
 export function fileName(path: string | null): string {
-  return (path || '').split(/[\\/]/).pop() || '(unknown file)';
+  return (
+    (path || '').split(/[\\/]/).pop() ||
+    i18nT('tools.tagFillsApi.unknownFile', { defaultValue: '(unknown file)' })
+  );
 }

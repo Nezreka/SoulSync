@@ -13,6 +13,8 @@
  *    page uses.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { RepairJob, RepairJobRun } from './-tools.types';
 
 import { parseDbTimestamp } from './-tools.core';
@@ -56,16 +58,89 @@ export function categoryGlow(category: string): string {
 
 /** One line per family, so a collapsed container still says something. */
 export const CATEGORY_BLURBS: Record<string, string> = {
-  'Files & storage': 'What is on disk, where it belongs, and what should not be there.',
-  'Audio quality': 'Whether the audio is what it claims to be, and good enough.',
-  'Tags & metadata': 'What is written on and about your tracks.',
-  'Artwork & lyrics': 'The extras that make a library feel finished.',
-  'Collection gaps': 'What you are missing rather than problems you have.',
-  Quality: 'Picture quality against your cutoff, and subtitles in your languages.',
-  Metadata: 'Summaries, genres, artwork and matches.',
-  System: 'Housekeeping SoulSync does for itself.',
-  Other: 'Jobs that have not been filed under a family yet.',
+  get 'Files & storage'() {
+    return i18nT('tools.ops.categoryBlurbs.filesStorage', {
+      defaultValue: 'What is on disk, where it belongs, and what should not be there.',
+    });
+  },
+  get 'Audio quality'() {
+    return i18nT('tools.ops.categoryBlurbs.audioQuality', {
+      defaultValue: 'Whether the audio is what it claims to be, and good enough.',
+    });
+  },
+  get 'Tags & metadata'() {
+    return i18nT('tools.ops.categoryBlurbs.tagsMetadata', {
+      defaultValue: 'What is written on and about your tracks.',
+    });
+  },
+  get 'Artwork & lyrics'() {
+    return i18nT('tools.ops.categoryBlurbs.artworkLyrics', {
+      defaultValue: 'The extras that make a library feel finished.',
+    });
+  },
+  get 'Collection gaps'() {
+    return i18nT('tools.ops.categoryBlurbs.collectionGaps', {
+      defaultValue: 'What you are missing rather than problems you have.',
+    });
+  },
+  get Quality() {
+    return i18nT('tools.ops.categoryBlurbs.quality', {
+      defaultValue: 'Picture quality against your cutoff, and subtitles in your languages.',
+    });
+  },
+  get Metadata() {
+    return i18nT('tools.ops.categoryBlurbs.metadata', {
+      defaultValue: 'Summaries, genres, artwork and matches.',
+    });
+  },
+  get System() {
+    return i18nT('tools.ops.categoryBlurbs.system', {
+      defaultValue: 'Housekeeping SoulSync does for itself.',
+    });
+  },
+  get Other() {
+    return i18nT('tools.ops.categoryBlurbs.other', {
+      defaultValue: 'Jobs that have not been filed under a family yet.',
+    });
+  },
 };
+
+/** The family's own name, as the tile header prints it. The id arrives from the
+ *  job payload in English; known families get the displayed words, an unknown
+ *  one keeps its own name. */
+export const CATEGORY_LABELS: Record<string, string> = {
+  get 'Files & storage'() {
+    return i18nT('tools.ops.categoryLabels.filesStorage', { defaultValue: 'Files & storage' });
+  },
+  get 'Audio quality'() {
+    return i18nT('tools.ops.categoryLabels.audioQuality', { defaultValue: 'Audio quality' });
+  },
+  get 'Tags & metadata'() {
+    return i18nT('tools.ops.categoryLabels.tagsMetadata', { defaultValue: 'Tags & metadata' });
+  },
+  get 'Artwork & lyrics'() {
+    return i18nT('tools.ops.categoryLabels.artworkLyrics', { defaultValue: 'Artwork & lyrics' });
+  },
+  get 'Collection gaps'() {
+    return i18nT('tools.ops.categoryLabels.collectionGaps', { defaultValue: 'Collection gaps' });
+  },
+  get Quality() {
+    return i18nT('tools.ops.categoryLabels.quality', { defaultValue: 'Quality' });
+  },
+  get Metadata() {
+    return i18nT('tools.ops.categoryLabels.metadata', { defaultValue: 'Metadata' });
+  },
+  get System() {
+    return i18nT('tools.ops.categoryLabels.system', { defaultValue: 'System' });
+  },
+  get Other() {
+    return i18nT('tools.ops.categoryLabels.other', { defaultValue: 'Other' });
+  },
+};
+
+export function categoryLabel(category: string): string {
+  return CATEGORY_LABELS[category] ?? category;
+}
 
 // ── Cadence ──────────────────────────────────────────────────────────────────
 
@@ -98,12 +173,35 @@ export function hoursFromCadence(cadence: Cadence): number {
 export function cadenceLabel(hours: number | null | undefined): string {
   // #1289 item 12: null means a custom non-interval trigger (e.g. daily at
   // 3am set via the Automations page). Don't guess — say it's custom.
-  if (hours == null) return 'custom schedule';
+  if (hours == null) {
+    return i18nT('tools.ops.cadence.custom', { defaultValue: 'custom schedule' });
+  }
   const { interval, unit } = cadenceFromHours(hours);
-  if (unit === 'days' && interval === 1) return 'daily';
-  if (unit === 'weeks' && interval === 1) return 'weekly';
-  if (unit === 'hours' && interval === 1) return 'hourly';
-  return `every ${interval} ${unit}`;
+  if (unit === 'days' && interval === 1) {
+    return i18nT('tools.ops.cadence.daily', { defaultValue: 'daily' });
+  }
+  if (unit === 'weeks' && interval === 1) {
+    return i18nT('tools.ops.cadence.weekly', { defaultValue: 'weekly' });
+  }
+  if (unit === 'hours' && interval === 1) {
+    return i18nT('tools.ops.cadence.hourly', { defaultValue: 'hourly' });
+  }
+  if (unit === 'hours') {
+    return i18nT('tools.ops.cadence.everyHours', {
+      count: interval,
+      defaultValue: 'every {{count}} hours',
+    });
+  }
+  if (unit === 'days') {
+    return i18nT('tools.ops.cadence.everyDays', {
+      count: interval,
+      defaultValue: 'every {{count}} days',
+    });
+  }
+  return i18nT('tools.ops.cadence.everyWeeks', {
+    count: interval,
+    defaultValue: 'every {{count}} weeks',
+  });
 }
 
 // ── When it will actually run ────────────────────────────────────────────────
@@ -126,14 +224,28 @@ export type JobSchedule =
  * not be.
  */
 export function jobSchedule(job: RepairJob, now: number = Date.now()): JobSchedule {
-  if (job.is_running) return { state: 'running', label: 'running now' };
-  if (!job.enabled) return { state: 'disabled', label: 'off' };
+  if (job.is_running) {
+    return {
+      state: 'running',
+      label: i18nT('tools.ops.schedule.running', { defaultValue: 'running now' }),
+    };
+  }
+  if (!job.enabled) {
+    return { state: 'disabled', label: i18nT('tools.ops.schedule.off', { defaultValue: 'off' }) };
+  }
   if (!job.next_run) {
-    return { state: 'never', label: job.last_run ? 'due now' : 'never run yet' };
+    return {
+      state: 'never',
+      label: job.last_run
+        ? i18nT('tools.ops.schedule.dueNow', { defaultValue: 'due now' })
+        : i18nT('tools.ops.schedule.neverRun', { defaultValue: 'never run yet' }),
+    };
   }
 
   const next = parseDbTimestamp(job.next_run);
-  if (Number.isNaN(next)) return { state: 'due', label: 'due now' };
+  if (Number.isNaN(next)) {
+    return { state: 'due', label: i18nT('tools.ops.schedule.dueNow', { defaultValue: 'due now' }) };
+  }
 
   const diffHours = (next - now) / 3600000;
   if (diffHours <= 0) {
@@ -143,19 +255,41 @@ export function jobSchedule(job: RepairJob, now: number = Date.now()): JobSchedu
     if (overdue >= Math.max(2, (job.interval_hours || 24) * 0.5)) {
       return {
         state: 'overdue',
-        label: `overdue by ${roughDuration(overdue)}`,
+        label: i18nT('tools.ops.schedule.overdue', {
+          duration: roughDuration(overdue),
+          defaultValue: 'overdue by {{duration}}',
+        }),
         overdueHours: overdue,
       };
     }
-    return { state: 'due', label: 'due now' };
+    return { state: 'due', label: i18nT('tools.ops.schedule.dueNow', { defaultValue: 'due now' }) };
   }
-  return { state: 'waiting', label: `in about ${roughDuration(diffHours)}` };
+  return {
+    state: 'waiting',
+    label: i18nT('tools.ops.schedule.waiting', {
+      duration: roughDuration(diffHours),
+      defaultValue: 'in about {{duration}}',
+    }),
+  };
 }
 
 function roughDuration(hours: number): string {
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
-  if (hours < 48) return `${Math.round(hours)}h`;
-  return `${Math.round(hours / 24)}d`;
+  if (hours < 1) {
+    return i18nT('tools.ops.duration.minutes', {
+      count: Math.max(1, Math.round(hours * 60)),
+      defaultValue: '{{count}}m',
+    });
+  }
+  if (hours < 48) {
+    return i18nT('tools.ops.duration.hours', {
+      count: Math.round(hours),
+      defaultValue: '{{count}}h',
+    });
+  }
+  return i18nT('tools.ops.duration.days', {
+    count: Math.round(hours / 24),
+    defaultValue: '{{count}}d',
+  });
 }
 
 // ── Families ─────────────────────────────────────────────────────────────────
@@ -223,12 +357,32 @@ export function jobFamilies(jobs: readonly RepairJob[], now: number = Date.now()
  *  would ask: is anything happening, is anything waiting, is anything off. */
 export function familySummary(family: JobFamily): string {
   const parts: string[] = [];
-  if (family.running > 0) parts.push(`${family.running} running`);
-  if (family.waiting > 0) parts.push(`${family.waiting} due`);
+  if (family.running > 0) {
+    parts.push(
+      i18nT('tools.ops.family.running', {
+        count: family.running,
+        defaultValue: '{{count}} running',
+      }),
+    );
+  }
+  if (family.waiting > 0) {
+    parts.push(
+      i18nT('tools.ops.family.due', { count: family.waiting, defaultValue: '{{count}} due' }),
+    );
+  }
   const off = family.jobs.length - family.enabled;
-  if (off > 0) parts.push(`${off} off`);
-  if (parts.length === 0) parts.push('all scheduled');
-  return `${family.jobs.length} job${family.jobs.length === 1 ? '' : 's'} · ${parts.join(' · ')}`;
+  if (off > 0) {
+    parts.push(i18nT('tools.ops.family.off', { count: off, defaultValue: '{{count}} off' }));
+  }
+  if (parts.length === 0) {
+    parts.push(i18nT('tools.ops.family.allScheduled', { defaultValue: 'all scheduled' }));
+  }
+  return i18nT('tools.ops.family.summary', {
+    count: family.jobs.length,
+    parts: parts.join(' · '),
+    defaultValue_one: '{{count}} job · {{parts}}',
+    defaultValue_other: '{{count}} jobs · {{parts}}',
+  });
 }
 
 // ── Sparkline source ─────────────────────────────────────────────────────────

@@ -40,6 +40,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { dateLocale, useTranslation } from '@/i18n';
+
 import type { MetadataUpdateState } from '../-tools.types';
 
 import {
@@ -89,12 +91,20 @@ const ERROR_STATUS_COLOR = '#f44336';
 const ACTIVE_STATUS_COLOR = 'rgb(var(--accent-rgb))';
 
 export function MediaScanCard() {
+  const { t } = useTranslation();
   const server = useActiveMediaServer();
   const [busy, setBusy] = useState(false);
-  const [lastScan, setLastScan] = useState('Never');
-  const [status, setStatus] = useState({ text: 'Idle', color: IDLE_STATUS_COLOR });
-  const [phase, setPhase] = useState('Ready to scan');
-  const [details, setDetails] = useState('Waiting for scan request');
+  const [lastScan, setLastScan] = useState(t('tools.serverCards.never', { defaultValue: 'Never' }));
+  const [status, setStatus] = useState({
+    text: t('tools.serverCards.idle', { defaultValue: 'Idle' }),
+    color: IDLE_STATUS_COLOR,
+  });
+  const [phase, setPhase] = useState(
+    t('tools.serverCards.readyToScan', { defaultValue: 'Ready to scan' }),
+  );
+  const [details, setDetails] = useState(
+    t('tools.serverCards.waitingForScan', { defaultValue: 'Waiting for scan request' }),
+  );
   const [percent, setPercent] = useState(0);
 
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -126,15 +136,26 @@ export function MediaScanCard() {
   const finish = useCallback(() => {
     clearTimers();
     setBusy(false);
-    setPhase('Scan completed successfully');
+    setPhase(
+      t('tools.serverCards.scanCompletedSuccessfully', {
+        defaultValue: 'Scan completed successfully',
+      }),
+    );
     setPercent(0);
-    setDetails('Ready for next scan');
-    setStatus({ text: 'Idle', color: IDLE_STATUS_COLOR });
+    setDetails(t('tools.serverCards.readyForNextScan', { defaultValue: 'Ready for next scan' }));
+    setStatus({
+      text: t('tools.serverCards.idle', { defaultValue: 'Idle' }),
+      color: IDLE_STATUS_COLOR,
+    });
     if (!completionAnnouncedRef.current) {
       completionAnnouncedRef.current = true;
-      toast('✅ Media scan completed', 'success', 3000);
+      toast(
+        t('tools.serverCards.mediaScanCompletedToast', { defaultValue: '✅ Media scan completed' }),
+        'success',
+        3000,
+      );
     }
-  }, [clearTimers]);
+  }, [clearTimers, t]);
 
   const startPolling = useCallback(() => {
     let polls = 0;
@@ -143,13 +164,24 @@ export function MediaScanCard() {
       if (polls > SCAN_MAX_POLLS) {
         clearTimers();
         setBusy(false);
-        setPhase('Scan completed');
+        setPhase(t('tools.serverCards.scanCompleted', { defaultValue: 'Scan completed' }));
         setPercent(0);
-        setDetails('Ready for next scan');
-        setStatus({ text: 'Idle', color: IDLE_STATUS_COLOR });
+        setDetails(
+          t('tools.serverCards.readyForNextScan', { defaultValue: 'Ready for next scan' }),
+        );
+        setStatus({
+          text: t('tools.serverCards.idle', { defaultValue: 'Idle' }),
+          color: IDLE_STATUS_COLOR,
+        });
         if (!completionAnnouncedRef.current) {
           completionAnnouncedRef.current = true;
-          toast('✅ Media scan completed', 'success', 3000);
+          toast(
+            t('tools.serverCards.mediaScanCompletedToast', {
+              defaultValue: '✅ Media scan completed',
+            }),
+            'success',
+            3000,
+          );
         }
         return;
       }
@@ -157,14 +189,21 @@ export function MediaScanCard() {
         if (!state) return; // a blip is not a result
         if (state.status === 'scanning') {
           completionAnnouncedRef.current = false;
-          setPhase('Media server scanning...');
-          setDetails(state.progress_message || 'Scan in progress');
+          setPhase(
+            t('tools.serverCards.mediaServerScanning', {
+              defaultValue: 'Media server scanning...',
+            }),
+          );
+          setDetails(
+            state.progress_message ||
+              t('tools.serverCards.scanInProgress', { defaultValue: 'Scan in progress' }),
+          );
         } else if (state.status === 'idle') {
           finish();
         }
       });
     }, SCAN_POLL_MS);
-  }, [clearTimers, finish]);
+  }, [clearTimers, finish, t]);
 
   /** The vanilla's `_lastMediaScanStatus`, per card instead of per module. */
   const lastScanKey = useRef<string | null>(null);
@@ -182,8 +221,15 @@ export function MediaScanCard() {
 
         if (key === 'scanning') {
           completionAnnouncedRef.current = false;
-          setPhase('Media server scanning...');
-          setDetails(frame.status.progress_message || 'Scan in progress');
+          setPhase(
+            t('tools.serverCards.mediaServerScanning', {
+              defaultValue: 'Media server scanning...',
+            }),
+          );
+          setDetails(
+            frame.status.progress_message ||
+              t('tools.serverCards.scanInProgress', { defaultValue: 'Scan in progress' }),
+          );
           return;
         }
         if (key !== 'idle') return;
@@ -195,74 +241,123 @@ export function MediaScanCard() {
         // Only the MESSAGING is gated: a bare idle frame is not a finished scan.
         if (isMediaScanCompletion(previous, key)) finish();
       },
-      [clearTimers, finish],
+      [clearTimers, finish, t],
     ),
   );
 
   const onClick = useCallback(async () => {
     completionAnnouncedRef.current = false;
     setBusy(true);
-    setPhase('Requesting scan...');
+    setPhase(t('tools.serverCards.requestingScan', { defaultValue: 'Requesting scan...' }));
     setPercent(30);
-    setDetails('Sending scan request to Plex');
-    setStatus({ text: 'Scanning...', color: ACTIVE_STATUS_COLOR });
+    setDetails(
+      t('tools.serverCards.sendingScanRequest', { defaultValue: 'Sending scan request to Plex' }),
+    );
+    setStatus({
+      text: t('tools.serverCards.scanningThreeDots', { defaultValue: 'Scanning...' }),
+      color: ACTIVE_STATUS_COLOR,
+    });
 
     try {
       const result = await requestMediaScan('Manual scan triggered from dashboard');
       if (!result.success) {
-        toast(`❌ Scan request failed: ${result.error}`, 'error', 5000);
+        toast(
+          t('tools.serverCards.scanRequestFailedToast', {
+            defaultValue: '❌ Scan request failed: {{error}}',
+            error: result.error,
+          }),
+          'error',
+          5000,
+        );
         setBusy(false);
-        setPhase('Scan failed');
+        setPhase(t('tools.serverCards.scanFailed', { defaultValue: 'Scan failed' }));
         setPercent(0);
-        setDetails(result.error || 'Unknown error');
-        setStatus({ text: 'Error', color: ERROR_STATUS_COLOR });
+        setDetails(
+          result.error || t('tools.serverCards.unknownError', { defaultValue: 'Unknown error' }),
+        );
+        setStatus({
+          text: t('tools.serverCards.error', { defaultValue: 'Error' }),
+          color: ERROR_STATUS_COLOR,
+        });
         return;
       }
 
       const delaySeconds = result.scan_info?.delay_seconds || 60;
-      setLastScan(new Date().toLocaleTimeString());
-      setPhase('Scan scheduled...');
+      setLastScan(new Date().toLocaleTimeString(dateLocale()));
+      setPhase(t('tools.serverCards.scanScheduled', { defaultValue: 'Scan scheduled...' }));
       setPercent(0);
 
       let remaining = delaySeconds;
       countdownRef.current = setInterval(() => {
         remaining -= 1;
         setPercent(((delaySeconds - remaining) / delaySeconds) * 100);
-        setDetails(remaining > 0 ? `Starting scan in ${remaining}s...` : 'Scan starting now...');
+        setDetails(
+          remaining > 0
+            ? t('tools.serverCards.startingScanIn', {
+                defaultValue: 'Starting scan in {{seconds}}s...',
+                seconds: remaining,
+              })
+            : t('tools.serverCards.scanStartingNow', { defaultValue: 'Scan starting now...' }),
+        );
         if (remaining <= 0) {
           if (countdownRef.current) {
             clearInterval(countdownRef.current);
             countdownRef.current = null;
           }
-          setPhase('Scan in progress...');
+          setPhase(
+            t('tools.serverCards.scanInProgressPhase', { defaultValue: 'Scan in progress...' }),
+          );
           setPercent(100);
-          setDetails('Media server is scanning library...');
-          toast('📡 Media scan started', 'success', 3000);
+          setDetails(
+            t('tools.serverCards.mediaServerScanningLibrary', {
+              defaultValue: 'Media server is scanning library...',
+            }),
+          );
+          toast(
+            t('tools.serverCards.mediaScanStartedToast', { defaultValue: '📡 Media scan started' }),
+            'success',
+            3000,
+          );
           startPolling();
         }
       }, 1000);
     } catch (error) {
-      toast('❌ Failed to request media scan', 'error', 3000);
+      toast(
+        t('tools.serverCards.mediaScanRequestFailedToast', {
+          defaultValue: '❌ Failed to request media scan',
+        }),
+        'error',
+        3000,
+      );
       setBusy(false);
-      setPhase('Error');
+      setPhase(t('tools.serverCards.error', { defaultValue: 'Error' }));
       setPercent(0);
       setDetails(error instanceof Error ? error.message : String(error));
-      setStatus({ text: 'Error', color: ERROR_STATUS_COLOR });
+      setStatus({
+        text: t('tools.serverCards.error', { defaultValue: 'Error' }),
+        color: ERROR_STATUS_COLOR,
+      });
     }
-  }, [startPolling]);
+  }, [startPolling, t]);
 
   return (
     <ToolCard
       id="media-scan-card"
       icon="server"
-      title="Media Server Scan"
+      title={t('tools.serverCards.title', { defaultValue: 'Media Server Scan' })}
       helpTool="media-scan"
       hidden={server !== 'plex'}
-      info="Manually trigger Plex media library scan for music"
+      info={t('tools.serverCards.info', {
+        defaultValue: 'Manually trigger Plex media library scan for music',
+      })}
       stats={[
-        { label: 'Last Scan:', valueId: 'media-scan-last-time', value: lastScan },
         {
-          label: 'Status:',
+          label: t('tools.serverCards.statLastScan', { defaultValue: 'Last Scan:' }),
+          valueId: 'media-scan-last-time',
+          value: lastScan,
+        },
+        {
+          label: t('tools.serverCards.statStatus', { defaultValue: 'Status:' }),
           valueId: 'media-scan-status',
           value: status.text,
           valueStyle: { color: status.color },
@@ -276,7 +371,9 @@ export function MediaScanCard() {
           disabled={busy}
           onClick={() => void onClick()}
         >
-          <span className="scan-text">Scan Library</span>
+          <span className="scan-text">
+            {t('tools.serverCards.scanLibrary', { defaultValue: 'Scan Library' })}
+          </span>
         </button>
       }
       progress={
@@ -295,13 +392,8 @@ export function MediaScanCard() {
 
 // ── Metadata Updater (Plex + Jellyfin) ───────────────────────────────────────
 
-const JELLYFIN_DESCRIPTION =
-  'HD artist photos and backgrounds from fanart.tv, TheAudioDB and Deezer, plus genres, for Jellyfin artists missing them.';
-const PLEX_DESCRIPTION =
-  'HD artist photos and backgrounds from fanart.tv, TheAudioDB and Deezer, plus genres, album art and biographies, for Plex artists missing them.';
-const DEFAULT_DESCRIPTION = 'Updates artist photos, genres, and album art from Spotify.';
-
 export function MetadataUpdaterCard() {
+  const { t } = useTranslation();
   const server = useActiveMediaServer();
   const [interval, setIntervalDays] = useState('30');
   // which artist photo goes first; the saved choice arrives with the status
@@ -311,7 +403,12 @@ export function MetadataUpdaterCard() {
   // The vanilla's `stopping` branch touches ONLY the button and the phase line:
   // the progress label, the bar and the disabled select all keep whatever the
   // running branch last set. Holding the last running values reproduces that.
-  const lastProgressRef = useRef({ details: '0 / 0 artists (0.0%)', percent: 0 });
+  const lastProgressRef = useRef({
+    details: t('tools.serverCards.metadataDetailsInitial', {
+      defaultValue: '0 / 0 artists (0.0%)',
+    }),
+    percent: 0,
+  });
 
   const poll = usePolledStatus<MetadataUpdateState>({
     fetcher: fetchMetadataUpdateStatus,
@@ -331,7 +428,12 @@ export function MetadataUpdaterCard() {
       if (state.status === 'completed' && !announcedRef.current) {
         announcedRef.current = true;
         toast(
-          `Metadata update completed: ${state.successful} artists updated, ${state.failed} failed`,
+          t('tools.serverCards.metadataCompletedToast', {
+            defaultValue:
+              'Metadata update completed: {{successful}} artists updated, {{failed}} failed',
+            successful: state.successful,
+            failed: state.failed,
+          }),
           'success',
         );
       }
@@ -346,12 +448,21 @@ export function MetadataUpdaterCard() {
     if (!running && !isStopping) {
       try {
         await startMetadataUpdate(Number.parseInt(interval, 10), photoSource ?? undefined);
-        toast('Metadata update started!', 'success');
+        toast(
+          t('tools.serverCards.metadataStartedToast', { defaultValue: 'Metadata update started!' }),
+          'success',
+        );
         announcedRef.current = false;
         await poll.refresh();
         poll.arm();
       } catch (error) {
-        toast(`Error: ${error instanceof Error ? error.message : String(error)}`, 'error');
+        toast(
+          t('tools.serverCards.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message: error instanceof Error ? error.message : String(error),
+          }),
+          'error',
+        );
       }
       return;
     }
@@ -361,44 +472,85 @@ export function MetadataUpdaterCard() {
     } catch {
       setStopping(false);
     }
-  }, [interval, isStopping, poll, running]);
+  }, [interval, isStopping, poll, running, t]);
 
-  let phase = 'Current Artist: Not running';
-  let details = '0 / 0 artists (0.0%)';
+  let phase = t('tools.serverCards.currentArtistNotRunning', {
+    defaultValue: 'Current Artist: Not running',
+  });
+  let details = t('tools.serverCards.metadataDetailsInitial', {
+    defaultValue: '0 / 0 artists (0.0%)',
+  });
   let percent = 0;
 
   if (running) {
-    phase = `Current Artist: ${state?.current_artist || 'Processing...'}`;
+    phase = t('tools.serverCards.currentArtist', {
+      defaultValue: 'Current Artist: {{artist}}',
+      artist:
+        state?.current_artist ||
+        t('tools.serverCards.processing', { defaultValue: 'Processing...' }),
+    });
     const pct = state?.percentage || 0;
-    details = `${state?.processed || 0} / ${state?.total || 0} artists (${pct.toFixed(1)}%)`;
+    details = t('tools.serverCards.metadataDetails', {
+      defaultValue: '{{processed}} / {{total}} artists ({{percent}}%)',
+      processed: state?.processed || 0,
+      total: state?.total || 0,
+      percent: pct.toFixed(1),
+    });
     percent = pct;
     lastProgressRef.current = { details, percent };
   } else if (state?.status === 'stopping') {
-    phase = 'Current Artist: Stopping...';
+    phase = t('tools.serverCards.currentArtistStopping', {
+      defaultValue: 'Current Artist: Stopping...',
+    });
     // Frozen at the last running values — the vanilla never rewrites them here.
     details = lastProgressRef.current.details;
     percent = lastProgressRef.current.percent;
   } else if (state?.status === 'completed') {
-    phase = 'Current Artist: Completed';
-    details = `Completed: ${state.processed || 0} processed, ${state.successful || 0} successful, ${state.failed || 0} failed`;
+    phase = t('tools.serverCards.currentArtistCompleted', {
+      defaultValue: 'Current Artist: Completed',
+    });
+    details = t('tools.serverCards.metadataDetailsCompleted', {
+      defaultValue:
+        'Completed: {{processed}} processed, {{successful}} successful, {{failed}} failed',
+      processed: state.processed || 0,
+      successful: state.successful || 0,
+      failed: state.failed || 0,
+    });
     percent = 100;
   } else if (state?.status === 'error') {
-    phase = 'Current Artist: Error occurred';
-    details = state.error || 'Unknown error';
+    phase = t('tools.serverCards.currentArtistError', {
+      defaultValue: 'Current Artist: Error occurred',
+    });
+    details = state.error || t('tools.serverCards.unknownError', { defaultValue: 'Unknown error' });
   }
 
   const serverName = server ? server.charAt(0).toUpperCase() + server.slice(1) : null;
   const description = !server
-    ? DEFAULT_DESCRIPTION
+    ? t('tools.serverCards.defaultDescription', {
+        defaultValue: 'Updates artist photos, genres, and album art from Spotify.',
+      })
     : server === 'jellyfin'
-      ? JELLYFIN_DESCRIPTION
-      : PLEX_DESCRIPTION;
+      ? t('tools.serverCards.jellyfinDescription', {
+          defaultValue:
+            'HD artist photos and backgrounds from fanart.tv, TheAudioDB and Deezer, plus genres, for Jellyfin artists missing them.',
+        })
+      : t('tools.serverCards.plexDescription', {
+          defaultValue:
+            'HD artist photos and backgrounds from fanart.tv, TheAudioDB and Deezer, plus genres, album art and biographies, for Plex artists missing them.',
+        });
 
   return (
     <ToolCard
       id="metadata-updater-card"
       icon="sparkle"
-      title={serverName ? `${serverName} Metadata Updater` : 'Metadata Updater'}
+      title={
+        serverName
+          ? t('tools.serverCards.metadataTitle', {
+              defaultValue: '{{server}} Metadata Updater',
+              server: serverName,
+            })
+          : t('tools.serverCards.metadataTitlePlain', { defaultValue: 'Metadata Updater' })
+      }
       helpTool="metadata-updater"
       hidden={server !== null && server !== 'plex' && server !== 'jellyfin'}
       info={description}
@@ -411,25 +563,43 @@ export function MetadataUpdaterCard() {
             disabled={running || isStopping}
             onChange={(event) => setIntervalDays(event.target.value)}
           >
-            <option value="180">6 months</option>
-            <option value="90">3 months</option>
-            <option value="30">1 month</option>
-            <option value="14">2 weeks</option>
-            <option value="7">1 week</option>
-            <option value="0">Full refresh</option>
+            <option value="180">
+              {t('tools.serverCards.interval180', { defaultValue: '6 months' })}
+            </option>
+            <option value="90">
+              {t('tools.serverCards.interval90', { defaultValue: '3 months' })}
+            </option>
+            <option value="30">
+              {t('tools.serverCards.interval30', { defaultValue: '1 month' })}
+            </option>
+            <option value="14">
+              {t('tools.serverCards.interval14', { defaultValue: '2 weeks' })}
+            </option>
+            <option value="7">
+              {t('tools.serverCards.interval7', { defaultValue: '1 week' })}
+            </option>
+            <option value="0">
+              {t('tools.serverCards.intervalFull', { defaultValue: 'Full refresh' })}
+            </option>
           </select>
           <select
             id="metadata-photo-source"
-            aria-label="Artist photos"
-            title="Where an artist's photo comes from first. The other is the fallback."
+            aria-label={t('tools.serverCards.photosAria', { defaultValue: 'Artist photos' })}
+            title={t('tools.serverCards.photosTitle', {
+              defaultValue: "Where an artist's photo comes from first. The other is the fallback.",
+            })}
             value={photoSource ?? 'hd'}
             disabled={running || isStopping}
             onChange={(event) =>
               setPhotoSource(event.target.value === 'spotify' ? 'spotify' : 'hd')
             }
           >
-            <option value="hd">Photos: HD first</option>
-            <option value="spotify">Photos: Spotify first</option>
+            <option value="hd">
+              {t('tools.serverCards.photosHd', { defaultValue: 'Photos: HD first' })}
+            </option>
+            <option value="spotify">
+              {t('tools.serverCards.photosSpotify', { defaultValue: 'Photos: Spotify first' })}
+            </option>
           </select>
           <button
             type="button"
@@ -437,7 +607,11 @@ export function MetadataUpdaterCard() {
             disabled={isStopping}
             onClick={() => void onClick()}
           >
-            {running ? 'Stop Update' : isStopping ? 'Stopping...' : 'Begin Update'}
+            {running
+              ? t('tools.serverCards.stopUpdate', { defaultValue: 'Stop Update' })
+              : isStopping
+                ? t('tools.serverCards.stopping', { defaultValue: 'Stopping...' })
+                : t('tools.serverCards.beginUpdate', { defaultValue: 'Begin Update' })}
           </button>
         </>
       }
