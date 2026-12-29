@@ -65,7 +65,9 @@ export async function runBackup(
       if ([401, 403, 404].includes(status.status)) break;
       if (!status.ok) {
         throw new Error(
-          i18nT('common.backupJob.statusUnavailable', { defaultValue: 'Backup status unavailable' }),
+          i18nT('common.backupJob.statusUnavailable', {
+            defaultValue: 'Backup status unavailable',
+          }),
         );
       }
       const job = (await status.json()) as BackupStatus;
