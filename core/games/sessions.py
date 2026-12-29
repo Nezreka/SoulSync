@@ -2086,6 +2086,7 @@ class GamesSessionManager:
             "sent_fps": sent_fps,
             "cpu_pct": cpu_pct,
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
+            "audio_work_ms": st.get("audio_work_ms"),
             "frame_ms": st.get("frame_ms"),
             "readback_ms": st.get("readback_ms"),
             "scale_ms": st.get("scale_ms"),

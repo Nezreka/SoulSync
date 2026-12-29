@@ -790,7 +790,48 @@ static void a_failed_checkpoint_stops_run_ahead() {
     }
 }
 
+static void output_belongs_to_the_submitted_frame() {
+    FrameTimeline t;
+    const auto now = std::chrono::steady_clock::now();
+    for (int i = 1; i <= 4; ++i) t.submit({i * 1500, now, {0, uint64_t(i), 0, 9}});
+    auto f = t.output(1500, true);
+    CHECK(f.seqs[1] == 1 && f.seqs[3] == 9 && f.queued == now);
+    CHECK(t.output(2999, true).seqs[1] == 0);
+    CHECK(t.output(4500, true).seqs[1] == 3);  // skipped input
+    CHECK(t.output(3000, true).seqs[1] == 0);  // never guess a late ACK
+    CHECK(t.output(9000, false).pts == 6000);
+    CHECK(t.output(9000, false).seqs[3] == 0);
+    for (int64_t i = 1; i <= 64; ++i) t.submit({(1LL << 32) + i, now, {uint64_t(i)}});
+    CHECK(t.output(0, false).seqs[0] == 33);
+    CHECK(t.output((1LL << 32) + 63, true).seqs[0] == 63);
+    t.clear();
+    CHECK(t.output(0, false).seqs[0] == 0);
+}
+
+static void stereo_packet_boundaries() {
+    StereoPackets<480> packets;
+    std::array<int16_t, 480 * 2 * 10> pcm{};
+    for (size_t i = 0; i < pcm.size(); ++i) pcm[i] = int16_t(i);
+    size_t input = 0, output = 0, direct = 0;
+    auto encode = [&](const int16_t *block) {
+        if (block == pcm.data() + output) ++direct;
+        CHECK(std::equal(block, block + 960, pcm.data() + output));
+        output += 960;
+    };
+    for (size_t count : {1, 0, 479, 960, 17, 1600, 1743}) {
+        packets.push(pcm.data() + input, count, encode);
+        input += count * 2;
+    }
+    CHECK(packets.empty() && input == pcm.size() && output == input && direct == 7);
+    packets.push(pcm.data(), 479, encode);
+    CHECK(!packets.empty());
+    packets.clear();
+    CHECK(packets.empty());
+}
+
 int main() {
+    output_belongs_to_the_submitted_frame();
+    stereo_packet_boundaries();
     a_failed_checkpoint_stops_run_ahead();
     recover_a_missing_tap();
     rate_tracks_the_payload();

@@ -81,9 +81,9 @@ export class InputLatencyMeter {
   }
 
   /** the p-th percentile of the recent samples (ms, one decimal), null with none */
-  percentile(p: number): number | null {
+  percentile(p: number, recent = this.size): number | null {
     if (!this.samples.length) return null;
-    const sorted = [...this.samples].sort((a, b) => a - b);
+    const sorted = this.samples.slice(-recent).sort((a, b) => a - b);
     const v = sorted[rank(p, sorted.length)];
     return Math.round(v * 10) / 10;
   }
@@ -122,7 +122,7 @@ export function intervalBufferMs(
 }
 
 /**
- * Rolling median of frame arrival -> displayed time (ms), computed from
+ * Rolling frame durations (ms). Arrival to display is computed from
  * `requestVideoFrameCallback`'s `expectedDisplayTime - receiveTime`.
  */
 export class FrameDisplayLatencyMeter {
@@ -135,7 +135,10 @@ export class FrameDisplayLatencyMeter {
 
   noteFrame(receiveTimeMs: number | undefined, expectedDisplayTimeMs: number | undefined): void {
     if (receiveTimeMs === undefined || expectedDisplayTimeMs === undefined) return;
-    const ms = expectedDisplayTimeMs - receiveTimeMs;
+    this.noteDuration(expectedDisplayTimeMs - receiveTimeMs);
+  }
+
+  noteDuration(ms: number): void {
     if (!Number.isFinite(ms) || ms < 0 || ms >= 1000) return;
     this.samples.push(ms);
     if (this.samples.length > this.size) this.samples.shift();
@@ -146,12 +149,12 @@ export class FrameDisplayLatencyMeter {
   }
 
   medianMs(): number | null {
-    return this.percentile(0.5);
+    return this.percentile(0.5, 60);
   }
 
-  percentile(p: number): number | null {
+  percentile(p: number, recent = this.size): number | null {
     if (!this.samples.length) return null;
-    const sorted = [...this.samples].sort((a, b) => a - b);
+    const sorted = this.samples.slice(-recent).sort((a, b) => a - b);
     const v = sorted[rank(p, sorted.length)];
     return Math.round(v * 10) / 10;
   }

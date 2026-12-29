@@ -641,7 +641,92 @@ static void a_stalled_listener_cannot_hold_the_sound_thread() {
     stalled.stop();
 }
 
+static void replay_yields_to_live_video() {
+    using namespace std::chrono_literals;
+    PictureDelivery delivery;
+    std::promise<void> entered, resume;
+    auto wait = resume.get_future();
+    int replayed = 0, live = 0;
+    auto send = [&] { ++live; return true; };
+    auto snapshot = [] {
+        return std::array<std::shared_ptr<Picture>, 2>{
+            std::make_shared<Picture>(Picture{1, 0, {1}}), std::make_shared<Picture>(Picture{2, 1500, {2}})};
+    };
+    CHECK(!delivery.live(1, true, 0, send));
+    auto replay = std::async(std::launch::async, [&] {
+        return delivery.replay(0, [] { return true; }, snapshot, [&](const Picture &) {
+            if (++replayed == 1) {
+                entered.set_value();
+                wait.wait();
+            }
+            return true;
+        });
+    });
+    CHECK(entered.get_future().wait_for(2s) == std::future_status::ready);
+    auto incoming = std::async(std::launch::async, [&] { return delivery.live(3, false, 17, send); });
+    CHECK(incoming.wait_for(2s) == std::future_status::ready);
+    resume.set_value();
+    CHECK(!incoming.get());
+    CHECK(replay.get() && replayed == 1);
+    CHECK(!delivery.live(4, false, 33, send));
+    CHECK(delivery.live(5, false, 510, send)); // retry a lost keyframe request
+    CHECK(live == 0);
+    CHECK(!delivery.live(6, true, 527, send));
+    CHECK(!delivery.live(7, false, 543, send));
+    CHECK(delivery.live(9, false, 576, send));
+    CHECK(live == 2);
+    delivery.reset();
+    CHECK(!delivery.replay(600, [] { return false; }, snapshot, [](const Picture &) { return true; }));
+    CHECK(!delivery.replay(620, [] { return true; }, snapshot, [](const Picture &) { return true; }));
+    CHECK(!delivery.live(2, false, 630, send)); // duplicate
+    CHECK(!delivery.live(3, false, 645, send));
+    CHECK(live == 3);
+    CHECK(delivery.live(4, false, 661, [] { return false; }));
+    CHECK(!delivery.live(5, false, 678, send));
+    CHECK(live == 3);
+}
+
+static void simultaneous_guests_share_one_picture() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::now();
+    RefreshGate budget;
+    CHECK(budget.allow(now));
+    CHECK(!budget.allow(now + 1999ms));
+    CHECK(budget.allow(now + 2s));
+    ViewerQueue guest, spectator;
+    std::promise<void> blocked, resume, seen;
+    auto wait = resume.get_future();
+    auto gate = std::make_shared<RefreshGate>();
+    CHECK(guest.start([&](const Frame &) {
+        blocked.set_value();
+        wait.wait();
+    }));
+    const Frame *received = nullptr;
+    CHECK(spectator.start([&](const Frame &frame) {
+        received = &frame;
+        seen.set_value();
+    }, {}, gate));
+    auto frame = std::make_shared<Frame>(Frame{1, 1500, false, true, {1}});
+    frame->queued = now + 5s;
+    frame->seqs[2] = 42;
+    CHECK(!guest.push(frame));
+    CHECK(blocked.get_future().wait_for(2s) == std::future_status::ready);
+    CHECK(!spectator.push(frame));
+    CHECK(seen.get_future().wait_for(2s) == std::future_status::ready);
+    resume.set_value();
+    guest.stop();
+    CHECK(received == frame.get() && received->seqs[2] == 42);
+    CHECK(gate->allow()); // RTCP already asked
+    auto large = std::make_shared<Frame>(*frame);
+    large->data.resize(ViewerQueue::kBytes + 1);
+    CHECK(!spectator.push(large)); // same budget for queue overflow
+    spectator.stop();
+}
+
 int main() {
+    replay_yields_to_live_video();
+    simultaneous_guests_share_one_picture();
     a_stalled_listener_cannot_hold_the_sound_thread();
     a_join_never_replays_a_long_burst();
     pad_loss_and_reordering();
