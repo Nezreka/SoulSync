@@ -142,7 +142,12 @@ def easier_remote_play(
     what did is how much fits through. otherwise something disturbs it, and
     with less on the way less gets lost"""
     full = 0 < got_kbps < sent_kbps * 0.85
-    less = min(got_kbps * 0.8 if full else kbps * 0.6, kbps * 0.8)
+    if got_kbps <= 0 and sent_kbps <= 0:
+        # Delay-only feedback has no capacity estimate. Start gently so a
+        # full-resolution picture can survive without a blind 40% cut.
+        less = kbps * 0.85
+    else:
+        less = min(got_kbps * 0.8 if full else kbps * 0.6, kbps * 0.8)
     now = max(LEAST_REMOTE_PLAY_KBPS, int(less))
     if now >= kbps * 0.95:
         return None

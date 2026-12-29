@@ -32,6 +32,7 @@ SOURCE_FILES = (
     "src/main.cpp",
     "src/bridge_core.hpp",
     "src/opus_red.hpp",
+    "src/viewer_queue.hpp",
     "src/stereo_mix.hpp",
     "Makefile",
     "build-windows.ps1",

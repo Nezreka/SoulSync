@@ -91,6 +91,14 @@
 - **one rule for "is this the same recording"**: three seconds, everywhere. there were a dozen, up to thirty seconds.
 - **which page is this artist's** is decided by their releases, not by the name. deezer alone has a dozen artists with the same one.
 
+## playing games
+
+- **a game keeps its own speed (#3128).** whatever else the server was asked for used to push an emulated game a frame ahead: in a test with busy menus a 60 fps game ran at 180. now it's 60. a quick tap between two frames counts, and a dualsense on bluetooth sends its buttons the moment they're pressed.
+- **weak networks (#3127).** a pc's stream steps down when the delay grows, not only once pictures get lost, and a game's picture comes back up as soon as a slow guest has left. what a network carries is remembered for each screen, home and away apart, and a clean minute earns a try a quarter higher the next time.
+- **playstation (#3127, #3128).** the console hears about lost packets again, and its pictures arrive evenly spaced.
+- **somebody watching on a slow line** no longer holds the game up for the player (#3127).
+- **f9** also says whether the stream runs direct or over a relay, how even the pictures come, and how many were dropped (#3127).
+
 ## downloads, imports and tags
 
 - **"song 2" isn't "song".** artist and length can't make up for another title anymore, and "ultra slowed" isn't "slowed". a title in another alphabet or with "pt. 2" for "part two" is still taken.

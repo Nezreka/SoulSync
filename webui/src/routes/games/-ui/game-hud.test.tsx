@@ -135,3 +135,23 @@ describe('the play HUD shows both sides', () => {
     expect(text).toContain('HEVC · NVENC');
   });
 });
+
+it('keeps remote transport timing separate from an emulated input acknowledgement', () => {
+  const { container } = render(
+    <GameHudLines
+      telemetry={{
+        ...browser,
+        host: null,
+        route: 'Relay UDP',
+        bridgeFrameMs: 24,
+        frameGapP95Ms: 16.7,
+        newDrops: 1,
+      }}
+      fallback={{}}
+    />,
+  );
+  expect(container.textContent).toContain('Relay UDP');
+  expect(container.textContent).toContain('Frame interval p95');
+  expect(container.querySelector('[data-hud="bridge-frame"]')).not.toBeNull();
+  expect(container.querySelector('[data-hud="input"]')).toBeNull();
+});
