@@ -19,6 +19,12 @@
 
 const KEEP = 300;
 
+// Preserve the existing upper median. Tail percentiles use nearest
+// rank, as in the offline camera comparison.
+function rank(p: number, n: number) {
+  return p === 0.5 ? Math.floor(n / 2) : Math.max(0, Math.min(n - 1, Math.ceil(p * n) - 1));
+}
+
 export class InputLatencyMeter {
   private sent = new Map<number, number>();
   private shownByRtp = new Map<number, number>();
@@ -78,7 +84,7 @@ export class InputLatencyMeter {
   percentile(p: number): number | null {
     if (!this.samples.length) return null;
     const sorted = [...this.samples].sort((a, b) => a - b);
-    const v = sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+    const v = sorted[rank(p, sorted.length)];
     return Math.round(v * 10) / 10;
   }
 }
@@ -140,9 +146,13 @@ export class FrameDisplayLatencyMeter {
   }
 
   medianMs(): number | null {
+    return this.percentile(0.5);
+  }
+
+  percentile(p: number): number | null {
     if (!this.samples.length) return null;
     const sorted = [...this.samples].sort((a, b) => a - b);
-    const v = sorted[Math.floor(sorted.length / 2)];
+    const v = sorted[rank(p, sorted.length)];
     return Math.round(v * 10) / 10;
   }
 }

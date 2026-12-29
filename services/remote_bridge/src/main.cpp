@@ -234,19 +234,30 @@ public:
                 gcv->notify_all();
             }
         });
-        pc_->onStateChange([this](rtc::PeerConnection::State st) {
+        // Callbacks may outlive a replaced peer. A delayed disconnect
+        // must never release the new player's buttons or claim its channel.
+        const std::weak_ptr<rtc::PeerConnection> owner = pc_;
+        pc_->onStateChange([this, owner](rtc::PeerConnection::State st) {
             if (track_driver_state_) {
-                stats_.webrtc_connected.store(st == rtc::PeerConnection::State::Connected);
-                // cut off with a button held: let go of now, and pressed again
-                // by the next packet if the connection comes back
-                if (st == rtc::PeerConnection::State::Disconnected) let_go(false);
+                std::shared_ptr<HeldInput> held;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (!pc_ || owner.lock() != pc_) return;
+                    stats_.webrtc_connected.store(st == rtc::PeerConnection::State::Connected);
+                    held = held_;
+                }
+                if (held && (st == rtc::PeerConnection::State::Disconnected ||
+                             st == rtc::PeerConnection::State::Failed ||
+                             st == rtc::PeerConnection::State::Closed))
+                    release(*held, st != rtc::PeerConnection::State::Disconnected);
             }
         });
-        if (allow_input) pc_->onDataChannel([this](std::shared_ptr<rtc::DataChannel> dc) {
+        if (allow_input) pc_->onDataChannel([this, owner](std::shared_ptr<rtc::DataChannel> dc) {
             auto held = std::make_shared<HeldInput>();
             std::shared_ptr<HeldInput> before;
             {
                 std::lock_guard<std::mutex> dlk(mu_);
+                if (!pc_ || owner.lock() != pc_) return;
                 pending_input_.store(0);
                 input_dc_ = dc;
                 before = std::exchange(held_, held);
@@ -328,7 +339,18 @@ public:
                     slot = binary_input_slot(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
                     kind = binary_input_kind(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
                     seq = binary_input_seq(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
-                    if (!(*order)[static_cast<size_t>(slot - 1)].fresh(seq)) {
+                    const auto recover = [&](const uint8_t *old) {
+                        uint32_t mask = 0;
+                        std::array<int16_t, 4> prior{};
+                        uint8_t left = 0, right = 0;
+                        if (cbs->input && parse_binary_input(old, 26, mask, prior, left, right))
+                            held->with([&](HeldInput &h) {
+                                h.pad(slot, mask, prior, left, right);
+                                cbs->input(slot, mask, prior, left, right, kind);
+                            });
+                    };
+                    if (!recover_buttons((*order)[static_cast<size_t>(slot - 1)],
+                                         reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), recover)) {
                         stats_.stale_inputs++;
                         return;
                     }
@@ -336,6 +358,16 @@ public:
                     try {
                         json msg = json::parse(std::get<std::string>(data));
                         const std::string mtype = msg.value("type", "");
+                        // HeldInput guards controller actions. These reports
+                        // also affect the active stream, so check the channel.
+                        if (mtype == "video_refresh" || mtype == "net") {
+                            std::lock_guard<std::mutex> lk(mu_);
+                            if (held_ != held) return;
+                        }
+                        if (mtype == "video_refresh") {
+                            request_viewer_refresh();
+                            return;
+                        }
                         if (mtype == "net") {
                             // the player's last second: what got lost, and what got through
                             if (cbs->net) {
@@ -345,6 +377,12 @@ public:
                                 sample.rtt_ms = std::clamp(msg.value("rtt_ms", 0.0), 0.0, 10000.0);
                                 sample.jitter_ms = std::clamp(msg.value("jitter_ms", 0.0), 0.0, 10000.0);
                                 sample.queue_ms = std::clamp(msg.value("video_buffer_ms", 0.0), 0.0, 10000.0);
+                                // A quick reconnect can reuse a recent delivery
+                                // estimate. Never borrow another viewer's rate.
+                                if (sample.got_kbps > 0) {
+                                    recent_kbps_.store(sample.got_kbps);
+                                    recent_at_.store(now_ms());
+                                }
                                 cbs->net(sample);
                             }
                             return;
@@ -427,7 +465,7 @@ public:
         // Answerer flow (matching emu_host): attach packetizers + RTCP SR +
         // NACK + PLI directly onto the browser's offered recvonly transceivers
         // so payload types, playout-delay, A/V lip-sync, and IDR recovery work.
-        pc_->onTrack([this, kind](std::shared_ptr<rtc::Track> track) {
+        pc_->onTrack([this, kind, owner](std::shared_ptr<rtc::Track> track) {
             auto desc = track->description();
             if (desc.type() == "video") {
                 int h264_pt = -1;
@@ -450,9 +488,6 @@ public:
                 if (h265_pt < 0 && !kind.ten_bit) h265_pt = h265_any;
                 if (h264_pt < 0) h264_pt = 96;
                 const bool use_hevc = kind.hevc && h265_pt >= 0;
-                negotiated_hevc_.store(use_hevc);
-                no_hevc_.store(kind.hevc && h265_pt < 0);
-                no_hdr_.store(kind.hevc && h265_pt < 0 && h265_any >= 0);
                 const int pt = use_hevc ? h265_pt : h264_pt;
 
                 desc.addSSRC(kVideoSsrc, std::string(kStreamCname), std::string(kStreamId), "video");
@@ -480,27 +515,36 @@ public:
                 // a third of a second at 50 Mbps, to send again (the default 512
                 // packets are a tenth of one)
                 vpkt->addToChain(std::make_shared<rtc::RtcpNackResponder>(2048));
-                auto pli = std::make_shared<rtc::PliHandler>([this]() {
+                auto pli = std::make_shared<rtc::PliHandler>([this, owner]() {
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        if (!pc_ || owner.lock() != pc_) return;
+                    }
                     if (track_driver_state_) stats_.pictures_asked++;
                     if (const auto cbs = callbacks(); cbs->keyframe) cbs->keyframe();
                 });
                 vpkt->addToChain(pli);
                 track->setMediaHandler(vpkt);
 
-                track->onOpen([this]() {
+                track->onOpen([this, owner]() {
                     {
                         std::lock_guard<std::mutex> olk(mu_);
+                        if (!pc_ || owner.lock() != pc_) return;
                         opened_at_ = std::chrono::steady_clock::now();
                         last_video_sr_ = {};
                         last_audio_sr_ = {};
                     }
                     // from the last whole picture on when that was just now,
                     // or a new one is asked for
-                    if (catch_up()) return;
+                    if (catch_up(owner)) return;
                     if (const auto cbs = callbacks(); cbs->keyframe) cbs->keyframe();
                 });
 
                 std::lock_guard<std::mutex> tlk(mu_);
+                if (!pc_ || owner.lock() != pc_) return;
+                negotiated_hevc_.store(use_hevc);
+                no_hevc_.store(kind.hevc && h265_pt < 0);
+                no_hdr_.store(kind.hevc && h265_pt < 0 && h265_any >= 0);
                 video_track_ = track;
                 video_cfg_ = vcfg;
                 video_sr_ = sr;
@@ -521,7 +565,6 @@ public:
                 // a surround stream goes as it is to who can play it (nothing
                 // comes before a packet of it), and mixed to stereo to the rest
                 const bool surround = kind.sound.surround() && surround_pt >= 0;
-                mixed_.store(kind.sound.surround() && !surround);
                 if (surround) {
                     pt = surround_pt;
                     red_pt = -1;
@@ -540,12 +583,15 @@ public:
                 track->setMediaHandler(apkt);
 
                 std::lock_guard<std::mutex> tlk(mu_);
+                if (!pc_ || owner.lock() != pc_) return;
+                mixed_.store(kind.sound.surround() && !surround);
                 audio_track_ = track;
                 audio_cfg_ = acfg;
                 audio_sr_ = sr;
-                audio_red_ = red_pt >= 0;
+                // Keep the previous track's packet history alive until
+                // any in-flight send finishes outside the bridge lock.
+                red_ = red_pt >= 0 ? std::make_shared<soulsync::OpusRed>() : nullptr;
                 opus_pt_ = static_cast<uint8_t>(pt);
-                red_.reset();
             }
         });
 
@@ -573,7 +619,7 @@ public:
             gcv->wait_for(glk, wait_ms, [&]() { return gathered->load(); });
         }
         lk.lock();
-        if (!pc_ || !pc_->localDescription().has_value()) {
+        if (pc_ != pc_local || !pc_->localDescription().has_value()) {
             return {{"ok", false}, {"error", "failed to generate SDP answer"}};
         }
         auto local = pc_->localDescription().value();
@@ -585,8 +631,8 @@ public:
             {"hdr", negotiated_hevc_.load() && kind.ten_bit},
             {"audio_channels", mixed_.load() ? 2 : kind.sound.channels},
             // the newest input this build reads (2: how far each trigger is
-            // pulled, 3: presses with a number)
-            {"input_version", 3},
+            // pulled, 3: numbered presses, 4: pad history)
+            {"input_version", 4},
         };
 #endif
     }
@@ -642,7 +688,7 @@ public:
 #ifdef SOULSYNC_WITH_WEBRTC
         std::shared_ptr<rtc::Track> track;
         std::shared_ptr<rtc::RtpPacketizationConfig> cfg;
-        bool red = false;
+        std::shared_ptr<soulsync::OpusRed> red;
         uint8_t opus_pt = 111;
         std::lock_guard<std::mutex> slk(audio_send_mu_);
         {
@@ -650,14 +696,14 @@ public:
             if (!audio_track_ || !audio_track_->isOpen() || !audio_cfg_) return;
             track = audio_track_;
             cfg = audio_cfg_;
-            red = audio_red_;
+            red = red_;
             opus_pt = opus_pt_;
             maybe_report_locked(audio_sr_, last_audio_sr_);
         }
         cfg->timestamp = pts_48k;
         try {
             if (red) {
-                const auto &pair = red_.pack(data, size, pts_48k, opus_pt);
+                const auto &pair = red->pack(data, size, pts_48k, opus_pt);
                 track->send(reinterpret_cast<const std::byte *>(pair.data()), pair.size());
             } else {
                 track->send(reinterpret_cast<const std::byte *>(data), size);
@@ -690,6 +736,7 @@ public:
             input_dc_.reset();
             video_cfg_.reset();
             audio_cfg_.reset();
+            red_.reset();
             video_sr_.reset();
             audio_sr_.reset();
 #endif
@@ -729,22 +776,24 @@ private:
 
     // what this player missed while it connected, at once: it plays them as
     // fast as it can and is there. false: there's nothing that would help
-    bool catch_up() {
+    bool catch_up(const std::weak_ptr<rtc::PeerConnection> &owner) {
         std::shared_ptr<rtc::Track> track;
         std::shared_ptr<rtc::RtpPacketizationConfig> cfg;
         std::lock_guard<std::mutex> slk(video_send_mu_);
         {
             std::lock_guard<std::mutex> lk(mu_);
+            if (!pc_ || owner.lock() != pc_) return true;  // superseded: no refresh
             track = video_track_;
             cfg = video_cfg_;
         }
         joined_ = true;
         if (!track || !cfg) return false;
-        const auto missed = join_.since_whole(now_ms());
+        const auto now = now_ms();
+        const auto missed = join_.since_whole(now, now - recent_at_.load() < 5000 ? recent_kbps_.load() : 0);
         for (const auto &p : missed) {
             if (p->number <= sent_) continue;
             sent_ = p->number;
-            send_picture(*track, *cfg, p->data.data(), p->data.size(), p->pts);
+            if (!send_picture(*track, *cfg, p->data.data(), p->data.size(), p->pts)) return false;
         }
         return !missed.empty();
     }
@@ -823,11 +872,12 @@ private:
     std::atomic<bool> mixed_{false};
 #ifdef SOULSYNC_WITH_WEBRTC
     std::mutex video_send_mu_;
+    std::atomic<int64_t> recent_at_{0};
+    std::atomic<int> recent_kbps_{0};
     bool joined_ = false;    // both under video_send_mu_
     uint64_t sent_ = 0;
     std::mutex audio_send_mu_;
-    soulsync::OpusRed red_;
-    bool audio_red_ = false;
+    std::shared_ptr<soulsync::OpusRed> red_;
     uint8_t opus_pt_ = 111;
     std::shared_ptr<rtc::PeerConnection> pc_;
     std::shared_ptr<rtc::Track> video_track_;
@@ -851,6 +901,14 @@ class BridgePeers {
         std::string id;
         std::atomic<int64_t> until{0};
         soulsync_stream::ViewerQueue video;
+        soulsync_stream::ViewerAudio audio;
+        void stop() {
+            until = 0;
+            video.stop();
+            audio.stop();
+            rtc->close();
+            id.clear();
+        }
     };
     static int64_t now_s() {
         return std::chrono::duration_cast<std::chrono::seconds>(
@@ -888,7 +946,7 @@ public:
         return kind_;
     }
     // for how long after a whole picture one who joins starts with that one
-    void join_within(int64_t ms) { join_.keep_for(ms); }
+    void join_within(int64_t ms, int kbps, int burst_ms) { join_.keep_for(ms, kbps, burst_ms); }
     // the next picture is the first of a new stream. nothing may be sent just now
     void start_over() { clock_.start_over(); }
 
@@ -912,20 +970,24 @@ public:
     }
 
     void send_opus(const uint8_t *data, size_t size, uint32_t pts_48k) {
-        if (!driver_.mixed()) driver_.send_opus(data, size, pts_48k);
+        const bool driver_stereo = driver_.mixed();
+        if (!driver_stereo) driver_.send_opus(data, size, pts_48k);
         const auto t = now_s();
-        bool mix = driver_.mixed();
+        bool mix = driver_stereo;
+        soulsync_stream::ViewerAudio::Item original;
         for (auto &v : viewers_) {
             if (v.until.load() <= t) continue;
             if (v.rtc->mixed()) mix = true;
-            else v.rtc->send_opus(data, size, pts_48k);
+            else v.audio.push(original, data, size, pts_48k);
         }
         if (!mix) return;
         const auto &stereo = mixer_.mix(kind().sound, data, size);
         if (stereo.empty()) return;
-        if (driver_.mixed()) driver_.send_opus(stereo.data(), stereo.size(), pts_48k);
+        if (driver_stereo) driver_.send_opus(stereo.data(), stereo.size(), pts_48k);
+        soulsync_stream::ViewerAudio::Item downmix;
         for (auto &v : viewers_)
-            if (v.until.load() > t && v.rtc->mixed()) v.rtc->send_opus(stereo.data(), stereo.size(), pts_48k);
+            if (v.until.load() > t && v.rtc->mixed())
+                v.audio.push(downmix, stereo.data(), stereo.size(), pts_48k);
     }
 
     json watch_rpc(const json &req) {
@@ -935,7 +997,7 @@ public:
         Viewer *free_slot = nullptr;
         for (auto &v : viewers_) {
             if (v.until.load() <= now_s()) {
-                if (!v.id.empty()) { v.video.stop(); v.rtc->close(); v.id.clear(); }
+                if (!v.id.empty()) v.stop();
                 if (!free_slot) free_slot = &v;
             } else if (v.id == id) {
                 if (action == "renew") { v.until = now_s() + 30; return {{"ok", true}}; }
@@ -944,7 +1006,7 @@ public:
                     return v.rtc->add_ice(req.value("candidate", ""), req.value("mid", ""));
                 }
                 if (action != "close" && action != "offer") return {{"ok", false}};
-                v.until = 0; v.video.stop(); v.rtc->close(); v.id.clear();
+                v.stop();
                 if (action == "close") return {{"ok", true}};
                 free_slot = &v;
             }
@@ -960,8 +1022,11 @@ public:
         if (res.value("ok", false)) {
             if (!free_slot->video.start([free_slot](const soulsync_stream::Frame &f) {
                     free_slot->rtc->send_video(f.number, f.data.data(), f.data.size(), f.pts, f.hevc);
-                }, [free_slot] { free_slot->rtc->request_viewer_refresh(); })) {
-                free_slot->rtc->close();
+                }, [free_slot] { free_slot->rtc->request_viewer_refresh(); }) ||
+                !free_slot->audio.start([free_slot](const soulsync_stream::ViewerAudio::Packet &p) {
+                    free_slot->rtc->send_opus(p.data.data(), p.data.size(), p.pts);
+                })) {
+                free_slot->stop();
                 return {{"ok", false}};
             }
             free_slot->id = id;
@@ -972,7 +1037,7 @@ public:
     }
 
     void close() {
-        for (auto &v : viewers_) { v.until = 0; v.video.stop(); v.rtc->close(); v.id.clear(); }
+        for (auto &v : viewers_) v.stop();
         driver_.close();
     }
 
@@ -1145,7 +1210,7 @@ public:
         last_frame_ = 0;
         // a PC sends a whole picture as soon as it's asked: the start is only
         // worth sending again while it's a short one
-        out_.join_within(400);
+        out_.join_within(400, opt.bitrate_kbps, 120);
         {
             std::lock_guard<std::mutex> slk(chiaki_state_mu_);
             quit_reason_.clear();
@@ -1495,7 +1560,7 @@ public:
         hdr_on_.store(use_hdr);
         out_.set_sound(SoundLayout{});
         // the console takes a second for another whole picture
-        out_.join_within(1500);
+        out_.join_within(1500, opt.bitrate_kbps, 300);
 
         chiaki_log_init(&chiaki_log_,
                         CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO,

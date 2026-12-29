@@ -82,3 +82,18 @@ export async function setStereoOffer(
     return sdp;
   }
 }
+
+/** Independent optional hints. A browser can expose a read-only or
+ * unsupported hint and still support the other one. */
+export function lowLatency(rx: RTCRtpReceiver & { playoutDelayHint?: number }) {
+  try {
+    rx.playoutDelayHint = 0;
+  } catch {
+    // Browser-specific.
+  }
+  try {
+    rx.jitterBufferTarget = 0;
+  } catch {
+    // Older browser.
+  }
+}
