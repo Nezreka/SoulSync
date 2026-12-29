@@ -227,7 +227,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Plays count once',
         icon: 'chart',
-        desc: 'What Plex and SoulSync both scrobbled is one play, and 7 days is seven whole days (#3065).',
+        desc: 'What Plex and SoulSync both scrobbled is one play, and 7 days is seven whole days (#3065). Jellyfin with its Playback Reporting plugin brings your old plays.',
         page: 'stats',
       },
       {

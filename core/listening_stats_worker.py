@@ -365,6 +365,44 @@ class ListeningStatsWorker:
                 self.db.set_metadata(seeded_key, '1')
         return out
 
+    def _link_events(self, events):
+        """which song in the library each play is, one lookup for all of them"""
+        id_map = self._resolve_db_track_ids_batch(events)
+        from core.library2.title_match import title_fold
+        for ev in events:
+            title_l = title_fold(ev.get('title'))
+            artist_l = _name_key((ev.get('artist') or '').strip())
+            if title_l:
+                ev['lib2_track_id'] = id_map.get((title_l, artist_l))
+
+    # a server without the plugin is asked again after a day
+    _REPORTING_ASK_AGAIN = 86400
+    _reporting_not_before = 0.0
+
+    def _read_playback_reporting(self, client):
+        """jellyfin only knows a song's last play. its playback reporting
+        plugin knows every one, also from before soulsync"""
+        app_user = getattr(client, 'user_id', None)
+        if not app_user or time.monotonic() < self._reporting_not_before:
+            return
+        from core.listening_import import jellyfin_reporting
+        from core.listening_scope import media_account_owners
+        self.current_item = "Reading Jellyfin's Playback Reporting..."
+        try:
+            added = jellyfin_reporting.read_all(
+                self.db, client, [str(app_user), *self._linked_jellyfin_users(str(app_user))],
+                media_account_owners(self.db, 'jellyfin'), link=self._link_events,
+                # a play that wants to be scrobbled doesn't wait for old ones
+                should_stop=lambda: self.should_stop or self.paused or self._flush_event.is_set())
+            if added:
+                self.stats['events_added'] += added
+                logger.info(f"Playback Reporting knew {added} plays more")
+        except jellyfin_reporting.NotInstalled:
+            self._reporting_not_before = time.monotonic() + self._REPORTING_ASK_AGAIN
+            logger.debug("jellyfin has no playback reporting plugin")
+        except Exception as e:  # noqa: BLE001 - the next poll goes on where it was
+            logger.warning(f"Reading Jellyfin's Playback Reporting failed, will retry: {e}")
+
     def _linked_jellyfin_users(self, app_user):
         """the jellyfin users profiles are linked to, other than the app's own."""
         conn = None
@@ -498,18 +536,13 @@ class ListeningStatsWorker:
                     'scrobble_eligible': 1,
                 })
 
-            # Batch-resolve track IDs for all events at once (was N+1 before).
-            id_map = self._resolve_db_track_ids_batch(events)
-            from core.library2.title_match import title_fold
-            for ev in events:
-                title_l = title_fold(ev.get('title'))
-                artist_l = _name_key((ev.get('artist') or '').strip())
-                if title_l:
-                    ev['lib2_track_id'] = id_map.get((title_l, artist_l))
-
+            self._link_events(events)
             inserted = self.db.insert_listening_events(events)
             self.stats['events_added'] += inserted
             logger.info(f"Inserted {inserted} new listening events (of {len(events)} total)")
+
+        if active_server == 'jellyfin':
+            self._read_playback_reporting(client)
 
         # plays recorded before accounts were kept: tag them once from the
         # server's full history, then re-file anything whose account's pile
@@ -518,6 +551,9 @@ class ListeningStatsWorker:
         try:
             from core.listening_scope import reattribute_media_plays
             reattribute_media_plays(self.db, active_server)
+            if active_server == 'jellyfin':
+                from core.listening_import.jellyfin_reporting import SOURCE
+                reattribute_media_plays(self.db, active_server, written_as=SOURCE)
         except Exception as e:
             logger.warning(f"Re-filing plays by account failed: {e}")
 

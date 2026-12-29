@@ -397,14 +397,16 @@ def media_account_owner(owners: dict, account_id) -> int:
     return owners.get(str(account_id), UNCLAIMED)
 
 
-def reattribute_media_plays(database, server_source: str = 'plex') -> int:
+def reattribute_media_plays(database, server_source: str = 'plex', *, written_as: str = '') -> int:
     """re-file every play whose account now belongs to a different pile: a
     profile linked (or unlinked) since, or rows from before accounts were
     kept. returns how many plays moved. the same play already sitting in the
-    target pile wins and the stray copy goes"""
+    target pile wins and the stray copy goes. written_as is the source on the
+    rows when it isn't the server's own name"""
     owners = media_account_owners(database, server_source)
     if not owners:
         return 0
+    server_source = written_as or server_source
     conn = None
     moved = 0
     try:

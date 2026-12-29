@@ -168,6 +168,7 @@
 - **7 days is seven whole days (#3065).** the oldest bar got shorter by the hour and looked like something had deleted your plays.
 - **recently played has its covers**, and a song by several people is found in your top songs.
 - **a song by several people counts for each of them (#3119).** listenbrainz sends "A, B, C" as one name, so one artist was four entries in your top list and most of them had no picture. "tyler, the creator" stays one name. a song heard through two sources is one song now, an album with a guest on it one album, and your year counts the same way.
+- **your old jellyfin plays.** jellyfin only remembers a song's last play. with its playback reporting plugin soulsync reads every one, also from before you had soulsync, for each linked user, and none of them twice.
 - **plays find their song.** a collab from listenbrainz, last.fm or spotify is looked up by its first name too, and once a day plays that came in before you had the song are tried again.
 
 ## plugins (#3138)

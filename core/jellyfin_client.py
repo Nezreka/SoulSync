@@ -1401,20 +1401,59 @@ class JellyfinClient(MediaServerBase):
                 played_at = user_data.get('LastPlayedDate')
                 if not played_at:
                     continue
-                duration_ticks = item.get('RunTimeTicks', 0)
-                results.append({
-                    'track_title': item.get('Name', ''),
-                    'artist': item.get('AlbumArtist', '') or (item.get('Artists', [''])[0] if item.get('Artists') else ''),
-                    'album': item.get('Album', ''),
-                    'played_at': played_at,
-                    'duration_ms': duration_ticks // 10000 if duration_ticks else 0,
-                    'track_id': item.get('Id', ''),
-                })
+                results.append({**self._played_song(item), 'played_at': played_at})
             logger.info(f"Retrieved {len(results)} play history entries from Jellyfin")
             return results
         except Exception as e:
             logger.error(f"Error getting Jellyfin play history: {e}")
             return []
+
+    def playback_reporting(self, sql: str) -> Optional[List[list]]:
+        """the rows the playback reporting plugin answers this select with.
+        None when there was no answer; raises NotInstalled without the plugin."""
+        from core.listening_import.jellyfin_reporting import NotInstalled
+        if not self.ensure_connection() or not self.base_url or not self.api_key:
+            return None
+        try:
+            answer = requests.post(
+                f"{self.base_url}/user_usage_stats/submit_custom_query",
+                json={'CustomQueryString': sql, 'ReplaceUserId': False}, timeout=60,
+                headers={'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()})
+            if answer.status_code in (401, 403, 404, 405):
+                raise NotInstalled(f"HTTP {answer.status_code}")
+            answer.raise_for_status()
+            body = answer.json()
+        except (requests.exceptions.RequestException, ValueError) as e:
+            logger.warning(f"Playback Reporting gave no answer: {e}")
+            return None
+        if not isinstance(body, dict) or not isinstance(body.get('results'), list) \
+                or str(body.get('message') or '').startswith('Error'):
+            logger.warning(f"Playback Reporting could not answer: {str(body)[:200]}")
+            return None
+        return body['results']
+
+    def songs_played(self, ids) -> Optional[Dict[str, Dict[str, Any]]]:
+        """{id: the song, worded like get_play_history} for these ids. one
+        that's gone isn't in it. None when jellyfin gave no answer."""
+        wanted, songs = [i for i in dict.fromkeys(str(i or '') for i in ids) if i], {}
+        for start in range(0, len(wanted), 100):
+            answer = self._make_request('/Items', {
+                'Ids': ','.join(wanted[start:start + 100]), 'UserId': self.user_id})
+            if answer is None:
+                return None
+            for item in answer.get('Items') or []:
+                songs[str(item.get('Id', '')).replace('-', '').lower()] = self._played_song(item)
+        return songs
+
+    @staticmethod
+    def _played_song(item: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            'track_title': item.get('Name', ''),
+            'artist': item.get('AlbumArtist', '') or (item.get('Artists', [''])[0] if item.get('Artists') else ''),
+            'album': item.get('Album', ''),
+            'duration_ms': (item.get('RunTimeTicks') or 0) // 10000,
+            'track_id': item.get('Id', ''),
+        }
 
     def get_track_play_counts(self):
         """Get PlayCount for all played audio items.
