@@ -114,6 +114,7 @@ export const RELEASES: Release[] = [
       "Music apps: starting a song you don't own no longer puts it on the Wishlist (#3115), it goes on after a pause (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118).",
       "Music apps: a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), and Artist Radio on somebody you don't own plays artists like them too (#3125).",
       "Music apps: a big artist's albums have their songs on the next visit (#3129), and an artist nobody has a picture of isn't searched for on every look (#3130).",
+      "Music apps: a song you own is recognised when its title names the guest (#3132) or the artists are joined with & (#3137), and a search no longer waits for each song's album in turn (#3136).",
       'An AI client can look after your library over MCP with an admin key: it says what it would do first, never sees a password, and only deletes a file if you allow it, thanks to @nick2000713 (#3086).',
       "A member's API key manages their own Wishlist and Watchlist (#3064).",
       'Turn a whole side off for everyone, Music included, with one switch at the top of Customize (#3051).',
