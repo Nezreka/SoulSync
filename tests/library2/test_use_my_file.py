@@ -476,3 +476,163 @@ def test_routes_are_admin_only(lib, monkeypatch):
                        json={"path": loose, "use_anyway": True})
     assert resp.status_code == 403
     assert _files_of(lib, lib["target"]) == [] and os.path.exists(loose)
+
+
+# -- a file from the computer the person sits at ------------------------------------------
+
+UP = "0123456789abcdef01234567"
+
+
+@pytest.fixture
+def uploads(tmp_path, monkeypatch):
+    from core.library2 import own_file_upload
+    monkeypatch.setattr(own_file_upload, "folder", lambda: str(tmp_path / "own_files"))
+    return own_file_upload
+
+
+def _send(client, data, *, name="My Song.mp3", upload=UP, size=None, step=700, start=0):
+    import io
+    answer = None
+    for offset in range(start, len(data), step):
+        answer = client.post("/api/library/v2/use-file/upload", data={
+            "upload": upload, "name": name, "size": str(size or len(data)), "offset": str(offset),
+            "piece": (io.BytesIO(data[offset:offset + step]), name)})
+        if answer.status_code != 200:
+            break
+    return answer
+
+
+def _bytes_of(lib):
+    path = _mp3(lib["tmp"] / "outside" / "home.mp3")
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def test_a_file_from_the_computer_goes_through_the_import(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    data = _bytes_of(lib)
+    said = _send(client, data).get_json()
+    assert said == {"success": True, "received": len(data), "done": True}
+    with open(uploads.path_of(UP), "rb") as handle:
+        assert handle.read() == data
+    url = f"/api/library/v2/tracks/{lib['target']}/use-file"
+    found = client.post(url + "/check", json={"upload": UP}).get_json()
+    assert found["plan"] == "import" and found["file"]["path"] == "My Song.mp3"
+    assert found["verdict"] == "mismatch" and "replaces" not in found
+    # the same rule as for a folder's file
+    assert client.post(url, json={"upload": UP}).status_code == 409
+    done = client.post(url, json={"upload": UP, "use_anyway": True})
+    assert done.status_code == 200, done.get_json()
+    assert done.get_json()["replaced"] is False and len(_files_of(lib, lib["target"])) == 1
+    assert not os.path.exists(os.path.join(uploads.folder(), UP)), "nothing is left behind"
+
+
+def test_a_piece_sent_twice_does_not_grow_the_file(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    data = _bytes_of(lib)
+    assert _send(client, data[:1400], size=len(data)).get_json()["done"] is False
+    assert _send(client, data, start=700).get_json()["done"] is True
+    with open(uploads.path_of(UP), "rb") as handle:
+        assert handle.read() == data
+
+
+def test_a_missing_piece_is_said_and_too_much_is_refused(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    data = _bytes_of(lib)
+    assert _send(client, data, start=700).status_code == 409
+    assert _send(client, data, size=100).status_code == 400
+    with pytest.raises(umf.UseFileError):
+        uploads.path_of(UP)
+
+
+@pytest.mark.parametrize("over", [{"upload": "../../../etc"}, {"upload": "short"}, {"name": "a.exe"},
+                                  {"name": "mp3"}, {"size": 2 * 1024 ** 3}, {"size": -4}])
+def test_uploads_that_are_refused(lib, uploads, monkeypatch, over):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    assert _send(client, b"x" * 50, **over).status_code in (400, 413)
+    assert not (lib["tmp"] / "own_files").exists()
+
+
+def test_a_name_never_leaves_its_own_folder(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    assert _send(client, b"x" * 50, name="..\\..\\a/../b:c" + "é" * 300 + ".FLAC").status_code == 200
+    kept = uploads.path_of(UP)
+    assert os.path.dirname(kept) == os.path.join(uploads.folder(), UP)
+    assert kept.endswith(".flac") and len(os.path.basename(kept).encode()) < 255
+
+
+def test_a_full_disk_is_said_before_the_file_travels(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    monkeypatch.setattr(uploads, "KEEP_FREE", 1 << 60)
+    answer = _send(client, b"x" * 50)
+    assert answer.status_code == 507 and "room" in answer.get_json()["error"]
+    assert not os.path.exists(os.path.join(uploads.folder(), UP))
+
+
+def test_closing_the_window_throws_the_file_away(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    _send(client, b"x" * 50)
+    assert client.delete(f"/api/library/v2/use-file/upload/{UP}").status_code == 200
+    assert not os.path.exists(os.path.join(uploads.folder(), UP))
+    answer = client.post(f"/api/library/v2/tracks/{lib['target']}/use-file/check", json={"upload": UP})
+    assert answer.status_code == 404
+
+
+def test_what_a_closed_tab_left_goes_later(lib, uploads, monkeypatch):
+    client = _app(lib, 1, monkeypatch, _Config(lib["tmp"]))
+    _send(client, b"x" * 50)
+    stranger = lib["tmp"] / "own_files" / "not ours"
+    stranger.mkdir()
+    import time
+    assert uploads.forget_old() == 0
+    assert uploads.forget_old(now=time.time() + uploads.FORGET_AFTER + 60) == 1
+    assert stranger.exists() and not os.path.exists(os.path.join(uploads.folder(), UP))
+
+
+def test_only_the_admin_sends_files(lib, uploads, monkeypatch):
+    client = _app(lib, 2, monkeypatch, _Config(lib["tmp"]))
+    assert _send(client, b"x" * 50).status_code == 403
+    assert client.delete(f"/api/library/v2/use-file/upload/{UP}").status_code == 403
+    assert not (lib["tmp"] / "own_files").exists()
+
+
+# -- in place of the copy the track has ---------------------------------------------------
+
+def test_a_track_with_a_file_is_only_replaced_when_asked(lib):
+    from core.imports.upgrade_intent import get_upgrade_intent
+    calls, config = [], _Config(lib["tmp"])
+    better = _mp3(lib["tmp"] / "downloads" / "better.mp3")
+    with pytest.raises(umf.UseFileError) as refused:
+        umf.check(lib["db"], lib["source"], path=better, config_manager=config, verifier=_Verifier())
+    assert refused.value.code == "has_file"
+    found = umf.check(lib["db"], lib["source"], path=better, replace=True, config_manager=config,
+                      verifier=_Verifier())
+    assert found["plan"] == "import" and found["replaces"]["path"] == lib["audio"]
+    assert found["replaces"]["format"] == "MP3" and found["replaces"]["size"]
+    umf.link(lib["db"], lib["source"], path=better, replace=True, keep_original=True,
+             config_manager=config, import_fn=_importer(lib, calls), verifier=_Verifier())
+    (call,) = calls
+    # the import gets an upgrade's marker: same lock, same way back
+    assert get_upgrade_intent(call["context"]).track_id == lib["source"]
+    assert call["context"]["_approved_replaces_library_copy"] is True
+
+
+def test_an_empty_track_never_gets_the_replace_marker(lib):
+    calls = []
+    loose = _mp3(lib["tmp"] / "downloads" / "a.mp3")
+    umf.link(lib["db"], lib["target"], path=loose, replace=True, config_manager=_Config(lib["tmp"]),
+             import_fn=_importer(lib, calls), verifier=_Verifier())
+    assert "_approved_replaces_library_copy" not in calls[0]["context"]
+
+
+def test_a_library_track_or_a_read_only_file_takes_no_ones_place(lib):
+    config = _Config(lib["tmp"])
+    for extra in ({"source_track_id": lib["target"]}, {"path": lib["audio"]}):
+        with pytest.raises(umf.UseFileError):
+            umf.check(lib["db"], lib["source"], replace=True, config_manager=config,
+                      verifier=_Verifier(), **extra)
+    loose = _mp3(lib["tmp"] / "Import" / "a.mp3")
+    read_only.set_roots([str(lib["tmp"] / "Import")])
+    with pytest.raises(umf.UseFileError, match="read-only"):
+        umf.check(lib["db"], lib["source"], path=loose, replace=True, config_manager=config,
+                  verifier=_Verifier())

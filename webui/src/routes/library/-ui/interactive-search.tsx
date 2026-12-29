@@ -40,6 +40,7 @@ import {
   type TypedSearch,
 } from '../-library-v2.api';
 import styles from './library-v2-page.module.css';
+import { mayUseFile, openUseFile } from './use-file-host';
 
 /** Extract the numeric quality facts a result exposes (source-aware: many
  *  sources only know some of these — missing facts must not fail a target). */
@@ -1395,6 +1396,30 @@ export function InteractiveSearchModal({
                   {t('library.search.searchOriginalAgain', {
                     defaultValue: 'Search for the original again',
                   })}
+                </button>
+              ) : null}
+              {entity?.trackId && canWrite && mayUseFile() ? (
+                <button
+                  type="button"
+                  className={styles.toolButton}
+                  title={t('library.search.useFileTitle', {
+                    defaultValue:
+                      'Take this song from your library, your folders or this computer instead of downloading it',
+                  })}
+                  onClick={() => {
+                    openUseFile({
+                      trackId: entity.trackId!,
+                      title: searchTarget?.title ?? initialQuery,
+                      artistName: searchTarget?.artists.join(', ') ?? '',
+                      albumTitle: searchTarget?.album ?? '',
+                      eyebrow: t('library.search.useFileEyebrow', {
+                        defaultValue: 'Instead of a download',
+                      }),
+                    });
+                    onClose();
+                  }}
+                >
+                  {t('library.search.useFile', { defaultValue: 'Use a file I have' })}
                 </button>
               ) : null}
             </div>

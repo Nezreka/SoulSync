@@ -636,7 +636,7 @@ def _keep_the_verified_file(snapshot: _UpgradeSnapshot, decision, context: dict)
     somebody saw both and decided."""
     if decision.applicable and context.get('_approved_replaces_library_copy') is True:
         from dataclasses import replace
-        return replace(decision, allowed=True, reason="approved in Quarantine over the copy in the library")
+        return replace(decision, allowed=True, reason="somebody chose it over the copy in the library")
     if not (decision.applicable and decision.allowed and snapshot.verified
             and context.get('_acoustid_unconfirmed')):
         return decision
