@@ -276,6 +276,24 @@ def enforce_read_key_scope():
     return api_error("INSUFFICIENT_SCOPE", _READ_KEY_REFUSAL, 403)
 
 
+def _is_valid_plugin_dev_mcp_request() -> bool:
+    """Allow an opt-in 24h Plugin Developer Key ONLY on ``POST /mcp``.
+
+    Never grants access to ``/api/v1/*`` or any other endpoint.
+    """
+    try:
+        if request.method.upper() != "POST" or request.path != READ_KEY_MCP_PATH:
+            return False
+        raw = _request_api_key()
+        if not raw or not raw.startswith("sk_pdev_"):
+            return False
+        from core.mcp.plugin_dev import verify_dev_key
+        from database.music_database import get_database
+        return verify_dev_key(get_database(), raw)
+    except Exception:
+        return False
+
+
 def request_has_valid_api_key() -> bool:
     """True when the current request carries a valid API key.
 
@@ -296,7 +314,9 @@ def request_has_valid_api_key() -> bool:
             return True
     except RuntimeError:
         pass
-    return matched_api_key() is not None
+    if matched_api_key() is not None:
+        return True
+    return _is_valid_plugin_dev_mcp_request()
 
 
 def apply_api_key_request_context() -> bool:
@@ -321,6 +341,9 @@ def apply_api_key_request_context() -> bool:
         pass
     record = matched_api_key()
     if record is None:
+        if _is_valid_plugin_dev_mcp_request():
+            _stamp_admin_context(scope=SCOPE_READ)
+            return True
         return False
     _stamp_admin_context(scope=key_scope(record))
     return True
