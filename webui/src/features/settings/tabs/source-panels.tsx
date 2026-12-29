@@ -1573,6 +1573,17 @@ export function SoulseekPanel({ store }: { store: SettingsStore }) {
         />
       </Row>
       <Row
+        label="Only take whole albums"
+        htmlFor="soulseek-whole-release-only"
+        help="Off by default. An album folder that misses even one song of the release is passed over. When nobody shares all of it, the songs are searched one by one."
+      >
+        <Switch
+          id="soulseek-whole-release-only"
+          checked={s.whole_release_only === true}
+          onChange={(event) => set('whole_release_only', event.target.checked)}
+        />
+      </Row>
+      <Row
         label="Retry slow Soulseek downloads"
         htmlFor="soulseek-observed-speed-fallback-enabled"
         help="Off by default. Tries another peer when one is slow. Applies to automatic tracks and album bundles when another eligible peer is there, never to files you picked by hand."

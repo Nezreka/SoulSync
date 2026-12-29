@@ -1920,6 +1920,11 @@
     "help": "Your main music library.",
     "type": "string"
   },
+  "soulseek.whole_release_only": {
+    "label": "Only take whole albums",
+    "help": "Off by default.",
+    "type": "boolean"
+  },
   "soundcloud_download.oauth_token": {
     "label": "OAuth token",
     "type": "string"

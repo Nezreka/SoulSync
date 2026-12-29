@@ -36,7 +36,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from core.downloads import album_bundle_dispatch as _album_bundle_dispatch
-from core.downloads.soulseek_identity import assign_album_tracks
+from core.downloads.soulseek_identity import assign_album_tracks, enough_of_release
 from core.runtime_state import download_batches, download_tasks, tasks_lock
 
 logger = get_logger("downloads.master")
@@ -1565,11 +1565,19 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                                     profile_id=batch_quality_profile_id,
                                 )
                             if filtered_tracks:
-                                folder_coverage = assign_album_tracks(
+                                folder_match = assign_album_tracks(
                                     [track for track in tracks_json if track.get('name')],
                                     filtered_tracks,
                                     album=str((batch_album_context or {}).get('name') or ''),
-                                ).coverage
+                                )
+                                folder_coverage = folder_match.coverage
+                                if folder_coverage >= 0.8 and not enough_of_release(folder_match):
+                                    _sr.info(
+                                        f"[Album Pre-flight] {ar.username}:{ar.album_path} misses "
+                                        f"{folder_match.expected_count - len(folder_match.pairs)} of "
+                                        f"{folder_match.expected_count} tracks, only whole albums are wanted"
+                                    )
+                                    continue
                                 folder_score = _score_album_folder(
                                     ar,
                                     batch_album_context,
@@ -1643,12 +1651,13 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                                         eligible_tracks = slsk.filter_results_by_quality_preference(
                                             folder_tracks, profile_id=batch_quality_profile_id,
                                         )
-                                    browse_coverage = assign_album_tracks(
+                                    browse_match = assign_album_tracks(
                                         [track for track in tracks_json if track.get('name')],
                                         eligible_tracks,
                                         album=str((batch_album_context or {}).get('name') or ''),
-                                    ).coverage
-                                    if browse_coverage < 0.8:
+                                    )
+                                    browse_coverage = browse_match.coverage
+                                    if not enough_of_release(browse_match):
                                         logger.warning(
                                             '[Album Pre-flight] Browsed folder %s covers only %.0f%% of requested tracks',
                                             best_album.album_path, browse_coverage * 100,

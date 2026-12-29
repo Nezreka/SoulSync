@@ -165,6 +165,7 @@ describe('pinning', () => {
       'Start radio',
       'Copy to My Playlists',
       'Pin to the top',
+      'Move to a folder',
       'Leave playlist',
     ]);
   });

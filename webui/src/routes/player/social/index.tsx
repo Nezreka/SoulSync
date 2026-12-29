@@ -20,7 +20,7 @@ import type {
 } from './-social.types';
 
 import { useDebounced } from '../-lib/use-debounced';
-import { Empty, PageTitle, Tabs, styles as k } from '../-ui/kit';
+import { Empty, PageTitle, PlayerLink, Tabs, styles as k } from '../-ui/kit';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
 import { useSections } from '../-ui/sections';
@@ -39,6 +39,9 @@ import {
 import s from './-social.module.css';
 
 export const Route = createFileRoute('/player/social/')({
+  // your own page links back to the form
+  validateSearch: (raw: Record<string, unknown>): { tab?: 'profile' } =>
+    raw.tab === 'profile' ? { tab: 'profile' } : {},
   component: SocialPage,
 });
 
@@ -62,7 +65,7 @@ type Run = ReturnType<typeof useSocialActions>;
 function SocialPage() {
   const { shell } = useRouteContext({ from: '/player' });
   const profileId = shell.profile?.profileId ?? 0;
-  const [tab, setTab] = useState<Tab>('friends');
+  const [tab, setTab] = useState<Tab>(Route.useSearch().tab ?? 'friends');
   const { friends: allowed } = useSections();
   const overview = useQuery({
     ...socialOverviewQuery(profileId),
@@ -753,6 +756,15 @@ function ProfileForm({
         <button type="submit" className={k.btnPrimary} disabled={save.isPending} data-nav>
           {save.isPending ? 'Saving…' : 'Save profile'}
         </button>
+        {profile?.enabled && profile.handle ? (
+          <PlayerLink
+            href={`/player/social/${encodeURIComponent(profile.handle)}`}
+            className={k.btn}
+            data-nav
+          >
+            See your page
+          </PlayerLink>
+        ) : null}
         {profile ? (
           confirmDelete ? (
             <>

@@ -256,6 +256,33 @@ def test_require_full_coverage_rejects_partial_folder():
     ) == []
 
 
+def test_only_whole_albums_is_a_switch(monkeypatch):
+    from core.downloads.soulseek_identity import AlbumAssignment, enough_of_release
+    from core.settings import config_manager
+
+    most = AlbumAssignment(((0, 0), (1, 1), (2, 2), (3, 3)), 5, 4)
+    whole = AlbumAssignment(((0, 0), (1, 1)), 2, 3)
+    half = AlbumAssignment(((0, 0),), 2, 1)
+    client = object.__new__(SoulseekClient)
+    client.filter_results_by_quality_preference = lambda tracks, profile_id=None: tracks
+    expected = [{"name": f"Track {i}", "artists": ["Band"], "track_number": i} for i in range(1, 6)]
+    partial = SimpleNamespace(
+        album_title="Album", album_path="Band/Album", artist="Band", track_count=5, quality_score=1.0,
+        tracks=[SimpleNamespace(filename=f"Band/Album/{i:02d} - Track {i}.flac") for i in range(1, 5)],
+    )
+
+    def ranked():
+        return client._rank_album_bundle_folders([partial], "Album", "Band", expected_tracks=expected)
+
+    real, on = config_manager.get, {}
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: on.get(key, real(key, default)))
+    assert [enough_of_release(a) for a in (most, whole, half)] == [True, True, False]
+    assert ranked() == [partial]
+    on["soulseek.whole_release_only"] = True
+    assert [enough_of_release(a) for a in (most, whole, half)] == [False, True, False]
+    assert ranked() == []
+
+
 # ── YouTube Topic official audio recognition ─────────────────────────────────
 
 def test_youtube_topic_channel_gets_official_bonus():

@@ -525,7 +525,7 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Get another copy** of a song right from the playlist when the file is bad or the wrong version. It keeps its place everywhere.
 - **Lidarr can follow a playlist**: each playlist can have a private link for Lidarr's Custom List, with the artists of the songs you don't have (or all of them).
 - **Pins and your own order**: keep playlists at the top and drag the rest where you want them, per person, the same in the player.
-- **Folders in the player**: put playlists in folders, and folders in folders. Drag a playlist onto one or use its menu. Everyone has their own.
+- **Playlist folders**: put playlists in folders, and folders in folders, in the player and on the Playlists page. Drag a playlist onto one, use its menu, or move several at once. Everyone has their own.
 - **A setlist as a playlist**: paste a show from setlist.fm into the player (**Playlists > Add by link**, or the search box) and you get it in the order they played it. Paste the artist's page and you get everything on their current tour, read again whenever your playlists refresh. A cover is credited to who wrote it, so it's found. Needs a free setlist.fm key (Settings > Connections > Concerts).
 - **A playlist for a drive**: share driving directions from Google Maps and paste the link the same way. You get music by artists from the towns on the way, about where you pass them, as long as the drive. No keys. OpenStreetMap works out the route, so it sees where you start and end; SoulSync keeps neither the link nor an address.
 - **Says when a playlist is gone**: deleted, private or signed out at its service, in words on the card. The songs stay.
@@ -581,7 +581,7 @@ Use one, or build a **hybrid chain** in the order you prefer. If a source can't 
 
 | Source | Notes |
 |---|---|
-| **Soulseek** | via slskd. Whole-album grabs from one peer, peer quality scoring, search throttling, free-disk guard. When slskd loses its Soulseek login (a ban, a reconnect), downloads wait for it with a banner and a **Soulseek Logged Out** automation trigger, then resume from the same peer |
+| **Soulseek** | via slskd. Whole-album grabs from one peer (**Only take whole albums** passes over a folder that misses a song), peer quality scoring, search throttling, free-disk guard. When slskd loses its Soulseek login (a ban, a reconnect), downloads wait for it with a banner and a **Soulseek Logged Out** automation trigger, then resume from the same peer |
 | **Tidal** | device-flow login, up to FLAC 24-bit Hi-Res |
 | **Qobuz** | up to Hi-Res Max (24-bit/192 kHz) |
 | **Deezer** | ARL token, FLAC → MP3 320 → MP3 128 fallback |

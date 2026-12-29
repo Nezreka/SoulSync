@@ -102,6 +102,7 @@ import { asString } from '../-sync.url-tabs';
 import { useExportJobs } from '../-sync.use-export';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
 import { filesText } from '../../../features/playlists/files-too';
+import { folderOf } from '../../../features/playlists/folders';
 import {
   isArranged,
   leads,
@@ -112,7 +113,7 @@ import {
   withOrder,
 } from '../../../features/playlists/own-order';
 import { playPlaylist } from '../../../features/playlists/play-playlist';
-import { useShelfDrag } from '../../../features/playlists/shelf-drag';
+import { carried, useShelfDrag } from '../../../features/playlists/shelf-drag';
 import { signInAgain } from '../../../features/playlists/source-problem';
 import {
   copyMirrorToUserPlaylist,
@@ -142,6 +143,13 @@ import { PlaylistSearch } from './playlist-search';
 import { PlaylistSettingsSheet } from './playlist-settings-sheet';
 import styles from './playlists.module.css';
 import { ScheduleMenu } from './schedule-menu';
+import {
+  FolderBar,
+  FolderSheet,
+  placedAmong,
+  useShelfFolders,
+  type FolderAsk,
+} from './shelf-folders';
 import { SourceRefModal } from './source-ref-modal';
 import { hydrateStatesForLoaded } from './url-import-tab';
 import { usePopoverDismiss } from './use-popover-dismiss';
@@ -259,6 +267,7 @@ function MirroredCardMenu({
   onCopyShared,
   onLeave,
   onPin,
+  onFolder,
   onEarlier,
   onLater,
 }: {
@@ -290,6 +299,8 @@ function MirroredCardMenu({
   onLeave?: () => void;
   /** pin it to the top of your list, or unpin it */
   onPin?: () => void;
+  /** into a folder, or out of one */
+  onFolder?: () => void;
   /** in your order: one place up or down it, without dragging */
   onEarlier?: () => void;
   onLater?: () => void;
@@ -324,6 +335,7 @@ function MirroredCardMenu({
             : t('sync.mirrored.menuPin', { defaultValue: 'Pin to the top' }),
           onPin,
         )}
+      {onFolder && item(t('sync.folders.menuMove', { defaultValue: 'Move to a folder' }), onFolder)}
       {onEarlier &&
         item(t('sync.mirrored.menuMoveEarlier', { defaultValue: 'Move earlier' }), onEarlier)}
       {onLater && item(t('sync.mirrored.menuMoveLater', { defaultValue: 'Move later' }), onLater)}
@@ -973,6 +985,8 @@ export function MirroredTab({
 
   /** My Playlists / Request Lists' new-playlist row: null when closed, else the typed name. */
   const [newName, setNewName] = useState<string | null>(null);
+  const shelf = useShelfFolders(setRows);
+  const [folderAsk, setFolderAsk] = useState<FolderAsk | null>(null);
   const createPlaylist = useCallback(async () => {
     const name = (newName ?? '').trim();
     if (!name) {
@@ -1827,17 +1841,27 @@ export function MirroredTab({
   // chips that vanished as you typed would move under the cursor.
   const sourceList = librarySources(allRows);
   const visibleRows = libraryVisibleRows(searchedRows, filter, sources, scheduledIds);
+  // a search or a filter looks through every folder
+  const plain = !query.trim() && filter === 'all' && sources.size === 0;
+  const standing = plain ? shelf.here(visibleRows) : visibleRows;
   const arranged = isArranged(allRows);
   const sort = sortPicked ?? (arranged ? 'own' : 'state');
-  const shownRows = pinsFirst(librarySortedRows(visibleRows, sort));
+  const shownRows = pinsFirst(librarySortedRows(standing, sort));
   // a place in part of the list would be a guess
-  const ordering =
-    sort === 'own' && !selecting && !query.trim() && filter === 'all' && sources.size === 0;
-  const saveOrder = async (ids: number[]) => {
+  const ordering = sort === 'own' && plain && !selecting;
+  const saveOrder = async (part: number[]) => {
     const before = rows;
+    // the rest of the list keeps its places when only a folder was put in order,
+    // here as on the server
+    const ids = placedAmong(
+      pinsFirst(librarySortedRows(allRows, 'own'))
+        .filter((r) => !leads(r))
+        .map((r) => r.id),
+      part,
+    );
     setRows((prev) => prev && withOrder(prev, ids));
     try {
-      await shelfOrder.save(ids);
+      await shelfOrder.save(part);
     } catch {
       setRows(before);
       window.showToast?.(
@@ -1848,7 +1872,9 @@ export function MirroredTab({
       );
     }
   };
-  const dragOf = useShelfDrag(ordering ? shownRows : null, (ids) => void saveOrder(ids));
+  const placeOf = useShelfDrag(ordering ? shownRows : null, (ids) => void saveOrder(ids));
+  const dragOf = (row: MirroredPlaylistRow) =>
+    ordering ? placeOf(row) : plain && !selecting && shelf.folders.length ? carried(row) : {};
   const stepTo = (row: MirroredPlaylistRow, by: -1 | 1) => {
     const ids = leads(row) ? null : stepped(shownRows, row.id, by);
     return ids ? () => void saveOrder(ids) : undefined;
@@ -1905,7 +1931,7 @@ export function MirroredTab({
       })),
     );
   };
-  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.has(r.id));
+  const allVisibleSelected = standing.length > 0 && standing.every((r) => selected.has(r.id));
 
   // the summary the page header reads. primitives only, so the effect fires
   // when something it says changes, not on every render.
@@ -2380,6 +2406,15 @@ export function MirroredTab({
                   : librarySummary(rows ?? [])}
             </p>
           </div>
+          {allRows.length > 0 && plain && !selecting && (
+            <button
+              type="button"
+              className={styles.ghost}
+              onClick={() => setFolderAsk({ kind: 'new' })}
+            >
+              {t('sync.folders.newBtn', { defaultValue: '+ New folder' })}
+            </button>
+          )}
           {(userScope || requestsScope) && (
             <button
               type="button"
@@ -2402,8 +2437,16 @@ export function MirroredTab({
           )}
         </div>
 
+        {plain && rows && (
+          <FolderBar
+            shelf={shelf}
+            rows={allRows}
+            onRename={(folder) => setFolderAsk({ kind: 'rename', folder })}
+            onMove={(folder) => setFolderAsk({ kind: 'move-folder', folder })}
+          />
+        )}
         <div id="mirrored-playlist-container">
-          {rows === null || visibleRows.length === 0 ? (
+          {rows === null || standing.length === 0 ? (
             <div className={`pl-empty ${styles.empty}`}>
               {rows === null
                 ? placeholder
@@ -2428,9 +2471,14 @@ export function MirroredTab({
                         defaultValue: 'No playlist matches “{{query}}”.',
                         query: query.trim(),
                       })
-                    : t('sync.mirrored.nothingInFilter', {
-                        defaultValue: 'Nothing in this filter.',
-                      })}
+                    : plain
+                      ? t('sync.folders.empty', {
+                          defaultValue:
+                            'No playlists here. Put one in with “Move to a folder” in its ⋯ menu.',
+                        })
+                      : t('sync.mirrored.nothingInFilter', {
+                          defaultValue: 'Nothing in this filter.',
+                        })}
             </div>
           ) : (
             <div className={`library-grid ${styles.grid}`}>
@@ -2439,6 +2487,15 @@ export function MirroredTab({
           )}
         </div>
       </section>
+
+      {folderAsk && (
+        <FolderSheet
+          ask={folderAsk}
+          shelf={shelf}
+          onClose={() => setFolderAsk(null)}
+          onDone={() => selecting && exitSelecting()}
+        />
+      )}
 
       {(userScope || requestsScope) && newName !== null && (
         <>
@@ -2540,12 +2597,12 @@ export function MirroredTab({
           <button
             type="button"
             className={`pl-sel-btn ${styles.sb}`}
-            disabled={visibleRows.length === 0}
+            disabled={standing.length === 0}
             onClick={() => {
               setSelected((prev) => {
                 const next = new Set(prev);
-                if (allVisibleSelected) visibleRows.forEach((r) => next.delete(r.id));
-                else visibleRows.forEach((r) => next.add(r.id));
+                if (allVisibleSelected) standing.forEach((r) => next.delete(r.id));
+                else standing.forEach((r) => next.add(r.id));
                 return next;
               });
             }}
@@ -2553,7 +2610,7 @@ export function MirroredTab({
             {allVisibleSelected
               ? t('sync.mirrored.clearVisible', { defaultValue: 'Clear visible' })
               : t('sync.mirrored.selectAllVisible', {
-                  count: visibleRows.length,
+                  count: standing.length,
                   defaultValue: 'Select all visible ({{count}})',
                 })}
           </button>
@@ -2589,6 +2646,26 @@ export function MirroredTab({
             onClick={() => startBulk('download')}
           >
             {t('sync.mirrored.bulkDownloadBtn', { defaultValue: 'Sync & download' })}
+          </button>
+          <button
+            type="button"
+            className={styles.sb}
+            disabled={!selectedRows.some((r) => !leads(r))}
+            onClick={() => {
+              const ids = selectedRows.filter((r) => !leads(r)).map((r) => r.id);
+              setFolderAsk({
+                kind: 'put',
+                ids,
+                name: t('sync.folders.count', {
+                  count: ids.length,
+                  defaultValue_one: '{{count}} playlist',
+                  defaultValue_other: '{{count}} playlists',
+                }),
+                now: undefined,
+              });
+            }}
+          >
+            {t('sync.folders.menuMove', { defaultValue: 'Move to a folder' })}
           </button>
           <button
             type="button"
@@ -2715,6 +2792,17 @@ export function MirroredTab({
           onCopyShared={() => void copyShared(menu.row)}
           onLeave={() => void leaveShared(menu.row)}
           onPin={leads(menu.row) ? undefined : () => void pin(menu.row)}
+          onFolder={
+            leads(menu.row)
+              ? undefined
+              : () =>
+                  setFolderAsk({
+                    kind: 'put',
+                    ids: [menu.row.id],
+                    name: menu.row.display_name || menu.row.name || '',
+                    now: folderOf(menu.row, shelf.folders)?.id ?? null,
+                  })
+          }
           onEarlier={ordering ? stepTo(menu.row, -1) : undefined}
           onLater={ordering ? stepTo(menu.row, 1) : undefined}
         />

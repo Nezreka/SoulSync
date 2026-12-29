@@ -142,6 +142,13 @@ export interface SocialView {
   taste_breakdown: TasteBreakdown | null;
   in_their_rotation: RotationItem[];
   playlists: CatalogEntry[];
+  /** your own page: how it stands with others */
+  own?: {
+    on_metasync: boolean;
+    visibility: SocialVisibility;
+    show_top_plays: boolean;
+    show_playlists: boolean;
+  };
 }
 
 /** saved here. sent: metasync has it too, else message says why not */

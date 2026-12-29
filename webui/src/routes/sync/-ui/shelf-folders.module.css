@@ -1,0 +1,112 @@
+/* playlist folders above the cards */
+
+.bar {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.tile,
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tile {
+  padding: 12px 14px;
+  background: var(--elev-a08);
+}
+
+.tile:hover,
+.pick:hover {
+  background: var(--elev-a10);
+}
+
+.tile svg,
+.pick svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text-2);
+}
+
+.tile[data-over],
+.crumb[data-over] {
+  border-color: rgb(var(--accent-light-rgb));
+  background: var(--elev-a10);
+}
+
+.tileName,
+.pickName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tileCount {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.path,
+.step,
+.edits {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.path {
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+
+.edits {
+  gap: 14px;
+  margin-left: auto;
+}
+
+.crumb {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.crumb:hover {
+  color: var(--text-1);
+}
+
+.picks {
+  display: grid;
+  max-height: 320px;
+  margin-bottom: 12px;
+  overflow-y: auto;
+}
+
+.pick {
+  padding: 10px 12px;
+  background: none;
+}

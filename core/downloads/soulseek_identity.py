@@ -370,6 +370,21 @@ def assign_album_tracks(expected: Sequence[Any], candidates: Sequence[Any], *, a
     return AlbumAssignment(tuple(pairs), len(expected), len(candidates))
 
 
+def whole_release_only() -> bool:
+    """the "Only take whole albums" switch: a folder that misses a song is no pick"""
+    from core.settings import config_manager
+
+    return config_manager.get('soulseek.whole_release_only', False) is True
+
+
+def enough_of_release(assignment: AlbumAssignment) -> bool:
+    """is this folder enough of the album to be taken as one. most of it will
+    do, the rest is searched song by song; all of it with the switch on"""
+    if whole_release_only():
+        return is_exact_release_match(assignment)
+    return assignment.coverage >= 0.8
+
+
 def is_exact_release_match(
     assignment: AlbumAssignment, *, allow_extra_files: bool = True,
 ) -> bool:

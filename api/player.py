@@ -2129,14 +2129,14 @@ def player_order_playlists():
     return jsonify({"success": True, "placed": placed})
 
 
-@bp.route("/api/player/playlists/folders", methods=["POST"])
+@bp.route("/api/player/playlists/folders", methods=["GET", "POST"])
 @bp.route("/api/player/playlists/folders/<int:folder_id>", methods=["PATCH", "DELETE"])
 @device_playback
 @requires("music.access")
 def player_playlist_folders(folder_id=None):
-    """a folder on this profile's shelf. POST ``{"name", "parent_id"}`` makes
-    one, PATCH takes the same to rename or move it, DELETE takes it away and
-    leaves what's in it where the folder was. the playlists list has them all"""
+    """the folders on this profile's shelf (GET). POST ``{"name", "parent_id"}``
+    makes one, PATCH takes the same to rename or move it, DELETE takes it away
+    and leaves what's in it where the folder was"""
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2145,6 +2145,8 @@ def player_playlist_folders(folder_id=None):
     body = body if isinstance(body, dict) else {}
     given = {k: body[k] for k in ("name", "parent_id") if k in body}
     try:
+        if request.method == "GET":
+            return jsonify({"success": True, "folders": folders.listed(get_database(), pid)})
         if folder_id is None:
             return jsonify({"success": True, "folder": folders.create(
                 get_database(), pid, body.get("name"), body.get("parent_id"))})

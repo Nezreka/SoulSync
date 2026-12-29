@@ -648,6 +648,8 @@ class ConfigManager:
                 "download_path": "./downloads",
                 "transfer_path": "./Transfer",
                 "max_peer_queue": 0,
+                # a folder that misses a song of the album is passed over
+                "whole_release_only": False,
                 # Measured transfer speed, not the peer's advertised upload
                 # speed. Opt in explicitly; 0 also disables fallback.
                 "observed_speed_fallback_enabled": False,
