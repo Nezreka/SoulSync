@@ -55,6 +55,7 @@ _LB_BLURB = {
     "user": "Your ListenBrainz playlist",
     "collaborative": "A collaborative ListenBrainz playlist",
     "lastfm_radio": "Last.fm radio",
+    "neighbours": "What {creator} played last month and you haven't",
 }
 
 
@@ -414,7 +415,7 @@ def _listenbrainz(db: Any, pid: int, only: Optional[int] = None) -> List[Dict[st
     for lid, title, creator, kind, updated in lists:
         rows = tracks.get(int(lid)) or []
         if rows:
-            blurb = _LB_BLURB.get(kind) or (f"By {creator}" if creator else "")
+            blurb = _LB_BLURB.get(kind, "").format(creator=creator or "they") or (f"By {creator}" if creator else "")
             out.append(_card(f"lb-{lid}", title, blurb, "listenbrainz", rows, owned=False, updated_at=updated))
     return out
 

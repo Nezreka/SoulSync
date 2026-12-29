@@ -28,6 +28,7 @@ from core.discovery.endpoints import (
     convert_results_to_spotify_tracks,
     playlist_name_safe as _pl_name_safe,
 )
+from core.listenbrainz_neighbours import PLAYLIST_ID as NEIGHBOURS_ID
 from core.profile_context import get_current_profile_id
 from core.runtime_state import add_activity_item
 from utils.logging_config import get_logger
@@ -111,8 +112,9 @@ def get_listenbrainz_playlist_tracks(playlist_mbid):
             # Cache miss or stale entry with no tracks — try fetching from LB API.
             # NEVER for a last.fm radio pseudo-mbid: it does not exist on the
             # ListenBrainz API, so the delete-then-refetch below would
-            # permanently destroy the radio playlist on a mere READ.
-            if str(playlist_mbid).startswith('lastfm_radio_'):
+            # permanently destroy the radio playlist on a mere READ. the same
+            # goes for the music neighbours, which are ours too
+            if str(playlist_mbid).startswith('lastfm_radio_') or playlist_mbid == NEIGHBOURS_ID:
                 return jsonify({
                     "success": False,
                     "error": "Radio playlist has no cached tracks - regenerate it"

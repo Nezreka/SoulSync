@@ -86,6 +86,7 @@ export const RELEASES: Release[] = [
       'Tick several songs in any list, keep the queue as a playlist, and see which of your playlists an artist is on.',
       'Playlist folders in the player, five new looks for covers made from your own album art, and the other editions of an album on its page (#3114).',
       'Keep a playlist out of the library: what it downloads plays from the playlist alone, in the player and in music apps, and comes into the library when you like or add a song. One that left the playlist is deleted a day later (#3121).',
+      'From listeners like you: with ListenBrainz connected, a playlist of what people with your taste played last month and you have not heard, saying who they are.',
       'Explore: cities, record labels, producers and years to wander through, closest to what you play first. Every card opens as a mix that plays, and what is close to you is worked out on your own server (#3120).',
       "A friend's music in your own library: for a linked server, their artists, albums and songs you don't have stand between yours with their name on them, also in search, shuffle and music apps. They play from their server and nothing is copied (#3121).",
       'Friends on other servers: make a profile in the player, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
