@@ -71681,6 +71681,34 @@ body.src-modal-open { overflow: hidden; }
     #tools-page .repair-job-actions { grid-column: 3; grid-row: 1 / span 2; }
     #tools-page .repair-tile-desc { white-space: normal; }
 }
+/* a phone: the words get the whole width, and the buttons a line of their own.
+   in one column beside them a name broke in the middle of a word, or ran
+   under the switch */
+@media (max-width: 640px) {
+    #tools-page .repair-family-title { flex: 1 1 0; min-width: 0; }
+    #tools-page .repair-family-summary { order: 1; flex-basis: 100%; }
+    #tools-page .repair-family-head { padding: 12px 0; }
+    #tools-page .repair-family-blurb { margin-top: 0; }
+    #tools-page .repair-job-card.repair-tile {
+        grid-template-columns: 8px auto minmax(0, 1fr) auto;
+        column-gap: 12px;
+        row-gap: 6px;
+    }
+    #tools-page .repair-job-status { grid-row: 1; }
+    #tools-page .repair-tile-name { grid-column: 2 / 4; overflow-wrap: break-word; }
+    #tools-page .repair-tile-badge { grid-column: 4; grid-row: 1; justify-self: end; }
+    #tools-page .repair-tile-desc,
+    #tools-page .repair-tile-meta,
+    #tools-page .repair-tile-trend,
+    #tools-page .repair-job-actions { grid-column: 2 / -1; }
+    #tools-page .repair-tile-cadence { grid-row: 3; }
+    #tools-page .repair-tile-next { grid-column: 3 / -1; grid-row: 3; }
+    #tools-page .repair-tile-meta,
+    #tools-page .repair-tile-trend { grid-row: 4; }
+    #tools-page .repair-job-actions { grid-row: 5; justify-content: flex-start; margin-left: -8px; }
+    #tools-page .repair-flow-badge { grid-column: 2 / -1; grid-row: 6; }
+    #tools-page .repair-tile-cadence-edit { grid-row: 7; }
+}
 
 /* ── the job help sheet ── */
 .repair-help-overlay {
