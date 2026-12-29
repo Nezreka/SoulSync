@@ -27,3 +27,12 @@ it("doesn't wait on a hidden tab", async () => {
   await vi.advanceTimersByTimeAsync(600);
   expect(await got).toBe(60);
 });
+
+it('starts after five steady refresh intervals', async () => {
+  let calls = 0;
+  vi.stubGlobal('requestAnimationFrame', (fn: (t: number) => void) => {
+    queueMicrotask(() => fn((++calls * 1000) / 120));
+  });
+  expect(await screenRate()).toBe(120);
+  expect(calls).toBe(6);
+});

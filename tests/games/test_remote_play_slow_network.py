@@ -267,3 +267,40 @@ def test_a_bad_moment_isnt_held_against_the_network_for_long(pc):
     for at, (kbps, since) in lib.remote_hosts._carries.items():
         lib.remote_hosts._carries[at] = (kbps, since - lib.remote_hosts.CARRIES_FOR_S)
     assert _play(client, host, TV)["height"] == 2160
+
+
+def test_console_pressure_is_learned_without_interrupting_play(pc):
+    client, lib, host, asked = pc
+    playing = _play(client, host, TV)
+    manager = lib.remote_hosts
+    sess = manager.get_session(playing["session_id"])
+    sess.kind, sess._resume = "chiaki", None
+    manager._ease(sess.session_id, 15_000, 58_000)
+    assert sess.running and sess.bitrate_kbps == 72_000
+    assert len(asked["launch"]) == 1
+    assert manager._carried(sess.host_id, sess.viewer, True) == 12_000
+    assert manager._carried(sess.host_id, sess.viewer, False) is None
+    manager._said(sess.session_id, {"event": "stable"})
+    assert manager._carried(sess.host_id, sess.viewer, True) == 15_000
+    assert sess.running and not sess.eased
+
+
+def test_stable_pc_only_probes_on_next_launch(pc):
+    client, lib, host, asked = pc
+    playing = _play(client, host, TV)
+    manager = lib.remote_hosts
+    manager._ease(playing["session_id"], 15_000, 58_000)
+    manager._said(playing["session_id"], {"event": "stable"})
+    manager._said(playing["session_id"], {"event": "stable"})
+    assert _now(client, playing)["bitrate_kbps"] == 12_000
+    _end(client, playing)
+    assert _play(client, host, TV)["bitrate_kbps"] == 15_000
+
+
+@pytest.mark.parametrize(("lan", "device", "expected"), [(True, 18_000, 18_000), (False, None, 10_000)])
+def test_custom_rate_respects_limits(pc, monkeypatch, lan, device, expected):
+    _, lib, host, _ = pc
+    monkeypatch.setattr("core.player.hwaccel.remote_cap_kbps", lambda: None)
+    sess = lib.remote_hosts.start_session(host["id"], host_profile_id=1, app_id="1", client_is_lan=lan,
+                                          bitrate_kbps=72_000, max_kbps=device)
+    assert sess["bitrate_kbps"] == expected

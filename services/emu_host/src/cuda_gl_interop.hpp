@@ -26,11 +26,19 @@
 
 namespace soulsync {
 
+inline bool zero_copy_auto() {
+    static const bool automatic = []() {
+        const char *v = std::getenv("SOULSYNC_EMU_ZERO_COPY");
+        return v && std::strcmp(v, "auto") == 0;
+    }();
+    return automatic;
+}
+
 inline bool zero_copy_env_enabled() {
     static const bool enabled = []() {
         const char *v = std::getenv("SOULSYNC_EMU_ZERO_COPY");
         if (!v || !*v) return false;
-        return std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0 ||
+        return zero_copy_auto() || std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0 ||
                std::strcmp(v, "TRUE") == 0 || std::strcmp(v, "yes") == 0;
     }();
     return enabled;

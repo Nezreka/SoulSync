@@ -635,7 +635,47 @@ static void opus_pacing() {
         CHECK(p.schedule(9600 + 480*i, t + seconds(1)) <= t + milliseconds(1020));
 }
 
+static void recover_encoder_after_guest() {
+    for (bool leave : {true, false}) {
+        PeerRatePool pool(18000);
+        pool.on_report(0, 0, 4, 10);
+        CHECK(pool.start_wan_peer(2, 11) == 6000);
+        int requested = pool.on_report(2, 20, 55, 12, 5000, 6000, 20);
+        CHECK(requested > 0 && requested < 6000);
+        if (leave) pool.clear_peer(2);
+        for (int t = 13; t <= 72; ++t) {
+            int next = pool.on_report(0, 0, 4, t, requested, requested, 2);
+            CHECK(next == (t == (leave ? 13 : 18) ? 18000 : 0));
+            if (next > 0) requested = next;
+            CHECK(requested == pool.effective_target(t));
+        }
+    }
+    PeerRatePool pool(18000);
+    pool.start_wan_peer(1, 1);
+    pool.on_report(1, 20, 55, 2);
+    pool.start_wan_peer(2, 3);
+    pool.clear_peer(1);
+    CHECK(pool.on_report(0, 0, 4, 4) == 6000);
+}
+
+static void transfer_cost_probe() {
+    for (double gpu : {0.5, 0.96, 2.0}) {
+        TransferProbe probe;
+        CHECK(probe.baseline());
+        for (size_t i = 0; i < TransferProbe::kCount; ++i) probe.readback(i == 10 ? 200 : 1);
+        CHECK(!probe.baseline());
+        for (size_t i = 0; i < TransferProbe::kCount; ++i) {
+            const bool fallback = probe.slower(i == 12 ? 200 : gpu);
+            CHECK(fallback == (i + 1 == TransferProbe::kCount && gpu >= 0.95));
+        }
+        CHECK(probe.done() && probe.cpu_ms() == 1 && probe.gpu_ms() == gpu);
+        CHECK(!probe.slower(100)); // decision is final
+    }
+}
+
 int main() {
+    transfer_cost_probe();
+    recover_encoder_after_guest();
     opus_pacing();
     audio_full_speed_is_continuous();
     audio_servo_holds_a_fast_core_without_drops();

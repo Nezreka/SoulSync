@@ -5,6 +5,8 @@
 #include "../src/opus_red.hpp"
 #include "../src/stereo_mix.hpp"
 
+#include "../src/viewer_queue.hpp"
+#include <future>
 #include <cstdio>
 
 using namespace soulsync_bridge;
@@ -340,22 +342,42 @@ static void a_network_too_small_is_noticed() {
             if (w.note(s).too_much) return i;
         return 0;
     };
+    for (int mode = 0; mode < 4; ++mode) {
+        NetworkWatch watch;
+        for (int i = 0; i < 25; ++i) {
+            S sample = fine;
+            sample.rtt_ms = i < 5 ? 20 : mode == 0 ? 160 : 20 + (i - 4) * 25;
+            sample.jitter_ms = mode < 2 ? 25 : 0;
+            sample.queue_ms = mode == 2 ? 50 : 0;
+            auto verdict = watch.note(sample);
+            if (i == 7 && (mode == 1 || mode == 2)) {
+                CHECK(verdict.too_much && verdict.got_kbps == 0);
+                break;
+            }
+            CHECK(!verdict.too_much);
+        }
+    }
+    NetworkWatch stable;
+    for (int i = 0; i < 61; ++i) CHECK(!stable.note(fine).stable);
+    CHECK(!stable.note(rough).stable);
+    for (int i = 1; i <= 120; ++i) CHECK(stable.note(fine).stable == (i == 60));
+    stable.start_over();
+    for (int i = 0; i < 90; ++i) CHECK(!stable.note(S{}).stable);
     NetworkWatch w;
     CHECK(after(w, fine) == 0);
-    // nothing to see: three seconds. what got through comes with it
-    CHECK(!w.note(gone).too_much);
+    // nothing to see: two consecutive seconds. what got through comes with it
     CHECK(!w.note(gone).too_much);
     const auto v = w.note(gone);
     CHECK(v.too_much && v.got_kbps == 37000 && v.sent_kbps == 72000);
     // it starts over: the first two seconds of the new one don't count
-    CHECK(after(w, gone) == 5);
+    CHECK(after(w, gone) == 4);
     // losses that only disturb: five seconds
     NetworkWatch r;
     CHECK(after(r, fine) == 0);
     CHECK(after(r, rough) == 5);
     NetworkWatch f;
     CHECK(after(f, fine) == 0);
-    CHECK(after(f, far) == 3);
+    CHECK(after(f, far) == 2);
     // a bad moment now and then is no reason
     NetworkWatch m;
     for (int i = 0; i < 60; ++i) CHECK(!m.note(i % 4 == 0 ? gone : fine).too_much);
@@ -369,16 +391,21 @@ static void a_network_too_small_is_noticed() {
     CHECK(got.too_much && got.got_kbps == 37000);
     // the first bad second is half a good one, and says too much for a small
     // network: the one in the middle counts
+    NetworkWatch fast;
+    CHECK(after(fast, fine) == 0);
+    CHECK(!fast.note({25, 55000, 72000, 0, 0}).too_much);
+    const auto early = fast.note({78, 15000, 70000, 4, 0});
+    CHECK(early.too_much && early.got_kbps == 15000 && early.sent_kbps == 70000);
     NetworkWatch n;
     CHECK(after(n, fine) == 0);
-    n.note({25, 55000, 72000, 0, 0});
+    n.note({5, 55000, 72000, 0, 0});
     n.note({78, 15000, 72000, 4, 0});
     CHECK(n.note({78, 16000, 72000, 4, 0}).got_kbps == 16000);
     // and where nearly nothing came for a second, that one doesn't
     NetworkWatch d;
     CHECK(after(d, fine) == 0);
     d.note({40, 40000, 72000, 1, 0});
-    d.note({97, 2000, 72000, 1, 0});
+    CHECK(!d.note({97, 2000, 72000, 1, 0}).too_much);
     CHECK(d.note({80, 15000, 72000, 1, 0}).got_kbps == 15000);
     // a player that asks for whole pictures while nothing gets lost has another
     // trouble: a smaller stream wouldn't help it
@@ -397,7 +424,73 @@ static void a_network_too_small_is_noticed() {
     CHECK(bad == 0);  // four of the last eight: not enough
 }
 
+static void slow_viewer_does_not_block_play() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    for (int mode : {0, 1, 2}) {
+        std::promise<void> entered, release, resumed;
+        auto gate = release.get_future();
+        std::vector<uint64_t> seen;
+        ViewerQueue q;
+        CHECK(q.start([&](const Frame &frame) {
+            seen.push_back(frame.number);
+            if (frame.number == 1) {
+                entered.set_value();
+                gate.wait();
+            } else if (frame.number == 7) resumed.set_value();
+        }));
+        // Control producer time independently of thread scheduling.
+        const auto start = std::chrono::steady_clock::now() + 5s;
+        auto push = [&](uint64_t n, bool whole = false) {
+            auto f = std::make_shared<Frame>(Frame{n, 0, false, whole, {1}});
+            f->queued = start;
+            if (mode == 1 && n == 5) f->queued += 51ms;
+            if (mode == 2 && n == 5) f->data.resize(ViewerQueue::kBytes);
+            return q.push(f);
+        };
+        CHECK(!push(1, true));
+        CHECK(entered.get_future().wait_for(2s) == std::future_status::ready);
+        CHECK(!push(2));
+        if (mode == 0) {
+            CHECK(!push(3));
+            CHECK(!push(4));
+        }
+        CHECK(push(5)); // frame, age or byte bound asks for one keyframe
+        CHECK(!push(6));
+        CHECK(!push(7, true));
+        release.set_value();
+        CHECK(resumed.get_future().wait_for(2s) == std::future_status::ready);
+        q.stop();
+        CHECK((seen == std::vector<uint64_t>{1, 7}));
+        CHECK(!push(8)); // disconnected
+        CHECK(q.start([](const Frame &) {}));
+        q.stop();
+    }
+}
+
+static void stale_viewer_frame_is_discarded_without_another_push() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    std::promise<void> refresh, sent;
+    std::vector<uint64_t> seen;
+    ViewerQueue q;
+    CHECK(q.start([&](const Frame &f) {
+        seen.push_back(f.number);
+        if (f.number == 3) sent.set_value();
+    }, [&] { refresh.set_value(); }));
+    const auto now = std::chrono::steady_clock::now();
+    CHECK(!q.push(std::make_shared<Frame>(Frame{1, 0, false, false, {1}, now - 100ms})));
+    CHECK(refresh.get_future().wait_for(2s) == std::future_status::ready);
+    CHECK(!q.push(std::make_shared<Frame>(Frame{2, 0, false, false, {1}, now + 5s})));
+    CHECK(!q.push(std::make_shared<Frame>(Frame{3, 0, false, true, {1}, now + 5s})));
+    CHECK(sent.get_future().wait_for(2s) == std::future_status::ready);
+    q.stop();
+    CHECK((seen == std::vector<uint64_t>{3}));
+}
+
 int main() {
+    stale_viewer_frame_is_discarded_without_another_push();
+    slow_viewer_does_not_block_play();
     sound_knows_what_time_it_is();
     a_stream_that_starts_over_goes_on_in_time();
     a_network_too_small_is_noticed();

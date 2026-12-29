@@ -30,6 +30,36 @@
 
 namespace soulsync {
 
+// In auto mode compare render-thread cost at the same output size. Use the
+// ordinary readback for the first frames, then the CUDA pool. Exclude initial
+// allocations, require a measurable win, and decide only once per session.
+class TransferProbe {
+public:
+    static constexpr size_t kWarm = 4, kSample = 21, kCount = kWarm + kSample;
+    bool baseline() const { return cpu_count_ < kCount; }
+    bool done() const { return gpu_count_ == kCount; }
+    void readback(double ms) {
+        if (!baseline()) return;
+        if (cpu_count_ >= kWarm) cpu_[cpu_count_ - kWarm] = ms;
+        ++cpu_count_;
+    }
+    bool slower(double ms) {
+        if (baseline() || done()) return false;
+        if (gpu_count_ >= kWarm) gpu_[gpu_count_ - kWarm] = ms;
+        ++gpu_count_;
+        if (!done()) return false;
+        std::sort(cpu_.begin(), cpu_.end());
+        std::sort(gpu_.begin(), gpu_.end());
+        return gpu_[kSample / 2] >= cpu_[kSample / 2] * 0.95;
+    }
+    double cpu_ms() const { return cpu_[kSample / 2]; }
+    double gpu_ms() const { return gpu_[kSample / 2]; }
+private:
+    size_t cpu_count_ = 0, gpu_count_ = 0;
+    std::array<double, kSample> cpu_{}, gpu_{};
+};
+
+
 // Cores produce a frame's worth of sound at once. Space the 10 ms Opus
 // packets by their RTP clock, not by callback arrival. Never prime a buffer:
 // the first packet (also after a gap) is due immediately.
@@ -574,7 +604,7 @@ public:
     explicit PeerRatePool(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
 
     void set_ceiling(int ceiling_kbps) {
-        ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
+        last_requested_ = ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
         for (size_t i = 0; i < kMaxPeers; ++i) {
             peers_[i].set_ceiling(ceiling_);
             seen_at_[i] = -1e9;
@@ -601,18 +631,23 @@ public:
         peers_[idx].start_at(std::min(ceiling_, kWanStartKbps));
         seen_at_[idx] = now_s;
         loss_[idx] = 0.0;
-        return effective_target(now_s);
+        last_requested_ = effective_target(now_s);
+        return last_requested_;
     }
 
     int on_report(size_t idx, double loss_pct, double rtt_ms, double now_s,
                   double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0) {
         if (idx >= kMaxPeers) return 0;
-        const int prev_eff = effective_target(now_s);
         const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms);
         seen_at_[idx] = now_s;
         loss_[idx] = std::clamp(loss_pct, 0.0, 100.0);
         const int next_eff = effective_target(now_s);
-        if (next_eff != prev_eff || step > 0) return next_eff;
+        // A peer can leave or time out between reports. Compare against the
+        // encoder request, since both snapshots taken now would omit that peer.
+        if (next_eff != last_requested_ || step > 0) {
+            last_requested_ = next_eff;
+            return next_eff;
+        }
         return 0;
     }
 
@@ -665,6 +700,7 @@ public:
 
 private:
     int ceiling_ = 8000;
+    int last_requested_ = 8000;
     std::array<RateController, kMaxPeers> peers_{};
     std::array<double, kMaxPeers> seen_at_{-1e9, -1e9, -1e9, -1e9, -1e9};
     std::array<double, kMaxPeers> loss_{};

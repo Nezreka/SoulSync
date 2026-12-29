@@ -374,7 +374,10 @@ public:
         int got_kbps = 0;     // what got there
         int sent_kbps = 0;    // what left here
         int asked = 0;        // whole pictures the player had to ask for
-        int missing = 0;      // pictures of the PC that never got here
+        int missing = 0;      // pictures of the host that never got here
+        double rtt_ms = 0;
+        double jitter_ms = 0;
+        double queue_ms = 0;  // interval mean video jitter buffer residence
     };
     // what got through and what was sent in the middle one of the bad seconds:
     // the first is half a good one, and in one of them next to nothing may
@@ -383,9 +386,15 @@ public:
         bool too_much = false;
         int got_kbps = 0;
         int sent_kbps = 0;
+        bool stable = false;
     };
 
     Verdict note(const Second &s) {
+        // High, steady RTT is normal on some routes. Require a growing
+        // queue and independent jitter or buffering evidence on three reports.
+        const bool rising = previous_ms_ > 0 && s.rtt_ms >= previous_ms_ + 10 &&
+                            (s.jitter_ms >= 18 || s.queue_ms >= 45);
+        previous_ms_ = s.rtt_ms;
         if (skip_ > 0) {
             --skip_;
             return {};
@@ -408,7 +417,30 @@ public:
             got.push_back(second.got_kbps);
             sent.push_back(second.sent_kbps);
         }
-        if (sum < kTooMuch) return {};
+        rising_ = rising ? rising_ + 1 : 0;
+        severe_ = bad == 2 ? severe_ + 1 : 0;
+        // One minute of useful, clean traffic earns a cautious probe on
+        // the next launch. Do not restart a working stream to try it.
+        if (bad || s.lost_pct > 0 || rising || s.jitter_ms >= 18 ||
+            s.queue_ms >= 45 || s.got_kbps < 1000 || s.sent_kbps < 1000)
+            clean_ = 0;
+        else if (clean_ < 60 && ++clean_ == 60)
+            return {false, 0, 0, true};
+        if (sum < kTooMuch && severe_ < 2 && rising_ < 3) return {};
+        if (severe_ >= 2 && got.size() == 2) {
+            // Two reports have no middle. The first can include traffic
+            // from before the collapse. Prefer the latest complete interval.
+            // A single near-blackout gets one more reading for the median.
+            if (s.lost_pct >= 95 && last_[last_.size() - 2].first.lost_pct < 95) return {};
+            start_over();
+            return {true, s.got_kbps, s.sent_kbps};
+        }
+        if (rising_ >= 3 && sum < kTooMuch && severe_ < 2) {
+            // No measured loss. Take a conservative step from the profile,
+            // never infer link capacity from the bitrate of a still scene.
+            start_over();
+            return {true, 0, 0};
+        }
         start_over();
         return {true, middle(got), middle(sent)};
     }
@@ -416,6 +448,8 @@ public:
     // a new stream: its first moments are one big picture, and say nothing
     void start_over() {
         last_.clear();
+        clean_ = rising_ = severe_ = 0;
+        previous_ms_ = 0;
         lost_before_ = false;
         skip_ = 2;
     }
@@ -428,6 +462,8 @@ private:
     static constexpr size_t kLook = 8;
     static constexpr int kTooMuch = 5;
     std::deque<std::pair<Second, int>> last_;
+    int clean_ = 0, rising_ = 0, severe_ = 0;
+    double previous_ms_ = 0;
     bool lost_before_ = false;
     int skip_ = 2;
 };
