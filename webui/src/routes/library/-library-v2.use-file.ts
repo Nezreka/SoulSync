@@ -2,8 +2,10 @@
  * Use a file I have: fill a wanted or missing track from a file you already
  * have instead of downloading it. A library track is relinked (the slot
  * move), a folder file goes through the import, a read-only folder's file is
- * linked where it is. Backed by /api/library/v2/tracks/<id>/use-file[/check]
- * and /api/library/v2/use-file/{browse,search,wishlist-target}.
+ * linked where it is. A file from the computer you sit at is sent first and
+ * goes through that same import, and either may take the place of the file a
+ * track has. Backed by /api/library/v2/tracks/<id>/use-file[/check] and
+ * /api/library/v2/use-file/{browse,search,upload,wishlist-target}.
  */
 
 import type { ResponsePromise } from 'ky';
@@ -12,6 +14,8 @@ import { HTTPError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { t as i18nT } from '@/i18n';
+import { postForm, SendError } from '@/platform/post-form';
+import { appURL } from '@/platform/url-base';
 
 import type { SlotMovePreview } from './-library-v2.slot-move';
 
@@ -75,6 +79,13 @@ export interface UseFileCheck {
   };
   duration: { delta_s: number; close: boolean } | null;
   move?: SlotMovePreview;
+  /** the file the track has, when this one would take its place */
+  replaces?:
+    | (Omit<UseFileCheck['file'], 'tags'> & {
+        /** the quality profile ranks the new one higher; null when it can't say */
+        better?: boolean | null;
+      })
+    | null;
 }
 
 export interface UseFileResult {
@@ -84,12 +95,13 @@ export interface UseFileResult {
   final_path?: string | null;
   read_only: boolean;
   kept_original?: boolean;
+  replaced?: boolean;
   overridden?: boolean;
   organize?: { queued?: boolean; reason?: string };
 }
 
-/** What a pick names: a library track, or a file in a folder. */
-export type UseFilePick = { sourceTrackId: number } | { path: string };
+/** What a pick names: a library track, a file in a folder, or one sent from here. */
+export type UseFilePick = { sourceTrackId: number } | { path: string } | { upload: string };
 
 /** The server's message, and its code ("needs_override"), not ky's status line. */
 async function call<T extends { success?: boolean; error?: string }>(
@@ -111,8 +123,88 @@ async function call<T extends { success?: boolean; error?: string }>(
   }
 }
 
-function pickBody(pick: UseFilePick): Record<string, unknown> {
-  return 'path' in pick ? { path: pick.path } : { source_track_id: pick.sourceTrackId };
+function pickBody(pick: UseFilePick, replace?: boolean): Record<string, unknown> {
+  const named =
+    'path' in pick
+      ? { path: pick.path }
+      : 'upload' in pick
+        ? { upload: pick.upload }
+        : { source_track_id: pick.sourceTrackId };
+  return replace ? { ...named, replace: true } : named;
+}
+
+/** the endings the server takes (core/library2/use_my_file.py) */
+const AUDIO_ENDINGS =
+  '.mp3 .flac .ogg .oga .opus .m4a .mp4 .aac .wav .wma .aiff .aif .ape .wv .alac .dsf'.split(' ');
+export const AUDIO_ACCEPT = ['audio/*', ...AUDIO_ENDINGS].join(',');
+export const isAudioFile = (file: File) =>
+  AUDIO_ENDINGS.some((ending) => file.name.toLowerCase().endsWith(ending));
+
+const PIECE_BYTES = 8 * 1024 * 1024;
+/** nginx takes one megabyte unless told otherwise */
+const SMALL_PIECE_BYTES = 900 * 1024;
+const TRIES = 3;
+
+export const newUploadId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+
+/**
+ * Send a file from this computer, in pieces. Each says where it belongs, so
+ * one that got lost on the way is simply sent again.
+ */
+export async function sendOwnFile(
+  file: File,
+  upload: string,
+  { onProgress, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+): Promise<void> {
+  let size = PIECE_BYTES;
+  let tries = 0;
+  for (let offset = 0; offset < file.size; ) {
+    signal?.throwIfAborted();
+    const piece = file.slice(offset, offset + size);
+    const form = new FormData();
+    form.append('upload', upload);
+    form.append('name', file.name);
+    form.append('size', String(file.size));
+    form.append('offset', String(offset));
+    form.append('piece', piece, 'piece');
+    try {
+      const at = offset;
+      await postForm(appURL('/api/library/v2/use-file/upload'), form, {
+        failed: (status) =>
+          status === null
+            ? i18nT('library.useFile.sendLost', {
+                defaultValue: 'The connection to SoulSync broke while sending the file',
+              })
+            : i18nT('library.useFile.sendFailed', {
+                defaultValue: "Couldn't send the file ({{status}})",
+                status,
+              }),
+        onProgress: (part) => onProgress?.((at + part * piece.size) / file.size),
+        signal,
+      });
+      offset += piece.size;
+      tries = 0;
+    } catch (error) {
+      if (!(error instanceof SendError)) throw error;
+      if (error.status === 413 && piece.size > SMALL_PIECE_BYTES && offset === 0) {
+        size = SMALL_PIECE_BYTES;
+        continue;
+      }
+      const passing = error.status === null || [502, 503, 504].includes(error.status);
+      tries += 1;
+      if (!passing || tries >= TRIES) throw error;
+      await new Promise((done) => setTimeout(done, tries * 1000));
+    }
+  }
+  onProgress?.(1);
+}
+
+/** The window closed without using it. The server clears it up later anyway. */
+export function dropOwnFile(upload: string): void {
+  void apiClient.delete(`library/v2/use-file/upload/${upload}`).catch(() => undefined);
 }
 
 export function browseFolders(path?: string | null): Promise<UseFileListing> {
@@ -134,10 +226,14 @@ export async function searchFolderFiles(
   return { files: payload.files ?? [], truncated: Boolean(payload.truncated) };
 }
 
-export function checkUseFile(trackId: number, pick: UseFilePick): Promise<UseFileCheck> {
+export function checkUseFile(
+  trackId: number,
+  pick: UseFilePick,
+  replace?: boolean,
+): Promise<UseFileCheck> {
   return call<UseFileCheck>(
     apiClient.post(`library/v2/tracks/${trackId}/use-file/check`, {
-      json: pickBody(pick),
+      json: pickBody(pick, replace),
       // fingerprinting a file takes a few seconds
       timeout: 120_000,
     }),
@@ -148,12 +244,12 @@ export function checkUseFile(trackId: number, pick: UseFilePick): Promise<UseFil
 export function linkUseFile(
   trackId: number,
   pick: UseFilePick,
-  options: { useAnyway?: boolean; keepOriginal?: boolean } = {},
+  options: { useAnyway?: boolean; keepOriginal?: boolean; replace?: boolean } = {},
 ): Promise<UseFileResult> {
   return call<UseFileResult>(
     apiClient.post(`library/v2/tracks/${trackId}/use-file`, {
       json: {
-        ...pickBody(pick),
+        ...pickBody(pick, options.replace),
         use_anyway: options.useAnyway === true,
         keep_original: options.keepOriginal === true,
       },
@@ -175,7 +271,7 @@ export async function wishlistUseFileTarget(wishlistTrackId: string): Promise<nu
 }
 
 /** "FLAC · 24/96" / "MP3 · 320 kbps" */
-export function fileQuality(file: UseFileCheck['file']): string {
+export function fileQuality(file: Omit<UseFileCheck['file'], 'tags'>): string {
   const parts: string[] = [];
   if (file.format) parts.push(file.format);
   if (file.bit_depth && file.sample_rate)

@@ -421,14 +421,9 @@ describe('library v2 album track table', () => {
     expect(screen.queryByText('Plex')).not.toBeInTheDocument();
   });
 
-  it.each([
-    [false, 106],
-    [true, 80],
-  ])(
+  it.each([[false], [true]])(
     'edits a track through the pencil or the title (edit_via_title=%s)',
-    async (viaTitle, width) => {
-      // a fourth 24px action in an 80px column was clipped away: the pencil was
-      // in the DOM but nobody could see it
+    async (viaTitle) => {
       server.use(
         http.get('/api/library/v2/albums/42', () =>
           HttpResponse.json({ success: true, album: album([track()]) }),
@@ -461,8 +456,14 @@ describe('library v2 album track table', () => {
       await screen.findByText('Track Seven');
       const pencil = screen.queryByRole('button', { name: /Edit track/ });
       const titleButton = screen.queryByRole('button', { name: 'Track Seven' });
+      // one 24px button more than the column holds and the cell cuts it off: it's
+      // in the DOM and nobody sees it. the pencil went that way, then the menu
       const cols = container.querySelectorAll('colgroup col');
-      expect((cols[cols.length - 1] as HTMLElement).style.width).toBe(`${width}px`);
+      const buttons = container.querySelectorAll('tbody tr:first-child td:last-child button');
+      expect(buttons.length).toBeGreaterThanOrEqual(4);
+      expect(parseInt((cols[cols.length - 1] as HTMLElement).style.width, 10)).toBe(
+        buttons.length * 26 + 2,
+      );
       if (viaTitle) {
         expect(pencil).toBeNull();
         expect(titleButton).toHaveAttribute('title', expect.stringMatching(/^Edit track/));
@@ -1296,8 +1297,9 @@ describe('library v2 album track table', () => {
     expect(tableColumns[0].style.width).toBe('24px');
     expect(tableColumns[1].style.width).toBe('28px');
     expect(tableColumns[2].style.width).toBe('32px');
-    // the title opens the editor by default, so three actions fit 80px
-    expect(tableColumns.at(-1)?.style.width).toBe('80px');
+    // the title opens the editor by default: search, interactive search, add
+    // to playlist and the more menu, at 26px each
+    expect(tableColumns.at(-1)?.style.width).toBe('106px');
     expect(tableColumns.slice(3, -1).every((column) => column.style.width.endsWith('px'))).toBe(
       true,
     );

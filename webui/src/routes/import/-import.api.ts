@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { t as i18nT } from '@/i18n';
+import { postForm, SendError } from '@/platform/post-form';
 import { appURL } from '@/platform/url-base';
 
 import type {
@@ -425,37 +426,16 @@ export async function checkLibraryTracks(input: {
 /** pieces of a few megabytes get through any reverse proxy's body cap */
 const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 
-function postForm(url: string, form: FormData, onProgress?: (fraction: number) => void) {
-  return new Promise<ImportUploadChunkPayload>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      let payload: ImportUploadChunkPayload | null = null;
-      try {
-        payload = JSON.parse(xhr.responseText) as ImportUploadChunkPayload;
-      } catch {
-        payload = null;
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && payload?.success) resolve(payload);
-      else
-        reject(
-          new Error(
-            payload?.error ||
-              i18nT('import.api.uploadFailedWithStatus', {
-                status: xhr.status,
-                defaultValue: 'Upload failed ({{status}})',
-              }),
-          ),
-        );
-    };
-    xhr.onerror = () =>
-      reject(new Error(i18nT('import.api.uploadFailed', { defaultValue: 'Upload failed' })));
-    xhr.send(form);
-  });
-}
+/** nginx takes one megabyte unless told otherwise */
+const SMALL_CHUNK_BYTES = 900 * 1024;
+
+const uploadFailed = (status: number | null) =>
+  status === null
+    ? i18nT('import.api.uploadFailed', { defaultValue: 'Upload failed' })
+    : i18nT('import.api.uploadFailedWithStatus', {
+        status,
+        defaultValue: 'Upload failed ({{status}})',
+      });
 
 /**
  * Upload one file into the import folder in pieces, keeping the relative
@@ -467,24 +447,33 @@ export async function uploadImportFile(
   file: File,
   relativePath: string,
   onProgress?: (fraction: number) => void,
+  chunkBytes = UPLOAD_CHUNK_BYTES,
 ): Promise<ImportUploadPayload> {
-  const total = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK_BYTES));
+  const total = Math.max(1, Math.ceil(file.size / chunkBytes));
   const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
     b.toString(16).padStart(2, '0'),
   ).join('');
   let last: ImportUploadChunkPayload | null = null;
   for (let index = 0; index < total; index += 1) {
-    const start = index * UPLOAD_CHUNK_BYTES;
-    const piece = file.slice(start, Math.min(file.size, start + UPLOAD_CHUNK_BYTES));
+    const start = index * chunkBytes;
+    const piece = file.slice(start, Math.min(file.size, start + chunkBytes));
     const form = new FormData();
     form.append('upload_id', uploadId);
     form.append('index', String(index));
     form.append('total', String(total));
     form.append('path', relativePath);
     form.append('chunk', piece, file.name);
-    last = await postForm(appURL('/api/import/upload/chunk'), form, (fraction) => {
-      if (onProgress) onProgress((index + fraction) / total);
-    });
+    try {
+      last = await postForm<ImportUploadChunkPayload>(appURL('/api/import/upload/chunk'), form, {
+        failed: uploadFailed,
+        onProgress: (fraction) => onProgress?.((index + fraction) / total),
+      });
+    } catch (error) {
+      // the proxy won't take a piece this big: over again in small ones
+      const tooBig = error instanceof SendError && error.status === 413 && index === 0;
+      if (!tooBig || piece.size <= SMALL_CHUNK_BYTES) throw error;
+      return uploadImportFile(file, relativePath, onProgress, SMALL_CHUNK_BYTES);
+    }
   }
   if (onProgress) onProgress(1);
   return { success: true, saved: last?.saved ? [last.saved] : [], skipped: [] };

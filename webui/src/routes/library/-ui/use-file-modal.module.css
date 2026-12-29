@@ -79,6 +79,11 @@
   gap: 14px;
 }
 
+/* a full window scrolls. it never squeezes a row to fit */
+.body > * {
+  flex-shrink: 0;
+}
+
 .slot {
   padding: 12px 14px;
   border: 1px solid rgba(var(--accent-rgb), 0.22);
@@ -787,4 +792,112 @@
   .footerNote {
     flex-basis: 100%;
   }
+}
+
+/* a file from this computer */
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 150px;
+  padding: 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-1);
+  text-align: center;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard);
+}
+
+.dropHeld {
+  min-height: 0;
+}
+
+.dropOver {
+  border-color: var(--accent-light);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+.dropWords {
+  font-size: 13px;
+  color: var(--text-1);
+}
+
+/* the state of the file is what this row is for: it may take two lines */
+.own .rowMeta {
+  white-space: normal;
+}
+
+.own {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.listen {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: var(--radius-circle);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-light-ink);
+  cursor: pointer;
+}
+
+.listen:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb), 0.22);
+}
+
+.listen:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.listen svg {
+  width: 18px;
+  height: 18px;
+  fill: currentcolor;
+}
+
+.progress {
+  flex: 1 0 100%;
+  height: 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-3);
+  accent-color: var(--accent-light);
+}
+
+.progress::-webkit-progress-bar {
+  background: var(--surface-3);
+}
+
+.progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--accent-light);
+}
+
+.progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--accent-light);
+}
+
+.planWarning {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--warning);
 }

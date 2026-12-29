@@ -14002,11 +14002,12 @@ const LEGACY_PIXEL_WIDTH_THRESHOLD = 100;
 const CHECKBOX_COLUMN_WIDTH = 24;
 const MONITOR_COLUMN_WIDTH = 28;
 const TRACK_NUMBER_COLUMN_WIDTH = 32;
-/** Search and interactive search, add-to-playlist unless View Settings hides
- *  it, and the edit pencil unless the title opens the editor: 26px a button.
- *  A fourth 24px button in 80px was clipped away by the cell's overflow. */
+/** Search, interactive search and the more menu, add-to-playlist unless View
+ *  Settings hides it, and the edit pencil unless the title opens the editor:
+ *  26px a button. One too many and the cell cuts the first one off, and moves
+ *  under the pointer, which closes the menu that was just opened. */
 const trackActionColumnWidth = (editViaTitle: boolean, addToPlaylist: boolean) =>
-  54 + (addToPlaylist ? 26 : 0) + (editViaTitle ? 0 : 26);
+  80 + (addToPlaylist ? 26 : 0) + (editViaTitle ? 0 : 26);
 const UTILITY_COLUMN_WIDTH_BASE =
   CHECKBOX_COLUMN_WIDTH + MONITOR_COLUMN_WIDTH + TRACK_NUMBER_COLUMN_WIDTH;
 

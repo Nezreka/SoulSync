@@ -7136,7 +7136,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         body = body if isinstance(body, dict) else {}
         source_id = _slot_move_source(body)
         path = body.get("path") if isinstance(body.get("path"), str) else None
-        return source_id, path
+        upload = body.get("upload") if isinstance(body.get("upload"), str) else None
+        return {"source_track_id": source_id, "path": path, "upload": upload,
+                "replace": body.get("replace") is True}
 
     @_route("/api/library/v2/use-file/browse")
     def lib2_use_file_browse():
@@ -7159,6 +7161,35 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core.library2.use_my_file import search_files
         return jsonify(search_files(config_manager, request.args.get("q") or ""))
 
+    @_route("/api/library/v2/use-file/upload", methods=["POST"])
+    def lib2_use_file_upload():
+        """one piece of a file from the browser's computer"""
+        piece = request.files.get("piece")
+        if piece is None:
+            return _fail("No piece in the request")
+        from core.library2.own_file_upload import take_piece
+        from core.library2.use_my_file import UseFileError
+        form = request.form
+        try:
+            return jsonify(take_piece(form.get("upload"), name=form.get("name"), size=form.get("size"),
+                                      offset=form.get("offset"), piece=piece))
+        except UseFileError as e:
+            return _use_file_fail(e)
+        except OSError as e:
+            logger.error("a song's file could not be saved: %s", e)
+            return _fail(f"Couldn't save that file: {e.strerror or e}", 500)
+
+    @_route("/api/library/v2/use-file/upload/<upload>", methods=["DELETE"])
+    def lib2_use_file_upload_forget(upload):
+        """the window closed without using the file"""
+        from core.library2.own_file_upload import forget
+        from core.library2.use_my_file import UseFileError
+        try:
+            forget(upload)
+        except UseFileError as e:
+            return _use_file_fail(e)
+        return jsonify({"success": True})
+
     @_route("/api/library/v2/use-file/wishlist-target", methods=["POST"])
     def lib2_use_file_wishlist_target():
         """the catalogue track behind a wishlist row (made when it has none)"""
@@ -7177,13 +7208,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_use_file_check(track_id):
         """is the picked file really this song, and what linking it would do.
         changes nothing."""
-        source_id, path = _use_file_pick(request.get_json(silent=True))
-        if not source_id and not path:
-            return _fail("Pick a file: path or source_track_id")
+        picked = _use_file_pick(request.get_json(silent=True))
+        if not (picked["source_track_id"] or picked["path"] or picked["upload"]):
+            return _fail("Pick a file: path, source_track_id or upload")
         from core.library2.use_my_file import UseFileError, check
         try:
-            return jsonify(check(get_database(), track_id, path=path, source_track_id=source_id,
-                                 config_manager=config_manager))
+            return jsonify(check(get_database(), track_id, config_manager=config_manager, **picked))
         except UseFileError as e:
             return _use_file_fail(e)
         except Exception as e:  # noqa: BLE001
@@ -7195,13 +7225,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """link the picked file to this track. a file the check heard as
         another recording needs use_anyway."""
         body = request.get_json(silent=True) or {}
-        source_id, path = _use_file_pick(body)
-        if not source_id and not path:
-            return _fail("Pick a file: path or source_track_id")
+        picked = _use_file_pick(body)
+        if not (picked["source_track_id"] or picked["path"] or picked["upload"]):
+            return _fail("Pick a file: path, source_track_id or upload")
         from core.library2.track_slot_move import SlotMoveError
         from core.library2.use_my_file import UseFileError, link
         try:
-            return jsonify(link(get_database(), track_id, path=path, source_track_id=source_id,
+            return jsonify(link(get_database(), track_id, **picked,
                                 use_anyway=body.get("use_anyway") is True,
                                 keep_original=body.get("keep_original") is True,
                                 config_manager=config_manager, profile_id=_intent_profile(),
