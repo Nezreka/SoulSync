@@ -114,6 +114,7 @@ LEFT_OUT = {
     '/api/workers/settings': 'lets another computer in, a person decides that',
     '/api/dev-mode': 'behind a password, for the developers',
     '/api/devices/upnp': 'opens a port on the router',
+    '/api/plugins/safe-mode': 'the way out when a plugin breaks things, a person decides that',
     '/api/library/folder-watch/refresh': 'follows a setting, no setting itself',
     '/api/settings/path-preview': 'shows an example, saves nothing',
     '/api/video/libraries/drives/check': 'a test, saves nothing',
