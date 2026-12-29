@@ -503,6 +503,7 @@ class YouTubeSearchResult:
     # Quality info
     available_quality: str = "unknown"
     best_audio_format: Optional[Dict] = None
+    is_official_audio: bool = False
 
     # Matching confidence
     confidence: float = 0.0
@@ -1361,9 +1362,10 @@ class YouTubeClient(DownloadSourcePlugin):
                         if duration < 30 or duration > 900:
                             continue
 
-                        channel = entry.get('uploader', entry.get('channel', ''))
-                        if channel and re.search(r'\s*-\s*Topic\s*$', channel, re.IGNORECASE):
-                            channel = re.sub(r'\s*-\s*Topic\s*$', '', channel, flags=re.IGNORECASE).strip()
+                        raw_channel = entry.get('uploader', entry.get('channel', '')) or ''
+                        is_topic = bool(re.search(r'\s*-\s*Topic\s*$', raw_channel, re.IGNORECASE))
+                        channel = re.sub(r'\s*-\s*Topic\s*$', '', raw_channel, flags=re.IGNORECASE).strip() if is_topic else raw_channel
+                        is_official_audio = is_topic or 'vevo' in raw_channel.lower() or 'official' in raw_channel.lower()
 
                         thumbnail = entry.get('thumbnail')
                         if not thumbnail and entry.get('thumbnails'):
@@ -1380,6 +1382,7 @@ class YouTubeClient(DownloadSourcePlugin):
                             thumbnail=thumbnail or '',
                             view_count=entry.get('view_count', 0) or 0,
                             upload_date=entry.get('upload_date', ''),
+                            is_official_audio=is_official_audio,
                         ))
                     return results
 
@@ -1716,8 +1719,13 @@ class YouTubeClient(DownloadSourcePlugin):
         else:
             reason = "poor_match"
 
-        # Bonus for official channels/verified
-        if 'vevo' in yt_artist.lower() or 'official' in yt_result.channel.lower():
+        # Bonus for official / auto-generated Topic / VEVO audio channels
+        if (
+            getattr(yt_result, 'is_official_audio', False)
+            or 'vevo' in yt_artist.lower()
+            or 'official' in yt_result.channel.lower()
+            or bool(re.search(r'\s*-\s*Topic\s*$', yt_result.channel, re.IGNORECASE))
+        ):
             confidence = min(1.0, confidence + 0.05)
             reason += "_official"
 

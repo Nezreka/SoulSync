@@ -18,6 +18,7 @@ fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(audio::peak_pick, m)?)?;
     m.add_function(wrap_pyfunction!(audio::stereo_peaks, m)?)?;
     m.add_function(wrap_pyfunction!(matching::normalize_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(matching::linear_sum_assignment, m)?)?;
     m.add_function(wrap_pyfunction!(detection::tempo_lag, m)?)?;
     m.add_function(wrap_pyfunction!(detection::key_scores, m)?)?;
     m.add_function(wrap_pyfunction!(poll::poll_directory, m)?)?;

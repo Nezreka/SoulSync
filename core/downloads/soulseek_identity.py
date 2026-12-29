@@ -336,36 +336,48 @@ def _duration_fit(target: Any, candidate: Any) -> tuple[int, int]:
     return (0 if gap <= _DURATION_CLOSE_MS else 2), gap
 
 
+def _edge_weight(rank: int, tier: int, gap_ms: int) -> float:
+    """Monotonic positive edge weight: identity rank dominates duration tier,
+    which dominates millisecond gap."""
+    rank_score = (3 - rank) * 10_000.0
+    tier_score = (2 - tier) * 100.0
+    gap_score = 1.0 / (1.0 + max(0, gap_ms) / 1000.0)
+    return 1.0 + rank_score + tier_score + gap_score
+
+
 def assign_album_tracks(expected: Sequence[Any], candidates: Sequence[Any], *, album: str = '') -> AlbumAssignment:
-    """Maximum one-to-one coverage, preferring the strongest evidence per pair.
+    """Globally optimal maximum-coverage, strongest-evidence 1-to-1 assignment.
 
     Every requested track gets at most one file and every file serves at
-    most one request. Edges are ranked (agreeing number, unknown number,
-    disagreeing number, fuzzy title) so a renumbered edition or an
-    unfamiliar layout still counts toward coverage while an exact,
-    numbered match always wins the file when both exist.
+    most one request. Uses exact Kuhn-Munkres assignment with cardinality
+    priority so maximum coverage always wins, and ties at equal coverage
+    globally optimize identity rank (agreeing number > unknown > disagreeing
+    > fuzzy title), duration fit tier, and millisecond duration gap.
     """
-    # within the same identity rank, the file whose length fits comes first
-    edges: list[list[tuple[int, int, int, int]]] = [[] for _ in expected]
+    from core.matching.assignment import max_weight_assignment
+
+    edges: list[tuple[int, int, float]] = []
     for expected_index, target in enumerate(expected):
         for candidate_index, candidate in enumerate(candidates):
             rank = _edge_rank(match_track(target, candidate, album=album))
             if rank is not None:
                 tier, gap = _duration_fit(target, candidate)
-                edges[expected_index].append((rank, tier, gap, candidate_index))
-    owner: dict[int, int] = {}
+                edges.append((expected_index, candidate_index, _edge_weight(rank, tier, gap)))
 
-    def augment(expected_index: int, seen: set[int]) -> bool:
-        for *_, candidate_index in sorted(edges[expected_index]):
-            if candidate_index in seen:
-                continue
-            seen.add(candidate_index)
-            if candidate_index not in owner or augment(owner[candidate_index], seen):
-                owner[candidate_index] = expected_index
-                return True
+    pairs = max_weight_assignment(
+        len(expected), len(candidates), edges, maximize_cardinality=True,
+    )
+    return AlbumAssignment(tuple(pairs), len(expected), len(candidates))
+
+
+def is_exact_release_match(
+    assignment: AlbumAssignment, *, allow_extra_files: bool = True,
+) -> bool:
+    """Return True when every expected release track was matched 1-to-1."""
+    if assignment.expected_count <= 0:
         return False
-
-    for expected_index in sorted(range(len(expected)), key=lambda index: (len(edges[index]), index)):
-        augment(expected_index, set())
-    pairs = [(expected_index, candidate_index) for candidate_index, expected_index in owner.items()]
-    return AlbumAssignment(tuple(sorted(pairs)), len(expected), len(candidates))
+    if len(assignment.pairs) != assignment.expected_count:
+        return False
+    if not allow_extra_files and assignment.source_count != assignment.expected_count:
+        return False
+    return True

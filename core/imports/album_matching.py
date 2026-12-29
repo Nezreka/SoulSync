@@ -625,29 +625,22 @@ def match_files_to_tracks(
     deduped = dedupe_files_by_position(
         remaining_files, file_tags, quality_rank=quality_rank, similarity=similarity)
 
-    # Phase 3 — fuzzy scoring on remaining tracks.
-    # #1289: was greedy per-track in tracklist order — an early track with a
-    # mediocre score (0.402) could permanently claim a file that a later
-    # track would match at 1.0 (the Give Up Deluxe cover mislabeling). Now
-    # collect all candidate scores first and claim in descending-score order,
-    # so the best match always wins regardless of track order.
-    # Note: descending-greedy is not globally optimal (Hungarian assignment
-    # could match more tracks in adversarial score matrices), but it is a
-    # strict improvement over track-order greedy for the reported bug class.
+    # Phase 3 — fuzzy scoring on remaining tracks using exact Kuhn-Munkres
+    # maximum-weight bipartite assignment. Globally maximizes total match
+    # confidence across all (track, file) pairs, avoiding both track-order
+    # bias (#1289) and greedy suboptimal pairings in adversarial matrices.
     duration_rejected = 0     # diagnostics for the "no matches" case
     sample_rejection_logged = False
-    scored: list[tuple[float, int, str]] = []  # (score, track_idx, file)
+    remaining_tracks = [i for i in range(len(tracks)) if i not in used_track_indices]
+    candidate_files = [f for f in deduped if f not in used_files]
+    edges: list[tuple[int, int, float]] = []
+    score_lookup: dict[tuple[int, int], float] = {}
     below_threshold_tracks: set[int] = set()
-    for i, track in enumerate(tracks):
-        if i in used_track_indices:
-            continue
-
+    for row_idx, i in enumerate(remaining_tracks):
+        track = tracks[i]
         track_duration = _track_duration_ms(track)
 
-        for f in deduped:
-            if f in used_files:
-                continue
-
+        for col_idx, f in enumerate(candidate_files):
             tags = file_tags.get(f, {})
 
             # Duration sanity gate — reject implausible matches before
@@ -685,16 +678,18 @@ def match_files_to_tracks(
                 similarity=similarity,
             )
             if score >= MATCH_THRESHOLD:
-                scored.append((score, i, f))
+                edges.append((row_idx, col_idx, score))
+                score_lookup[(row_idx, col_idx)] = score
             else:
                 below_threshold_tracks.add(i)
 
-    # Claim in descending-score order. A track/file already claimed by a
-    # higher-scoring pair is skipped.
-    scored.sort(key=lambda t: t[0], reverse=True)
-    for best_score, i, best_file in scored:
-        if i in used_track_indices or best_file in used_files:
-            continue
+    from core.matching.assignment import max_weight_assignment
+
+    assigned = max_weight_assignment(len(remaining_tracks), len(candidate_files), edges)
+    for row_idx, col_idx in assigned:
+        i = remaining_tracks[row_idx]
+        best_file = candidate_files[col_idx]
+        best_score = score_lookup[(row_idx, col_idx)]
         used_files.add(best_file)
         used_track_indices.add(i)
         matches.append({

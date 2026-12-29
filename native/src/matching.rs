@@ -90,6 +90,124 @@ pub fn ratios(py: Python<'_>, query: &str, names: Vec<String>) -> Vec<Option<f64
     py.detach(|| names.iter().map(|name| ratio(query, name)).collect())
 }
 
+/// Kuhn-Munkres O(n^3) maximum-weight partial bipartite assignment.
+/// Eligible edges must have strictly positive finite weight; missing edges are
+/// treated as 0 so rows/columns may stay unmatched.
+fn solve_assignment(
+    num_rows: usize,
+    num_cols: usize,
+    edges: &[(usize, usize, f64)],
+) -> Vec<(usize, usize)> {
+    if num_rows == 0 || num_cols == 0 || edges.is_empty() {
+        return Vec::new();
+    }
+    let n = num_rows.max(num_cols);
+    let mut best = vec![0.0_f64; num_rows * num_cols];
+    let mut present = vec![false; num_rows * num_cols];
+    let mut max_w = 0.0_f64;
+    let mut any_valid = false;
+    for &(r, c, w) in edges {
+        if r >= num_rows || c >= num_cols || !w.is_finite() || w <= 0.0 {
+            continue;
+        }
+        let idx = r * num_cols + c;
+        if !present[idx] || w > best[idx] {
+            present[idx] = true;
+            best[idx] = w;
+            any_valid = true;
+            if w > max_w {
+                max_w = w;
+            }
+        }
+    }
+    if !any_valid {
+        return Vec::new();
+    }
+
+    let mut cost = vec![max_w; n * n];
+    for r in 0..num_rows {
+        for c in 0..num_cols {
+            let idx = r * num_cols + c;
+            if present[idx] {
+                cost[r * n + c] = max_w - best[idx];
+            }
+        }
+    }
+
+    let mut u = vec![0.0_f64; n + 1];
+    let mut v = vec![0.0_f64; n + 1];
+    let mut p = vec![0_usize; n + 1];
+    let mut way = vec![0_usize; n + 1];
+
+    for i in 1..=n {
+        p[0] = i;
+        let mut j0 = 0_usize;
+        let mut minv = vec![f64::INFINITY; n + 1];
+        let mut used = vec![false; n + 1];
+        loop {
+            used[j0] = true;
+            let i0 = p[j0];
+            let mut delta = f64::INFINITY;
+            let mut j1 = 0_usize;
+            let row_offset = (i0 - 1) * n;
+            for j in 1..=n {
+                if !used[j] {
+                    let cur = cost[row_offset + (j - 1)] - u[i0] - v[j];
+                    if cur < minv[j] {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+                    if minv[j] < delta {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+            }
+            for j in 0..=n {
+                if used[j] {
+                    u[p[j]] += delta;
+                    v[j] -= delta;
+                } else {
+                    minv[j] -= delta;
+                }
+            }
+            j0 = j1;
+            if p[j0] == 0 {
+                break;
+            }
+        }
+        loop {
+            let j1 = way[j0];
+            p[j0] = p[j1];
+            j0 = j1;
+            if j0 == 0 {
+                break;
+            }
+        }
+    }
+
+    let mut pairs = Vec::new();
+    for j in 1..=n {
+        let row = p[j] - 1;
+        let col = j - 1;
+        if row < num_rows && col < num_cols && present[row * num_cols + col] {
+            pairs.push((row, col));
+        }
+    }
+    pairs.sort_unstable();
+    pairs
+}
+
+#[pyfunction]
+pub fn linear_sum_assignment(
+    py: Python<'_>,
+    num_rows: usize,
+    num_cols: usize,
+    edges: Vec<(usize, usize, f64)>,
+) -> Vec<(usize, usize)> {
+    py.detach(|| solve_assignment(num_rows, num_cols, &edges))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +223,19 @@ mod tests {
             ratio(&"a".repeat(199), &"a".repeat(198)),
             Some(396.0 / 397.0)
         );
+    }
+
+    #[test]
+    fn hungarian_beats_greedy() {
+        // Greedy picks (0, 0) = 0.85 and leaves row 1 unmatched (total 0.85).
+        // Optimal picks (0, 1) + (1, 0) = 0.70 + 0.75 = 1.45.
+        let edges = vec![(0, 0, 0.85), (0, 1, 0.70), (1, 0, 0.75)];
+        assert_eq!(solve_assignment(2, 2, &edges), vec![(0, 1), (1, 0)]);
+    }
+
+    #[test]
+    fn hungarian_skips_invalid_and_leaves_unmatched() {
+        let edges = vec![(0, 0, 0.9), (1, 1, -1.0), (1, 2, f64::NAN)];
+        assert_eq!(solve_assignment(2, 3, &edges), vec![(0, 0)]);
     }
 }

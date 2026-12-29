@@ -71,3 +71,15 @@ def similar_names(query: str, names: list[str], start: int, threshold: float):
             score = scores[i] if scores is not None else None
             if (score if score is not None else ratio(query, name)) >= threshold:
                 yield name
+
+
+def linear_sum_assignment(
+    num_rows: int,
+    num_cols: int,
+    edges: list[tuple[int, int, float]],
+) -> list[tuple[int, int]] | None:
+    """Delegate Kuhn-Munkres assignment to Rust when the wheel includes it."""
+    solve = getattr(native, "linear_sum_assignment", None)
+    if solve is None:
+        return None
+    return list(solve(int(num_rows), int(num_cols), edges))
