@@ -32,6 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Optional
+from urllib.parse import urlparse
 
 import requests
 from requests.adapters import BaseAdapter
@@ -182,6 +183,25 @@ def _status_reason(status: int, headers: Any, ignore: FrozenSet[int]) -> Optiona
     except Exception as exc:   # noqa: BLE001 - odd header objects
         logger.debug("unreadable headers: %s", exc)
     return 'server error'
+
+
+# their apis only ever send data. a web page with a 200 is their gateway
+# checking for a browser: a no to programs, so they are left alone for a while
+_DATA_ONLY_HOSTS = ("listenbrainz.org", "musicbrainz.org")
+
+
+def _wants_a_browser(response: Any) -> bool:
+    url, headers = getattr(response, 'url', None), getattr(response, 'headers', None)
+    if not isinstance(url, str) or getattr(response, 'status_code', None) != 200:
+        return False
+    host = (urlparse(url).hostname or '').lower()
+    if not any(host == h or host.endswith('.' + h) for h in _DATA_ONLY_HOSTS):
+        return False
+    try:
+        return 'text/html' in str(headers.get('Content-Type') or '').lower()
+    except Exception as exc:   # noqa: BLE001 - odd header objects
+        logger.debug("unreadable headers: %s", exc)
+        return False
 
 
 class Breaker:
@@ -439,6 +459,14 @@ def _record_outcome(breaker: Breaker, started: float, *, exc: BaseException | No
     breaker.record_neutral()
 
 
+def _record_response(breaker: Breaker, started: float, response: Any) -> None:
+    if _wants_a_browser(response):
+        breaker.trip('it asks for a browser')
+        return
+    _record_outcome(breaker, started, status=getattr(response, 'status_code', None),
+                    headers=getattr(response, 'headers', None))
+
+
 class _GuardAdapter(BaseAdapter):
     """the session's own adapter with the breaker in front of it."""
 
@@ -458,8 +486,7 @@ class _GuardAdapter(BaseAdapter):
         except BaseException as exc:
             _record_outcome(breaker, started, exc=exc)
             raise
-        _record_outcome(breaker, started, status=getattr(response, 'status_code', None),
-                        headers=getattr(response, 'headers', None))
+        _record_response(breaker, started, response)
         return response
 
     def close(self):
@@ -496,8 +523,7 @@ def call(key: str, fn: Callable[..., Any], *args, **kwargs) -> Any:
     except BaseException as exc:
         _record_outcome(breaker, started, exc=exc)
         raise
-    _record_outcome(breaker, started, status=getattr(response, 'status_code', None),
-                    headers=getattr(response, 'headers', None))
+    _record_response(breaker, started, response)
     return response
 
 

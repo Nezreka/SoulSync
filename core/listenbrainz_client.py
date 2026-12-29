@@ -12,7 +12,7 @@ logger = get_logger("listenbrainz_client")
 
 # whose token it is, asked once in a while: a client is made for nearly every
 # request, and each one asked again (12 times to open discover). it's also the
-# answer when listenbrainz has none: now and then it sends its web page instead,
+# answer when listenbrainz has none: now and then it checks for a browser instead,
 # and that is no reason to look signed out
 _KNOWN_TOKENS: Dict[Tuple[str, str], Tuple[str, float]] = {}
 TOKEN_CHECK_SECONDS = 600

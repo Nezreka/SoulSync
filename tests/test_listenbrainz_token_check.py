@@ -20,7 +20,7 @@ class Answer:
 
 
 GOOD = Answer(body={"valid": True, "user_name": "me"})
-PAGE = Answer()  # 200, but listenbrainz's web page
+PAGE = Answer()  # 200, but a check for a browser
 
 
 @pytest.fixture
