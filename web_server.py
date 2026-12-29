@@ -23,6 +23,12 @@ from urllib.parse import quote, urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from core.idle_executor import IdleThreadPool
 
+# started without wsgi.py (windows, the desktop app): a busy thread made every
+# row a page reads wait for its turn (core/gil_turns.py)
+if _DIRECT_RUN:
+    from core.gil_turns import take_short_turns as _take_short_turns
+    _take_short_turns()
+
 # localhost connects try the loopback address that answers, before any client
 # opens one: ::1 first cost ~2s per connection to an IPv4-only server on
 # windows (utils/localhost_connect.py)
@@ -25082,7 +25088,10 @@ _DISCOVER_WARM_PATHS = [
 ]
 
 
+from core.discovery import warm_scope as _warm_scope  # noqa: E402
 from core.discovery.warm_refresh import refresh as refresh_discover_caches  # noqa: E402
+
+_warm_scope.asks_for(_DISCOVER_WARM_PATHS)
 
 
 # the Library page's first view. its member list is cached per process and

@@ -11,6 +11,7 @@ from collections import Counter
 import random
 import json
 import threading
+from core import id_lists
 from core.library2.provider_ids import external_id_sql
 from utils.logging_config import get_logger
 
@@ -62,7 +63,7 @@ _OWNED_IDS_MAX_KEEP = 7200.0
 # a build slower than this isn't paid by somebody opening a page: they get the
 # answer there is while a new one is made behind them, and it's kept on disk,
 # so the first page after a restart has one too (#2816: 48s for hidden gems)
-_OWNED_IDS_SLOW_S = 3.0
+_OWNED_IDS_SLOW_S = 1.0
 
 # the three id lists, as the old per-connection filter read them. a pool row
 # is owned when any of its three ids is in the matching list.
@@ -161,9 +162,8 @@ def _build_owned_pool_ids_by_reading_all(conn) -> Tuple[int, ...]:
             conn.execute(f"INSERT OR IGNORE INTO temp.{name} "
                          f"SELECT DISTINCT {column} FROM temp.owned_all "
                          f"WHERE {column} IS NOT NULL ORDER BY {column}")
-        return tuple(int(row[0]) for row in conn.execute(
-            f"SELECT discovery_pool.id FROM discovery_pool WHERE {_OWNED_BY_PROVIDER_ID} "
-            f"ORDER BY discovery_pool.id"))
+        return tuple(sorted(id_lists.read(
+            conn, f"SELECT discovery_pool.id FROM discovery_pool WHERE {_OWNED_BY_PROVIDER_ID}")))
     finally:
         for name in ('owned_all',) + names:
             conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
@@ -265,7 +265,7 @@ def _ensure_owned_ids(conn) -> None:
     if current is not None and current[0] == token:
         return  # a connection that was not handed back in between
     conn.execute("DELETE FROM temp.owned_pool")
-    conn.executemany("INSERT OR IGNORE INTO temp.owned_pool VALUES (?)", ((i,) for i in ids))
+    id_lists.fill(conn, "temp.owned_pool", ids)
     conn.execute("DELETE FROM temp.owned_pool_version")
     if isinstance(token, float):
         conn.execute("INSERT INTO temp.owned_pool_version VALUES (?)", (token,))

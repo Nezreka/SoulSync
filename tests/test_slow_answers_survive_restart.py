@@ -64,6 +64,24 @@ def test_an_answer_the_warmer_never_renews_is_not_kept(shelf):
     assert ask(path="/shelf?limit=7") == 2
 
 
+def test_a_slow_visit_keeps_what_the_warmer_renews(shelf, monkeypatch):
+    """#2816: the sweep hadn't reached hidden gems before the restart, so the
+    27 s somebody waited for it were gone"""
+    from core.discovery import warm_scope
+    ask, _calls = shelf
+    monkeypatch.setattr(warm_scope, "_asked", set())
+    monkeypatch.setattr(routes, "_SLOW_SHELF_S", 0.01)
+    warm_scope.asks_for(["/shelf", "/shelf?limit=7"])
+    assert ask() == 1 and ask(path="/shelf?limit=7") == 2 and ask(path="/shelf?limit=8") == 3
+    _restart()
+    assert ask() == 1 and ask(path="/shelf?limit=7") == 2
+    assert ask(path="/shelf?limit=8") == 4  # nobody would renew it
+    # and it's no answer for days when the sweep never comes
+    _restart()
+    monkeypatch.setattr(routes.time, "time", lambda now=time.time() + routes._VISIT_KEPT_S + 60: now)
+    assert ask() == 5
+
+
 def test_dropping_the_cache_drops_the_kept_answers(shelf):
     ask, _calls = shelf
     ask(warmer=True)
