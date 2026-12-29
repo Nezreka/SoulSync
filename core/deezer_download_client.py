@@ -22,6 +22,7 @@ import requests
 
 from core.async_utils import run_blocking
 from core.download_plugins.types import AlbumResult, DownloadStatus, TrackResult
+from core.playlists.account_lists import ListUnavailable, account_mark
 from core.quality.source_map import quality_from_deezer, quality_tier_for_source
 from utils.logging_config import get_logger
 
@@ -594,7 +595,10 @@ class DeezerDownloadClient(DownloadSourcePlugin):
     # ─── User Playlists (ARL-authenticated) ─────────────────────
 
     def get_user_playlists(self) -> list:
-        """Fetch the authenticated user's playlists via Deezer public API with ARL cookies."""
+        """Fetch the authenticated user's playlists via Deezer public API with ARL cookies.
+
+        raises ListUnavailable unless every page of them came (#3157)."""
+        no_answer = "Deezer isn't answering at the moment. Try again in a minute."
         if not self._authenticated or not self._user_data:
             return []
         user_id = self._user_data.get('USER_ID')
@@ -614,7 +618,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
                 data = resp.json()
                 if 'error' in data:
                     logger.warning(f"Deezer playlists error: {data['error']}")
-                    break
+                    raise ListUnavailable(no_answer, got=playlists)
                 items = data.get('data', [])
                 if not items:
                     break
@@ -632,10 +636,14 @@ class DeezerDownloadClient(DownloadSourcePlugin):
                 index += len(items)
             except Exception as e:
                 logger.error(f"Error fetching user playlists at index {index}: {e}")
-                break
+                raise ListUnavailable(no_answer, got=playlists) from e
 
         logger.info(f"Fetched {len(playlists)} user playlists from Deezer")
         return playlists
+
+    def account_mark(self) -> str:
+        """which account the arl belongs to"""
+        return account_mark((self._user_data or {}).get('USER_ID'))
 
     def get_user_favorite_artists(self, limit: int = 200) -> list:
         """Fetch the authenticated user's favorite artists via public API with ARL cookies."""

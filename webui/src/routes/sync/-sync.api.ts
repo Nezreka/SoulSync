@@ -170,20 +170,41 @@ export async function fetchActiveProcesses(): Promise<{
 }
 
 /** GET /api/spotify/playlists (loadSpotifyPlaylists, sync-spotify.js 1598). */
-/**
- * An account list's rows. A list the server couldn't load ({error}, e.g. a 401
- * when the account isn't connected) throws, so the tab says why instead of
- * "No playlists found".
- */
-function accountListRows(data: unknown): unknown[] {
-  if (Array.isArray(data)) return data;
-  const body = data as { playlists?: unknown[]; error?: unknown } | null;
-  if (typeof body?.error === 'string' && body.error) throw new Error(body.error);
-  return body?.playlists ?? [];
+/** Why the shown playlists aren't today's, and when they were (seconds). No
+ * time: it's the part of the list that did come through just now. */
+export interface StaleList {
+  reason: string;
+  at: number | null;
 }
 
-export async function fetchSpotifyPlaylists(): Promise<unknown[]> {
-  return accountListRows(await readJson<unknown>(await fetch('/api/spotify/playlists')));
+export interface AccountList {
+  rows: unknown[];
+  stale: StaleList | null;
+}
+
+/**
+ * An account's list. One the server couldn't load ({error}, e.g. a 401 when the
+ * account isn't connected) throws, so the tab says why instead of "No playlists
+ * found". When the service doesn't answer the server sends the last list it
+ * got, with the reason (#3157).
+ */
+function accountList(data: unknown): AccountList {
+  if (Array.isArray(data)) return { rows: data, stale: null };
+  const body = data as {
+    playlists?: unknown[];
+    error?: unknown;
+    stale?: { reason?: unknown; at?: unknown };
+  } | null;
+  if (typeof body?.error === 'string' && body.error) throw new Error(body.error);
+  const { reason, at } = body?.stale ?? {};
+  return {
+    rows: body?.playlists ?? [],
+    stale: typeof reason === 'string' ? { reason, at: typeof at === 'number' ? at : null } : null,
+  };
+}
+
+export async function fetchSpotifyPlaylists(): Promise<AccountList> {
+  return accountList(await readJson<unknown>(await fetch('/api/spotify/playlists')));
 }
 
 /** GET /api/deezer/arl-status (initializeSyncPage deezer tab, 3698). */
@@ -192,8 +213,8 @@ export async function fetchDeezerArlStatus(): Promise<{ authenticated?: boolean 
 }
 
 /** GET /api/deezer/arl-playlists (loadDeezerArlPlaylists, sync-services.js 2437). */
-export async function fetchDeezerArlPlaylists(): Promise<unknown[]> {
-  return accountListRows(await readJson<unknown>(await fetch('/api/deezer/arl-playlists')));
+export async function fetchDeezerArlPlaylists(): Promise<AccountList> {
+  return accountList(await readJson<unknown>(await fetch('/api/deezer/arl-playlists')));
 }
 
 /** A playlist's tracks, as both account tabs' details modals read them. */
@@ -489,7 +510,7 @@ const ACCOUNT_SOURCE_NOUN: Record<'tidal' | 'qobuz' | 'ytmusic', string> = {
  */
 export async function fetchSourcePlaylists(
   base: 'tidal' | 'qobuz' | 'ytmusic',
-): Promise<unknown[]> {
+): Promise<AccountList> {
   const response = await fetch(`/api/${base}/playlists`);
   if (!response.ok) {
     const error = await readJson<{ error?: string }>(response);
@@ -501,8 +522,7 @@ export async function fetchSourcePlaylists(
         }),
     );
   }
-  const data = await readJson<unknown>(response);
-  return Array.isArray(data) ? data : ((data as { playlists?: unknown[] })?.playlists ?? []);
+  return accountList(await readJson<unknown>(response));
 }
 
 /** GET /api/tidal/playlist/<id> | /api/qobuz/playlist/<id> |

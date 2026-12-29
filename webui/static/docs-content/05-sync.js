@@ -39,6 +39,7 @@ If Spotify is connected, opening the Spotify panel from **+ Add playlist** lists
 - **Import** brings a playlist into SoulSync and opens it under **Mirrored**, where it identifies itself and **Sync & download** does the rest
 - A playlist that's already in says **In SoulSync**; clicking it opens it
 - **Import all** brings in every playlist that isn't in yet
+- When Spotify doesn't answer, or has had too many requests, you see the last list that came through, with the reason and its time above it. Your sign-in stays. The Tidal, Qobuz and Deezer tabs do the same
 - Nothing is imported until you ask: loading the list doesn't create any mirrors
 - **Keep your own copy** (the button on a playlist's cover) puts it in **My Playlists** instead of Mirrored: an editable playlist that never refreshes from the source, so **Sync & download** leaves its songs as they are. Good as a base to build on. The songs remember where they came from, so identifying them stays exact. Offered on the account, link, ListenBrainz and Last.fm tabs; Beatport has its own frozen copy, **Save snapshot**
 

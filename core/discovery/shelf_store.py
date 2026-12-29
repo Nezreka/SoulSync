@@ -54,14 +54,14 @@ def save(database: Any, group: str, key: Any, value: Any) -> None:
         logger.debug("answer not kept (%s): %s", group, exc)
 
 
-def load(database: Any, group: str, key: Any) -> Any:
+def load(database: Any, group: str, key: Any, max_age: float = MAX_AGE_S) -> Any:
     """The kept value, or None when there is none, it is too old or unreadable."""
     try:
         folder = _folder(database)
         if folder is None:
             return None
         kept = json.loads(_file(folder, group, key).read_text(encoding="utf-8"))
-        if kept["key"] != repr(key) or not 0 <= time.time() - kept["at"] < MAX_AGE_S:
+        if kept["key"] != repr(key) or not 0 <= time.time() - kept["at"] < max_age:
             return None
         return kept["value"]
     except FileNotFoundError:

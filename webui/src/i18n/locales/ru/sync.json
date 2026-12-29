@@ -2506,6 +2506,8 @@
       "ssdTrackMeta_many": "{{count}} треков · {{what}}",
       "ssdTrackMeta_one": "{{count}} трек · {{what}}",
       "ssdTrackMeta_other": "{{count}} трека · {{what}}",
+      "staleFrom": "Показаны ваши плейлисты на {{when}}.",
+      "stalePart": "Загрузилась только часть ваших плейлистов.",
       "trackCount_few": "{{count}} трека",
       "trackCount_many": "{{count}} треков",
       "trackCount_one": "{{count}} трек",
