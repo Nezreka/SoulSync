@@ -558,8 +558,8 @@ def test_friends_are_the_last_source_unless_placed(monkeypatch):
     from core import download_orchestrator as D
     o = D.DownloadOrchestrator.__new__(D.DownloadOrchestrator)
     o.hybrid_primary, o.hybrid_secondary = "soulseek", "youtube"
-    on = {"v": True}
-    o.client = lambda name: type("P", (), {"is_configured": lambda self: on["v"]})()
+    on = {"v": True, "plugin": False}
+    o.client = lambda name: type("P", (), {"is_configured": lambda self: on["v" if name == "friend" else name]})()
 
     def order(mode, listed):
         monkeypatch.setattr(D.config_manager, "get", lambda k, d=None: {
@@ -570,5 +570,8 @@ def test_friends_are_the_last_source_unless_placed(monkeypatch):
     assert order("hybrid", ["friend", "tidal"]) == ("hybrid", ["friend", "tidal"])
     assert order("soulseek", ["tidal"]) == ("hybrid", ["soulseek", "friend"])
     assert order("torrent", ["tidal"])[0] == "torrent"
-    on["v"] = False
+    # plugins come after them
+    on["plugin"] = True
+    assert order("soulseek", ["tidal"]) == ("hybrid", ["soulseek", "friend", "plugin"])
+    on["v"] = on["plugin"] = False
     assert order("soulseek", ["tidal"]) == ("soulseek", ["tidal"])

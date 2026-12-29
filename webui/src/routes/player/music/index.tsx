@@ -50,7 +50,7 @@ import { notify } from '../-ui/notice';
 import { StyledRow, usePageRows } from '../-ui/page-rows';
 import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
-import { PluginSections } from '../-ui/plugins/plugin-sections';
+import { PluginRows } from '../-ui/plugins/sections';
 import { useSections } from '../-ui/sections';
 
 /** the rows the page shows before its layout has loaded: the defaults that are on */
@@ -629,13 +629,18 @@ function MusicBrowse() {
       {tab === 'foryou' ? (
         <>
           {drawn}
-          {!sections.visiting ? <PluginSections slot="music.home" /> : null}
+          {sections.music ? <PluginRows place="home" /> : null}
           {customize}
           {editor}
         </>
       ) : null}
 
-      {tab === 'explore' && explores ? <MusicExplore /> : null}
+      {tab === 'explore' && explores ? (
+        <>
+          <MusicExplore />
+          <PluginRows place="explore" />
+        </>
+      ) : null}
 
       {tab === 'favorites' ? <MusicFavorites /> : null}
 

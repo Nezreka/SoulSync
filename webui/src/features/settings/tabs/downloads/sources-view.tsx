@@ -339,14 +339,14 @@ export function SourcesView({
   }
 
   const settingsButton = (id: string): ReactNode => {
-    if (id === 'friend')
+    if (id === 'friend' || id === 'plugin')
       return (
         <Btn
           kind="ghost"
           small
           icon="gear"
-          aria-label="Friend servers settings"
-          onClick={() => nav.go('devices')}
+          aria-label={`${lookOf(id).name} settings`}
+          onClick={() => nav.go(id === 'friend' ? 'devices' : 'plugins')}
         >
           Settings
         </Btn>
@@ -420,7 +420,9 @@ export function SourcesView({
       line:
         id === 'friend'
           ? 'Asked last by itself once you search a friend. Add it to ask sooner.'
-          : `${look.group} · ${elsewhere.length ? usedIn(elsewhere) : statusOf(id, state).text}`,
+          : id === 'plugin'
+            ? 'Asked last by itself once a plugin finds downloads. Add it to ask sooner.'
+            : `${look.group} · ${elsewhere.length ? usedIn(elsewhere) : statusOf(id, state).text}`,
       action: hasPanel(id) ? (
         <Btn
           kind="ghost"

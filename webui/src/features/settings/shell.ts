@@ -400,6 +400,10 @@ export const TAB_TITLES: Record<string, { title: string; sub: string }> = {
     title: 'Devices',
     sub: 'Pair music apps, the addresses they use and whether outside can reach this server',
   },
+  plugins: {
+    title: 'Plugins',
+    sub: 'Small programs people make that add to SoulSync',
+  },
   appearance: {
     title: 'Appearance',
     sub: 'Accent color, effects and the sidebar weather',

@@ -859,6 +859,22 @@ An admin can take **Friends on other servers** from a profile in **Settings > Pe
 `
         },
         {
+            id: 'psocial-plugins',
+            title: 'What Plugins Add',
+            lede: 'Rows, menu entries and pages that come from plugins.',
+            body: `
+When an admin added plugins (see [Plugins](#docs/set-plugins)), what they do stands where it belongs:
+
+- **Rows** on Music, Explore and the pages of artists, albums and playlists, with the plugin's name under the title.
+- **Menu entries** when you right-click or long-press a song, album, artist or playlist. Some ask something first.
+- **Search** shows what a plugin found under its own name.
+- **Plugins** in the sidebar lists the ones that have a page.
+- **Settings > Plugins** in the player is there when one wants something from you, like a city or a name. Only you see what you type there.
+
+Songs a plugin names that aren't in the library say so, and can be asked for like any other.
+`
+        },
+        {
             id: 'psocial-comments',
             title: 'Comments, Replies and Reactions',
             lede: 'Every title page has a conversation.',

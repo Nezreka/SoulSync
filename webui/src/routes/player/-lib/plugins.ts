@@ -1,0 +1,255 @@
+/**
+ * what plugins add to the player (api/plugins.py): rows on pages, a page of
+ * their own, entries in menus, search results. the player asks once which
+ * plugins there are, and as long as there are none no page asks for more.
+ */
+
+import { queryOptions, useQuery } from '@tanstack/react-query';
+
+import { apiClient } from '@/app/api-client';
+import { currentPlace } from '@/platform/place';
+import { usePermNotOff } from '@/platform/shell/my-permissions';
+
+import type { ContextMenuTarget } from '../-ui/context-menu';
+import type { PlayableSong } from './playlists';
+
+import { radioSetOf } from './radio';
+
+export type PluginPlace = 'home' | 'artist' | 'album' | 'playlist' | 'explore';
+
+/** one field of a form or of somebody's settings */
+export interface PluginField {
+  key: string;
+  type: 'text' | 'number' | 'switch' | 'secret' | 'choice';
+  label: string;
+  help?: string;
+  default?: string | number | boolean;
+  choices?: string[];
+  value?: string | number | boolean;
+  is_set?: boolean;
+}
+
+export interface PluginAction {
+  name: string;
+  label: string;
+  on: string[];
+  confirm: string;
+  form: PluginField[];
+}
+
+export interface MyPlugin {
+  id: string;
+  name: string;
+  description: string;
+  places: PluginPlace[];
+  page: boolean;
+  search: boolean;
+  links: string[];
+  actions: PluginAction[];
+  settings: boolean;
+}
+
+export interface PluginButton {
+  action: string;
+  label: string;
+  confirm: string;
+  form: PluginField[];
+  about: unknown;
+}
+
+interface ItemBase {
+  title: string;
+  subtitle: string;
+  image: string;
+}
+
+export interface PluginSong {
+  title: string;
+  artist: string;
+  album: string;
+  duration_ms: number | null;
+}
+
+export type PluginItem =
+  | (ItemBase & {
+      kind: 'song';
+      /** null: it isn't in the library */
+      id: number | null;
+      song: PluginSong;
+      album_id?: number | null;
+      artist_id?: number | null;
+    })
+  | (ItemBase & { kind: 'album' | 'artist' | 'playlist'; id: number })
+  | (ItemBase & { kind: 'page'; page: string })
+  | (ItemBase & { kind: 'url'; url: string })
+  | (ItemBase & { kind: 'text' })
+  | (ItemBase & { kind: 'action' } & PluginButton);
+
+export interface PluginSection {
+  title: string;
+  subtitle: string;
+  text: string;
+  style: 'cards' | 'list';
+  items: PluginItem[];
+  buttons: PluginButton[];
+  plugin: string;
+  plugin_name: string;
+}
+
+export interface PluginRows {
+  sections: PluginSection[];
+  /** plugins that need longer: ask again in a moment */
+  later: string[];
+}
+
+export interface PluginAnswer {
+  message: string;
+  page: string;
+  url: string;
+  playlist: number | null;
+  refresh: boolean;
+}
+
+/** a plugin may take longer than a page does */
+const PATIENCE = 20_000;
+const LATER_MS = 1_500;
+/** a slow one shows up within half a minute or not at all */
+const LATER_TIMES = 20;
+
+export const PLUGINS_KEY = ['player', 'plugins'] as const;
+
+export const myPluginsQuery = () =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'mine'],
+    queryFn: async ({ signal }) =>
+      (await apiClient.get('player/plugins', { signal }).json<{ plugins?: MyPlugin[] }>())
+        .plugins ?? [],
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+const NONE: MyPlugin[] = [];
+
+/** the plugins this profile has something of. none at a friend's place */
+export function useMyPlugins(): MyPlugin[] {
+  const may = usePermNotOff('music.plugins') && currentPlace() === null;
+  const mine = useQuery({ ...myPluginsQuery(), enabled: may });
+  return (may && mine.data) || NONE;
+}
+
+/** ask again while some of them are still at work */
+function again(answer: PluginRows | undefined, asked: number): number | false {
+  return answer?.later?.length && asked < LATER_TIMES ? LATER_MS : false;
+}
+
+export const pluginRowsQuery = (place: PluginPlace, id?: number) =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'rows', place, id ?? 0],
+    queryFn: ({ signal }) =>
+      apiClient
+        .get('player/plugins/rows', {
+          signal,
+          timeout: PATIENCE,
+          searchParams: { place, ...(id ? { id } : {}) },
+        })
+        .json<PluginRows>(),
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchInterval: (q) => again(q.state.data, q.state.dataUpdateCount),
+  });
+
+export const pluginSearchQuery = (words: string) =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'search', words],
+    queryFn: ({ signal }) =>
+      apiClient
+        .get('player/plugins/search', { signal, timeout: PATIENCE, searchParams: { q: words } })
+        .json<PluginRows>(),
+    staleTime: 60_000,
+    retry: false,
+    refetchInterval: (q) => again(q.state.data, q.state.dataUpdateCount),
+  });
+
+export interface PluginPage {
+  title: string;
+  subtitle: string;
+  sections: PluginSection[];
+}
+
+export const pluginPageQuery = (plugin: string, path: string) =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'page', plugin, path],
+    queryFn: ({ signal }) =>
+      apiClient
+        .get(`player/plugins/${encodeURIComponent(plugin)}/page`, {
+          signal,
+          timeout: PATIENCE,
+          searchParams: { path },
+        })
+        .json<PluginPage>(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export const mySettingsQuery = (plugin: string) =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'settings', plugin],
+    queryFn: ({ signal }) =>
+      apiClient
+        .get(`player/plugins/${encodeURIComponent(plugin)}/settings`, { signal })
+        .json<{ fields: PluginField[] }>(),
+    retry: false,
+  });
+
+export const saveMySettings = (plugin: string, settings: Record<string, unknown>) =>
+  apiClient
+    .put(`player/plugins/${encodeURIComponent(plugin)}/settings`, { json: { settings } })
+    .json<{ fields: PluginField[] }>();
+
+/** what an entry was pressed on: something of ours, or what the plugin gave it */
+export type PressedOn = { kind: string; id: number } | { about: unknown };
+
+export const runPluginAction = (
+  plugin: string,
+  action: string,
+  on: PressedOn,
+  form: Record<string, unknown>,
+) =>
+  apiClient
+    .post(`player/plugins/${encodeURIComponent(plugin)}/action`, {
+      json: { action, on, form },
+      timeout: 40_000,
+    })
+    .json<PluginAnswer>();
+
+export const pluginHref = (plugin: string, path = '') =>
+  `/player/plugins/${encodeURIComponent(plugin)}${path ? `?path=${encodeURIComponent(path)}` : ''}`;
+
+/** which of our things a menu is on, as a plugin knows them */
+export function pressedOn(
+  target: Pick<ContextMenuTarget, 'kind' | 'id' | 'href' | 'owned'>,
+): { kind: 'song' | 'album' | 'artist' | 'playlist'; id: number } | null {
+  if (target.owned === false) return null;
+  const id = /^\d+$/.test(target.id ?? '') ? Number(target.id) : 0;
+  if (target.kind === 'track') return id ? { kind: 'song', id } : null;
+  if (target.kind === 'album') return id ? { kind: 'album', id } : null;
+  if (target.kind !== 'other') return null;
+  const set = radioSetOf(target.href);
+  return set ? { kind: set.kind, id: Number(set.id) } : null;
+}
+
+/** a plugin's song the way a playlist's row is: it plays, or can be asked for */
+export function asRow(item: Extract<PluginItem, { kind: 'song' }>, index: number): PlayableSong {
+  return {
+    position: index,
+    title: item.song.title,
+    artist: item.song.artist,
+    album: item.song.album || null,
+    album_id: item.album_id ?? null,
+    artist_id: item.artist_id ?? null,
+    duration_ms: item.song.duration_ms,
+    track_id: item.id,
+    unplayable: item.id === null ? 'missing' : null,
+    image_url: item.image || null,
+  } as PlayableSong;
+}

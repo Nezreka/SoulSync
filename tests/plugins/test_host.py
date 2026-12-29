@@ -39,6 +39,11 @@ def test_it_sees_nothing_of_the_server(db, plugin, monkeypatch):
                 found = "yes"
             except ImportError:
                 found = "no"
+            try:
+                import manifest         # lies next to runner.py
+                found = "yes"
+            except ImportError:
+                pass
             return {"env": "s3cret" in str(dict(os.environ)), "core": found, "here": os.getcwd(), "path": sys.path}
     """)
     got = _call(db, p)
@@ -148,6 +153,39 @@ def test_a_new_version_runs_at_once(db, plugin):
     assert _call(db, {"id": "demo"}) == 1
     plugin("def page(ctx, path):\n    return 2\n", version="1.1.0")
     assert _call(db, {"id": "demo"}) == 2
+
+
+def test_one_that_changed_never_answers_with_its_old_code(db, plugin):
+    p = plugin("def page(ctx, path):\n    return 1\n")
+    assert _call(db, p) == 1
+    (store.folder("demo") / "main.py").write_text("def page(ctx, path):\n    return 2\n", encoding="utf-8")
+    with db._get_connection() as conn:
+        conn.execute("UPDATE plugins SET changed_at = changed_at + 1")
+        conn.commit()
+    assert _call(db, {"id": "demo"}) == 2
+
+
+def test_safe_mode_starts_nothing(db, plugin, monkeypatch):
+    p = plugin("def page(ctx, path):\n    return 1\n")
+    monkeypatch.setattr(host, "safe_mode", lambda: True)
+    with pytest.raises(host.Off):
+        _call(db, p)
+    assert host.running() == []
+
+
+def test_an_answer_nobody_asked_for_is_not_taken(db, plugin):
+    p = plugin('''
+        import os
+        def page(ctx, path):
+            for fd in range(3, 12):
+                try:
+                    os.write(fd, b'{"id": "made-up", "ok": true, "result": "fake"}\\n')
+                except OSError:
+                    pass
+            return "real"
+    ''')
+    with pytest.raises(host.Broken, match="nobody asked"):
+        _call(db, p)
 
 
 def test_idle_ones_end(db, plugin, monkeypatch):

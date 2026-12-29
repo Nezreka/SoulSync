@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { usePermOn } from '@/platform/shell/my-permissions';
 
+import { useMyPlugins } from './-lib/plugins';
 import { SHARE_LINKS_PERMISSION } from './-lib/share-links';
 import { commercialsConfigQuery, playerIssuesQuery } from './-player.api';
 import { BackIcon, CheckIcon, ChevronIcon } from './-ui/icons';
@@ -30,6 +31,7 @@ import { SavedContext } from './-ui/settings/kit';
 import { LinkDeviceSection } from './-ui/settings/link-device';
 import { LiveTvSection } from './-ui/settings/live-tv';
 import { NotificationsSection } from './-ui/settings/notifications';
+import { PluginsSection } from './-ui/settings/plugins';
 import {
   DownloadsSection,
   IssuesSection,
@@ -89,6 +91,8 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
       return <SharingSection />;
     case 'share-links':
       return <ShareLinksSection />;
+    case 'plugins':
+      return <PluginsSection />;
     case 'link':
       return <LinkDeviceSection />;
     case 'setup':
@@ -168,7 +172,8 @@ function SettingsPage() {
   const issues = useQuery(playerIssuesQuery());
   const openIssues = issues.data?.open_count ?? 0;
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
-  const sections = sectionsFor(isAdmin, isAdmin || canShareLinks);
+  const asksMe = useMyPlugins().some((x) => x.settings);
+  const sections = sectionsFor(isAdmin, isAdmin || canShareLinks, asksMe);
   const current = pickSection(asked, sections);
   // a phone shows the list until a section is picked
   const view = asked && current.id === asked ? 'section' : 'list';

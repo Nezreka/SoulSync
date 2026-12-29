@@ -38,7 +38,17 @@ import {
 } from '../-lib/link-resolve';
 import { fetchLiveChannels } from '../-lib/live';
 import { friendAlbumHref, friendArtistHref, useMergedFriends } from '../-lib/merged-friends';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import { songItems, youtubeItems } from '../-lib/play-items';
+import { playlistItems, songPlays } from '../-lib/playlists';
+import {
+  asRow,
+  pluginHref,
+  type PluginItem,
+  pluginSearchQuery,
+  type PluginSection,
+  useMyPlugins,
+} from '../-lib/plugins';
 import { bookCover, posterUrl, youtubeVideoHref } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
 import { useDebounced } from '../-lib/use-debounced';
@@ -61,9 +71,11 @@ import {
 import { SearchIcon } from './icons';
 import { PlayerLink } from './kit';
 import { openAddByLink } from './music/add-by-link-host';
+import { getSong } from './music/get-song';
 import { tuneIn } from './playback/tuner';
 import { playItems } from './playback/use-player';
 import s from './player.module.css';
+import { pressPlugin } from './plugins/action-sheet';
 import { NAV, useSections } from './sections';
 
 interface Hit {
@@ -132,6 +144,65 @@ function ranked<T>(
     ...toHit(x.item, x.score),
     score: x.score,
   }));
+}
+
+/** something a plugin found, as a row of the results */
+function pluginHit(
+  section: PluginSection,
+  item: PluginItem,
+  key: string,
+  plays: boolean,
+): Hit | null {
+  const base = { key: `plugin:${section.plugin}:${key}`, score: 0, type: section.plugin_name };
+  if (item.kind === 'song') {
+    const row = asRow(item, 0);
+    const href = item.album_id ? `/player/music/album/${item.album_id}` : '/player/music';
+    const play = songPlays(row, plays)
+      ? playlistItems({ id: 0, name: section.title, songs: [row] }, href, plays)[0]
+      : undefined;
+    return {
+      ...base,
+      title: item.song.title,
+      sub: `${item.song.artist}${item.id === null ? ' · Not in your library' : ''}`,
+      art: albumArtwork(item.album_id) ?? remoteImage(item.image),
+      href,
+      playNow: play,
+      onSelect: play
+        ? undefined
+        : () =>
+            void getSong({
+              title: item.song.title,
+              subtitle: item.song.artist,
+              parentTitle: item.song.album || undefined,
+            }),
+    };
+  }
+  const row = {
+    ...base,
+    title: item.title,
+    sub: item.subtitle || undefined,
+    art: remoteImage(item.image) ?? (item.kind === 'album' ? albumArtwork(item.id) : null),
+  };
+  switch (item.kind) {
+    case 'text':
+      return null;
+    case 'page':
+      return { ...row, href: pluginHref(section.plugin, item.page) };
+    case 'url':
+      return {
+        ...row,
+        href: item.url,
+        onSelect: () => void window.open(item.url, '_blank', 'noopener,noreferrer'),
+      };
+    case 'action':
+      return {
+        ...row,
+        href: '/player',
+        onSelect: () => pressPlugin(section.plugin, item, { about: item.about }),
+      };
+    default:
+      return { ...row, href: `/player/music/${item.kind}/${item.id}` };
+  }
 }
 
 export function Search() {
@@ -213,6 +284,12 @@ export function Search() {
   // the games and video catalogs are fetched once the page is idle, not when
   // the box is focused: on a busy server the games one took seconds, and a
   // quick search found no games because they weren't in yet
+  const pluginSearch = useMyPlugins().some((p) => p.search);
+  const fromPlugins = useQuery({
+    ...pluginSearchQuery(remote),
+    enabled: open && searching && !isLink && pluginSearch,
+  });
+  const plays = usePlaysMissing();
   const queryClient = useQueryClient();
   useEffect(() => {
     const warm = () => {
@@ -712,6 +789,17 @@ export function Search() {
         12,
       ),
     );
+    // what plugins found, as they found it: their own order, a group each
+    (fromPlugins.data?.sections ?? []).forEach((section, i) =>
+      push(
+        `plugin:${section.plugin}:${i}`,
+        section.title ? `${section.title} · ${section.plugin_name}` : section.plugin_name,
+        section.items.flatMap((item, n) => {
+          const hit = pluginHit(section, item, `${i}:${n}`, plays);
+          return hit ? [hit] : [];
+        }),
+      ),
+    );
     return out;
   }, [
     searching,
@@ -732,12 +820,14 @@ export function Search() {
     videoPlaylists.data,
     navigate,
     genres,
+    fromPlugins.data,
+    plays,
   ]);
 
   // the single best thing, if it clearly leads: shown big up front
   const top = useMemo(() => {
     const best = groups
-      .filter((g) => g.id !== 'elsewhere')
+      .filter((g) => g.id !== 'elsewhere' && !g.id.startsWith('plugin:'))
       .flatMap((g) => g.hits.slice(0, 1))
       .sort((a, b) => b.score - a.score)[0];
     return best && best.score >= 65 ? best : null;
@@ -853,7 +943,11 @@ export function Search() {
       onClick={(e) => {
         remember(raw);
         setOpen(false);
-        if (hit.playNow) {
+        if (hit.onSelect) {
+          // it does something here (a channel tunes in): enter already did
+          e.preventDefault();
+          hit.onSelect();
+        } else if (hit.playNow) {
           // songs and videos play; albums, shows and the rest open
           e.preventDefault();
           playItems([hit.playNow]);

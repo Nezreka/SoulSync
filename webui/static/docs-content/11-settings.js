@@ -304,6 +304,37 @@ The guard covers everything SoulSync runs, not a list of places that remember to
 `
         },
         {
+            id: 'set-plugins',
+            title: 'Plugins',
+            lede: 'Small programs that add something to SoulSync.',
+            body: `
+A plugin can add rows to the player's pages, a page of its own, entries in menus, results in search, playlists out of links, songs for a radio, or a source to download from. **Settings > Plugins** is for admins only.
+
+> [!WARNING]
+> **A plugin is a program that runs on your server**, and it can do what any program there can do. Asking what it wants and keeping it in a process of its own protects against mistakes, not against bad intentions. Only install plugins from people you trust.
+
+## Adding one
+
+Under **Add a plugin**, type a GitHub address or pick a zip file. You see its name, who made it and everything it wants to do, each with a switch. Only what you leave on is allowed. Your profile needs a PIN or a password first, because without one anybody in your network could install some.
+
+SoulSync looks once a day whether there is a newer version and says so on the plugin. It never updates by itself, and what a new version wants for the first time starts switched off.
+
+## When one makes trouble
+
+- A plugin that breaks three times in a row is switched off. Its page says why, and **Log** shows what it wrote.
+- **Safe mode** at the top switches all of them off at once. If you can't reach the page, start SoulSync with \`SOULSYNC_SAFE_MODE=1\`.
+- **Take it out**, at the end of its page, deletes its files, its settings and what it kept.
+
+## Who can use them
+
+**Plugins** is a permission in **Settings > People**. Children's profiles and guests start without it. A plugin only gets to know what the person using it may see, and what somebody asks a plugin to download becomes a request where their profile needs approval.
+
+## Writing one
+
+The guide is in [Support/PLUGINS.md](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md). **Make your own** has a key for a day, for an AI app that speaks MCP: it can read the guide, write a plugin and try it, and nothing else. What it writes stays off until you switch it on.
+`
+        },
+        {
             id: 'set-db-maintenance',
             title: 'Database Maintenance',
             lede: 'Backups, vacuuming, and cache management to keep SoulSync healthy.',

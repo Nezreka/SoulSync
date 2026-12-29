@@ -63,6 +63,7 @@ import { ChannelBanner } from './playback/tuner';
 import { getEngine } from './playback/use-player';
 import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
+import { PluginActionHost } from './plugins/action-sheet';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
 import { RateSheetHost } from './ratings/rate-sheet';
@@ -652,6 +653,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <FolderHost />
       <RatePromptHost />
       <RateSheetHost />
+      <PluginActionHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (

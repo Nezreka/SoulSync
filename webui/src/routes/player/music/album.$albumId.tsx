@@ -31,6 +31,7 @@ import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems } from '../-ui/playback/use-player';
+import { PluginButton, PluginRows } from '../-ui/plugins/sections';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
@@ -255,6 +256,7 @@ function AlbumPage() {
               id={String(id)}
               meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
             />
+            <PluginButton kind="album" id={a.id} title={a.title} />
             {owned.length ? (
               <CopyButton key={a.id} kind="album" id={String(a.id)} title={a.title} />
             ) : null}
@@ -458,6 +460,8 @@ function AlbumPage() {
           }))}
         />
       ) : null}
+
+      <PluginRows place="album" id={a.id} />
 
       <LinerNotes albumId={id} title={a.title} songCount={a.tracks.length} />
       <OutsideReviews kind="album" id={id} />

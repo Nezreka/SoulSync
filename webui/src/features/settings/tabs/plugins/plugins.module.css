@@ -1,0 +1,73 @@
+.pad {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 20px 18px;
+}
+
+.pad > * {
+  min-width: 0;
+}
+
+/* the name and what it is keep a readable width, the switch goes under
+   them on a phone */
+.main {
+  flex: 1 1 240px;
+  white-space: normal;
+}
+
+.about {
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  padding: 14px 16px;
+  border: 1px dashed var(--line-a10);
+  border-radius: var(--radius-lg);
+  color: var(--fg-a65);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.empty b {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+/* what it wants, one line each with a box beside it */
+.wants {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.want {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 40px;
+  color: var(--fg-a90);
+  font-size: 14px;
+}
+
+.new {
+  margin-left: 8px;
+}
+
+.words {
+  margin: 0 0 14px;
+  color: var(--fg-a65);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.link,
+.sheet a {
+  color: var(--accent-light-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

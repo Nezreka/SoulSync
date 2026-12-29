@@ -917,6 +917,10 @@ Every tool call runs as the matching `/api/v1` request with your key, so the usu
 - API keys and passwords can't be read or set, whatever the key: a client only sees whether one is stored. Making or deleting profiles, cancel-all, blocklist clears and fixing all findings are never tools.
 - **No tool removes a file** until a person turns on **Let them delete files** next to the MCP switch in the settings. That holds for `delete_song_file`, for the answers of `fix_finding` that remove a file, and for running a job that is set to remove files by itself. While it is off, no setting that makes SoulSync delete files by itself can be turned on over MCP either, for music or for movies and shows. No tool and no API key can turn it on, `PATCH /api/v1/settings` refuses it too.
 
+### Writing plugins with an AI app
+
+**Settings > Plugins > Make your own** makes a key that works for a day, on `/mcp` alone, even while MCP requests are off. It gets six tools and no others: `plugin_docs`, `plugin_list`, `plugin_files`, `plugin_write`, `plugin_try` and `plugin_log`. What it writes is a plugin that stays off until an admin switches it on.
+
 ### Tools
 
 | Group | Tools |
@@ -4704,6 +4708,29 @@ The games side keeps its own database (`games_library.db` in the data folder, `G
 - `POST /metadata/locks` `{game_ids: [..] | scope: "imported"|"system", system?, fields: [..] | "all", locked}` — bulk protect. Locks hold on every write path (database triggers), so imports, re-indexing and online refreshes keep a locked value.
 - `GET/POST /romm` `{url, username, password?, api_token?, library_path, resources_path, platform_map, clear_credentials?}` — RomM settings. The password and token are write-only and stored encrypted; a blank one keeps the saved one. `POST /romm/test` (the same fields, tried before saving) → `{ok, version, platforms, roms}` or `{ok: false, error}`. `GET /romm/platforms`. Requests go only to the saved RomM address, never follow redirects, and time out; RomM accepts a username and password (Basic) or an API token (`rmm_...`, needs `roms.read` and `platforms.read`).
 - `GET /media/<key>` (signed in, paired devices too; videos and manuals need Games access, pictures follow the art rules) — a picture, video or manual used in place, served only while a game's art still points at it: resolved only inside a configured media folder (no `..`, no symlink out), `503` while its folder is offline (the reference is kept). Art used in place appears in every `boxart_url` / art `url` as `/api/games/media/<key>`. `GET /media/summary`, `POST /media/verify` (check every reference again: `ok` / `missing` / `offline`), `POST /media/roots` `{remaps?: [{from, to}], roots?: [{id, path}]}` (a folder's new mount point; its references follow).
+
+## Plugins (`api/plugins.py`)
+
+How to write one is in [PLUGINS.md](PLUGINS.md). These are web UI routes; the `/api/player/…` ones work with a paired device's token too.
+
+For admins:
+
+- `GET /api/plugins`: `{plugins, safe_mode, safe_mode_forced, needs_pin, dev_key_until}`. Each plugin has `id`, `name`, `version`, `source`, `newer`, `is_on`, `running`, `error` and `wants` (`[{what, text, allowed}]`).
+- `POST /api/plugins/look` `{source: "github.com/name/plugin"}` or a zip as `file`: what it is and what it wants, nothing is installed. `{look, manifest, wants, installed, older, other_source, had}`.
+- `POST /api/plugins/install` `{look, allow: ["can:page", "asks:library"]}`: installs exactly what was looked at. Asks for the PIN or password again; `409` with `needs_pin` when the profile has neither.
+- `PUT /api/plugins/<id>/on` `{on}`, `PUT /api/plugins/<id>/allow` `{allow}`, `GET/PUT /api/plugins/<id>/settings`, `GET /api/plugins/<id>/log`, `DELETE /api/plugins/<id>`.
+- `POST /api/plugins/<id>/look`: look at the newer version. `POST /api/plugins/newer`: is there a newer one of any?
+- `PUT /api/plugins/safe-mode` `{on}`: no plugin runs at all. `SOULSYNC_SAFE_MODE=1` does the same from outside.
+- `POST /api/plugins/dev-key`: the key for an AI app, shown once. `DELETE` ends it.
+
+For everybody who may use plugins:
+
+- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions}`.
+- `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
+- `GET /api/player/plugins/search?q=`: the same for a search.
+- `GET /api/player/plugins/<id>/page?path=`: a plugin's page.
+- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh}`.
+- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself.
 
 ## The other SoulSync projects (web UI route)
 

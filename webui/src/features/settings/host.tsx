@@ -43,6 +43,7 @@ const TEMPLATE_NAMES: Partial<Record<TemplateKey, string>> = {
   sample_path: 'The sample path template',
 };
 import { PeopleTab, openPeopleSettings } from './tabs/people/people-tab';
+import { PluginsTab } from './tabs/plugins/plugins-tab';
 import { QualityTab } from './tabs/quality-tab';
 import { sourcesModel } from './tabs/sources-model';
 import { SystemTab } from './tabs/system/system-page';
@@ -56,6 +57,7 @@ export type SettingsTabKey =
   | 'discovery'
   | 'people'
   | 'devices'
+  | 'plugins'
   | 'appearance'
   | 'advanced'
   | 'logs';
@@ -115,6 +117,7 @@ export const SETTINGS_TABS: Partial<Record<SettingsTabKey, ComponentType<Setting
   library: LibraryTab,
   people: PeopleTab,
   devices: DevicesTab,
+  plugins: PluginsTab,
   quality: QualityTab,
 };
 

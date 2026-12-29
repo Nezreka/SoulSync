@@ -1,0 +1,155 @@
+/* whose row it is, small beside its title */
+.by {
+  margin: -6px 0 10px;
+  color: var(--pl-text-3);
+  font-size: 13px;
+}
+
+.text {
+  max-width: 72ch;
+  margin: 0 0 14px;
+  color: var(--pl-text-2);
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+
+/* a list of anything that isn't songs */
+.list {
+  display: grid;
+  gap: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+a.row:hover,
+button.row:hover,
+a.row:focus-visible,
+button.row:focus-visible {
+  background: var(--pl-panel);
+}
+
+button.row {
+  cursor: pointer;
+}
+
+.rowArt {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.rowText {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rowTitle {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.rowSub {
+  overflow: hidden;
+  color: var(--pl-text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.field {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-md);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font: inherit;
+}
+
+.fields {
+  display: grid;
+  gap: 16px;
+}
+
+.label {
+  display: grid;
+  gap: 6px;
+  color: var(--pl-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.help {
+  color: var(--pl-text-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.pageTitle {
+  margin: 0;
+  color: var(--pl-text);
+  font-size: 30px;
+  line-height: 1.15;
+}
+
+.pageSub {
+  margin: 6px 0 0;
+  color: var(--pl-text-2);
+}
+
+@media (width <= 640px) {
+  .pageTitle {
+    font-size: 24px;
+  }
+}
+
+.own {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}

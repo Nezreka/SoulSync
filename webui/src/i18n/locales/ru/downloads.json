@@ -816,6 +816,7 @@
       "reasonUnconfirmedLabel": "ACOUSTID НЕ ПОДТВЕРЖДЁН",
       "reasonUnconfirmedTitle": "AcoustID не смог надёжно подтвердить этот файл (неоднозначность / другая письменность / отпечаток не совпал)",
       "sourceFriend": "Сервер друга",
+      "sourcePlugin": "Плагин",
       "sourceRelease": "Релиз",
       "stateDownloading": "скачивается релиз",
       "stateFailed": "ошибка релиза",

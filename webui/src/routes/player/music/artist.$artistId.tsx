@@ -28,6 +28,7 @@ import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { fetchAlbumQueue } from '../-ui/playback/album-queue';
 import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
+import { PluginButton, PluginRows } from '../-ui/plugins/sections';
 import { useSections } from '../-ui/sections';
 
 /** everything of theirs on disk, in order or shuffled. nothing on disk: their newest
@@ -235,6 +236,7 @@ function ArtistPage() {
             ) : null}
             <FavoriteButton kind="artist" id={a.id} title={a.name} />
             <ArtistTaste name={a.name} />
+            <PluginButton kind="artist" id={a.id} title={a.name} />
           </>
         }
       />
@@ -322,6 +324,7 @@ function ArtistPage() {
       ) : null}
 
       {discFilter === 'all' ? <AtFriends artistId={a.id} /> : null}
+      <PluginRows place="artist" id={a.id} />
 
       {looking ? (
         <p className={m.plNote} role="status">

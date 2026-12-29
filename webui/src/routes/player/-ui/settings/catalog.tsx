@@ -21,6 +21,7 @@ import {
   PeopleIcon,
   PhoneIcon,
   PlayIcon,
+  PlugIcon,
   SparkIcon,
   TvIcon,
 } from '../icons';
@@ -37,6 +38,7 @@ export type SectionId =
   | 'watchlist'
   | 'sharing'
   | 'share-links'
+  | 'plugins'
   | 'link'
   | 'setup'
   | 'downloads'
@@ -72,10 +74,12 @@ export const SECTION_IDS: readonly SectionId[] = [
   'watchlist',
   'sharing',
   'share-links',
+  'plugins',
   'link',
   'setup',
   'downloads',
   'converting',
+  'live-tv',
   'guide',
   'issues',
 ];
@@ -279,10 +283,28 @@ const SHARE_LINKS: SectionInfo = {
   scope: 'This profile',
 };
 
-export function sectionsFor(isAdmin: boolean, canShareLinks = isAdmin): SectionInfo[] {
-  const you = canShareLinks
-    ? YOU.flatMap((x) => (x.id === 'sharing' ? [x, SHARE_LINKS] : [x]))
-    : YOU;
+/** when a plugin has something to ask of everybody */
+const PLUGINS: SectionInfo = {
+  id: 'plugins',
+  group: 'you',
+  icon: <PlugIcon />,
+  title: 'Plugins',
+  inside: 'What they need to know from you',
+  description:
+    'Some plugins want something of your own: a name, a city, a key. Only yours is here.',
+  scope: 'This profile',
+};
+
+export function sectionsFor(
+  isAdmin: boolean,
+  canShareLinks = isAdmin,
+  plugins = false,
+): SectionInfo[] {
+  const you = YOU.flatMap((x) =>
+    x.id === 'sharing'
+      ? [x, ...(canShareLinks ? [SHARE_LINKS] : []), ...(plugins ? [PLUGINS] : [])]
+      : [x],
+  );
   return isAdmin ? [...you, ...SERVER] : [...you, MY_REPORTS];
 }
 
