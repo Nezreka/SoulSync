@@ -228,7 +228,41 @@ static void rate_standing_queue_cuts_to_what_got_through() {
 // wifi to LTE: the round trip is higher for good and the receiver is still
 // ramping up (far less arriving than sent). a new path, not a queue: the
 // base starts again there, no slide to the floor
+static void full_delivery_route_change() {
+    RateController rate(15000);
+    for (int t = 1; t <= 6; ++t) rate.on_report(0, 20, t, 15000, 15000, 2);
+    for (int t = 7; t <= 40; ++t) rate.on_report(0, 160 + t % 3, t, 15000, 15000, 2);
+    CHECK(rate.cuts() == 0);
+    CHECK(rate.target() == 15000);
+    CHECK(rate.on_report(28, 210, 41, 6000, 15000, 25) < 15000);
+}
+
+static void timing_and_short_taps() {
+    for (double fps : {60., 120., 60000. / 1001.}) {
+        const auto hour = frame_period_ns(fps) * fps * 3600;
+        CHECK(std::abs(hour - 3600e9) < 250000); // less than 0.25 ms/hour
+    }
+    ShortTaps taps;
+    taps.change(0, 1);
+    taps.change(1, 0);
+    CHECK(taps.sample(0, true) == 1);
+    CHECK(taps.sample(0, false) == 1); // second poll in the same frame
+    CHECK(taps.sample(0, true) == 0);
+    taps.change(0, 2);
+    CHECK(taps.sample(2, true) == 2);
+    taps.change(2, 0);
+    CHECK(taps.sample(0, false) == 0);
+    taps.change(0, 64);
+    taps.change(64, 128);
+    CHECK(taps.sample(128, true) == 128);
+    taps.change(0, 1);
+    taps = {}; // handoff, pause or disconnected
+    CHECK(taps.sample(0, true) == 0);
+}
+
 static void rate_new_path_rebases_instead_of_cutting() {
+    full_delivery_route_change();
+    timing_and_short_taps();
     RateController r(8000);
     double now = 0;
     for (int i = 0; i < 5; ++i) r.on_report(0.0, 20, now += 1, 8000);
@@ -635,7 +669,47 @@ static void opus_pacing() {
         CHECK(p.schedule(9600 + 480*i, t + seconds(1)) <= t + milliseconds(1020));
 }
 
+static void recover_encoder_after_guest() {
+    for (bool leave : {true, false}) {
+        PeerRatePool pool(18000);
+        pool.on_report(0, 0, 4, 10);
+        CHECK(pool.start_wan_peer(2, 11) == 6000);
+        int requested = pool.on_report(2, 20, 55, 12, 5000, 6000, 20);
+        CHECK(requested > 0 && requested < 6000);
+        if (leave) pool.clear_peer(2);
+        for (int t = 13; t <= 72; ++t) {
+            int next = pool.on_report(0, 0, 4, t, requested, requested, 2);
+            CHECK(next == (t == (leave ? 13 : 18) ? 18000 : 0));
+            if (next > 0) requested = next;
+            CHECK(requested == pool.effective_target(t));
+        }
+    }
+    PeerRatePool pool(18000);
+    pool.start_wan_peer(1, 1);
+    pool.on_report(1, 20, 55, 2);
+    pool.start_wan_peer(2, 3);
+    pool.clear_peer(1);
+    CHECK(pool.on_report(0, 0, 4, 4) == 6000);
+}
+
+static void transfer_cost_probe() {
+    for (double gpu : {0.5, 0.96, 2.0}) {
+        TransferProbe probe;
+        CHECK(probe.baseline());
+        for (size_t i = 0; i < TransferProbe::kCount; ++i) probe.readback(i == 10 ? 200 : 1);
+        CHECK(!probe.baseline());
+        for (size_t i = 0; i < TransferProbe::kCount; ++i) {
+            const bool fallback = probe.slower(i == 12 ? 200 : gpu);
+            CHECK(fallback == (i + 1 == TransferProbe::kCount && gpu >= 0.95));
+        }
+        CHECK(probe.done() && probe.cpu_ms() == 1 && probe.gpu_ms() == gpu);
+        CHECK(!probe.slower(100)); // decision is final
+    }
+}
+
 int main() {
+    transfer_cost_probe();
+    recover_encoder_after_guest();
     opus_pacing();
     audio_full_speed_is_continuous();
     audio_servo_holds_a_fast_core_without_drops();

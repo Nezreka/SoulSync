@@ -9,8 +9,10 @@ does: the ambassador back out of the aeropause, the key from the PIN."""
 from __future__ import annotations
 
 import base64
+import errno
 import socket
 import threading
+from contextlib import ExitStack
 
 import pytest
 
@@ -63,14 +65,47 @@ def _decode_request(data: bytes, pin: int, is_ps5: bool = True):
     return head.decode(), inner, bright, iv
 
 
+def _console_sockets():
+    # A free TCP port can be occupied or reserved for UDP on Windows.
+    # Keep both sockets bound on success and close both on any failed attempt.
+    for attempt in range(10):
+        with ExitStack() as sockets:
+            srv = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            udp = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+            srv.bind(("127.0.0.1", 0))
+            try:
+                udp.bind(srv.getsockname())
+            except OSError as exc:
+                unavailable = exc.errno in (errno.EADDRINUSE, errno.EACCES) or getattr(exc, "winerror", None) in (10013, 10048)
+                if attempt == 9 or not unavailable:
+                    raise
+                continue
+            srv.listen(1)
+            sockets.pop_all()
+            return srv, udp
+
+
+def test_console_retries_a_port_reserved_for_udp(monkeypatch):
+    bind = socket.socket.bind
+    rejected = []
+
+    def reserve_first(self, address):
+        if self.type == socket.SOCK_DGRAM and not rejected:
+            rejected.append(self)
+            raise PermissionError(errno.EACCES, "reserved UDP port")
+        return bind(self, address)
+
+    monkeypatch.setattr(socket.socket, "bind", reserve_first)
+    srv, udp = _console_sockets()
+    with srv, udp:
+        assert rejected[0].fileno() == -1
+        assert srv.getsockname() == udp.getsockname()
+
+
 def serve_fake_console(pin: str, *, status: str = "200 OK", reason: str = "", seen=None, search=True):
     """a one-shot PS5 on localhost; returns its port"""
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(1)
+    srv, udp = _console_sockets()
     port = srv.getsockname()[1]
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.bind(("127.0.0.1", port))
     udp.settimeout(5)
     searched = []
 

@@ -52,14 +52,14 @@ all: $(TARGET)
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_WEBRTC=$(HAS_WEBRTC) HAS_MOONLIGHT=$(HAS_MOONLIGHT) HAS_CHIAKI=$(HAS_CHIAKI) HAS_OPUS=$(HAS_OPUS) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/bridge_core.hpp src/opus_red.hpp src/stereo_mix.hpp
+$(TARGET): src/main.cpp src/bridge_core.hpp src/opus_red.hpp src/viewer_queue.hpp src/stereo_mix.hpp
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
 # the parts that need no streaming library
 test: $(UNIT_TEST)
 	./$(UNIT_TEST)
 
-$(UNIT_TEST): tests/bridge_core_test.cpp src/bridge_core.hpp src/opus_red.hpp src/stereo_mix.hpp
+$(UNIT_TEST): tests/bridge_core_test.cpp src/bridge_core.hpp src/opus_red.hpp src/viewer_queue.hpp src/stereo_mix.hpp
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ tests/bridge_core_test.cpp -lpthread
 
 clean:
