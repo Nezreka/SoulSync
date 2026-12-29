@@ -39,6 +39,8 @@ CAPTURE_CAP_S = 12.0           # design section 5: adaptive, 12 s cap
 MIN_LANDMARK_RATE = 6.0
 COULDNT_HEAR_FROM_S = 5.0
 FFMPEG_TIMEOUT_S = 30
+READY_FOR_S = 300              # how long "MetaSync can answer" is believed
+READY_TIMEOUT = 4.0
 
 STATE_LISTENING = "listening"
 STATE_MATCHED = "matched"
@@ -191,8 +193,7 @@ class Session:
         found = self._in_library(result) if self._in_library is not None else None
         result.pop("track_id", None)
         result["in_library"] = bool(found)
-        if found:
-            result["track_id"] = found["track_id"]
+        result.update(found or {})
         self.result = result
         self.state = STATE_MATCHED
 
@@ -206,6 +207,34 @@ class Session:
 
     def discard(self) -> None:
         self.pcm = None
+
+
+_ready_at: Dict[str, float] = {}
+
+
+def why_not(config: Any) -> Optional[str]:
+    """why listening would be for nothing, in a sentence for the phone. None:
+    go ahead. asked before anybody holds their phone up for twelve seconds"""
+    if not hear_client.configured(config):
+        return "Hear needs MetaSync on your server. An admin can connect it in Settings, Connections."
+    now = time.time()
+    if now - _ready_at.get("ok", 0.0) < READY_FOR_S:
+        return None
+    ok, answer = hear_client.node_status(config, timeout=READY_TIMEOUT)
+    if not ok:
+        return ("Your server's MetaSync is too old for Hear. It needs an update."
+                if hear_client.said_no(answer) == hear_client.NO_HEAR
+                else "Your server can't reach its MetaSync right now. Try again in a while.")
+    if not answer.get("tracks") and not _switched_on(config, "hear.network_ask_enabled"):
+        return ("No song has a fingerprint yet. An admin can switch that on in Settings, Connections, "
+                "MetaSync, and it takes a while.")
+    _ready_at["ok"] = now
+    return None
+
+
+def _switched_on(config: Any, key: str) -> bool:
+    from core.hear.worker import _on
+    return _on(config.get(key, False)) if config is not None else False
 
 
 class SessionStore:
@@ -265,7 +294,13 @@ def library_lookup(db: Any, result: Dict[str, Any], *, scope: Any = None,
             def first(rows) -> Optional[Dict[str, Any]]:
                 ids = [int(r[0]) for r in rows]
                 ok = playable_ids(conn, ids, scope=scope, hide_explicit=hide_explicit) if ids else set()
-                return next(({"track_id": i} for i in ids if i in ok), None)
+                track_id = next((i for i in ids if i in ok), None)
+                if track_id is None:
+                    return None
+                album_id, artist_id = tuple(conn.execute(
+                    "SELECT al.id, al.primary_artist_id FROM lib2_tracks t "
+                    "JOIN lib2_albums al ON al.id = t.album_id WHERE t.id = ?", (track_id,)).fetchone())
+                return {"track_id": track_id, "album_id": album_id, "artist_id": artist_id}
 
             if result.get("track_id") is not None:
                 found = first([(result["track_id"],)])
@@ -291,4 +326,4 @@ def library_lookup(db: Any, result: Dict[str, Any], *, scope: Any = None,
 
 
 __all__ = ["CAPTURE_CAP_S", "DONE_STATES", "HearError", "MAX_CHUNK_BYTES", "Session",
-           "SessionStore", "decode_segment", "library_lookup"]
+           "SessionStore", "decode_segment", "library_lookup", "why_not"]

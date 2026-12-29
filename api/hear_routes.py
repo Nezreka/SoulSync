@@ -118,6 +118,9 @@ def _chunk_bytes() -> bytes | None:
 @device_playback
 @requires("music.access")
 def start_session():
+    why = hear_sessions.why_not(config_manager)
+    if why:
+        return _error("not_ready", why, 409)
     try:
         session = _get_store().create(_me())
     except hear_sessions.HearError as e:

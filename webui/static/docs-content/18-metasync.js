@@ -179,6 +179,27 @@ No design hides everything. These are the trade-offs as built:
 `
         },
         {
+            id: 'ms-hear',
+            title: 'Hear: What Is This Song?',
+            lede: 'Hold your phone up to a song and your own library says what it is.',
+            body: `
+SoulSync gives every song in your library a small fingerprint of its sound, and MetaSync keeps them. The app listens for a few seconds, your server compares, and you get the song with a play button. It needs a MetaSync and an app version that have Hear.
+
+## Switching it on
+
+**Settings → Connections → MetaSync** has a card called **Hear**.
+
+- **Fingerprint my library** works through your songs in the background, new ones first, and makes room for whoever is playing something. **So far** says how many are in
+- It takes about 200 KB a song on MetaSync's computer. Up to 50,000 songs (10 GB) it starts by itself once MetaSync is connected. A bigger library waits until you switch it on, and the card says how much room it needs
+- **Ask other servers too** is off. With it on, a song you don't have is also asked of the other SoulSyncs on the network. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song now
+- **Answer other servers** lets MetaSync name a song from your library when somebody else asks
+
+## What happens to the sound
+
+It goes from your phone to your own server and is dropped as soon as there's an answer. Nothing about it is saved or logged. A song that leaves your library is taken off MetaSync within a day.
+`
+        },
+        {
             id: 'ms-charts',
             title: 'SoulSync Charts',
             lede: 'What the charts are, how they are built, and what happens when you open one.',

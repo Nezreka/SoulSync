@@ -1052,6 +1052,15 @@ The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off unt
 5. **Charts are built once, for everyone.** Each charted album contributes its 2 most popular songs by ListenBrainz's public statistics.
 6. **SoulSync shows them.** The *Refresh MetaSync Charts* system automation asks your node for the charts once a day, matches every song in the background, and shows a chart only when every song in it is matched.
 
+### Hear: what's this song?
+
+Hold your phone up to a song and your own library says what it is, in a few seconds. No account and no other company: SoulSync gives every song a small fingerprint, MetaSync keeps them, and the app asks your server. It needs a MetaSync and an app version that have Hear.
+
+- **Settings > Connections > MetaSync > Hear** has the switches and how far along it is. It works through the library in the background, new songs first, and makes room for whoever is playing something.
+- It takes about 200 KB a song on MetaSync's computer, so 10,000 songs are 2 GB. Up to 50,000 songs it starts by itself. A bigger library waits until you switch it on.
+- **Ask other servers too** (off) also asks the other SoulSyncs about a song you don't have. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song.
+- The sound your phone records goes to your server and nowhere else, and it's dropped as soon as there's an answer.
+
 ### The charts
 
 | Chart | What puts an album on it |

@@ -25,6 +25,7 @@
 - **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist, song, genre or your own tags, and follow it. it comes through metasync and opens with metasync's next version.
 - **songs you don't own count for metasync's charts too (#3113).** listenbrainz and last.fm send which recording a play was, soulsync keeps it now, and looks up the missing ones on musicbrainz in the background. only while you're connected to metasync, and only ids and counts leave your server.
 - **invite more people** while a party is on.
+- **hear is getting ready (#3126).** hold your phone up to a song and your own library says what it is, without asking another company. the server half is in, it opens with the next app and the next metasync.
 
 ## playing music
 

@@ -70,9 +70,9 @@ def remove(config: Any, *, track_id: int) -> Tuple[bool, Dict[str, Any]]:
                       json={"track_id": str(int(track_id)), "format_version": FORMAT_VERSION})
 
 
-def node_status(config: Any) -> Tuple[bool, Dict[str, Any]]:
+def node_status(config: Any, **kw: Any) -> Tuple[bool, Dict[str, Any]]:
     """{tracks, landmarks, bytes_used, data_dir, answering_enabled}"""
-    return _hear_call(config, "GET", "/local/hear/status")
+    return _hear_call(config, "GET", "/local/hear/status", **kw)
 
 
 def node_config(config: Any, *, answering_enabled: Optional[bool] = None) -> Tuple[bool, Dict[str, Any]]:

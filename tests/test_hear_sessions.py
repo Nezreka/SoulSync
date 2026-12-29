@@ -124,7 +124,8 @@ def library(tmp_path):
 ])
 def test_what_an_answer_is_in_this_library(library, answer, hide, found):
     got = S.library_lookup(library, answer, hide_explicit=hide)
-    assert (got or {}).get("track_id") == found
+    # the app opens the album and the artist from these, and shows its cover
+    assert got == (None if found is None else {"track_id": found, "album_id": 1, "artist_id": 1})
 
 
 def test_network_fires_once_at_five_seconds_only_when_allowed():
@@ -241,6 +242,7 @@ def client(monkeypatch):
         in_library=lambda result: {"track_id": 4},
     )
     monkeypatch.setattr(hear_routes, "_store", store)
+    monkeypatch.setattr(S, "why_not", lambda config: None)
     hear_routes.configure(get_database=None, config_manager=cfg)
     app = Flask(__name__)
     app.config["TESTING"] = True
@@ -260,6 +262,27 @@ def test_routes_run_a_session_to_a_match(client):
     assert view["result"]["in_library"] is True
     got = client.get(f"/api/hear/session/{sid}").get_json()
     assert got["state"] == "matched" and got["success"] is True
+
+
+@pytest.mark.parametrize("node, network, says", [
+    ((False, {"error": "no_hear"}), False, "needs an update"),
+    ((False, {"error": "node_unreachable"}), False, "can't reach"),
+    ((True, {"tracks": 0}), False, "No song has a fingerprint yet"),
+    ((True, {"tracks": 0}), True, None),
+    ((True, {"tracks": 12}), False, None),
+])
+def test_it_says_why_before_anybody_holds_a_phone_up(client, monkeypatch, node, network, says):
+    monkeypatch.undo()
+    S._ready_at.clear()
+    cfg = FakeConfig({"metasync.node_url": "http://localhost:8790", "metasync.local_api_key": "mn_local_x",
+                      "hear.network_ask_enabled": network})
+    monkeypatch.setattr(S.hear_client, "node_status", lambda config, **kw: node)
+    why = S.why_not(cfg)
+    assert (says in why) if says else why is None
+    S._ready_at.clear()
+    hear_routes.configure(config_manager=FakeConfig())
+    refused = client.post("/api/hear/session")
+    assert refused.status_code == 409 and "MetaSync" in refused.get_json()["message"]
 
 
 def test_routes_unknown_session_and_missing_audio_are_json(client):

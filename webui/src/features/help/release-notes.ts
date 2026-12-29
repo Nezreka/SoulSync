@@ -80,6 +80,7 @@ export const RELEASES: Release[] = [
       'An equalizer that finds your headphones by name, loads a parametric curve or takes up to 32 bands of your own (#3059), with effects beside it: Deep bass, Punch, Air, Width, Room and Balance.',
       "Songs you don't have play from your own Qobuz, Tidal or Deezer login, whole and up to CD quality, before the web is asked, on album and artist pages too (#2994).",
       'The queue can be dragged, cleared and undone, playlists sort by sound and show songs that would fit, and each browser picks its sound quality.',
+      'Hear is getting ready: hold your phone up to a song and your own library says what it is. It opens with the next app and the next MetaSync (#3126).',
       "The manager and the player share one sound: a film in the player stops the manager's music, and going back to SoulSync doesn't.",
       'On an iPhone music goes on with the screen locked, with previous and next on the lock screen, thanks to @edy80 (#3071).',
       'Films and shows start in your language, English until you pick another one, with subtitles when you need them. A track you pick is kept for that film or show on every device.',

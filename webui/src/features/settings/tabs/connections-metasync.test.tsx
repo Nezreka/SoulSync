@@ -7,7 +7,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { detectTried, MetaSyncSection } from './connections-metasync';
+import { detectTried, hearLines, MetaSyncSection } from './connections-metasync';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -212,5 +212,50 @@ describe('MetaSync', () => {
       ),
     );
     expect(document.body.textContent).toMatch(/Pool SIN \([^)]*\): Waiting for approval/i);
+  });
+
+  const hear = {
+    success: true,
+    compute_enabled: false,
+    asks_first: true,
+    network_ask_enabled: false,
+    answering_enabled: null,
+    node_configured: true,
+    node_error: null,
+    estimated_bytes: 312_267 * 200 * 1024,
+    library_tracks: 312_267,
+    node_status: null,
+  } as const;
+
+  it('Hear says what a big library costs before anybody says yes', () => {
+    expect(hearLines(hear).join(' ')).toBe(
+      "Your library is a big one: 312,267 songs need about 60 GB on MetaSync's computer, and days to work out.",
+    );
+    expect(hearLines({ ...hear, node_configured: false })).toEqual([
+      'Connect MetaSync first, it keeps the fingerprints.',
+    ]);
+    expect(hearLines({ ...hear, asks_first: false, node_error: 'too_old' })[0]).toBe(
+      'Your MetaSync needs an update before it can do this.',
+    );
+    expect(
+      hearLines({
+        ...hear,
+        asks_first: false,
+        node_status: { tracks: 1200, bytes_used: 250 * 1024 * 1024 },
+      })[0],
+    ).toBe('1,200 songs are in, 250 MB.');
+  });
+
+  it('a Hear switch saves itself and shows what the server says then', async () => {
+    answers['GET /api/metasync/hear'] = hear;
+    answers['PUT /api/metasync/hear'] = { ...hear, compute_enabled: true, asks_first: false };
+    render(<MetaSyncSection opened={1} />);
+    await waitFor(() => expect(el('hear-compute').disabled).toBe(false));
+    expect(el('hear-compute').checked).toBe(false);
+    fireEvent.click(el('hear-compute'));
+    await waitFor(() => expect(el('hear-compute').checked).toBe(true));
+    expect(calls.at(-1)).toMatchObject({ method: 'PUT', body: { compute_enabled: true } });
+    // MetaSync hasn't said whether it answers others: nothing to switch yet
+    expect(el('hear-answering').disabled).toBe(true);
   });
 });

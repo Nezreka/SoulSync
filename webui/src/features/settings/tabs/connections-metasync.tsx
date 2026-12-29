@@ -165,7 +165,8 @@ export function hearLines(hear: HearView | null): string[] {
     songs != null && hear.estimated_bytes != null
       ? `${songs.toLocaleString()} songs need about ${hearSize(hear.estimated_bytes)}`
       : '';
-  if (hear.node_error === 'too_old') lines.push('Your MetaSync needs an update before it can do this.');
+  if (hear.node_error === 'too_old')
+    lines.push('Your MetaSync needs an update before it can do this.');
   else if (hear.node_error) lines.push("MetaSync isn't answering right now.");
   else if (hear.node_status?.tracks) {
     const { tracks, bytes_used, data_dir } = hear.node_status;
@@ -601,10 +602,7 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
           </Row>
         </Card>
 
-        <Card
-          title="Hear"
-          hint="Hold your phone up to a song and your own library says what it is"
-        >
+        <Card title="Hear" hint="Hold your phone up to a song and your own library says what it is">
           <Row
             label="Fingerprint my library"
             htmlFor="hear-compute"
