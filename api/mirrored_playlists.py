@@ -505,8 +505,12 @@ def _stamp_track_statuses(database, playlist, viewer=None):
         ids = {i for t in tracks for i in wishlist_ids(t)}
         wishlisted = database.get_wishlisted_ids(
             ids, profile_id=viewer if viewer is not None else playlist.get('profile_id'))
-        for t in tracks:
-            t['status'] = track_status(t, wishlisted)
+        # downloaded, and kept out of the library (#3121). only the owner plays them
+        from core.playlists import apart
+        kept = (apart.among_rows(database, int(playlist.get('profile_id') or 1), tracks)
+                if viewer is None else [False] * len(tracks))
+        for t, is_kept in zip(tracks, kept, strict=True):
+            t['status'] = track_status(t, wishlisted, is_kept)
             # in the library is not on the server playlist (#2235)
             t['server_placement'] = server_placement(t, t['status'])
             _with = parse_extra(t.get('extra_data')).get('server_placement_with')
@@ -821,7 +825,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
         data = request.get_json() or {}
         if not ({'organize_by_playlist', 'quality_profile_id', 'sync_mode', 'rotating',
                  'allow_uncatalogued', 'private_plays', 'curated', 'keep_removed',
-                 'keep_server_edits', 'auto_sync'} & set(data)):
+                 'keep_server_edits', 'auto_sync', 'kept_apart'} & set(data)):
             return jsonify({"error": "No supported preference supplied"}), 400
 
         database = get_database()
@@ -865,6 +869,19 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
                 refusal = _rotation_refusal(playlist)
                 if refusal:
                     return jsonify({"error": refusal}), 400
+
+        # #3121: what it downloads stays out of the library until it's saved
+        from core.playlists import apart
+        kept_apart = None
+        if 'kept_apart' in data:
+            kept_apart = parse_strict_bool(data.get('kept_apart'))
+            if kept_apart is None:
+                return jsonify({"error": "Invalid kept_apart"}), 400
+            refusal = apart.refusal(playlist) if kept_apart else None
+            if refusal:
+                return jsonify({"error": refusal}), 400
+        if organize_by_playlist and (playlist.get('kept_apart') if kept_apart is None else kept_apart):
+            return jsonify({"error": "This playlist is kept out of the library, so its songs can't be linked from there"}), 400
 
         # #2097: search for the tracks no catalogue has by their own text
         allow_uncatalogued = None
@@ -931,6 +948,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             keep_removed=keep_removed,
             keep_server_edits=keep_server_edits,
             auto_sync=auto_sync,
+            kept_apart=kept_apart,
         )
         if allow_uncatalogued is not None and outcome == 'ok':
             from core.playlists import uncatalogued
@@ -960,6 +978,10 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             # the toggle does nothing while the cleaner is off, so it comes on
             # with it. its own dry run setting is left alone
             body["cleaner_turned_on"] = _ensure_cleaner_enabled()
+        if kept_apart is not None and kept_apart != bool(playlist.get('kept_apart')):
+            # off again: its songs come into the library, in the background
+            body["coming_in"] = apart.turned(database, playlist, kept_apart)
+            _invalidate_mirror_sync_fingerprint(playlist_id)
         return jsonify(body)
     except Exception as e:
         logger.error(f"Error updating mirrored playlist preferences: {e}")
@@ -1011,6 +1033,18 @@ def mirrored_playlist_rotation_endpoint(playlist_id):
     except Exception as e:
         logger.error(f"Error reading rotation for playlist {playlist_id}: {e}")
         return jsonify({"error": "Couldn't read rotation"}), 500
+
+
+@bp.route('/api/mirrored-playlists/<int:playlist_id>/apart', methods=['GET'])
+@requires("music.access")
+def mirrored_playlist_apart_endpoint(playlist_id):
+    """a playlist kept out of the library (#3121): how many songs it keeps and
+    how big they are, and why it can't be one"""
+    playlist = _owned_mirrored_playlist(get_database(), playlist_id)
+    if not playlist:
+        return jsonify({"error": "Playlist not found"}), 404
+    from core.playlists import apart
+    return jsonify({"success": True, **apart.about(get_database(), playlist)})
 
 
 @bp.route('/api/mirrored-playlists/<int:playlist_id>/copy-to-request-list', methods=['POST'])

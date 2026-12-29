@@ -344,6 +344,18 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
 
+## Keep a playlist out of the library
+
+For a mix you only want to try, or a playlist that changes every week: turn on **Keep out of the library** in its **Settings**. What it downloads from then on goes into a folder of its own instead of your music folder.
+
+- The songs play from the playlist, in the player on any device and in music apps. They're in no artist, album or song list, and not in your statistics of the library
+- **Add to library** on a song (or **Add all to library** on the playlist's page in the player) brings it in, through the same import as any download. So does liking it, adding it to your wishlist, or having it in a playlist that isn't kept out
+- A song that left the playlist is deleted a day later, unless you added it
+- Plex, Jellyfin and Navidrome don't get these songs, so the playlist there only has what is in your library
+- Turn it off and all of its songs come into the library
+- It goes for that profile's playlist alone: nobody else's profile plays or adds them. Request lists, Liked Songs and playlists with **Organize by playlist** can't be kept out
+- The folder is \`_flows\`, next to SoulSync's databases. The setting \`SOULSYNC_FLOWS_DIR\` in the environment puts it somewhere else
+
 ## Arrange a mirror yourself
 
 A mirror normally is its source: every refresh puts it back in the source's order. Turn on **Arrange it yourself** in a mirrored playlist's **Settings** and it becomes yours to curate, while it still brings in what the source adds.

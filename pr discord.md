@@ -2,11 +2,11 @@
 
 **Skins.** 47 looks for Now Playing on the web, 15 of them a whole player: a desktop from 1995, a pocket player with a click wheel, a stack of hi-fi. Make one and share it on your server.
 
-**Together.** A jukebox where one device plays and everybody picks, guests by link without an account, playlists to share and follow, and a friend's music in your own library (#3121). A catalog opens with the next MetaSync.
+**Together.** A jukebox where one device plays and everybody picks, guests by link without an account, playlists to share and follow, and a friend's music in your own library. A catalog opens with the next MetaSync.
 
-**Music.** DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994). Albums say who made them, you can star anything, and a setlist or a drive becomes a playlist (#3114).
+**Music.** DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994). Albums say who made them, you can star anything, a setlist or a drive becomes a playlist (#3114), and a playlist can stay out of your library (#3121).
 
-**Films and shows start in your language**, with subtitles when you need them. Films that play as they are stay so.
+**Films and shows start in your language**, with subtitles when you need them.
 
 **Anime** is a library of its own, with its own quality and permissions, thanks to @PapaBearDoes.
 

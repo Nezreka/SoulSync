@@ -135,15 +135,20 @@ export function previewRecipe(
   );
 }
 
-/** keep the mix as one playlist that renews with it, or stop that */
+/** keep the mix as one playlist that renews with it, or stop that. ``apart``:
+ *  what it downloads stays out of the library until it's liked or added */
 export function followRecipe(
   recipeId: number,
   follow: boolean,
+  apart = false,
 ): Promise<Result & { playlist_id?: number }> {
   const url = `discover/recipes/${recipeId}/playlist`;
   return readJson(
     follow
-      ? apiClient.post(url, { throwHttpErrors: false })
+      ? apiClient.post(url, {
+          throwHttpErrors: false,
+          ...(apart ? { json: { kept_apart: true } } : {}),
+        })
       : apiClient.delete(url, { throwHttpErrors: false }),
   );
 }
@@ -164,7 +169,7 @@ export function keepRecipe(recipeId: number): Promise<Result & { playlist_id?: n
 
 /** `recipe-keep:12` → ['recipe-keep', 12]; anything else → null. */
 export function recipeVerb(onclick: string): [string, number] | null {
-  const m = /^(recipe-(?:refresh|keep|edit|follow|unfollow|open)):(\d+)$/.exec(onclick);
+  const m = /^(recipe-(?:refresh|keep|edit|follow|try|unfollow|open)):(\d+)$/.exec(onclick);
   return m ? [m[1], Number(m[2])] : null;
 }
 
@@ -219,6 +224,16 @@ export function recipeMix(card: RecipeMixCard): DiscoverMix {
             label: i18nT('discover.recipes.actionFollow', { defaultValue: 'Keep as a playlist' }),
             primary: true,
             onclick: `recipe-follow:${id}`,
+          },
+          {
+            label: i18nT('discover.recipes.actionTry', {
+              defaultValue: 'Playlist outside the library',
+            }),
+            title: i18nT('discover.recipes.actionTryTitle', {
+              defaultValue:
+                'A playlist that renews with the mix. Its downloads stay out of your library until you like or add a song',
+            }),
+            onclick: `recipe-try:${id}`,
           },
         ]),
     {

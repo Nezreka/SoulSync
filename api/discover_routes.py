@@ -3453,8 +3453,9 @@ def refresh_mix_recipe(recipe_id):
 @bp.route('/api/discover/recipes/<int:recipe_id>/playlist', methods=['POST', 'DELETE'])
 @requires("music.discover")
 def follow_mix_recipe(recipe_id):
-    """POST keeps the mix as one playlist that renews with it. DELETE stops
-    that: the playlist stays, with the songs it has now."""
+    """POST keeps the mix as one playlist that renews with it, with
+    ``{"kept_apart": true}`` one whose downloads stay out of the library.
+    DELETE stops that: the playlist stays, with the songs it has now."""
     try:
         from core.personalized import recipe_playlist
         database, pid = get_database(), get_current_profile_id()
@@ -3463,7 +3464,10 @@ def follow_mix_recipe(recipe_id):
             if not playlist_id:
                 return jsonify({"success": False, "error": "this mix has no playlist"}), 404
         else:
-            playlist_id = recipe_playlist.follow(database, pid, recipe_id)
+            asked = request.get_json(silent=True)
+            playlist_id = recipe_playlist.follow(
+                database, pid, recipe_id,
+                kept_apart=isinstance(asked, dict) and asked.get('kept_apart') is True)
             if not playlist_id:
                 return jsonify({"success": False, "error": "nothing to keep yet"}), 400
         return jsonify({"success": True, "playlist_id": playlist_id})

@@ -84,6 +84,8 @@ export interface MirroredPlaylistRow {
    * leaves the playlist. the Expired Download Cleaner does the removing.
    */
   rotating?: boolean;
+  /** what it downloads stays out of the library until it's liked or added (#3121) */
+  kept_apart?: boolean;
   /**
    * find uncatalogued tracks (#2097): a track no catalog has is searched for
    * by this playlist's own artist and title instead of waiting in the pool.
@@ -230,6 +232,8 @@ export type ServerPlacement = 'on_playlist' | 'duplicate' | 'not_on_server';
 
 export type MirroredTrackStatus =
   | 'in_library'
+  /** downloaded, and kept out of the library (#3121) */
+  | 'apart'
   | 'wishlisted'
   | 'needs_match'
   | 'missing'
@@ -601,6 +605,8 @@ export function mirroredPipelineStateWriter(
  */
 export function trackStatusChip(status: MirroredTrackStatus | undefined): string | null {
   switch (status) {
+    case 'apart':
+      return i18nT('sync.mirrored.statusApart', { defaultValue: 'Kept out of the library' });
     case 'wishlisted':
       return i18nT('sync.mirrored.statusWishlisted', { defaultValue: 'Wishlisted' });
     case 'needs_match':
@@ -620,6 +626,7 @@ export interface TrackStatusSegment {
 
 const STRIP_ORDER: MirroredTrackStatus[] = [
   'in_library',
+  'apart',
   'wishlisted',
   'needs_match',
   'missing',
@@ -635,6 +642,8 @@ export function trackStatusSegments(
     switch (status) {
       case 'in_library':
         return i18nT('sync.mirrored.segInLibrary', { defaultValue: 'in library' });
+      case 'apart':
+        return i18nT('sync.mirrored.segApart', { defaultValue: 'kept out of the library' });
       case 'wishlisted':
         return i18nT('sync.mirrored.segWishlisted', { defaultValue: 'wishlisted' });
       case 'needs_match':

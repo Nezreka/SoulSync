@@ -217,6 +217,15 @@ class Ctx:
         self.hide_explicit = _hide_explicit()
         self._lib: Optional[L.Library] = None
         self._friends = None
+        self._apart: Optional[bool] = None
+
+    @property
+    def apart(self) -> bool:
+        """does this profile have songs a playlist keeps out of the library"""
+        if self._apart is None:
+            from core.playlists import apart
+            self._apart = apart.any_kept(self.conn, self.profile_id)
+        return self._apart
 
     @property
     def friends(self):
@@ -1431,7 +1440,7 @@ def _starred_map(ctx) -> Dict[tuple, str]:
                     out.setdefault((L.TRACK, tid), L._iso(r.get("added_at")) or L._iso(time.time()))
             # and the ones you don't own, as the on-the-fly songs they are
             # in a music app (#2753)
-            if any(tid is None for tid, _r in pairs) and (_otf_on(ctx) or ctx.friends.every):
+            if any(tid is None for tid, _r in pairs) and (_otf_on(ctx) or ctx.friends.every or ctx.apart):
                 for k, when in _liked_otf_stars(ctx, p, pairs).items():
                     out.setdefault(k, when)
     except Exception:  # noqa: BLE001 - stars are a nicety on a list
@@ -1883,7 +1892,7 @@ def scrobble(ctx):
                 # settle it as the same listen instead of double-counting (#2433, #2460)
                 _mark_scrobbler(ctx)
                 updated = OTF.record_play(ctx.db, tid, source="scrobble") or otf_row
-                if int(updated.get("play_count") or 0) >= 2:
+                if int(updated.get("play_count") or 0) >= 2 and not _has_a_place(ctx, updated):
                     _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
                 # the listen itself, like an owned song's: listening history,
                 # stats and scrobbling (#2514). no library row yet, so no
@@ -2210,12 +2219,15 @@ def _playable_unowned(ctx, p, rows: List[Dict[str, Any]]) -> List[Tuple[Optional
     """(``register_track`` arguments, its links at a friend's) for the rows you
     don't own, None for one an app isn't shown: with the on-the-fly songs off,
     only what a friend has plays"""
+    from core.playlists import apart
     on = _otf_on(ctx)
-    if not rows or not (on or ctx.friends.every):
+    if not rows or not (on or ctx.friends.every or ctx.apart):
         return [(None, {}) for _ in rows]
     kws = _playlist_rows_otf(ctx, p, rows)
     links = ctx.friends.links([kw or {} for kw in kws])
-    return [(kw if on or there else None, there) for kw, there in zip(kws, links, strict=True)]
+    here = apart.find_each(ctx.db, ctx.profile_id, [kw or {} for kw in kws], clean=ctx.hide_explicit) \
+        if ctx.apart and not on else [None] * len(kws)
+    return [(kw if on or there or own else None, there) for kw, there, own in zip(kws, links, here, strict=True)]
 
 
 def _known_catalogue_album(ctx, otf: Dict[str, Any], song: Dict[str, Any]) -> Dict[str, Any]:
@@ -2431,7 +2443,7 @@ def update_playlist(ctx):
                 gone.append(rows[visible[idx]])
                 up.remove_track(ctx.db, ctx.db.get_mirrored_playlist(p["id"], profile_id=ctx.profile_id),
                                 visible[idx] + 1)
-        if liked and (_otf_on(ctx) or ctx.friends.every):
+        if liked and (_otf_on(ctx) or ctx.friends.every or ctx.apart):
             # a song you don't own taken out of Liked Songs is a heart taken
             # back: the wish it made goes too, as on unstar (#2753)
             kws = [kw for kw in _playlist_rows_otf(ctx, p, gone) if kw]
@@ -3342,6 +3354,27 @@ def _keep_listen_link(ctx, otf_id: int, link) -> None:
 _friend_listens: Dict[Tuple[str, int, int], Tuple[float, str]] = {}
 
 
+def _has_a_place(ctx, row: Dict[str, Any]) -> bool:
+    """a song that plays from a playlist kept out of the library, or from a
+    friend: hearing it twice is no reason to download it"""
+    from core.playlists import apart
+    return bool((ctx.apart and apart.find(ctx.db, ctx.profile_id, row)) or ctx.friends.links([row])[0])
+
+
+def _kept_apart(ctx, otf_id: int) -> Optional[Tuple[Dict[str, Any], str]]:
+    """the song a playlist keeps out of the library, as a file here (#3121)"""
+    from core.playlists import apart
+    from core.subsonic import on_the_fly as OTF
+    row = OTF.get_track(ctx.db, otf_id) if ctx.apart else None
+    found = apart.find(ctx.db, ctx.profile_id, row, clean=ctx.hide_explicit, saved=True) if row else None
+    if not found:
+        return None
+    if _is_initial_play_request() and _counts_at_stream_start(ctx):
+        OTF.record_play(ctx.db, otf_id, source="stream")
+    ms = int(found["duration_ms"] or 0)
+    return {"bitrate": round(int(found["size"] or 0) * 8 / ms) if ms else None, "duration": ms}, found["path"]
+
+
 def _stream_from_friend(ctx, otf_id: int) -> Optional[Response]:
     """the song at a merged friend's, when one has it and is there (#3121)"""
     from core.friends import merged_play
@@ -3437,7 +3470,10 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
 def stream(ctx):
     from core.subsonic import transcode as X
     kind, tid = L.parse_id(_required("id"), L.TRACK, L.OTF)
-    if kind == L.OTF:
+    own = _kept_apart(ctx, tid) if kind == L.OTF else None
+    if own:
+        row, local = own
+    elif kind == L.OTF:
         direct = _stream_from_friend(ctx, tid) or _try_direct_otf_stream(ctx, tid)
         if direct is not None:
             return direct
@@ -3477,7 +3513,10 @@ def stream(ctx):
 @method("download")
 def download(ctx):
     kind, tid = L.parse_id(_required("id"), L.TRACK, L.OTF)
-    if kind == L.OTF:
+    own = _kept_apart(ctx, tid) if kind == L.OTF else None
+    if own:
+        local = own[1]
+    elif kind == L.OTF:
         theirs = _stream_from_friend(ctx, tid)
         if theirs is not None:
             return theirs

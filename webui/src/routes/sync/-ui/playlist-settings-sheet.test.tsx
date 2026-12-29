@@ -37,6 +37,7 @@ function stubPreview(body: object = preview) {
 function renderSheet(over: Partial<MirroredPlaylistRow> = {}, withRotating = true) {
   const onToggleRotating = vi.fn();
   const onToggleUncatalogued = vi.fn();
+  const onToggleApart = vi.fn();
   const row: MirroredPlaylistRow = { id: 7, name: 'Mix', source: 'spotify', ...over };
   render(
     <PlaylistSettingsSheet
@@ -47,16 +48,42 @@ function renderSheet(over: Partial<MirroredPlaylistRow> = {}, withRotating = tru
       onRename={vi.fn()}
       onToggleOrganize={vi.fn()}
       onToggleRotating={withRotating ? onToggleRotating : undefined}
+      onToggleApart={withRotating ? onToggleApart : undefined}
       onToggleUncatalogued={withRotating ? onToggleUncatalogued : undefined}
       onSetSyncMode={vi.fn()}
       onDelete={vi.fn()}
       onClose={vi.fn()}
     />,
   );
-  return { onToggleRotating, onToggleUncatalogued };
+  return { onToggleRotating, onToggleUncatalogued, onToggleApart };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('Keep out of the library', () => {
+  const box = () => screen.getByLabelText('Keep out of the library') as HTMLInputElement;
+
+  it('says what is kept apart, and only asks the tab', async () => {
+    const fetchMock = stubPreview({ on: true, refused: null, songs: 12, bytes: 3 * 1024 ** 3 });
+    const { onToggleApart } = renderSheet({ kept_apart: true });
+    expect(box().checked).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByTestId('apart-holds').textContent).toBe('12 songs kept apart, 3 GB'),
+    );
+    expect(fetchMock).toHaveBeenCalledWith('/api/mirrored-playlists/7/apart');
+    fireEvent.click(box());
+    expect(onToggleApart).toHaveBeenCalledWith(false);
+  });
+
+  it('is not for a request list, and one at a time with its own folder', () => {
+    stubPreview();
+    renderSheet({ is_request_list: true });
+    expect(screen.queryByLabelText('Keep out of the library')).toBeNull();
+    renderSheet({ organize_by_playlist: true });
+    expect(box().disabled).toBe(true);
+    expect(screen.getByText('Turn off “Organize by playlist” first')).toBeTruthy();
+  });
+});
 
 describe('the Rotating row', () => {
   it('shows what has left and what will be removed', async () => {

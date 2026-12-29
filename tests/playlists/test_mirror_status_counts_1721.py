@@ -94,7 +94,7 @@ def test_detail_stamps_every_track_and_the_totals(tmp_path):
 
     assert [t["status"] for t in playlist["tracks"]] == [
         "in_library", "wishlisted", "needs_match", "missing", "unchecked"]
-    assert playlist["status_counts"] == {"in_library": 1, "wishlisted": 1, "needs_match": 1,
+    assert playlist["status_counts"] == {"in_library": 1, "apart": 0, "wishlisted": 1, "needs_match": 1,
                                          "missing": 1, "unchecked": 1}
 
 

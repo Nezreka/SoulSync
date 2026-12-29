@@ -656,22 +656,34 @@ export function DiscoverPage() {
         } else if (rverb === 'recipe-open') {
           modal.close();
           void window.openMirroredPlaylistModal?.(recipeId);
-        } else if (rverb === 'recipe-follow' || rverb === 'recipe-unfollow') {
-          const follow = rverb === 'recipe-follow';
-          void followRecipe(recipeId, follow)
+        } else if (
+          rverb === 'recipe-follow' ||
+          rverb === 'recipe-try' ||
+          rverb === 'recipe-unfollow'
+        ) {
+          const follow = rverb !== 'recipe-unfollow';
+          const apart = rverb === 'recipe-try';
+          void followRecipe(recipeId, follow, apart)
             .then((res) => {
               if (res.success === false) throw new Error(res.error);
               void queryClient.invalidateQueries({ queryKey: ['discover', 'recipes'] });
               toast(
-                follow
-                  ? t('discover.page.nowAPlaylist', {
+                apart
+                  ? t('discover.page.nowAPlaylistApart', {
                       title: mix.title,
-                      defaultValue: '{{title}} is a playlist now, and renews with the mix',
+                      defaultValue:
+                        '{{title}} is a playlist now. Its songs stay out of your library',
                     })
-                  : t('discover.page.playlistLeftAlone', {
-                      title: mix.title,
-                      defaultValue: 'The playlist stays as it is, and {{title}} goes on without it',
-                    }),
+                  : follow
+                    ? t('discover.page.nowAPlaylist', {
+                        title: mix.title,
+                        defaultValue: '{{title}} is a playlist now, and renews with the mix',
+                      })
+                    : t('discover.page.playlistLeftAlone', {
+                        title: mix.title,
+                        defaultValue:
+                          'The playlist stays as it is, and {{title}} goes on without it',
+                      }),
                 'success',
               );
             })

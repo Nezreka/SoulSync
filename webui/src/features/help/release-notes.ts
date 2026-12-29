@@ -83,6 +83,7 @@ export const RELEASES: Release[] = [
       'Who made an album: its players, writers, producers and engineers, what its songs sample and who sampled them. Click a name for everything they worked on. Reviews from CritiqueBrainz are there too (#3114).',
       'A star for any album or artist, in your library or not, with a Favorites tab, and artist pages count down to what is announced: one click gets it on release day (#3114).',
       'Playlist folders in the player, five new looks for covers made from your own album art, and the other editions of an album on its page (#3114).',
+      'Keep a playlist out of the library: what it downloads plays from the playlist alone, in the player and in music apps, and comes into the library when you like or add a song. One that left the playlist is deleted a day later (#3121).',
       'Explore: cities, record labels, producers and years to wander through, closest to what you play first. Every card opens as a mix that plays, and what is close to you is worked out on your own server (#3120).',
       "A friend's music in your own library: for a linked server, their artists, albums and songs you don't have stand between yours with their name on them, also in search, shuffle and music apps. They play from their server and nothing is copied (#3121).",
       'Friends on other servers: make a profile in the player, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
