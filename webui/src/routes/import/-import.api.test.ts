@@ -5,6 +5,7 @@ import { HttpResponse, http, server } from '@/test/msw';
 
 import {
   approveAutoImportResult,
+  lookAtFinishedFolders,
   matchImportAlbum,
   processImportAlbumTrack,
   processImportSingleFile,
@@ -50,6 +51,45 @@ describe('import api', () => {
       });
     }
     spy.mockRestore();
+  });
+
+  it('says how far a clean-up is while it runs, and stops asking when nobody waits (#3159)', async () => {
+    vi.useFakeTimers();
+    const post = vi.spyOn(apiClient, 'post').mockReturnValue({
+      json: async () => ({ success: true, job_id: 'job-3159' }),
+    } as never);
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockReturnValueOnce({
+        json: async () => ({ state: 'running', progress: { done: 3, total: 9 } }),
+      } as never)
+      .mockReturnValue({
+        json: async () => ({
+          state: 'complete',
+          status: 200,
+          result: { success: true, folders: [] },
+        }),
+      } as never);
+    try {
+      const steps: unknown[] = [];
+      const pending = lookAtFinishedFolders({ onStep: (step) => steps.push(step) });
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toEqual([]);
+      expect(steps).toEqual([{ done: 3, total: 9 }]);
+      expect(post.mock.calls[0]![0]).toBe('import/finished/look');
+
+      get.mockClear();
+      const stop = new AbortController();
+      const left = lookAtFinishedFolders({ signal: stop.signal }).catch((e: Error) => e.name);
+      stop.abort();
+      await vi.runAllTimersAsync();
+      await expect(left).resolves.toBe('AbortError');
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+      get.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('polls the accepted job and returns the processing result without resubmitting', async () => {

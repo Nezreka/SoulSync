@@ -1379,6 +1379,10 @@ class AutoImportWorker:
                 m.get('file') for m in data.get('matches') or []
                 if isinstance(m, dict) and m.get('import_status') == 'skipped_owned' and m.get('file')
             )
+            # and what a clean-up of the finished folder left there (#3159)
+            cleanup = data.get('cleanup')
+            if isinstance(cleanup, dict):
+                leftovers.update(k.get('file') for k in cleanup.get('kept') or [] if isinstance(k, dict))
         except (ValueError, TypeError, AttributeError):
             return False
         return bool(leftovers) and current <= leftovers

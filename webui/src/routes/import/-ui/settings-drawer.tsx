@@ -21,9 +21,12 @@ import { getErrorMessage } from './import-shared';
 export function SettingsDrawer({
   open,
   onOpenChange,
+  onCleanup,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** go over what finished before the switch was on */
+  onCleanup?: () => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -171,6 +174,11 @@ export function SettingsDrawer({
                     "Once every track in a folder was imported or is already in your library, remove the folder from the import folder. Anything that isn't music or release extras (cover, cue, log) keeps it there.",
                 })}
               </div>
+              {onCleanup ? (
+                <Button variant="ghost" size="sm" onClick={onCleanup}>
+                  {t('import.cleanup.open', { defaultValue: 'Clean up finished folders…' })}
+                </Button>
+              ) : null}
             </div>
             <div className={styles.settingControl}>
               <Switch
