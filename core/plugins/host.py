@@ -1,344 +1,375 @@
-"""Process-isolated plugin host: subprocess lifecycle, filtered env, 60s idle
-auto-kill, timeout watchdog, strict return schema validation, Safe Mode,
-single-call ephemeral user_token mint/revoke, and 3-strikes auto-disable."""
+"""the processes plugins run in.
+
+each plugin gets one for what somebody waits for and, when it needs them, others
+for downloads and for what it does by itself (events, its schedule), so a
+download doesn't hold its rows on a page. started when it's first asked something, ended after a
+minute without work.
+
+a plugin that crashes, hangs, takes too much memory or answers something it
+can't mean is broken: three times in a row and it's switched off. one that says
+why it can't do something (``ctx.Stop``) isn't.
+
+nothing here is a cage (core/plugins/runner.py says why). the limits keep a bad
+plugin from taking the server along.
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple
 
+from core import child_processes
 from core.plugins import store
 from utils.logging_config import get_logger
 
-logger = get_logger("plugins.host")
+logger = get_logger("plugins")
 
-IDLE_TIMEOUT_SECONDS = 60.0
-DEFAULT_CALL_TIMEOUT_SECONDS = 15.0
+IDLE_S = 60.0
+START_S = 20.0
+MEMORY_MB = 256
+MOST = 4 * 1024 * 1024 + 4096       # bytes in one line from a plugin
+LOG_LINES = 200
+# what somebody waits for, a download, and what it does by itself: one doesn't hold the other
+QUICK, LONG, ASIDE = "quick", "long", "aside"
 
-# Whitelisted environment variables passed to plugin child processes (NO host secrets!)
-_SAFE_ENV_KEYS = (
-    "PATH",
-    "SYSTEMROOT",
-    "WINDIR",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "LANG",
-    "LC_ALL",
-    "PYTHONIOENCODING",
-    "PYTHONUTF8",
-)
+# what it gets to know of the server's surroundings. no key and no path of ours
+_ENVIRONMENT = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ",
+                "LD_LIBRARY_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY",
+                "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
+
+_RUNNER = Path(__file__).with_name("runner.py")
 
 
-class PluginError(Exception):
-    """Expected user/domain error returned by a plugin (no strike)."""
+class Stopped(Exception):  # noqa: N818
+    """the plugin says it can't, and why. meant for the person"""
 
 
-class BrokenPluginError(Exception):
-    """Unexpected crash, timeout, or schema violation (counts toward 3-strikes)."""
+class Broken(Exception):  # noqa: N818
+    """it crashed, hung, or answered nonsense"""
 
 
-class SafeModeError(PluginError):
-    """Raised when SOULSYNC_SAFE_MODE=true disables all plugin execution."""
+class Off(Stopped):
+    """plugins are off, or this one is"""
 
 
-def is_safe_mode() -> bool:
-    return os.environ.get("SOULSYNC_SAFE_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+class Busy(Stopped):
+    """it's still working on something else"""
 
 
-def build_filtered_env(repo_root: Optional[Path] = None) -> Dict[str, str]:
-    """Return a minimal, secret-free environment dictionary for a plugin worker."""
-    env = {k: os.environ[k] for k in _SAFE_ENV_KEYS if k in os.environ}
-    env["PYTHONUNBUFFERED"] = "1"
-    env["PYTHONUTF8"] = "1"
-    root = repo_root or Path(__file__).resolve().parents[2]
-    env["PYTHONPATH"] = str(root)
+def safe_mode() -> bool:
+    """no plugin runs at all: the switch in settings, or SOULSYNC_SAFE_MODE when
+    the settings can't be reached"""
+    if os.environ.get("SOULSYNC_SAFE_MODE", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    try:
+        from core.settings import config_manager
+        return bool(config_manager.get("plugins.safe_mode", False))
+    except Exception:  # noqa: BLE001 - no settings: a script, a test
+        return False
+
+
+# ── what they said ───────────────────────────────────────────────────────
+
+_LOGS: Dict[str, Deque[Dict[str, Any]]] = {}
+
+
+def note(ident: str, text: str, level: str = "info") -> None:
+    line = str(text).rstrip()[:500]
+    if not line:
+        return
+    _LOGS.setdefault(ident, deque(maxlen=LOG_LINES)).append({"at": time.time(), "level": level, "text": line})
+    # its own words are for its own log: a chatty one would fill the server's
+    if level == "error":
+        logger.warning("plugin %s: %s", ident, line)
+
+
+def log(ident: str) -> List[Dict[str, Any]]:
+    return list(_LOGS.get(ident, ()))
+
+
+def forget_log(ident: str) -> None:
+    _LOGS.pop(ident, None)
+
+
+# ── one process ──────────────────────────────────────────────────────────
+
+def _environment(data: Path) -> Dict[str, str]:
+    env = {k: os.environ[k] for k in _ENVIRONMENT if k in os.environ}
+    home = str(data)
+    env.update({name: home for name in ("HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR")})
+    env[child_processes.SERVER] = str(os.getpid())
     return env
 
 
-def validate_return_schema(action: str, result: Any) -> Any:
-    """Strict host-side return schema check so plugins cannot inject arbitrary payloads."""
-    if action.startswith("ui."):
-        if not isinstance(result, Mapping):
-            raise BrokenPluginError(f"{action} must return an object")
-        sections = result.get("sections")
-        if sections is not None:
-            if not isinstance(sections, list):
-                raise BrokenPluginError(f"{action}.sections must be a list")
-            for idx, sec in enumerate(sections):
-                if not isinstance(sec, Mapping) or not isinstance(sec.get("title"), str):
-                    raise BrokenPluginError(f"{action}.sections[{idx}] must be an object with string 'title'")
-                items = sec.get("items")
-                if items is not None and not isinstance(items, list):
-                    raise BrokenPluginError(f"{action}.sections[{idx}].items must be a list")
-        return dict(result)
-    if action == "search":
-        if not isinstance(result, Mapping) or not isinstance(result.get("items"), list):
-            raise BrokenPluginError("search must return {'items': [...]}")
-        return dict(result)
-    if action == "download_source.search":
-        if not isinstance(result, Mapping) or not isinstance(result.get("candidates"), list):
-            raise BrokenPluginError("download_source.search must return {'candidates': [...]}")
-        return dict(result)
-    if action == "playlist_importer.import":
-        if not isinstance(result, Mapping) or not isinstance(result.get("tracks"), list):
-            raise BrokenPluginError("playlist_importer.import must return {'tracks': [...]}")
-        return dict(result)
-    if not isinstance(result, (dict, list, str, int, float, bool, type(None))):
-        raise BrokenPluginError(f"Unsupported return type from plugin: {type(result).__name__}")
-    return result
-
-
-class _PluginWorker:
-    def __init__(self, plugin_id: str, plugin_dir: Path, entry: str, repo_root: Path):
-        self.plugin_id = plugin_id
-        self.plugin_dir = plugin_dir
-        self.entry = entry
-        self.repo_root = repo_root
+class _Process:
+    def __init__(self, plugin: Mapping[str, Any]) -> None:
+        self.ident = plugin["id"]
+        self.changed_at = plugin["changed_at"]
         self.lock = threading.Lock()
-        self.proc: Optional[subprocess.Popen[str]] = None
-        self.last_used = time.monotonic()
+        self.used_at = time.monotonic()
+        self.over = False
+        self._proc: Optional[subprocess.Popen] = None
+        self._lines: "queue.Queue[Optional[bytes]]" = queue.Queue()
+        self._folder, self._data = store.folder(self.ident), store.data_folder(self.ident)
 
-    def _start_locked(self, timeout: float) -> None:
-        if self.proc is not None and self.proc.poll() is None:
-            return
-        runner_path = self.repo_root / "core" / "plugins" / "runner.py"
-        self.proc = subprocess.Popen(
-            [sys.executable, str(runner_path), str(self.plugin_dir), self.entry],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            env=build_filtered_env(self.repo_root),
-            bufsize=1,
-        )
-        line = self._readline_with_timeout(timeout)
-        if not line:
-            self.kill_locked()
-            raise BrokenPluginError(f"Plugin {self.plugin_id} exited during startup")
+    def _start(self) -> None:
+        if not (self._folder / "main.py").is_file():
+            raise Broken("its files are gone. Install it again")
+        self._data.mkdir(parents=True, exist_ok=True)
+        extra: Dict[str, Any] = {}
+        if os.name == "nt":
+            extra["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            ready_msg = json.loads(line)
-        except ValueError as exc:
-            self.kill_locked()
-            raise BrokenPluginError(f"Plugin {self.plugin_id} emitted non-JSON startup line") from exc
-        if not ready_msg.get("ready"):
-            self.kill_locked()
-            raise BrokenPluginError(f"Plugin {self.plugin_id} failed startup: {ready_msg.get('error')}")
+            proc = subprocess.Popen(  # noqa: S603 - our own interpreter and runner
+                [sys.executable, "-I", "-B", "-X", "utf8", str(_RUNNER), str(self._folder), str(self._data)],
+                cwd=str(self._data), env=_environment(self._data), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, **extra)
+        except OSError as exc:      # no memory, no processes left: not its fault
+            raise Stopped(f"It can't be started right now: {exc}") from None
+        child_processes.goes_first(proc.pid)
+        self._proc, self._lines = proc, queue.Queue()
+        threading.Thread(target=self._read, args=(proc, self._lines), daemon=True, name="plugin-answers").start()
+        threading.Thread(target=self._listen, args=(proc,), daemon=True, name="plugin-log").start()
+        ready = self._next(time.monotonic() + START_S)
+        if not ready.get("ready"):
+            raise Broken(f"it doesn't start: {str(ready.get('error') or '')[:300]}")
 
-    def _readline_with_timeout(self, timeout: float) -> Optional[str]:
-        assert self.proc is not None and self.proc.stdout is not None
-        box: Dict[str, Any] = {"line": None}
+    @staticmethod
+    def _read(proc: subprocess.Popen, lines: "queue.Queue[Optional[bytes]]") -> None:
+        try:
+            while True:
+                line = proc.stdout.readline(MOST + 1)
+                if not line:
+                    break
+                lines.put(line)
+                if len(line) > MOST:
+                    break
+        except (OSError, ValueError):
+            pass
+        lines.put(None)
 
-        def _reader() -> None:
+    def _listen(self, proc: subprocess.Popen) -> None:
+        try:
+            while line := proc.stderr.readline(2000):
+                note(self.ident, line.decode("utf-8", "replace"))
+        except (OSError, ValueError):
+            pass
+
+    def _memory_mb(self) -> float:
+        try:
+            import psutil
+            me = psutil.Process(self._proc.pid)
+            return sum(p.memory_info().rss for p in [me, *me.children(recursive=True)]) / (1024 * 1024)
+        except Exception:  # noqa: BLE001 - gone, or no psutil: nothing to measure
+            return 0.0
+
+    def _next(self, until: float) -> Dict[str, Any]:
+        while True:
+            left = until - time.monotonic()
+            if left <= 0:
+                raise Broken("it took too long")
             try:
-                box["line"] = self.proc.stdout.readline()  # type: ignore[union-attr]
-            except Exception:  # noqa: BLE001
-                box["line"] = None
-
-        t = threading.Thread(target=_reader, daemon=True)
-        t.start()
-        t.join(timeout=timeout)
-        if t.is_alive():
-            self.kill_locked()
-            raise BrokenPluginError(f"Plugin {self.plugin_id} timed out after {timeout:.1f}s")
-        return box["line"]
-
-    def call(self, action: str, payload: Mapping[str, Any], ctx: Mapping[str, Any], timeout: float) -> Any:
-        with self.lock:
-            self._start_locked(timeout)
-            assert self.proc is not None and self.proc.stdin is not None
-            req_id = uuid.uuid4().hex
-            wire = json.dumps({"id": req_id, "action": action, "payload": dict(payload), "ctx": dict(ctx)})
+                line = self._lines.get(timeout=min(0.5, left))
+            except queue.Empty:
+                if self._memory_mb() > MEMORY_MB:
+                    raise Broken(f"it took more than {MEMORY_MB} MB of memory") from None
+                continue
+            if self.over:
+                raise Off("Plugins were switched off")
+            if line is None:
+                raise Broken("it crashed")
+            if len(line) > MOST:
+                raise Broken("it answered too much")
             try:
-                self.proc.stdin.write(wire + "\n")
-                self.proc.stdin.flush()
-            except OSError as exc:
-                self.kill_locked()
-                raise BrokenPluginError(f"Plugin {self.plugin_id} pipe broken: {exc}") from exc
+                out = json.loads(line)
+            except ValueError:
+                raise Broken("it answered something that can't be read") from None
+            if not isinstance(out, dict):
+                raise Broken("it answered something that can't be read")
+            return out
 
-            raw = self._readline_with_timeout(timeout)
-            self.last_used = time.monotonic()
-            if not raw:
-                self.kill_locked()
-                raise BrokenPluginError(f"Plugin {self.plugin_id} crashed while handling {action}")
-            try:
-                resp = json.loads(raw)
-            except ValueError as exc:
-                self.kill_locked()
-                raise BrokenPluginError(f"Plugin {self.plugin_id} returned invalid JSON") from exc
+    def _say(self, what: Mapping[str, Any]) -> None:
+        try:
+            self._proc.stdin.write(json.dumps(what).encode("ascii") + b"\n")
+            self._proc.stdin.flush()
+        except (OSError, ValueError, AttributeError):
+            raise (Off("Plugins were switched off") if self.over else Broken("it crashed")) from None
 
-            if not resp.get("ok"):
-                err = str(resp.get("error") or "Unknown plugin error")
-                if resp.get("error_kind") == "plugin_error":
-                    raise PluginError(err)
-                raise BrokenPluginError(err)
-            return validate_return_schema(action, resp.get("result"))
+    def ask(self, do: str, args: List[Any], context: Mapping[str, Any], seconds: float,
+            answer: Callable[[str, Dict[str, Any]], Any]) -> Any:
+        """with ``lock`` held"""
+        # a pipe that is full and never read would hold us for good
+        guard = threading.Timer(seconds + START_S + 5, self.end)
+        guard.daemon = True
+        guard.start()
+        try:
+            if self._proc is None or self._proc.poll() is not None:
+                self._start()
+            until, call = time.monotonic() + seconds, uuid.uuid4().hex
+            self._say({"id": call, "do": do, "args": args, **context})
+            while True:
+                got = self._next(until)
+                if got.get("id") != call:
+                    raise Broken("it answered something nobody asked")
+                if "ask" in got:
+                    self._say(answer(str(got["ask"]), got.get("args") if isinstance(got.get("args"), dict) else {}))
+                    continue
+                if got.get("ok"):
+                    return got.get("result")
+                if "stop" in got:
+                    raise Stopped(str(got["stop"])[:500] or "It can't do that")
+                raise Broken(str(got.get("error") or "it broke")[:500])
+        except Broken:
+            self.end()
+            raise
+        finally:
+            guard.cancel()
+            self.used_at = time.monotonic()
 
-    def kill_locked(self) -> None:
-        proc = self.proc
-        self.proc = None
+    def end(self) -> None:
+        """this process and what it started, nothing else"""
+        proc, self._proc = self._proc, None
         if proc is None:
             return
         try:
-            proc.kill()
-            proc.wait(timeout=2)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Plugin worker %s kill cleanup error: %s", self.plugin_id, exc)
-
-    def kill(self) -> None:
-        with self.lock:
-            self.kill_locked()
-
-
-class PluginHost:
-    """Manages isolated plugin worker subprocesses, idle eviction, and strike tracking."""
-
-    def __init__(
-        self,
-        *,
-        idle_timeout_seconds: float = IDLE_TIMEOUT_SECONDS,
-        call_timeout_seconds: float = DEFAULT_CALL_TIMEOUT_SECONDS,
-        repo_root: Optional[Path] = None,
-    ) -> None:
-        self.idle_timeout_seconds = float(idle_timeout_seconds)
-        self.call_timeout_seconds = float(call_timeout_seconds)
-        self.repo_root = repo_root or Path(__file__).resolve().parents[2]
-        self._lock = threading.Lock()
-        self._workers: Dict[str, _PluginWorker] = {}
-        self._reaper_started = False
-
-    def _ensure_reaper_locked(self) -> None:
-        if self._reaper_started:
-            return
-        self._reaper_started = True
-
-        def _reaper_loop() -> None:
-            interval = max(1.0, min(15.0, self.idle_timeout_seconds / 4.0))
-            while True:
-                time.sleep(interval)
-                try:
-                    self.sweep_idle()
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug("Plugin idle reaper error: %s", exc)
-
-        threading.Thread(target=_reaper_loop, daemon=True, name="plugin-idle-reaper").start()
-
-    def _get_worker(self, worker_key: str, plugin_id: str, plugin_dir: Path, entry: str) -> _PluginWorker:
-        with self._lock:
-            self._ensure_reaper_locked()
-            worker = self._workers.get(worker_key)
-            if worker is None or worker.plugin_dir != plugin_dir or worker.entry != entry:
-                if worker is not None:
-                    worker.kill()
-                worker = _PluginWorker(plugin_id, plugin_dir, entry, self.repo_root)
-                self._workers[worker_key] = worker
-            return worker
-
-    def sweep_idle(self, *, now_monotonic: Optional[float] = None) -> int:
-        """Auto-kill workers that have been idle longer than ``idle_timeout_seconds``."""
-        now = time.monotonic() if now_monotonic is None else float(now_monotonic)
-        killed = 0
-        with self._lock:
-            stale_keys = [
-                k for k, w in self._workers.items()
-                if (now - w.last_used) >= self.idle_timeout_seconds
-            ]
-            for k in stale_keys:
-                worker = self._workers.pop(k)
-                worker.kill()
-                killed += 1
-        return killed
-
-    def stop_plugin(self, plugin_id: str) -> None:
-        with self._lock:
-            for key in [k for k in self._workers if k == plugin_id or k.startswith(f"{plugin_id}:")]:
-                self._workers.pop(key).kill()
-
-    def stop_all(self) -> None:
-        with self._lock:
-            for worker in self._workers.values():
-                worker.kill()
-            self._workers.clear()
-
-    def invoke(
-        self,
-        db: Any,
-        plugin_id: str,
-        action: str,
-        payload: Optional[Mapping[str, Any]] = None,
-        *,
-        profile_id: str = "default",
-        timeout: Optional[float] = None,
-        staging: bool = False,
-        plugin_dir_override: Optional[Path] = None,
-        entry_override: Optional[str] = None,
-        permissions_override: Optional[list[str]] = None,
-    ) -> Any:
-        """Invoke a plugin action inside its isolated subprocess.
-
-        * Enforces Safe Mode (``SOULSYNC_SAFE_MODE=true``).
-        * Mints a single-call least-privilege ``user_token`` and revokes it in ``finally``.
-        * When ``staging=False``, counts ``BrokenPluginError`` toward 3-strikes auto-disable.
-        * When ``staging=True`` (used by ``test_plugin``), never modifies production strikes.
-        """
-        if is_safe_mode():
-            raise SafeModeError("Plugins are disabled while SOULSYNC_SAFE_MODE=true")
-
-        if staging and plugin_dir_override is not None:
-            plugin_dir = Path(plugin_dir_override)
-            entry = entry_override or "main.py"
-            scopes = list(permissions_override or ())
-            admin_settings: Dict[str, Any] = {}
-            user_settings: Dict[str, Any] = {}
-        else:
-            rec = store.get_plugin(db, plugin_id)
-            if not rec:
-                raise PluginError(f"Plugin {plugin_id!r} is not installed")
-            if not staging and (not rec["enabled"] or rec["broken"]):
-                raise PluginError(f"Plugin {plugin_id!r} is disabled")
-            plugin_dir = Path(rec["install_dir"])
-            entry = str(rec["manifest"].get("entry") or "main.py")
-            scopes = list(rec["manifest"].get("permissions") or ())
-            admin_settings = store.load_admin_settings(db, plugin_id)
-            user_settings = store.load_user_settings(db, plugin_id, profile_id)
-
-        token_raw, token_hash = store.mint_ephemeral_user_token(db, plugin_id, profile_id, scopes)
-        worker_key = f"{plugin_id}:staging" if staging else plugin_id
-        worker = self._get_worker(worker_key, plugin_id, plugin_dir, entry)
-        ctx = {
-            "plugin_id": plugin_id,
-            "profile_id": str(profile_id),
-            "user_token": token_raw,
-            "scopes": scopes,
-            "settings": admin_settings,
-            "user_settings": user_settings,
-            "staging": staging,
-        }
+            import psutil
+            for child in psutil.Process(proc.pid).children(recursive=True):
+                child.kill()
+        except Exception:  # noqa: BLE001 - it's gone already, or there's no psutil
+            logger.debug("plugin %s: nothing else to end", self.ident)
         try:
-            result = worker.call(action, payload or {}, ctx, timeout or self.call_timeout_seconds)
-            if not staging:
-                store.reset_strikes(db, plugin_id)
-            return result
-        except BrokenPluginError as exc:
-            if not staging:
-                store.record_broken_strike(db, plugin_id, str(exc))
-            raise
-        finally:
-            store.revoke_ephemeral_user_token(db, token_hash)
-            if staging:
-                self.stop_plugin(worker_key)
+            proc.kill()
+            proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            logger.debug("plugin %s: its process didn't end", self.ident)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                pipe.close()
+            except OSError:
+                pass
 
 
-_default_host = PluginHost()
+# ── all of them ──────────────────────────────────────────────────────────
+
+_LOCK = threading.Lock()            # guards the table alone, never held while a plugin works
+_PROCESSES: Dict[Tuple[str, str], _Process] = {}
+_REAPER: Optional[threading.Timer] = None
 
 
-def get_plugin_host() -> PluginHost:
-    return _default_host
+def _process(plugin: Mapping[str, Any], lane: str) -> _Process:
+    old = None
+    with _LOCK:
+        now = _PROCESSES.get((plugin["id"], lane))
+        if now is None or now.changed_at != plugin["changed_at"]:
+            old, now = now, _Process(plugin)
+            _PROCESSES[(plugin["id"], lane)] = now
+        _arm()
+    if old is not None:
+        _let_go([old])
+    return now
+
+
+def _let_go(them: List[_Process]) -> None:
+    for one in them:
+        one.over = True
+        one.end()
+
+
+def _arm() -> None:
+    global _REAPER
+    if _REAPER is None and _PROCESSES:
+        _REAPER = threading.Timer(max(1.0, IDLE_S / 4), _reap)
+        _REAPER.daemon = True
+        _REAPER.start()
+
+
+def _reap() -> None:
+    global _REAPER
+    idle = []
+    with _LOCK:
+        _REAPER = None
+        for key, one in list(_PROCESSES.items()):
+            # a held lock is a plugin at work
+            if time.monotonic() - one.used_at >= IDLE_S and one.lock.acquire(blocking=False):
+                one.lock.release()
+                idle.append(_PROCESSES.pop(key))
+        _arm()
+    _let_go(idle)
+
+
+def stop(ident: str, lane: Optional[str] = None) -> None:
+    """switched off, updated or deleted: what it's doing ends now. ``lane``: only
+    that, for a download somebody cancelled"""
+    with _LOCK:
+        them = [_PROCESSES.pop(k) for k in list(_PROCESSES) if k[0] == ident and lane in (None, k[1])]
+    _let_go(them)
+
+
+def stop_all() -> None:
+    with _LOCK:
+        them = list(_PROCESSES.values())
+        _PROCESSES.clear()
+    _let_go(them)
+
+
+def running() -> List[str]:
+    with _LOCK:
+        return sorted({k[0] for k in _PROCESSES})
+
+
+def call(db: Any, plugin: Mapping[str, Any], do: str, args: List[Any], *, profile: int, seconds: float,
+         check: Callable[[Any], Any] = lambda out: out, lane: str = QUICK, trial: bool = False) -> Any:
+    """ask a plugin something and wait for it. ``check`` reads its answer and
+    raises ``Broken`` when that isn't what this is about. ``trial``: from its
+    author, who may run one that is off, and whose mistakes don't count"""
+    if safe_mode():
+        raise Off("Plugins are switched off on this server")
+    ident, name = plugin["id"], plugin["manifest"]["name"]
+    until = time.monotonic() + seconds
+    while True:
+        process = _process(plugin, "trial" if trial else lane)
+        if not process.lock.acquire(timeout=max(0.0, until - time.monotonic())):
+            raise Busy(f"{name} is busy")
+        # as it is now: it may have been switched off while this waited
+        now = store.get(db, ident)
+        if now is None or not (trial or now["is_on"]):
+            process.lock.release()
+            raise Off(f"{name} is switched off")
+        if process.over or process.changed_at != now["changed_at"]:
+            process.lock.release()          # it was idle, or updated: a new one
+            plugin = now
+            continue
+        break
+    try:
+        out = check(process.ask(do, args, _context(db, now, profile), seconds,
+                                lambda what, more: _answer(db, now, profile, what, more)))
+    except Broken as exc:
+        note(ident, f"{do}: {exc}", "error")
+        if not trial and store.strike(db, ident, str(exc)):
+            note(ident, f"switched off: it broke {store.STRIKES} times in a row", "error")
+            stop(ident)
+        raise
+    finally:
+        process.lock.release()
+    if not trial:
+        store.fine(db, now)
+    return out
+
+
+def _context(db: Any, plugin: Mapping[str, Any], profile: int) -> Dict[str, Any]:
+    return {"settings": store.settings(db, plugin), "mine": store.settings(db, plugin, profile) if profile else {},
+            "profile": int(profile)}
+
+
+def _answer(db: Any, plugin: Mapping[str, Any], profile: int, what: str, more: Dict[str, Any]) -> Dict[str, Any]:
+    from core.plugins import asks
+    return asks.answer(db, plugin, profile, what, more)

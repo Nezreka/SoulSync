@@ -1,237 +1,326 @@
-"""2-step GitHub URL / zipball plugin installer with strict archive hygiene,
-capability diffing, and atomic folder swap."""
+"""getting a plugin in, in two steps: look at it, then say yes.
+
+``look`` downloads it once and keeps what it saw for a quarter of an hour.
+``install`` takes exactly those bytes, so nobody says yes to one thing and gets
+another. from github it's a release, or the newest commit of a repo that has
+none, and that is what stays installed until somebody presses update.
+"""
 
 from __future__ import annotations
 
+import ast
 import io
-import json
 import os
+import re
 import shutil
-import tempfile
+import threading
+import time
+import uuid
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from core.plugins import store
-from core.plugins.manifest import ManifestError, PluginManifest, validate_manifest
+import requests
 
-MAX_ARCHIVE_FILES = 500
-MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024  # 20 MB
+from core.plugins import host, store
+from core.plugins import manifest as M
+from utils.logging_config import get_logger
+
+logger = get_logger("plugins.installer")
+
+MOST_FILES = 2000
+MOST_BYTES = 40 * 1024 * 1024       # unpacked
+MOST_ZIP = 20 * 1024 * 1024
+KEPT_S = 15 * 60
+DAY_S = 24 * 3600
+
+_REPO = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
+_SHORT = re.compile(r"([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})")
+_FILE = re.compile(r"[A-Za-z0-9_+@()\[\]=,~ .-]{1,120}")
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)), *(f"lpt{n}" for n in range(1, 10))}
 
 
 class InstallError(ValueError):
-    """Raised when a plugin archive fails safety or manifest checks."""
+    """it can't be installed. the text says why"""
 
 
-def _normalize_zip_members(zf: zipfile.ZipFile) -> Tuple[List[Tuple[zipfile.ZipInfo, str]], int]:
-    """Validate every member of a zip archive for count, uncompressed size,
-    symlinks, and path traversal, stripping an optional single GitHub top-level
-    wrapper directory."""
-    infos = [i for i in zf.infolist() if not i.is_dir()]
-    if len(infos) == 0:
-        raise InstallError("Plugin archive is empty")
-    if len(infos) > MAX_ARCHIVE_FILES:
-        raise InstallError(f"Plugin archive exceeds {MAX_ARCHIVE_FILES} files ({len(infos)})")
+# ── reading a zip nobody here made ───────────────────────────────────────
 
-    total_bytes = 0
-    raw_names: List[Tuple[zipfile.ZipInfo, List[str]]] = []
-    for info in infos:
-        # Reject symlinks (UNIX mode 0120000)
-        mode = info.external_attr >> 16
-        if (mode & 0o170000) == 0o120000:
-            raise InstallError(f"Archive contains forbidden symlink: {info.filename}")
-        norm = info.filename.replace("\\", "/")
-        if norm.startswith("/") or ":" in norm.split("/")[0]:
-            raise InstallError(f"Archive contains absolute path: {info.filename}")
-        parts = [p for p in norm.split("/") if p]
-        if not parts or any(p in (".", "..") for p in parts):
-            raise InstallError(f"Archive contains path traversal: {info.filename}")
-        total_bytes += int(info.file_size)
-        if total_bytes > MAX_UNCOMPRESSED_BYTES:
-            raise InstallError(f"Plugin archive exceeds 20 MB uncompressed limit ({total_bytes} bytes)")
-        raw_names.append((info, parts))
-
-    # Strip common GitHub zipball top-level folder if plugin.json is nested one level down
-    first_segments = {parts[0] for _, parts in raw_names}
-    has_root_manifest = any(parts == ["plugin.json"] for _, parts in raw_names)
-    strip_prefix = len(first_segments) == 1 and not has_root_manifest and all(len(p) >= 2 for _, p in raw_names)
-
-    members: List[Tuple[zipfile.ZipInfo, str]] = []
-    for info, parts in raw_names:
-        rel_parts = parts[1:] if strip_prefix else parts
-        rel = "/".join(rel_parts)
-        members.append((info, rel))
-    return members, total_bytes
+def _path(name: str) -> Tuple[str, ...]:
+    parts = tuple(p for p in name.replace("\\", "/").split("/") if p)
+    fine = parts and not name.startswith(("/", "\\")) and all(
+        _FILE.fullmatch(p) and not p.endswith((".", " ")) and p.split(".")[0].lower() not in _RESERVED for p in parts)
+    if not fine:
+        raise InstallError(f"The file has a name in it that can't be used here: {name[:80]!r}")
+    return parts
 
 
-def inspect_archive(
-    zip_bytes: bytes,
-    *,
-    db: Any = None,
-    host_features: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
-    """Step 1 of 2-step install: inspect archive safety, validate manifest,
-    and compute capability diff against any currently installed version."""
+def unpack(raw: bytes) -> Dict[str, bytes]:
+    """{path: content}, without the folder github puts around everything"""
     try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
-    except zipfile.BadZipFile as exc:
-        raise InstallError("Invalid ZIP archive") from exc
-
-    with zf:
-        members, total_bytes = _normalize_zip_members(zf)
-        by_rel = {rel: info for info, rel in members}
-        if "plugin.json" not in by_rel:
-            raise InstallError("Archive missing plugin.json")
-        try:
-            manifest_raw = json.loads(zf.read(by_rel["plugin.json"]).decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
-            raise InstallError(f"Unreadable plugin.json: {exc}") from exc
-        try:
-            manifest = validate_manifest(manifest_raw, host_features=host_features)
-        except ManifestError as exc:
-            raise InstallError(str(exc)) from exc
-        if manifest.entry not in by_rel:
-            raise InstallError(f"Manifest entry {manifest.entry!r} not found in archive")
-
-    existing = store.get_plugin(db, manifest.id) if db is not None else None
-    old_caps = set((existing or {}).get("manifest", {}).get("capabilities") or ())
-    new_caps = set(manifest.capabilities)
-    return {
-        "manifest": manifest.to_dict(),
-        "file_count": len(members),
-        "uncompressed_bytes": total_bytes,
-        "already_installed": existing is not None,
-        "installed_version": existing["version"] if existing else None,
-        "capability_diff": {
-            "added": sorted(new_caps - old_caps),
-            "removed": sorted(old_caps - new_caps),
-            "unchanged": sorted(new_caps & old_caps),
-        },
-    }
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise InstallError("That isn't a zip file") from None
+    with archive:
+        infos = [i for i in archive.infolist() if not i.is_dir()]
+        if len(infos) > MOST_FILES:
+            raise InstallError(f"There are more than {MOST_FILES} files in it")
+        if any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in infos):
+            raise InstallError("There is a link in it, only files are taken")
+        named = [(i, _path(i.filename)) for i in infos]
+        around = {p[0] for _, p in named}
+        if len(around) == 1 and all(len(p) > 1 for _, p in named):
+            named = [(i, p[1:]) for i, p in named]
+        out: Dict[str, bytes] = {}
+        taken: set = set()
+        total = 0
+        for info, parts in named:
+            # the size a zip states is only what it states
+            try:
+                with archive.open(info) as f:
+                    content = f.read(MOST_BYTES - total + 1)
+            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError):
+                raise InstallError(f"{'/'.join(parts)} in it can't be read") from None
+            total += len(content)
+            if total > MOST_BYTES:
+                raise InstallError(f"Unpacked it's more than {MOST_BYTES // (1024 * 1024)} MB")
+            path = "/".join(parts)
+            # windows and macs don't tell A.py from a.py
+            if path.lower() in taken:
+                raise InstallError(f"{path} is in it twice")
+            taken.add(path.lower())
+            out[path] = content
+    return out
 
 
-def install_from_archive(
-    db: Any,
-    plugins_root: Path | str,
-    zip_bytes: bytes,
-    *,
-    source_url: Optional[str] = None,
-    host_features: Optional[Iterable[str]] = None,
-    enable: bool = False,
-) -> Dict[str, Any]:
-    """Step 2 of 2-step install: extract into staging directory and perform an
-    atomic folder swap into ``<plugins_root>/<plugin_id>``."""
-    info_summary = inspect_archive(zip_bytes, db=db, host_features=host_features)
-    manifest = validate_manifest(info_summary["manifest"], host_features=host_features)
-
-    root = Path(plugins_root).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    target_dir = (root / manifest.id).resolve()
-    if target_dir.parent != root:
-        raise InstallError("Invalid plugin install target")
-
-    staging_dir = Path(tempfile.mkdtemp(prefix=f".staging_{manifest.id}_", dir=str(root)))
-    backup_dir: Optional[Path] = None
+def _has_what_it_says(files: Mapping[str, bytes], manifest: Mapping[str, Any]) -> None:
+    """a typo shows now, not when somebody waits for it"""
     try:
-        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-            members, _ = _normalize_zip_members(zf)
-            for zinfo, rel in members:
-                dest = (staging_dir / rel).resolve()
-                if staging_dir not in dest.parents:
-                    raise InstallError(f"Unsafe extraction path: {rel}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(zinfo, "r") as src_fh, dest.open("wb") as out_fh:
-                    shutil.copyfileobj(src_fh, out_fh)
-
-        if target_dir.exists():
-            backup_dir = root / f".backup_{manifest.id}_{os.getpid()}"
-            if backup_dir.exists():
-                shutil.rmtree(backup_dir)
-            os.replace(str(target_dir), str(backup_dir))
-        os.replace(str(staging_dir), str(target_dir))
-        if backup_dir and backup_dir.exists():
-            shutil.rmtree(backup_dir, ignore_errors=True)
-    except Exception:
-        shutil.rmtree(staging_dir, ignore_errors=True)
-        if backup_dir and backup_dir.exists() and not target_dir.exists():
-            os.replace(str(backup_dir), str(target_dir))
-        raise
-
-    record = store.register_plugin(
-        db,
-        manifest,
-        str(target_dir),
-        source_url=source_url,
-        enabled=enable,
-    )
-    return {
-        "plugin": record,
-        "capability_diff": info_summary["capability_diff"],
-    }
+        tree = ast.parse(files["main.py"])
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise InstallError(f"main.py doesn't work with the Python of this server: {exc}") from None
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names |= {(a.asname or a.name).split(".")[0] for a in node.names}
+        elif isinstance(node, ast.Assign):
+            names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        elif isinstance(node, (ast.If, ast.Try)):
+            return              # it decides while it starts: found out then
+    if "*" in names:
+        return
+    for what in manifest["can"]:
+        needs = [M.CAPABILITIES[what][0], *(["download"] if what == "downloads" else [])]
+        for one in needs:
+            if one not in names:
+                raise InstallError(f"plugin.json says it can do '{what}', but main.py has no {one}()")
 
 
-def github_zipball_url(repo_url: str, ref: str = "HEAD") -> str:
-    """Convert a GitHub repository URL into its API zipball URL."""
-    cleaned = repo_url.strip().rstrip("/")
-    if cleaned.endswith(".git"):
-        cleaned = cleaned[:-4]
-    prefix = "https://github.com/"
-    if not cleaned.startswith(prefix):
-        raise InstallError("Only https://github.com/<owner>/<repo> URLs are supported")
-    parts = [p for p in cleaned[len(prefix):].split("/") if p]
-    if len(parts) < 2:
-        raise InstallError("GitHub URL must include owner and repository name")
-    owner, repo = parts[0], parts[1]
-    return f"https://api.github.com/repos/{owner}/{repo}/zipball/{ref}"
+def read(raw: bytes) -> Tuple[Dict[str, Any], Dict[str, bytes]]:
+    files = unpack(raw)
+    return checked(files), files
 
 
-def fetch_github_zipball(repo_url: str, *, ref: str = "HEAD", http_get: Any = None, timeout: float = 20.0) -> bytes:
-    """Download a GitHub repository zipball with a strict 20 MB cap."""
-    import requests
-
-    url = github_zipball_url(repo_url, ref=ref)
-    getter = http_get or requests.get
-    resp = getter(url, stream=True, timeout=timeout, headers={"Accept": "application/vnd.github+json"})
-    if getattr(resp, "status_code", 0) != 200:
-        raise InstallError(f"GitHub zipball fetch failed with HTTP {getattr(resp, 'status_code', 'unknown')}")
-    chunks: List[bytes] = []
-    total = 0
-    if hasattr(resp, "iter_content"):
-        for chunk in resp.iter_content(chunk_size=65536):
-            if not chunk:
-                continue
-            total += len(chunk)
-            if total > MAX_UNCOMPRESSED_BYTES:
-                raise InstallError("Downloaded plugin zipball exceeds 20 MB limit")
-            chunks.append(chunk)
-        return b"".join(chunks)
-    raw = bytes(resp.content)
-    if len(raw) > MAX_UNCOMPRESSED_BYTES:
-        raise InstallError("Downloaded plugin zipball exceeds 20 MB limit")
-    return raw
+def checked(files: Mapping[str, bytes]) -> Dict[str, Any]:
+    if "plugin.json" not in files:
+        raise InstallError("There is no plugin.json in it, so it isn't a plugin for SoulSync")
+    if "main.py" not in files:
+        raise InstallError("There is no main.py in it")
+    try:
+        manifest = M.read_bytes(files["plugin.json"])
+    except M.ManifestError as exc:
+        raise InstallError(f"Its plugin.json isn't right: {exc}") from None
+    _has_what_it_says(files, manifest)
+    return manifest
 
 
-def check_for_update(
-    db: Any,
-    plugin_id: str,
-    *,
-    http_get: Any = None,
-    host_features: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
-    """Check a plugin's GitHub ``source_url`` for a newer version & capability diff."""
-    rec = store.get_plugin(db, plugin_id)
-    if not rec:
-        raise InstallError(f"Plugin {plugin_id!r} not found")
-    source_url = rec.get("source_url")
-    if not source_url:
-        return {"plugin_id": plugin_id, "update_available": False, "reason": "no_source_url"}
-    zip_bytes = fetch_github_zipball(source_url, http_get=http_get)
-    report = inspect_archive(zip_bytes, db=db, host_features=host_features)
-    remote_version = report["manifest"]["version"]
-    return {
-        "plugin_id": plugin_id,
-        "installed_version": rec["version"],
-        "remote_version": remote_version,
-        "update_available": remote_version != rec["version"],
-        "capability_diff": report["capability_diff"],
-    }
+# ── github ───────────────────────────────────────────────────────────────
+
+def repo_of(text: Any) -> str:
+    raw = str(text or "").strip()
+    found = _REPO.fullmatch(raw) or _SHORT.fullmatch(raw)
+    if not found or found[2] in (".", ".."):
+        raise InstallError("That isn't a GitHub address like github.com/name/plugin")
+    return f"{found[1]}/{found[2]}"
+
+
+def _github(path: str) -> Any:
+    try:
+        r = requests.get(f"https://api.github.com/repos/{path}", timeout=(5, 15),
+                         headers={"Accept": "application/vnd.github+json", "User-Agent": "SoulSync"})
+    except requests.RequestException:
+        raise InstallError("GitHub can't be reached right now") from None
+    if r.status_code == 404:
+        return None
+    if r.status_code in (403, 429):
+        raise InstallError("GitHub wants a break from this address. Try again in an hour")
+    if r.status_code != 200:
+        raise InstallError(f"GitHub answered {r.status_code}")
+    try:
+        return r.json()
+    except ValueError:
+        raise InstallError("GitHub answered something that can't be read") from None
+
+
+def newest(repo: str) -> str:
+    """the newest release, or the newest commit when there are no releases"""
+    release = _github(f"{repo}/releases/latest")
+    if isinstance(release, dict) and release.get("tag_name"):
+        return str(release["tag_name"])[:200]
+    commits = _github(f"{repo}/commits?per_page=1")
+    if not isinstance(commits, list) or not commits or not commits[0].get("sha"):
+        raise InstallError("There is no such repository on GitHub, or it's private")
+    return str(commits[0]["sha"])
+
+
+def _download(repo: str, ref: str) -> bytes:
+    try:
+        with requests.get(f"https://codeload.github.com/{repo}/zip/{requests.utils.quote(ref, safe='')}",
+                          timeout=(5, 30), stream=True, headers={"User-Agent": "SoulSync"}) as r:
+            if r.status_code != 200:
+                raise InstallError(f"GitHub answered {r.status_code}")
+            out = bytearray()
+            for piece in r.iter_content(256 * 1024):
+                out += piece
+                if len(out) > MOST_ZIP:
+                    raise InstallError(f"It's more than {MOST_ZIP // (1024 * 1024)} MB")
+    except requests.RequestException:
+        raise InstallError("The download from GitHub broke off") from None
+    return bytes(out)
+
+
+# ── look, then yes ───────────────────────────────────────────────────────
+
+_SEEN: Dict[str, Dict[str, Any]] = {}
+_LOCK = threading.Lock()            # one install at a time
+
+
+def wants(manifest: Mapping[str, Any]) -> List[Dict[str, str]]:
+    return [{"what": w, "text": M.CAPABILITIES[w[4:]][1] if w.startswith("can:") else M.ASKS[w[5:]]}
+            for w in store.may(manifest)]
+
+
+def look(db: Any, *, source: Any = None, raw: Optional[bytes] = None) -> Dict[str, Any]:
+    """what it is and what it wants, nothing installed yet"""
+    repo = ref = None
+    if raw is None:
+        repo = repo_of(source)
+        ref = newest(repo)
+        raw = _download(repo, ref)
+    elif len(raw) > MOST_ZIP:
+        raise InstallError(f"It's more than {MOST_ZIP // (1024 * 1024)} MB")
+    manifest, files = read(raw)
+    now = time.time()
+    for old in [k for k, v in list(_SEEN.items()) if now - v["at"] > KEPT_S]:
+        _SEEN.pop(old, None)
+    while len(_SEEN) >= 5:
+        _SEEN.pop(min(_SEEN, key=lambda k: _SEEN[k]["at"]), None)
+    key = uuid.uuid4().hex
+    _SEEN[key] = {"at": now, "manifest": manifest, "files": files, "source": repo, "ref": ref}
+    here = store.get(db, manifest["id"])
+    return {"look": key, "manifest": manifest, "source": repo, "ref": ref, "files": len(files),
+            "bytes": sum(len(f) for f in files.values()), "wants": wants(manifest),
+            # an update: what it has, and what it asks for since
+            "installed": here["manifest"]["version"] if here else None,
+            "older": bool(here) and store.is_older(manifest["version"], here["manifest"]["version"]),
+            # the same id from somewhere else is somebody else's plugin
+            "other_source": bool(here) and (here["source"] or None) != repo,
+            "allowed": here["allowed"] if here else [],
+            "had": store.may(here["manifest"]) if here else []}
+
+
+def _write(files: Mapping[str, bytes], where: Path) -> None:
+    for path, content in files.items():
+        to = where.joinpath(*path.split("/"))
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(content)
+
+
+def _gone(folder: Path) -> None:
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def install(db: Any, look_id: Any, allow: Iterable[str]) -> Dict[str, Any]:
+    seen = _SEEN.get(str(look_id))
+    if seen is None or time.time() - seen["at"] > KEPT_S:
+        raise InstallError("That was a while ago. Look at it again first")
+    before = store.get(db, seen["manifest"]["id"])
+    out = put(db, seen["manifest"], seen["files"], source=seen["source"], ref=seen["ref"], allow=allow,
+              on=before["is_on"] if before else True)
+    _SEEN.pop(str(look_id), None)
+    return out
+
+
+def put(db: Any, manifest: Mapping[str, Any], files: Mapping[str, bytes], *, source: Optional[str], ref: Optional[str],
+        allow: Iterable[str], on: bool) -> Dict[str, Any]:
+    """its files in place of the old ones, or everything as it was"""
+    ident, here = manifest["id"], store.folder(manifest["id"])
+    new, old = store.root() / ".new" / ident, store.root() / ".old" / ident
+    with _LOCK:
+        try:
+            _gone(new)
+            _gone(old)
+            _write(files, new)
+            host.stop(ident)
+            if here.exists():
+                old.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(here, old)
+            try:
+                os.replace(new, here)
+                out = store.keep(db, manifest, source=source, ref=ref, allowed=allow, on=on)
+            except Exception:
+                _gone(here)
+                if old.exists():
+                    os.replace(old, here)
+                raise
+        except OSError as exc:
+            raise InstallError(f"Its files couldn't be written: {exc.strerror or exc}") from None
+        finally:
+            _gone(new)
+        _gone(old)
+        host.stop(ident)            # one that started in between has the old files
+    host.note(ident, f"version {manifest['version']} installed")
+    logger.info("plugin %s %s installed from %s", ident, manifest["version"], source or "a file")
+    return out
+
+
+def delete(db: Any, ident: str) -> None:
+    """its files, its settings and what it kept"""
+    where, data = store.folder(ident), store.data_folder(ident)
+    with _LOCK:
+        store.forget(db, ident)
+        host.stop(ident)
+        _gone(where)
+        _gone(data)
+        host.forget_log(ident)
+
+
+def mend() -> None:
+    """an install that was cut off (a power cut): the old files are back in place"""
+    for old in (store.root() / ".old").glob("*"):
+        here = store.root() / old.name
+        if here.exists():
+            _gone(old)
+        else:
+            os.replace(old, here)
+    _gone(store.root() / ".new")
+
+
+def find_newer(db: Any, *, force: bool = False) -> int:
+    """is there a newer one of what came from github? once a day each"""
+    found = 0
+    for plugin in store.every(db):
+        if not plugin["source"] or (not force and time.time() - plugin["looked_at"] < DAY_S):
+            continue
+        try:
+            ref = newest(plugin["source"])
+        except InstallError as exc:
+            logger.debug("plugin %s: %s", plugin["id"], exc)
+            store.found(db, plugin["id"], plugin["newer"])      # tomorrow again
+            continue
+        newer = ref if ref != plugin["ref"] else None
+        store.found(db, plugin["id"], newer)
+        found += bool(newer)
+    return found

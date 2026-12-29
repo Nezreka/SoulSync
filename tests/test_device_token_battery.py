@@ -36,6 +36,13 @@ OPTED_IN = {
     "friend_place.shared_here": A.PLAYBACK,
     "friend_place.shared_songs": A.PLAYBACK,
     "lib2_friend_album": A.PLAYBACK,
+    # what plugins add to the player, for the person the device is signed in as (api/plugins.py)
+    "plugins.my_plugins": A.PLAYBACK,
+    "plugins.plugin_rows": A.PLAYBACK,
+    "plugins.plugin_search": A.PLAYBACK,
+    "plugins.plugin_page": A.PLAYBACK,
+    "plugins.plugin_action": A.PLAYBACK,
+    "plugins.my_plugin_settings": A.PLAYBACK,
     "lib2_friend_artist": A.PLAYBACK,
     "lib2_artist_at_friends": A.PLAYBACK,
     # the apps' screensaver web view (its static files: /static/dist and

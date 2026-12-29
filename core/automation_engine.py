@@ -1362,6 +1362,8 @@ class AutomationEngine:
             name=f'automation-event-{event_type}'
         )
         thread.start()
+        from core.plugins.background import heard
+        heard(event_type, data, data.get(self.EVENT_OWNER_KEY))
 
     def is_event_action_enabled(self, event_type: str, action_type: str) -> bool:
         """True if an ENABLED automation exists for (event_type → action_type).

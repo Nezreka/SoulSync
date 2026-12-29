@@ -163,14 +163,6 @@ def visible_tools(scope):
             and (t.read_ok if t.handler else read_key_may_access(t.method, t.sample_path()))]
 
 
-def _plugin_dev_tools():
-    if get_database is None:
-        return []
-    from api.plugins import get_plugins_root
-    from core.mcp.plugin_dev import build_plugin_dev_tools
-    return build_plugin_dev_tools(get_database=get_database, plugins_root_getter=get_plugins_root)
-
-
 def _call_api(tool, args, raw_key):
     method, path, query, body = build_request(tool, args)
     from api.relay import FROM_MCP, ask
@@ -188,17 +180,17 @@ def _call_api(tool, args, raw_key):
 
 
 def _caller():
-    """(raw key, scope, plugin_dev_mode) of a valid key, or None."""
-    from api.auth import SCOPE_ADMIN, _request_api_key, key_scope, matched_api_key
-    from core.mcp.plugin_dev import verify_dev_key
+    """(raw key, its tools) of a valid key, or None."""
+    from api.auth import _request_api_key, is_plugin_key_request, key_scope, matched_api_key
 
-    raw_key = _request_api_key()
-    if raw_key and get_database is not None and verify_dev_key(get_database(), raw_key):
-        return raw_key, SCOPE_ADMIN, True
     record = matched_api_key()
-    if record is None:
-        return None
-    return raw_key, key_scope(record), False
+    if record is not None:
+        scope = key_scope(record)
+        return _request_api_key(), lambda: visible_tools(scope)
+    if is_plugin_key_request():
+        from core.mcp.plugin_dev import tools
+        return _request_api_key(), lambda: tools(get_database)
+    return None
 
 
 @bp.route(MCP_PATH, methods=["GET", "DELETE"])
@@ -213,7 +205,9 @@ def mcp_other():
 @bp.route(MCP_PATH, methods=["POST"])
 @api_key_only
 def mcp_post():
-    if not enabled():
+    from api.auth import is_plugin_key_request
+    # the key for writing a plugin is a switch of its own, for its six tools
+    if not enabled() and not is_plugin_key_request():
         return jsonify({"error": "not found"}), 404
     if not _origin_ok():
         return jsonify({"jsonrpc": "2.0", "id": None,
@@ -223,7 +217,7 @@ def mcp_post():
         return Response('{"error": "a SoulSync API key is required"}', status=401,
                         mimetype="application/json",
                         headers={"WWW-Authenticate": 'Bearer realm="SoulSync"'})
-    raw_key, scope, plugin_dev_mode = caller
+    raw_key, tools = caller
 
     def call(tool, args):
         problem = check_args(tool, args)
@@ -239,13 +233,8 @@ def mcp_post():
             logger.exception("mcp tool %s failed", tool.name)
             return protocol.tool_result(f"{tool.name} failed: {e}", is_error=True)
 
-    server = protocol.Server(
-        name="soulsync",
-        version=version,
-        instructions=INSTRUCTIONS,
-        tools=_plugin_dev_tools if plugin_dev_mode else (lambda: visible_tools(scope)),
-        call=call,
-    )
+    server = protocol.Server(name="soulsync", version=version, instructions=INSTRUCTIONS,
+                             tools=tools, call=call)
     status, body = server.handle(request.get_data(), request.headers)
     if body is None:
         return Response(status=status)

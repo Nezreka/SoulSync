@@ -1,202 +1,324 @@
-"""User Plugin SDK HTTP API blueprint (Phase 5.1 & 5.2)."""
+"""plugins (core/plugins): programs people made that add to SoulSync.
+
+* the admin's side, Settings > Plugins: /api/plugins. looking at one, saying yes
+  to what it wants, switching, its settings, its log.
+* what they add to the player, /api/player/plugins: for whoever has the right
+  "Use plugins" (music.plugins).
+"""
 
 from __future__ import annotations
 
-import base64
 import os
-from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict
 
 from flask import Blueprint, jsonify, request
 
+from core.connect.device_access import device_playback
 from core.mcp import plugin_dev
 from core.permissions import requires
-from core.plugins import installer, slots, store
-from core.plugins.host import BrokenPluginError, PluginError, SafeModeError, get_plugin_host, is_safe_mode
+from core.plugins import background, host, installer, places, store
+from core.plugins import manifest as M
 from core.profile_context import admin_only, get_current_profile_id
+from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
 
 logger = get_logger("api.plugins")
 
 bp = Blueprint("plugins", __name__)
 
-_deps: Dict[str, Any] = {
-    "get_database": None,
-    "config_manager": None,
-    "plugins_root": None,
-}
+get_database = None
+config_manager = None
 
 
-def configure(
-    *,
-    get_database: Callable[[], Any],
-    config_manager: Any = None,
-    plugins_root: Optional[str | Path] = None,
-) -> None:
-    _deps["get_database"] = get_database
-    _deps["config_manager"] = config_manager
-    _deps["plugins_root"] = Path(plugins_root) if plugins_root else None
+def configure(*, get_database, config_manager):
+    globals()["get_database"] = get_database
+    globals()["config_manager"] = config_manager
 
 
-def create_blueprint() -> Blueprint:
+def create_blueprint():
     return bp
 
 
-def _db() -> Any:
-    getter = _deps.get("get_database")
-    if getter is None:
-        from database.music_database import get_database
-        return get_database()
-    return getter()
+def _no(words: Any, status: int = 400):
+    return jsonify({"success": False, "error": str(words)}), status
 
 
-def get_plugins_root() -> Path:
-    configured = _deps.get("plugins_root")
-    if configured is not None:
-        return configured
-    data_dir = os.environ.get("SOULSYNC_DATA_DIR") or "data"
-    return Path(data_dir) / "plugins"
+def _body() -> Dict[str, Any]:
+    out = request.get_json(silent=True)
+    return out if isinstance(out, dict) else {}
+
+
+def _audit(action: str, detail: Any = None) -> None:
+    from api.devices import _audit as write
+    write(action, detail=detail)
+
+
+def _behind_a_door():
+    """a plugin runs code on the server. where nothing says who the admin is,
+    everybody on the network is, so that needs a pin or a password first"""
+    from core.security.step_up import needs_proof
+    db = get_database()
+    if needs_proof(db, db.get_profile(int(get_current_profile_id() or 0))):
+        return None
+    return jsonify({"success": False, "code": "needs_pin", "error":
+                    "Give your profile a PIN or a password first (Settings > People). A plugin runs on your server, and "
+                    "without one anybody in your network could install some."}), 409
+
+
+def _changed(ident: str) -> None:
+    """what it does and what it shows follow at once"""
+    places.forget(ident)
+    background.changed()
+    try:
+        from core import download_orchestrator as D
+        if D._default_orchestrator is not None:
+            D._default_orchestrator.refresh_friends()
+    except Exception:  # noqa: BLE001 - the order is read again with the next settings save
+        logger.debug("download sources not read again", exc_info=True)
+
+
+# ── the admin ────────────────────────────────────────────────────────────
+
+def _card(db: Any, plugin: Dict[str, Any], running) -> Dict[str, Any]:
+    m = plugin["manifest"]
+    return {"id": plugin["id"], "name": m["name"], "version": m["version"], "description": m["description"],
+            "author": m["author"], "homepage": m["homepage"] or (
+                f"https://github.com/{plugin['source']}" if plugin["source"] else ""),
+            "source": plugin["source"], "newer": plugin["newer"], "is_on": plugin["is_on"],
+            "running": plugin["id"] in running, "error": plugin["error"], "installed_at": plugin["installed_at"],
+            "every": m.get("every"), "ran_at": plugin["ran_at"] or None,
+            "wants": [{**w, "allowed": w["what"] in plugin["allowed"]} for w in installer.wants(m)],
+            "settings": bool(m["settings"])}
 
 
 @bp.route("/api/plugins", methods=["GET"])
 @admin_only
-def list_installed_plugins():
-    return jsonify({
-        "safe_mode": is_safe_mode(),
-        "plugins": store.list_plugins(_db()),
-    })
+def list_plugins():
+    db, running = get_database(), set(host.running())
+    return jsonify({"success": True, "safe_mode": host.safe_mode(), "needs_pin": _behind_a_door() is not None,
+                    # switched off from outside: the button here can't change that
+                    "safe_mode_forced": bool(os.environ.get("SOULSYNC_SAFE_MODE")) and host.safe_mode(),
+                    "dev_key_until": plugin_dev.until(db),
+                    "plugins": [_card(db, p, running) for p in store.every(db)]})
 
 
-def _archive_bytes_from_body(body: Dict[str, Any]) -> bytes:
-    raw_b64 = body.get("archive_base64")
-    if isinstance(raw_b64, str) and raw_b64:
-        return base64.b64decode(raw_b64)
-    github_url = body.get("github_url")
-    if isinstance(github_url, str) and github_url.strip():
-        return installer.fetch_github_zipball(github_url.strip(), ref=str(body.get("ref") or "HEAD"))
-    raise ValueError("archive_base64 or github_url is required")
-
-
-@bp.route("/api/plugins/inspect", methods=["POST"])
+@bp.route("/api/plugins/look", methods=["POST"])
 @admin_only
-def inspect_plugin_archive():
-    """Step 1 of 2-step install: validate archive safety & show capability diff."""
-    body = request.get_json(silent=True) or {}
+def look_at_plugin():
+    """what it is and what it wants. nothing is installed by this"""
     try:
-        zip_bytes = _archive_bytes_from_body(body)
-        report = installer.inspect_archive(zip_bytes, db=_db())
-        return jsonify({"success": True, **report})
-    except (ValueError, installer.InstallError) as exc:
-        return jsonify({"success": False, "error": str(exc)}), 400
+        file = request.files.get("file")
+        if file is not None:
+            return jsonify({"success": True, **installer.look(get_database(), raw=file.read(installer.MOST_ZIP + 1))})
+        return jsonify({"success": True, **installer.look(get_database(), source=_body().get("source"))})
+    except installer.InstallError as exc:
+        return _no(exc)
 
 
 @bp.route("/api/plugins/install", methods=["POST"])
 @admin_only
-def install_plugin_archive():
-    """Step 2 of 2-step install: atomic folder swap and registration."""
-    body = request.get_json(silent=True) or {}
+@recent_auth
+def install_plugin():
+    body = _body()
+    if refused := _behind_a_door():
+        return refused
+    allow = body.get("allow")
+    if not isinstance(allow, list):
+        return _no("allow has to say what it may do")
+    db = get_database()
     try:
-        zip_bytes = _archive_bytes_from_body(body)
-        result = installer.install_from_archive(
-            _db(),
-            get_plugins_root(),
-            zip_bytes,
-            source_url=body.get("source_url") or body.get("github_url"),
-            enable=bool(body.get("enable", False)),
-        )
-        return jsonify({"success": True, **result}), 201
-    except (ValueError, installer.InstallError) as exc:
-        return jsonify({"success": False, "error": str(exc)}), 400
-
-
-@bp.route("/api/plugins/<plugin_id>/check-update", methods=["POST"])
-@admin_only
-def check_plugin_update(plugin_id: str):
-    """Check a GitHub-installed plugin for a newer version and capability diff."""
-    try:
-        result = installer.check_for_update(_db(), plugin_id)
-        return jsonify({"success": True, **result})
+        plugin = installer.install(db, body.get("look"), [str(a) for a in allow])
     except installer.InstallError as exc:
-        return jsonify({"success": False, "error": str(exc)}), 400
+        return _no(exc)
+    _changed(plugin["id"])
+    _audit("plugin_installed", f"{plugin['id']} {plugin['manifest']['version']} from {plugin['source'] or 'a file'}")
+    return jsonify({"success": True, "plugin": _card(db, plugin, set())}), 201
 
 
-@bp.route("/api/plugins/<plugin_id>/enabled", methods=["POST"])
+@bp.route("/api/plugins/newer", methods=["POST"])
 @admin_only
-def set_plugin_enabled(plugin_id: str):
-    body = request.get_json(silent=True) or {}
-    enabled = bool(body.get("enabled", False))
-    rec = store.set_plugin_enabled(_db(), plugin_id, enabled)
-    if rec is None:
-        return jsonify({"error": "Plugin not found"}), 404
-    if not enabled:
-        get_plugin_host().stop_plugin(plugin_id)
-    return jsonify({"success": True, "plugin": rec})
+def look_for_newer_plugins():
+    return jsonify({"success": True, "found": installer.find_newer(get_database(), force=True)})
 
 
-@bp.route("/api/plugins/<plugin_id>/settings", methods=["GET", "PUT"])
+@bp.route("/api/plugins/safe-mode", methods=["PUT"])
 @admin_only
-def plugin_admin_settings(plugin_id: str):
-    db = _db()
-    if request.method == "GET":
-        return jsonify({"plugin_id": plugin_id, "settings": store.load_admin_settings(db, plugin_id)})
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body.get("settings"), dict):
-        return jsonify({"error": "settings object is required"}), 400
-    store.save_admin_settings(db, plugin_id, body["settings"])
-    return jsonify({"success": True})
-
-
-@bp.route("/api/plugins/<plugin_id>/user-settings", methods=["GET", "PUT"])
-@requires("music.access")
-def plugin_profile_user_settings(plugin_id: str):
-    db = _db()
-    pid = str(get_current_profile_id() or "default")
-    if request.method == "GET":
-        return jsonify({"plugin_id": plugin_id, "settings": store.load_user_settings(db, plugin_id, pid)})
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body.get("settings"), dict):
-        return jsonify({"error": "settings object is required"}), 400
-    store.save_user_settings(db, plugin_id, pid, body["settings"])
-    return jsonify({"success": True})
-
-
-@bp.route("/api/plugins/slots/<slot>", methods=["GET"])
-@requires("music.access")
-def get_plugin_slot_sections(slot: str):
-    """Collect declarative UI sections from enabled plugins for a native UI slot."""
-    pid = str(get_current_profile_id() or "default")
-    sections = slots.collect_ui_slot(_db(), slot, profile_id=pid)
-    return jsonify({"slot": slot, "safe_mode": is_safe_mode(), "sections": sections})
-
-
-@bp.route("/api/plugins/<plugin_id>/action", methods=["POST"])
-@requires("music.access")
-def post_plugin_action(plugin_id: str):
-    body = request.get_json(silent=True) or {}
-    action_name = str(body.get("action") or "").strip()
-    if not action_name:
-        return jsonify({"error": "action is required"}), 400
-    pid = str(get_current_profile_id() or "default")
-    try:
-        result = slots.invoke_plugin_action(
-            _db(), plugin_id, action_name, body.get("payload"), profile_id=pid
-        )
-        return jsonify({"success": True, "result": result})
-    except SafeModeError as exc:
-        return jsonify({"success": False, "error": str(exc)}), 503
-    except PluginError as exc:
-        return jsonify({"success": False, "error": str(exc)}), 400
-    except BrokenPluginError as exc:
-        return jsonify({"success": False, "error": str(exc)}), 502
+def plugins_safe_mode():
+    on = _body().get("on") is True
+    config_manager.set("plugins.safe_mode", on)
+    if on:
+        host.stop_all()
+    for plugin in store.every(get_database()):
+        _changed(plugin["id"])
+    _audit("plugins_safe_mode", "on" if on else "off")
+    return jsonify({"success": True, "safe_mode": host.safe_mode()})
 
 
 @bp.route("/api/plugins/dev-key", methods=["POST", "DELETE"])
 @admin_only
-def manage_plugin_dev_key():
-    """Mint (24h TTL) or revoke opt-in Plugin Developer Keys for Dual MCP mode."""
-    db = _db()
+@recent_auth
+def plugin_dev_key():
+    """a key for an AI assistant that writes a plugin here: a day long, only for
+    the plugin tools, and only one at a time"""
+    db = get_database()
     if request.method == "DELETE":
-        revoked = plugin_dev.revoke_all_dev_keys(db)
-        return jsonify({"success": True, "revoked": revoked})
-    created = plugin_dev.mint_dev_key(db, created_by=str(get_current_profile_id() or "admin"))
-    return jsonify({"success": True, **created}), 201
+        plugin_dev.revoke(db)
+        _audit("plugin_dev_key_revoked")
+        return jsonify({"success": True})
+    if refused := _behind_a_door():
+        return refused
+    key, until = plugin_dev.make(db)
+    _audit("plugin_dev_key_made")
+    return jsonify({"success": True, "key": key, "until": until}), 201
+
+
+@bp.route("/api/plugins/<ident>", methods=["DELETE"])
+@admin_only
+def delete_plugin(ident):
+    db = get_database()
+    if store.get(db, ident) is None:
+        return _no("That plugin isn't installed", 404)
+    installer.delete(db, ident)
+    _changed(ident)
+    _audit("plugin_deleted", ident)
+    return jsonify({"success": True})
+
+
+@bp.route("/api/plugins/<ident>/on", methods=["PUT"])
+@admin_only
+def switch_plugin(ident):
+    db, on = get_database(), _body().get("on") is True
+    if store.get(db, ident) is None:
+        return _no("That plugin isn't installed", 404)
+    store.switch(db, ident, on)
+    host.stop(ident)
+    _changed(ident)
+    _audit("plugin_switched", f"{ident} {'on' if on else 'off'}")
+    return jsonify({"success": True, "plugin": _card(db, store.get(db, ident), set())})
+
+
+@bp.route("/api/plugins/<ident>/allow", methods=["PUT"])
+@admin_only
+@recent_auth
+def allow_plugin(ident):
+    db, body = get_database(), _body()
+    plugin = store.get(db, ident)
+    if plugin is None:
+        return _no("That plugin isn't installed", 404)
+    try:
+        store.allow(db, plugin, str(body.get("what")), body.get("yes") is True)
+    except ValueError as exc:
+        return _no(exc)
+    host.stop(ident)
+    _changed(ident)
+    _audit("plugin_allowed", f"{ident} {body.get('what')} {'yes' if body.get('yes') is True else 'no'}")
+    return jsonify({"success": True, "plugin": _card(db, store.get(db, ident), set())})
+
+
+@bp.route("/api/plugins/<ident>/look", methods=["POST"])
+@admin_only
+def look_at_update(ident):
+    """the newest version of one that came from github"""
+    db = get_database()
+    plugin = store.get(db, ident)
+    if plugin is None or not plugin["source"]:
+        return _no("That one came from a file. Upload the newer one", 404 if plugin is None else 400)
+    try:
+        seen = installer.look(db, source=plugin["source"])
+    except installer.InstallError as exc:
+        return _no(exc)
+    if seen["manifest"]["id"] != ident:
+        return _no("That repository has another plugin in it now")
+    return jsonify({"success": True, **seen})
+
+
+@bp.route("/api/plugins/<ident>/log", methods=["GET"])
+@admin_only
+def plugin_log(ident):
+    return jsonify({"success": True, "lines": host.log(ident)})
+
+
+def _settings(ident: str, profile: int):
+    db = get_database()
+    plugin = store.get(db, ident)
+    if plugin is None or (profile and not plugin["is_on"]):
+        return _no("That plugin isn't here", 404)
+    if request.method == "PUT":
+        changes = _body().get("settings")
+        if not isinstance(changes, dict):
+            return _no("settings has to be an object")
+        store.put(db, plugin, changes, profile)
+        places.forget(ident, profile or None)
+    return jsonify({"success": True, "fields": store.shown(db, plugin, profile)})
+
+
+@bp.route("/api/plugins/<ident>/settings", methods=["GET", "PUT"])
+@admin_only
+def plugin_settings(ident):
+    return _settings(ident, 0)
+
+
+# ── the player ───────────────────────────────────────────────────────────
+
+def _ask(run):
+    """what a plugin says, or why it can't"""
+    try:
+        return jsonify({"success": True, **run()})
+    except host.Broken:
+        # what went wrong is for its author and the admin: the log has it
+        return _no("The plugin has a problem. An admin finds more in Settings > Plugins.", 502)
+    except host.Stopped as exc:
+        return _no(exc, 409)
+
+
+@bp.route("/api/player/plugins", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def my_plugins():
+    """what plugins add for this profile. asked once: as long as it's empty, no
+    page has a reason to ask for more"""
+    return jsonify({"success": True, "plugins": places.mine(get_database(), get_current_profile_id())})
+
+
+@bp.route("/api/player/plugins/rows", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_rows():
+    """?place= home, explore, artist, album or playlist, with ?id= for the last
+    three. ``later``: plugins that need longer, ask again in a moment"""
+    place = request.args.get("place")
+    if place not in M.PLACES:
+        return _no(f"place has to be one of {', '.join(M.PLACES)}")
+    return _ask(lambda: places.rows(get_database(), get_current_profile_id(), place, request.args.get("id", type=int)))
+
+
+@bp.route("/api/player/plugins/search", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_search():
+    return _ask(lambda: places.search(get_database(), get_current_profile_id(), request.args.get("q", "")))
+
+
+@bp.route("/api/player/plugins/<ident>/page", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_page(ident):
+    return _ask(lambda: places.page(get_database(), get_current_profile_id(), ident, request.args.get("path", "")))
+
+
+@bp.route("/api/player/plugins/<ident>/action", methods=["POST"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_action(ident):
+    """{action, on: {kind, id} or {about}, form}"""
+    body = _body()
+    on, form = body.get("on"), body.get("form")
+    return _ask(lambda: places.act(get_database(), get_current_profile_id(), ident, str(body.get("action")),
+                                   on if isinstance(on, dict) else {}, form if isinstance(form, dict) else {}))
+
+
+@bp.route("/api/player/plugins/<ident>/settings", methods=["GET", "PUT"])
+@device_playback
+@requires(places.RIGHT)
+def my_plugin_settings(ident):
+    return _settings(ident, int(get_current_profile_id()))

@@ -30,6 +30,7 @@ SOURCE_LABELS = {
     "soundcloud": "SoundCloud",
     "amazon": "Amazon",
     "friend": "Friend's server",
+    "plugin": "Plugin",
     "staging": "Staging",
     "torrent": "Torrent",
     "usenet": "Usenet",

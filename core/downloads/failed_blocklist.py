@@ -32,7 +32,7 @@ MAX_ENTRIES = 5000
 # Usernames that ARE the service; anything else on a download is a peer.
 _SERVICE_USERNAMES = frozenset({
     'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr',
-    'soundcloud', 'amazon', 'torrent', 'usenet', 'friend',
+    'soundcloud', 'amazon', 'torrent', 'usenet', 'friend', 'plugin',
 })
 # these hand over a whole release. one song of it that failed says nothing
 # about the others, so it goes by the song that was wanted, not by the release

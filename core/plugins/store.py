@@ -1,506 +1,253 @@
-"""SQLite persistence, authenticated settings encryption, capability toggles,
-3-strikes auto-disable, log ring buffer, and single-call ephemeral user tokens."""
+"""what is installed, what it's allowed, and its settings.
+
+one row per plugin in the music database, and its files in ``plugins/<id>`` next
+to the databases. ``plugins/.data/<id>`` is the plugin's own folder: an update
+leaves it alone.
+"""
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import json
-import os
-import secrets
+import re
 import time
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from core.plugins.manifest import PluginManifest
+from core.plugins import manifest as M
 
-MAX_BROKEN_STRIKES = 3
-MAX_LOGS_PER_PLUGIN = 200
-EPHEMERAL_TOKEN_TTL_SECONDS = 60.0
+STRIKES = 3                 # broken this often in a row: it's switched off
+SECRET = "psv1:"            # what a stored secret starts with
+
+# (encrypt, decrypt) of the tests. None: the key every saved login here has
+_cipher: Optional[Tuple[Callable[[str], str], Callable[[str], Any]]] = None
+
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS plugins (
+        id TEXT PRIMARY KEY,
+        manifest TEXT NOT NULL,
+        source TEXT,                    -- owner/repo on github, null for a file
+        ref TEXT,                       -- the release or commit that is installed
+        newer TEXT,                     -- a release that came out since
+        looked_at REAL NOT NULL DEFAULT 0,
+        is_on INTEGER NOT NULL DEFAULT 0,
+        allowed TEXT NOT NULL DEFAULT '[]',
+        strikes INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        ran_at REAL NOT NULL DEFAULT 0, -- its schedule, last time
+        installed_at REAL NOT NULL,
+        changed_at REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS plugin_settings (
+        plugin_id TEXT NOT NULL,
+        profile_id INTEGER NOT NULL,    -- 0: the admin's, for everybody
+        settings TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, profile_id))""",
+    # core/mcp/plugin_dev.py
+    "CREATE TABLE IF NOT EXISTS plugin_dev_keys (key_hash TEXT PRIMARY KEY, until REAL NOT NULL)",
+)
+_COLUMNS = ("id", "manifest", "source", "ref", "newer", "looked_at", "is_on", "allowed", "strikes", "error", "ran_at",
+            "installed_at", "changed_at")
 
 
-def ensure_schema(db: Any) -> None:
+def ensure_tables(cursor: Any) -> None:
+    """called when the music database is set up"""
+    for statement in _SCHEMA:
+        cursor.execute(statement)
+
+
+# ── the files ────────────────────────────────────────────────────────────
+
+def root() -> Path:
+    from core.data_dir import data_path
+    return Path(data_path("plugins"))
+
+
+def folder(ident: str) -> Path:
+    if not M._ID.fullmatch(ident):
+        raise ValueError("not a plugin's id")
+    return root() / ident
+
+
+def data_folder(ident: str) -> Path:
+    return root() / ".data" / folder(ident).name
+
+
+# ── the rows ─────────────────────────────────────────────────────────────
+
+def _plugin(row: Any) -> Dict[str, Any]:
+    out = dict(zip(_COLUMNS, tuple(row), strict=True))
+    out["manifest"] = json.loads(out["manifest"])
+    out["allowed"] = [a for a in json.loads(out["allowed"]) if a in may(out["manifest"])]
+    out["is_on"] = bool(out["is_on"])
+    return out
+
+
+def may(manifest: Mapping[str, Any]) -> List[str]:
+    """everything it wants, by the names an admin says yes to"""
+    return [f"can:{c}" for c in manifest["can"]] + [f"asks:{a}" for a in manifest["asks"]]
+
+
+def every(db: Any) -> List[Dict[str, Any]]:
     with db._get_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugins (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                install_dir TEXT NOT NULL,
-                manifest_json TEXT NOT NULL,
-                enabled INTEGER NOT NULL DEFAULT 0,
-                strikes INTEGER NOT NULL DEFAULT 0,
-                broken INTEGER NOT NULL DEFAULT 0,
-                last_error TEXT,
-                source_url TEXT,
-                installed_at REAL NOT NULL,
-                updated_at REAL NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugin_settings (
-                plugin_id TEXT PRIMARY KEY,
-                encrypted_blob TEXT NOT NULL,
-                updated_at REAL NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugin_user_settings (
-                plugin_id TEXT NOT NULL,
-                profile_id TEXT NOT NULL,
-                settings_json TEXT NOT NULL,
-                updated_at REAL NOT NULL,
-                PRIMARY KEY (plugin_id, profile_id)
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugin_capability_toggles (
-                plugin_id TEXT NOT NULL,
-                capability TEXT NOT NULL,
-                enabled INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY (plugin_id, capability)
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugin_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                plugin_id TEXT NOT NULL,
-                level TEXT NOT NULL,
-                message TEXT NOT NULL,
-                created_at REAL NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_plugin_logs_plugin ON plugin_logs(plugin_id, id DESC)"
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugin_ephemeral_tokens (
-                token_hash TEXT PRIMARY KEY,
-                plugin_id TEXT NOT NULL,
-                profile_id TEXT NOT NULL,
-                scopes_json TEXT NOT NULL,
-                expires_at REAL NOT NULL,
-                revoked INTEGER NOT NULL DEFAULT 0
-            )
-            """
-        )
+        rows = conn.execute(f"SELECT {', '.join(_COLUMNS)} FROM plugins").fetchall()  # noqa: S608 - our own names
+    return sorted((_plugin(r) for r in rows), key=lambda p: p["manifest"]["name"].lower())
+
+
+def get(db: Any, ident: Any) -> Optional[Dict[str, Any]]:
+    with db._get_connection() as conn:
+        row = conn.execute(f"SELECT {', '.join(_COLUMNS)} FROM plugins WHERE id = ?", (str(ident),)).fetchone()  # noqa: S608
+    return _plugin(row) if row else None
+
+
+def that_can(db: Any, what: str) -> List[Dict[str, Any]]:
+    """the ones that are on and allowed to do this"""
+    return [p for p in every(db) if p["is_on"] and f"can:{what}" in p["allowed"]]
+
+
+def keep(db: Any, manifest: Mapping[str, Any], *, source: Optional[str], ref: Optional[str], allowed: Iterable[str],
+         on: bool) -> Dict[str, Any]:
+    """installed, or the newer one in its place"""
+    now = time.time()
+    yes = [a for a in may(manifest) if a in set(allowed)]
+    with db._get_connection() as conn:
+        conn.execute("""INSERT INTO plugins (id, manifest, source, ref, is_on, allowed, installed_at, changed_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET manifest = excluded.manifest, source = excluded.source,
+                            ref = excluded.ref, newer = NULL, is_on = excluded.is_on, allowed = excluded.allowed,
+                            strikes = 0, error = NULL, changed_at = excluded.changed_at""",
+                     (manifest["id"], json.dumps(manifest), source, ref, int(on), json.dumps(yes), now, now))
+        conn.commit()
+    return get(db, manifest["id"]) or {}
+
+
+def _set(db: Any, ident: str, **values: Any) -> None:
+    names = [n for n in values if n in _COLUMNS]
+    with db._get_connection() as conn:
+        conn.execute(f"UPDATE plugins SET {', '.join(n + ' = ?' for n in names)} WHERE id = ?",  # noqa: S608
+                     (*(values[n] for n in names), ident))
         conn.commit()
 
 
-# ── authenticated settings encryption (std-lib HMAC-SHA256 + CTR stream) ──
-
-def _settings_key(secret: Optional[bytes] = None) -> bytes:
-    if secret is not None:
-        return hashlib.sha256(secret).digest()
-    raw = os.environ.get("SOULSYNC_PLUGIN_SECRET") or "soulsync-plugin-local-key-v1"
-    return hashlib.sha256(raw.encode("utf-8")).digest()
+def switch(db: Any, ident: str, on: bool) -> None:
+    # switched on again it starts with a clean slate
+    _set(db, ident, is_on=int(on), changed_at=time.time(), **({"strikes": 0, "error": None} if on else {}))
 
 
-def _keystream(key: bytes, nonce: bytes, length: int) -> bytes:
-    out = bytearray()
-    counter = 0
-    while len(out) < length:
-        block = hashlib.sha256(key + nonce + counter.to_bytes(4, "big")).digest()
-        out.extend(block)
-        counter += 1
-    return bytes(out[:length])
+def allow(db: Any, plugin: Mapping[str, Any], what: str, yes: bool) -> None:
+    if what not in may(plugin["manifest"]):
+        raise ValueError("it doesn't ask for that")
+    now = [a for a in plugin["allowed"] if a != what] + ([what] if yes else [])
+    _set(db, plugin["id"], allowed=json.dumps(now), changed_at=time.time())
 
 
-def encrypt_settings(settings: Mapping[str, Any], *, secret: Optional[bytes] = None) -> str:
-    key = _settings_key(secret)
-    enc_key = hashlib.sha256(b"enc:" + key).digest()
-    mac_key = hashlib.sha256(b"mac:" + key).digest()
-    nonce = secrets.token_bytes(16)
-    plaintext = json.dumps(dict(settings), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    stream = _keystream(enc_key, nonce, len(plaintext))
-    ciphertext = bytes(a ^ b for a, b in zip(plaintext, stream, strict=True))
-    tag = hmac.new(mac_key, nonce + ciphertext, hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(nonce + tag + ciphertext).decode("ascii")
+def found(db: Any, ident: str, newer: Optional[str]) -> None:
+    _set(db, ident, newer=newer, looked_at=time.time())
 
 
-def decrypt_settings(blob: str, *, secret: Optional[bytes] = None) -> Dict[str, Any]:
-    raw = base64.urlsafe_b64decode(blob.encode("ascii"))
-    if len(raw) < 48:
-        raise ValueError("Corrupt encrypted plugin settings blob")
-    nonce, tag, ciphertext = raw[:16], raw[16:48], raw[48:]
-    key = _settings_key(secret)
-    enc_key = hashlib.sha256(b"enc:" + key).digest()
-    mac_key = hashlib.sha256(b"mac:" + key).digest()
-    expected_tag = hmac.new(mac_key, nonce + ciphertext, hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected_tag):
-        raise ValueError("Authenticated tag check failed for plugin settings")
-    stream = _keystream(enc_key, nonce, len(ciphertext))
-    plaintext = bytes(a ^ b for a, b in zip(ciphertext, stream, strict=True))
-    parsed = json.loads(plaintext.decode("utf-8"))
-    return parsed if isinstance(parsed, dict) else {}
+def ran(db: Any, ident: str, at: float) -> None:
+    _set(db, ident, ran_at=at)
 
 
-# ── plugin registry CRUD ──────────────────────────────────────────────────
-
-def register_plugin(
-    db: Any,
-    manifest: PluginManifest,
-    install_dir: str,
-    *,
-    source_url: Optional[str] = None,
-    enabled: bool = False,
-    now: Optional[float] = None,
-) -> Dict[str, Any]:
-    ensure_schema(db)
-    ts = time.time() if now is None else float(now)
-    mjson = json.dumps(manifest.to_dict(), ensure_ascii=False)
+def forget(db: Any, ident: str) -> None:
     with db._get_connection() as conn:
-        existing = conn.execute(
-            "SELECT enabled, installed_at FROM plugins WHERE id = ?", (manifest.id,)
-        ).fetchone()
-        keep_enabled = int(existing[0]) if existing else (1 if enabled else 0)
-        installed_at = float(existing[1]) if existing else ts
-        conn.execute(
-            """
-            INSERT INTO plugins
-                (id, name, version, install_dir, manifest_json, enabled, strikes, broken, last_error, source_url, installed_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                version = excluded.version,
-                install_dir = excluded.install_dir,
-                manifest_json = excluded.manifest_json,
-                enabled = excluded.enabled,
-                strikes = 0,
-                broken = 0,
-                last_error = NULL,
-                source_url = COALESCE(excluded.source_url, plugins.source_url),
-                updated_at = excluded.updated_at
-            """,
-            (manifest.id, manifest.name, manifest.version, str(install_dir), mjson, keep_enabled, source_url, installed_at, ts),
-        )
-        for cap in manifest.capabilities:
-            conn.execute(
-                "INSERT OR IGNORE INTO plugin_capability_toggles (plugin_id, capability, enabled) VALUES (?, ?, 1)",
-                (manifest.id, cap),
-            )
+        conn.execute("DELETE FROM plugins WHERE id = ?", (ident,))
+        conn.execute("DELETE FROM plugin_settings WHERE plugin_id = ?", (ident,))
         conn.commit()
-    return get_plugin(db, manifest.id) or {}
 
 
-def get_plugin(db: Any, plugin_id: str) -> Optional[Dict[str, Any]]:
-    ensure_schema(db)
+def strike(db: Any, ident: str, error: str) -> bool:
+    """it broke. true when that was once too often and it's off now"""
     with db._get_connection() as conn:
-        row = conn.execute(
-            """
-            SELECT id, name, version, install_dir, manifest_json, enabled, strikes, broken,
-                   last_error, source_url, installed_at, updated_at
-            FROM plugins WHERE id = ?
-            """,
-            (plugin_id,),
-        ).fetchone()
-        if not row:
-            return None
-        toggles = dict(
-            conn.execute(
-                "SELECT capability, enabled FROM plugin_capability_toggles WHERE plugin_id = ?",
-                (plugin_id,),
-            ).fetchall()
-        )
-    return {
-        "id": row[0],
-        "name": row[1],
-        "version": row[2],
-        "install_dir": row[3],
-        "manifest": json.loads(row[4]),
-        "enabled": bool(row[5]),
-        "strikes": int(row[6]),
-        "broken": bool(row[7]),
-        "last_error": row[8],
-        "source_url": row[9],
-        "installed_at": row[10],
-        "updated_at": row[11],
-        "capability_toggles": {k: bool(v) for k, v in toggles.items()},
-    }
+        conn.execute("UPDATE plugins SET strikes = strikes + 1, error = ? WHERE id = ?", (str(error)[:500], ident))
+        off = conn.execute("UPDATE plugins SET is_on = 0 WHERE id = ? AND is_on = 1 AND strikes >= ?",
+                           (ident, STRIKES)).rowcount > 0
+        conn.commit()
+    return off
 
 
-def list_plugins(db: Any, *, enabled_only: bool = False) -> List[Dict[str, Any]]:
-    ensure_schema(db)
-    sql = "SELECT id FROM plugins"
-    if enabled_only:
-        sql += " WHERE enabled = 1 AND broken = 0"
-    sql += " ORDER BY name ASC"
+def fine(db: Any, plugin: Mapping[str, Any]) -> None:
+    """it answered. only written down when it broke before"""
+    if plugin["strikes"] or plugin["error"]:
+        _set(db, plugin["id"], strikes=0, error=None)
+
+
+# ── settings ─────────────────────────────────────────────────────────────
+
+def _ops():
+    if _cipher is not None:
+        return _cipher
+    from core.settings import config_manager
+    return config_manager._encrypt_value, config_manager._decrypt_value
+
+
+def _open(stored: Any) -> str:
+    """a stored secret. one that can't be read (the key changed) is none"""
+    if not isinstance(stored, str) or not stored.startswith(SECRET):
+        return ""
+    try:
+        out = _ops()[1](stored[len(SECRET):])
+        # the app's own reader makes a dict of what looks like json: it was kept as a json string
+        plain = json.loads(out) if isinstance(out, str) else None
+    except Exception:  # noqa: BLE001
+        return ""
+    return plain if isinstance(plain, str) else ""
+
+
+def _fields(plugin: Mapping[str, Any], profile_id: int) -> List[Dict[str, Any]]:
+    return plugin["manifest"]["personal_settings" if profile_id else "settings"]
+
+
+def _stored(db: Any, ident: str, profile_id: int) -> Dict[str, Any]:
     with db._get_connection() as conn:
-        ids = [r[0] for r in conn.execute(sql).fetchall()]
-    return [p for pid in ids if (p := get_plugin(db, pid)) is not None]
+        row = conn.execute("SELECT settings FROM plugin_settings WHERE plugin_id = ? AND profile_id = ?",
+                           (ident, int(profile_id))).fetchone()
+    try:
+        out = json.loads(row[0]) if row else {}
+    except ValueError:
+        out = {}
+    return out if isinstance(out, dict) else {}
 
 
-def set_plugin_enabled(db: Any, plugin_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
-    ensure_schema(db)
-    ts = time.time()
-    with db._get_connection() as conn:
-        if enabled:
-            conn.execute(
-                "UPDATE plugins SET enabled = 1, strikes = 0, broken = 0, last_error = NULL, updated_at = ? WHERE id = ?",
-                (ts, plugin_id),
-            )
+def settings(db: Any, plugin: Mapping[str, Any], profile_id: int = 0) -> Dict[str, Any]:
+    """as the plugin gets them, secrets in the clear"""
+    fields = _fields(plugin, profile_id)
+    if not fields:
+        return {}
+    kept = _stored(db, plugin["id"], profile_id)
+    return {f["key"]: _open(kept.get(f["key"])) if f["type"] == "secret"
+            else kept.get(f["key"], f.get("default")) for f in fields}
+
+
+def shown(db: Any, plugin: Mapping[str, Any], profile_id: int = 0) -> List[Dict[str, Any]]:
+    """as a page gets them. a secret never leaves: only that there is one"""
+    now = settings(db, plugin, profile_id)
+    return [{**f, **({"is_set": bool(now[f["key"]])} if f["type"] == "secret" else {"value": now[f["key"]]})}
+            for f in _fields(plugin, profile_id)]
+
+
+def put(db: Any, plugin: Mapping[str, Any], changes: Mapping[str, Any], profile_id: int = 0) -> None:
+    """what somebody changed. an empty secret takes it away"""
+    kept = _stored(db, plugin["id"], profile_id)
+    for field in _fields(plugin, profile_id):
+        key = field["key"]
+        if key not in changes:
+            continue
+        value = M.clean_value(field, changes[key])
+        if field["type"] != "secret":
+            kept[key] = value
+        elif value:
+            kept[key] = SECRET + _ops()[0](json.dumps(value))
         else:
-            conn.execute(
-                "UPDATE plugins SET enabled = 0, updated_at = ? WHERE id = ?",
-                (ts, plugin_id),
-            )
-        conn.commit()
-    return get_plugin(db, plugin_id)
-
-
-def set_capability_enabled(db: Any, plugin_id: str, capability: str, enabled: bool) -> None:
-    ensure_schema(db)
+            kept.pop(key, None)
     with db._get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO plugin_capability_toggles (plugin_id, capability, enabled)
-            VALUES (?, ?, ?)
-            ON CONFLICT(plugin_id, capability) DO UPDATE SET enabled = excluded.enabled
-            """,
-            (plugin_id, capability, 1 if enabled else 0),
-        )
+        conn.execute("""INSERT INTO plugin_settings (plugin_id, profile_id, settings) VALUES (?, ?, ?)
+                        ON CONFLICT(plugin_id, profile_id) DO UPDATE SET settings = excluded.settings""",
+                     (plugin["id"], int(profile_id), json.dumps(kept)))
         conn.commit()
 
 
-def is_capability_active(db: Any, plugin_id: str, capability: str) -> bool:
-    rec = get_plugin(db, plugin_id)
-    if not rec or not rec["enabled"] or rec["broken"]:
-        return False
-    if capability not in (rec["manifest"].get("capabilities") or []):
-        return False
-    return bool(rec["capability_toggles"].get(capability, True))
+def _version_key(version: str) -> Tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version.split("-", 1)[0].split("+", 1)[0])[:3])
 
 
-def delete_plugin(db: Any, plugin_id: str) -> bool:
-    ensure_schema(db)
-    with db._get_connection() as conn:
-        cur = conn.execute("DELETE FROM plugins WHERE id = ?", (plugin_id,))
-        conn.execute("DELETE FROM plugin_settings WHERE plugin_id = ?", (plugin_id,))
-        conn.execute("DELETE FROM plugin_user_settings WHERE plugin_id = ?", (plugin_id,))
-        conn.execute("DELETE FROM plugin_capability_toggles WHERE plugin_id = ?", (plugin_id,))
-        conn.execute("DELETE FROM plugin_logs WHERE plugin_id = ?", (plugin_id,))
-        conn.commit()
-        return cur.rowcount > 0
-
-
-# ── strikes & logs ────────────────────────────────────────────────────────
-
-def record_broken_strike(db: Any, plugin_id: str, error_message: str) -> Dict[str, Any]:
-    """Increment strike count; at MAX_BROKEN_STRIKES (3), auto-disable as broken."""
-    ensure_schema(db)
-    ts = time.time()
-    append_log(db, plugin_id, "error", f"BrokenPlugin strike: {error_message}")
-    with db._get_connection() as conn:
-        row = conn.execute("SELECT strikes FROM plugins WHERE id = ?", (plugin_id,)).fetchone()
-        if not row:
-            return {"strikes": 0, "broken": False, "auto_disabled": False}
-        strikes = int(row[0]) + 1
-        auto_disabled = strikes >= MAX_BROKEN_STRIKES
-        conn.execute(
-            """
-            UPDATE plugins
-            SET strikes = ?,
-                broken = CASE WHEN ? THEN 1 ELSE broken END,
-                enabled = CASE WHEN ? THEN 0 ELSE enabled END,
-                last_error = ?,
-                updated_at = ?
-            WHERE id = ?
-            """,
-            (strikes, 1 if auto_disabled else 0, 1 if auto_disabled else 0, error_message[:500], ts, plugin_id),
-        )
-        conn.commit()
-    return {"strikes": strikes, "broken": auto_disabled, "auto_disabled": auto_disabled}
-
-
-def reset_strikes(db: Any, plugin_id: str) -> None:
-    ensure_schema(db)
-    with db._get_connection() as conn:
-        conn.execute("UPDATE plugins SET strikes = 0, last_error = NULL WHERE id = ? AND broken = 0", (plugin_id,))
-        conn.commit()
-
-
-def append_log(db: Any, plugin_id: str, level: str, message: str) -> None:
-    ensure_schema(db)
-    ts = time.time()
-    with db._get_connection() as conn:
-        conn.execute(
-            "INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES (?, ?, ?, ?)",
-            (plugin_id, str(level)[:16], str(message)[:1000], ts),
-        )
-        conn.execute(
-            """
-            DELETE FROM plugin_logs
-            WHERE plugin_id = ?
-              AND id NOT IN (
-                  SELECT id FROM plugin_logs WHERE plugin_id = ? ORDER BY id DESC LIMIT ?
-              )
-            """,
-            (plugin_id, plugin_id, MAX_LOGS_PER_PLUGIN),
-        )
-        conn.commit()
-
-
-def get_logs(db: Any, plugin_id: str, *, limit: int = 50) -> List[Dict[str, Any]]:
-    ensure_schema(db)
-    safe_limit = max(1, min(int(limit or 50), MAX_LOGS_PER_PLUGIN))
-    with db._get_connection() as conn:
-        rows = conn.execute(
-            "SELECT id, level, message, created_at FROM plugin_logs WHERE plugin_id = ? ORDER BY id DESC LIMIT ?",
-            (plugin_id, safe_limit),
-        ).fetchall()
-    return [{"id": r[0], "level": r[1], "message": r[2], "created_at": r[3]} for r in rows]
-
-
-# ── admin encrypted settings & per-profile user settings ──────────────────
-
-def save_admin_settings(
-    db: Any,
-    plugin_id: str,
-    settings: Mapping[str, Any],
-    *,
-    secret: Optional[bytes] = None,
-) -> None:
-    ensure_schema(db)
-    blob = encrypt_settings(settings, secret=secret)
-    ts = time.time()
-    with db._get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO plugin_settings (plugin_id, encrypted_blob, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(plugin_id) DO UPDATE SET
-                encrypted_blob = excluded.encrypted_blob,
-                updated_at = excluded.updated_at
-            """,
-            (plugin_id, blob, ts),
-        )
-        conn.commit()
-
-
-def load_admin_settings(
-    db: Any,
-    plugin_id: str,
-    *,
-    secret: Optional[bytes] = None,
-) -> Dict[str, Any]:
-    ensure_schema(db)
-    with db._get_connection() as conn:
-        row = conn.execute(
-            "SELECT encrypted_blob FROM plugin_settings WHERE plugin_id = ?",
-            (plugin_id,),
-        ).fetchone()
-    if not row or not row[0]:
-        return {}
-    return decrypt_settings(row[0], secret=secret)
-
-
-def save_user_settings(
-    db: Any,
-    plugin_id: str,
-    profile_id: str,
-    settings: Mapping[str, Any],
-) -> None:
-    ensure_schema(db)
-    ts = time.time()
-    with db._get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO plugin_user_settings (plugin_id, profile_id, settings_json, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(plugin_id, profile_id) DO UPDATE SET
-                settings_json = excluded.settings_json,
-                updated_at = excluded.updated_at
-            """,
-            (plugin_id, str(profile_id), json.dumps(dict(settings), ensure_ascii=False), ts),
-        )
-        conn.commit()
-
-
-def load_user_settings(db: Any, plugin_id: str, profile_id: str) -> Dict[str, Any]:
-    ensure_schema(db)
-    with db._get_connection() as conn:
-        row = conn.execute(
-            "SELECT settings_json FROM plugin_user_settings WHERE plugin_id = ? AND profile_id = ?",
-            (plugin_id, str(profile_id)),
-        ).fetchone()
-    if not row or not row[0]:
-        return {}
-    parsed = json.loads(row[0])
-    return parsed if isinstance(parsed, dict) else {}
-
-
-# ── single-call least-privilege ephemeral user_token ──────────────────────
-
-def _token_hash(raw_token: str) -> str:
-    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-
-def mint_ephemeral_user_token(
-    db: Any,
-    plugin_id: str,
-    profile_id: str,
-    scopes: Iterable[str],
-    *,
-    ttl_seconds: float = EPHEMERAL_TOKEN_TTL_SECONDS,
-    now: Optional[float] = None,
-) -> Tuple[str, str]:
-    """Mint a single-call least-privilege user_token. Returns ``(raw_token, token_hash)``."""
-    ensure_schema(db)
-    raw = "spt_" + secrets.token_urlsafe(32)
-    thash = _token_hash(raw)
-    ts = time.time() if now is None else float(now)
-    scope_list = sorted({str(s) for s in scopes if s})
-    with db._get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO plugin_ephemeral_tokens (token_hash, plugin_id, profile_id, scopes_json, expires_at, revoked)
-            VALUES (?, ?, ?, ?, ?, 0)
-            """,
-            (thash, plugin_id, str(profile_id), json.dumps(scope_list), ts + float(ttl_seconds)),
-        )
-        conn.commit()
-    return raw, thash
-
-
-def revoke_ephemeral_user_token(db: Any, token_hash: str) -> None:
-    ensure_schema(db)
-    with db._get_connection() as conn:
-        conn.execute("UPDATE plugin_ephemeral_tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,))
-        conn.commit()
-
-
-def verify_ephemeral_user_token(
-    db: Any,
-    raw_token: str,
-    *,
-    required_scope: Optional[str] = None,
-    now: Optional[float] = None,
-) -> Optional[Dict[str, Any]]:
-    ensure_schema(db)
-    thash = _token_hash(raw_token)
-    ts = time.time() if now is None else float(now)
-    with db._get_connection() as conn:
-        row = conn.execute(
-            """
-            SELECT plugin_id, profile_id, scopes_json, expires_at, revoked
-            FROM plugin_ephemeral_tokens WHERE token_hash = ?
-            """,
-            (thash,),
-        ).fetchone()
-    if not row or row[4] or float(row[3]) < ts:
-        return None
-    scopes = json.loads(row[2])
-    if required_scope and required_scope not in scopes:
-        return None
-    return {"plugin_id": row[0], "profile_id": row[1], "scopes": scopes}
+def is_older(a: str, b: str) -> bool:
+    return _version_key(a) < _version_key(b)

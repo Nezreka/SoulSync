@@ -225,9 +225,11 @@ def resolve_catalog_context(conn: Any, request: AcquisitionRequest) -> CatalogCo
     )
 
 
-def _friends_searched() -> bool:
+def _searched(name: str) -> bool:
+    """friends' servers, plugins: sources that join the order by themselves"""
     from core import download_orchestrator as D
-    return D._default_orchestrator is not None and D._default_orchestrator.searches_friends()
+    client = D._default_orchestrator.client(name) if D._default_orchestrator is not None else None
+    return client is not None and client.is_configured()
 
 
 def load_effective_policy(
@@ -249,7 +251,8 @@ def load_effective_policy(
     source_policy = source_policy_from_settings(
         config_get,
         profile=profile,
-        friends=_friends_searched(),
+        friends=_searched("friend"),
+        plugins=_searched("plugin"),
     )
     return EffectivePolicy.from_profile(
         profile,

@@ -1956,6 +1956,7 @@ class MusicDatabase:
             # "Use music apps" starts off on the Kids template (listen anywhere)
             self._off_for_kids(cursor, "music.apps", "perm_music_apps_v1")
             self._off_for_kids(cursor, "music.social", "perm_music_social_v1")
+            self._off_for_kids(cursor, "music.plugins", "perm_music_plugins_v1")
             # paired devices and invite codes (core/connect)
             self._add_connect_tables(cursor)
             # per-profile api keys, the proxy username link (core/security)
@@ -2152,6 +2153,7 @@ class MusicDatabase:
             self._add_mirrored_playlist_sync_mode_column(cursor)
             self._add_mirrored_playlist_quality_profile_column(cursor)
             self._add_mirrored_playlist_rotating_column(cursor)
+            self._add_plugin_tables(cursor)
             self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
             self._add_mirrored_playlist_source_skipped_column(cursor)
@@ -3683,6 +3685,11 @@ class MusicDatabase:
                 cursor.execute("ALTER TABLE mirrored_playlist_tracks ADD COLUMN origin TEXT DEFAULT NULL")
         except Exception as e:
             logger.error(f"Error adding curated mirror columns: {e}")
+
+    def _add_plugin_tables(self, cursor):
+        """installed plugins and their settings (core/plugins/store.py)"""
+        from core.plugins.store import ensure_tables
+        ensure_tables(cursor)
 
     def _add_mirrored_playlist_rotating_column(self, cursor):
         """Rotating playlists (#2039). a rotating playlist's downloads are

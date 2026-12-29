@@ -24,7 +24,7 @@ SEARCH_MODES = frozenset({SEARCH_MODE_PRIORITY, SEARCH_MODE_BEST_QUALITY})
 # was added to one copy and not the others.
 STREAMING_SOURCE_NAMES = frozenset((
     'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud',
-    'amazon', 'torrent', 'usenet', 'friend',
+    'amazon', 'torrent', 'usenet', 'friend', 'plugin',
 ))
 
 # The subset of STREAMING_SOURCE_NAMES that are release-grabbing sources
@@ -72,20 +72,22 @@ def album_source_order(track_order: Sequence[Any], config_get: Callable[..., Any
     return out
 
 
-def place_friends(mode: Any, order: Sequence[Any], on: bool, *, primary: Any = "", secondary: Any = "") -> tuple:
+def place_friends(mode: Any, order: Sequence[Any], on: bool, *, primary: Any = "", secondary: Any = "",
+                  name: str = "friend") -> tuple:
     """(mode, order) with friends' servers (core/friends) after every source of
     your own while the wishlist searches one, unless the order already places
     them. with a single source on, that source and the friends are the order;
-    torrent, usenet and lidarr alone take whole releases, and stay alone."""
+    torrent, usenet and lidarr alone take whole releases, and stay alone.
+    plugins that download (``name``) are placed by the same rule."""
     order = list(order or [])
     if not on:
         return mode, order
     if mode == "hybrid":
         order = order or [s for s in (primary, secondary) if s]
-    elif mode not in ("torrent", "usenet", "lidarr", "friend"):
+    elif mode not in ("torrent", "usenet", "lidarr", name):
         mode, order = "hybrid", [mode]
-    if mode == "hybrid" and "friend" not in order:
-        order.append("friend")
+    if mode == "hybrid" and name not in order:
+        order.append(name)
     return mode, order
 
 
@@ -206,6 +208,7 @@ def source_policy_from_settings(
     normalize: Optional[Callable[[Any], Optional[str]]] = None,
     available_sources: Optional[Iterable[str]] = None,
     friends: bool = False,
+    plugins: bool = False,
 ) -> SourcePolicy:
     profile = dict(profile or {})
     primary = config_get("download_source.hybrid_primary", "soulseek")
@@ -214,6 +217,7 @@ def source_policy_from_settings(
         config_get("download_source.mode", "soulseek"),
         config_get("download_source.hybrid_order", []) or [],
         friends, primary=primary, secondary=secondary)
+    mode, order = place_friends(mode, order, plugins, primary=primary, secondary=secondary, name="plugin")
     return resolve_source_policy(
         mode=mode,
         hybrid_order=order,
