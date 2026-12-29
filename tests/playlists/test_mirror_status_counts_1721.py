@@ -10,6 +10,7 @@ about where a mirrored playlist's tracks stand.
 from __future__ import annotations
 
 import json
+import random
 
 from api.mirrored_playlists import _stamp_track_statuses
 from database.music_database import MusicDatabase
@@ -195,3 +196,28 @@ def test_wishlisted_id_lookup_seeks_the_index_never_scans(tmp_path):
             plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql)]
             assert not any(step.startswith("SCAN wt") for step in plan), plan
             assert any("spotify_track_id" in step for step in plan), plan
+
+
+def test_the_list_counts_the_wishlist_the_way_one_playlist_does(tmp_path):
+    """the list starts from the wishlist, one playlist from its songs."""
+    rng, db = random.Random(7), _db(tmp_path)
+    keys = ["a", "a::al1", "ab", "a::al1::x", "9", "9::al2", "wing_it_1", "x%_", "::al3", "É::b"]
+    for key in keys:
+        if rng.random() < 0.7:
+            _wish(db, key)
+    _wish(db, "only-theirs", profile_id=2)
+    ids = [*keys, "al1", "a::", "b", "", None, "only-theirs", 9, "é"]
+    playlists = [_playlist(db, source_id=f"pl{n}") for n in range(12)]
+    for pid in playlists:
+        for pos in range(12):
+            _track(db, pid, pos, rng.choice(ids), rng.choice([
+                None, {}, {"matched_data": None}, {"matched_data": {"id": rng.choice(ids)}}]))
+    with db._get_connection() as conn:
+        conn.execute("UPDATE mirrored_playlist_tracks SET extra_data='{not json' WHERE id % 11 = 0")
+        conn.commit()
+
+    listed = db.get_all_mirrored_playlist_status_counts(1)
+
+    each = {pid: db.get_mirrored_playlist_status_counts(pid)["wishlisted"] for pid in playlists}
+    assert {pid: listed[pid]["wishlisted"] for pid in playlists} == each
+    assert sum(each.values()) > 20

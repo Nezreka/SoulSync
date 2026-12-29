@@ -109,7 +109,8 @@ export function FinishSetupCard() {
     };
     void load().then((d) => {
       // looked for once an hour, after the card is up: it can take a second or two
-      if (!d || d.dismissed || d.items.some((i) => i.id === 'metasync') || !timeToLook()) return;
+      if (!d?.items || d.dismissed || d.items.some((i) => i.id === 'metasync') || !timeToLook())
+        return;
       metasyncIsNear()
         .then((near) => (near && live ? load() : undefined))
         .catch(() => undefined);
@@ -126,7 +127,7 @@ export function FinishSetupCard() {
       .then(setData)
       .catch(() => undefined);
 
-  if (!data || data.dismissed) return null;
+  if (!data?.items || data.dismissed) return null;
   const items = data.items;
   const done = items.filter((i) => i.done).length;
   if (!items.length || done === items.length) return null;
