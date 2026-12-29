@@ -62,6 +62,12 @@ def save_failure(conn, track_id: int, file_id: int, error: str) -> None:
         (int(track_id), int(file_id), time.time(), str(error)[:300]))
 
 
+def no_print(conn, track_id: int) -> None:
+    """MetaSync hasn't got one of this song any more. why there's none stays"""
+    conn.execute("UPDATE lib2_hear_fingerprints SET blob_digest = NULL, landmarks = 0 WHERE track_id = ?",
+                 (int(track_id),))
+
+
 def forget(conn, track_id: int) -> None:
     conn.execute("DELETE FROM lib2_hear_fingerprints WHERE track_id = ?", (int(track_id),))
 

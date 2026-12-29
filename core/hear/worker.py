@@ -372,6 +372,14 @@ class HearFingerprintWorker:
         with self.db._get_connection() as conn:
             store.save_failure(conn, track_id, file_id, why)
             conn.commit()
+            now = store.state_for(conn, track_id) or {}
+        if now.get("blob_digest") and int(now.get("attempts") or 0) >= MAX_ATTEMPTS:
+            # the file it was made from is gone and the new one can't be read:
+            # nobody knows any more that it's still this song
+            if hear_client.remove(self.config_manager, track_id=track_id)[0]:
+                with self.db._get_connection() as conn:
+                    store.no_print(conn, track_id)
+                    conn.commit()
         self.stats["failed"] += 1
         self._fail_streak += 1
         if self._fail_streak % FAIL_STREAK == 0:

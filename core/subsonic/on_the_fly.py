@@ -708,6 +708,15 @@ def _fold(text: Any) -> str:
     return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(text or "")).casefold()).strip()
 
 
+def lead_artist(credit: Any) -> str:
+    """the first name of a credit, however it's joined: your library writes
+    "A; B", a source "A, B", "A & B" or "A feat. B" (#3117, #3137). only for
+    comparing two credits, both cut the same way: "Earth, Wind & Fire" is
+    "Earth" on both sides and still finds itself"""
+    from core.matching.artist_credit import tokens
+    return next(iter(tokens(credit)[0]), "")
+
+
 class _Seen:
     """the songs a list has already, by first artist and title. your library
     writes "A; B", a playlist only "A" and the catalogue "A, B", so a song you
@@ -720,11 +729,14 @@ class _Seen:
 
     def add(self, artist: Any, title: Any) -> bool:
         """True when it's new"""
+        from core.musicbrainz_service import strip_featuring_credit
         keys = {(str(artist or "").lower(), str(title or "").lower())}
-        # cut at a comma on both sides, so "Earth, Wind & Fire" still finds itself
-        lead = _fold(re.split(r"[;,]", str(artist or ""), maxsplit=1)[0])
+        lead = _fold(lead_artist(artist))
         if lead and _fold(title):
             keys.add(("lead", lead, _fold(title)))
+            # and the title without a guest written into it: "side by side
+            # (feat. FUWAMOCO)" is the "side by side" you own. versions stay
+            keys.add(("lead", lead, _fold(strip_featuring_credit(str(title)))))
         new = not keys & self._pairs
         self._pairs |= keys
         return new

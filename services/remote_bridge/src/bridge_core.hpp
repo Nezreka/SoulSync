@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -226,6 +228,30 @@ struct Picture {
     std::vector<uint8_t> data;
 };
 
+// The caller holds the decode unit for this synchronous send. A single
+// unmodified packet needs no assembly buffer. Fragmented pictures and
+// HEVC IDRs with possible HDR edits must be owned until sent.
+template <typename Entry, typename Edit, typename Send>
+void forward_picture(Entry *first, size_t length, bool edit, std::vector<uint8_t> &scratch,
+                     Edit modify, Send send) {
+    if (!first) return;
+    if (!edit && !first->next && first->data && first->length > 0 &&
+        static_cast<size_t>(first->length) == length) {
+        send(reinterpret_cast<const uint8_t *>(first->data), length);
+        return;
+    }
+    scratch.clear();
+    scratch.reserve(length + 128);
+    for (auto *e = first; e; e = e->next) {
+        if (e->length <= 0 || !e->data) continue;
+        const auto *p = reinterpret_cast<const uint8_t *>(e->data);
+        scratch.insert(scratch.end(), p, p + e->length);
+    }
+    if (scratch.empty()) return;
+    if (edit) modify(scratch);
+    send(scratch.data(), scratch.size());
+}
+
 class JoinBuffer {
 public:
     static constexpr size_t kMaxBytes = 12u << 20;
@@ -347,6 +373,13 @@ public:
             ahead_ = last_ + static_cast<uint32_t>(since * 90) - ts;
         }
         over_ = false;
+        // A repeated host timestamp or a reset without a new offer must
+        // never run RTP backwards. Unsigned subtraction allows ordinary wrap.
+        const uint32_t delta = ts + ahead_ - last_;
+        if (last_ms_ >= 0 && (delta == 0 || delta >= 0x80000000u)) {
+            const auto elapsed = std::max<int64_t>(1, now_ms - last_ms_);
+            ahead_ = last_ + static_cast<uint32_t>(elapsed * 90) - ts;
+        }
         last_ = ts + ahead_;
         last_ms_ = now_ms;
         return last_;
@@ -362,6 +395,54 @@ private:
     uint32_t ahead_ = 0;
 };
 
+// Chiaki supplies complete pictures and a loss count, without a presentation
+// timestamp. Preserve their negotiated cadence through short arrival bursts.
+// Track persistent clock error gradually and re-anchor after a real pause.
+// This only timestamps pictures. Never sleep or build a playout queue here.
+class ConsolePictureClock {
+public:
+    void reset(int fps) {
+        step_ = fps <= 45 ? 3000 : 1500;
+        gap_ = static_cast<double>(step_);
+        came_ = 0;
+        origin_us_ = -1;
+    }
+
+    uint32_t at(int64_t now_us, int lost) {
+        if (origin_us_ < 0) {
+            origin_us_ = now_us;
+            pts_ = 0;
+            return 0;
+        }
+        const int64_t elapsed = (now_us - origin_us_) * 9 / 100;
+        const int pictures = 1 + std::clamp(lost, 0, 60);
+        // what really comes, over the last quarter second or so. a console may
+        // send fewer pictures than were agreed on, and counting those at the
+        // agreed pace put them on a clock that ran slow and jumped
+        const double gap = static_cast<double>(elapsed - came_) / pictures;
+        came_ = elapsed;
+        gap_ += (std::clamp(gap, 0.0, 4.0 * static_cast<double>(step_)) - gap_) / 16;
+        const int64_t measured = std::llround(gap_);
+        const int64_t step = std::abs(measured - step_) <= step_ / 16 ? step_ : std::max(step_ / 2, measured);
+        const int64_t next = pts_ + step * pictures;
+        const int64_t error = elapsed - next;
+        if (error > 2 * step || error < -2 * step) {
+            pts_ = std::max(pts_ + 1, elapsed);
+        } else {
+            const auto band = step / 3;
+            const auto excess = error - std::clamp(error, -band, band);
+            pts_ = next + std::clamp(excess, -step / 16, step / 16);
+        }
+        return static_cast<uint32_t>(pts_);
+    }
+private:
+    int64_t origin_us_ = -1;
+    int64_t came_ = 0;
+    double gap_ = 1500.0;
+    int64_t step_ = 1500;
+    int64_t pts_ = 0;
+};
+
 // Whether the network carries the stream. A PC sends what it was asked for, come
 // what may: over a network that's too small for it most of it gets lost, and the
 // picture stands still for as long as that lasts (72 Mbps into 40: not one
@@ -374,7 +455,10 @@ public:
         int got_kbps = 0;     // what got there
         int sent_kbps = 0;    // what left here
         int asked = 0;        // whole pictures the player had to ask for
-        int missing = 0;      // pictures of the PC that never got here
+        int missing = 0;      // pictures of the host that never got here
+        double rtt_ms = 0;
+        double jitter_ms = 0;
+        double queue_ms = 0;  // interval mean video jitter buffer residence
     };
     // what got through and what was sent in the middle one of the bad seconds:
     // the first is half a good one, and in one of them next to nothing may
@@ -383,9 +467,15 @@ public:
         bool too_much = false;
         int got_kbps = 0;
         int sent_kbps = 0;
+        bool stable = false;
     };
 
     Verdict note(const Second &s) {
+        // High, steady RTT is normal on some routes. Require a growing
+        // queue and independent jitter or buffering evidence on three reports.
+        const bool rising = previous_ms_ > 0 && s.rtt_ms >= previous_ms_ + 10 &&
+                            (s.jitter_ms >= 18 || s.queue_ms >= 45);
+        previous_ms_ = s.rtt_ms;
         if (skip_ > 0) {
             --skip_;
             return {};
@@ -408,7 +498,30 @@ public:
             got.push_back(second.got_kbps);
             sent.push_back(second.sent_kbps);
         }
-        if (sum < kTooMuch) return {};
+        rising_ = rising ? rising_ + 1 : 0;
+        severe_ = bad == 2 ? severe_ + 1 : 0;
+        // One minute of useful, clean traffic earns a cautious probe on
+        // the next launch. Do not restart a working stream to try it.
+        if (bad || s.lost_pct > 0 || rising || s.jitter_ms >= 18 ||
+            s.queue_ms >= 45 || s.got_kbps < 1000 || s.sent_kbps < 1000)
+            clean_ = 0;
+        else if (clean_ < 60 && ++clean_ == 60)
+            return {false, 0, 0, true};
+        if (sum < kTooMuch && severe_ < 2 && rising_ < 3) return {};
+        if (severe_ >= 2 && got.size() == 2) {
+            // Two reports have no middle. The first can include traffic
+            // from before the collapse. Prefer the latest complete interval.
+            // A single near-blackout gets one more reading for the median.
+            if (s.lost_pct >= 95 && last_[last_.size() - 2].first.lost_pct < 95) return {};
+            start_over();
+            return {true, s.got_kbps, s.sent_kbps};
+        }
+        if (rising_ >= 3 && sum < kTooMuch && severe_ < 2) {
+            // No measured loss. Take a conservative step from the profile,
+            // never infer link capacity from the bitrate of a still scene.
+            start_over();
+            return {true, 0, 0};
+        }
         start_over();
         return {true, middle(got), middle(sent)};
     }
@@ -416,6 +529,8 @@ public:
     // a new stream: its first moments are one big picture, and say nothing
     void start_over() {
         last_.clear();
+        clean_ = rising_ = severe_ = 0;
+        previous_ms_ = 0;
         lost_before_ = false;
         skip_ = 2;
     }
@@ -428,6 +543,8 @@ private:
     static constexpr size_t kLook = 8;
     static constexpr int kTooMuch = 5;
     std::deque<std::pair<Second, int>> last_;
+    int clean_ = 0, rising_ = 0, severe_ = 0;
+    double previous_ms_ = 0;
     bool lost_before_ = false;
     int skip_ = 2;
 };

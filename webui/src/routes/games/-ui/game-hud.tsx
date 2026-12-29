@@ -90,6 +90,21 @@ export function GameHudLines({
           {remote.upstream_frames_lost ? ` · ${remote.upstream_frames_lost} frames lost` : ''}
         </span>
       ) : null}
+      {telemetry?.route ? <span>Path {telemetry.route}</span> : null}
+      {telemetry?.bridgeFrameMs != null ? (
+        <span data-hud="bridge-frame">
+          Input to next displayed bridge frame {ms(telemetry.bridgeFrameMs)}
+        </span>
+      ) : null}
+      {telemetry?.frameGapP95Ms != null ? (
+        <span>
+          Frame interval p95 {ms(telemetry.frameGapP95Ms)} · {telemetry.newDrops ?? 0} dropped this
+          interval
+        </span>
+      ) : null}
+      {telemetry?.audioTargetMs ? (
+        <span>Audio buffer target {telemetry.audioTargetMs} ms</span>
+      ) : null}
       {telemetry?.inputLatencyMs != null ? (
         <span data-hud="input">
           Press to screen {ms(telemetry.inputLatencyMs)}

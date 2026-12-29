@@ -18,7 +18,7 @@ from core.hear.fpv1 import FORMAT_VERSION
 from core.player.playlist_catalog import NOT_CONFIGURED, _call
 
 NO_HEAR = "no_hear"
-ASK_TIMEOUT = (3.0, 15.0)
+ASK_TIMEOUT = (3.0, 35.0)       # the others get their time, then MetaSync counts what they said
 
 __all__ = ["FORMAT_VERSION", "NOT_CONFIGURED", "NO_HEAR", "blob_digest_hex",
            "configured", "identify", "ingest", "node_config", "node_status", "remove", "said_no"]

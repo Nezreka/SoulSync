@@ -524,7 +524,12 @@ def get_hear_settings():
 def put_hear_settings():
     from core.hear import client as hear_client
     from core.hear import worker as hear_worker
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    # a switch is on or off. anything else is refused before the first is saved
+    for name in ("compute_enabled", "network_ask_enabled", "answering_enabled"):
+        if name in body and str(body[name]).strip().lower() not in ("true", "false"):
+            return jsonify({"success": False, "error": f"{name} must be true or false"}), 400
     cfg = _cfg()
     if "compute_enabled" in body:
         cfg.set(hear_worker.ENABLED_KEY, _hear_on(body["compute_enabled"]))

@@ -28,6 +28,7 @@ from utils.logging_config import get_logger
 logger = get_logger("hear.sessions")
 
 SESSION_TTL_S = 300.0          # a session nobody finishes is gone in minutes
+SWEEP_EVERY_S = 30.0           # and nobody has to ask for that
 MAX_SESSIONS = 64
 MAX_A_PROFILE = 6              # a family on one profile; the oldest makes room
 MAX_CHUNK_BYTES = 4 * 1024 * 1024
@@ -35,9 +36,12 @@ MAX_TOTAL_BYTES = 24 * 1024 * 1024
 LOCAL_FROM_S = 3.0             # local identify runs from about here
 NETWORK_AT_S = 5.0             # the network ask fires once, about here
 CAPTURE_CAP_S = 12.0           # design section 5: adaptive, 12 s cap
-# music gives about 58 landmarks a second. a tenth of that is a quiet room
-MIN_LANDMARK_RATE = 6.0
-COULDNT_HEAR_FROM_S = 5.0
+# how many landmarks there are says nothing: white noise has as many as music.
+# how loud a second is and how much of it is a tone does. flatness is 0.03 to
+# 0.10 for music, 0.33 for pink noise, 0.85 for white and 1 for silence
+MIN_RMS = 0.002
+MIN_PEAK = 0.01
+MAX_FLATNESS = 0.25
 FFMPEG_TIMEOUT_S = 30
 READY_FOR_S = 300              # how long "MetaSync can answer" is believed
 READY_TIMEOUT = 4.0
@@ -47,7 +51,8 @@ STATE_MATCHED = "matched"
 STATE_SEARCHING = "searching_wider"
 STATE_NO_MATCH = "no_match"
 STATE_COULDNT_HEAR = "couldnt_hear"
-DONE_STATES = (STATE_MATCHED, STATE_NO_MATCH, STATE_COULDNT_HEAR)
+STATE_NODE_UNAVAILABLE = "node_unavailable"     # nobody could be asked: not the same as nobody knows it
+DONE_STATES = (STATE_MATCHED, STATE_NO_MATCH, STATE_COULDNT_HEAR, STATE_NODE_UNAVAILABLE)
 
 
 class HearError(Exception):
@@ -78,11 +83,27 @@ def decode_segment(data: bytes) -> np.ndarray:
     return pcm / 32768.0
 
 
+def can_be_heard(pcm: np.ndarray) -> bool:
+    """one second that's loud enough and has a tone in it is enough: a quiet
+    beginning is no reason to give up. talking and a noisy room have none"""
+    for at in range(0, len(pcm), fpv1.SAMPLE_RATE):
+        second = pcm[at:at + fpv1.SAMPLE_RATE]
+        if len(second) < 2 * fpv1.WINDOW:
+            continue
+        if float(np.sqrt(np.mean(second.astype(np.float64) ** 2))) < MIN_RMS and float(np.abs(second).max()) < MIN_PEAK:
+            continue
+        mag = fpv1.stft_magnitude(second) + 1e-12
+        if float(np.mean(np.exp(np.log(mag).mean(axis=0)) / mag.mean(axis=0))) <= MAX_FLATNESS:
+            return True
+    return False
+
+
 class Session:
     def __init__(self, session_id: str, *, config: Any,
                  identify: Optional[Callable[..., tuple]] = None,
                  decode: Optional[Callable[[bytes], np.ndarray]] = None,
                  extract: Optional[Callable[[np.ndarray], tuple]] = None,
+                 heard: Optional[Callable[[np.ndarray], bool]] = None,
                  in_library: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
                  now: float = 0.0, profile_id: int = 0):
         self.id = session_id
@@ -92,6 +113,9 @@ class Session:
         self._identify = identify
         self._decode = decode or decode_segment
         self._extract = extract or hear_extract.landmarks
+        self._heard = heard or can_be_heard
+        self._hearable = False
+        self._nobody_there = False
         self._in_library = in_library
         self.created_at = now or time.time()
         self.expires_at = self.created_at + SESSION_TTL_S
@@ -102,7 +126,6 @@ class Session:
         self.last_seq = -1
         self.network_fired = False
         self.network_asked = False
-        self.landmark_count = 0
         self.lock = threading.Lock()
 
     @property
@@ -140,24 +163,24 @@ class Session:
             self._heard_s = len(self.pcm) / fpv1.SAMPLE_RATE
             duration = self.duration_s
             hashes, offsets = self._extract(self.pcm)
-            self.landmark_count = len(hashes)
-            if duration >= LOCAL_FROM_S and self.landmark_count:
+            if duration >= LOCAL_FROM_S and len(hashes):
                 blob = fpv1.encode_blob(hashes, offsets)
                 self._ask(blob, duration, network=False)
-            if (self.state not in DONE_STATES and duration >= NETWORK_AT_S
+            over = is_final or duration >= CAPTURE_CAP_S
+            if self.state not in DONE_STATES and not self._hearable and (over or duration >= NETWORK_AT_S):
+                self._hearable = self._heard(self.pcm)
+            # the others are asked once: not about a quiet room
+            if (self.state not in DONE_STATES and duration >= NETWORK_AT_S and self._hearable
                     and not self.network_fired):
                 self.network_fired = True
-                if self.network_allowed() and self.landmark_count:
+                if self.network_allowed() and len(hashes):
                     self.network_asked = True
                     self.state = STATE_SEARCHING
                     blob = fpv1.encode_blob(hashes, offsets)
                     self._ask(blob, duration, network=True)
-            if self.state not in DONE_STATES:
-                if duration >= COULDNT_HEAR_FROM_S and \
-                        self.landmark_count < MIN_LANDMARK_RATE * duration:
-                    self.state = STATE_COULDNT_HEAR
-                elif is_final or duration >= CAPTURE_CAP_S:
-                    self.state = STATE_NO_MATCH
+            if self.state not in DONE_STATES and over:
+                self.state = (STATE_COULDNT_HEAR if not self._hearable
+                              else STATE_NODE_UNAVAILABLE if self._nobody_there else STATE_NO_MATCH)
             if self.state in DONE_STATES:
                 self.discard()
             return self.view()
@@ -168,8 +191,11 @@ class Session:
             ok, answer = identify(blob=blob, duration_s=duration, network=network)
         except Exception:  # noqa: BLE001 - a failed ask is no answer, not a dead session
             logger.debug("hear identify ask failed", exc_info=True)
-            return
+            ok, answer = False, {}
+        if not network:
+            self._nobody_there = not ok
         if not ok or not isinstance(answer, dict):
+            logger.debug("MetaSync didn't say: %s", hear_client.said_no(answer))
             return
         tier = answer.get("tier")
         if tier not in ("match", "likely"):
@@ -245,6 +271,21 @@ class SessionStore:
         self._session_kw = session_kw
         self._sessions: Dict[str, Session] = {}
         self._lock = threading.Lock()
+        self._sweeper: Optional[threading.Timer] = None
+
+    def _sweep(self) -> None:
+        """what somebody walked away from goes by itself. only runs while there
+        are any"""
+        with self._lock:
+            self._sweeper = None
+            self._prune()
+            self._sweep_later()
+
+    def _sweep_later(self) -> None:
+        if self._sessions and self._sweeper is None:
+            self._sweeper = threading.Timer(SWEEP_EVERY_S, self._sweep)
+            self._sweeper.daemon = True
+            self._sweeper.start()
 
     def create(self, profile_id: int = 0) -> Session:
         with self._lock:
@@ -258,6 +299,7 @@ class SessionStore:
             session = Session(uuid.uuid4().hex, config=self._config, profile_id=profile_id,
                               **self._session_kw)
             self._sessions[session.id] = session
+            self._sweep_later()
             return session
 
     def get(self, session_id: str, profile_id: int = 0) -> Optional[Session]:
@@ -326,4 +368,4 @@ def library_lookup(db: Any, result: Dict[str, Any], *, scope: Any = None,
 
 
 __all__ = ["CAPTURE_CAP_S", "DONE_STATES", "HearError", "MAX_CHUNK_BYTES", "Session",
-           "SessionStore", "decode_segment", "library_lookup", "why_not"]
+           "SessionStore", "can_be_heard", "decode_segment", "library_lookup", "why_not"]

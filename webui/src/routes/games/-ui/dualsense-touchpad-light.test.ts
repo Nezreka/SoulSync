@@ -225,3 +225,23 @@ describe('its buttons and sticks', () => {
     expect(parseDualSensePad(2, new DataView(new Uint8Array(63).buffer))).toBeNull();
   });
 });
+
+it('forwards Bluetooth button edges immediately while leaving analog updates to polling', async () => {
+  const { device, says } = pad();
+  const session = new DualSenseHidSession(() => {});
+  const seen: boolean[] = [];
+  session.onButtonEdge = () => seen.push(session.pad!.buttons[0].pressed);
+  await session.connect({ hid: { requestDevice: async () => [device] } });
+  const frame = report(1, NOBODY);
+  frame.setUint8(8, 8);
+  says(frame, 0x31);
+  frame.setUint8(8, 0x28);
+  says(frame, 0x31);
+  frame.setUint8(1, 42);
+  says(frame, 0x31);
+  says(new DataView(new ArrayBuffer(2)), 0x31);
+  frame.setUint8(8, 8);
+  says(frame, 0x31);
+  expect(seen).toEqual([true, false]);
+  await session.disconnect();
+});

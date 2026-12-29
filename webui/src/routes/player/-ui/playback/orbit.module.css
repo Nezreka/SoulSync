@@ -12,7 +12,7 @@
   position: absolute;
   inset: 37%;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
 }
 
 .round img {

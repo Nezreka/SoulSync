@@ -17,6 +17,10 @@ export interface StreamReading {
   bitrateKbps: number;
   fps: number;
   framesDropped: number;
+  newDrops: number;
+  route: string | null;
+  codec: string;
+  height: number;
   freezeCount: number;
   /** freezes since the last reading */
   newFreezes: number;
@@ -55,15 +59,31 @@ export class StreamStats {
       stats.find((s) => s.type === 'inbound-rtp' && s.kind === kind) ?? null;
     const video = inbound('video');
     const audio = inbound('audio');
-    const before = this.video;
+    const sameStream = (a: Stat | null, b: Stat | null) =>
+      a && b && a.ssrc === b.ssrc && a.id === b.id ? a : null;
+    const before = sameStream(this.video, video);
+    const previousAudio = sameStream(this.audio, audio);
+    const pair = pairInUse(stats);
+    const candidate = (id: unknown) => stats.find((s) => id && s.id === id);
+    const local = candidate(pair?.localCandidateId);
+    const peer = candidate(pair?.remoteCandidateId);
+    const relay = local?.candidateType === 'relay' || peer?.candidateType === 'relay';
+    const path = relay ? 'Relay' : local?.candidateType && peer?.candidateType ? 'Direct' : '';
+    const transport = local?.relayProtocol ?? local?.protocol;
+    const protocol = typeof transport === 'string' ? transport.toUpperCase() : '';
+    const codec = candidate(video?.codecId)?.mimeType;
     const since = (key: string) => Math.max(0, num(video, key) - num(before, key));
 
     const decoded = since('framesDecoded');
     const span = before ? num(video, 'timestamp') - num(before, 'timestamp') : 0;
-    const heard = num(audio, 'totalSamplesReceived') - num(this.audio, 'totalSamplesReceived');
-    const madeUp = num(audio, 'concealedSamples') - num(this.audio, 'concealedSamples');
+    const heard = num(audio, 'totalSamplesReceived') - num(previousAudio, 'totalSamplesReceived');
+    const madeUp = num(audio, 'concealedSamples') - num(previousAudio, 'concealedSamples');
     const reading: StreamReading = {
-      rttMs: round1(num(pairInUse(stats), 'currentRoundTripTime') * 1000),
+      route: path ? [path, protocol].filter(Boolean).join(' ') : null,
+      codec: typeof codec === 'string' ? codec.toLowerCase() : '',
+      height: num(video, 'frameHeight'),
+      newDrops: before ? since('framesDropped') : 0,
+      rttMs: round1(num(pair, 'currentRoundTripTime') * 1000),
       decodeMs: decoded > 0 ? round1((since('totalDecodeTime') / decoded) * 1000) : 0,
       jitterMs: round1(num(video, 'jitter') * 1000),
       packetLossPct: video ? intervalLossPct(before as never, video as never) : 0,
@@ -73,8 +93,8 @@ export class StreamStats {
       freezeCount: num(video, 'freezeCount'),
       newFreezes: before ? since('freezeCount') : 0,
       audioConcealedPct:
-        this.audio && heard > 0 ? round1((Math.max(0, madeUp) / heard) * 100) : null,
-      audioBufferMs: audio ? intervalBufferMs(this.audio as never, audio as never) : null,
+        previousAudio && heard > 0 ? round1((Math.max(0, madeUp) / heard) * 100) : null,
+      audioBufferMs: audio ? intervalBufferMs(previousAudio as never, audio as never) : null,
       videoBufferMs: video ? intervalBufferMs(before as never, video as never) : null,
       bytesReceived: num(video, 'bytesReceived'),
       framesDecoded: num(video, 'framesDecoded'),
@@ -124,5 +144,80 @@ export class LinkQualityMeter {
       this.better = 0;
     }
     return this.shown;
+  }
+}
+
+// A short, reversible hint for receivers that conceal audio on a jittery
+// link. Never change video buffering or chase a single late packet.
+export class AudioBufferTarget {
+  private rough = 0;
+  private clean = 0;
+  private target = 0;
+
+  note(concealed: number | null): number | null {
+    this.rough = concealed != null && concealed >= 1 ? this.rough + 1 : 0;
+    this.clean = concealed != null && concealed < 0.2 ? this.clean + 1 : 0;
+    const next = this.rough >= 3 ? 15 : this.clean >= 10 ? 0 : this.target;
+    if (next === this.target) return null;
+    this.target = next;
+    return next;
+  }
+}
+
+// Keep only the last second of presentation gaps. expectedDisplayTime
+// measures the browser's display schedule, independent of callback jitter.
+export class PresentationGaps {
+  private last = 0;
+  private samples: number[] = [];
+
+  frame(at: number) {
+    if (at > this.last && this.last && this.samples.length < 256) this.samples.push(at - this.last);
+    this.last = at;
+  }
+
+  read() {
+    const gaps = this.samples.sort((a, b) => a - b);
+    this.samples = [];
+    return gaps.length ? round1(gaps[Math.ceil(gaps.length * 0.95) - 1]) : null;
+  }
+}
+
+// Coalesce analog motion and heartbeats under backpressure. Button edges
+// (especially releases) still go out immediately. The sender commits no
+// state on a skipped tick so the newest snapshot follows when it drains.
+export const deferSnapshot = (buffered: number, mask: number, last?: number) =>
+  buffered >= 1024 && mask === last;
+
+// Same-tab, same-codec only. A slow decoder needs fewer pixels. Never
+// infer device capacity from throughput on a quiet scene or a lossy link.
+const limits = new Map<string, { lines: number; until: number }>();
+export function decoderLimit(codec: string, now: number) {
+  const limit = limits.get(codec);
+  return limit && now < limit.until ? limit.lines : undefined;
+}
+
+export class DecodePressure {
+  private count = 0;
+  private profile = '';
+
+  note(r: StreamReading, now: number) {
+    const profile = r.codec + '/' + r.height;
+    if (this.profile !== profile) this.count = 0;
+    this.profile = profile;
+    const overloaded =
+      r.codec &&
+      r.height >= 1080 &&
+      r.newDrops >= 2 &&
+      r.packetLossPct === 0 &&
+      r.jitterMs < 15 &&
+      r.fps > 0 &&
+      r.decodeMs * r.fps >= 800;
+    this.count = overloaded ? this.count + 1 : 0;
+    if (this.count === 5) {
+      limits.set(r.codec, {
+        lines: r.height > 1440 ? 1440 : r.height > 1080 ? 1080 : 720,
+        until: now + 600000,
+      });
+    }
   }
 }
