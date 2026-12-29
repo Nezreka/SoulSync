@@ -274,7 +274,7 @@ def packed(folder: Path, file: Path) -> Path:
 def pictures(out: Path) -> Path:
     """byte for byte the same on every system: straight out of git, with the
     same dates, and not packed any smaller (pictures are already)"""
-    made = subprocess.run(["git", "-c", "core.autocrlf=false", "archive", "HEAD", *PICTURES], cwd=ROOT, check=True,
+    made = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "HEAD", *PICTURES], cwd=ROOT, check=True,
                           capture_output=True).stdout
     file = out / "pictures.tar"
     with tarfile.open(fileobj=io.BytesIO(made)) as git, tarfile.open(file, "w", format=tarfile.GNU_FORMAT) as t:
