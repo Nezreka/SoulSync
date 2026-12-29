@@ -19,7 +19,7 @@ import type { SongRef } from '../../-player.api';
 import { clock } from '../../-engine/timeline';
 import { playlistEdits, playlistQuery, playlistsQuery } from '../../-player.api';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
-import { DownloadIcon, GripIcon, HeartIcon, PlayIcon } from '../icons';
+import { DownloadIcon, GripIcon, HeartIcon, PeopleIcon, PlayIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { longPress } from '../long-press';
 import { getEngine, usePlayer } from '../playback/use-player';
@@ -45,6 +45,8 @@ export interface TrackRow {
   end?: ReactNode;
   /** why it can't play. '' for one that isn't yours and needs no word */
   why?: string;
+  /** the friend it plays from, when it isn't here */
+  from?: string;
   /** when not in the library, clicking the row requests it */
   onRequest?: () => void;
   /** optional inline action button for missing tracks */
@@ -258,6 +260,11 @@ const Row = memo(function Row({
           </span>
           {row.artist || row.missing ? (
             <span className={s.trackSub}>
+              {row.from ? (
+                <span className={s.trackFrom} title={`At ${row.from}`}>
+                  <PeopleIcon />
+                </span>
+              ) : null}
               {row.artist && row.artistHref ? (
                 <PlayerLink href={row.artistHref} onClick={(e) => e.stopPropagation()} data-nav>
                   {row.artist}
@@ -268,7 +275,7 @@ const Row = memo(function Row({
               {(!playable || row.missing) && row.why !== '' ? (
                 <span className={s.trackWhy}>
                   {row.artist ? ' · ' : ''}
-                  {row.why ?? 'Not in your library'}
+                  {row.why ?? (row.from ? `At ${row.from}` : 'Not in your library')}
                 </span>
               ) : null}
             </span>

@@ -11,6 +11,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from core.connect.device_access import device_playback
 from core.friends import limits
+from core.friends import merged as MERGED
 from core.friends import place as P
 from core.friends import sharing as SH
 from core.friends import store as S
@@ -51,11 +52,11 @@ def my_friends():
     """the friends' places this profile may visit, for the server switcher"""
     from core.friends.links import view
     now = time.time()
-    places = []
+    places, merged = [], {f["id"] for f in MERGED.friends_for(get_database(), _pid())}
     for row in P.visible_to(get_database(), _pid()):
         seen = view(row, now=now)
         places.append({"id": row["id"], "name": row["name"], "online": seen["online"],
-                       "base": f"/api/friends/{row['id']}"})
+                       "base": f"/api/friends/{row['id']}", "in_library": row["id"] in merged})
     return jsonify({"success": True, "friends": places})
 
 
@@ -106,6 +107,41 @@ def shared_here():
         return _nowhere()
     return jsonify({"success": True, "movies": can(None, "movies.access"), "tv": can(None, "tv.access"),
                     "music": can(None, "music.access")})
+
+
+@bp.route("/api/player/shared/songs", methods=["GET"])
+@signed_in
+@device_playback
+def shared_songs():
+    """?after=<id>: a page of the songs a friend's server may hear here, for
+    the list it keeps (core/friends/merged.py)"""
+    from core.permissions import can
+    if SH.current() is None:
+        return _nowhere()
+    if not can(None, "music.access"):
+        return jsonify({"success": False, "error": "no_music"}), 403
+    try:
+        after = max(0, int(request.args.get("after") or 0))
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_request"}), 400
+    with get_database()._get_connection() as conn:
+        return jsonify({"success": True, **MERGED.page(conn, after)})
+
+
+@bp.route("/api/friend-servers/<int:friend_id>/music", methods=["GET", "PUT"])
+@admin_only
+def friend_music(friend_id):
+    """is this friend's music in the library's lists here. PUT {on: bool}"""
+    db = get_database()
+    row = S.get(db, friend_id)
+    if row is None or row["state"] != S.LINKED:
+        return _nowhere()
+    if request.method == "PUT":
+        on = (request.get_json(silent=True) or {}).get("on")
+        if not isinstance(on, bool):
+            return jsonify({"success": False, "error": "bad_request"}), 400
+        MERGED.set_on(db, friend_id, on)
+    return jsonify({"success": True, **MERGED.settings(db, friend_id)})
 
 
 def _nowhere():

@@ -119,6 +119,8 @@ import { Route as PlayerGamesWatchSessionIdRouteImport } from './routes/player/g
 import { Route as PlayerGamesPlayGameIdRouteImport } from './routes/player/games/play.$gameId'
 import { Route as PlayerGamesSystemTitleIdRouteImport } from './routes/player/games/$system.$titleId'
 import { Route as PlayerTvShowIdEpisodeEpisodeIdRouteImport } from './routes/player/tv/$showId_.episode.$episodeId'
+import { Route as PlayerMusicFriendFriendIdArtistArtistIdRouteImport } from './routes/player/music/friend.$friendId.artist.$artistId'
+import { Route as PlayerMusicFriendFriendIdAlbumAlbumIdRouteImport } from './routes/player/music/friend.$friendId.album.$albumId'
 
 const LibraryV2Route = LibraryV2RouteImport.update({
   id: '/library-v2',
@@ -678,6 +680,18 @@ const PlayerTvShowIdEpisodeEpisodeIdRoute =
     path: '/tv/$showId/episode/$episodeId',
     getParentRoute: () => PlayerRouteRoute,
   } as any)
+const PlayerMusicFriendFriendIdArtistArtistIdRoute =
+  PlayerMusicFriendFriendIdArtistArtistIdRouteImport.update({
+    id: '/music/friend/$friendId/artist/$artistId',
+    path: '/music/friend/$friendId/artist/$artistId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
+const PlayerMusicFriendFriendIdAlbumAlbumIdRoute =
+  PlayerMusicFriendFriendIdAlbumAlbumIdRouteImport.update({
+    id: '/music/friend/$friendId/album/$albumId',
+    path: '/music/friend/$friendId/album/$albumId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -790,6 +804,8 @@ export interface FileRoutesByFullPath {
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  '/player/music/friend/$friendId/album/$albumId': typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  '/player/music/friend/$friendId/artist/$artistId': typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -897,6 +913,8 @@ export interface FileRoutesByTo {
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  '/player/music/friend/$friendId/album/$albumId': typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  '/player/music/friend/$friendId/artist/$artistId': typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -1010,6 +1028,8 @@ export interface FileRoutesById {
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId_/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  '/player/music/friend/$friendId/album/$albumId': typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  '/player/music/friend/$friendId/artist/$artistId': typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1124,6 +1144,8 @@ export interface FileRouteTypes {
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
+    | '/player/music/friend/$friendId/album/$albumId'
+    | '/player/music/friend/$friendId/artist/$artistId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1231,6 +1253,8 @@ export interface FileRouteTypes {
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
+    | '/player/music/friend/$friendId/album/$albumId'
+    | '/player/music/friend/$friendId/artist/$artistId'
   id:
     | '__root__'
     | '/'
@@ -1343,6 +1367,8 @@ export interface FileRouteTypes {
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId_/episode/$episodeId'
+    | '/player/music/friend/$friendId/album/$albumId'
+    | '/player/music/friend/$friendId/artist/$artistId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -2152,6 +2178,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerTvShowIdEpisodeEpisodeIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/music/friend/$friendId/artist/$artistId': {
+      id: '/player/music/friend/$friendId/artist/$artistId'
+      path: '/music/friend/$friendId/artist/$artistId'
+      fullPath: '/player/music/friend/$friendId/artist/$artistId'
+      preLoaderRoute: typeof PlayerMusicFriendFriendIdArtistArtistIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/music/friend/$friendId/album/$albumId': {
+      id: '/player/music/friend/$friendId/album/$albumId'
+      path: '/music/friend/$friendId/album/$albumId'
+      fullPath: '/player/music/friend/$friendId/album/$albumId'
+      preLoaderRoute: typeof PlayerMusicFriendFriendIdAlbumAlbumIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
   }
 }
 
@@ -2290,6 +2330,8 @@ interface PlayerRouteRouteChildren {
   PlayerTitleKindTmdbIdRoute: typeof PlayerTitleKindTmdbIdRoute
   PlayerTvNetworkNameRoute: typeof PlayerTvNetworkNameRoute
   PlayerTvShowIdEpisodeEpisodeIdRoute: typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  PlayerMusicFriendFriendIdAlbumAlbumIdRoute: typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  PlayerMusicFriendFriendIdArtistArtistIdRoute: typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 
 const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
@@ -2342,6 +2384,10 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerTitleKindTmdbIdRoute: PlayerTitleKindTmdbIdRoute,
   PlayerTvNetworkNameRoute: PlayerTvNetworkNameRoute,
   PlayerTvShowIdEpisodeEpisodeIdRoute: PlayerTvShowIdEpisodeEpisodeIdRoute,
+  PlayerMusicFriendFriendIdAlbumAlbumIdRoute:
+    PlayerMusicFriendFriendIdAlbumAlbumIdRoute,
+  PlayerMusicFriendFriendIdArtistArtistIdRoute:
+    PlayerMusicFriendFriendIdArtistArtistIdRoute,
 }
 
 const PlayerRouteRouteWithChildren = PlayerRouteRoute._addFileChildren(

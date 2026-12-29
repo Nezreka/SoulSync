@@ -2204,7 +2204,23 @@ def player_playlist(playlist_id):
         return _failed("playlist", "Couldn't load that playlist.")
     if out is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
-    return jsonify({"success": True, "playlist": out})
+    return jsonify({"success": True, "playlist": _at_friends(pid, out)})
+
+
+def _at_friends(pid, playlist):
+    """the songs that aren't here and are at a friend's, whose music is in the
+    lists here, say so (core/friends/merged.py)"""
+    from core.friends import merged
+    from core.player.sources.music import hides_explicit
+    try:
+        away = [s for s in playlist["songs"] if s.get("unplayable") == "missing"]
+        friends = merged.friends_for(get_database(), pid) if away else []
+        if friends:
+            with get_database()._get_connection() as conn:
+                merged.mark(conn, friends, away, clean=hides_explicit())
+    except Exception:  # noqa: BLE001 - the playlist is what was asked for
+        logger.exception("couldn't look for a playlist's songs at the friends")
+    return playlist
 
 
 # ── discovery playlists (what discover made for this profile) ────────────
@@ -2245,7 +2261,7 @@ def player_discover_playlist(key):
         return _failed("discover playlist", "Couldn't load that mix.")
     if out is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
-    return jsonify({"success": True, "playlist": out})
+    return jsonify({"success": True, "playlist": _at_friends(pid, out)})
 
 
 @bp.route("/api/player/discover-playlists/<key>/get", methods=["POST"])
@@ -3882,6 +3898,22 @@ def get_watch_party(party_id):
         return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
     who = _profiles_by_id()
     return jsonify({"success": True, "party": _hydrate_party_profiles(party, who)})
+
+
+@bp.route("/api/player/parties/<party_id>/events", methods=["GET"])
+@device_playback
+@self_only
+def watch_party_events(party_id):
+    """one open request that says when the room changed (core/player/party_bell.py).
+    what changed is the room itself, asked for as ever"""
+    from core.player import parties, party_bell
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    if not party or party.get("status") == "ended" or not (party.get("is_host") or party.get("is_member")):
+        return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
+    return party_bell.answer(party_id)
 
 
 @bp.route("/api/player/parties/<party_id>/join", methods=["POST"])

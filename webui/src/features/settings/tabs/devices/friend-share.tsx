@@ -12,12 +12,15 @@ import { Btn, Note } from '../../ui';
 import {
   type CopyLimits,
   type FriendCopying,
+  type FriendMusic,
   type FriendServer,
   type FriendShare,
   getCopying,
   getCopyLimits,
+  getFriendMusic,
   getShare,
   getVisitors,
+  mergeFriendMusic,
   saveCopyLimits,
   saveShare,
   saveVisitors,
@@ -71,6 +74,19 @@ export function shareLine(share: FriendShare, options: ShareOptions['libraries']
   return `Sharing ${names.join(', ')}${age}.${copies}`;
 }
 
+/** how far their music in our lists is, in one line */
+export function musicLine(name: string, m: FriendMusic) {
+  if (m.note === 'no_music') return `${name} doesn't share music with you right now.`;
+  if (m.note === 'old') return `${name} needs to update SoulSync first.`;
+  const songs = `${m.songs.toLocaleString()} song${m.songs === 1 ? '' : 's'}`;
+  if (m.note === 'away')
+    return m.songs
+      ? `${songs}. ${name} isn't answering right now.`
+      : `${name} isn't answering right now. Their songs show up once it does.`;
+  if (m.checked_at === null) return 'Reading their songs. A big library takes a few minutes.';
+  return `${songs} on their list.`;
+}
+
 export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: () => void }) {
   const [opts, setOpts] = useState<ShareOptions | null>(null);
   const [share, setShare] = useState<FriendShare | null>(null);
@@ -79,6 +95,8 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
   // asked of the friend's server, which may be off: the rest doesn't wait
   const [copying, setCopying] = useState<FriendCopying | 'away' | null>(null);
   const [search, setSearch] = useState(false);
+  const [music, setMusic] = useState<FriendMusic | null>(null);
+  const [merge, setMerge] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -97,6 +115,11 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
       setCopying(r.ok ? r.data : 'away');
       if (r.ok) setSearch(r.data.auto);
     });
+    void getFriendMusic(f.id).then((r) => {
+      if (!r.ok) return;
+      setMusic(r.data);
+      setMerge(r.data.on);
+    });
   }, [f.id]);
 
   const toggle = <T,>(list: T[], item: T) =>
@@ -112,6 +135,7 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
       saveVisitors(f.id, people.visitors, people.tell_names),
       ...(limits && share.copies !== 'off' ? [saveCopyLimits(limits)] : []),
       ...(known && known.auto !== search ? [searchFriend(f.id, search)] : []),
+      ...(music && music.on !== merge ? [mergeFriendMusic(f.id, merge)] : []),
     ]);
     setBusy(false);
     const failed = said.find((r) => !r.ok);
@@ -340,6 +364,21 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                 </label>
               )}
             </section>
+
+            {music ? (
+              <section className={s.block} aria-label="Their music">
+                <h4 className={s.heading}>{f.name}&apos;s music here</h4>
+                <label className={s.tick}>
+                  <input type="checkbox" checked={merge} onChange={() => setMerge(!merge)} />
+                  Show their music in our library
+                  <span className={s.dim}>
+                    Artists, albums and songs you don&apos;t have, marked with their name. They play
+                    from {f.name} and nothing is copied. Your own copy always comes first.
+                  </span>
+                </label>
+                {music.on && merge ? <p className={s.dim}>{musicLine(f.name, music)}</p> : null}
+              </section>
+            ) : null}
 
             <section className={s.block} aria-label="Who visits">
               <h4 className={s.heading}>Who here can visit {f.name}</h4>

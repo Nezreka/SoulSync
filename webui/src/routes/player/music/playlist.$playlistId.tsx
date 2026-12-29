@@ -30,6 +30,7 @@ import type { PlaylistDetail, PlaylistSong } from '../-player.api';
 
 import { runtime } from '../-lib/format';
 import { albumArtwork, remoteImage } from '../-lib/images';
+import { friendAlbumHref } from '../-lib/merged-friends';
 import { usePlaysMissing } from '../-lib/missing-songs';
 import {
   playlistItems,
@@ -282,14 +283,16 @@ function PlaylistPage() {
           artist: x.artist,
           artistHref: x.artist_id ? `/player/music/artist/${x.artist_id}` : undefined,
           album: x.album,
-          albumHref: x.album_id ? `/player/music/album/${x.album_id}` : undefined,
+          albumHref: x.album_id
+            ? `/player/music/album/${x.album_id}`
+            : x.friend
+              ? friendAlbumHref(x.friend.id, x.friend.album_id)
+              : undefined,
           art: albumArtwork(x.album_id) ?? remoteImage(x.image_url),
           duration: x.duration_ms ? x.duration_ms / 1000 : null,
           end: addedLabel(x.added_at) || undefined,
-          why:
-            x.unplayable === 'explicit'
-              ? 'Explicit, hidden for this profile'
-              : 'Not in your library',
+          why: x.unplayable === 'explicit' ? 'Explicit, hidden for this profile' : undefined,
+          from: x.friend?.name,
           song: songFromRow(x),
           missing,
           ...(missing && mayGet ? { onRequest: () => void getSong(missing) } : {}),

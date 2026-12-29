@@ -661,6 +661,8 @@ def forget(db, friend_id: int) -> None:
         conn.execute("UPDATE friend_pulls SET told = 1 WHERE friend_id = ?", (int(friend_id),))
         conn.commit()
     SHELF.forget(db, friend_id)
+    from core.friends import merged
+    merged.forget(db, friend_id)
 
 
 def _reset_for_tests() -> None:

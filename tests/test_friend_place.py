@@ -29,7 +29,7 @@ class Answer:
     def stream(self, size):
         yield self._once()
 
-    def read(self):
+    def read(self, size=None):
         return self._once()
 
     def release_conn(self):

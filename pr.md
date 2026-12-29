@@ -19,8 +19,10 @@
 ## listening together and sharing
 
 - **jukebox.** one phone, tv or computer plays, everybody else picks the songs from their own. people take turns, and the host plays, pauses and skips.
-- **let someone in by link, without an account.** the host makes a link or shows its code. a guest gives a name, hears the party's songs, chats and asks for songs, nothing else. turn the link off and they're out.
+- **let someone in by link, without an account.** the host makes a link or shows its code. a guest gives a name, hears the party's songs, chats and asks for songs, nothing else. turn the link off and they're out. the link can ask for a four digit pin, and guests who may add songs can look through your artists and albums (#3121).
+- **a party reacts at once (#3121).** a chat line, a new song or somebody joining shows up right away on the web, not on the next look a few seconds later.
 - **share a playlist for as long as you like (#3066).** list only, or play from here. it shows the playlist as it is now, and new link ends the old one.
+- **let people keep what you share (#3121).** tick it when you make the link, and its page has a download for each song and one for all of it. somebody with a soulsync of their own pastes the link and gets the files into their import folder, without the songs they have. it's off by default, and a right of its own for members.
 - **follow a playlist from someone else's soulsync.** paste its link under playlists > shared. a list becomes a playlist here that refreshes every day and can get what you don't have. one that plays from the other server keeps nothing on yours.
 - **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist, song, genre or your own tags, and follow it. it comes through metasync and opens with metasync's next version.
 - **songs you don't own count for metasync's charts too (#3113).** listenbrainz and last.fm send which recording a play was, soulsync keeps it now, and looks up the missing ones on musicbrainz in the background. only while you're connected to metasync, and only ids and counts leave your server.
@@ -64,8 +66,10 @@
 - **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
 - **a page with no genres or label** shows what metasync knows, marked as such.
 
-## friends (#3133)
+## friends (#3133, #3121)
 
+- **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). their artists, albums and songs that you don't have stand between yours with their name on them, in the lists, search, shuffle, playlists and in music apps. they play from their server, nothing is copied, and your own copy always comes first.
+- **your friend still decides.** their server checks every song, and their music never goes on to your other friends. untick it and it's gone from your lists.
 - **friends on other servers.** make a profile in the player, swap friend codes, and see what they're playing. it needs the next metasync. everybody in your house with a profile is there without it.
 - **how close you are.** a match in percent, and the artists they play that you don't have.
 - **a blend**: one playlist from both of you. their published playlists can be followed from their page.

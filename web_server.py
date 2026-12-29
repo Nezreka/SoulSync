@@ -27653,6 +27653,11 @@ _cfg_follows(get_database=get_database, config_manager=config_manager, automatio
              get_automation_deps=lambda: _automation_deps)
 app.register_blueprint(_bp_follows())
 
+# copying the music behind another server's link (api/link_import.py)
+from api.link_import import configure as _cfg_link_import, create_blueprint as _bp_link_import
+_cfg_link_import(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_link_import())
+
 # published playlists in the metasync catalog (api/playlist_catalog.py)
 from api.playlist_catalog import configure as _cfg_catalog, create_blueprint as _bp_catalog
 _cfg_catalog(get_database=get_database, config_manager=config_manager)
@@ -29178,6 +29183,8 @@ def start_runtime_services():
             _start_friend_keeper()
             from core.friends.copies_in import start_keeper as _start_copy_keeper
             _start_copy_keeper()
+            from core.friends.merged import start_keeper as _start_music_keeper
+            _start_music_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 
@@ -29420,6 +29427,12 @@ def start_runtime_services():
             from core.downloads import interrupted
             interrupted.start(get_database(), config_manager.get)
         defer_or_call(_pick_up_downloads, get_database(), "downloads a restart cut off")
+
+        # copies from another server's link go on where they were
+        def _pick_up_link_copies():
+            from core.player import link_import
+            link_import.wake(get_database())
+        defer_or_call(_pick_up_link_copies, get_database(), "copies from a link")
 
         defer_or_call(start_simple_background_monitor, get_database(), "download monitor")
         # tracks waiting for a cooled source retry on their own (#2414)

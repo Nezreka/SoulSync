@@ -233,6 +233,50 @@ def read_list(origin: str, token: str, *, identity=None, home: bool = False) -> 
             "server": _text(said.get("server"), 12) or None}
 
 
+MUSIC = ("album", "track", "playlist")
+MAX_FILE = 4 * 1024 ** 3
+
+
+def read_card(origin: str, token: str, *, home: bool = False) -> Dict[str, Any]:
+    """what the link is to, without using it up. raises NotRead"""
+    status, said = _ask("GET", f"{origin}/api/shared/{token}", home=home)
+    if said.get("error") in ("used", "expired"):
+        raise NotRead(GONE, f"HTTP {status}")
+    if status != 200:
+        raise _refused(status, said)
+    return {"kind": _text(said.get("kind"), 20), "title": _text(said.get("title"), 200) or "Shared music",
+            "subtitle": _text(said.get("subtitle"), 200), "by": _text(said.get("by"), 80),
+            "count": int(max(0, min(_number(said.get("count")) or 0, MAX_SONGS))),
+            "files": said.get("files") is True and said.get("kind") in MUSIC}
+
+
+def _file(raw: Any) -> Optional[Dict[str, Any]]:
+    """a song's file as it can be asked for: an address of its own server, and
+    a size that makes sense"""
+    song = _song(raw)
+    size, path = _number(raw.get("size")) if song else None, raw.get("url") if song else None
+    if not song or not size or not 0 < size <= MAX_FILE or not isinstance(path, str) or len(path) > 1000 \
+            or not re.fullmatch(r"/api/shared/get/[A-Za-z0-9._-]+", path):
+        return None
+
+    def whole(key: str, most: int) -> Optional[int]:
+        n = _number(raw.get(key))
+        return int(n) if n is not None and 0 < n <= most else None
+    return {"id": song["id"], "title": song["title"], "artist": song["artist"], "album": song["album"],
+            "album_artist": _text(raw.get("album_artist")) or song["artist"], "disc": whole("disc", 99) or 1,
+            "number": whole("number", 999), "size": int(size), "path": path,
+            "ext": "." + _text(raw.get("name")).rpartition(".")[2].lower()[:8]}
+
+
+def read_files(origin: str, key: str, *, home: bool = False) -> List[Dict[str, Any]]:
+    """the files an opened link gives. raises NotRead"""
+    status, said = _ask("GET", f"{origin}/api/shared/files", headers={"X-Share-Key": key}, home=home)
+    if status != 200:
+        raise _refused(status, said)
+    songs = said.get("songs")
+    return [s for s in (_file(t) for t in (songs if isinstance(songs, list) else [])[:MAX_SONGS]) if s]
+
+
 def claim(origin: str, token: str, identity, *, home: bool = False) -> None:
     """from now on only this server may follow it. raises NotRead"""
     path = f"/api/shared/{token}/claim"
@@ -288,4 +332,4 @@ def sound(origin: str, path: str, range_header: Optional[str], *, home: bool = F
 
 
 __all__ = ["UNREACHABLE", "CLAIMED", "CLOCK", "GONE", "ID_KEYS", "NotRead", "parse_link", "link_key", "read_list",
-           "claim", "open_visit", "find_song", "sound", "sound_type"]
+           "claim", "open_visit", "read_card", "read_files", "MUSIC", "find_song", "sound", "sound_type"]

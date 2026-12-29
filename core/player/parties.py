@@ -18,6 +18,7 @@ import secrets
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from core.player.party_bell import rings
 from core.player.progress import ProgressError, clean_item_id, clean_item_type, clean_meta
 
 PARTIES_TABLE = "player_watch_parties"
@@ -475,6 +476,7 @@ def get_party(
         return _hydrate_party(conn, row, int(viewer_id), t, include_messages=True, music_rev=music_rev)
 
 
+@rings
 def join_party(
     db: Any,
     party_id: str,
@@ -526,6 +528,7 @@ def join_party(
         return _hydrate_party(conn, _music_now(conn, full, t), int(profile_id), t, include_messages=True)
 
 
+@rings
 def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float] = None) -> bool:
     ensure_schema(db)
     t = time.time() if now is None else float(now)
@@ -571,6 +574,7 @@ def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float]
         return cur.rowcount > 0
 
 
+@rings
 def update_state(
     db: Any,
     party_id: str,
@@ -779,6 +783,7 @@ def _position(value: Any) -> float:
     return out
 
 
+@rings
 def post_message(
     db: Any,
     party_id: str,
@@ -834,6 +839,7 @@ def post_message(
         }
 
 
+@rings
 def delete_party(db: Any, party_id: str, profile_id: int, *, is_admin: bool = False) -> bool:
     ensure_schema(db)
     t = time.time()

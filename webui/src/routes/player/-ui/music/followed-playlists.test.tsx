@@ -4,8 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestQueryClient } from '@/test/query-client';
 
+import { copyWords, type LinkCopy } from '../../-lib/link-copies';
 import { linkKind } from '../../-lib/playlist-from-link';
 import { AddByLink, FollowedPlaylists } from './followed-playlists';
+
+const denied = vi.hoisted(() => new Set<string>());
+vi.mock('@/platform/shell/my-permissions', async (load) => ({
+  ...(await load<object>()),
+  usePermOn: (id: string) => !denied.has(id),
+}));
 
 const navigate = vi.fn();
 // player links ride the router; a plain anchor stands in for it here
@@ -59,14 +66,44 @@ const PREVIEW = {
   allowed: true,
 };
 
+const CARD = {
+  kind: 'album',
+  title: 'Night Album',
+  subtitle: 'Some Band',
+  by: 'Ada',
+  count: 9,
+  files: true,
+  origin: 'https://them.example',
+};
+const COPY: LinkCopy = {
+  id: 2,
+  title: 'Night Album',
+  origin: 'https://them.example',
+  state: 'running',
+  note: null,
+  total: 9,
+  size: 300 * 1024 * 1024,
+  fetched: 3,
+  copied: 0,
+  owned: 1,
+  failed: 0,
+  created_at: 1_700_000_000,
+  finished_at: null,
+};
+
 let follows: unknown[];
-let preview: Record<string, unknown>;
+let copies: LinkCopy[];
+let card: Record<string, unknown> | null;
+let preview: Record<string, unknown> | null;
 let sent: [string, string, unknown][];
 let looks: Record<string, unknown>[];
 
 beforeEach(() => {
   follows = [MIRROR, STREAM];
   preview = PREVIEW;
+  copies = [];
+  card = null;
+  denied.clear();
   sent = [];
   looks = [];
   navigate.mockReset();
@@ -78,10 +115,28 @@ beforeEach(() => {
       const path = new URL(req?.url ?? String(input), 'http://x').pathname;
       const body = init?.body ?? (req && method !== 'GET' ? await req.clone().text() : null);
       if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
+      const said = path.endsWith('link-imports/preview')
+        ? card
+        : path.endsWith('playlist-follows/preview')
+          ? preview
+          : undefined;
+      if (said !== undefined)
+        return new Response(
+          JSON.stringify(
+            said ? { success: true, preview: said } : { success: false, message: 'Nothing there.' },
+          ),
+          { status: said ? 200 : 404, headers: { 'content-type': 'application/json' } },
+        );
+      if (path.includes('link-imports'))
+        return new Response(
+          JSON.stringify(
+            method === 'GET' ? { copies, auto: false } : { success: true, copy: COPY, auto: false },
+          ),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
       const at = path.split('/from-link')[1];
-      const payload = path.endsWith('/preview')
-        ? { preview }
-        : at !== undefined
+      const payload =
+        at !== undefined
           ? at.endsWith('/make')
             ? { playlist_id: 12, name: 'Road trip: A to B' }
             : at
@@ -154,10 +209,7 @@ describe('Add by link', () => {
     fireEvent.click(claim);
     fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(sent).toEqual([
-      ['POST', '/api/playlist-follows/preview', { url: URL_IN }],
-      ['POST', '/api/playlist-follows', { url: URL_IN, claim: true }],
-    ]);
+    expect(sent.at(-1)).toEqual(['POST', '/api/playlist-follows', { url: URL_IN, claim: true }]);
   });
 
   it('a new link is looked up before it can be followed', async () => {
@@ -181,6 +233,88 @@ describe('Add by link', () => {
     expect(screen.getByText(words)).toBeTruthy();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Follow' }).disabled).toBe(true);
+  });
+});
+
+describe('copying the files behind a link', () => {
+  const URL_IN = 'https://them.example/share/tok123';
+  const lookUp = () => {
+    fireEvent.change(screen.getByLabelText('Link'), { target: { value: URL_IN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
+  };
+
+  it('copies an album, which there is nothing to follow about', async () => {
+    preview = null;
+    card = CARD;
+    const onClose = vi.fn();
+    wrap(<AddByLink onClose={onClose} />);
+    lookUp();
+    expect(await screen.findByText('Night Album')).toBeTruthy();
+    expect(screen.getByText('Some Band · 9 songs · on them.example')).toBeTruthy();
+    expect(screen.getByText(/What you have already is left out/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the files' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent.at(-1)).toEqual(['POST', '/api/link-imports', { url: URL_IN }]);
+  });
+
+  it('follows a playlist unless copying is picked', async () => {
+    card = { ...CARD, kind: 'playlist', title: 'Live Wire' };
+    wrap(<AddByLink onClose={() => {}} />);
+    lookUp();
+    expect(
+      (await screen.findByRole<HTMLInputElement>('radio', { name: /Follow it/ })).checked,
+    ).toBe(true);
+    expect(screen.getByRole('button', { name: 'Follow' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Copy its files here/ }));
+    // that is about following
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the files' }));
+    await waitFor(() =>
+      expect(sent.at(-1)).toEqual(['POST', '/api/link-imports', { url: URL_IN }]),
+    );
+  });
+
+  it('says so when the files are not given, or it may not be asked', async () => {
+    preview = null;
+    card = { ...CARD, files: false };
+    const { unmount } = wrap(<AddByLink onClose={() => {}} />);
+    lookUp();
+    expect(await screen.findByText(/plays on its own page/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Copy the files' }).disabled).toBe(
+      true,
+    );
+    unmount();
+    denied.add('music.import');
+    sent = [];
+    wrap(<AddByLink onClose={() => {}} />);
+    lookUp();
+    expect((await screen.findByRole('alert')).textContent).toContain('Nothing there.');
+    expect(sent.map((x) => x[1])).toEqual(['/api/playlist-follows/preview']);
+  });
+
+  it('shows how far it is, and stops it', async () => {
+    follows = [];
+    copies = [COPY];
+    wrap(<FollowedPlaylists needle="" onAdd={() => {}} />);
+    const bar = await screen.findByRole('progressbar', { name: 'Copying Night Album' });
+    expect(bar.getAttribute('aria-valuenow')).toBe('3');
+    expect(screen.getByText('3 of 8 songs')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(sent).toEqual([['POST', '/api/link-imports/2/stop', null]]));
+  });
+
+  it.each([
+    [{}, false, '8 songs copied, waiting on the Import page. You had 1 already.'],
+    [{ owned: 0 }, true, '8 songs copied.'],
+    [{ owned: 9, copied: 0 }, true, 'You had all of it already.'],
+    [{ owned: 0, copied: 1, failed: 2 }, true, "1 song copied. 2 didn't come through."],
+    [
+      { owned: 0, copied: 0, state: 'stopped' as const, note: "There isn't enough room." },
+      true,
+      "Nothing was copied. There isn't enough room.",
+    ],
+  ])('says how it ended: %o', (more, auto, words) => {
+    expect(copyWords({ ...COPY, state: 'done', fetched: 0, copied: 8, ...more }, auto)).toBe(words);
   });
 });
 

@@ -345,9 +345,10 @@ def test_every_player_route_declares_its_access():
     # and the guide's holiday channels, made from the titles this profile sees
     # playlists includes pinning one and putting them in your own order
     # own includes the watchlist sync's 8 (#2845), when those channels are on (2),
-    # the equalizer's curves and headphones (3, #3059), and the skins people share (2)
+    # the equalizer's curves and headphones (3, #3059), the skins people share (2)
+    # and a listening party's doorbell (#3121)
     # playlists includes folders (3) and the favorites of the music side (3, #3114)
-    assert len(own) == 89 and len(library) == 17 and len(music) == 2 and len(playlists) == 16
+    assert len(own) == 90 and len(library) == 17 and len(music) == 2 and len(playlists) == 16
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 5       # and explore's two (#3120)
     for rule in discover:

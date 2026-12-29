@@ -10,7 +10,15 @@ import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
+import { usePermOn } from '@/platform/shell/my-permissions';
 
+import {
+  COPY_PERMISSION,
+  linkCopiesQuery,
+  previewCopy,
+  startCopy,
+  type LinkCard,
+} from '../../-lib/link-copies';
 import {
   createFollow,
   followHref,
@@ -32,6 +40,7 @@ import { notify } from '../notice';
 import { ConfirmSheet, Sheet } from '../sheet';
 import sh from '../sheet.module.css';
 import f from './followed-playlists.module.css';
+import { LinkCopies } from './link-copies';
 import { BeforeLook, LookResult, useLook } from './link-look';
 import { PlaylistCover } from './playlist-cover';
 
@@ -52,15 +61,24 @@ const RESULT = {
   stream: 'Nothing is copied. Its songs play from their server, for as long as the link works.',
 };
 
+const COPIES =
+  'The songs go into your Import folder as they are, and from there into your library. What you have already is left out.';
+const NOT_HERE =
+  'It plays on its own page. Whoever made the link can also let its files be copied: that\'s "Let them download the files" where they made it.';
+
 /** paste a link, see what it is, then add it: someone's shared playlist to
- * follow, or a setlist or a drive to make one of */
+ * follow, music to copy here, or a setlist or a drive to make one of */
 export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?: string }) {
   const changed = useFollowsChanged();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [url, setUrl] = useState(start);
   const [started, setStarted] = useState<LinkLook | null>(null);
   const { look: linked, lost } = useLook(started);
   const [seen, setSeen] = useState<FollowPreview | null>(null);
+  const [card, setCard] = useState<LinkCard | null>(null);
+  const mayCopy = usePermOn(COPY_PERMISSION);
+  const [copying, setCopying] = useState(false);
   const [claim, setClaim] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,11 +97,21 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
   };
   const makes = linkKind(url) !== null;
   const look = () =>
-    run(
-      async () =>
-        makes ? setStarted(await startLook(url.trim())) : setSeen(await previewFollow(url.trim())),
-      "That link didn't answer. Check it and try again.",
-    );
+    run(async () => {
+      const link = url.trim();
+      if (makes) return setStarted(await startLook(link));
+      const [follows, copies] = await Promise.allSettled([
+        previewFollow(link),
+        mayCopy ? previewCopy(link) : Promise.reject(new Error('not asked')),
+      ]);
+      const found = follows.status === 'fulfilled' ? follows.value : null;
+      const what = copies.status === 'fulfilled' ? copies.value : null;
+      if (!found && !what) throw (follows as PromiseRejectedResult).reason;
+      setSeen(found);
+      setCard(what);
+      // the way that's open, when only one is
+      setCopying(!found || (what?.files === true && (!found.allowed || !!found.following)));
+    }, "That link didn't answer. Check it and try again.");
   const make = () =>
     run(async () => {
       const made = await makeFromLook(linked!.id);
@@ -108,17 +136,40 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
       notify(`Following ${made.name}`);
       onClose();
     }, "Couldn't follow that link.");
-  const ready = seen?.allowed && !seen.following;
-  const next = linked?.found ? make : seen ? follow : look;
-  const stuck = looking || (seen !== null && !ready);
+  const copy = () =>
+    run(async () => {
+      const { copy: made } = await startCopy(url.trim());
+      void queryClient.invalidateQueries({ queryKey: linkCopiesQuery().queryKey });
+      notify(`Copying ${made.title}`, 'info', {
+        label: 'Show',
+        run: () => void navigate({ to: '/player/music/playlists', search: { kind: 'shared' } }),
+      });
+      onClose();
+    }, "Couldn't copy from that link.");
+  const found = seen !== null || card !== null;
+  const name = seen?.name ?? card?.title ?? '';
+  const followWords = !seen
+    ? ''
+    : seen.following
+      ? 'You follow this one already.'
+      : seen.allowed
+        ? RESULT[seen.mode]
+        : 'This one plays from their server, and your profile only plays what is in this library.';
+  const ready = copying ? card?.files : seen?.allowed && !seen.following;
+  const next = linked?.found ? make : !found ? look : copying ? copy : follow;
+  const stuck = looking || (found && !ready);
   const label = linked?.found
     ? busy
       ? 'Making…'
       : 'Make the playlist'
-    : seen
-      ? busy
-        ? 'Following…'
-        : 'Follow'
+    : found
+      ? copying
+        ? busy
+          ? 'Opening…'
+          : 'Copy the files'
+        : busy
+          ? 'Following…'
+          : 'Follow'
       : busy || looking
         ? 'Looking…'
         : 'Look it up';
@@ -164,6 +215,8 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
             onChange={(e) => {
               setUrl(e.target.value);
               setSeen(null);
+              setCard(null);
+              setCopying(false);
               setStarted(null);
               setClaim(false);
               setError(null);
@@ -177,39 +230,58 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
         </p>
       ) : null}
       {linked && !failed ? <LookResult look={linked} /> : null}
-      {linked || seen || error ? null : url.trim() ? (
+      {linked || found || error ? null : url.trim() ? (
         <BeforeLook url={url} />
       ) : (
         <p className={f.does}>
-          Three kinds of link work: a playlist shared from another SoulSync, a show or an artist on
+          Three kinds of link work: music shared from another SoulSync, a show or an artist on
           setlist.fm, and driving directions shared from Google Maps.
         </p>
       )}
-      {seen ? (
+      {seen || card ? (
         <div className={f.found}>
           <PlaylistCover
-            playlist={{ name: seen.name, image_url: null, cover_tiles: [], liked: false }}
+            playlist={{ name, image_url: null, cover_tiles: [], liked: false }}
             size="thumb"
           />
           <div className={f.foundText}>
-            <div className={f.foundName}>{seen.name}</div>
+            <div className={f.foundName}>{name}</div>
             <div className={f.dim}>
               {[
-                songCount(seen.count),
-                sourceName(seen.source) ? `from ${sourceName(seen.source)}` : null,
-                `on ${hostOf(seen.origin)}`,
+                seen ? null : card?.subtitle,
+                songCount((seen ?? card!).count),
+                sourceName(seen?.source) ? `from ${sourceName(seen?.source)}` : null,
+                `on ${hostOf((seen ?? card!).origin)}`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
             </div>
-            <p className={f.does}>
-              {seen.following
-                ? 'You follow this one already.'
-                : seen.allowed
-                  ? RESULT[seen.mode]
-                  : 'This one plays from their server, and your profile only plays what is in this library.'}
-            </p>
-            {ready ? (
+            {seen && card?.files ? (
+              <fieldset className={f.ways} aria-label="What to do with it">
+                {(
+                  [
+                    [false, 'Follow it', followWords],
+                    [true, 'Copy its files here', COPIES],
+                  ] as const
+                ).map(([copies, words, does]) => (
+                  <label key={words} className={f.claim}>
+                    <input
+                      type="radio"
+                      name="what-to-do"
+                      checked={copying === copies}
+                      onChange={() => setCopying(copies)}
+                    />
+                    <span>
+                      {words}
+                      <small>{does}</small>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <p className={f.does}>{seen ? followWords : card?.files ? COPIES : NOT_HERE}</p>
+            )}
+            {ready && !copying ? (
               <label className={f.claim}>
                 <input
                   type="checkbox"
@@ -331,7 +403,16 @@ function FollowCard({ follow, onStop }: { follow: PlaylistFollow; onStop: () => 
   );
 }
 
-export function FollowedPlaylists({ needle, onAdd }: { needle: string; onAdd: () => void }) {
+export function FollowedPlaylists(props: { needle: string; onAdd: () => void }) {
+  return (
+    <>
+      <LinkCopies />
+      <Follows {...props} />
+    </>
+  );
+}
+
+function Follows({ needle, onAdd }: { needle: string; onAdd: () => void }) {
   const follows = useQuery(playlistFollowsQuery());
   const [stopping, setStopping] = useState<PlaylistFollow | null>(null);
   if (follows.isLoading) return <div className={k.skeleton} style={{ height: '30vh' }} />;
@@ -343,7 +424,7 @@ export function FollowedPlaylists({ needle, onAdd }: { needle: string; onAdd: ()
     return (
       <Empty title="Playlists from other servers">
         When someone shares a playlist from their SoulSync, add its link here and it stays up to
-        date.
+        date. A link with downloads can be copied into your library too.
         <div className={f.add}>
           <button type="button" className={k.btn} onClick={onAdd} data-nav>
             Add by link

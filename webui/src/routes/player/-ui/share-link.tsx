@@ -11,12 +11,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { refusalText } from '@/app/api-client';
+import { usePermOn } from '@/platform/shell/my-permissions';
 
 import {
   createShareLink,
   endShareLink,
   setCatalogPublished,
   setCatalogUserTags,
+  setShareFiles,
+  SHARE_FILES_PERMISSION,
   type ShareLink,
   type NewShareLink,
   type ShareLinkAsk,
@@ -79,8 +82,15 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
   const refresh = () => queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
   const playlist = ask.kind === 'playlist';
   const [mode, setMode] = useState<ShareLinkMode>(ask.mode ?? 'mirror');
+  const mayGiveFiles = usePermOn(SHARE_FILES_PERMISSION);
+  const [files, setFiles] = useState(false);
+  // a film can't, and neither can a playlist that's only a list
+  const hasFiles = playlist ? mode === 'stream' : ask.kind === 'album' || ask.kind === 'track';
   const make = useMutation({
-    mutationFn: () => createShareLink(playlist ? { ...ask, mode } : ask),
+    mutationFn: () => {
+      const what = playlist ? { ...ask, mode } : ask;
+      return createShareLink(files && hasFiles && mayGiveFiles ? { ...what, files } : what);
+    },
     onSuccess: refresh,
   });
   const end = useMutation({
@@ -179,6 +189,13 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
         </div>
       ) : null}
       {made ? <Made made={made} once={!playlist} /> : null}
+      {mayGiveFiles && hasFiles ? (
+        standing ? (
+          <FilesOfLink link={playlist ? standing : (made?.link ?? standing)} />
+        ) : (
+          <FilesToggle on={files} onChange={setFiles} />
+        )
+      ) : null}
       {playlist && standing ? <CatalogToggle playlistId={Number(ask.id)} link={standing} /> : null}
       {playlist ? (
         <ul className={c.rules}>
@@ -203,6 +220,61 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
         </ul>
       )}
     </Sheet>
+  );
+}
+
+/** off unless somebody means it: a file that was saved can't be taken back */
+function FilesToggle({
+  on,
+  busy = false,
+  problem,
+  onChange,
+}: {
+  on: boolean;
+  busy?: boolean;
+  problem?: string;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <div className={c.catalog}>
+      <label className={c.catalogRow}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={busy}
+          onChange={(ev) => onChange(ev.target.checked)}
+        />
+        <span>
+          Let them download the files
+          <small>
+            Whoever opens the link can save the songs as they are here, or copy them into a SoulSync
+            of their own. What they saved stays with them when the link ends.
+          </small>
+        </span>
+      </label>
+      {problem ? (
+        <p className={c.warn} role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function FilesOfLink({ link }: { link: ShareLink }) {
+  const queryClient = useQueryClient();
+  const change = useMutation({
+    mutationFn: (on: boolean) => setShareFiles(link.id, on),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey }),
+  });
+  if (link.files === null || link.files === undefined) return null;
+  return (
+    <FilesToggle
+      on={change.isPending ? change.variables : (change.data?.link.files ?? link.files)}
+      busy={change.isPending}
+      problem={change.error?.message}
+      onChange={(on) => change.mutate(on)}
+    />
   );
 }
 
@@ -243,6 +315,7 @@ function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLi
             {link.mode === 'stream' ? (
               <b> The link you made plays, so anyone who finds it can listen from your server.</b>
             ) : null}
+            {link.files ? ' Downloads from the link stop as long as it is in there.' : null}
           </small>
         </span>
       </label>

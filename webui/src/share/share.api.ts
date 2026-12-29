@@ -27,6 +27,10 @@ export interface ShareCard {
   by: string;
   /** a playlist link's kind: the list only, or playing from the server */
   mode?: 'mirror' | 'stream';
+  /** its files may be downloaded */
+  files?: boolean;
+  /** a listening party that also wants its PIN */
+  pin?: boolean;
   /** a playlist link's songs, named */
   tracks?: ShareTrackMeta[];
 }
@@ -137,12 +141,16 @@ const json = (body: object): RequestInit => ({
 });
 
 /** Play: the link is used up, and this tab has it. ``name``: who comes into
- *  a listening party */
-export async function openLink(token: string, name?: string): Promise<ShareVisitAnswer> {
+ *  a listening party, and its ``pin`` if it has one */
+export async function openLink(
+  token: string,
+  name?: string,
+  pin?: string,
+): Promise<ShareVisitAnswer> {
   const sent = Date.now();
   const body = await call<Wire>(
     `/api/shared/${encodeURIComponent(token)}/open`,
-    name === undefined ? { method: 'POST' } : json({ name }),
+    name === undefined ? { method: 'POST' } : json({ name, pin }),
   );
   keep(token, body.key!);
   return begin(body.key!, body, sent);
@@ -162,6 +170,44 @@ export interface FoundSong {
   duration_ms: number;
 }
 
+/** what can be saved, each with an address of its own */
+export interface LinkFiles {
+  busy: boolean;
+  /** null for one song: that is the whole of it */
+  all: { url: string; name: string; size: number } | null;
+  songs: { id: number; name: string; size: number; url: string }[];
+}
+
+export const linkFiles = () =>
+  call<LinkFiles>('/api/shared/files', { headers: shareHeaders('/api/shared/files') });
+
+/** starts the browser's own download, or says why it can't right now */
+export async function saveFile(url: string): Promise<void> {
+  const there = await fetch(appURL(url), { method: 'HEAD', credentials: 'omit' }).catch(() => null);
+  if (!there?.ok)
+    throw new ShareError(
+      there?.status === 503
+        ? 'Too many downloads at once. Try again in a few minutes.'
+        : "That can't be downloaded any more.",
+      'files',
+    );
+  window.location.assign(appURL(url));
+}
+
+/** one of the host's, to look through for a song */
+export interface HostArtist {
+  id: number;
+  name: string;
+  artwork: string | null;
+}
+export interface HostAlbum {
+  id: number;
+  title: string;
+  artist: string;
+  year: number | null;
+  artwork: string | null;
+}
+
 const inRoom = <T>(path: string, init: RequestInit = {}) => {
   // read when it's sent: a guest who comes in again has another key
   const { headers, ...rest } = init;
@@ -179,11 +225,27 @@ export const guestCalls: RoomCalls = {
     (await inRoom<{ party: WatchParty }>(`/songs/${song}`, json({ action }))).party,
   chat: (_, kind, body) => inRoom('/chat', json({ kind, body })),
   leave: async () => void (await inRoom('/leave', json({}))),
+  events: (_, signal) =>
+    fetch(appURL('/api/shared/party/events'), {
+      headers: shareHeaders('/api/shared/party'),
+      credentials: 'omit',
+      cache: 'no-store',
+      signal,
+    }),
   state: () => Promise.reject(new Error('Only the host can control the music here')),
 };
 
 export const findSongs = async (q: string, signal?: AbortSignal) =>
   (await inRoom<{ songs: FoundSong[] }>(`/find?q=${encodeURIComponent(q)}`, { signal })).songs;
+
+export const browseArtists = (page: number, signal?: AbortSignal) =>
+  inRoom<{ artists: HostArtist[]; more: boolean }>(`/browse?page=${page}`, { signal });
+
+export const browseArtist = (id: number, signal?: AbortSignal) =>
+  inRoom<{ artist: { name: string }; albums: HostAlbum[] }>(`/browse?artist=${id}`, { signal });
+
+export const browseAlbum = (id: number, signal?: AbortSignal) =>
+  inRoom<{ album: HostAlbum; songs: FoundSong[] }>(`/browse?album=${id}`, { signal });
 
 /** this tab opened it before (a refresh): the same thing again, or null */
 export async function comeBack(token: string): Promise<ShareVisitAnswer | null> {

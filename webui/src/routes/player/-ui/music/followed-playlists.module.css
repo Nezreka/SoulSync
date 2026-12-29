@@ -59,11 +59,22 @@
   cursor: pointer;
 }
 
+.claim input {
+  accent-color: var(--accent);
+}
+
 .claim small {
   display: block;
   margin-top: calc(var(--u) * 0.15);
   color: var(--pl-text-2);
   line-height: 1.4;
+}
+
+/* follow it, or have it */
+.ways {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 /* a setlist or a drive: what it would hold, under what it is */

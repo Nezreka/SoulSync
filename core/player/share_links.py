@@ -74,6 +74,7 @@ _FIRST_ID = 1_000_000           # friends' servers have the ids above this
 # what an opened link may ask for, and how each address names its title
 VISIT_ROUTES: Dict[str, Any] = {
     "/api/shared/visit": None,
+    "/api/shared/files": None,
     "/api/player/speedtest": None,
     "/api/player/playable/<item_type>/<path:item_id>": lambda a: (a["item_type"], str(a["item_id"])),
     "/api/player/tracks/<item_type>/<path:item_id>": lambda a: (a["item_type"], str(a["item_id"])),
@@ -83,7 +84,9 @@ VISIT_ROUTES: Dict[str, Any] = {
 # and what a party link's visitor may ask of the room they're in
 PARTY_ROUTES: Dict[str, Tuple[str, ...]] = {
     "/api/shared/party": ("GET", "HEAD"),
+    "/api/shared/party/events": ("GET", "HEAD"),
     "/api/shared/party/find": ("GET", "HEAD"),
+    "/api/shared/party/browse": ("GET", "HEAD"),
     "/api/shared/party/chat": ("POST",),
     "/api/shared/party/songs": ("POST",),
     "/api/shared/party/songs/<int:song_id>": ("POST",),
@@ -121,10 +124,15 @@ def ensure_tables(cursor) -> None:
                    "kind TEXT NOT NULL, ref_id INTEGER NOT NULL, season INTEGER, about_json TEXT NOT NULL, "
                    "created_at REAL NOT NULL, open_by REAL NOT NULL, opened_at REAL, visit_hash TEXT UNIQUE, "
                    "visit_until REAL, items_json TEXT, ended_at REAL, mode TEXT, "
-                   "claimed_by TEXT, claimed_key TEXT, claimed_at REAL, claim_cleared_at REAL, token_sealed TEXT)")
+                   "claimed_by TEXT, claimed_key TEXT, claimed_at REAL, claim_cleared_at REAL, token_sealed TEXT, "
+                   "pin INTEGER, files INTEGER)")
     kept = {r[1] for r in cursor.execute("PRAGMA table_info(share_links)").fetchall()}
     if "mode" not in kept:
         cursor.execute("ALTER TABLE share_links ADD COLUMN mode TEXT")
+    if "pin" not in kept:           # a party link's: which of its pins is on (party_links.pin_of)
+        cursor.execute("ALTER TABLE share_links ADD COLUMN pin INTEGER")
+    if "files" not in kept:         # a music link's: 1 when its files may be downloaded (share_files.py)
+        cursor.execute("ALTER TABLE share_links ADD COLUMN files INTEGER")
     if "token_sealed" not in kept:
         cursor.execute("ALTER TABLE share_links ADD COLUMN token_sealed TEXT")
     # the server a playlist link is claimed by, and the key it signs with
@@ -143,7 +151,7 @@ def ensure_tables(cursor) -> None:
 
 _COLUMNS = ("id", "token_hash", "profile_id", "kind", "ref_id", "season", "about_json", "created_at", "open_by",
             "opened_at", "visit_hash", "visit_until", "items_json", "ended_at", "mode",
-            "claimed_by", "claimed_key", "claimed_at", "claim_cleared_at", "token_sealed")
+            "claimed_by", "claimed_key", "claimed_at", "claim_cleared_at", "token_sealed", "pin", "files")
 _SELECT = f"SELECT {', '.join(_COLUMNS)} FROM share_links"  # noqa: S608 - literals
 
 
@@ -593,8 +601,8 @@ def rotate(db, link_id: int, *, now: Optional[float] = None) -> Tuple[Dict[str, 
     token = secrets.token_urlsafe(24)
     with db._get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, token_sealed) "
-            "SELECT ?, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, ? FROM share_links "
+            "INSERT INTO share_links (token_hash, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, files, token_sealed) "
+            "SELECT ?, profile_id, kind, ref_id, season, about_json, created_at, open_by, mode, files, ? FROM share_links "
             "WHERE id = ?", (_hash(token), _seal(token), int(link_id)))
         turned = cur.lastrowid
         conn.execute("DELETE FROM share_link_visits WHERE link_id = ?", (int(link_id),))

@@ -13,6 +13,7 @@ import {
   leftWords,
   type NewShareLink,
   rotateShareLink,
+  setShareFiles,
   type ShareLink,
   shareLinksQuery,
 } from '../../-lib/share-links';
@@ -71,6 +72,11 @@ export function ShareLinksSection() {
     onSuccess: () => void refresh(),
     onError: notifyError("Couldn't change that link"),
   });
+  const noFiles = useMutation({
+    mutationFn: (id: number) => setShareFiles(id, false),
+    onSuccess: () => void refresh(),
+    onError: notifyError("Couldn't change that link"),
+  });
   if (links.isLoading) return <div className={p.card} aria-busy="true" />;
   if (!links.data?.length)
     return (
@@ -104,6 +110,7 @@ export function ShareLinksSection() {
               </span>
               <span className={c.about}>
                 {stateWords(link)}
+                {link.files ? ' · files can be downloaded' : ''}
                 {link.by ? ` · from ${link.by}` : ''}
                 {link.catalog?.published
                   ? link.catalog.last_error
@@ -151,6 +158,19 @@ export function ShareLinksSection() {
                     data-nav
                   >
                     Let any server
+                  </button>
+                ) : null}
+                {link.files ? (
+                  <button
+                    type="button"
+                    className={c.end}
+                    disabled={noFiles.isPending && noFiles.variables === link.id}
+                    onClick={() => noFiles.mutate(link.id)}
+                    aria-label={`No more downloads from ${link.title}`}
+                    title="It still plays. The files can't be saved any more."
+                    data-nav
+                  >
+                    No downloads
                   </button>
                 ) : null}
                 <button

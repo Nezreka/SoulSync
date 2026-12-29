@@ -8,13 +8,15 @@
  * the room (party-room.tsx).
  */
 
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import type { PlayItem } from '@/routes/player/-engine/types';
 
 import { visitPositions } from '@/routes/player/-engine/browser';
 import { clock } from '@/routes/player/-engine/timeline';
-import { PlayIcon } from '@/routes/player/-ui/icons';
+import { formatBytes } from '@/routes/player/-lib/downloads';
+import { DownloadIcon, PlayIcon } from '@/routes/player/-ui/icons';
 import { NoticeHost } from '@/routes/player/-ui/notice';
 import { FourKAskHost } from '@/routes/player/-ui/playback/fourk-ask';
 import { MusicView } from '@/routes/player/-ui/playback/music-view';
@@ -34,8 +36,10 @@ import s from './share-page.module.css';
 import {
   comeBack,
   forgetVisit,
+  linkFiles,
   lookAtLink,
   openLink,
+  saveFile,
   type ShareCard,
   ShareError,
   type ShareVisitAnswer,
@@ -49,7 +53,7 @@ type View =
 
 const AUDIO = new Set(['album', 'track', 'playlist', 'party']);
 /** nothing's wrong with the link: the same again in a moment may work */
-const FOR_NOW = new Set(['offline', 'failed', 'slow_down', 'full']);
+const FOR_NOW = new Set(['offline', 'failed', 'slow_down', 'full', 'pin']);
 const goneFor = (e: unknown) => !(e instanceof ShareError && FOR_NOW.has(e.code));
 const NAME_KEY = 'soulsync.share.name';
 
@@ -128,15 +132,18 @@ export function SharePage({ token }: { token: string }) {
     [token, load],
   );
 
-  const enter = async (name?: string) => {
+  const enter = async (name?: string, pin?: string) => {
     setBusy(true);
     setProblem(null);
     allowSound();
     try {
-      const visit = await openLink(token, name);
+      const visit = await openLink(token, name, pin);
       setView({ at: 'in', visit });
       if (!visit.room) playItems(visit.items);
     } catch (e) {
+      // the PIN was turned on after this page came up
+      if (e instanceof ShareError && e.code === 'pin')
+        setView((was) => (was.at === 'door' ? { ...was, card: { ...was.card, pin: true } } : was));
       if (e instanceof ShareError && goneFor(e))
         setView({ at: 'closed', words: (e as Error).message, retry: false });
       else setProblem((e as Error).message);
@@ -166,7 +173,11 @@ export function SharePage({ token }: { token: string }) {
       ) : null}
       {view.at === 'door' && view.card.kind === 'party' ? (
         <Hero card={view.card}>
-          <NameForm busy={busy} onJoin={(name) => void enter(name)} />
+          <NameForm
+            busy={busy}
+            pin={!!view.card.pin}
+            onJoin={(name, pin) => void enter(name, pin)}
+          />
           {problem ? (
             <p className={s.problem} role="alert">
               {problem}
@@ -175,6 +186,7 @@ export function SharePage({ token }: { token: string }) {
           <p className={s.note}>
             You'll hear what everyone in the room hears, at the same moment. They see the name you
             type here.
+            {view.card.pin ? ' The PIN comes from whoever sent you the link.' : null}
           </p>
         </Hero>
       ) : null}
@@ -212,17 +224,28 @@ export function SharePage({ token }: { token: string }) {
   );
 }
 
-function NameForm({ busy, onJoin }: { busy: boolean; onJoin: (name: string) => void }) {
+function NameForm({
+  busy,
+  pin,
+  onJoin,
+}: {
+  busy: boolean;
+  /** it also wants the party's four digits */
+  pin: boolean;
+  onJoin: (name: string, pin?: string) => void;
+}) {
   const [name, setName] = useState(nameBefore);
+  const [digits, setDigits] = useState('');
+  const ready = !!name.trim() && (!pin || digits.length === 4);
   const join = (ev: FormEvent) => {
     ev.preventDefault();
-    if (busy || !name.trim()) return;
+    if (busy || !ready) return;
     try {
       localStorage.setItem(NAME_KEY, name.trim());
     } catch {
       /* no storage: they type it again next time */
     }
-    onJoin(name.trim());
+    onJoin(name.trim(), pin ? digits : undefined);
   };
   return (
     <form className={s.join} onSubmit={join}>
@@ -236,7 +259,20 @@ function NameForm({ busy, onJoin }: { busy: boolean; onJoin: (name: string) => v
         enterKeyHint="go"
         onChange={(ev) => setName(ev.target.value)}
       />
-      <button type="submit" className={s.play} disabled={busy || !name.trim()}>
+      {pin ? (
+        <input
+          className={`${s.name} ${s.pin}`}
+          value={digits}
+          maxLength={4}
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="PIN"
+          placeholder="PIN"
+          enterKeyHint="go"
+          onChange={(ev) => setDigits(ev.target.value.replace(/\D/g, ''))}
+        />
+      ) : null}
+      <button type="submit" className={s.play} disabled={busy || !ready}>
         <PlayIcon />
         {busy ? 'Opening…' : 'Join'}
       </button>
@@ -363,6 +399,15 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
     items.findIndex((i) => !seen(i)?.finished),
   );
   const begun = items.some((i) => seen(i));
+  const files = useQuery({
+    queryKey: ['share-files'],
+    queryFn: linkFiles,
+    enabled: !!visit.files,
+    staleTime: Infinity,
+  });
+  const save = useMutation({ mutationFn: saveFile });
+  const whole = files.data?.all ?? files.data?.songs[0];
+  const fileOf = new Map(files.data?.songs.map((f) => [String(f.id), f]));
   const play = (index: number) => {
     const same = state.item && items[index] && state.item.id === items[index].id;
     if (same) setOpen(true);
@@ -379,6 +424,22 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
           <PlayIcon />
           {state.item ? 'Back to it' : begun ? 'Keep going' : 'Play'}
         </button>
+        {whole ? (
+          <button
+            type="button"
+            className={s.save}
+            disabled={save.isPending}
+            onClick={() => save.mutate(whole.url)}
+          >
+            <DownloadIcon />
+            {files.data?.all ? 'Download all' : 'Download'} · {formatBytes(whole.size)}
+          </button>
+        ) : null}
+        {save.error || files.error ? (
+          <p className={`${s.note} ${s.problem}`} role="alert">
+            {(save.error ?? files.error)?.message}
+          </p>
+        ) : null}
         {visit.kind === 'playlist' ? (
           <p className={s.note}>
             Yours until {untilWords(visit.watch_until)}. The link stays live: when your day is up,
@@ -395,8 +456,9 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
         <ol className={s.list} aria-label="What's in this link">
           {items.map((item, index) => {
             const season = visit.kind === 'show' ? seasonOf(item) : null;
+            const file = item.type === 'track' ? fileOf.get(String(item.id)) : undefined;
             return (
-              <li key={`${item.type}:${item.id}`}>
+              <li key={`${item.type}:${item.id}`} className={s.item}>
                 {season && season !== seasonOf(items[index - 1]) ? (
                   <h2 className={s.season}>{season}</h2>
                 ) : null}
@@ -422,6 +484,18 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
                   </span>
                   <span className={s.rowTime}>{item.duration ? clock(item.duration) : ''}</span>
                 </button>
+                {file ? (
+                  <button
+                    type="button"
+                    className={s.get}
+                    aria-label={`Download ${item.title}`}
+                    title={`Download · ${formatBytes(file.size)}`}
+                    disabled={save.isPending}
+                    onClick={() => save.mutate(file.url)}
+                  >
+                    <DownloadIcon />
+                  </button>
+                ) : null}
               </li>
             );
           })}

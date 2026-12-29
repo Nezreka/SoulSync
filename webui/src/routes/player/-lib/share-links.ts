@@ -3,9 +3,11 @@
 
 import { queryOptions } from '@tanstack/react-query';
 
-import { apiClient } from '@/app/api-client';
+import { apiClient, readJson } from '@/app/api-client';
 
 export const SHARE_LINKS_PERMISSION = 'share.links';
+/** letting whoever opens a music link save its files */
+export const SHARE_FILES_PERMISSION = 'share.files';
 
 export type ShareLinkKind =
   | 'movie'
@@ -27,6 +29,8 @@ export interface ShareLinkAsk {
   season?: number;
   /** playlist links only; mirror unless said */
   mode?: ShareLinkMode;
+  /** music only: its files may be downloaded */
+  files?: boolean;
   title: string;
   subtitle?: string | null;
   artwork?: string | null;
@@ -70,6 +74,10 @@ export interface ShareLink {
   mode: ShareLinkMode | null;
   /** a standing link: it stands until it's ended or turned */
   persistent: boolean;
+  /** may its files be downloaded. null: it has none to give */
+  files?: boolean | null;
+  /** a listening party's: the four digits its guests type, null without */
+  pin?: string | null;
   /** null: any server may follow it */
   claim?: ShareLinkClaim | null;
   /** this playlist link's place in the MetaSync catalog, playlist links only */
@@ -107,11 +115,20 @@ export const createShareLink = async (ask: ShareLinkAsk) =>
         id: ask.id,
         season: ask.season,
         mode: ask.kind === 'playlist' ? ask.mode : undefined,
+        files: ask.files || undefined,
       },
     })
     .json<NewShareLink>();
 
 export const endShareLink = async (id: number) => apiClient.delete(`share-links/${id}`).json();
+
+/** whoever opens a music link may save its files, or may not any more */
+export const setShareFiles = async (id: number, on: boolean) =>
+  readJson(apiClient.post<{ link: ShareLink }>(`share-links/${id}/files`, { json: { on } }));
+
+/** a listening party's guests type a PIN too. on again: another one */
+export const setPartyPin = async (id: number, on: boolean) =>
+  apiClient.post(`share-links/${id}/pin`, { json: { on } }).json<{ link: ShareLink }>();
 
 /** a standing link's new address: the old one and its visits die */
 export const rotateShareLink = async (id: number) =>

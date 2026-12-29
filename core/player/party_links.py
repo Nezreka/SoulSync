@@ -28,6 +28,7 @@ from collections import deque
 from typing import Any, Deque, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from core.player import share_links as SL
+from core.player.party_bell import ring
 
 KIND = MODE = "party"
 MAX_GUESTS = 20
@@ -115,6 +116,40 @@ def _going(party: str) -> Optional[Tuple[int, str]]:
     if not row or row[3] != listening.KIND or row[7] == "ended":
         return None
     return int(row[1]), str(row[2] or "Listening party")
+
+
+# ── the pin ──────────────────────────────────────────────────────────────
+
+def pin_of(secret: bytes, row: Mapping[str, Any]) -> Optional[str]:
+    """the four digits a guest types besides having the link, None without one.
+    made from the link's number and which pin of its this is, so the host can
+    always be told it and no list of pins is kept anywhere"""
+    if not is_locked(row):
+        return None
+    made = hmac.new(secret, f"party-pin:{row['id']}:{row['ref_id']}:{row['pin']}".encode("ascii"), hashlib.sha256)
+    return f"{int.from_bytes(made.digest()[:8], 'big') % 10_000:04d}"
+
+
+def is_locked(row: Mapping[str, Any]) -> bool:
+    return bool(row.get("pin"))
+
+
+def set_pin(db, row: Mapping[str, Any], on: bool, secret: bytes) -> Dict[str, Any]:
+    """on: a new pin, never the one before. who's in the room already stays"""
+    was, turn = pin_of(secret, row), None
+    if on:
+        turn = int(time.time() * 1000)
+        while pin_of(secret, {**row, "pin": turn}) == was:
+            turn += 1
+    with db._get_connection() as conn:
+        conn.execute("UPDATE share_links SET pin = ? WHERE id = ? AND kind = ?", (turn, int(row["id"]), KIND))
+        conn.commit()
+    return SL.by_id(db, row["id"])
+
+
+def right_pin(secret: bytes, row: Mapping[str, Any], said: Any) -> bool:
+    pin = pin_of(secret, row)
+    return pin is None or hmac.compare_digest(pin.encode("ascii"), str(said or "").strip().encode("utf-8"))
 
 
 def link_for(db, profile_id: int, party: Any) -> Optional[Dict[str, Any]]:
@@ -293,6 +328,7 @@ def everyone_out(row: Mapping[str, Any]) -> None:
         conn.execute(f"DELETE FROM {parties.MEMBERS_TABLE} WHERE party_id = ? AND profile_id <= ?",  # noqa: S608
                      (party_id(row), -_FIRST_GUEST))
         conn.commit()
+    ring(party_id(row))
 
 
 _said: Dict[int, Deque[float]] = {}
@@ -309,6 +345,6 @@ def may_say(guest: int, *, now: Optional[float] = None) -> bool:
     return True
 
 
-__all__ = ["KIND", "MODE", "MAX_GUESTS", "guest_id", "visit_of", "clean_name", "with_guests", "still_here", "party_id",
+__all__ = ["pin_of", "is_locked", "set_pin", "right_pin", "KIND", "MODE", "MAX_GUESTS", "guest_id", "visit_of", "clean_name", "with_guests", "still_here", "party_id",
            "guests_here", "link_for", "create", "standing", "forget_over", "items", "may_look", "album_shows", "open_link", "put_out",
            "everyone_out", "may_say"]

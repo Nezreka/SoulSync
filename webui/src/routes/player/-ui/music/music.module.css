@@ -201,6 +201,17 @@
   white-space: nowrap;
 }
 
+.trackFrom {
+  margin-right: calc(var(--u) * 0.35);
+  color: var(--accent);
+}
+
+.trackFrom svg {
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -0.2em;
+}
+
 .trackSub a,
 .trackAlbum a {
   color: inherit;
@@ -1507,6 +1518,21 @@ li.pickRow {
   gap: calc(var(--u) * 0.4) calc(var(--u) * 1.2);
   color: var(--pl-text-3);
   font-size: calc(var(--u) * 0.82);
+}
+
+/* whose music a list shows, next to its sort pills */
+.fromPick {
+  height: 32px;
+  max-width: calc(var(--u) * 14);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a12);
+  background: var(--pl-panel-solid);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.8);
+  font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 .discFilterRow {

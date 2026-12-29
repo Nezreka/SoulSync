@@ -199,6 +199,14 @@ export interface LibArtist {
   album_count?: number;
   track_count?: number;
   added_at?: string | null;
+  friend?: LibFriend;
+}
+
+/** the friend a row of a list is at, when it isn't here (core/friends/merged.py) */
+export interface LibFriend {
+  id: number;
+  name: string;
+  online: boolean;
 }
 
 export interface LibAlbum {
@@ -213,6 +221,7 @@ export interface LibAlbum {
   artist_name?: string | null;
   track_count?: number;
   tracks_present?: number;
+  friend?: LibFriend;
 }
 
 export interface LibRelease {
@@ -312,6 +321,7 @@ export interface LibSong {
   album_id?: number | null;
   duration?: number | null;
   album_thumb_url?: string | null;
+  friend?: LibFriend;
 }
 
 // ── video detail ───────────────────────────────────────────────────────

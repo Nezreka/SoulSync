@@ -329,7 +329,8 @@ def find_by_names(db, songs: List[Tuple[str, str, str]], *,
     """{(title, artist, album): row} for the songs an on-the-fly row has with
     that exact title, artist and album and a real id (not ``not_provider``'s),
     the oldest row first: the song a playlist entry saved by its name only
-    was added from (#2753). one query on the title index"""
+    was added from (#2753). one with no id anywhere, a friend's, is known by
+    its names alone (#3121). one query on the title index"""
     want = {(str(t or "").strip(), str(a or "").strip(), str(al or "").strip()) for t, a, al in songs}
     want = {w for w in want if w[0]}
     out: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
@@ -341,8 +342,8 @@ def find_by_names(db, songs: List[Tuple[str, str, str]], *,
         for i in range(0, len(titles), 500):
             chunk = titles[i:i + 500]
             rows = conn.execute(
-                "SELECT * FROM subsonic_otf_tracks WHERE title IN (%s) AND provider IS NOT NULL "
-                "AND provider_id IS NOT NULL AND provider IS NOT ? ORDER BY id"
+                "SELECT * FROM subsonic_otf_tracks WHERE title IN (%s) AND (provider IS NULL AND lib2_track_id IS NULL "
+                "OR provider IS NOT NULL AND provider_id IS NOT NULL AND provider IS NOT ?) ORDER BY provider IS NULL, id"
                 % ",".join("?" for _ in chunk), (*chunk, not_provider)).fetchall()
             for r in rows:
                 k = (r["title"], r["artist"], r["album"] or "")

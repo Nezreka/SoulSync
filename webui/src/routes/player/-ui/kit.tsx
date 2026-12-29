@@ -259,6 +259,19 @@ export function Card({
             {card.chip}
           </span>
         ) : null}
+        {card.from ? (
+          <span
+            className={s.cardFrom}
+            data-away={card.from.away || undefined}
+            title={
+              card.from.away
+                ? `${card.from.name} isn't answering right now`
+                : `Plays from ${card.from.name}`
+            }
+          >
+            {card.from.name}
+          </span>
+        ) : null}
         {caption ? (
           <span className={s.cardCaption} data-progress={card.progress !== undefined || undefined}>
             <span className={s.cardCaptionShow}>{caption.show}</span>

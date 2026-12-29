@@ -41,7 +41,12 @@ import {
   useListeningSheet,
 } from '../../-lib/listening';
 import { songCount } from '../../-lib/playlists';
-import { createShareLink, endShareLink, shareLinksQuery } from '../../-lib/share-links';
+import {
+  createShareLink,
+  endShareLink,
+  setPartyPin,
+  shareLinksQuery,
+} from '../../-lib/share-links';
 import { socialPeopleQuery, watchPartyApi } from '../../-player.api';
 import { CheckIcon } from '../icons';
 import { notify } from '../notice';
@@ -513,12 +518,18 @@ function GuestLink({ room }: { room: ListeningRoom }) {
     mutationFn: (n: number) => endShareLink(n),
     onSuccess: () => {
       make.reset();
+      lock.reset();
       void refresh();
     },
   });
+  const lock = useMutation({
+    mutationFn: ({ n, on }: { n: number; on: boolean }) => setPartyPin(n, on),
+    onSuccess: refresh,
+  });
   if (!room.party.is_host || !link || link === 'no') return null;
   const made = make.data;
-  const problem = make.error ?? end.error;
+  const problem = make.error ?? end.error ?? lock.error;
+  const pin = lock.data ? lock.data.link.pin : made?.link.pin;
   return (
     <>
       <h3 className={s.label}>People without an account</h3>
@@ -533,10 +544,40 @@ function GuestLink({ room }: { room: ListeningRoom }) {
             <QrImage className={s.code} text={made.url} label="A code to scan, for the same link" />
             <span className={s.guestText}>
               <Made made={made} once={false} />
+              {pin ? (
+                <span className={s.pin}>
+                  PIN <b>{pin}</b>
+                </span>
+              ) : null}
             </span>
           </div>
+          <p className={s.how}>
+            {pin
+              ? 'They type the PIN besides their name. Who is in already stays.'
+              : 'The link alone lets people in. With a PIN, someone it was passed on to stays out.'}
+          </p>
           <div className={s.guestActs}>
             <CopyLink url={made.url} title={title} />
+            <button
+              type="button"
+              className={f.btn}
+              disabled={lock.isPending}
+              onClick={() => lock.mutate({ n: made.link.id, on: true })}
+              data-nav
+            >
+              {pin ? 'New PIN' : 'Ask for a PIN'}
+            </button>
+            {pin ? (
+              <button
+                type="button"
+                className={f.btn}
+                disabled={lock.isPending}
+                onClick={() => lock.mutate({ n: made.link.id, on: false })}
+                data-nav
+              >
+                No PIN
+              </button>
+            ) : null}
             <button
               type="button"
               className={c.end}

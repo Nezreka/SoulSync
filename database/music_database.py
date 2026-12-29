@@ -6542,12 +6542,16 @@ class MusicDatabase:
             friend_copies_in.ensure_tables(cursor)
             from core.friends import shelf as friend_shelf
             friend_shelf.ensure_tables(cursor)
+            from core.friends import merged as friend_merged
+            friend_merged.ensure_tables(cursor)
             from core.player import share_links
             share_links.ensure_tables(cursor)
             from core.workers import store as worker_store
             worker_store.ensure_tables(cursor)
             from core.player import playlist_follows
             playlist_follows.ensure_tables(cursor)
+            from core.player import link_import
+            link_import.ensure_tables(cursor)
             from core.player import playlist_catalog
             playlist_catalog.ensure_tables(cursor)
             from core.subsonic import store as subsonic_store
