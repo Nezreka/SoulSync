@@ -45,6 +45,12 @@ SPOTIFY_EXPORT_SCOPE = (
 )
 
 
+# spotipy swaps any answer with one of its retry codes (429 and 5xx) for a bare
+# "429 Max Retries", even with retries=0, and Spotify's wait and reason are gone.
+# An empty list means its default, so this names a code nobody sends.
+SPOTIPY_KEEP_ANSWERS = (0,)
+
+
 class SpotifySignIn(SpotifyOAuth):
     """spotipy writes down the permissions it asked for, not the ones spotify
     gave. the one to write playlists (#945) was asked for by another page, so
@@ -236,6 +242,52 @@ def _restore_ban() -> None:
                        int(until - now))
 
 
+# Spotify gives personal apps a daily quota per group of endpoints, and the one
+# for an artist's albums is by far the smallest (about 100 calls). Running out
+# of it says nothing about the others, so it pauses only the album lists.
+_ALBUM_LISTS_KEY = 'spotify_album_lists_paused_until'
+_album_lists_paused_until: Optional[float] = None  # None = not read from the database yet
+
+
+def _album_lists_paused() -> bool:
+    global _album_lists_paused_until
+    if _album_lists_paused_until is None:
+        try:
+            from database.music_database import get_database
+
+            _album_lists_paused_until = float(get_database().get_metadata(_ALBUM_LISTS_KEY) or 0)
+        except Exception as e:
+            logger.debug("saved album list pause not readable: %s", e)
+            _album_lists_paused_until = 0
+    return time.time() < _album_lists_paused_until
+
+
+def _pause_album_lists(until: float) -> None:
+    global _album_lists_paused_until
+    _album_lists_paused_until = until
+    try:
+        from database.music_database import get_database
+
+        get_database().set_metadata(_ALBUM_LISTS_KEY, str(until))
+    except Exception as e:
+        logger.debug("album list pause not saved: %s", e)
+
+
+def _album_list_quota_ran_out(exception) -> bool:
+    """Whether Spotify refused an album list because its daily quota is used
+    up. Pauses the album lists for as long as Spotify says."""
+    if (http_error_status(exception) != 429
+            or getattr(exception, 'reason', None) != 'QUOTA_EXCEEDED'):
+        return False
+    try:
+        wait = int((getattr(exception, 'headers', None) or {}).get('Retry-After'))
+    except (TypeError, ValueError):
+        return False
+    _pause_album_lists(time.time() + wait)
+    logger.warning("Spotify's daily quota for artist album lists is used up, pausing only those for %ds", wait)
+    return True
+
+
 class SpotifyRateLimitError(Exception):
     """Raised when Spotify API calls are blocked due to active global rate limit ban."""
     def __init__(self, retry_after, endpoint=None):
@@ -384,6 +436,7 @@ def _clear_rate_limit():
         _rate_limit_hit_count = 0
         _rate_limit_first_hit = 0
     _save_ban(None)
+    _pause_album_lists(0)
     logger.info("Global rate limit ban cleared (including post-ban cooldown)")
     try:
         from core.metadata.status import publish_spotify_status
@@ -966,7 +1019,8 @@ class SpotifyClient:
                 cache_handler=DatabaseTokenCache(config_manager)
             )
             
-            self.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15)
+            self.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15,
+                                      status_forcelist=SPOTIPY_KEEP_ANSWERS)
             guard_session(getattr(self.sp, '_session', None), 'spotify')
             # retries=0: prevent spotipy from sleeping for Retry-After duration on 429s
             # (can be hours). Our rate_limited decorator + global ban handle retries instead.
@@ -1149,7 +1203,8 @@ class SpotifyClient:
         # immediately and we can detect long Retry-After bans.
         try:
             probe = spotipy.Spotify(
-                auth_manager=self.sp.auth_manager, retries=0, requests_timeout=15)
+                auth_manager=self.sp.auth_manager, retries=0, requests_timeout=15,
+                status_forcelist=SPOTIPY_KEEP_ANSWERS)
             probe.current_user()
             result = True
             self._login_refused = False
@@ -2389,7 +2444,8 @@ class SpotifyClient:
                 except Exception as e:
                     logger.debug("artist albums cache reuse: %s", e)
 
-        if self.is_spotify_authenticated() and not self._free_active():
+        lists_paused = _album_lists_paused()
+        if self.is_spotify_authenticated() and not self._free_active() and not lists_paused:
             try:
                 albums = []
                 raw_items = []
@@ -2456,14 +2512,18 @@ class SpotifyClient:
                 return albums
 
             except Exception as e:
-                _detect_and_set_rate_limit(e, 'get_artist_albums')
-                logger.error(f"Error fetching artist albums via Spotify: {e}")
+                lists_paused = _album_list_quota_ran_out(e)
+                if not lists_paused:
+                    _detect_and_set_rate_limit(e, 'get_artist_albums')
+                    logger.error(f"Error fetching artist albums via Spotify: {e}")
                 # Fall through to iTunes fallback
 
         # No-creds Spotify (SpotipyFree) for a real Spotify artist id when
-        # official Spotify is unavailable (no auth / rate-limited). The free
-        # discography is already album-shaped — project to Album dataclasses.
-        if self._free_active() and not self._is_itunes_id(artist_id):  # not allow_fallback-gated: free IS Spotify (see get_track_details)
+        # official Spotify is unavailable (no auth / rate-limited / out of album
+        # lists for today). The free discography is already album-shaped —
+        # project to Album dataclasses.
+        if (self._free_active() or (lists_paused and self._free_available())) \
+                and not self._is_itunes_id(artist_id):  # not allow_fallback-gated: free IS Spotify (see get_track_details)
             try:
                 free = [Album.from_spotify_album(a)
                         for a in self._free_meta.get_artist_albums_list(artist_id, limit)]
