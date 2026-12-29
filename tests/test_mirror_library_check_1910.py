@@ -313,6 +313,43 @@ def test_a_miss_is_asked_again_when_the_song_arrives(tmp_path, monkeypatch):
     assert "Somewhere Else" in due()
 
 
+def test_the_card_is_right_when_the_downloads_are_done(tmp_path, monkeypatch):
+    """#3155: nobody opened the playlist, the card on the sync page counts too"""
+    import time
+    import types
+
+    from core.downloads import lifecycle
+    from core.sync import post_download_sync
+    from database.music_database import MusicDatabase
+    from tests import lib2_seed
+
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music.db"))
+    db = MusicDatabase()
+    monkeypatch.setattr("core.settings.config_manager.get_active_media_server", lambda: None)
+    pk = db.mirror_playlist(source="file", source_playlist_id="nice", name="Nice", profile_id=1, tracks=[
+        {"track_name": "Remember (with ZOHARA)", "artist_name": "Gryffin", "source_track_id": "file:1"},
+        {"track_name": "Never Came", "artist_name": "Nobody", "source_track_id": "file:2"}])
+    for row in db.get_mirrored_playlist_tracks(pk):
+        db.update_mirrored_track_extra_data(row["id"], {
+            "in_library": False, "library_checked_at": int(time.time()) - 60, "library_checked_via": "sync"})
+    with db._get_connection() as conn:
+        lib2_seed.track(conn, "Gryffin", "Gravity", "Remember", track_number=1)
+        conn.commit()
+
+    def on_the_card():
+        return db.get_all_mirrored_playlist_status_counts(1)[pk]["in_library"]
+
+    assert on_the_card() == 0
+    deps = types.SimpleNamespace(config_manager=types.SimpleNamespace(get=lambda _key, default=None: default),
+                                 repair_worker=None, mb_worker=None)
+    batch = {"mirrored_playlist_id": pk, "playlist_name": "Nice", "profile_id": 1}
+    try:
+        lifecycle._run_batch_completion_side_effects("b1", batch, deps, {"successful_downloads": 1}, tag="[test]")
+    finally:
+        post_download_sync.clear_pending_playlist_syncs()
+    assert on_the_card() == 1
+
+
 def test_the_stamp_says_it_came_from_the_check(monkeypatch):
     db = _DB([_row(1, "X", "A")])
     _patch(monkeypatch, owned={})

@@ -258,4 +258,27 @@ def check_mirror_tracks(db: Any, tracks: List[Dict[str, Any]], *, profile_id: in
             "remaining": max(0, len(pending) - attempted)}
 
 
-__all__ = ["MAX_PER_CALL", "check_mirror_tracks", "unchecked_rows"]
+def check_after_downloads(db: Any, playlist_ids: List[int]) -> None:
+    """the playlists a batch of downloads fed, asked again right away: the
+    cards on the sync page count these stamps and nobody opens every playlist
+    (#3155). never raises, the downloads are done either way."""
+    from core.library_scope import library_scope, library_scope_for_profile
+
+    deadline = time.monotonic() + TIME_BUDGET_SECONDS
+    for playlist_id in playlist_ids:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return      # opening the playlist asks the rest
+        try:
+            playlist = db.get_mirrored_playlist(playlist_id)
+            if not playlist:
+                continue
+            owner = int(playlist.get("profile_id") or 1)
+            with library_scope(library_scope_for_profile(owner)):
+                check_mirror_tracks(db, db.get_mirrored_playlist_tracks(playlist_id), profile_id=owner,
+                                    source=playlist.get("source"), time_budget=left)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("mirror %s not checked after its downloads: %s", playlist_id, e)
+
+
+__all__ = ["MAX_PER_CALL", "check_after_downloads", "check_mirror_tracks", "unchecked_rows"]
