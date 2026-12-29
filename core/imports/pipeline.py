@@ -2411,6 +2411,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 ).start()
 
             context['_final_path'] = str(destination)
+            if web_scan_manager and callable(getattr(web_scan_manager, "note_written", None)):
+                web_scan_manager.note_written(destination)
             _persist_verification_status(context, destination)
             _attach_manual_skip_path(context_key, destination)
             record_download_provenance(context, True)

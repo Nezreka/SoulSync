@@ -50,6 +50,23 @@
       "asked": "Jellyfin",
       "shows": ["active_media_server"]
     },
+    "#media-server-scan-gap": {
+      "sel": "#media-server-scan-gap",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "media_server": {
+            "min_scan_interval_minutes": 1
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["media_server.min_scan_interval_minutes"]
+    },
     "#metadata-fallback-source": {
       "sel": "#metadata-fallback-source",
       "kind": "select",
@@ -14752,6 +14769,13 @@
     },
     "#soulsync-toggle": {
       "id": "soulsync-toggle",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-server-card \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-server-card",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
