@@ -54,7 +54,18 @@ const here = new LocalServer(
     showStart({ view: 'failed', words: 'The server on this computer stopped, and starting it again three times didn\'t help.', detail: said });
   },
 );
-const tray = new TrayPlayer({ press, show, quit: () => app.quit(), mini: () => (base ? `${base}/player/mini` : ''), preload: PRELOAD });
+const tray = new TrayPlayer({
+  press,
+  show,
+  quit: () => app.quit(),
+  mini: () => (base ? `${base}/player/mini` : ''),
+  preload: PRELOAD,
+  session: () => session,
+  guard: (page) => {
+    openings(page, () => originOf(base));
+    stays(page, () => originOf(base));
+  },
+});
 
 // ── where things are ────────────────────────────────────────────────────
 
@@ -394,7 +405,22 @@ function atLogin(on: boolean) {
   writeFileSync(file, `[Desktop Entry]\nType=Application\nName=SoulSync\nExec="${program}" --hidden\nTerminal=false\n`);
 }
 
-/** the player hands over its discord link when the status is turned on there */
+let asked = 0;
+
+/** whose status it is: whoever is signed in here, if it's on for them. somebody
+ *  else may sign in any time, so it's asked again every minute */
+async function askDiscord() {
+  if (!base || !store.value.discord) return;
+  asked = Date.now();
+  try {
+    const res = await session.fetch(`${base}/api/player/discord/link`, { signal: AbortSignal.timeout(8000) });
+    if (res.ok) await watchDiscord(await res.json());
+    else if ([401, 403, 404].includes(res.status)) await watchDiscord(null);
+  } catch {
+    // away for a moment
+  }
+}
+
 async function watchDiscord(value: unknown) {
   const { path, app: id } = (value ?? {}) as { path?: unknown; app?: unknown };
   const url = typeof path === 'string' && path.startsWith('/api/player/discord/link/') && base ? base + path : '';
@@ -404,6 +430,7 @@ async function watchDiscord(value: unknown) {
 }
 
 async function tickDiscord() {
+  if (Date.now() - asked > 60_000) await askDiscord();
   const link = discordLink;
   if (!link) return;
   if (!store.value.discord) return link.status.clear();
@@ -461,6 +488,12 @@ const FROM_SERVER: Record<string, Answer> = {
     if (close) tray.hide();
     else tray.size(Number(height));
   },
+  play: (value, from) => {
+    if (tray.isMini(from)) window?.webContents.send('ask', value);
+  },
+  queue: (value, from) => {
+    if (from === window?.webContents.id) tray.next(value);
+  },
   show: () => show(),
   choose: () => {
     store.change({ current: null });
@@ -481,7 +514,10 @@ const FROM_SERVER: Record<string, Answer> = {
   set: (value) => {
     const it = (value ?? {}) as Record<string, unknown>;
     if (typeof it.closeToTray === 'boolean') store.change({ closeToTray: it.closeToTray });
-    if (typeof it.discord === 'boolean') store.change({ discord: it.discord });
+    if (typeof it.discord === 'boolean') {
+      store.change({ discord: it.discord });
+      void askDiscord();
+    }
     if (typeof it.openAtLogin === 'boolean') {
       store.change({ openAtLogin: it.openAtLogin });
       atLogin(it.openAtLogin);
@@ -493,7 +529,8 @@ const FROM_SERVER: Record<string, Answer> = {
     }
     tell();
   },
-  discord: (value) => void watchDiscord(value),
+  /** it was turned on or off in the player */
+  discord: () => askDiscord(),
   look: () => updates.look(true),
   update: () => updates.get(),
   install: () => updates.install(),

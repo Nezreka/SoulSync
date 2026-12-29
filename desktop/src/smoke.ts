@@ -77,6 +77,11 @@ export async function smoke(parts: Parts) {
     await until('pause gets through', () => parts.tray.now?.playing === false, 10);
     parts.press('nexttrack');
     await until('next gets through', () => parts.tray.now?.title === 'Second', 10);
+    // the mini player beside the clock: its page comes from the server
+    parts.tray.open();
+    await until('the mini player is there', () => parts.tray.shown, 20);
+    await wait(1200);
+    await shot('4-mini', parts.tray.shown);
     parts.window()?.close();
     await wait(500);
     note(`closed to the tray: ${parts.window() !== null && !parts.window()?.isVisible()}`);

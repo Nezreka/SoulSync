@@ -1,5 +1,5 @@
 // the icon beside the clock: what's on, its buttons, and the mini player.
-import { BrowserWindow, Menu, Tray, app, nativeImage, screen } from 'electron';
+import { BrowserWindow, Menu, type Session, Tray, type WebContents, app, nativeImage, screen } from 'electron';
 import { join } from 'node:path';
 
 export interface Song {
@@ -22,6 +22,9 @@ export interface Hands {
   /** the address of the mini player, or nothing when no server is open */
   mini(): string;
   preload: string;
+  session(): Session;
+  /** the page can't go anywhere from there */
+  guard(page: WebContents): void;
 }
 
 const ART = join(__dirname, '..', '..', 'assets');
@@ -33,6 +36,7 @@ export class TrayPlayer {
   private tray: Tray | null = null;
   private window: BrowserWindow | null = null;
   private song: Song | null = null;
+  private queue: unknown = null;
   private hidden = 0;
   private height = 180;
   /** the page behind the mini player said it is one: an older server has none */
@@ -48,6 +52,11 @@ export class TrayPlayer {
     this.tray.on('right-click', () => this.tray?.popUpContextMenu(this.menu()));
     // a linux desktop shows a menu or nothing at all
     if (process.platform === 'linux') this.tray.setContextMenu(this.menu());
+  }
+
+  /** the mini player's window, once its page said that it is one */
+  get shown() {
+    return this.ready ? this.window : null;
   }
 
   get there() {
@@ -105,6 +114,7 @@ export class TrayPlayer {
     this.window?.destroy();
     this.window = null;
     this.ready = false;
+    this.queue = null;
   }
 
   private toggle() {
@@ -131,9 +141,11 @@ export class TrayPlayer {
         alwaysOnTop: true,
         backgroundColor: '#141414',
         title: 'SoulSync',
-        webPreferences: { preload: this.hands.preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
+        // the main window's session: it's signed in there
+        webPreferences: { preload: this.hands.preload, session: this.hands.session(), sandbox: true, contextIsolation: true, nodeIntegration: false },
       });
       this.window = window;
+      this.hands.guard(window.webContents);
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       window.on('blur', () => {
         this.hidden = Date.now();
@@ -160,6 +172,13 @@ export class TrayPlayer {
     this.window?.show();
     this.window?.focus();
     this.window?.webContents.send('song', this.song);
+    this.window?.webContents.send('queue', this.queue);
+  }
+
+  /** what comes next, from the main window */
+  next(queue: unknown) {
+    this.queue = queue;
+    this.window?.webContents.send('queue', queue);
   }
 
   /** beside the icon, wherever the bar is */

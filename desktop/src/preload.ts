@@ -18,6 +18,10 @@ contextBridge.exposeInMainWorld('soulsyncDesktop', {
   onPress: heard('press'),
   /** settings, updates and the server on this computer */
   onState: heard('state'),
+  /** something to play, asked for in the mini player */
+  onAsk: heard('ask'),
+  /** what comes next, for the mini player */
+  onQueue: heard('queue'),
 });
 
 // both players (the manager's and /player) tell the browser what's on and how

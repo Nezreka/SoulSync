@@ -3691,7 +3691,24 @@ function npReorderQueue(from, to) {
 
 // Up-next peek: show the track that plays after the current one, whatever
 // shuffle and repeat make that.
+// the desktop app's mini player: what comes next, and one of them now. in a
+// shuffle only the very next song is known
+window.npQueueNext = function (most) {
+    const to = npNextUp();
+    const after = npShuffleOn
+        ? (to && to.index !== npQueueIndex ? [to.index] : [])
+        : npQueue.map((_, i) => i).slice(npQueueIndex + 1, npQueueIndex + 1 + most);
+    return after.filter((i) => npQueue[i]).map((i) => ({
+        title: npQueue[i].title || 'Unknown Track',
+        artist: npQueue[i].artist || 'Unknown Artist',
+        art: npQueue[i].image_url || '',
+        index: i,
+    }));
+};
+window.npQueueJump = (index) => { if (npQueue[index]) void playQueueItem(index); };
+
 function npUpdateUpNext() {
+    window.dispatchEvent(new Event('soulsync-dock-queue'));
     const box = document.getElementById('np-upnext');
     if (!box) return;
     const to = npNextUp();

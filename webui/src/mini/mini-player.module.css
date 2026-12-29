@@ -1,0 +1,298 @@
+/* the desktop app's mini player (/player/mini): 380 wide, as high as it needs */
+
+:global(html),
+:global(body) {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.mini {
+  box-sizing: border-box;
+  padding: 14px 14px 10px;
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.12), transparent 110px);
+  color: var(--text-1);
+  font:
+    13px/1.35 'Segoe UI',
+    -apple-system,
+    BlinkMacSystemFont,
+    Roboto,
+    sans-serif;
+  user-select: none;
+}
+
+.mini button {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mini button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mini :is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.now {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.art {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+.art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.art svg {
+  width: 40%;
+  height: 40%;
+}
+
+.words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.words strong {
+  font-weight: 600;
+}
+
+.now .words strong {
+  font-size: 15px;
+}
+
+.words span {
+  color: var(--text-2);
+}
+
+.mini .open {
+  flex: none;
+  align-self: flex-start;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text-1);
+  font-size: 12px;
+}
+
+.mini .open:hover {
+  background: var(--line-strong);
+}
+
+.place {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.place input {
+  --at: 0%;
+
+  flex: 1;
+  height: 4px;
+  margin: 6px 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--accent) var(--at), var(--line-strong) var(--at));
+  appearance: none;
+  cursor: pointer;
+}
+
+.place input::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-circle);
+  background: var(--text-1);
+  appearance: none;
+}
+
+.place input:disabled {
+  cursor: default;
+}
+
+.buttons {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.buttons button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: var(--radius-circle);
+}
+
+.buttons button:not(:disabled):hover {
+  background: var(--surface-3);
+}
+
+.buttons svg {
+  width: 20px;
+  height: 20px;
+}
+
+.mini .play,
+.mini .play:hover {
+  width: 44px;
+  height: 44px;
+  background: var(--accent);
+  color: rgb(var(--on-accent-rgb));
+}
+
+.search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.search svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.mini .search input:focus-visible {
+  outline: none;
+}
+
+.search input::placeholder {
+  color: var(--text-3);
+}
+
+.mini h2 {
+  margin: 12px 0 2px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mini ul {
+  max-height: 400px;
+  margin: 6px -6px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.mini li {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.mini .row {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: var(--radius-md);
+}
+
+.mini .row:hover,
+.mini .row:focus-visible {
+  background: var(--surface-3);
+}
+
+.row .art {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+}
+
+.row .round {
+  border-radius: var(--radius-circle);
+}
+
+.row .words span {
+  font-size: 12px;
+}
+
+.mini .add {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.mini .add:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+
+.add svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mini p {
+  margin: 14px 4px 6px;
+  color: var(--text-2);
+}
+
+/* the browser's own is blue */
+.search input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+}

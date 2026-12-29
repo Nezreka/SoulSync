@@ -8,11 +8,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { desktop } from '@/platform/desktop';
 import { appURL } from '@/platform/url-base';
 
 import { discordStatusQuery, saveDiscordStatus } from '../../-player.api';
 import { styles as k } from '../kit';
 import { notifyError } from '../notice';
+import { DesktopDiscordRow, useDesktop } from './desktop';
 import { Card, Row, Switch, useSaved } from './kit';
 import p from './settings.module.css';
 
@@ -30,9 +32,12 @@ export function DiscordCard() {
   const query = useQuery(discordStatusQuery());
   const queryClient = useQueryClient();
   const onSaved = useSaved();
+  const app = useDesktop();
   const save = useMutation({
     mutationFn: saveDiscordStatus,
     onSuccess: (next) => {
+      // the desktop app asks the server for its link again
+      void desktop()?.call('discord');
       queryClient.setQueryData(discordStatusQuery().queryKey, next);
       onSaved();
     },
@@ -87,7 +92,8 @@ export function DiscordCard() {
           />
         </Row>
       ) : null}
-      {data.on && !data.here ? (
+      {data.on && !data.here && app ? <DesktopDiscordRow state={app} /> : null}
+      {data.on && !data.here && !app?.discord.on ? (
         <Row
           stacked
           label="On the computer your Discord is on"

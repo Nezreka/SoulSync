@@ -15,6 +15,7 @@ import {
   GuideIcon,
   InfoIcon,
   LanguageIcon,
+  LaptopIcon,
   LinkIcon,
   ListIcon,
   MusicIcon,
@@ -40,6 +41,7 @@ export type SectionId =
   | 'share-links'
   | 'plugins'
   | 'link'
+  | 'computer'
   | 'setup'
   | 'downloads'
   | 'converting'
@@ -76,6 +78,7 @@ export const SECTION_IDS: readonly SectionId[] = [
   'share-links',
   'plugins',
   'link',
+  'computer',
   'setup',
   'downloads',
   'converting',
@@ -295,16 +298,30 @@ const PLUGINS: SectionInfo = {
   scope: 'This profile',
 };
 
+/** the desktop app's own, only inside of it */
+const COMPUTER: SectionInfo = {
+  id: 'computer',
+  group: 'you',
+  icon: <LaptopIcon />,
+  title: 'This computer',
+  inside: 'Server, closing, updates',
+  description:
+    'The desktop app: which SoulSync it opens, what it does when you close it, and its updates.',
+  scope: 'This computer',
+};
+
 export function sectionsFor(
   isAdmin: boolean,
   canShareLinks = isAdmin,
   plugins = false,
+  inApp = false,
 ): SectionInfo[] {
   const you = YOU.flatMap((x) =>
     x.id === 'sharing'
       ? [x, ...(canShareLinks ? [SHARE_LINKS] : []), ...(plugins ? [PLUGINS] : [])]
       : [x],
   );
+  if (inApp) you.push(COMPUTER);
   return isAdmin ? [...you, ...SERVER] : [...you, MY_REPORTS];
 }
 
