@@ -52,6 +52,12 @@ def test_an_old_ban_is_over(restart):
     assert client.get_post_ban_cooldown_remaining() == 0
 
 
+def test_a_wrong_clock_cannot_make_it_longer(restart):
+    saved = {"until": time.time() + 5 * 365 * 86400, "retry_after": 3600, "endpoint": "search"}
+    get_database().set_metadata(SC._BAN_KEY, json.dumps(saved))
+    assert 3500 < restart().get_rate_limit_info()["remaining_seconds"] <= 3600
+
+
 def test_signing_in_again_forgets_it_for_good(restart):
     SC._set_global_rate_limit(20000, "search", has_real_header=True)
     SC.forget_refusals()

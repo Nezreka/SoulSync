@@ -221,6 +221,9 @@ def _restore_ban() -> None:
     now = time.time()
     if until + _POST_BAN_COOLDOWN <= now:
         return
+    # a clock that was wrong then or is now can't make it longer than it was
+    if retry_after > 0:
+        until = min(until, now + retry_after)
     with _rate_limit_lock:
         if until <= _rate_limit_until:
             return

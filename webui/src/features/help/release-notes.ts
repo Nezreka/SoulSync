@@ -121,6 +121,7 @@ export const RELEASES: Release[] = [
       'An AI client can look after your library over MCP with an admin key: it says what it would do first, never sees a password, and only deletes a file if you allow it, thanks to @nick2000713 (#3086).',
       "A member's API key manages their own Wishlist and Watchlist (#3064).",
       'Turn a whole side off for everyone, Music included, with one switch at the top of Customize (#3051).',
+      'A Spotify ban is kept across a restart (#3144), and an album Deezer lists twice over has each song once (#3145), thanks to @rafaelcga.',
       'Spotify signs in again after a new app (#3060), a Last.fm key without Pro keeps scrobbling (#3054), and live updates work behind an HTTPS proxy (#3025).',
       'The library upgrade stays finished and one unreadable file no longer fails it (#2542), the managed preset switches its jobs on, thanks to @adityaanikam (#3035), and Fix all safe counts what it takes (#3085).',
       'A settings export without credentials really has none in it, and the diagnostics file hides your location, account names and sign-in links.',

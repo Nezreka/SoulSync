@@ -111,6 +111,7 @@
 - **a source can't turn a song into its remix.** the scheduled re-tag gave songs the title and length of the artist's own remix or live take. the recording on your disk decides now, a source may spell a title another way but never give it another name, and an album's year doesn't move to a later one.
 - **metadata check** finds what went wrong that way before and puts it right.
 - **one rule for "is this the same recording"**: three seconds, everywhere. there were a dozen, up to thirty seconds.
+- **deezer lists some albums twice over (#3145, thanks @rafaelcga).** the second half ended up on discs that don't exist and stayed wanted. each song is there once now.
 - **which page is this artist's** is decided by their releases, not by the name. deezer alone has a dozen artists with the same one.
 
 ## playing games
@@ -173,6 +174,7 @@
 ## settings and signing in
 
 - **turn a side off for everyone (#3051)**: movies & tv, games, audiobooks, podcasts, and music too. one switch each at the top of customize. a side that's off runs nothing and shows nowhere, and it's all as it was when you turn it on again. one side always stays on.
+- **a spotify ban outlives a restart (#3144, thanks @rafaelcga).** soulsync asked right away again after a restart, while spotify was still counting, and that made the ban longer.
 - **spotify signs in again (#3060, #992).** after you made a new app at spotify, the old token was sent with the new keys and every sign in failed. a refused one says which key is wrong now.
 - **a last.fm key without pro (#3054)** keeps scrobbling, and the rest is asked elsewhere.
 - **live updates behind an https proxy work (#3025)** with the newest engineio.
