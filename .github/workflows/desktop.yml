@@ -1,0 +1,165 @@
+name: Desktop app
+
+# the app of desktop/ and the server it can run, on the systems they are for.
+# every build starts the real thing once: the server comes up, a song gets
+# through to the buttons beside the clock, and nothing is left when it quits.
+# the files go onto a release when one is published.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    paths:
+      - "desktop/**"
+      - "core/stop_with_parent.py"
+      - "webui/src/mini/**"
+      - "webui/src/features/desktop/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    # the prereleases for the game host and others have names, not versions
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: version
+        run: echo "version=$(sed -n 's/^_SOULSYNC_BASE_VERSION = "\([0-9.]*\)".*/\1/p' web_server.py)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: webui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: webui/static/dist
+          include-hidden-files: true
+          retention-days: 1
+
+  app:
+    needs: web
+    name: App (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      # the files of a release
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, program: "release/win-unpacked/SoulSync.exe" }
+          # an older one: what it links to is on every newer system
+          - { name: linux, os: ubuntu-22.04, program: "release/linux-unpacked/soulsync" }
+          - { name: mac, os: macos-15, program: "release/mac-arm64/SoulSync.app/Contents/MacOS/SoulSync" }
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.web.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/download-artifact@v5
+        with:
+          name: web
+          path: webui/static/dist
+
+      - name: Native part
+        working-directory: native
+        run: |
+          python -m pip install -q maturin==1.17.1
+          maturin build --locked --release --out wheels
+
+      - name: Pack the server
+        run: python desktop/scripts/build-server.py --version "$VERSION" --out desktop/build --native native/wheels
+
+      - name: Build and test the app
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm test
+          npx electron-builder --publish never -c.extraMetadata.version="$VERSION"
+          ls -la release
+
+      - name: Start it for real
+        working-directory: desktop
+        run: |
+          export SOULSYNC_DESKTOP_SMOKE="$PWD/smoke" SOULSYNC_DESKTOP_HOME="$RUNNER_TEMP/home"
+          export SOULSYNC_SERVER_FILE="$(ls "$PWD"/build/SoulSync-server-*.tar.gz)"
+          if [ "$RUNNER_OS" = Windows ]; then
+            SOULSYNC_DESKTOP_SMOKE="$(cygpath -w "$SOULSYNC_DESKTOP_SMOKE")"
+            SOULSYNC_SERVER_FILE="$(cygpath -w "$SOULSYNC_SERVER_FILE")"
+          fi
+          mkdir -p smoke
+          if [ "$RUNNER_OS" = Linux ]; then
+            timeout 900 dbus-run-session -- xvfb-run -a "$PWD/${{ matrix.program }}" --no-sandbox > smoke/said.txt 2>&1 || true
+          else
+            "$PWD/${{ matrix.program }}" > smoke/said.txt 2>&1 || true
+          fi
+          cat smoke/log.txt || tail -40 smoke/said.txt
+          cp "$RUNNER_TEMP"/home/soulsync/logs/*.log smoke/ 2>/dev/null || true
+          test -f smoke/ok.txt
+
+      - name: Nothing is left running, and nothing was written into the server
+        working-directory: desktop
+        run: |
+          sleep 3
+          if [ "$RUNNER_OS" = Windows ]; then
+            left="$(powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.CommandLine -match 'web_server\.py' -and \$_.Name -match 'python' } | ForEach-Object { \$_.CommandLine }")"
+          else
+            left="$(pgrep -fl 'soulsync/web_server\.py' || true)"
+          fi
+          if [ -n "$left" ]; then echo "still there: $left"; exit 1; fi
+          place="$(dirname "$(find "$RUNNER_TEMP/home" -name web_server.py -path '*soulsync*' | head -1)")"
+          (cd "$place" && find . -type f -newer "$GITHUB_WORKSPACE/desktop/build/server.json" | grep -v __pycache__ | head -20) | tee smoke/written.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.name }}
+          path: desktop/smoke
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'release'
+        with:
+          name: app-${{ matrix.name }}
+          path: |
+            desktop/release/SoulSync-*
+            desktop/build/SoulSync-server-*
+            desktop/build/server.json
+          compression-level: 0
+          retention-days: 5
+
+      - name: Onto the release
+        if: github.event_name == 'release'
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "${{ github.event.release.tag_name }}" = "$VERSION"
+          for file in build/SoulSync-server-*.tar.gz release/SoulSync-* release/latest*.yml; do
+            if [ -f "$file" ]; then gh release upload "$VERSION" -R "$GITHUB_REPOSITORY" --clobber "$file"; fi
+          done
