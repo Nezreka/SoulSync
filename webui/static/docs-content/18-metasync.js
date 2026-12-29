@@ -161,6 +161,10 @@ Nodes can only send their own signals and read charts. Only the official MetaSyn
 
 Counts under 15 are kept for 3 weeks, used for nothing public, then deleted.
 
+## Friends are different
+
+Everything above is about the anonymous charts. A **profile** for friends on other servers is the opposite: it has a name, and it's there to be seen. That's why it's off until somebody makes one, and why each person decides for their own profile what it shows. MetaSync keeps the name, bio and picture, the top plays if they are shared, and what's playing for up to 5 minutes. Deleting the profile deletes all of it. More under **Player \u2192 Friends on Other Servers**.
+
 ## What MusicBrainz and ListenBrainz see
 
 Only public questions such as "what songs are on album X". Your node asks MusicBrainz which album group an edition belongs to. The composer asks for the track lists of charted albums and how popular each song is. Nothing in those requests comes from you.

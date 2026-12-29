@@ -438,7 +438,16 @@ def artists_of(db: Any, profile_id: int, key: str) -> List[Dict[str, Any]]:
     found = _find(db, profile_id, key)
     if not found:
         return []
-    names = _without(found[2], _blocked(db, profile_id))
+    return for_profile(db, profile_id, found[2])
+
+
+def for_profile(db: Any, profile_id: int, names: Sequence[str]) -> List[Dict[str, Any]]:
+    """people(), without those this profile blocked"""
+    return people(db, _without(names, _blocked(db, profile_id)))
+
+
+def people(db: Any, names: Sequence[str]) -> List[Dict[str, Any]]:
+    """each name with its page (yours) and the key of the music around it"""
     here, chart = in_library(db, names), T.current()
     out = []
     for n in names:
@@ -449,4 +458,4 @@ def artists_of(db: Any, profile_id: int, key: str) -> List[Dict[str, Any]]:
     return out
 
 
-__all__ = ["artists_of", "bring_back", "feed", "mix", "note", "shelf"]
+__all__ = ["artists_of", "for_profile", "people", "bring_back", "feed", "mix", "note", "shelf"]

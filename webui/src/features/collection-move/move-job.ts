@@ -34,6 +34,8 @@ export interface Plan {
   definition?: Record<string, unknown>;
   /** what the server found it to be. none: it follows what it was sent with */
   label?: string | null;
+  /** why it can't follow what it was sent with, and follows this instead */
+  instead?: string | null;
   held?: number;
   add?: number;
   extra?: number;

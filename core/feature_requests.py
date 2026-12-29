@@ -37,6 +37,7 @@ FEATURES: Dict[str, str] = {
     "music.videos": "Music videos",
     "music.sample_studio": "Sample Studio",
     "music.apps": "Music apps",
+    "music.social": "Friends on other servers",
     "video.discover": "Movie and TV discover",
     "video.calendar": "The calendar",
     "video.youtube": "YouTube channels",

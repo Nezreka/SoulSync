@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { useSidesOff } from '@/platform/features';
 import { currentPlace } from '@/platform/place';
-import { useHasAccess, useMyPermissions } from '@/platform/shell/my-permissions';
+import { useHasAccess, useMyPermissions, usePermNotOff } from '@/platform/shell/my-permissions';
 
 import { sharedHereQuery } from '../-player.api';
 import {
@@ -40,6 +40,8 @@ export interface SectionAccess {
   audiobooks: boolean;
   games: boolean;
   isAdmin: boolean;
+  /** a profile other servers can see (music.social, off for children) */
+  friends?: boolean;
   /** at a friend's place: only what they share, and nothing about you */
   visiting: boolean;
 }
@@ -61,6 +63,7 @@ export function useSections(): SectionAccess {
   const audiobooks = useHasAccess('books') && !off.includes('audiobooks');
   const games = useHasAccess('games') && !off.includes('games');
   const { isAdmin } = useMyPermissions();
+  const friends = usePermNotOff('music.social') && music;
   const visiting = currentPlace() !== null;
   // what the friend shares, already held to what this profile may see
   const shared = useQuery({ ...sharedHereQuery(), enabled: visiting }).data;
@@ -80,7 +83,8 @@ export function useSections(): SectionAccess {
       visiting,
     };
   }
-  return { visiting, music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
+  const video = movies || tv;
+  return { visiting, music, movies, tv, video, podcasts, audiobooks, games, isAdmin, friends };
 }
 
 // 'foot': drawn at the bottom of the sidebar with Users & Downloads and
@@ -173,6 +177,15 @@ export const NAV: NavEntry[] = [
     group: 'main',
     icon: <PeopleIcon />,
     visible: () => true,
+  },
+  {
+    to: '/player/social',
+    label: 'Friends',
+    short: 'Friends',
+    group: 'main',
+    icon: <PeopleIcon />,
+    also: ['/player/social/'],
+    visible: (a) => a.friends ?? false,
   },
 
   {

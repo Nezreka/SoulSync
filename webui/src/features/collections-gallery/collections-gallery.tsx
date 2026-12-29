@@ -609,12 +609,18 @@ export function CollectionsGallery({ studio, ref }: { studio: Studio; ref?: Ref<
           toast('Deleted');
         } else {
           const d = await call(`/${c.id}/sync`, 'POST');
+          const missing = Array.isArray(d.missing) ? d.missing.length : 0;
           toast(
-            d.skipped
-              ? 'Already up to date'
+            d.skipped === 'out_of_season'
+              ? 'Out of season, so it isn’t on the server right now'
               : [
-                  'Synced' + (d.added ? ` +${d.added}` : '') + (d.removed ? ` −${d.removed}` : ''),
+                  d.added || d.removed
+                    ? 'Synced' +
+                      (d.added ? ` +${d.added}` : '') +
+                      (d.removed ? ` −${d.removed}` : '')
+                    : 'Synced, nothing to change',
                   d.total != null && plural(Number(d.total), 'item'),
+                  missing > 0 && `${missing} on the list not in your library`,
                   d.wishlisted && `${d.wishlisted} wishlisted`,
                 ]
                   .filter(Boolean)

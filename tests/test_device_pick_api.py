@@ -419,12 +419,12 @@ def test_an_older_kids_template_gets_music_apps_off_once():
     cur.execute("INSERT INTO permission_templates VALUES (1, 'kids', '{\"music.access\": true}', 1, NULL)")
     cur.execute("INSERT INTO permission_templates VALUES (2, 'adult', '{\"music.access\": true}', 1, NULL)")
     db = web_server.get_database()
-    db._music_apps_off_for_kids(cur)
+    db._off_for_kids(cur, "music.apps", "perm_music_apps_v1")
     perms = {r[0]: json.loads(r[1]) for r in cur.execute("SELECT id, perms FROM permission_templates")}
     assert perms[1]["music.apps"] is False
     assert "music.apps" not in perms[2]
     # once: an admin who turns it back on keeps it
     cur.execute("UPDATE permission_templates SET perms = '{\"music.apps\": true}' WHERE id = 1")
-    db._music_apps_off_for_kids(cur)
+    db._off_for_kids(cur, "music.apps", "perm_music_apps_v1")
     assert json.loads(cur.execute("SELECT perms FROM permission_templates WHERE id = 1").fetchone()[0]) == {
         "music.apps": True}

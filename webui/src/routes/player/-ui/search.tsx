@@ -40,6 +40,7 @@ import { fetchLiveChannels } from '../-lib/live';
 import { youtubeItems } from '../-lib/play-items';
 import { bookCover, posterUrl, youtubeVideoHref } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
+import { useDebounced } from '../-lib/use-debounced';
 import { genresOf } from '../-lib/video';
 import { fetchVideoPlaylists } from '../-lib/video-playlists';
 import {
@@ -89,15 +90,6 @@ interface Group {
 const PER_GROUP = 5;
 const EXPANDED = 30;
 const RECENT_KEY = 'ss-player-recent-searches';
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [out, setOut] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setOut(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return out;
-}
 
 function readRecent(): string[] {
   try {

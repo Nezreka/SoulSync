@@ -24,6 +24,7 @@ interface Line {
 /** why somebody should look before it's done. '': it's as good as the same */
 function doubt({ item, plan }: Line) {
   const { held = 0, add = 0, extra = 0 } = plan;
+  if (plan.instead) return `${plan.instead}. It would follow ${plan.label} instead`;
   if (item.lost?.length) return `Not all of it comes along: ${item.lost.join(', ')}`;
   if (!item.definition && extra)
     return 'SoulSync told this from what’s in it, and not everything in it fits';
@@ -81,7 +82,7 @@ function Row({
         <summary>
           <span className={s.what}>
             <b>{plan.name}</b>
-            <Badge tone="info">{item.label || plan.label || 'Rules'}</Badge>
+            <Badge tone="info">{(!plan.instead && item.label) || plan.label || 'Rules'}</Badge>
             <small>
               {[plan.section, ...facts].filter(Boolean).join(' · ')}
               {why && <em>{why}</em>}
@@ -99,7 +100,7 @@ function Row({
           {unknown > 0 && (
             <p>SoulSync can’t tell what {many(unknown, 'title')} in it are. They stay.</p>
           )}
-          {item.ranked && <p>It keeps its list’s own order.</p>}
+          {item.ranked && !plan.instead && <p>It keeps its list’s own order.</p>}
           {!add && !extra && !missing && !unknown && <p>It already holds exactly what’s on it.</p>}
         </div>
       </details>
@@ -263,6 +264,7 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
   const [stamp, setStamp] = useState(0);
   /** what the run that's on was asked about */
   const asked = useRef<Candidate[]>([]);
+  const said = useRef<HTMLDivElement>(null);
   const changed = useRef(onChanged);
   changed.current = onChanged;
 
@@ -296,6 +298,8 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
     setPicked(new Set());
     setStamp((n) => n + 1);
     changed.current?.();
+    // the button that was pressed is gone, and so is the place it was at
+    requestAnimationFrame(() => said.current?.scrollIntoView?.({ block: 'center' }));
     // once for each run that ends, not for each thing it says on the way
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, what]);
@@ -353,7 +357,7 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
         kind: plan.kind,
         definition: plan.definition,
         full,
-        ranked: Boolean(item.ranked),
+        ranked: Boolean(item.ranked) && !plan.instead,
         by_hand: !nightly,
       })),
     });
@@ -369,31 +373,33 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
         </p>
       )}
       {running && <Running job={job} />}
-      {!running && report && (
-        <Report moved={report.moved} past={past} busy={running} undo={undo}>
-          {after?.(
-            report.items.filter((c) =>
-              report.moved.some((m) => m.ok && m.server_id === c.server_id),
-            ),
-          )}
-        </Report>
-      )}
-      {!running && back && (
-        <section className={s.box} aria-label="Put back">
-          <b role="status">
-            {many(back.filter((m) => m.ok).length)} put back as{' '}
-            {back.length === 1 ? 'it was' : 'they were'}
-          </b>
-          {back
-            .filter((m) => !m.ok || m.lost)
-            .map((m) => (
-              <p key={m.server_id} className={s.note}>
-                <b>{m.name}</b>{' '}
-                {m.ok ? `${many(m.lost ?? 0, 'title')} in it left your library since.` : m.error}
-              </p>
-            ))}
-        </section>
-      )}
+      <div ref={said}>
+        {!running && report && (
+          <Report moved={report.moved} past={past} busy={running} undo={undo}>
+            {after?.(
+              report.items.filter((c) =>
+                report.moved.some((m) => m.ok && m.server_id === c.server_id),
+              ),
+            )}
+          </Report>
+        )}
+        {!running && back && (
+          <section className={s.box} aria-label="Put back">
+            <b role="status">
+              {many(back.filter((m) => m.ok).length)} put back as{' '}
+              {back.length === 1 ? 'it was' : 'they were'}
+            </b>
+            {back
+              .filter((m) => !m.ok || m.lost)
+              .map((m) => (
+                <p key={m.server_id} className={s.note}>
+                  <b>{m.name}</b>{' '}
+                  {m.ok ? `${many(m.lost ?? 0, 'title')} in it left your library since.` : m.error}
+                </p>
+              ))}
+          </section>
+        )}
+      </div>
       {!running && open.length > 0 && (
         <div className={s.next}>
           <button

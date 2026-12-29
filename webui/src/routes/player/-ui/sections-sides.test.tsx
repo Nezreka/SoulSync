@@ -47,6 +47,7 @@ describe('player sections and off sides', () => {
       podcasts: true,
       audiobooks: true,
       games: true,
+      friends: true,
     });
     // an older server that never sends the list: the same
     sidesOff(undefined);
@@ -91,5 +92,7 @@ describe('player sections and off sides', () => {
       games: false,
       isAdmin: false,
     });
+    // friends on other servers are your own, not that place's
+    expect(renderHook(() => useSections()).result.current.friends).toBeFalsy();
   });
 });

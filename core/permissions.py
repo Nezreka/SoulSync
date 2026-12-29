@@ -511,6 +511,10 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        "Listen from music apps paired in Settings > Devices.", default=True,
        needs=("music.access",),
        enforced_at=("core/connect/pick.py: the pick list and every request a music app makes",)),
+    _p("music.social", BOOL, "music", "Friends on other servers",
+       "A profile other SoulSync servers can see, with friends and taste matches.", default=True,
+       needs=("music.access",),
+       enforced_at=("api/social.py", "core/social/access.py: what is sent on its own")),
     _p("music.get", MODE, "music", "Music requests",
        "Auto-approve, Require approval or Requests off.", default="download", values=MODES,
        needs=("music.access",), legacy="can_download",
@@ -1191,6 +1195,8 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
     # no column says it. a profile that hides explicit music is a child's
     # (the Kids preset), and music apps start off for children
     perms["music.apps"] = not perms["music.hide_explicit"]
+    # strangers can write to it: not a child's either
+    perms["music.social"] = not perms["music.hide_explicit"]
     rating = _norm_rating(profile.get("max_rating"))
     if rating is None:
         reasons.append("max_rating %r has no catalogue rating" % (profile.get("max_rating"),))
@@ -1383,7 +1389,7 @@ BUILTIN_TEMPLATES: Tuple[Dict[str, Any], ...] = (
      "perms": _builtin("both", True, False, "any")},
     {"slug": "teen", "name": "Teen", "description": "Movies up to PG-13, asks before downloading.",
      "perms": _builtin("both", False, False, "PG-13")},
-    # music apps start off here (perms_from_legacy: clean music is a child's)
+    # music apps and friends start off here (perms_from_legacy: clean music is a child's)
     {"slug": "kids", "name": "Kids", "description": "Clean music, movies up to PG, asks for everything.",
      "perms": _builtin("both", False, True, "PG")},
     {"slug": "guest", "name": "Guest", "description": "Listens to music, nothing else.",

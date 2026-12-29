@@ -84,6 +84,7 @@ export const RELEASES: Release[] = [
       'A star for any album or artist, in your library or not, with a Favorites tab, and artist pages count down to what is announced: one click gets it on release day (#3114).',
       'Playlist folders in the player, five new looks for covers made from your own album art, and the other editions of an album on its page (#3114).',
       'Explore: cities, record labels, producers and years to wander through, closest to what you play first. Every card opens as a mix that plays, and what is close to you is worked out on your own server (#3120).',
+      'Friends on other servers: make a profile in the player, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
       'Paste a setlist.fm show or tour and it becomes a playlist. Paste driving directions from Google Maps and get music by artists from the towns on the way, as long as the drive (#3114).',
       'The Endless ring draws a song that never ends as a circle, with every place it can jump to (#3114).',
       'Hear is getting ready: hold your phone up to a song and your own library says what it is. It opens with the next app and the next MetaSync (#3126).',
