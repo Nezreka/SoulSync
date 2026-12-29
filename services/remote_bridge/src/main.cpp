@@ -1176,17 +1176,15 @@ public:
             auto &buf = s_active_->frame_;  // one thread, one frame at a time
             const bool is_hevc = s_active_->upstream_hevc_.load();
             const bool whole = du->frameType == FRAME_TYPE_IDR;
-            buf.clear();
-            buf.reserve(du->fullLength + 128);
-            for (PLENTRY e = du->bufferList; e != nullptr; e = e->next) {
-                const auto *p = reinterpret_cast<const uint8_t *>(e->data);
-                buf.insert(buf.end(), p, p + e->length);
-            }
-            if (whole && is_hevc) s_active_->add_hdr_info(buf);
+            if (du->fullLength <= 0) return DR_OK;
             const uint32_t rtp_ts = du->rtpTimestamp != 0u
                                         ? du->rtpTimestamp
                                         : static_cast<uint32_t>(du->presentationTimeUs * 90 / 1000);
-            s_active_->out_.send_video(buf.data(), buf.size(), rtp_ts, is_hevc, whole);
+            forward_picture(du->bufferList, static_cast<size_t>(du->fullLength), whole && is_hevc, buf,
+                [](std::vector<uint8_t> &picture) { s_active_->add_hdr_info(picture); },
+                [=](const uint8_t *data, size_t size) {
+                    s_active_->out_.send_video(data, size, rtp_ts, is_hevc, whole);
+                });
             auto &stats = s_active_->stats_;
             if (s_active_->last_frame_ > 0 && du->frameNumber > s_active_->last_frame_ + 1)
                 stats.upstream_frames_lost += static_cast<uint64_t>(du->frameNumber - s_active_->last_frame_ - 1);
@@ -1435,8 +1433,7 @@ public:
         host_buf_ = opt.host;
         sound_clock_ = {};
         audio_samples_per_frame_.store(480u);  // PlayStation Remote Play default 10 ms at 48 kHz
-        last_video_pts_90k_.store(0u);
-        video_clock_started_.store(false);
+        console_clock_.reset(opt.fps);
         {
             std::lock_guard<std::mutex> hlk(chiaki_header_mu_);
             chiaki_video_header_.clear();
@@ -1935,7 +1932,7 @@ private:
         auto *self = static_cast<UpstreamSession *>(user);
         if (frames_lost > 0) self->stats_.upstream_frames_lost += static_cast<uint64_t>(frames_lost);
         self->keyframe_if_due();
-        return self->on_chiaki_video(buf, buf_size);
+        return self->on_chiaki_video(buf, buf_size, frames_lost);
     }
 
     static void chiaki_audio_header_trampoline(ChiakiAudioHeader *header, void *user) {
@@ -2117,23 +2114,7 @@ private:
         pin_thread_ = std::thread(std::move(fn));
     }
 
-    uint32_t next_video_pts_90k() {
-        const auto now = std::chrono::steady_clock::now();
-        if (!video_clock_started_.exchange(true)) {
-            video_clock_origin_ = now;
-            last_video_pts_90k_.store(0u);
-            return 0u;
-        }
-        const uint64_t us = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(now - video_clock_origin_).count());
-        uint32_t pts = static_cast<uint32_t>((us * 90ULL) / 1000ULL);
-        uint32_t prev = last_video_pts_90k_.load();
-        if (pts == prev) pts = prev + 1u;
-        last_video_pts_90k_.store(pts);
-        return pts;
-    }
-
-    bool on_chiaki_video(const uint8_t *buf, size_t buf_size) {
+    bool on_chiaki_video(const uint8_t *buf, size_t buf_size, int32_t frames_lost) {
         const bool is_hevc = upstream_hevc_.load();
         const AnnexBScan scan = scan_annexb(buf, buf_size, is_hevc);
         if (scan.has_param_sets && !scan.has_vcl) {
@@ -2143,7 +2124,9 @@ private:
             chiaki_video_header_.assign(buf, buf + buf_size);
             return true;
         }
-        const uint32_t pts = next_video_pts_90k();
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        const uint32_t pts = console_clock_.at(
+            std::chrono::duration_cast<std::chrono::microseconds>(now).count(), frames_lost);
         if (scan.is_idr && !scan.has_param_sets) {
             std::vector<uint8_t> combined;
             {
@@ -2204,9 +2187,7 @@ private:
     std::atomic<bool> chiaki_active_{false};
     std::mutex chiaki_header_mu_;
     std::vector<uint8_t> chiaki_video_header_;
-    std::atomic<bool> video_clock_started_{false};
-    std::chrono::steady_clock::time_point video_clock_origin_{};
-    std::atomic<uint32_t> last_video_pts_90k_{0};
+    ConsolePictureClock console_clock_;
     std::atomic<bool> haptics_rumble_active_{false};
     float haptics_lp_l_ = 0.0f;
     float haptics_lp_r_ = 0.0f;

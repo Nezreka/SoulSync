@@ -91,6 +91,9 @@ def _now(client, s):
 # ── what to come back as ─────────────────────────────────────────────────
 
 @pytest.mark.parametrize("lines, kbps, got, sent, then", [
+    (1080, 10_000, 0, 0, (1080, 8_500)),                # delay only, keep 1080p
+    (2160, 42_000, 0, 0, (2160, 35_700)),              # delay only, keep 4K
+    (1080, 8_500, 0, 0, (720, 7_225)),                 # persistent pressure can still reduce height
     (2160, 72_000, 60_000, 72_000, (2160, 48_000)),      # room for most of it: still 4K
     (2160, 72_000, 37_000, 72_000, (1440, 29_600)),
     (2160, 72_000, 15_000, 58_000, (1080, 12_000)),

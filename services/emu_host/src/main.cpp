@@ -165,9 +165,11 @@ struct SlotInputState {
     uint8_t l2 = 0;
     uint8_t r2 = 0;
     uint64_t last_seq = 0;
+    ShortTaps taps;
     bool bound = false;
 
     void let_go() {
+        taps = {};
         buttons_mask = 0;
         axes = {0, 0, 0, 0};
         l2 = r2 = 0;
@@ -1686,8 +1688,7 @@ private:
                     // the same picture at its new time on the media clock
                     const double then = at + std::chrono::duration<double>(now - enqueued_at).count();
                     if (kept.f) {
-                        if (AVFrame *again = av_frame_clone(kept.f))
-                            encode_cuda_video(again, w, h, index, then, {}, seqs);
+                        encode_cuda_video(kept.f, w, h, index, then, {}, seqs);
                     } else {
                         const size_t px = fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
                         encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * px), fmt, smooth, index, then, {}, seqs);
@@ -1712,8 +1713,10 @@ private:
             av_frame_free(&kept.f);
             if (cuda_frame) {
                 frame.clear();
-                kept.f = av_frame_clone(cuda_frame);
-                encode_cuda_video(cuda_frame, w, h, index, at, enqueued_at, seqs);
+                // The mailbox transferred ownership. Keep that reference for
+                // still-picture refresh instead of cloning it on every frame.
+                kept.f = cuda_frame;
+                encode_cuda_video(kept.f, w, h, index, at, enqueued_at, seqs);
             } else {
                 size_t bpp = fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
                 encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * bpp), fmt, smooth, index, at, enqueued_at, seqs);
@@ -1882,10 +1885,8 @@ private:
     void encode_cuda_video(AVFrame *cuda_frame, unsigned width, unsigned height, int64_t index,
                            double at, std::chrono::steady_clock::time_point enqueued_at,
                            const std::array<uint64_t, 4> &seqs) {
-        struct FrameFree {
-            AVFrame *f;
-            ~FrameFree() { if (f) av_frame_free(&f); }
-        } guard{cuda_frame};
+        // Borrowed from the encoder loop. No other thread mutates this
+        // AVFrame and the pixels stay referenced until the next submission.
         (void)width;
         (void)height;
         (void)index;
@@ -1914,6 +1915,8 @@ private:
             }
         }
         if (!vcodec_ctx_ || vcodec_ctx_->pix_fmt != AV_PIX_FMT_CUDA ||
+            !cuda_frame->hw_frames_ctx || !vcodec_ctx_->hw_frames_ctx ||
+            cuda_frame->hw_frames_ctx->data != vcodec_ctx_->hw_frames_ctx->data ||
             cuda_frame->width != out_w_ || cuda_frame->height != out_h_) {
             return;
         }
@@ -3105,7 +3108,12 @@ public:
     }
 
     void set_paused(bool p) {
-        paused_.store(p);
+        {
+            std::lock_guard<std::mutex> lk(input_mu_);
+            paused_.store(p);
+            if (p) for (auto &st : slots_) st.taps = {};
+        }
+        tasks_cv_.notify_all();
         if (p) on_emu<bool>([this]() { save_sram_now(); return true; });
     }
 
@@ -3140,6 +3148,8 @@ public:
             dropped_stale_seq_++;
             return false;
         }
+        if (!paused_.load() && !awaiting_viewer_.load())
+            st.taps.change(st.buttons_mask, pad.buttons);
         st.buttons_mask = pad.buttons;
         st.axes = pad.axes;
         st.l2 = pad.l2;
@@ -3457,7 +3467,7 @@ public:
             {"zero_copy_requested", media_.zero_copy_requested()},
             {"zero_copy_active", media_.zero_copy_active()},
             {"zero_copy_frames", media_.zero_copy_frames()},
-            {"frame_budget_ms", std::round(frame_period_us_.load() / 10.0) / 100},
+            {"frame_budget_ms", std::round(frame_period_ns_.load() / 10000.0) / 100},
         };
     }
 
@@ -3653,7 +3663,7 @@ private:
             drc_.stream_fps = av.timing.fps;  // paced at the core's rate: no audio skew to make up
             encode_.stream_fps = std::clamp(static_cast<int>(std::lround(av.timing.fps)), 25, 120);
             encode_.frame_rate = av.timing.fps;
-            frame_period_us_.store(static_cast<int64_t>(1000000.0 / av.timing.fps));
+            frame_period_ns_.store(frame_period_ns(av.timing.fps));
         }
         if (av.timing.sample_rate > 8000.0) core_audio_rate_ = av.timing.sample_rate;
         apply_geometry(av.geometry);
@@ -3728,21 +3738,34 @@ private:
             flush_samples();  // held too: a threaded core's last sound isn't kept for later
             was_holding = holding;
 
-            next_tick += std::chrono::microseconds(frame_period_us_.load());
+            if (holding) {
+                std::unique_lock<std::mutex> lk(tasks_mu_);
+                tasks_cv_.wait_for(lk, std::chrono::milliseconds(20), [this] {
+                    return !tasks_.empty() || !running_.load() ||
+                           (!paused_.load() && !awaiting_viewer_.load() && emulate_);
+                });
+                // Time spent paused creates no frame debt on resume.
+                next_tick = clock::now();
+                continue;
+            }
+            next_tick += std::chrono::duration_cast<clock::duration>(
+                std::chrono::nanoseconds(frame_period_ns_.load()));
             auto now = clock::now();
             // a sleep that ran a little long is made up on the next frames (FF X
             // ran 57.5 fps of 59.94 dropping that time); only a real stall (a
             // save, a disc swap: 100 ms behind) starts the clock again, no burst
-            if (holding || now - next_tick > std::chrono::milliseconds(100)) {
-                if (next_tick <= now) next_tick = now;
-            }
-            {
+            if (now - next_tick > std::chrono::milliseconds(100)) next_tick = now;
+            // A control task can wake the thread early. Service it without
+            // advancing the game clock or submitting a premature frame.
+            while (running_.load() && !paused_.load() && clock::now() < next_tick - kFrameSpin) {
                 std::unique_lock<std::mutex> lk(tasks_mu_);
-                // a task (a save, a disc swap) or the stop wakes it early
-                tasks_cv_.wait_until(lk, holding ? now + std::chrono::milliseconds(20) : next_tick - kFrameSpin,
-                                     [this]() { return !tasks_.empty() || !running_.load(); });
-                if (!tasks_.empty() || holding) continue;
+                if (!tasks_cv_.wait_until(lk, next_tick - kFrameSpin, [this]() {
+                        return !tasks_.empty() || !running_.load() || paused_.load();
+                    })) break;
+                lk.unlock();
+                run_tasks();
             }
+            if (paused_.load()) continue;
             // the last moment is watched, not slept: a sleep ends when the
             // system gets round to it, and each frame then left a bit early or
             // late. a tenth of a core at most, and only while a game runs
@@ -3790,7 +3813,7 @@ private:
         if (!run_fn_ || !game_loaded_.load()) return;
         step_players();
         if (set_port_device_fn_) ports_.step(seats_taken(), set_port_device_fn_);
-        snapshot_input();
+        snapshot_input(true);
 
         // Snapshot zero-input frame flag for this tick (§8 Invariant #1).
         tick_force_zero_input_ = pending_zero_frame_.exchange(false);
@@ -3799,7 +3822,7 @@ private:
         const auto t0 = std::chrono::steady_clock::now();
         int ra = effective_run_ahead(requested_run_ahead_.load());
         if (ra > 0) {
-            ra = run_ahead_budget_.allow(ra, last_tick_ms_, frame_period_us_.load() / 1000.0,
+            ra = run_ahead_budget_.allow(ra, last_tick_ms_, frame_period_ns_.load() / 1e6,
                                          std::chrono::duration<double>(t0.time_since_epoch()).count());
         }
         run_ahead_now_.store(ra);
@@ -4260,7 +4283,13 @@ private:
                 read = self->vk_.read_frame(width, height, &pixels, &stride, &size);
             } else
 #endif
+            {
+                // A snapshot or fallback can resize the scaler on the CPU
+                // readback path too. Release the registered texture first.
+                if (self->cuda_gl_.ready() && self->hw_.will_resize_scaler(size.first, size.second))
+                    self->cuda_gl_.unregister_texture();
                 read = self->hw_.read_frame(width, height, &pixels, &stride, size.first, size.second);
+            }
             if (read) {
                 self->note_ms(self->readback_ms_, t0);
                 unsigned w = stride > 0 && size.first ? size.first : width;
@@ -4367,9 +4396,11 @@ private:
     // frame, for a core that never polls): every read in the frame sees the
     // same buttons, and the frame knows which input seq it carries (the echo
     // the clients time press-to-screen with)
-    void snapshot_input() {
+    void snapshot_input(bool new_frame = false) {
         std::lock_guard<std::mutex> lk(input_mu_);
         FrameInput now{slots_};
+        for (size_t i = 0; i < slots_.size(); ++i)
+            now.slots[i].buttons_mask = slots_[i].taps.sample(slots_[i].buttons_mask, new_frame);
         // the game has no stick: the left one is its d-pad
         if (!reads_sticks_.load(std::memory_order_relaxed))
             for (auto &st : now.slots) st.buttons_mask |= stick_as_dpad(st.axes[0], st.axes[1]);
@@ -4477,7 +4508,7 @@ private:
     std::atomic<bool> paused_{false};
     std::atomic<bool> awaiting_viewer_{true};
     bool emulate_ = true;
-    std::atomic<int64_t> frame_period_us_{16667};
+    std::atomic<int64_t> frame_period_ns_{16666667};
     std::atomic<bool> pending_zero_frame_{false};
     ControllerPorts ports_;
     std::atomic<bool> reads_sticks_{false};  // the core asked for the left stick

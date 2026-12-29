@@ -314,7 +314,65 @@ static void sound_knows_what_time_it_is() {
     CHECK(clock.packet(240, 4810) == 960 + 3200 * 48 + 240 + 505 * 48);
 }
 
+static void picture_ownership() {
+    struct Part { const uint8_t *data; int length; Part *next; };
+    const uint8_t data[] = {1, 2, 3, 4};
+    Part first{data, 4, nullptr}, tail{data + 2, 2, nullptr};
+    std::vector<uint8_t> scratch;
+    const auto edit = [](auto &picture) { picture[2] = 7; };
+    int sent = 0;
+    forward_picture(&first, 4, false, scratch, edit, [&](const uint8_t *p, size_t n) {
+        CHECK(p == data && n == 4);
+        ++sent;
+    });
+    CHECK(scratch.capacity() == 0);
+    forward_picture(&first, 4, true, scratch, edit, [&](const uint8_t *p, size_t n) {
+        CHECK(p != data && n == 4 && p[2] == 7 && data[2] == 3);
+        ++sent;
+    });
+    first.length = 2;
+    first.next = &tail;
+    forward_picture(&first, 4, false, scratch, edit, [&](const uint8_t *p, size_t n) {
+        CHECK(p != data && n == 4 && std::equal(p, p + n, data));
+        ++sent;
+    });
+    CHECK(sent == 3);
+}
+
+static void console_frame_pacing() {
+    picture_ownership();
+    for (int fps : {30, 60}) {
+        ConsolePictureClock clock;
+        clock.reset(fps);
+        const int period = 90000 / fps;
+        CHECK(clock.at(0, 0) == 0);
+        for (int i = 1; i < 600; ++i) {
+            const int jitter = (i % 2 ? 5000 : -5000);
+            CHECK(clock.at(i * 1000000LL / fps + jitter, 0) == static_cast<uint32_t>(i * period));
+        }
+        CHECK(clock.at(602000000LL / fps, 2) == static_cast<uint32_t>(602 * period));
+        CHECK(clock.at(30000000, 0) == 2700000);
+        clock.reset(fps);
+        CHECK(clock.at(100000, 0) == 0);
+        // Variable cadence and clock drift stay bounded against wall time.
+        for (int i = 1; i < 6000; ++i) {
+            const auto stamp = clock.at(100000 + i * 1001000LL / fps, 0);
+            const auto error = i * 90090LL / fps - stamp;
+            CHECK(error >= -period && error <= period);
+        }
+    }
+    PictureClock pc;
+    CHECK(pc.at(7500, 1000) == 7500);
+    CHECK(pc.at(7500, 1017) == 9030);
+    CHECK(pc.at(0, 1033) == 10470);
+    CHECK(pc.at(1500, 1050) == 11970);
+    PictureClock wrap;
+    CHECK(wrap.at(0xfffffff0u, 10) == 0xfffffff0u);
+    CHECK(wrap.at(1484, 27) == 1484);
+}
+
 static void a_stream_that_starts_over_goes_on_in_time() {
+    console_frame_pacing();
     PictureClock clock;
     CHECK(clock.at(5000, 1000) == 5000);
     CHECK(clock.at(6500, 1017) == 6500);

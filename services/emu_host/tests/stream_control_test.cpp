@@ -228,7 +228,41 @@ static void rate_standing_queue_cuts_to_what_got_through() {
 // wifi to LTE: the round trip is higher for good and the receiver is still
 // ramping up (far less arriving than sent). a new path, not a queue: the
 // base starts again there, no slide to the floor
+static void full_delivery_route_change() {
+    RateController rate(15000);
+    for (int t = 1; t <= 6; ++t) rate.on_report(0, 20, t, 15000, 15000, 2);
+    for (int t = 7; t <= 40; ++t) rate.on_report(0, 160 + t % 3, t, 15000, 15000, 2);
+    CHECK(rate.cuts() == 0);
+    CHECK(rate.target() == 15000);
+    CHECK(rate.on_report(28, 210, 41, 6000, 15000, 25) < 15000);
+}
+
+static void timing_and_short_taps() {
+    for (double fps : {60., 120., 60000. / 1001.}) {
+        const auto hour = frame_period_ns(fps) * fps * 3600;
+        CHECK(std::abs(hour - 3600e9) < 250000); // less than 0.25 ms/hour
+    }
+    ShortTaps taps;
+    taps.change(0, 1);
+    taps.change(1, 0);
+    CHECK(taps.sample(0, true) == 1);
+    CHECK(taps.sample(0, false) == 1); // second poll in the same frame
+    CHECK(taps.sample(0, true) == 0);
+    taps.change(0, 2);
+    CHECK(taps.sample(2, true) == 2);
+    taps.change(2, 0);
+    CHECK(taps.sample(0, false) == 0);
+    taps.change(0, 64);
+    taps.change(64, 128);
+    CHECK(taps.sample(128, true) == 128);
+    taps.change(0, 1);
+    taps = {}; // handoff, pause or disconnected
+    CHECK(taps.sample(0, true) == 0);
+}
+
 static void rate_new_path_rebases_instead_of_cutting() {
+    full_delivery_route_change();
+    timing_and_short_taps();
     RateController r(8000);
     double now = 0;
     for (int i = 0; i < 5; ++i) r.on_report(0.0, 20, now += 1, 8000);

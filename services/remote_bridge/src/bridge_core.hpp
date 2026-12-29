@@ -226,6 +226,30 @@ struct Picture {
     std::vector<uint8_t> data;
 };
 
+// The caller holds the decode unit for this synchronous send. A single
+// unmodified packet needs no assembly buffer. Fragmented pictures and
+// HEVC IDRs with possible HDR edits must be owned until sent.
+template <typename Entry, typename Edit, typename Send>
+void forward_picture(Entry *first, size_t length, bool edit, std::vector<uint8_t> &scratch,
+                     Edit modify, Send send) {
+    if (!first) return;
+    if (!edit && !first->next && first->data && first->length > 0 &&
+        static_cast<size_t>(first->length) == length) {
+        send(reinterpret_cast<const uint8_t *>(first->data), length);
+        return;
+    }
+    scratch.clear();
+    scratch.reserve(length + 128);
+    for (auto *e = first; e; e = e->next) {
+        if (e->length <= 0 || !e->data) continue;
+        const auto *p = reinterpret_cast<const uint8_t *>(e->data);
+        scratch.insert(scratch.end(), p, p + e->length);
+    }
+    if (scratch.empty()) return;
+    if (edit) modify(scratch);
+    send(scratch.data(), scratch.size());
+}
+
 class JoinBuffer {
 public:
     static constexpr size_t kMaxBytes = 12u << 20;
@@ -347,6 +371,13 @@ public:
             ahead_ = last_ + static_cast<uint32_t>(since * 90) - ts;
         }
         over_ = false;
+        // A repeated host timestamp or a reset without a new offer must
+        // never run RTP backwards. Unsigned subtraction allows ordinary wrap.
+        const uint32_t delta = ts + ahead_ - last_;
+        if (last_ms_ >= 0 && (delta == 0 || delta >= 0x80000000u)) {
+            const auto elapsed = std::max<int64_t>(1, now_ms - last_ms_);
+            ahead_ = last_ + static_cast<uint32_t>(elapsed * 90) - ts;
+        }
         last_ = ts + ahead_;
         last_ms_ = now_ms;
         return last_;
@@ -360,6 +391,41 @@ private:
     int64_t last_ms_ = -1;
     uint32_t last_ = 0;
     uint32_t ahead_ = 0;
+};
+
+// Chiaki supplies complete pictures and a loss count, without a presentation
+// timestamp. Preserve their negotiated cadence through short arrival bursts.
+// Track persistent clock error gradually and re-anchor after a real pause.
+// This only timestamps pictures. Never sleep or build a playout queue here.
+class ConsolePictureClock {
+public:
+    void reset(int fps) {
+        step_ = fps <= 45 ? 3000 : 1500;
+        origin_us_ = -1;
+    }
+
+    uint32_t at(int64_t now_us, int lost) {
+        if (origin_us_ < 0) {
+            origin_us_ = now_us;
+            pts_ = 0;
+            return 0;
+        }
+        const int64_t elapsed = (now_us - origin_us_) * 9 / 100;
+        const int64_t next = pts_ + step_ * (1 + std::clamp(lost, 0, 60));
+        const int64_t error = elapsed - next;
+        if (error > 2 * step_ || error < -2 * step_) {
+            pts_ = std::max(pts_ + 1, elapsed);
+        } else {
+            const auto band = step_ / 3;
+            const auto excess = error - std::clamp(error, -band, band);
+            pts_ = next + std::clamp(excess, -step_ / 16, step_ / 16);
+        }
+        return static_cast<uint32_t>(pts_);
+    }
+private:
+    int64_t origin_us_ = -1;
+    int64_t step_ = 1500;
+    int64_t pts_ = 0;
 };
 
 // Whether the network carries the stream. A PC sends what it was asked for, come

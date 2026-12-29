@@ -162,7 +162,9 @@ public:
     // in VRAM into a linear AV_PIX_FMT_CUDA (AV_PIX_FMT_RGB0) frame buffer.
     bool copy_gl_texture_to_cuda_frame(GLuint tex_id, unsigned width, unsigned height,
                                        uint8_t *dst_cuda_ptr, int dst_linesize) {
-        if (!ready_ || !tex_id || !dst_cuda_ptr || dst_linesize <= 0 || width == 0 || height == 0) {
+        if (!ready_ || !tex_id || !dst_cuda_ptr || dst_linesize <= 0 || width == 0 || height == 0 ||
+            width > static_cast<unsigned>(dst_linesize) / 4u) {
+            last_error_ = "invalid CUDA capture destination";
             return false;
         }
         if (cuCtxPushCurrent_(cu_ctx_) != kCudaSuccess) {
@@ -222,6 +224,7 @@ public:
             }
         } else {
             last_error_ = "cuGraphicsSubResourceGetMappedArray failed (" + std::to_string(rc) + ")";
+            if (rc == kCudaSuccess) rc = 1; // null array cannot produce a valid frame
         }
 
         CUresult unmap_rc = cuGraphicsUnmapResources_(1, &registered_res_, nullptr);
@@ -321,7 +324,7 @@ private:
         if (!cuInit_ || !cuDevicePrimaryCtxRetain_ || !cuCtxPushCurrent_ || !cuCtxPopCurrent_ ||
             !cuGLGetDevices_ || !cuGraphicsGLRegisterImage_ || !cuGraphicsUnregisterResource_ ||
             !cuGraphicsMapResources_ || !cuGraphicsUnmapResources_ ||
-            !cuGraphicsSubResourceGetMappedArray_ || !cuMemcpy2D_) {
+            !cuGraphicsSubResourceGetMappedArray_ || !cuMemcpy2D_ || !cuStreamSynchronize_) {
             last_error_ = "CUDA driver missing required GL interop symbols";
             return false;
         }

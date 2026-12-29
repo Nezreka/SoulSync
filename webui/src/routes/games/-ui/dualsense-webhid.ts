@@ -537,6 +537,7 @@ export class DualSenseHidSession {
    * from then on, and a held button stays held. null: the browser hears it
    */
   pad: DualSensePad | null = null;
+  onButtonEdge?: () => void;
   private device: HidDeviceLike | null = null;
   private isBluetooth = false;
   private readonly orient = new DualSenseOrientationFilter();
@@ -570,7 +571,13 @@ export class DualSenseHidSession {
     this.inputHandler = (ev) => {
       if (ev.reportId === DUALSENSE_BT_INPUT_REPORT_ID) {
         this.isBluetooth = true;
-        this.pad = parseDualSensePad(ev.reportId, ev.data);
+        const old = this.pad;
+        const pad = parseDualSensePad(ev.reportId, ev.data);
+        if (pad) {
+          this.pad = pad;
+          if (pad.buttons.some((b, i) => b.pressed !== (old?.buttons[i]?.pressed ?? false)))
+            this.onButtonEdge?.();
+        }
       }
       const now = performance.now();
       if (!whole()) {
