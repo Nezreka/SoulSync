@@ -11,6 +11,8 @@
 
 import { useCallback } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { FindingTypeInfo } from '../-tools.groups';
 import type { RepairFinding } from '../-tools.types';
 import type { FindingPrompts } from './finding-prompts';
@@ -63,10 +65,20 @@ export async function openSuspectAlbum(finding: RepairFinding): Promise<void> {
     }
   }
   if (!artistId || !router) {
-    toast("Couldn't find this album in your library", 'error');
+    toast(
+      i18nT('tools.fix.suspectAlbum.notFound', {
+        defaultValue: "Couldn't find this album in your library",
+      }),
+      'error',
+    );
     return;
   }
-  toast('Open each track there and pick Re-identify from its menu', 'info');
+  toast(
+    i18nT('tools.fix.suspectAlbum.pickHint', {
+      defaultValue: 'Open each track there and pick Re-identify from its menu',
+    }),
+    'info',
+  );
   await router.navigateToPage('artist-detail', {
     artistId,
     artistName,
@@ -137,6 +149,7 @@ export function useFindingFix({
   onReidentify,
   setBusy,
 }: FindingFixOptions) {
+  const { t } = useTranslation();
   return useCallback(
     async (finding: RepairFinding, override?: string) => {
       const type = finding.finding_type;
@@ -152,21 +165,44 @@ export function useFindingFix({
           const d = (finding.details || {}) as { title?: string };
           const phrase = String(d.title || '').trim();
           if (!phrase) {
-            toast("This finding doesn't name its title. Run Shelf Life again.", 'error');
+            toast(
+              t('tools.fix.shelfLife.noTitle', {
+                defaultValue: "This finding doesn't name its title. Run Shelf Life again.",
+              }),
+              'error',
+            );
             return;
           }
           fixAction = await prompts.promptTypeToConfirm({
-            title: `Delete ${phrase}?`,
-            message: info?.confirm || 'The whole title is deleted.',
+            title: t('tools.fix.shelfLife.deleteTitle', {
+              phrase,
+              defaultValue: 'Delete {{phrase}}?',
+            }),
+            message:
+              info?.confirm ||
+              t('tools.fix.shelfLife.defaultMessage', {
+                defaultValue: 'The whole title is deleted.',
+              }),
             phrase,
-            confirmText: info?.verb || 'Delete Title',
+            confirmText:
+              info?.verb ||
+              t('tools.fix.shelfLife.defaultConfirm', { defaultValue: 'Delete Title' }),
           });
           if (!fixAction) return;
         } else if (!override && info?.destructive) {
+          const verb = info.verb || t('tools.fix.defaultVerb', { defaultValue: 'Fix' });
           const confirmed = await window.showConfirmDialog?.({
-            title: `${info.verb || 'Fix'}: ${finding.title}`,
-            message: info.confirm || 'This changes a file on disk.',
-            confirmText: info.verb || 'Fix',
+            title: t('tools.fix.destructive.title', {
+              verb,
+              title: finding.title,
+              defaultValue: '{{verb}}: {{title}}',
+            }),
+            message:
+              info.confirm ||
+              t('tools.fix.destructive.message', {
+                defaultValue: 'This changes a file on disk.',
+              }),
+            confirmText: verb,
             destructive: true,
           });
           if (!confirmed) return;
@@ -174,7 +210,13 @@ export function useFindingFix({
       } else if (!override) {
         if (type === 'native_duplicate_releases') {
           if (onExpand) onExpand(finding);
-          else toast('Pick the release to keep from this finding in Advanced.', 'info');
+          else
+            toast(
+              t('tools.fix.duplicateReleases.pickAdvanced', {
+                defaultValue: 'Pick the release to keep from this finding in Advanced.',
+              }),
+              'info',
+            );
           return;
         }
         if (type === TYPE_ORPHAN) {
@@ -198,13 +240,22 @@ export function useFindingFix({
           const outage = (finding.details?.outage || {}) as { unreachable?: number };
           const count = Number(outage.unreachable) || 0;
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Are these files really gone?',
-            message:
-              `${count ? `${count.toLocaleString()} files` : 'The files'} that can't be reached are marked missing and listed under Dead Files, where you download them again or remove them.\n\n` +
-              'With "Re-download files deleted outside SoulSync" on, monitored tracks go back to the Wishlist.\n\n' +
-              'If a drive is disconnected or a path mapping changed, cancel and fix that. Nothing is lost by waiting.',
-            confirmText: 'They are gone',
-            cancelText: 'Cancel',
+            title: t('tools.fix.unreachable.title', {
+              defaultValue: 'Are these files really gone?',
+            }),
+            message: count
+              ? t('tools.fix.unreachable.messageMany', {
+                  count,
+                  formatted: count.toLocaleString(),
+                  defaultValue:
+                    '{{formatted}} files that can\'t be reached are marked missing and listed under Dead Files, where you download them again or remove them.\n\nWith "Re-download files deleted outside SoulSync" on, monitored tracks go back to the Wishlist.\n\nIf a drive is disconnected or a path mapping changed, cancel and fix that. Nothing is lost by waiting.',
+                })
+              : t('tools.fix.unreachable.message', {
+                  defaultValue:
+                    'The files that can\'t be reached are marked missing and listed under Dead Files, where you download them again or remove them.\n\nWith "Re-download files deleted outside SoulSync" on, monitored tracks go back to the Wishlist.\n\nIf a drive is disconnected or a path mapping changed, cancel and fix that. Nothing is lost by waiting.',
+                }),
+            confirmText: t('tools.fix.unreachable.confirm', { defaultValue: 'They are gone' }),
+            cancelText: t('common.action.cancel', { defaultValue: 'Cancel' }),
             destructive: true,
           });
           if (!confirmed) return;
@@ -271,38 +322,72 @@ export function useFindingFix({
             Number(finding.details?.target_id),
             Number(finding.details?.source_id),
           );
+          const changes = preview.tags.changes.length;
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Move Song',
+            title: t('tools.fix.moveSong.title', { defaultValue: 'Move Song' }),
             message: [
-              `Move “${preview.source.title}” from “${preview.source.album_title}” to “${preview.target.album_title}”?`,
-              preview.path.new ? `Destination: ${preview.path.new}` : preview.path.reason,
-              preview.tags.changes.length
-                ? `${preview.tags.changes.length} tag changes are planned.`
+              t('tools.fix.moveSong.question', {
+                title: preview.source.title,
+                from: preview.source.album_title,
+                to: preview.target.album_title,
+                defaultValue: 'Move “{{title}}” from “{{from}}” to “{{to}}”?',
+              }),
+              preview.path.new
+                ? t('tools.fix.moveSong.destination', {
+                    path: preview.path.new,
+                    defaultValue: 'Destination: {{path}}',
+                  })
+                : preview.path.reason,
+              changes
+                ? t('tools.fix.moveSong.tagChanges', {
+                    count: changes,
+                    defaultValue: '{{count}} tag changes are planned.',
+                  })
                 : '',
               preview.source_album_left_empty
-                ? 'The emptied source release may leave the library.'
+                ? t('tools.fix.moveSong.sourceEmpty', {
+                    defaultValue: 'The emptied source release may leave the library.',
+                  })
                 : '',
             ]
               .filter(Boolean)
               .join('\n\n'),
-            confirmText: 'Move Song',
+            confirmText: t('tools.fix.moveSong.title', { defaultValue: 'Move Song' }),
             destructive: true,
           });
           if (!confirmed) return;
         } catch (error) {
-          toast(error instanceof Error ? error.message : 'Could not preview the move', 'error');
+          toast(
+            error instanceof Error
+              ? error.message
+              : t('tools.fix.moveSong.previewFailed', {
+                  defaultValue: 'Could not preview the move',
+                }),
+            'error',
+          );
           return;
         }
       }
 
       if (!video && type === 'native_duplicate_tracks') {
         const weak = Boolean(finding.details?.requires_recording_confirmation);
+        const label = weak
+          ? t('tools.fix.duplicateTracks.confirmRecording', {
+              defaultValue: 'Confirm Recording & Keep Best',
+            })
+          : t('tools.fix.duplicateTracks.keepBest', { defaultValue: 'Keep Best' });
         const confirmed = await window.showConfirmDialog?.({
-          title: weak ? 'Confirm Recording & Keep Best' : 'Keep Best',
+          title: label,
           message: weak
-            ? 'After comparing these files, confirm they contain the same recording. Keep the recommended file and move redundant copies to recoverable quarantine? Protected copies stay.'
-            : 'Keep the recommended file and move redundant copies to recoverable quarantine? Protected companions, shared files and playlist copies stay.',
-          confirmText: weak ? 'Confirm Recording & Keep Best' : 'Keep Best',
+            ? t('tools.fix.duplicateTracks.messageWeak', {
+                defaultValue:
+                  'After comparing these files, confirm they contain the same recording. Keep the recommended file and move redundant copies to recoverable quarantine? Protected copies stay.',
+              })
+            : t('tools.fix.duplicateTracks.message', {
+                defaultValue:
+                  'Keep the recommended file and move redundant copies to recoverable quarantine? Protected companions, shared files and playlist copies stay.',
+              }),
+          confirmText: label,
           destructive: true,
         });
         if (!confirmed) return;
@@ -313,14 +398,30 @@ export function useFindingFix({
       // is a plain delete, and unlike every prompt above it has no dialog of
       // its own to stop at. Confirm it here rather than let one click remove a
       // file from disk.
-      if (!video && !override && findingRowFixLabel(finding) === 'Delete File') {
+      if (
+        !video &&
+        !override &&
+        findingRowFixLabel(finding) ===
+          i18nT('tools.core.deleteFile', { defaultValue: 'Delete File' })
+      ) {
         const quarantined = type === 'corrupt_audio' || type === 'fake_lossless';
+        const path =
+          findingFilePath(finding) ||
+          t('tools.fix.deleteFile.thisFile', { defaultValue: 'this file' });
         const confirmed = await window.showConfirmDialog?.({
-          title: 'Delete File',
+          title: t('tools.fix.deleteFile.title', { defaultValue: 'Delete File' }),
           message: quarantined
-            ? `Move ${findingFilePath(finding) || 'this file'} to the deleted-files folder? It is not in your library, so nothing will be queued to replace it.`
-            : `Permanently delete ${findingFilePath(finding) || 'this file'} from disk? It is not in your library, so nothing will be queued to replace it.`,
-          confirmText: 'Delete',
+            ? t('tools.fix.deleteFile.messageQuarantine', {
+                path,
+                defaultValue:
+                  'Move {{path}} to the deleted-files folder? It is not in your library, so nothing will be queued to replace it.',
+              })
+            : t('tools.fix.deleteFile.messagePermanent', {
+                path,
+                defaultValue:
+                  'Permanently delete {{path}} from disk? It is not in your library, so nothing will be queued to replace it.',
+              }),
+          confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
           destructive: true,
         });
         if (!confirmed) return;
@@ -337,11 +438,20 @@ export function useFindingFix({
           // let the user decide, instead of a dead end
           const paths = result.library_paths ?? [];
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Same Filename In Library',
+            title: t('tools.fix.sameFilename.title', {
+              defaultValue: 'Same Filename In Library',
+            }),
             message: paths.length
-              ? `Your library already has a file with this name:\n\n${paths.join('\n')}\n\nIf it's the same song, this orphan is a leftover copy. Delete it from disk?`
-              : 'Your library already has a file with this name in another folder. If it is the same song, this orphan is a leftover copy. Delete it from disk?',
-            confirmText: 'Delete anyway',
+              ? t('tools.fix.sameFilename.messageWithPaths', {
+                  paths: paths.join('\n'),
+                  defaultValue:
+                    "Your library already has a file with this name:\n\n{{paths}}\n\nIf it's the same song, this orphan is a leftover copy. Delete it from disk?",
+                })
+              : t('tools.fix.sameFilename.message', {
+                  defaultValue:
+                    'Your library already has a file with this name in another folder. If it is the same song, this orphan is a leftover copy. Delete it from disk?',
+                }),
+            confirmText: t('tools.fix.sameFilename.confirm', { defaultValue: 'Delete anyway' }),
             destructive: true,
           });
           if (!confirmed) {
@@ -354,10 +464,20 @@ export function useFindingFix({
         if (result.needs_you === 'cross_library') {
           // #2829: the file would leave its library folder for another one.
           // only on a yes for this one file
+          const reason =
+            result.error ||
+            t('tools.fix.crossLibrary.defaultReason', {
+              defaultValue: 'This file would move to another library folder.',
+            });
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Move To Another Library',
-            message: `${result.error || 'This file would move to another library folder.'}\n\nMove it anyway?`,
-            confirmText: 'Move it',
+            title: t('tools.fix.crossLibrary.title', {
+              defaultValue: 'Move To Another Library',
+            }),
+            message: t('tools.fix.crossLibrary.message', {
+              reason,
+              defaultValue: '{{reason}}\n\nMove it anyway?',
+            }),
+            confirmText: t('tools.fix.crossLibrary.confirm', { defaultValue: 'Move it' }),
             destructive: true,
           });
           if (!confirmed) {
@@ -368,19 +488,21 @@ export function useFindingFix({
           result = await fixFinding(finding.id, 'cross_library');
         }
         toast(
-          result.success ? result.message || 'Fixed successfully' : result.error || 'Fix failed',
+          result.success
+            ? result.message || t('tools.fix.result.fixed', { defaultValue: 'Fixed successfully' })
+            : result.error || t('tools.fix.result.failed', { defaultValue: 'Fix failed' }),
           result.success ? 'success' : 'error',
         );
         refresh();
       } catch {
-        toast('Error applying fix', 'error');
+        toast(t('tools.fix.result.applyError', { defaultValue: 'Error applying fix' }), 'error');
         // Restored ONLY on the error path. On success the button stays
         // disabled until the reload lands — which is what stops a second
         // click firing a second fix while the request is in flight.
         setBusy?.(finding.id, false);
       }
     },
-    [dismiss, onExpand, onReidentify, prompts, refresh, setBusy, typeInfo, video],
+    [dismiss, onExpand, onReidentify, prompts, refresh, setBusy, t, typeInfo, video],
   );
 }
 

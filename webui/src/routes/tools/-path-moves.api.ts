@@ -5,6 +5,8 @@
  * server, polled through /status.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface PathMoveBatch {
   batch_id: string;
   kind: 'path_mismatch' | 'restore';
@@ -90,7 +92,10 @@ export async function runPathMoveJob(
       return null;
     }
   } catch {
-    window.showToast?.('Could not start', 'error');
+    window.showToast?.(
+      i18nT('tools.pathMovesApi.couldNotStart', { defaultValue: 'Could not start' }),
+      'error',
+    );
     return null;
   }
   for (;;) {
@@ -100,7 +105,12 @@ export async function runPathMoveJob(
     onProgress?.(state);
     if (state.status === 'running') continue;
     if (state.status === 'error') {
-      window.showToast?.(`Failed: ${state.error || 'unknown error'}`, 'error');
+      const error =
+        state.error || i18nT('tools.pathMovesApi.unknownError', { defaultValue: 'unknown error' });
+      window.showToast?.(
+        i18nT('tools.pathMovesApi.failed', { error, defaultValue: 'Failed: {{error}}' }),
+        'error',
+      );
       return null;
     }
     return state;

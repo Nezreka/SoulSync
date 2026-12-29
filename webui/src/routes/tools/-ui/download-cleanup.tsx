@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   fetchDownloadCleanup,
   findOrphans,
@@ -27,19 +29,62 @@ function toast(message: string, type = 'info') {
 }
 
 const IGNORE_FIELDS: Array<{ key: keyof DownloadIgnore; label: string; hint: string }> = [
-  { key: 'names', label: 'Release names', hint: 'a piece of the name: a group, a word' },
+  {
+    key: 'names',
+    get label() {
+      return i18nT('tools.downloadCleanup.fields.namesLabel', { defaultValue: 'Release names' });
+    },
+    get hint() {
+      return i18nT('tools.downloadCleanup.fields.namesHint', {
+        defaultValue: 'a piece of the name: a group, a word',
+      });
+    },
+  },
   {
     key: 'trackers',
-    label: 'Trackers or indexers',
-    hint: 'tracker.example.org, or the indexer name',
+    get label() {
+      return i18nT('tools.downloadCleanup.fields.trackersLabel', {
+        defaultValue: 'Trackers or indexers',
+      });
+    },
+    get hint() {
+      return i18nT('tools.downloadCleanup.fields.trackersHint', {
+        defaultValue: 'tracker.example.org, or the indexer name',
+      });
+    },
   },
-  { key: 'categories', label: 'Client categories', hint: 'the category or label in your client' },
-  { key: 'hashes', label: 'Torrent hashes', hint: 'one info hash a line' },
+  {
+    key: 'categories',
+    get label() {
+      return i18nT('tools.downloadCleanup.fields.categoriesLabel', {
+        defaultValue: 'Client categories',
+      });
+    },
+    get hint() {
+      return i18nT('tools.downloadCleanup.fields.categoriesHint', {
+        defaultValue: 'the category or label in your client',
+      });
+    },
+  },
+  {
+    key: 'hashes',
+    get label() {
+      return i18nT('tools.downloadCleanup.fields.hashesLabel', {
+        defaultValue: 'Torrent hashes',
+      });
+    },
+    get hint() {
+      return i18nT('tools.downloadCleanup.fields.hashesHint', {
+        defaultValue: 'one info hash a line',
+      });
+    },
+  },
 ];
 
 const EMPTY: DownloadIgnore = { names: [], trackers: [], categories: [], hashes: [] };
 
 export function DownloadCleanupCard() {
+  const { t } = useTranslation();
   const [ignore, setIgnore] = useState<Record<keyof DownloadIgnore, string>>({
     names: '',
     trackers: '',
@@ -72,7 +117,7 @@ export function DownloadCleanupCard() {
   const lines = (text: string) =>
     text
       .split('\n')
-      .map((t) => t.trim())
+      .map((line) => line.trim())
       .filter(Boolean);
   const saveIgnore = async () => {
     setBusy('ignore');
@@ -83,7 +128,11 @@ export function DownloadCleanupCard() {
         categories: lines(ignore.categories),
         hashes: lines(ignore.hashes),
       });
-      toast(got.error ?? 'Ignore list saved', got.error ? 'error' : 'success');
+      toast(
+        got.error ??
+          i18nT('tools.downloadCleanup.toast.saved', { defaultValue: 'Ignore list saved' }),
+        got.error ? 'error' : 'success',
+      );
     } finally {
       setBusy('');
       load();
@@ -98,7 +147,9 @@ export function DownloadCleanupCard() {
       setShared(
         (Array.isArray(got.shared) ? got.shared : []).map((folder) => ({
           folder,
-          with: got.shared_with?.[folder] ?? 'another app',
+          with:
+            got.shared_with?.[folder] ??
+            i18nT('tools.downloadCleanup.anotherApp', { defaultValue: 'another app' }),
         })),
       );
       setMissing(Array.isArray(got.missing) ? got.missing : []);
@@ -112,21 +163,43 @@ export function DownloadCleanupCard() {
     const paths = [...picked];
     if (!paths.length) return;
     const ok = await window.showConfirmDialog?.({
-      title: `Recycle ${paths.length.toLocaleString()} ${paths.length === 1 ? 'entry' : 'entries'}?`,
-      message:
-        "They move into a .soulsync_recycle folder inside their download folder, where the recycle bin's " +
-        'retention clears them. Nothing is deleted now, and Put back returns one.',
-      confirmText: 'Recycle them',
+      title: i18nT('tools.downloadCleanup.recycleConfirm.title', {
+        count: paths.length,
+        formatted: paths.length.toLocaleString(),
+        defaultValue_one: 'Recycle {{formatted}} entry?',
+        defaultValue_other: 'Recycle {{formatted}} entries?',
+      }),
+      message: i18nT('tools.downloadCleanup.recycleConfirm.message', {
+        defaultValue:
+          "They move into a .soulsync_recycle folder inside their download folder, where the recycle bin's retention clears them. Nothing is deleted now, and Put back returns one.",
+      }),
+      confirmText: i18nT('tools.downloadCleanup.recycleConfirm.confirm', {
+        defaultValue: 'Recycle them',
+      }),
       destructive: true,
     });
     if (!ok) return;
     setBusy('recycle');
     try {
       const got = await recycleOrphans(paths, days);
+      const moved = got.moved ?? 0;
+      const size = formatLibrarySize(got.size_bytes ?? 0);
+      const skipped = got.skipped?.length ?? 0;
       toast(
         got.error ??
-          `Recycled ${got.moved ?? 0} (${formatLibrarySize(got.size_bytes ?? 0)})` +
-            (got.skipped?.length ? `, ${got.skipped.length} no longer orphaned` : ''),
+          (skipped
+            ? i18nT('tools.downloadCleanup.toast.recycledSkipped', {
+                count: skipped,
+                defaultValue: 'Recycled {{moved}} ({{size}}), {{skipped}} no longer orphaned',
+                moved,
+                size,
+                skipped,
+              })
+            : i18nT('tools.downloadCleanup.toast.recycled', {
+                defaultValue: 'Recycled {{moved}} ({{size}})',
+                moved,
+                size,
+              })),
         got.error ? 'error' : 'success',
       );
       setFound(null);
@@ -139,7 +212,10 @@ export function DownloadCleanupCard() {
     setBusy(r.trash_path);
     try {
       const got = await putBackOrphan(r.trash_path);
-      toast(got.error ?? 'Put back', got.success ? 'success' : 'error');
+      toast(
+        got.error ?? i18nT('tools.downloadCleanup.toast.putBack', { defaultValue: 'Put back' }),
+        got.success ? 'success' : 'error',
+      );
     } finally {
       setBusy('');
       load();
@@ -153,15 +229,26 @@ export function DownloadCleanupCard() {
     <ToolCard
       id="video-download-cleanup-card"
       icon="cache"
-      title="Download cleanup"
-      info="What's left in your torrent clients' download folders that no torrent claims any more, and the releases the download cleaners and blockers always leave alone."
+      title={t('tools.downloadCleanup.title', { defaultValue: 'Download cleanup' })}
+      info={t('tools.downloadCleanup.info', {
+        defaultValue:
+          "What's left in your torrent clients' download folders that no torrent claims any more, and the releases the download cleaners and blockers always leave alone.",
+      })}
     >
       <div className={s.body}>
-        <section aria-label="Orphaned downloads">
-          <h4 className={s.head}>Orphaned downloads</h4>
+        <section
+          aria-label={t('tools.downloadCleanup.orphans.title', {
+            defaultValue: 'Orphaned downloads',
+          })}
+        >
+          <h4 className={s.head}>
+            {t('tools.downloadCleanup.orphans.title', { defaultValue: 'Orphaned downloads' })}
+          </h4>
           <div className={s.row}>
             <label className={s.field} htmlFor="video-orphans-days">
-              Unchanged for at least
+              {t('tools.downloadCleanup.orphans.unchangedFor', {
+                defaultValue: 'Unchanged for at least',
+              })}
               <span className={s.inline}>
                 <input
                   id="video-orphans-days"
@@ -170,13 +257,13 @@ export function DownloadCleanupCard() {
                   value={days}
                   onChange={(e) => setDays(Math.max(1, Number(e.target.value) || 1))}
                 />
-                days
+                {t('tools.downloadCleanup.orphans.days', { defaultValue: 'days' })}
               </span>
             </label>
           </div>
           <div className={s.actions}>
             <button type="button" disabled={busy === 'find'} onClick={() => void find()}>
-              Find
+              {t('tools.downloadCleanup.orphans.find', { defaultValue: 'Find' })}
             </button>
             {found?.length ? (
               <button
@@ -184,14 +271,20 @@ export function DownloadCleanupCard() {
                 disabled={!picked.size || busy === 'recycle'}
                 onClick={() => void recycle()}
               >
-                Recycle {picked.size.toLocaleString()} ({formatLibrarySize(total)})
+                {t('tools.downloadCleanup.orphans.recycleButton', {
+                  count: picked.size,
+                  formatted: picked.size.toLocaleString(),
+                  size: formatLibrarySize(total),
+                  defaultValue: 'Recycle {{formatted}} ({{size}})',
+                })}
               </button>
             ) : null}
           </div>
           <p className={s.muted}>
-            Lists what none of your torrent clients claims any more. Folders your clients use, other
-            apps&apos; folders (Soulseek, usenet, music downloads, your libraries) and their files
-            are left alone, and so is anything still downloading.
+            {t('tools.downloadCleanup.orphans.note', {
+              defaultValue:
+                "Lists what none of your torrent clients claims any more. Folders your clients use, other apps' folders (Soulseek, usenet, music downloads, your libraries) and their files are left alone, and so is anything still downloading.",
+            })}
           </p>
           {blocked ? (
             <p className={s.muted} role="status">
@@ -200,20 +293,31 @@ export function DownloadCleanupCard() {
           ) : null}
           {shared.map((x) => (
             <p key={x.folder} className={s.muted} data-shared={x.folder}>
-              Not checked: {x.folder} is shared with {x.with}.
+              {t('tools.downloadCleanup.orphans.shared', {
+                defaultValue: 'Not checked: {{folder}} is shared with {{with}}.',
+                folder: x.folder,
+                with: x.with,
+              })}
             </p>
           ))}
           {missing.length ? (
             <p className={s.muted} data-missing="">
-              Your client says {missing.join(', ')} {missing.length === 1 ? 'is' : 'are'} in error,
-              so
-              {missing.length === 1 ? ' it was' : ' they were'} left out. Remove{' '}
-              {missing.length === 1 ? 'it' : 'them'} from the client if the files are gone for good.
+              {t('tools.downloadCleanup.orphans.missing', {
+                count: missing.length,
+                list: missing.join(', '),
+                defaultValue_one:
+                  'Your client says {{list}} is in error, so it was left out. Remove it from the client if the files are gone for good.',
+                defaultValue_other:
+                  'Your client says {{list}} are in error, so they were left out. Remove them from the client if the files are gone for good.',
+              })}
             </p>
           ) : null}
           {found && !found.length && !blocked ? (
             <p className={s.muted}>
-              Nothing orphaned. Every entry belongs to a torrent, is newer, or is ignored.
+              {t('tools.downloadCleanup.orphans.empty', {
+                defaultValue:
+                  'Nothing orphaned. Every entry belongs to a torrent, is newer, or is ignored.',
+              })}
             </p>
           ) : null}
           {found?.length ? (
@@ -234,7 +338,13 @@ export function DownloadCleanupCard() {
                     <span className={s.title}>{item.name}</span>
                   </label>
                   <span className={s.when}>
-                    {formatLibrarySize(item.size_bytes)} · {item.age_days} days · {item.folder}
+                    {t('tools.downloadCleanup.orphans.itemMeta', {
+                      count: item.age_days,
+                      size: formatLibrarySize(item.size_bytes),
+                      days: item.age_days,
+                      folder: item.folder,
+                      defaultValue: '{{size}} · {{days}} days · {{folder}}',
+                    })}
                   </span>
                 </li>
               ))}
@@ -242,7 +352,9 @@ export function DownloadCleanupCard() {
           ) : null}
           {recycled.length ? (
             <>
-              <h4 className={s.head}>Recycled lately</h4>
+              <h4 className={s.head}>
+                {t('tools.downloadCleanup.recycled.title', { defaultValue: 'Recycled lately' })}
+              </h4>
               <ul className={s.list}>
                 {recycled.slice(0, 10).map((r) => (
                   <li key={r.trash_path} data-recycled={r.original}>
@@ -253,7 +365,7 @@ export function DownloadCleanupCard() {
                         disabled={busy === r.trash_path}
                         onClick={() => void putBack(r)}
                       >
-                        Put back
+                        {t('tools.downloadCleanup.recycled.putBack', { defaultValue: 'Put back' })}
                       </button>
                     </span>
                   </li>
@@ -262,11 +374,17 @@ export function DownloadCleanupCard() {
             </>
           ) : null}
         </section>
-        <section aria-label="Ignore list">
-          <h4 className={s.head}>Never touch</h4>
+        <section
+          aria-label={t('tools.downloadCleanup.ignore.aria', { defaultValue: 'Ignore list' })}
+        >
+          <h4 className={s.head}>
+            {t('tools.downloadCleanup.ignore.title', { defaultValue: 'Never touch' })}
+          </h4>
           <p className={s.muted}>
-            A release that matches is never refused for programs in it, never given up on as slow or
-            stalled, and its files are never taken as orphaned. One entry a line.
+            {t('tools.downloadCleanup.ignore.note', {
+              defaultValue:
+                'A release that matches is never refused for programs in it, never given up on as slow or stalled, and its files are never taken as orphaned. One entry a line.',
+            })}
           </p>
           {IGNORE_FIELDS.map((f) => (
             <label key={f.key} className={s.field} htmlFor={`video-download-ignore-${f.key}`}>
@@ -282,7 +400,9 @@ export function DownloadCleanupCard() {
           ))}
           <div className={s.actions}>
             <button type="button" disabled={busy === 'ignore'} onClick={() => void saveIgnore()}>
-              Save the ignore list
+              {t('tools.downloadCleanup.ignore.saveButton', {
+                defaultValue: 'Save the ignore list',
+              })}
             </button>
           </div>
         </section>

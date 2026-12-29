@@ -70527,7 +70527,7 @@ body.src-modal-open { overflow: hidden; }
 #tools-page .repair-findings-filters select,
 #tools-page .repair-list-controls select {
     height: 36px;
-    max-width: 160px;
+    max-width: 260px;
     padding: 0 30px 0 14px;
     border: 0;
     border-radius: var(--radius-pill);
@@ -71504,15 +71504,21 @@ body.src-modal-open { overflow: hidden; }
 #tools-page .repair-job-status.enabled { background: var(--accent-light); }
 #tools-page .repair-job-status.running { background: var(--accent-light); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.22); }
 #tools-page .repair-job-status.error { background: var(--danger-light); }
-#tools-page .repair-tile-name { grid-column: 2; grid-row: 1; font-size: 15px; font-weight: 600; color: var(--text-1); }
+#tools-page .repair-tile-name {
+    grid-column: 2; grid-row: 1; min-width: 0; font-size: 15px; font-weight: 600;
+    color: var(--text-1); overflow-wrap: anywhere;
+}
 #tools-page .repair-tile-desc {
     grid-column: 2;
     grid-row: 2;
     font-size: 13px;
     color: var(--text-3);
+    /* Russian runs longer than English: wrap onto a second line instead of
+       cutting a sentence off mid-word at the column edge */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 #tools-page .repair-tile.off .repair-tile-name { color: var(--text-2); }
 #tools-page .repair-flow-badge {
@@ -71587,7 +71593,7 @@ body.src-modal-open { overflow: hidden; }
 }
 #tools-page .repair-tile-cadence-cancel { background: none; color: var(--text-2); font-weight: 600; }
 #tools-page .repair-tile-cadence-custom { font-size: 13px; color: var(--text-2); }
-#tools-page .repair-tile-next { grid-column: 5; grid-row: 1; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tools-page .repair-tile-next { grid-column: 5; grid-row: 1; font-size: 13px; color: var(--text-2); white-space: normal; }
 #tools-page .repair-tile-next.due { color: var(--text-1); }
 #tools-page .repair-tile-next.off { color: var(--text-3); }
 #tools-page .repair-tile-meta,
@@ -71596,9 +71602,9 @@ body.src-modal-open { overflow: hidden; }
     grid-row: 2;
     font-size: 12px;
     color: var(--text-3);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    /* "Последний: Никогда · Следующее: …" now wraps inside its column rather
+       than losing its tail to an ellipsis */
+    white-space: normal;
 }
 #tools-page .repair-tile-trend { display: inline-flex; align-items: center; gap: 8px; }
 #tools-page .repair-tile-badge { grid-column: 6; grid-row: 1 / span 2; justify-self: end; font-size: 13px; white-space: nowrap; }
@@ -71674,6 +71680,34 @@ body.src-modal-open { overflow: hidden; }
     #tools-page .repair-tile-badge { grid-column: 2; grid-row: auto; justify-self: start; }
     #tools-page .repair-job-actions { grid-column: 3; grid-row: 1 / span 2; }
     #tools-page .repair-tile-desc { white-space: normal; }
+}
+/* a phone: the words get the whole width, and the buttons a line of their own.
+   in one column beside them a name broke in the middle of a word, or ran
+   under the switch */
+@media (max-width: 640px) {
+    #tools-page .repair-family-title { flex: 1 1 0; min-width: 0; }
+    #tools-page .repair-family-summary { order: 1; flex-basis: 100%; }
+    #tools-page .repair-family-head { padding: 12px 0; }
+    #tools-page .repair-family-blurb { margin-top: 0; }
+    #tools-page .repair-job-card.repair-tile {
+        grid-template-columns: 8px auto minmax(0, 1fr) auto;
+        column-gap: 12px;
+        row-gap: 6px;
+    }
+    #tools-page .repair-job-status { grid-row: 1; }
+    #tools-page .repair-tile-name { grid-column: 2 / 4; overflow-wrap: break-word; }
+    #tools-page .repair-tile-badge { grid-column: 4; grid-row: 1; justify-self: end; }
+    #tools-page .repair-tile-desc,
+    #tools-page .repair-tile-meta,
+    #tools-page .repair-tile-trend,
+    #tools-page .repair-job-actions { grid-column: 2 / -1; }
+    #tools-page .repair-tile-cadence { grid-row: 3; }
+    #tools-page .repair-tile-next { grid-column: 3 / -1; grid-row: 3; }
+    #tools-page .repair-tile-meta,
+    #tools-page .repair-tile-trend { grid-row: 4; }
+    #tools-page .repair-job-actions { grid-row: 5; justify-content: flex-start; margin-left: -8px; }
+    #tools-page .repair-flow-badge { grid-column: 2 / -1; grid-row: 6; }
+    #tools-page .repair-tile-cadence-edit { grid-row: 7; }
 }
 
 /* ── the job help sheet ── */

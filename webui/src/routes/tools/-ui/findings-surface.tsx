@@ -31,6 +31,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 
 import type { FindingAlbumGroup, FindingsQuery, FindingsViewScope } from '../-tools.api';
@@ -180,30 +181,107 @@ function readStoredPageSize(): number {
 const GROUP_MASS_DELETE_THRESHOLD = 50;
 
 const STATUS_SEGMENTS = [
-  { value: 'pending', label: 'Open' },
-  { value: 'resolved', label: 'Fixed' },
-  { value: 'dismissed', label: 'Dismissed' },
-  { value: '', label: 'All' },
+  {
+    value: 'pending',
+    get label() {
+      return i18nT('tools.findings.statusSegments.pending', { defaultValue: 'Open' });
+    },
+  },
+  {
+    value: 'resolved',
+    get label() {
+      return i18nT('tools.findings.statusSegments.resolved', { defaultValue: 'Fixed' });
+    },
+  },
+  {
+    value: 'dismissed',
+    get label() {
+      return i18nT('tools.findings.statusSegments.dismissed', { defaultValue: 'Dismissed' });
+    },
+  },
+  {
+    value: '',
+    get label() {
+      return i18nT('tools.findings.statusSegments.all', { defaultValue: 'All' });
+    },
+  },
 ] as const;
 
 const VIDEO_SORT_OPTIONS = [
-  { value: 'newest', label: 'Newest first' },
-  { value: 'oldest', label: 'Oldest first' },
-  { value: 'severity', label: 'Severity' },
-  { value: 'title', label: 'Title' },
-  { value: 'path', label: 'File path' },
+  {
+    value: 'newest',
+    get label() {
+      return i18nT('tools.findings.videoSortOptions.newest', { defaultValue: 'Newest first' });
+    },
+  },
+  {
+    value: 'oldest',
+    get label() {
+      return i18nT('tools.findings.videoSortOptions.oldest', { defaultValue: 'Oldest first' });
+    },
+  },
+  {
+    value: 'severity',
+    get label() {
+      return i18nT('tools.findings.videoSortOptions.severity', { defaultValue: 'Severity' });
+    },
+  },
+  {
+    value: 'title',
+    get label() {
+      return i18nT('tools.findings.videoSortOptions.title', { defaultValue: 'Title' });
+    },
+  },
+  {
+    value: 'path',
+    get label() {
+      return i18nT('tools.findings.videoSortOptions.path', { defaultValue: 'File path' });
+    },
+  },
 ] as const;
 
 const SORT_OPTIONS = [
-  { value: 'newest', label: 'Newest first' },
-  { value: 'oldest', label: 'Oldest first' },
-  { value: 'severity', label: 'Severity' },
+  {
+    value: 'newest',
+    get label() {
+      return i18nT('tools.findings.sortOptions.newest', { defaultValue: 'Newest first' });
+    },
+  },
+  {
+    value: 'oldest',
+    get label() {
+      return i18nT('tools.findings.sortOptions.oldest', { defaultValue: 'Oldest first' });
+    },
+  },
+  {
+    value: 'severity',
+    get label() {
+      return i18nT('tools.findings.sortOptions.severity', { defaultValue: 'Severity' });
+    },
+  },
   // Severity alone could never order an upgrade backlog - every below-profile
   // track is 'info', so they all tied and fell back to scan order. These two
   // sort on the audio itself.
-  { value: 'quality', label: 'Worst quality first' },
-  { value: 'quality_desc', label: 'Best quality first' },
-  { value: 'path', label: 'File path' },
+  {
+    value: 'quality',
+    get label() {
+      return i18nT('tools.findings.sortOptions.quality', { defaultValue: 'Worst quality first' });
+    },
+  },
+  {
+    value: 'quality_desc',
+    get label() {
+      return i18nT('tools.findings.sortOptions.qualityDesc', {
+        defaultValue: 'Best quality first',
+      });
+    },
+  },
+  {
+    value: 'path',
+    get label() {
+      return i18nT('tools.findings.sortOptions.path', { defaultValue: 'File path' });
+    },
+  },
 ] as const;
 
 const TYPE_DUPLICATE_RELEASES = 'native_duplicate_releases';
@@ -211,7 +289,14 @@ const TYPE_DUPLICATE_RELEASES = 'native_duplicate_releases';
 const MERGE_PROVEN = 'merge-proven';
 
 /** #2179: duplicates a Keep Best all can't act on by itself, first */
-const NEEDS_YOU_SORT = { value: 'needs_you', label: 'Needs you first' } as const;
+const NEEDS_YOU_SORT = {
+  value: 'needs_you',
+  get label() {
+    return i18nT('tools.findings.needsYouSort.needsYouFirst', {
+      defaultValue: 'Needs you first',
+    });
+  },
+} as const;
 
 /** the fix action for a bulk Keep Best choice. unticked, moving follows the
  *  job setting: the scan planned each finding with it, so the counts the
@@ -267,6 +352,7 @@ export function FindingsSurface({
   onStatusChanged,
   defaultView,
 }: FindingsSurfaceProps) {
+  const { t } = useTranslation();
   const media = useToolsMedia();
   const video = media === 'video';
   /** job_id → display name, falling back to a de-underscored id for a job the
@@ -394,12 +480,19 @@ export function FindingsSurface({
   const rowFixLabel = useCallback(
     (finding: RepairFinding): string | null => {
       const special = findingRowFixLabel(finding);
-      if (special === 'Open album' || special === 'Delete File') return special;
+      if (
+        special === i18nT('tools.core.openAlbum', { defaultValue: 'Open album' }) ||
+        special === i18nT('tools.core.deleteFile', { defaultValue: 'Delete File' })
+      ) {
+        return special;
+      }
       const info = typeMap.get(finding.finding_type);
-      if (info) return info.fixable ? info.verb || 'Fix' : null;
+      if (info) {
+        return info.fixable ? info.verb || t('tools.findings.fix', { defaultValue: 'Fix' }) : null;
+      }
       return video ? null : special;
     },
-    [typeMap, video],
+    [t, typeMap, video],
   );
   const rowCanFix = (finding: RepairFinding) => Boolean(rowFixLabel(finding));
 
@@ -726,14 +819,28 @@ export function FindingsSurface({
         // Was a bare `return`: the row stayed put with no toast and no
         // refresh, so a failed dismiss was indistinguishable from a missed
         // click, and people clicked it again and again.
-        toast(`Could not dismiss finding: ${(error as Error).message}`, 'error');
+        toast(
+          t('tools.findings.couldNotDismissFinding', {
+            error: (error as Error).message,
+            defaultValue: 'Could not dismiss finding: {{error}}',
+          }),
+          'error',
+        );
         return;
       }
       const title = itemsRef.current?.find((finding) => finding.id === id)?.title;
-      offerUndo([id], title ? `Dismissed "${title}"` : 'Finding dismissed');
+      offerUndo(
+        [id],
+        title
+          ? t('tools.findings.dismissedFindingTitle', {
+              title,
+              defaultValue: 'Dismissed "{{title}}"',
+            })
+          : t('tools.findings.findingDismissed', { defaultValue: 'Finding dismissed' }),
+      );
       refreshAll();
     },
-    [offerUndo, refreshAll],
+    [offerUndo, refreshAll, t],
   );
 
   // Shelf Life's Keep: the title is kept for good (by TMDB id), its finding
@@ -748,18 +855,33 @@ export function FindingsSurface({
       try {
         result = await keepShelfLifeTitle(kind, itemId);
       } catch (error) {
-        toast(`Could not keep it: ${(error as Error).message}`, 'error');
+        toast(
+          t('tools.findings.couldNotKeepItWithError', {
+            error: (error as Error).message,
+            defaultValue: 'Could not keep it: {{error}}',
+          }),
+          'error',
+        );
         return;
       }
       if (!result.success) {
-        toast(result.error || 'Could not keep it', 'error');
+        toast(
+          result.error || t('tools.findings.couldNotKeepIt', { defaultValue: 'Could not keep it' }),
+          'error',
+        );
         return;
       }
       const name = typeof details.title === 'string' ? details.title : finding.title;
-      toast(`Kept "${name}". Shelf Life won't flag it while it's kept.`, 'success');
+      toast(
+        t('tools.findings.keptShelfLifeTitle', {
+          name,
+          defaultValue: 'Kept "{{name}}". Shelf Life won\'t flag it while it\'s kept.',
+        }),
+        'success',
+      );
       refreshAll();
     },
-    [refreshAll],
+    [refreshAll, t],
   );
 
   const runUndo = useCallback(async () => {
@@ -772,12 +894,17 @@ export function FindingsSurface({
     }
     toast(
       back
-        ? `Brought back ${back.toLocaleString()} finding${back === 1 ? '' : 's'}`
-        : 'Could not undo that',
+        ? t('tools.findings.broughtBackFindings', {
+            count: back,
+            formatted: back.toLocaleString(),
+            defaultValue_one: 'Brought back {{formatted}} finding',
+            defaultValue_other: 'Brought back {{formatted}} findings',
+          })
+        : t('tools.findings.couldNotUndoThat', { defaultValue: 'Could not undo that' }),
       back ? 'success' : 'error',
     );
     refreshAll();
-  }, [refreshAll, undo]);
+  }, [refreshAll, t, undo]);
 
   /** Take back a fix: the old tag values go into the file again. It asks
    *  first, with every value it will write, because it changes the file. */
@@ -788,33 +915,52 @@ export function FindingsSurface({
       const lines = applied.files.flatMap((file) =>
         file.fields.map(
           (field) =>
-            `${tagChangeLabel(field)}: ${field.after || 'empty'} → ${field.before || 'empty'}`,
+            `${tagChangeLabel(field)}: ${field.after || t('tools.findings.emptyValue', { defaultValue: 'empty' })} → ${field.before || t('tools.findings.emptyValue', { defaultValue: 'empty' })}`,
         ),
       );
       const cover = applied.files.some((file) => file.cover);
+      const coverNote = cover
+        ? t('tools.findings.undoTagsCoverNote', {
+            defaultValue: '\n\nThe cover that was embedded stays. The old picture was not kept.',
+          })
+        : '';
       const confirmed = await window.showConfirmDialog?.({
-        title: 'Undo these tag changes?',
-        message:
-          `The old values are written back into the file and this finding reopens.\n\n${lines.join('\n')}` +
-          (cover ? '\n\nThe cover that was embedded stays. The old picture was not kept.' : ''),
-        confirmText: 'Undo changes',
-        cancelText: 'Cancel',
+        title: t('tools.findings.undoTagsTitle', {
+          defaultValue: 'Undo these tag changes?',
+        }),
+        message: t('tools.findings.undoTagsMessage', {
+          lines: lines.join('\n'),
+          coverNote,
+          defaultValue:
+            'The old values are written back into the file and this finding reopens.\n\n{{lines}}{{coverNote}}',
+        }),
+        confirmText: t('tools.findings.undoChanges', { defaultValue: 'Undo changes' }),
+        cancelText: t('common.action.cancel', { defaultValue: 'Cancel' }),
       });
       if (!confirmed) return;
       const result = await undoFinding(finding.id);
       if (!result.success) {
-        toast(result.error || 'Could not undo that', 'error');
+        toast(
+          result.error ||
+            t('tools.findings.couldNotUndoThat', { defaultValue: 'Could not undo that' }),
+          'error',
+        );
         return;
       }
       toast(
         result.kept?.length
-          ? `Old tags are back. ${result.kept.join(', ')} had no value before and stayed.`
-          : 'Old tags are back in the file',
+          ? t('tools.findings.oldTagsBackKept', {
+              fields: result.kept.join(', '),
+              defaultValue: 'Old tags are back. {{fields}} had no value before and stayed.',
+            })
+          : t('tools.findings.oldTagsBackInFile', {
+              defaultValue: 'Old tags are back in the file',
+            }),
         'success',
       );
       refreshAll();
     },
-    [refreshAll],
+    [refreshAll, t],
   );
 
   /** The undo half of dismiss. Dismiss suppresses that finding forever, which
@@ -822,13 +968,18 @@ export function FindingsSurface({
   const reopenOne = useCallback(
     async (id: number) => {
       if (await reopenFinding(id)) {
-        toast('Finding reopened', 'success');
+        toast(t('tools.findings.findingReopened', { defaultValue: 'Finding reopened' }), 'success');
         refreshAll();
       } else {
-        toast('Could not reopen that finding', 'error');
+        toast(
+          t('tools.findings.couldNotReopenFinding', {
+            defaultValue: 'Could not reopen that finding',
+          }),
+          'error',
+        );
       }
     },
-    [refreshAll],
+    [refreshAll, t],
   );
 
   /** `fixRepairFinding`, shared with Simple mode's album tray so both ask the
@@ -868,15 +1019,27 @@ export function FindingsSurface({
       const catalogue = trackId.startsWith('merge-');
       const native = trackId.startsWith('file-') || trackId.startsWith('keep_best');
       const confirmed = await window.showConfirmDialog?.({
-        title: catalogue ? 'Merge Releases' : 'Keep This Version',
+        title: catalogue
+          ? t('tools.findings.mergeReleases', { defaultValue: 'Merge Releases' })
+          : t('tools.findings.keepThisVersion', { defaultValue: 'Keep This Version' }),
         message: catalogue
-          ? 'Merge these catalogue entries into the selected release? Both provider editions and all physical audio files are preserved.'
+          ? t('tools.findings.mergeReleasesMessage', {
+              defaultValue:
+                'Merge these catalogue entries into the selected release? Both provider editions and all physical audio files are preserved.',
+            })
           : native
             ? // #2172: the plan for this keeper, when the finding fetched one
               planned ||
-              'Keep this file and move redundant copies to recoverable quarantine? Protected companions, shared files and playlist copies stay.'
-            : 'Keep this version and remove the other duplicate(s)?',
-        confirmText: catalogue ? 'Merge' : 'Keep',
+              t('tools.findings.keepThisVersionNativeMessage', {
+                defaultValue:
+                  'Keep this file and move redundant copies to recoverable quarantine? Protected companions, shared files and playlist copies stay.',
+              })
+            : t('tools.findings.keepThisVersionMessage', {
+                defaultValue: 'Keep this version and remove the other duplicate(s)?',
+              }),
+        confirmText: catalogue
+          ? t('tools.findings.merge', { defaultValue: 'Merge' })
+          : t('tools.findings.keep', { defaultValue: 'Keep' }),
         destructive: true,
       });
       if (!confirmed) return;
@@ -884,16 +1047,25 @@ export function FindingsSurface({
         const result = await fixFinding(findingId, trackId);
         toast(
           result.success
-            ? result.message || 'Duplicate resolved'
-            : result.error || 'Failed to resolve duplicate',
+            ? result.message ||
+                t('tools.findings.duplicateResolved', { defaultValue: 'Duplicate resolved' })
+            : result.error ||
+                t('tools.findings.failedToResolveDuplicate', {
+                  defaultValue: 'Failed to resolve duplicate',
+                }),
           result.success ? 'success' : 'error',
         );
         refreshAll();
       } catch {
-        toast('Error resolving duplicate', 'error');
+        toast(
+          t('tools.findings.errorResolvingDuplicate', {
+            defaultValue: 'Error resolving duplicate',
+          }),
+          'error',
+        );
       }
     },
-    [refreshAll],
+    [refreshAll, t],
   );
 
   /** `applyCoverArtTarget` — per-image apply, no confirm. */
@@ -902,18 +1074,31 @@ export function FindingsSurface({
       const kind = target === 'artist' ? 'artist' : 'album';
       try {
         const result = await fixFinding(findingId, target);
+        const appliedMessage =
+          kind === 'artist'
+            ? t('tools.findings.appliedArtistArt', { defaultValue: 'Applied artist art' })
+            : t('tools.findings.appliedAlbumArt', { defaultValue: 'Applied album art' });
+        const failedMessage =
+          kind === 'artist'
+            ? t('tools.findings.failedApplyArtistArt', {
+                defaultValue: 'Failed to apply artist art',
+              })
+            : t('tools.findings.failedApplyAlbumArt', {
+                defaultValue: 'Failed to apply album art',
+              });
         toast(
-          result.success
-            ? result.message || `Applied ${kind} art`
-            : result.error || `Failed to apply ${kind} art`,
+          result.success ? result.message || appliedMessage : result.error || failedMessage,
           result.success ? 'success' : 'error',
         );
         refreshAll();
       } catch {
-        toast('Error applying art', 'error');
+        toast(
+          t('tools.findings.errorApplyingArt', { defaultValue: 'Error applying art' }),
+          'error',
+        );
       }
     },
-    [refreshAll],
+    [refreshAll, t],
   );
 
   // ── Selection-scoped bulk actions ──────────────────────────────────────────
@@ -926,16 +1111,34 @@ export function FindingsSurface({
       // the server dismissed only what this view still lists
       if (refused) {
         toast(
-          `${refused.toLocaleString()} selected finding${refused === 1 ? ' is' : 's are'} no longer in this list and ${refused === 1 ? 'was' : 'were'} left alone`,
+          t('tools.findings.refusedRows', {
+            count: refused,
+            formatted: refused.toLocaleString(),
+            defaultValue_one:
+              '{{formatted}} selected finding is no longer in this list and was left alone',
+            defaultValue_other:
+              '{{formatted}} selected findings are no longer in this list and were left alone',
+          }),
           'info',
         );
       }
-      offerUndo(ids, `${(updated || ids.length - refused).toLocaleString()} findings dismissed`);
+      const dismissedCount = updated || ids.length - refused;
+      offerUndo(
+        ids,
+        t('tools.findings.findingsDismissedToast', {
+          count: dismissedCount,
+          formatted: dismissedCount.toLocaleString(),
+          defaultValue: '{{formatted}} findings dismissed',
+        }),
+      );
       refreshAll();
     } catch {
-      toast('Error updating findings', 'error');
+      toast(
+        t('tools.findings.errorUpdatingFindings', { defaultValue: 'Error updating findings' }),
+        'error',
+      );
     }
-  }, [offerUndo, refreshAll, selected, viewScope]);
+  }, [offerUndo, refreshAll, selected, t, viewScope]);
 
   /** `bulkFixFindings` — ask once per finding KIND, then fix one id at a time. */
   const bulkFix = useCallback(async () => {
@@ -954,7 +1157,12 @@ export function FindingsSurface({
       const shelfIds = withType(TYPE_SHELF_LIFE);
       if (shelfIds.length) {
         if (shelfIds.length !== ids.length) {
-          toast('Shelf Life findings delete whole titles: approve them on their own.', 'info');
+          toast(
+            t('tools.findings.shelfLifeApproveOnTheirOwn', {
+              defaultValue: 'Shelf Life findings delete whole titles: approve them on their own.',
+            }),
+            'info',
+          );
           return;
         }
         setShelfLifePick(shelfIds);
@@ -966,13 +1174,22 @@ export function FindingsSurface({
         (findingType) => typeInfo(findingType)?.destructive,
       );
       if (risky.length) {
-        const labels = risky.map((t) => typeInfo(t)?.label || t.replace(/_/g, ' ')).join(', ');
+        const labels = risky
+          .map((findingType) => typeInfo(findingType)?.label || findingType.replace(/_/g, ' '))
+          .join(', ');
+        const confirmNote = risky.length === 1 ? typeInfo(risky[0])?.confirm || '' : '';
         const confirmed = await window.showConfirmDialog?.({
-          title: `Fix ${ids.length.toLocaleString()} findings`,
-          message: `Some of these change files on disk (${labels}). ${
-            risky.length === 1 ? typeInfo(risky[0])?.confirm || '' : ''
-          }`.trim(),
-          confirmText: 'Fix selected',
+          title: t('tools.findings.fixFindingsTitle', {
+            count: ids.length,
+            formatted: ids.length.toLocaleString(),
+            defaultValue: 'Fix {{formatted}} findings',
+          }),
+          message: t('tools.findings.fixFindingsMessage', {
+            labels,
+            confirmNote,
+            defaultValue: 'Some of these change files on disk ({{labels}}). {{confirmNote}}',
+          }).trim(),
+          confirmText: t('tools.findings.fixSelected', { defaultValue: 'Fix selected' }),
           destructive: true,
         });
         if (!confirmed) return;
@@ -1017,10 +1234,16 @@ export function FindingsSurface({
     const releaseIds = video ? [] : withType(TYPE_DUPLICATE_RELEASES);
     if (releaseIds.length) {
       const confirmed = await window.showConfirmDialog?.({
-        title: 'Review Merge Duplicate Releases',
-        message:
-          `${releaseIds.length.toLocaleString()} selected. ${typeInfo(TYPE_DUPLICATE_RELEASES)?.confirm || ''}`.trim(),
-        confirmText: 'Merge',
+        title: t('tools.findings.mergeDuplicateReleasesTitle', {
+          defaultValue: 'Review Merge Duplicate Releases',
+        }),
+        message: t('tools.findings.mergeDuplicateReleasesMessage', {
+          count: releaseIds.length,
+          formatted: releaseIds.length.toLocaleString(),
+          note: typeInfo(TYPE_DUPLICATE_RELEASES)?.confirm || '',
+          defaultValue: '{{formatted}} selected. {{note}}',
+        }).trim(),
+        confirmText: t('tools.findings.merge', { defaultValue: 'Merge' }),
         destructive: false,
       });
       if (!confirmed) return;
@@ -1050,7 +1273,13 @@ export function FindingsSurface({
     let otherArtistSkipped = 0;
     let lastError = '';
     const needsYou: Record<string, number> = {};
-    toast(`Fixing ${ids.length} findings...`, 'info');
+    toast(
+      t('tools.findings.fixingCount', {
+        count: ids.length,
+        defaultValue: 'Fixing {{count}} findings...',
+      }),
+      'info',
+    );
 
     // Backfill "Just Clear" and quality "Ignore" both dismiss rather than
     // fix, so they bypass the fix endpoint entirely. one scoped dismiss, so
@@ -1069,11 +1298,11 @@ export function FindingsSurface({
         const lost = dismissIds.length - result.updated - result.refused;
         if (lost > 0) {
           failed += lost;
-          lastError = 'dismiss failed';
+          lastError = t('tools.findings.dismissFailed', { defaultValue: 'dismiss failed' });
         }
       } catch {
         failed += dismissIds.length;
-        lastError = 'dismiss failed';
+        lastError = t('tools.findings.dismissFailed', { defaultValue: 'dismiss failed' });
       }
     }
     const dismissed = new Set(dismissIds);
@@ -1111,7 +1340,8 @@ export function FindingsSurface({
         else if (result.skipped_by_design) skipped++;
         else {
           failed++;
-          lastError = result.error || 'unknown error';
+          lastError =
+            result.error || t('tools.findings.unknownError', { defaultValue: 'unknown error' });
         }
       } catch {
         failed++;
@@ -1132,12 +1362,19 @@ export function FindingsSurface({
     toast(message, type);
     if (refused) {
       toast(
-        `${refused.toLocaleString()} selected finding${refused === 1 ? ' is' : 's are'} no longer in this list and ${refused === 1 ? 'was' : 'were'} left alone`,
+        t('tools.findings.refusedRows', {
+          count: refused,
+          formatted: refused.toLocaleString(),
+          defaultValue_one:
+            '{{formatted}} selected finding is no longer in this list and was left alone',
+          defaultValue_other:
+            '{{formatted}} selected findings are no longer in this list and were left alone',
+        }),
         'info',
       );
     }
     refreshAll();
-  }, [items, prompts, refreshAll, selected, typeInfo, video, viewScope]);
+  }, [items, prompts, refreshAll, selected, t, typeInfo, video, viewScope]);
 
   // ── Group-scoped actions ───────────────────────────────────────────────────
 
@@ -1154,23 +1391,51 @@ export function FindingsSurface({
         return;
       }
       const label = info?.label || group.finding_type.replace(/_/g, ' ');
+      const lowerLabel = label.toLowerCase();
       const count = group.pending;
       let fixAction: string | null = null;
 
       // Everything without a question of its own takes its default action.
       // Destructive types still spell out what happens to files; safe ones
       // just confirm the scale.
-      const confirmDefault = () =>
-        window.showConfirmDialog?.({
-          title: `${info?.verb || 'Fix'} ${label}`,
+      const confirmDefault = () => {
+        const verb = info?.verb || t('tools.findings.fix', { defaultValue: 'Fix' });
+        return window.showConfirmDialog?.({
+          title: t('tools.findings.groupFixTitle', {
+            verb,
+            label,
+            defaultValue: '{{verb}} {{label}}',
+          }),
           message: info?.confirm
-            ? `Apply "${info.verb || 'Fix'}" to all ${count.toLocaleString()} ${label.toLowerCase()} findings? ${info.confirm}`
+            ? t('tools.findings.groupFixConfirmWithNote', {
+                verb,
+                label: lowerLabel,
+                count,
+                formatted: count.toLocaleString(),
+                note: info.confirm,
+                defaultValue: 'Apply "{{verb}}" to all {{formatted}} {{label}} findings? {{note}}',
+              })
             : info?.destructive
-              ? `Apply "${info.verb || 'Fix'}" to all ${count.toLocaleString()} ${label.toLowerCase()} findings? This moves or deletes files on disk and cannot be undone.`
-              : `Apply "${info?.verb || 'Fix'}" to all ${count.toLocaleString()} ${label.toLowerCase()} findings? This only writes metadata — no files are deleted or moved.`,
-          confirmText: info?.verb || 'Fix',
+              ? t('tools.findings.groupFixDestructive', {
+                  verb,
+                  label: lowerLabel,
+                  count,
+                  formatted: count.toLocaleString(),
+                  defaultValue:
+                    'Apply "{{verb}}" to all {{formatted}} {{label}} findings? This moves or deletes files on disk and cannot be undone.',
+                })
+              : t('tools.findings.groupFixSafe', {
+                  verb,
+                  label: lowerLabel,
+                  count,
+                  formatted: count.toLocaleString(),
+                  defaultValue:
+                    'Apply "{{verb}}" to all {{formatted}} {{label}} findings? This only writes metadata — no files are deleted or moved.',
+                }),
+          confirmText: verb,
           destructive: Boolean(info?.destructive),
         });
+      };
 
       if (video) {
         // the music questions below key on slugs video shares (quality_upgrade)
@@ -1181,9 +1446,16 @@ export function FindingsSurface({
         if (!choice) return;
         if (choice === 'dismiss') {
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Clear All Discography Findings',
-            message: `Clear all ${count.toLocaleString()} discography findings without adding any to the wishlist? Tracks can be re-detected on the next scan.`,
-            confirmText: 'Clear All',
+            title: t('tools.findings.clearAllDiscographyTitle', {
+              defaultValue: 'Clear All Discography Findings',
+            }),
+            message: t('tools.findings.clearAllDiscographyMessage', {
+              count,
+              formatted: count.toLocaleString(),
+              defaultValue:
+                'Clear all {{formatted}} discography findings without adding any to the wishlist? Tracks can be re-detected on the next scan.',
+            }),
+            confirmText: t('tools.findings.clearAll', { defaultValue: 'Clear All' }),
             destructive: false,
           });
           if (!confirmed) return;
@@ -1212,12 +1484,21 @@ export function FindingsSurface({
                   };
             toast(
               result.success
-                ? `Cleared ${(result.deleted || 0).toLocaleString()} findings`
-                : 'Clear failed',
+                ? t('tools.findings.clearedFindings', {
+                    count: result.deleted || 0,
+                    formatted: (result.deleted || 0).toLocaleString(),
+                    defaultValue: 'Cleared {{formatted}} findings',
+                  })
+                : t('tools.findings.clearFailed', { defaultValue: 'Clear failed' }),
               result.success ? 'success' : 'error',
             );
           } catch {
-            toast('Error clearing findings', 'error');
+            toast(
+              t('tools.findings.errorClearingFindings', {
+                defaultValue: 'Error clearing findings',
+              }),
+              'error',
+            );
           }
           refreshAll();
           return;
@@ -1237,9 +1518,16 @@ export function FindingsSurface({
         if (fixAction === 'replace_differences') {
           // the one bulk answer that throws a file's own tag away: asked twice
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Replace tags that differ',
-            message: `Write the library's value over every tag that differs, in up to ${count.toLocaleString()} files? The file's own genre, year, artist or album is replaced wherever the library says something else, and the library is not always right. Each change is kept on its finding and can be undone there, one finding at a time.`,
-            confirmText: 'Replace them',
+            title: t('tools.findings.replaceTagsTitle', {
+              defaultValue: 'Replace tags that differ',
+            }),
+            message: t('tools.findings.replaceTagsMessage', {
+              count,
+              formatted: count.toLocaleString(),
+              defaultValue:
+                "Write the library's value over every tag that differs, in up to {{formatted}} files? The file's own genre, year, artist or album is replaced wherever the library says something else, and the library is not always right. Each change is kept on its finding and can be undone there, one finding at a time.",
+            }),
+            confirmText: t('tools.findings.replaceThem', { defaultValue: 'Replace them' }),
             destructive: true,
           });
           if (!confirmed) return;
@@ -1258,7 +1546,14 @@ export function FindingsSurface({
         if (!fixAction) return;
         if (fixAction === 'ignore') {
           const updated = (await dismissFindingType(group.finding_type, groupFilters)).updated || 0;
-          toast(`Dismissed ${updated.toLocaleString()} quality findings`, 'success');
+          toast(
+            t('tools.findings.dismissedQualityFindings', {
+              count: updated,
+              formatted: updated.toLocaleString(),
+              defaultValue: 'Dismissed {{formatted}} quality findings',
+            }),
+            'success',
+          );
           refreshAll();
           return;
         }
@@ -1269,17 +1564,31 @@ export function FindingsSurface({
           if (!(await prompts.promptWitnessMe(count))) return;
         } else if (fixAction === 'delete') {
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Delete Orphan Files',
-            message: `Permanently delete ${count.toLocaleString()} orphan files from disk? This cannot be undone.`,
-            confirmText: 'Delete',
+            title: t('tools.findings.deleteOrphanFilesTitle', {
+              defaultValue: 'Delete Orphan Files',
+            }),
+            message: t('tools.findings.deleteOrphanFilesMessage', {
+              count,
+              formatted: count.toLocaleString(),
+              defaultValue:
+                'Permanently delete {{formatted}} orphan files from disk? This cannot be undone.',
+            }),
+            confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
             destructive: true,
           });
           if (!confirmed) return;
         } else {
           const confirmed = await window.showConfirmDialog?.({
-            title: 'Move to Staging',
-            message: `Move ${count.toLocaleString()} orphan files to the import folder? Files are NOT deleted — you can review and import them.`,
-            confirmText: 'Move All to Staging',
+            title: t('tools.findings.moveToStagingTitle', { defaultValue: 'Move to Staging' }),
+            message: t('tools.findings.moveToStagingMessage', {
+              count,
+              formatted: count.toLocaleString(),
+              defaultValue:
+                'Move {{formatted}} orphan files to the import folder? Files are NOT deleted — you can review and import them.',
+            }),
+            confirmText: t('tools.findings.moveAllToStaging', {
+              defaultValue: 'Move All to Staging',
+            }),
             destructive: false,
           });
           if (!confirmed) return;
@@ -1301,48 +1610,94 @@ export function FindingsSurface({
         // move. a move between libraries is its own yes
         const scope = await fetchPathMismatchScope(groupFilters);
         if (!scope) {
-          toast('Could not check where these files would go', 'error');
+          toast(
+            t('tools.findings.couldNotCheckDestinations', {
+              defaultValue: 'Could not check where these files would go',
+            }),
+            'error',
+          );
           return;
         }
         const line = (g: { from: string; to: string; count: number }) =>
-          `${g.count.toLocaleString()}: ${g.from} to ${g.to}`;
+          t('tools.findings.moveLine', {
+            count: g.count,
+            formatted: g.count.toLocaleString(),
+            from: g.from,
+            to: g.to,
+            defaultValue: '{{formatted}}: {{from}} to {{to}}',
+          });
         const same = scope.groups.filter((g) => g.kind === 'same');
         const cross = scope.groups.filter((g) => g.kind === 'cross');
         const notes = [
           scope.outside
-            ? `${scope.outside.toLocaleString()} would land outside your library folders and are skipped.`
+            ? t('tools.findings.outsideLibrarySkipped', {
+                count: scope.outside,
+                formatted: scope.outside.toLocaleString(),
+                defaultValue:
+                  '{{formatted}} would land outside your library folders and are skipped.',
+              })
             : '',
           scope.unknown
-            ? `${scope.unknown.toLocaleString()} are from an old scan and are checked one by one.`
+            ? t('tools.findings.unknownCheckedOneByOne', {
+                count: scope.unknown,
+                formatted: scope.unknown.toLocaleString(),
+                defaultValue: '{{formatted}} are from an old scan and are checked one by one.',
+              })
             : '',
         ].filter(Boolean);
         const confirmed = await window.showConfirmDialog?.({
-          title: `Reorganize ${label}`,
+          title: t('tools.findings.reorganizeTitle', {
+            label,
+            defaultValue: 'Reorganize {{label}}',
+          }),
           message: [
-            `Move ${scope.same.toLocaleString()} files inside their own library folder?`,
+            t('tools.findings.moveInsideLibraryQuestion', {
+              count: scope.same,
+              formatted: scope.same.toLocaleString(),
+              defaultValue: 'Move {{formatted}} files inside their own library folder?',
+            }),
             ...same.map(line),
             ...(scope.cross
               ? [
-                  `${scope.cross.toLocaleString()} would move to another library. Those stay put unless you allow it next.`,
+                  t('tools.findings.crossLibraryPlanNote', {
+                    count: scope.cross,
+                    formatted: scope.cross.toLocaleString(),
+                    defaultValue:
+                      '{{formatted}} would move to another library. Those stay put unless you allow it next.',
+                  }),
                 ]
               : []),
             ...notes,
-            'Each file is checked against your settings right before it moves. Every move is recorded and the run can be undone in Tools > Path Mismatch Moves.',
+            t('tools.findings.eachFileCheckedNote', {
+              defaultValue:
+                'Each file is checked against your settings right before it moves. Every move is recorded and the run can be undone in Tools > Path Mismatch Moves.',
+            }),
           ].join('\n\n'),
-          confirmText: scope.same ? 'Move' : 'Next',
+          confirmText: scope.same
+            ? t('tools.findings.move', { defaultValue: 'Move' })
+            : t('tools.findings.next', { defaultValue: 'Next' }),
           destructive: true,
         });
         if (!confirmed) return;
         if (scope.cross) {
           const allow = await window.showConfirmDialog?.({
-            title: 'Move Between Libraries?',
+            title: t('tools.findings.moveBetweenLibrariesTitle', {
+              defaultValue: 'Move Between Libraries?',
+            }),
             message: [
-              `These ${scope.cross.toLocaleString()} files are in one library folder and the plan puts them in another:`,
+              t('tools.findings.crossLibraryFilesIntro', {
+                count: scope.cross,
+                formatted: scope.cross.toLocaleString(),
+                defaultValue:
+                  'These {{formatted}} files are in one library folder and the plan puts them in another:',
+              }),
               ...cross.map(line),
-              'Move them too? No keeps them where they are.',
+              t('tools.findings.moveThemTooNoKeeps', {
+                defaultValue: 'Move them too? No keeps them where they are.',
+              }),
             ].join('\n\n'),
-            confirmText: 'Move them too',
-            cancelText: 'Keep them',
+            confirmText: t('tools.findings.moveThemToo', { defaultValue: 'Move them too' }),
+            cancelText: t('tools.findings.keepThem', { defaultValue: 'Keep them' }),
             destructive: true,
           });
           if (allow) fixAction = 'cross_library';
@@ -1366,19 +1721,40 @@ export function FindingsSurface({
           severity: groupFilters.severity,
         });
         if (result.started) {
-          toast(`Fixing ${result.total} ${label.toLowerCase()} in the background…`, 'info');
+          toast(
+            t('tools.findings.fixingTypeInBackground', {
+              count: result.total,
+              label: lowerLabel,
+              defaultValue: 'Fixing {{count}} {{label}} in the background…',
+            }),
+            'info',
+          );
           watchBulkFixRun();
         } else if (result.already_running) {
-          toast('A bulk fix is already running — showing its progress', 'info');
+          toast(
+            t('tools.findings.bulkFixAlreadyRunning', {
+              defaultValue: 'A bulk fix is already running — showing its progress',
+            }),
+            'info',
+          );
           watchBulkFixRun();
         } else {
-          toast(result.error || 'Bulk fix failed to start', 'error');
+          toast(
+            result.error ||
+              t('tools.findings.bulkFixFailedToStart', {
+                defaultValue: 'Bulk fix failed to start',
+              }),
+            'error',
+          );
         }
       } catch {
-        toast('Error starting bulk fix', 'error');
+        toast(
+          t('tools.findings.errorStartingBulkFix', { defaultValue: 'Error starting bulk fix' }),
+          'error',
+        );
       }
     },
-    [groupFilters, prompts, refreshAll, video, watchBulkFixRun],
+    [groupFilters, prompts, refreshAll, t, video, watchBulkFixRun],
   );
 
   /** one typed phrase for the whole batch ('delete 14 titles'); the server
@@ -1388,39 +1764,75 @@ export function FindingsSurface({
     async (chosen: number[]) => {
       const phrase = shelfLifePhrase(chosen.length);
       const typed = await prompts.promptTypeToConfirm({
-        title: `Delete ${chosen.length.toLocaleString()} title${chosen.length === 1 ? '' : 's'}?`,
-        message:
-          'Each goes the way Delete Title does it: no profile gets it again, the folder goes to the recycle bin, and it is hidden from Discover.',
+        title: i18nT('tools.findings.deleteTitlesTitle', {
+          count: chosen.length,
+          formatted: chosen.length.toLocaleString(),
+          defaultValue_one: 'Delete {{formatted}} title?',
+          defaultValue_other: 'Delete {{formatted}} titles?',
+        }),
+        message: i18nT('tools.findings.deleteTitlesMessage', {
+          defaultValue:
+            'Each goes the way Delete Title does it: no profile gets it again, the folder goes to the recycle bin, and it is hidden from Discover.',
+        }),
         phrase,
-        confirmText: 'Delete',
+        confirmText: i18nT('common.action.delete', { defaultValue: 'Delete' }),
       });
       if (!typed) return;
       try {
         const result = await startShelfLifeDelete(chosen, typed);
         if (result.started) {
-          toast(`Deleting ${result.total} titles in the background…`, 'info');
+          toast(
+            t('tools.findings.deletingTitlesInBackground', {
+              count: result.total,
+              defaultValue: 'Deleting {{count}} titles in the background…',
+            }),
+            'info',
+          );
           watchBulkFixRun();
         } else if (result.already_running) {
-          toast('A bulk fix is already running — showing its progress', 'info');
+          toast(
+            t('tools.findings.bulkFixAlreadyRunning', {
+              defaultValue: 'A bulk fix is already running — showing its progress',
+            }),
+            'info',
+          );
           watchBulkFixRun();
         } else {
-          toast(result.error || 'Delete failed to start', 'error');
+          toast(
+            result.error ||
+              t('tools.findings.deleteFailedToStart', {
+                defaultValue: 'Delete failed to start',
+              }),
+            'error',
+          );
         }
       } catch {
-        toast('Error starting the delete', 'error');
+        toast(
+          t('tools.findings.errorStartingDelete', { defaultValue: 'Error starting the delete' }),
+          'error',
+        );
       }
       refreshAll();
     },
-    [prompts, refreshAll, watchBulkFixRun],
+    [prompts, refreshAll, t, watchBulkFixRun],
   );
 
   const dismissGroup = useCallback(
     async (group: FindingGroup, info: FindingTypeInfo | undefined) => {
       const label = info?.label || group.finding_type.replace(/_/g, ' ');
       const confirmed = await window.showConfirmDialog?.({
-        title: `Dismiss all ${label}`,
-        message: `Dismiss all ${group.pending.toLocaleString()} open ${label.toLowerCase()} findings? Dismissed findings are never raised again — you can bring one back from the Dismissed view.`,
-        confirmText: 'Dismiss all',
+        title: t('tools.findings.dismissAllTitle', {
+          label,
+          defaultValue: 'Dismiss all {{label}}',
+        }),
+        message: t('tools.findings.dismissAllMessage', {
+          count: group.pending,
+          formatted: group.pending.toLocaleString(),
+          label: label.toLowerCase(),
+          defaultValue:
+            'Dismiss all {{formatted}} open {{label}} findings? Dismissed findings are never raised again — you can bring one back from the Dismissed view.',
+        }),
+        confirmText: t('tools.findings.dismissAllConfirm', { defaultValue: 'Dismiss all' }),
         destructive: false,
       });
       if (!confirmed) return;
@@ -1428,16 +1840,26 @@ export function FindingsSurface({
         const result = await dismissFindingType(group.finding_type, groupFilters);
         toast(
           result.success
-            ? `Dismissed ${(result.updated || 0).toLocaleString()} findings`
-            : result.error || 'Failed to dismiss',
+            ? t('tools.findings.dismissedCountToast', {
+                count: result.updated || 0,
+                formatted: (result.updated || 0).toLocaleString(),
+                defaultValue: 'Dismissed {{formatted}} findings',
+              })
+            : result.error ||
+                t('tools.findings.failedToDismiss', { defaultValue: 'Failed to dismiss' }),
           result.success ? 'success' : 'error',
         );
         refreshAll();
       } catch {
-        toast('Error dismissing findings', 'error');
+        toast(
+          t('tools.findings.errorDismissingFindings', {
+            defaultValue: 'Error dismissing findings',
+          }),
+          'error',
+        );
       }
     },
-    [groupFilters, refreshAll],
+    [groupFilters, refreshAll, t],
   );
 
   /** Reopen all dismissed/resolved findings of one type — the bulk undo for
@@ -1447,9 +1869,18 @@ export function FindingsSurface({
       const label = info?.label || group.finding_type.replace(/_/g, ' ');
       const total = group.dismissed || 0;
       const confirmed = await window.showConfirmDialog?.({
-        title: `Reopen all ${label}`,
-        message: `Reopen ${total.toLocaleString()} dismissed ${label.toLowerCase()} findings? They will show as pending again.`,
-        confirmText: 'Reopen all',
+        title: t('tools.findings.reopenAllTitle', {
+          label,
+          defaultValue: 'Reopen all {{label}}',
+        }),
+        message: t('tools.findings.reopenAllMessage', {
+          count: total,
+          formatted: total.toLocaleString(),
+          label: label.toLowerCase(),
+          defaultValue:
+            'Reopen {{formatted}} dismissed {{label}} findings? They will show as pending again.',
+        }),
+        confirmText: t('tools.findings.reopenAllConfirm', { defaultValue: 'Reopen all' }),
         destructive: false,
       });
       if (!confirmed) return;
@@ -1460,15 +1891,28 @@ export function FindingsSurface({
           groupFilters.severity,
         );
         toast(
-          count > 0 ? `Reopened ${count.toLocaleString()} findings` : 'No findings to reopen',
+          count > 0
+            ? t('tools.findings.reopenedCountToast', {
+                count,
+                formatted: count.toLocaleString(),
+                defaultValue: 'Reopened {{formatted}} findings',
+              })
+            : t('tools.findings.noFindingsToReopen', { defaultValue: 'No findings to reopen' }),
           count > 0 ? 'success' : 'info',
         );
         refreshAll();
       } catch (e) {
-        toast(e instanceof Error ? e.message : 'Error reopening findings', 'error');
+        toast(
+          e instanceof Error
+            ? e.message
+            : t('tools.findings.errorReopeningFindings', {
+                defaultValue: 'Error reopening findings',
+              }),
+          'error',
+        );
       }
     },
-    [groupFilters, refreshAll],
+    [groupFilters, refreshAll, t],
   );
 
   const safeCount = useMemo(() => safeFixablePending(groups, typeInfo), [groups, typeInfo]);
@@ -1482,28 +1926,48 @@ export function FindingsSurface({
     // writes: one yes here can reach tens of thousands of files
     const plan = fixAllSafePlan(groups, typeInfo, video);
     const confirmed = await window.showConfirmDialog?.({
-      title: plan.chosen.length ? 'Fix all chosen findings?' : 'Fix all safe findings?',
+      title: plan.chosen.length
+        ? t('tools.findings.fixAllChosenTitle', { defaultValue: 'Fix all chosen findings?' })
+        : t('tools.findings.fixAllSafeTitle', { defaultValue: 'Fix all safe findings?' }),
       message: plan.message,
       confirmText: plan.confirmText,
-      cancelText: 'Not now',
+      cancelText: t('tools.findings.notNow', { defaultValue: 'Not now' }),
       destructive: false,
     });
     if (!confirmed) return;
     try {
       const result = await startBulkFix({ safeOnly: true });
       if (result.started) {
-        toast(`Fixing ${result.total} findings in the background…`, 'info');
+        toast(
+          t('tools.findings.fixingFindingsInBackground', {
+            count: result.total,
+            defaultValue: 'Fixing {{count}} findings in the background…',
+          }),
+          'info',
+        );
         watchBulkFixRun();
       } else if (result.already_running) {
-        toast('A bulk fix is already running — showing its progress', 'info');
+        toast(
+          t('tools.findings.bulkFixAlreadyRunning', {
+            defaultValue: 'A bulk fix is already running — showing its progress',
+          }),
+          'info',
+        );
         watchBulkFixRun();
       } else {
-        toast(result.error || 'Bulk fix failed to start', 'error');
+        toast(
+          result.error ||
+            t('tools.findings.bulkFixFailedToStart', { defaultValue: 'Bulk fix failed to start' }),
+          'error',
+        );
       }
     } catch {
-      toast('Error starting bulk fix', 'error');
+      toast(
+        t('tools.findings.errorStartingBulkFix', { defaultValue: 'Error starting bulk fix' }),
+        'error',
+      );
     }
-  }, [groups, typeInfo, video, watchBulkFixRun]);
+  }, [groups, t, typeInfo, video, watchBulkFixRun]);
 
   /** #2789: one type's Fix automatically switch. The catalog comes back
    *  whole, so the count, the button and the switch move together. */
@@ -1522,25 +1986,50 @@ export function FindingsSurface({
           : '';
         toast(
           on
-            ? `${label} now fixes itself with Fix all and the maintenance automation` +
+            ? t('tools.findings.autoFixOnToast', {
+                label,
+                defaultValue:
+                  '{{label}} now fixes itself with Fix all and the maintenance automation',
+              }) +
                 (oppositeWasOn
-                  ? `. ${otherLabel} stopped fixing itself: it goes the other way, and the two would undo each other`
+                  ? t('tools.findings.autoFixOppositeStopped', {
+                      otherLabel,
+                      defaultValue:
+                        '. {{otherLabel}} stopped fixing itself: it goes the other way, and the two would undo each other',
+                    })
                   : '')
-            : `${label} now waits for you`,
+            : t('tools.findings.autoFixOffToast', {
+                label,
+                defaultValue: '{{label}} now waits for you',
+              }),
           'success',
         );
       } catch (e) {
-        toast(e instanceof Error ? e.message : 'Could not change Fix automatically', 'error');
+        toast(
+          e instanceof Error
+            ? e.message
+            : t('tools.findings.couldNotChangeAutoFix', {
+                defaultValue: 'Could not change Fix automatically',
+              }),
+          'error',
+        );
       }
     },
-    [typeMap],
+    [t, typeMap],
   );
 
   /** `clearRepairFindings` — deletes rows outright, filter-scoped. */
   const clearAll = useCallback(async () => {
     const needle = query.trim();
-    const scopeLabel = jobFilter ? jobLabel(jobFilter) : 'all jobs';
-    const statusLabel = statusFilter ? ` (${statusFilter})` : '';
+    const scopeLabel = jobFilter
+      ? jobLabel(jobFilter)
+      : t('tools.findings.allJobs', { defaultValue: 'all jobs' });
+    const statusLabel = statusFilter
+      ? t('tools.findings.clearFilterStatusSuffix', {
+          status: statusFilter,
+          defaultValue: ' ({{status}})',
+        })
+      : '';
     // Spell out EVERY filter being applied. The button deletes rows for good,
     // and its old message named only the job and status — so a user who had
     // narrowed by severity or search read a prompt describing a far wider
@@ -1549,20 +2038,48 @@ export function FindingsSurface({
     // (review 5 W3-TT-2)
     const drillType = activeDrill ? typeInfo(listType)?.label || listType.replace(/_/g, ' ') : '';
     const extra = [
-      severityFilter ? `severity ${severityFilter}` : '',
-      needle ? `matching "${needle}"` : '',
-      activeDrill ? `${drillType} only` : '',
+      severityFilter
+        ? t('tools.findings.clearFilterSeverity', {
+            severity: severityFilter,
+            defaultValue: 'severity {{severity}}',
+          })
+        : '',
+      needle
+        ? t('tools.findings.clearFilterMatching', {
+            query: needle,
+            defaultValue: 'matching "{{query}}"',
+          })
+        : '',
+      activeDrill
+        ? t('tools.findings.clearFilterTypeOnly', {
+            type: drillType,
+            defaultValue: '{{type}} only',
+          })
+        : '',
       activeDrill
         ? activeDrill.groupBy === 'album'
-          ? `on "${activeDrill.album}" by ${activeDrill.artist}`
-          : `by ${activeDrill.artist}`
+          ? t('tools.findings.clearFilterAlbumByArtist', {
+              album: activeDrill.album,
+              artist: activeDrill.artist,
+              defaultValue: 'on "{{album}}" by {{artist}}',
+            })
+          : t('tools.findings.clearFilterByArtist', {
+              artist: activeDrill.artist,
+              defaultValue: 'by {{artist}}',
+            })
         : '',
     ].filter(Boolean);
     const extraLabel = extra.length ? `, ${extra.join(', ')}` : '';
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Clear Findings',
-      message: `Delete all findings for ${scopeLabel}${statusLabel}${extraLabel}? This cannot be undone.`,
-      confirmText: 'Clear',
+      title: t('tools.findings.clearFindingsTitle', { defaultValue: 'Clear Findings' }),
+      message: t('tools.findings.clearFindingsMessage', {
+        scope: scopeLabel,
+        status: statusLabel,
+        extra: extraLabel,
+        defaultValue:
+          'Delete all findings for {{scope}}{{status}}{{extra}}? This cannot be undone.',
+      }),
+      confirmText: t('tools.findings.clearConfirm', { defaultValue: 'Clear' }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -1577,13 +2094,22 @@ export function FindingsSurface({
       });
       toast(
         result.success
-          ? `Cleared ${result.deleted} findings`
-          : result.error || 'Failed to clear findings',
+          ? t('tools.findings.clearedCountToast', {
+              count: result.deleted || 0,
+              defaultValue: 'Cleared {{count}} findings',
+            })
+          : result.error ||
+              t('tools.findings.failedToClearFindings', {
+                defaultValue: 'Failed to clear findings',
+              }),
         result.success ? 'success' : 'error',
       );
       refreshAll();
     } catch {
-      toast('Error clearing findings', 'error');
+      toast(
+        t('tools.findings.errorClearingFindings', { defaultValue: 'Error clearing findings' }),
+        'error',
+      );
     }
   }, [
     activeDrill,
@@ -1594,6 +2120,7 @@ export function FindingsSurface({
     refreshAll,
     severityFilter,
     statusFilter,
+    t,
     typeInfo,
   ]);
 
@@ -1720,7 +2247,10 @@ export function FindingsSurface({
     (counts?.auto_fixed || 0) > 0
       ? [
           ...STATUS_SEGMENTS.slice(0, 3),
-          { value: 'auto_fixed', label: 'Auto-fixed' },
+          {
+            value: 'auto_fixed',
+            label: t('tools.findings.statusSegments.autoFixed', { defaultValue: 'Auto-fixed' }),
+          },
           STATUS_SEGMENTS[3],
         ]
       : STATUS_SEGMENTS;
@@ -1734,7 +2264,11 @@ export function FindingsSurface({
   const bulkRunBar = bulkRun?.running ? (
     <div className="repair-findings-bulk running" id="repair-findings-bulk">
       <span className="repair-bulk-count" id="repair-bulk-count">
-        Fixing {bulkRun.done} / {bulkRun.total}&hellip;
+        {t('tools.findings.bulkCountProgress', {
+          done: bulkRun.done,
+          total: bulkRun.total,
+          defaultValue: 'Fixing {{done}} / {{total}}…',
+        })}
         {bulkRun.waiting ? ` ${bulkRun.waiting}.` : ''}
       </span>
       <button
@@ -1742,10 +2276,15 @@ export function FindingsSurface({
         type="button"
         onClick={() => {
           stopBulkFix();
-          toast('Stopping after the current fix...', 'info');
+          toast(
+            t('tools.findings.stoppingAfterCurrentFix', {
+              defaultValue: 'Stopping after the current fix...',
+            }),
+            'info',
+          );
         }}
       >
-        Stop
+        {t('tools.findings.stopButton', { defaultValue: 'Stop' })}
       </button>
     </div>
   ) : null;
@@ -1762,14 +2301,12 @@ export function FindingsSurface({
      album card and mean nothing. */
   const viewSwitch =
     openType && !video ? (
-      <div className="repair-view-switch" role="group" aria-label="Group findings by">
-        {(
-          [
-            ['list', 'List'],
-            ['album', 'Albums'],
-            ['artist', 'Artists'],
-          ] as const
-        ).map(([value, label]) => (
+      <div
+        className="repair-view-switch"
+        role="group"
+        aria-label={t('tools.findings.groupFindingsByAria', { defaultValue: 'Group findings by' })}
+      >
+        {(['list', 'album', 'artist'] as const).map((value) => (
           <button
             type="button"
             key={value}
@@ -1780,7 +2317,11 @@ export function FindingsSurface({
               setPage(0);
             }}
           >
-            {label}
+            {value === 'list'
+              ? t('tools.findings.viewList', { defaultValue: 'List' })
+              : value === 'album'
+                ? t('tools.findings.viewAlbums', { defaultValue: 'Albums' })
+                : t('tools.findings.viewArtists', { defaultValue: 'Artists' })}
           </button>
         ))}
       </div>
@@ -1803,7 +2344,10 @@ export function FindingsSurface({
           const identity = groupIdentity(group);
           if (!identity) {
             toast(
-              'This card has no artist or album name, so its findings can’t be listed alone',
+              t('tools.findings.cardNoAlbumIdentity', {
+                defaultValue:
+                  'This card has no artist or album name, so its findings can’t be listed alone',
+              }),
               'info',
             );
             return;
@@ -1820,19 +2364,24 @@ export function FindingsSurface({
       <span className="repair-drill-chip-label">
         {activeDrill.groupBy === 'album' ? (
           <>
-            <b>{activeDrill.album}</b> by {activeDrill.artist}
+            <b>{activeDrill.album}</b> {t('tools.findings.drillBy', { defaultValue: 'by' })}{' '}
+            {activeDrill.artist}
           </>
         ) : (
           <>
-            by <b>{activeDrill.artist}</b>
+            {t('tools.findings.drillBy', { defaultValue: 'by' })} <b>{activeDrill.artist}</b>
           </>
         )}
       </span>
       <button
         type="button"
         className="repair-drill-chip-clear"
-        aria-label="Show every finding of this type again"
-        title="Show every finding of this type again"
+        aria-label={t('tools.findings.clearDrillLabel', {
+          defaultValue: 'Show every finding of this type again',
+        })}
+        title={t('tools.findings.clearDrillLabel', {
+          defaultValue: 'Show every finding of this type again',
+        })}
         onClick={() => {
           setDrill(null);
           setPage(0);
@@ -1862,20 +2411,25 @@ export function FindingsSurface({
                 type="button"
                 onClick={() => void bulkFix()}
               >
-                Fix Selected
+                {t('tools.findings.fixSelectedButton', { defaultValue: 'Fix Selected' })}
               </button>
               <button
                 className="btn btn--sm btn--secondary"
                 type="button"
                 onClick={() => void bulkDismiss()}
               >
-                Dismiss Selected
+                {t('tools.findings.dismissSelectedButton', { defaultValue: 'Dismiss Selected' })}
               </button>
             </div>
           ) : null}
 
           <div className="repair-list-controls">
-            <label className="repair-select-all" title="Select all on this page">
+            <label
+              className="repair-select-all"
+              title={t('tools.findings.selectAllOnPage', {
+                defaultValue: 'Select all on this page',
+              })}
+            >
               <input
                 type="checkbox"
                 id="repair-select-all-cb"
@@ -1885,11 +2439,13 @@ export function FindingsSurface({
                 }}
                 onChange={(event) => toggleSelectAll(event.target.checked)}
               />
-              <span>Select all on this page</span>
+              <span>
+                {t('tools.findings.selectAllOnPage', { defaultValue: 'Select all on this page' })}
+              </span>
             </label>
             <select
               id="repair-findings-sort"
-              title="Sort"
+              title={t('tools.findings.sortTitle', { defaultValue: 'Sort' })}
               value={sort}
               onChange={(event) => {
                 setSort(event.target.value);
@@ -1909,33 +2465,46 @@ export function FindingsSurface({
             </select>
             <select
               id="repair-page-size-select"
-              title="Findings per page"
+              title={t('tools.findings.findingsPerPageTitle', {
+                defaultValue: 'Findings per page',
+              })}
               value={String(pageSize)}
               onChange={(event) => changePageSize(event.target.value)}
             >
               {REPAIR_PAGE_SIZE_OPTIONS.map((size) => (
                 <option value={String(size)} key={size}>
-                  {size} / page
+                  {t('tools.findings.perPageOption', { size, defaultValue: '{{size}} / page' })}
                 </option>
               ))}
             </select>
             <span className="repair-kb-hint" aria-hidden="true">
               <kbd>j</kbd>
-              <kbd>k</kbd> move · <kbd>x</kbd> select · <kbd>f</kbd> fix · <kbd>d</kbd> dismiss ·{' '}
-              <kbd>z</kbd> undo
+              <kbd>k</kbd> {t('tools.findings.kbMove', { defaultValue: 'move' })} · <kbd>x</kbd>{' '}
+              {t('tools.findings.kbSelect', { defaultValue: 'select' })} · <kbd>f</kbd>{' '}
+              {t('tools.findings.kbFix', { defaultValue: 'fix' })} · <kbd>d</kbd>{' '}
+              {t('tools.findings.kbDismiss', { defaultValue: 'dismiss' })} · <kbd>z</kbd>{' '}
+              {t('tools.findings.kbUndo', { defaultValue: 'undo' })}
             </span>
           </div>
 
           <div className="repair-findings-list" id="repair-findings-list">
             {loadError !== null ? (
               <div className="repair-empty">
-                Error loading findings
+                {t('tools.findings.errorLoadingFindings', {
+                  defaultValue: 'Error loading findings',
+                })}
                 <div style={{ marginTop: 6, fontSize: 12, opacity: 0.75 }}>{loadError}</div>
               </div>
             ) : items === null ? (
-              <div className="repair-loading">Loading findings...</div>
+              <div className="repair-loading">
+                {t('tools.findings.loadingFindings', { defaultValue: 'Loading findings...' })}
+              </div>
             ) : items.length === 0 ? (
-              <div className="repair-empty">Nothing here matches your filters.</div>
+              <div className="repair-empty">
+                {t('tools.findings.nothingMatchesFilters', {
+                  defaultValue: 'Nothing here matches your filters.',
+                })}
+              </div>
             ) : (
               items.map((finding, index) => (
                 <FindingCard
@@ -2017,7 +2586,13 @@ export function FindingsSurface({
                     &rarr;
                   </button>
                 ) : null}
-                <span className="repair-page-info">{total.toLocaleString()} total</span>
+                <span className="repair-page-info">
+                  {t('tools.findings.totalCount', {
+                    count: total,
+                    formatted: total.toLocaleString(),
+                    defaultValue: '{{formatted}} total',
+                  })}
+                </span>
               </>
             ) : null}
           </div>
@@ -2055,12 +2630,20 @@ export function FindingsSurface({
               ~320-line failed-MB-lookups manager. */}
           <div className="repair-cache-health-bar" onClick={() => window.openCacheHealthModal?.()}>
             <span className={`repair-cache-health-dot ${cacheHealthScore(cacheHealth)}`} />
-            <span className="repair-cache-health-title">Metadata Cache</span>
-            <span className="repair-cache-health-summary">
-              {(cacheHealth.total_entities || 0).toLocaleString()} entities ·{' '}
-              {cacheHealthLabel(cacheHealthScore(cacheHealth))}
+            <span className="repair-cache-health-title">
+              {t('tools.findings.metadataCacheTitle', { defaultValue: 'Metadata Cache' })}
             </span>
-            <span className="repair-cache-health-action">View Details ›</span>
+            <span className="repair-cache-health-summary">
+              {t('tools.findings.cacheEntities', {
+                count: cacheHealth.total_entities || 0,
+                formatted: (cacheHealth.total_entities || 0).toLocaleString(),
+                defaultValue: '{{formatted}} entities',
+              })}{' '}
+              · {cacheHealthLabel(cacheHealthScore(cacheHealth))}
+            </span>
+            <span className="repair-cache-health-action">
+              {t('tools.findings.viewDetails', { defaultValue: 'View Details ›' })}
+            </span>
           </div>
         </div>
       ) : null}
@@ -2068,7 +2651,11 @@ export function FindingsSurface({
       {/* The section anchor lands here rather than on the inbox: the toolbar
           is always present, and the inbox is not (a search replaces it). */}
       <div className="repair-findings-toolbar" id="repair-section-findings">
-        <div className="repair-status-segments" role="group" aria-label="Finding status">
+        <div
+          className="repair-status-segments"
+          role="group"
+          aria-label={t('tools.findings.findingStatusAria', { defaultValue: 'Finding status' })}
+        >
           {statusSegments.map((segment) => {
             const count = statusCount(segment.value);
             return (
@@ -2094,7 +2681,9 @@ export function FindingsSurface({
           type="search"
           className="repair-findings-search"
           id="repair-findings-search"
-          placeholder="Search titles and paths…"
+          placeholder={t('tools.findings.searchPlaceholder', {
+            defaultValue: 'Search titles and paths…',
+          })}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -2105,7 +2694,11 @@ export function FindingsSurface({
         {/* inside one type the question is how to group ITS rows (the List /
             Albums / Artists switch below), not which view of everything */}
         {focused ? null : (
-          <div className="repair-view-mode-tabs" role="tablist" aria-label="Findings View Mode">
+          <div
+            className="repair-view-mode-tabs"
+            role="tablist"
+            aria-label={t('tools.findings.viewModeAria', { defaultValue: 'Findings View Mode' })}
+          >
             {/* issue types first: it's the view that holds every finding */}
             <button
               type="button"
@@ -2114,7 +2707,7 @@ export function FindingsSurface({
               className={`repair-view-mode-tab${viewMode === 'inbox' ? ' active' : ''}`}
               onClick={() => changeViewMode('inbox')}
             >
-              Issue types
+              {t('tools.findings.viewIssueTypes', { defaultValue: 'Issue types' })}
             </button>
             {video ? null : (
               <button
@@ -2124,7 +2717,7 @@ export function FindingsSurface({
                 className={`repair-view-mode-tab${viewMode === 'albums' ? ' active' : ''}`}
                 onClick={() => changeViewMode('albums')}
               >
-                Albums
+                {t('tools.findings.viewAlbums', { defaultValue: 'Albums' })}
               </button>
             )}
             <button
@@ -2134,7 +2727,7 @@ export function FindingsSurface({
               className={`repair-view-mode-tab${viewMode === 'table' ? ' active' : ''}`}
               onClick={() => changeViewMode('table')}
             >
-              Flat list
+              {t('tools.findings.viewFlatList', { defaultValue: 'Flat list' })}
             </button>
           </div>
         )}
@@ -2148,7 +2741,9 @@ export function FindingsSurface({
               setPage(0);
             }}
           >
-            <option value="">All findings</option>
+            <option value="">
+              {t('tools.findings.filterAllFindings', { defaultValue: 'All findings' })}
+            </option>
             {jobOptions.map((option) => (
               <option value={option.value} key={option.value}>
                 {option.label}
@@ -2163,13 +2758,21 @@ export function FindingsSurface({
               setPage(0);
             }}
           >
-            <option value="">All Severity</option>
+            <option value="">
+              {t('tools.findings.filterAllSeverity', { defaultValue: 'All Severity' })}
+            </option>
             {/* `error` is what the corruption detector emits — the most urgent
                 findings in the system, and they had no filter at all. Labelled
                 Critical because that is the word the rest of the UI uses. */}
-            <option value="error">Critical</option>
-            <option value="warning">Warning</option>
-            <option value="info">Info</option>
+            <option value="error">
+              {t('tools.findings.severityCritical', { defaultValue: 'Critical' })}
+            </option>
+            <option value="warning">
+              {t('tools.findings.severityWarning', { defaultValue: 'Warning' })}
+            </option>
+            <option value="info">
+              {t('tools.findings.severityInfo', { defaultValue: 'Info' })}
+            </option>
           </select>
         </div>
 
@@ -2179,10 +2782,13 @@ export function FindingsSurface({
         <button
           className="repair-clear-btn"
           type="button"
-          title="Delete the findings these filters match. The next scan can raise them again. Dismiss is the one that remembers."
+          title={t('tools.findings.deleteMatchingTitle', {
+            defaultValue:
+              'Delete the findings these filters match. The next scan can raise them again. Dismiss is the one that remembers.',
+          })}
           onClick={() => void clearAll()}
         >
-          Delete matching…
+          {t('tools.findings.deleteMatchingButton', { defaultValue: 'Delete matching…' })}
         </button>
       </div>
 
@@ -2210,11 +2816,17 @@ export function FindingsSurface({
             <div className="repair-albums-uncovered" role="note">
               <span>
                 <strong>{albumsUncovered.toLocaleString()}</strong>{' '}
-                {albumsUncovered === 1 ? 'finding isn’t' : 'findings aren’t'} about an album, so
-                {albumsUncovered === 1 ? ' it isn’t' : ' they aren’t'} in this grid.
+                {t('tools.findings.albumsUncoveredNote', {
+                  count: albumsUncovered,
+                  defaultValue_one: 'finding isn’t about an album, so it isn’t in this grid.',
+                  defaultValue_other:
+                    'findings aren’t about an album, so they aren’t in this grid.',
+                })}
               </span>
               <button type="button" onClick={() => changeViewMode('inbox')}>
-                See every finding by issue type
+                {t('tools.findings.seeEveryFindingByType', {
+                  defaultValue: 'See every finding by issue type',
+                })}
               </button>
             </div>
           ) : null}
@@ -2235,8 +2847,13 @@ export function FindingsSurface({
       ) : searching ? (
         <>
           <div className="repair-search-note">
-            Searching every finding for <b>{query.trim()}</b> — clear the search to go back to
-            groups.
+            {t('tools.findings.searchNoteLead', {
+              defaultValue: 'Searching every finding for',
+            })}{' '}
+            <b>{query.trim()}</b>{' '}
+            {t('tools.findings.searchNoteTail', {
+              defaultValue: '— clear the search to go back to groups.',
+            })}
           </div>
           {findingList}
         </>
@@ -2265,14 +2882,20 @@ export function FindingsSurface({
       {viewMode === 'inbox' && !searching && !focused && !video ? (
         <section className="repair-shelf">
           <div className="tools-section-head">
-            <h3 className="tools-section-title">Albums with findings</h3>
-            <span className="tools-section-blurb">Open one to work on it track by track.</span>
+            <h3 className="tools-section-title">
+              {t('tools.findings.albumsWithFindings', { defaultValue: 'Albums with findings' })}
+            </h3>
+            <span className="tools-section-blurb">
+              {t('tools.findings.albumsWithFindingsBlurb', {
+                defaultValue: 'Open one to work on it track by track.',
+              })}
+            </span>
             <button
               type="button"
               className="repair-shelf-all"
               onClick={() => changeViewMode('albums')}
             >
-              See all
+              {t('tools.findings.seeAll', { defaultValue: 'See all' })}
             </button>
           </div>
           <FindingsAlbumGrid
@@ -2387,12 +3010,12 @@ export function FindingsSurface({
         <div className="repair-undo-bar" role="status" aria-live="polite">
           <span className="repair-undo-text">{undo.label}</span>
           <button type="button" className="repair-undo-btn" onClick={() => void runUndo()}>
-            Undo
+            {t('common.action.undo', { defaultValue: 'Undo' })}
           </button>
           <button
             type="button"
             className="repair-undo-close"
-            aria-label="Close"
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
             onClick={() => setUndo(null)}
           >
             &times;
@@ -2465,6 +3088,7 @@ function FindingCard({
   /** something changed the finding outside a fix (a cover picked for it) */
   onChanged?: () => void;
 }) {
+  const { t } = useTranslation();
   const details = finding.details || {};
   const filePath = findingFilePath(finding);
   const statusBadge = findingStatusBadge(finding.status, finding.user_action);
@@ -2472,6 +3096,14 @@ function FindingCard({
   const age = formatCacheAge(finding.created_at);
   const copy = describeFinding(finding, fixLabel);
   const needsYou = finding.status === 'pending' ? needsYouLine(finding) : null;
+  const entityName =
+    finding.entity_type || t('tools.findings.entityFallback', { defaultValue: 'item' });
+  const fixLabelIsDownload =
+    Boolean(fixLabel?.toLowerCase().includes('download')) ||
+    fixLabel ===
+      i18nT('tools.core.fixLabels.deadFile', { defaultValue: 'Re-download or remove' }) ||
+    fixLabel === i18nT('tools.core.fixLabels.shortPreviewTrack', { defaultValue: 'Re-download' }) ||
+    fixLabel === i18nT('tools.core.fixLabels.fakeLossless', { defaultValue: 'Re-download' });
 
   return (
     <div
@@ -2487,7 +3119,10 @@ function FindingCard({
           <input
             type="checkbox"
             checked={selected}
-            aria-label={`Select ${finding.title}`}
+            aria-label={t('tools.findings.selectFindingAria', {
+              title: finding.title,
+              defaultValue: 'Select {{title}}',
+            })}
             onChange={(event) => onToggleSelect(finding.id, event.target.checked)}
           />
         </div>
@@ -2520,23 +3155,33 @@ function FindingCard({
             ) : null}
             {needsYou ? (
               <span className="repair-finding-status-badge needs-you" title={needsYou}>
-                Needs you
+                {t('tools.findings.needsYouBadge', { defaultValue: 'Needs you' })}
               </span>
             ) : null}
             {finding.locked && finding.status === 'pending' ? (
               <span
                 className="repair-finding-status-badge locked"
-                title={`This ${finding.locked.entity_type} is reviewed and locked. Fix all leaves it alone. The button on this row still works.`}
+                title={t('tools.findings.lockedTitle', {
+                  entity:
+                    finding.locked.entity_type === 'artist'
+                      ? t('tools.findings.lockedEntityArtist', { defaultValue: 'artist' })
+                      : t('tools.findings.lockedEntityAlbum', { defaultValue: 'album' }),
+                  defaultValue:
+                    'This {{entity}} is reviewed and locked. Fix all leaves it alone. The button on this row still works.',
+                })}
               >
-                Locked
+                {t('tools.findings.lockedBadge', { defaultValue: 'Locked' })}
               </span>
             ) : null}
             {finding.status === 'pending' && finding.details?.needs_confirmation ? (
               <span
                 className="repair-finding-status-badge locked"
-                title="No provider confirms this. Fix all leaves it alone. The button on this row still works."
+                title={t('tools.findings.needsConfirmationTitle', {
+                  defaultValue:
+                    'No provider confirms this. Fix all leaves it alone. The button on this row still works.',
+                })}
               >
-                Check it
+                {t('tools.findings.checkItBadge', { defaultValue: 'Check it' })}
               </span>
             ) : null}
           </div>
@@ -2546,7 +3191,7 @@ function FindingCard({
         {/* what is wrong, as a sentence, in the middle of the row where a wide
             screen used to leave a gap */}
         <div className="repair-finding-desc">{copy.problem}</div>
-        <span className="repair-finding-age">{age === '—' ? '' : age === 'now' ? 'now' : age}</span>
+        <span className="repair-finding-age">{age === '—' ? '' : age}</span>
         {/* This wrapper swallows clicks so the row toggle doesn't undo them. */}
         <div className="repair-finding-actions" onClick={(event) => event.stopPropagation()}>
           {finding.status === 'pending' ? (
@@ -2555,11 +3200,16 @@ function FindingCard({
                 <button
                   className="repair-finding-btn keep"
                   type="button"
-                  title="Keep it. Shelf Life won't flag it again while it's kept"
-                  aria-label={`Keep ${finding.title}`}
+                  title={t('tools.findings.keepShelfLifeHint', {
+                    defaultValue: "Keep it. Shelf Life won't flag it again while it's kept",
+                  })}
+                  aria-label={t('tools.findings.keepFindingAria', {
+                    title: finding.title,
+                    defaultValue: 'Keep {{title}}',
+                  })}
                   onClick={() => void onKeep(finding)}
                 >
-                  Keep
+                  {t('tools.findings.keepTitleButton', { defaultValue: 'Keep' })}
                 </button>
               ) : null}
               {fixLabel ? (
@@ -2571,8 +3221,7 @@ function FindingCard({
                   onClick={() => {
                     if (
                       !video &&
-                      (MUSIC_REDOWNLOAD_TYPES.has(finding.finding_type) ||
-                        Boolean(fixLabel?.toLowerCase().includes('download'))) &&
+                      (MUSIC_REDOWNLOAD_TYPES.has(finding.finding_type) || fixLabelIsDownload) &&
                       onInspectRedownload &&
                       findingRedownloadTrackId(finding)
                     ) {
@@ -2592,29 +3241,43 @@ function FindingCard({
                 <button
                   className="repair-finding-btn alt"
                   type="button"
-                  title="Take this track out of your library. Nothing is downloaded."
+                  title={t('tools.findings.removeTrackTitle', {
+                    defaultValue: 'Take this track out of your library. Nothing is downloaded.',
+                  })}
                   disabled={fixing}
                   onClick={() => {
                     // the row comes off the library for good, so it asks once
                     void (async () => {
                       const confirmed = await window.showConfirmDialog?.({
-                        title: 'Remove from library',
-                        message: `Take "${copy.title}" out of your library? Its file is already gone, and nothing is downloaded.`,
-                        confirmText: 'Remove',
+                        title: t('tools.findings.removeFromLibraryTitle', {
+                          defaultValue: 'Remove from library',
+                        }),
+                        message: t('tools.findings.removeFromLibraryMessage', {
+                          title: copy.title,
+                          defaultValue:
+                            'Take "{{title}}" out of your library? Its file is already gone, and nothing is downloaded.',
+                        }),
+                        confirmText: t('tools.findings.remove', { defaultValue: 'Remove' }),
                         destructive: true,
                       });
                       if (confirmed) await onFix(finding, 'remove');
                     })();
                   }}
                 >
-                  Remove
+                  {t('tools.findings.remove', { defaultValue: 'Remove' })}
                 </button>
               ) : null}
               <button
                 className="repair-finding-btn dismiss"
                 type="button"
-                title="Dismiss. It won't be raised again (you can undo, or reopen it later)"
-                aria-label={`Dismiss ${finding.title}`}
+                title={t('tools.findings.dismissButtonTitle', {
+                  defaultValue:
+                    "Dismiss. It won't be raised again (you can undo, or reopen it later)",
+                })}
+                aria-label={t('tools.findings.dismissFindingAria', {
+                  title: finding.title,
+                  defaultValue: 'Dismiss {{title}}',
+                })}
                 onClick={() => void onDismiss(finding.id)}
               >
                 <svg
@@ -2638,17 +3301,23 @@ function FindingCard({
             <button
               className="repair-finding-btn reopen"
               type="button"
-              title="Reopen — put this finding back in the open list"
+              title={t('tools.findings.reopenFindingTitle', {
+                defaultValue: 'Reopen — put this finding back in the open list',
+              })}
               onClick={() => void onReopen(finding.id)}
             >
-              Reopen
+              {t('tools.findings.reopenButton', { defaultValue: 'Reopen' })}
             </button>
           )}
           <button
             className={`repair-finding-expand-btn${expanded ? ' open' : ''}`}
             type="button"
             data-finding={finding.id}
-            title={expanded ? 'Hide details' : 'Details'}
+            title={
+              expanded
+                ? t('tools.findings.hideDetailsTitle', { defaultValue: 'Hide details' })
+                : t('tools.findings.detailsTitle', { defaultValue: 'Details' })
+            }
             aria-expanded={expanded}
             onClick={(event) => {
               // This chevron was decorative — the row body was the only way to
@@ -2678,7 +3347,9 @@ function FindingCard({
         // the row's own fix button is the way to try again; a second button
         // here said the same thing in different words
         <div className="repair-finding-error-banner" role="note">
-          <span className="repair-finding-error-title">Last try failed</span>
+          <span className="repair-finding-error-title">
+            {t('tools.findings.lastTryFailed', { defaultValue: 'Last try failed' })}
+          </span>
           <span className="repair-finding-error-text">{finding.last_error}</span>
           {/* an error that says "use Re-identify" opens it right here. it used
               to send you to a menu on another page (#2043) */}
@@ -2688,7 +3359,7 @@ function FindingCard({
               className="repair-finding-btn undo"
               onClick={() => onReidentify(finding)}
             >
-              Re-identify…
+              {t('tools.findings.reidentifyButton', { defaultValue: 'Re-identify…' })}
             </button>
           ) : null}
         </div>
@@ -2733,7 +3404,11 @@ function FindingCard({
                 <span
                   title={
                     finding.entity_id
-                      ? `${finding.entity_type || 'item'} ${finding.entity_id}`
+                      ? t('tools.findings.entityTooltip', {
+                          entity: entityName,
+                          id: finding.entity_id,
+                          defaultValue: '{{entity}} {{id}}',
+                        })
                       : undefined
                   }
                 >
@@ -2741,7 +3416,14 @@ function FindingCard({
                 </span>
                 <span>&middot;</span>
                 <span>
-                  {age === 'now' ? 'found just now' : age === '—' ? 'found' : `found ${age} ago`}
+                  {age === i18nT('tools.core.age.now', { defaultValue: 'now' })
+                    ? t('tools.findings.foundJustNow', { defaultValue: 'found just now' })
+                    : age === '—'
+                      ? t('tools.findings.foundUnknown', { defaultValue: 'found' })
+                      : t('tools.findings.foundAgo', {
+                          age,
+                          defaultValue: 'found {{age}} ago',
+                        })}
                 </span>
               </div>
             </div>

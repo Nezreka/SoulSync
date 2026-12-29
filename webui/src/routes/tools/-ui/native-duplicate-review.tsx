@@ -10,6 +10,8 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { KeepBestPreview } from '../-tools.api';
 import type { RepairFinding } from '../-tools.types';
 
@@ -44,6 +46,7 @@ export function NativeDuplicateReview({
   media: ReactNode;
   renderPlay: (copy: DuplicateCopy) => ReactNode;
 }) {
+  const { t } = useTranslation();
   const [confirmedRecording, setConfirmedRecording] = useState(false);
   // null follows the job setting until the box is touched
   const [move, setMove] = useState<boolean | null>(null);
@@ -88,14 +91,22 @@ export function NativeDuplicateReview({
   };
 
   if (!valid) {
-    return <p>This duplicate review needs a fresh native scan before it can be applied.</p>;
+    return (
+      <p>
+        {t('tools.dupeReview.stale', {
+          defaultValue: 'This duplicate review needs a fresh native scan before it can be applied.',
+        })}
+      </p>
+    );
   }
   return (
     <>
       {media}
       <p>
-        Compare the copies, then keep a file. Redundant copies move to recoverable quarantine;
-        protected files stay.
+        {t('tools.dupeReview.intro', {
+          defaultValue:
+            'Compare the copies, then keep a file. Redundant copies move to recoverable quarantine; protected files stay.',
+        })}
       </p>
       {needsConfirmation ? (
         <label>
@@ -104,7 +115,9 @@ export function NativeDuplicateReview({
             checked={confirmedRecording}
             onChange={(event) => setConfirmedRecording(event.target.checked)}
           />{' '}
-          I confirm these files contain the same recording
+          {t('tools.dupeReview.confirmRecording', {
+            defaultValue: 'I confirm these files contain the same recording',
+          })}
         </label>
       ) : null}
       {anyPlaylists ? (
@@ -114,10 +127,14 @@ export function NativeDuplicateReview({
             checked={moving}
             onChange={(event) => setMove(event.target.checked)}
           />{' '}
-          Move playlist entries to the kept copy
+          {t('tools.dupeReview.movePlaylistEntries', {
+            defaultValue: 'Move playlist entries to the kept copy',
+          })}
           <span className="repair-duplicate-move-note">
-            A removed copy&apos;s entry in a playlist the kept copy is not in is pointed at the kept
-            copy instead, in the same place. Smart playlists are never changed.
+            {t('tools.dupeReview.movePlaylistNote', {
+              defaultValue:
+                "A removed copy's entry in a playlist the kept copy is not in is pointed at the kept copy instead, in the same place. Smart playlists are never changed.",
+            })}
           </span>
         </label>
       ) : null}
@@ -130,6 +147,8 @@ export function NativeDuplicateReview({
           const protectedReasons = row ? row.protected_reasons : track.protected_reasons || [];
           const protectedCopy = row ? row.action === 'protected' : protectedReasons.length > 0;
           const notes = row ? copyPlaylistNotes(row) : [];
+          const albumName =
+            track.album || t('tools.dupeReview.unknown', { defaultValue: 'Unknown' });
           return (
             <div
               className={`repair-detail-subitem ${isBest ? 'best' : protectedCopy ? 'protected' : 'removable'}`}
@@ -142,12 +161,23 @@ export function NativeDuplicateReview({
                       isBest || protectedCopy ? 'repair-keep-badge' : 'repair-remove-badge'
                     }
                   >
-                    {isBest ? 'KEEP' : protectedCopy ? 'PROTECTED' : 'QUARANTINE'}
+                    {isBest
+                      ? t('tools.dupeReview.badgeKeep', { defaultValue: 'KEEP' })
+                      : protectedCopy
+                        ? t('tools.dupeReview.badgeProtected', { defaultValue: 'PROTECTED' })
+                        : t('tools.dupeReview.badgeQuarantine', { defaultValue: 'QUARANTINE' })}
                   </span>{' '}
-                  {track.title || ''} by {track.artist || ''}
+                  {t('tools.dupeReview.titleBy', {
+                    title: track.title || '',
+                    artist: track.artist || '',
+                    defaultValue: '{{title}} by {{artist}}',
+                  })}
                 </strong>
                 <span>
-                  Album: {track.album || 'Unknown'}
+                  {t('tools.dupeReview.album', {
+                    album: albumName,
+                    defaultValue: 'Album: {{album}}',
+                  })}
                   {track.format ? ` · ${track.format.toUpperCase()}` : ''}
                   {track.bitrate ? ` · ${track.bitrate} kbps` : ''}
                   {track.duration ? ` · ${formatDurationMs(track.duration)}` : ''}
@@ -155,9 +185,13 @@ export function NativeDuplicateReview({
                 {track.file_path ? <span className="mono">{track.file_path}</span> : null}
                 {protectedReasons.length ? (
                   <span>
-                    Preserved:{' '}
+                    {t('tools.dupeReview.preserved', { defaultValue: 'Preserved:' })}{' '}
                     {protectedReasons
-                      .map((reason) => protectionLabels[reason] || 'Protected copy')
+                      .map(
+                        (reason) =>
+                          protectionLabels[reason] ||
+                          t('tools.dupeReview.protectedCopy', { defaultValue: 'Protected copy' }),
+                      )
                       .join(', ')}
                   </span>
                 ) : null}
@@ -169,7 +203,10 @@ export function NativeDuplicateReview({
                   ))
                 ) : track.playlists?.length ? (
                   <span className="repair-in-playlist">
-                    In playlist: {track.playlists.join(', ')}
+                    {t('tools.dupeReview.inPlaylist', {
+                      playlists: track.playlists.join(', '),
+                      defaultValue: 'In playlist: {{playlists}}',
+                    })}
                   </span>
                 ) : null}
                 <button
@@ -178,7 +215,7 @@ export function NativeDuplicateReview({
                   disabled={!approvedRecording || protectedReasons.includes('file_unavailable')}
                   onClick={() => void choose(`file-${track.file_id}`)}
                 >
-                  Keep this file
+                  {t('tools.dupeReview.keepThisFile', { defaultValue: 'Keep this file' })}
                 </button>
               </div>
               {renderPlay(track)}
@@ -192,7 +229,7 @@ export function NativeDuplicateReview({
         disabled={!approvedRecording}
         onClick={() => void choose('keep_best')}
       >
-        Keep Best
+        {t('tools.dupeReview.keepBest', { defaultValue: 'Keep Best' })}
       </button>
     </>
   );

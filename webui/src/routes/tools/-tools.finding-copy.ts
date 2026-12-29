@@ -23,6 +23,8 @@
  * Pure, so every line of copy is pinned by tests.
  */
 
+import { t as i18nT } from '@/i18n';
+
 type Details = Record<string, unknown>;
 
 export interface FindingCopy {
@@ -70,25 +72,57 @@ function parentName(path: string): string {
 /** "Genre", "Genre and Year", "Genre, Year and Cover". */
 export function listWords(words: readonly string[]): string {
   if (words.length <= 1) return words[0] || '';
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  return i18nT('tools.copy.listAnd', {
+    defaultValue: '{{head}} and {{tail}}',
+    head: words.slice(0, -1).join(', '),
+    tail: words[words.length - 1],
+  });
 }
 
 /** the words for a tag check, as the tag is called in a player */
 export const TAG_CHECK_LABELS: Record<string, string> = {
-  title: 'Title',
-  artist: 'Artist',
-  album: 'Album',
-  albumartist: 'Album artist',
-  track_number: 'Track number',
-  disc_number: 'Disc number',
-  total_tracks: 'Track total',
-  total_discs: 'Disc total',
-  year: 'Year',
-  genre: 'Genre',
-  cover: 'Cover',
-  artwork_database: 'Library cover',
-  artwork_sidecar: 'Folder cover',
-  edition: 'Edition',
+  get title() {
+    return i18nT('tools.copy.tagCheck.title', { defaultValue: 'Title' });
+  },
+  get artist() {
+    return i18nT('tools.copy.tagCheck.artist', { defaultValue: 'Artist' });
+  },
+  get album() {
+    return i18nT('tools.copy.tagCheck.album', { defaultValue: 'Album' });
+  },
+  get albumartist() {
+    return i18nT('tools.copy.tagCheck.albumArtist', { defaultValue: 'Album artist' });
+  },
+  get track_number() {
+    return i18nT('tools.copy.tagCheck.trackNumber', { defaultValue: 'Track number' });
+  },
+  get disc_number() {
+    return i18nT('tools.copy.tagCheck.discNumber', { defaultValue: 'Disc number' });
+  },
+  get total_tracks() {
+    return i18nT('tools.copy.tagCheck.totalTracks', { defaultValue: 'Track total' });
+  },
+  get total_discs() {
+    return i18nT('tools.copy.tagCheck.totalDiscs', { defaultValue: 'Disc total' });
+  },
+  get year() {
+    return i18nT('tools.copy.tagCheck.year', { defaultValue: 'Year' });
+  },
+  get genre() {
+    return i18nT('tools.copy.tagCheck.genre', { defaultValue: 'Genre' });
+  },
+  get cover() {
+    return i18nT('tools.copy.tagCheck.cover', { defaultValue: 'Cover' });
+  },
+  get artwork_database() {
+    return i18nT('tools.copy.tagCheck.artworkDatabase', { defaultValue: 'Library cover' });
+  },
+  get artwork_sidecar() {
+    return i18nT('tools.copy.tagCheck.artworkSidecar', { defaultValue: 'Folder cover' });
+  },
+  get edition() {
+    return i18nT('tools.copy.tagCheck.edition', { defaultValue: 'Edition' });
+  },
 };
 
 export function tagCheckLabel(key: string): string {
@@ -180,14 +214,23 @@ export function tagChangeLabel(change: Pick<TagChange, 'key' | 'label'>): string
 
 export function tagChangeBefore(change: TagChange): string {
   if (change.key === 'cover_art')
-    return change.before ? 'A cover is embedded' : 'No cover embedded';
-  if (change.key === 'cover_sidecar') return 'No cover.jpg in the folder';
+    return change.before
+      ? i18nT('tools.copy.before.coverEmbedded', { defaultValue: 'A cover is embedded' })
+      : i18nT('tools.copy.before.noCoverEmbedded', { defaultValue: 'No cover embedded' });
+  if (change.key === 'cover_sidecar')
+    return i18nT('tools.copy.before.noCoverSidecar', {
+      defaultValue: 'No cover.jpg in the folder',
+    });
   return change.before;
 }
 
 export function tagChangeAfter(change: TagChange): string {
-  if (change.key === 'cover_art') return "The library's cover";
-  if (change.key === 'cover_sidecar') return 'cover.jpg saved beside the tracks';
+  if (change.key === 'cover_art')
+    return i18nT('tools.copy.after.libraryCover', { defaultValue: "The library's cover" });
+  if (change.key === 'cover_sidecar')
+    return i18nT('tools.copy.after.sidecarSaved', {
+      defaultValue: 'cover.jpg saved beside the tracks',
+    });
   return change.after;
 }
 
@@ -264,11 +307,21 @@ type Writer = (finding: FindingLike, d: Details, s: Subject, verb: string) => Pa
 const redownload = (verb: string) =>
   /or remove/i.test(verb)
     ? // dead files (#2505): the click asks which, and nothing is on disk to delete
-      `${verb} asks whether to get a fresh copy or take the track out of your library.`
+      i18nT('tools.copy.redownload.orRemove', {
+        defaultValue:
+          '{{verb}} asks whether to get a fresh copy or take the track out of your library.',
+        verb,
+      })
     : /delete/i.test(verb)
-      ? `${verb} removes this file. It asks first.`
+      ? i18nT('tools.copy.redownload.delete', {
+          defaultValue: '{{verb}} removes this file. It asks first.',
+          verb,
+        })
       : /download|upgrade/i.test(verb)
-        ? `${verb} lets you pick where to get a fresh copy from.`
+        ? i18nT('tools.copy.redownload.download', {
+            defaultValue: '{{verb}} lets you pick where to get a fresh copy from.',
+            verb,
+          })
         : '';
 
 const WRITERS: Record<string, Writer> = {
@@ -285,12 +338,22 @@ const WRITERS: Record<string, Writer> = {
     const sentences = [];
     if (wrong.length) {
       sentences.push(
-        `${listWords(lower(wrong))} in the file ${wrong.length === 1 ? 'does' : 'do'} not match the library.`,
+        i18nT('tools.copy.retag.wrong', {
+          count: wrong.length,
+          words: listWords(lower(wrong)),
+          defaultValue_one: '{{words}} in the file does not match the library.',
+          defaultValue_other: '{{words}} in the file do not match the library.',
+        }),
       );
     }
     if (missing.length) {
       sentences.push(
-        `${listWords(lower(missing))} ${missing.length === 1 ? 'is' : 'are'} missing from the file.`,
+        i18nT('tools.copy.retag.missing', {
+          count: missing.length,
+          words: listWords(lower(missing)),
+          defaultValue_one: '{{words}} is missing from the file.',
+          defaultValue_other: '{{words}} are missing from the file.',
+        }),
       );
     }
     if (!s.track || !sentences.length) return {};
@@ -304,11 +367,24 @@ const WRITERS: Record<string, Writer> = {
             .map((change) => {
               const label = tagChangeLabel(change);
               if (change.key === 'cover_art' || change.key === 'cover_sidecar') {
-                return `${label}: ${tagChangeAfter(change).toLowerCase()}`;
+                return i18nT('tools.copy.retag.changeCover', {
+                  defaultValue: '{{label}}: {{after}}',
+                  label,
+                  after: tagChangeAfter(change).toLowerCase(),
+                });
               }
               return change.before
-                ? `${label}: ${short(change.before)} → ${short(change.after)}`
-                : `${label}: empty → ${short(change.after)}`;
+                ? i18nT('tools.copy.retag.changeArrow', {
+                    defaultValue: '{{label}}: {{before}} → {{after}}',
+                    label,
+                    before: short(change.before),
+                    after: short(change.after),
+                  })
+                : i18nT('tools.copy.retag.changeFromEmpty', {
+                    defaultValue: '{{label}}: empty → {{after}}',
+                    label,
+                    after: short(change.after),
+                  });
             })
             .join('  ·  ')
         : '';
@@ -318,11 +394,16 @@ const WRITERS: Record<string, Writer> = {
       problem: spelled || sentences.join(' '),
       // #2476: what the fix writes, from the rows it will write when the
       // finding has them, so the sentence and the table agree
-      fix: `${verb} writes the library's ${listWords(
-        changes.length
-          ? [...new Set(changes.map((change) => tagChangeLabel(change).toLowerCase()))]
-          : [...wrong, ...missing].map((word) => word.toLowerCase()),
-      )} into the file. Nothing else in it changes.`,
+      fix: i18nT('tools.copy.retag.fix', {
+        defaultValue:
+          "{{verb}} writes the library's {{words}} into the file. Nothing else in it changes.",
+        verb,
+        words: listWords(
+          changes.length
+            ? [...new Set(changes.map((change) => tagChangeLabel(change).toLowerCase()))]
+            : [...wrong, ...missing].map((word) => word.toLowerCase()),
+        ),
+      }),
     };
   },
 
@@ -335,21 +416,40 @@ const WRITERS: Record<string, Writer> = {
       title: s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
       problem: isWhisper
-        ? 'No lyrics saved for this track. Whisper can transcribe them locally.'
+        ? i18nT('tools.copy.lyrics.problemWhisper', {
+            defaultValue: 'No lyrics saved for this track. Whisper can transcribe them locally.',
+          })
         : /found on lrclib/i.test(desc)
-          ? 'No lyrics saved for this track. LRClib has them.'
-          : 'No lyrics saved for this track.',
+          ? i18nT('tools.copy.lyrics.problemLrclib', {
+              defaultValue: 'No lyrics saved for this track. LRClib has them.',
+            })
+          : i18nT('tools.copy.lyrics.problem', {
+              defaultValue: 'No lyrics saved for this track.',
+            }),
       fix: isWhisper
-        ? `${verb} transcribes the audio with Whisper and saves the synced lyrics beside the track and inside its tags.`
-        : `${verb} saves the lyrics beside the track and inside its tags.`,
+        ? i18nT('tools.copy.lyrics.fixWhisper', {
+            defaultValue:
+              '{{verb}} transcribes the audio with Whisper and saves the synced lyrics beside the track and inside its tags.',
+            verb,
+          })
+        : i18nT('tools.copy.lyrics.fix', {
+            defaultValue: '{{verb}} saves the lyrics beside the track and inside its tags.',
+            verb,
+          }),
     };
   },
 
   missing_cover_art: (finding, d, s, verb) => {
     const places = [
-      d.db_missing === true ? 'the library' : '',
-      d.embed_missing === true ? 'the audio files' : '',
-      d.sidecar_missing === true ? 'the album folder' : '',
+      d.db_missing === true
+        ? i18nT('tools.copy.cover.placeLibrary', { defaultValue: 'the library' })
+        : '',
+      d.embed_missing === true
+        ? i18nT('tools.copy.cover.placeFiles', { defaultValue: 'the audio files' })
+        : '',
+      d.sidecar_missing === true
+        ? i18nT('tools.copy.cover.placeFolder', { defaultValue: 'the album folder' })
+        : '',
     ].filter(Boolean);
     const source = provider(d.artwork_source);
     // #2169: say who has a cover to give, the library's own first. #2202:
@@ -357,26 +457,57 @@ const WRITERS: Record<string, Writer> = {
     const broken = d.library_cover_broken === true;
     const fromLibrary = d.db_missing === false;
     const found = !fromLibrary && Boolean(d.found_artwork_url);
-    const has = `${broken ? " The library's saved cover no longer loads." : ''}${
+    const sourceLabel = source || i18nT('tools.copy.cover.aSource', { defaultValue: 'A source' });
+    const has = `${
+      broken
+        ? i18nT('tools.copy.cover.broken', {
+            defaultValue: " The library's saved cover no longer loads.",
+          })
+        : ''
+    }${
       fromLibrary
-        ? ' The library has a cover to copy.'
+        ? i18nT('tools.copy.cover.fromLibrary', {
+            defaultValue: ' The library has a cover to copy.',
+          })
         : found
-          ? ` ${source || 'A source'} has one.`
+          ? i18nT('tools.copy.cover.found', {
+              defaultValue: ' {{source}} has one.',
+              source: sourceLabel,
+            })
           : d.sidecar_from_embedded === true
-            ? ' The audio files have one to copy.'
+            ? i18nT('tools.copy.cover.sidecarFromEmbedded', {
+                defaultValue: ' The audio files have one to copy.',
+              })
             : d.artwork_source === 'folder'
-              ? ' The album folder has one to copy.'
+              ? i18nT('tools.copy.cover.folderSource', {
+                  defaultValue: ' The album folder has one to copy.',
+                })
               : ''
     }`;
     // #2202: the cover is picked on the finding, so the line names no
     // source: it said "from the cover inside the audio files" over files
     // with no cover
-    const fix = `${verb} puts the cover picked below in each place without one.`;
+    const fix = i18nT('tools.copy.cover.fix', {
+      defaultValue: '{{verb}} puts the cover picked below in each place without one.',
+      verb,
+    });
     return {
       title: s.album || withoutPrefix(finding.title),
       sub: s.artist,
-      problem: `${places.length ? `No cover in ${listWords(places)}.` : 'This album is missing artwork.'}${has}`,
-      fix: `${fix} A cover you already have is kept.`,
+      problem: `${
+        places.length
+          ? i18nT('tools.copy.cover.problemPlaces', {
+              defaultValue: 'No cover in {{places}}.',
+              places: listWords(places),
+            })
+          : i18nT('tools.copy.cover.problemMissing', {
+              defaultValue: 'This album is missing artwork.',
+            })
+      }${has}`,
+      fix: i18nT('tools.copy.cover.fixKeep', {
+        defaultValue: '{{fix}} A cover you already have is kept.',
+        fix,
+      }),
     };
   },
 
@@ -385,19 +516,38 @@ const WRITERS: Record<string, Writer> = {
     const score = Number(best.score);
     const owned = Number(d.file_track_count);
     const listed = Number(best.track_count);
-    const fit =
-      Number.isFinite(score) && score > 0
-        ? ` The closest is a ${provider(best.source)} release at ${Math.round(score * 100)}%${
-            owned > 0 && listed > 0
-              ? ` (you have ${owned} track${owned === 1 ? '' : 's'}, it lists ${listed})`
-              : ''
-          }.`
-        : '';
+    const percent = Math.round(score * 100);
+    let fit = '';
+    if (Number.isFinite(score) && score > 0) {
+      fit =
+        owned > 0 && listed > 0
+          ? i18nT('tools.copy.canonical.closestOwned', {
+              count: owned,
+              source: provider(best.source),
+              percent,
+              listed,
+              defaultValue_one:
+                ' The closest is a {{source}} release at {{percent}}% (you have {{count}} track, it lists {{listed}}).',
+              defaultValue_other:
+                ' The closest is a {{source}} release at {{percent}}% (you have {{count}} tracks, it lists {{listed}}).',
+            })
+          : i18nT('tools.copy.canonical.closest', {
+              defaultValue: ' The closest is a {{source}} release at {{percent}}%.',
+              source: provider(best.source),
+              percent,
+            });
+    }
     return {
       title: s.album || withoutPrefix(finding.title),
       sub: s.artist,
-      problem: `Several editions match this album and none is chosen.${fit}`,
-      fix: `${verb} records that edition as the one you have. No file is touched.`,
+      problem: i18nT('tools.copy.canonical.problem', {
+        defaultValue: 'Several editions match this album and none is chosen.{{fit}}',
+        fit,
+      }),
+      fix: i18nT('tools.copy.canonical.fix', {
+        defaultValue: '{{verb}} records that edition as the one you have. No file is touched.',
+        verb,
+      }),
     };
   },
 
@@ -408,8 +558,19 @@ const WRITERS: Record<string, Writer> = {
     return {
       title: s.file || withoutPrefix(finding.title),
       sub: s.folder,
-      problem: `This audio file is on disk but not in your library.${quality ? ` It is ${quality}.` : ''}`,
-      fix: `${verb} asks whether to send it to staging to be imported, add it where it is from its own tags, or delete it.`,
+      problem: quality
+        ? i18nT('tools.copy.orphan.problemWithQuality', {
+            defaultValue: 'This audio file is on disk but not in your library. It is {{quality}}.',
+            quality,
+          })
+        : i18nT('tools.copy.orphan.problem', {
+            defaultValue: 'This audio file is on disk but not in your library.',
+          }),
+      fix: i18nT('tools.copy.orphan.fix', {
+        defaultValue:
+          '{{verb}} asks whether to send it to staging to be imported, add it where it is from its own tags, or delete it.',
+        verb,
+      }),
     };
   },
 
@@ -417,25 +578,47 @@ const WRITERS: Record<string, Writer> = {
     const looked = str(arr(d.looked_at)[0]);
     const twin = obj(d.live_twin);
     const live = str(twin.path);
-    const where = looked ? ` SoulSync looked for it at ${looked}.` : '';
+    const where = looked
+      ? i18nT('tools.copy.dead.where', {
+          defaultValue: ' SoulSync looked for it at {{path}}.',
+          path: looked,
+        })
+      : '';
     if (live) {
       return {
         title: s.track || withoutPrefix(finding.title),
         sub: joinSub(s.artist, s.album),
-        problem:
-          `The library's record of this track points at a file that is gone, but the song is on disk at ${live}.` +
+        problem: i18nT('tools.copy.dead.problemLive', {
+          defaultValue:
+            "The library's record of this track points at a file that is gone, but the song is on disk at {{path}}.{{where}}",
+          path: live,
           where,
+        }),
         fix:
           twin.kind === 'same_track'
-            ? "Use the file that's there drops the old record; the track keeps the file it has."
-            : "Use the file that's there makes the two records one song on that file, keeping plays, ratings and playlists.",
+            ? i18nT('tools.copy.dead.fixSameTrack', {
+                defaultValue:
+                  "Use the file that's there drops the old record; the track keeps the file it has.",
+              })
+            : i18nT('tools.copy.dead.fixMerge', {
+                defaultValue:
+                  "Use the file that's there makes the two records one song on that file, keeping plays, ratings and playlists.",
+              }),
       };
     }
     return {
       title: s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
-      problem: `The library lists this track, but its file is gone.${where}`,
-      fix: [redownload(verb), 'Remove takes the track out of your library and downloads nothing.']
+      problem: i18nT('tools.copy.dead.problem', {
+        defaultValue: 'The library lists this track, but its file is gone.{{where}}',
+        where,
+      }),
+      fix: [
+        redownload(verb),
+        i18nT('tools.copy.dead.removeNote', {
+          defaultValue: 'Remove takes the track out of your library and downloads nothing.',
+        }),
+      ]
         .filter(Boolean)
         .join(' '),
     };
@@ -447,12 +630,23 @@ const WRITERS: Record<string, Writer> = {
     const checked = Number(outage.checked) || 0;
     return {
       title: count
-        ? `${count.toLocaleString()} of ${checked.toLocaleString()} files can't be reached`
+        ? i18nT('tools.copy.unreachable.title', {
+            count,
+            formatted: count.toLocaleString(),
+            checked: checked.toLocaleString(),
+            defaultValue: "{{formatted}} of {{checked}} files can't be reached",
+          })
         : withoutPrefix(finding.title),
       sub: str(outage.example_path),
-      problem:
-        'This many files missing at once is usually a disconnected drive or a path mapping, so nothing was marked missing.',
-      fix: `If you deleted them yourself, ${verb} marks them missing and lists each one under Dead Files.`,
+      problem: i18nT('tools.copy.unreachable.problem', {
+        defaultValue:
+          'This many files missing at once is usually a disconnected drive or a path mapping, so nothing was marked missing.',
+      }),
+      fix: i18nT('tools.copy.unreachable.fix', {
+        defaultValue:
+          'If you deleted them yourself, {{verb}} marks them missing and lists each one under Dead Files.',
+        verb,
+      }),
     };
   },
 
@@ -462,57 +656,96 @@ const WRITERS: Record<string, Writer> = {
       title: s.track || s.file || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
       problem: missing.length
-        ? `This download has no ${listWords(missing)} tag.`
-        : 'This download arrived with tags missing.',
-      fix: `${verb} fills them in from what SoulSync knows about the track.`,
+        ? i18nT('tools.copy.untagged.problem', {
+            defaultValue: 'This download has no {{tags}} tag.',
+            tags: listWords(missing),
+          })
+        : i18nT('tools.copy.untagged.problemGeneric', {
+            defaultValue: 'This download arrived with tags missing.',
+          }),
+      fix: i18nT('tools.copy.untagged.fix', {
+        defaultValue: '{{verb}} fills them in from what SoulSync knows about the track.',
+        verb,
+      }),
     };
   },
 
   native_duplicate_tracks: (finding, _d, s, verb) => ({
     title: s.track || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem: 'More than one file holds this recording.',
-    fix: `${verb} keeps the best copy and moves the others to quarantine, where they can be restored.`,
+    problem: i18nT('tools.copy.dupTracks.problem', {
+      defaultValue: 'More than one file holds this recording.',
+    }),
+    fix: i18nT('tools.copy.dupTracks.fix', {
+      defaultValue:
+        '{{verb}} keeps the best copy and moves the others to quarantine, where they can be restored.',
+      verb,
+    }),
   }),
 
   native_duplicate_releases: (finding, d, s, verb) => ({
     title: s.album || withoutPrefix(finding.title),
     sub: s.artist,
-    problem: 'Two entries in your library look like the same release.',
+    problem: i18nT('tools.copy.dupReleases.problem', {
+      defaultValue: 'Two entries in your library look like the same release.',
+    }),
     // #2146: a blocked pair can't be merged, so don't promise it
     fix:
       d.merge_eligible === true
-        ? `${verb} joins them under one release. Every file and edition is kept.`
-        : "These can't be merged yet. The reason is below.",
+        ? i18nT('tools.copy.dupReleases.fix', {
+            defaultValue: '{{verb}} joins them under one release. Every file and edition is kept.',
+            verb,
+          })
+        : i18nT('tools.copy.dupReleases.fixBlocked', {
+            defaultValue: "These can't be merged yet. The reason is below.",
+          }),
   }),
 
   duplicate_tracks: (finding, _d, s) => ({
     title: s.track || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem:
-      'More than one copy of this song was found before the library upgrade. Run the Duplicate Detector to review them with today’s checks.',
+    problem: i18nT('tools.copy.dupLegacy.problem', {
+      defaultValue:
+        'More than one copy of this song was found before the library upgrade. Run the Duplicate Detector to review them with today’s checks.',
+    }),
   }),
 
   fake_lossless: (finding, d, s, verb) => {
     const cutoff = Number(d.cutoff_khz ?? d.detected_cutoff_khz ?? d.cutoff);
-    const format = str(d.format).toUpperCase() || 'lossless file';
+    const format =
+      str(d.format).toUpperCase() ||
+      i18nT('tools.copy.fakeLossless.losslessFile', { defaultValue: 'lossless file' });
     // #2482: what the check measured: music up to one point and nothing from
     // another up, in every part of the song it could read
     const musicTo = Number(d.music_to_khz);
     const silentFrom = Number(d.silent_from_khz);
     const measured =
       Number.isFinite(musicTo) && Number.isFinite(silentFrom) && silentFrom > 0
-        ? `: it has music up to ${musicTo} kHz and nothing above ${silentFrom} kHz, where an MP3 or AAC encoder cuts off.`
+        ? i18nT('tools.copy.fakeLossless.measured', {
+            defaultValue:
+              ': it has music up to {{musicTo}} kHz and nothing above {{silentFrom}} kHz, where an MP3 or AAC encoder cuts off.',
+            musicTo,
+            silentFrom,
+          })
         : null;
+    const detail =
+      measured ??
+      (Number.isFinite(cutoff) && cutoff > 0
+        ? i18nT('tools.copy.fakeLossless.cutoff', {
+            defaultValue: ': its audio stops at {{cutoff}} kHz.',
+            cutoff,
+          })
+        : i18nT('tools.copy.fakeLossless.guess', {
+            defaultValue: ', going by where its audio stops.',
+          }));
     return {
       title: s.track || s.file || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
-      problem: `This ${format} looks like it was made from a lossy file${
-        measured ??
-        (Number.isFinite(cutoff) && cutoff > 0
-          ? `: its audio stops at ${cutoff} kHz.`
-          : ', going by where its audio stops.')
-      }`,
+      problem: i18nT('tools.copy.fakeLossless.problem', {
+        defaultValue: 'This {{format}} looks like it was made from a lossy file{{detail}}',
+        format,
+        detail,
+      }),
       fix: redownload(verb),
     };
   },
@@ -520,7 +753,9 @@ const WRITERS: Record<string, Writer> = {
   corrupt_audio: (finding, _d, s, verb) => ({
     title: s.track || s.file || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem: 'This file does not play through. It is cut off or damaged.',
+    problem: i18nT('tools.copy.corrupt.problem', {
+      defaultValue: 'This file does not play through. It is cut off or damaged.',
+    }),
     fix: redownload(verb),
   }),
 
@@ -530,8 +765,15 @@ const WRITERS: Record<string, Writer> = {
       title: s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
       problem: has
-        ? `This file is ${str(d.file_duration_s)} seconds long. The real track runs ${str(d.expected_duration_s)} seconds, so this is a preview clip.`
-        : 'This file is a short preview clip, not the full track.',
+        ? i18nT('tools.copy.preview.problemTimed', {
+            defaultValue:
+              'This file is {{actual}} seconds long. The real track runs {{expected}} seconds, so this is a preview clip.',
+            actual: str(d.file_duration_s),
+            expected: str(d.expected_duration_s),
+          })
+        : i18nT('tools.copy.preview.problem', {
+            defaultValue: 'This file is a short preview clip, not the full track.',
+          }),
       fix: redownload(verb),
     };
   },
@@ -541,7 +783,14 @@ const WRITERS: Record<string, Writer> = {
     return {
       title: s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
-      problem: `This track is below your quality profile${quality ? `: it is ${quality}.` : '.'}`,
+      problem: quality
+        ? i18nT('tools.copy.quality.problemWith', {
+            defaultValue: 'This track is below your quality profile: it is {{quality}}.',
+            quality,
+          })
+        : i18nT('tools.copy.quality.problem', {
+            defaultValue: 'This track is below your quality profile.',
+          }),
       fix: redownload(verb),
     };
   },
@@ -552,15 +801,29 @@ const WRITERS: Record<string, Writer> = {
       title: s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
       problem: heard.length
-        ? `The audio itself matches “${heard[0]}”${heard[1] ? ` by ${heard[1]}` : ''}, not what the file is tagged as.`
-        : 'The audio does not match what the file is tagged as.',
+        ? heard[1]
+          ? i18nT('tools.copy.acoustid.problemWithArtist', {
+              defaultValue:
+                'The audio itself matches “{{title}}” by {{artist}}, not what the file is tagged as.',
+              title: heard[0],
+              artist: heard[1],
+            })
+          : i18nT('tools.copy.acoustid.problemTitle', {
+              defaultValue: 'The audio itself matches “{{title}}”, not what the file is tagged as.',
+              title: heard[0],
+            })
+        : i18nT('tools.copy.acoustid.problemGeneric', {
+            defaultValue: 'The audio does not match what the file is tagged as.',
+          }),
     };
   },
 
   acoustid_no_match: (finding, _d, s) => ({
     title: s.track || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem: 'No fingerprint match was found for this audio, so it could not be confirmed.',
+    problem: i18nT('tools.copy.acoustidNoMatch.problem', {
+      defaultValue: 'No fingerprint match was found for this audio, so it could not be confirmed.',
+    }),
   }),
 
   track_number_mismatch: (finding, d, s, verb) => {
@@ -571,15 +834,38 @@ const WRITERS: Record<string, Writer> = {
       title: first(d.file_title, d.matched_title) || s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
       problem: !has
-        ? 'The track number does not match the release.'
+        ? i18nT('tools.copy.trackNum.problemNoExpected', {
+            defaultValue: 'The track number does not match the release.',
+          })
         : heal
-          ? `The library has it as track ${str(d.current_track_num)}. The release lists it as track ${str(d.correct_track_num)}.`
-          : `Tagged as track ${file ? str(d.file_track_num) : '?'}. The library and the release list it as track ${str(d.correct_track_num)}.`,
+          ? i18nT('tools.copy.trackNum.problemHeal', {
+              defaultValue:
+                'The library has it as track {{current}}. The release lists it as track {{correct}}.',
+              current: str(d.current_track_num),
+              correct: str(d.correct_track_num),
+            })
+          : i18nT('tools.copy.trackNum.problemTagged', {
+              defaultValue:
+                'Tagged as track {{file}}. The library and the release list it as track {{correct}}.',
+              file: file ? str(d.file_track_num) : '?',
+              correct: str(d.correct_track_num),
+            }),
       fix:
         (heal
-          ? `${verb} corrects the library's number and writes it into the file's tags.`
-          : `${verb} writes the library's number into the file's tags.`) +
-        (d.reorganize_files === false ? '' : ' The file name follows your folder template.'),
+          ? i18nT('tools.copy.trackNum.fixHeal', {
+              defaultValue:
+                "{{verb}} corrects the library's number and writes it into the file's tags.",
+              verb,
+            })
+          : i18nT('tools.copy.trackNum.fix', {
+              defaultValue: "{{verb}} writes the library's number into the file's tags.",
+              verb,
+            })) +
+        (d.reorganize_files === false
+          ? ''
+          : i18nT('tools.copy.trackNum.reorganizeNote', {
+              defaultValue: ' The file name follows your folder template.',
+            })),
     };
   },
 
@@ -588,15 +874,42 @@ const WRITERS: Record<string, Writer> = {
     const count = Number(d.track_count);
     // names alone proposed it: no provider credits these artists on its tracks
     const unconfirmed = Boolean(d.needs_confirmation);
+    const howMany = parts.length || i18nT('tools.copy.comma.several', { defaultValue: 'several' });
+    const names = listWords(parts);
     return {
       title: first(d.combined_name) || withoutPrefix(finding.title),
-      sub: count > 0 ? `${count} track${count === 1 ? '' : 's'}` : '',
+      sub:
+        count > 0
+          ? i18nT('tools.copy.comma.sub', {
+              count,
+              defaultValue_one: '{{count}} track',
+              defaultValue_other: '{{count}} tracks',
+            })
+          : '',
       problem: unconfirmed
-        ? `This may be ${parts.length || 'several'} artists in one name. No provider confirms it.`
-        : `This artist is really ${parts.length || 'several'} artists in one name.`,
+        ? i18nT('tools.copy.comma.problemUnconfirmed', {
+            count: parts.length,
+            artists: howMany,
+            defaultValue: 'This may be {{artists}} artists in one name. No provider confirms it.',
+          })
+        : i18nT('tools.copy.comma.problem', {
+            count: parts.length,
+            artists: howMany,
+            defaultValue: 'This artist is really {{artists}} artists in one name.',
+          }),
       // the split happens in the library; Re-tag and Reorganize bring the files along
       fix: parts.length
-        ? `${unconfirmed ? 'Check it first. ' : ''}${verb} splits it into ${listWords(parts)} in your library.`
+        ? unconfirmed
+          ? i18nT('tools.copy.comma.fixUnconfirmed', {
+              defaultValue: 'Check it first. {{verb}} splits it into {{names}} in your library.',
+              verb,
+              names,
+            })
+          : i18nT('tools.copy.comma.fix', {
+              defaultValue: '{{verb}} splits it into {{names}} in your library.',
+              verb,
+              names,
+            })
         : '',
     };
   },
@@ -608,24 +921,51 @@ const WRITERS: Record<string, Writer> = {
       title: s.album || s.artist || withoutPrefix(finding.title),
       sub: s.album ? s.artist : '',
       problem: removed.length
-        ? `${listWords(removed)} ${removed.length === 1 ? 'is' : 'are'} not on your genre list.`
-        : 'Some of these genres are not on your genre list.',
-      fix: `${verb} ${kept.length ? `keeps ${listWords(kept)} and removes the rest` : 'removes them'}.`,
+        ? i18nT('tools.copy.genre.problem', {
+            count: removed.length,
+            genres: listWords(removed),
+            defaultValue_one: '{{genres}} is not on your genre list.',
+            defaultValue_other: '{{genres}} are not on your genre list.',
+          })
+        : i18nT('tools.copy.genre.problemGeneric', {
+            defaultValue: 'Some of these genres are not on your genre list.',
+          }),
+      fix: kept.length
+        ? i18nT('tools.copy.genre.fixKept', {
+            defaultValue: '{{verb}} keeps {{kept}} and removes the rest.',
+            verb,
+            kept: listWords(kept),
+          })
+        : i18nT('tools.copy.genre.fix', {
+            defaultValue: '{{verb}} removes them.',
+            verb,
+          }),
     };
   },
 
   missing_replaygain: (finding, _d, s, verb) => ({
     title: s.track || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem: 'This track has no loudness tag, so it may play louder or quieter than the rest.',
-    fix: `${verb} measures the track and writes the tag.`,
+    problem: i18nT('tools.copy.replaygain.problem', {
+      defaultValue:
+        'This track has no loudness tag, so it may play louder or quieter than the rest.',
+    }),
+    fix: i18nT('tools.copy.replaygain.fix', {
+      defaultValue: '{{verb}} measures the track and writes the tag.',
+      verb,
+    }),
   }),
 
   zero_length_mp4: (finding, _d, s, verb) => ({
     title: s.track || s.file || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem: 'This file shows 0:00 and cannot be skipped through.',
-    fix: `${verb} repairs the file in place. Nothing is downloaded again.`,
+    problem: i18nT('tools.copy.zeroLength.problem', {
+      defaultValue: 'This file shows 0:00 and cannot be skipped through.',
+    }),
+    fix: i18nT('tools.copy.zeroLength.fix', {
+      defaultValue: '{{verb}} repairs the file in place. Nothing is downloaded again.',
+      verb,
+    }),
   }),
 
   empty_folder: (finding, d, _s, verb) => {
@@ -635,17 +975,31 @@ const WRITERS: Record<string, Writer> = {
       title: baseName(path) || withoutPrefix(finding.title),
       sub: parentName(path),
       problem: junk
-        ? `This folder holds no music, only ${junk} leftover file${junk === 1 ? '' : 's'}.`
-        : 'This folder is empty.',
-      fix: `${verb} removes the folder.`,
+        ? i18nT('tools.copy.emptyFolder.problemJunk', {
+            count: junk,
+            defaultValue_one: 'This folder holds no music, only {{count}} leftover file.',
+            defaultValue_other: 'This folder holds no music, only {{count}} leftover files.',
+          })
+        : i18nT('tools.copy.emptyFolder.problem', {
+            defaultValue: 'This folder is empty.',
+          }),
+      fix: i18nT('tools.copy.emptyFolder.fix', {
+        defaultValue: '{{verb}} removes the folder.',
+        verb,
+      }),
     };
   },
 
   path_mismatch: (finding, _d, s, verb) => ({
     title: s.track || s.file || withoutPrefix(finding.title),
     sub: joinSub(s.artist, s.album),
-    problem: 'This file is not where your folder template says it belongs.',
-    fix: `${verb} moves it to the expected place.`,
+    problem: i18nT('tools.copy.path.problem', {
+      defaultValue: 'This file is not where your folder template says it belongs.',
+    }),
+    fix: i18nT('tools.copy.path.fix', {
+      defaultValue: '{{verb}} moves it to the expected place.',
+      verb,
+    }),
   }),
 
   suspect_album_tag: (finding, d, s, verb) => {
@@ -653,8 +1007,18 @@ const WRITERS: Record<string, Writer> = {
     return {
       title: s.track || s.album || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
-      problem: `This is probably filed under the wrong album.${reasons.length ? ` ${reasons.join('. ')}.` : ''}`,
-      fix: `${verb} lets you pick the right release.`,
+      problem: reasons.length
+        ? i18nT('tools.copy.suspectAlbum.problemReasons', {
+            defaultValue: 'This is probably filed under the wrong album. {{reasons}}.',
+            reasons: reasons.join('. '),
+          })
+        : i18nT('tools.copy.suspectAlbum.problem', {
+            defaultValue: 'This is probably filed under the wrong album.',
+          }),
+      fix: i18nT('tools.copy.suspectAlbum.fix', {
+        defaultValue: '{{verb}} lets you pick the right release.',
+        verb,
+      }),
     };
   },
 
@@ -666,8 +1030,15 @@ const WRITERS: Record<string, Writer> = {
       sub: s.artist,
       problem:
         have >= 0 && want > 0
-          ? `You have ${have} of ${want} tracks.`
-          : 'Some tracks of this album are missing.',
+          ? i18nT('tools.copy.incomplete.problem', {
+              count: have,
+              have,
+              want,
+              defaultValue: 'You have {{have}} of {{want}} tracks.',
+            })
+          : i18nT('tools.copy.incomplete.problemGeneric', {
+              defaultValue: 'Some tracks of this album are missing.',
+            }),
     };
   },
 };
@@ -689,7 +1060,12 @@ export function describeFinding(finding: FindingLike, verb?: string | null): Fin
   };
   const writer = WRITERS[finding.finding_type];
   if (!writer) return stored;
-  const written = writer(finding, d, subject, verb || 'The fix');
+  const written = writer(
+    finding,
+    d,
+    subject,
+    verb || i18nT('tools.copy.defaultVerb', { defaultValue: 'The fix' }),
+  );
   const copy = {
     title: written.title || stored.title,
     sub: written.sub ?? stored.sub,

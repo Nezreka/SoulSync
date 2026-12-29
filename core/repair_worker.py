@@ -39,6 +39,7 @@ from core.repair_fix_kinds import (
 )
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
+from core import repair_i18n
 from utils.logging_config import get_logger
 from utils.log_context import with_job
 
@@ -1622,9 +1623,11 @@ class RepairWorker:
 
             jobs_info.append({
                 'job_id': job_id,
-                'display_name': job.display_name,
-                'description': job.description,
-                'help_text': job.help_text,
+                # the person-read text follows the request's language; the ids
+                # and the stored values stay raw (core/repair_i18n.py)
+                'display_name': repair_i18n.job_name(job_id, job),
+                'description': repair_i18n.job_description(job_id, job),
+                'help_text': repair_i18n.job_help(job_id, job),
                 'icon': job.icon,
                 'library_v2_effects': sorted(job.library_v2_effects),
                 # The family this job is filed under. Served rather than
@@ -1634,8 +1637,8 @@ class RepairWorker:
                 'auto_fix': job.auto_fix,
                 'enabled': config['enabled'],
                 'interval_hours': interval_hours,
-                'settings': config['settings'],
-                'default_settings': job.default_settings.copy(),
+                'settings': repair_i18n.localized_settings(config['settings']),
+                'default_settings': repair_i18n.localized_settings(job.default_settings.copy()),
                 # Per-setting choice lists so the UI can render a dropdown
                 # instead of a free-text box (e.g. canonical source_selection).
                 'setting_options': dict(getattr(job, 'setting_options', {}) or {}),
@@ -1925,7 +1928,9 @@ class RepairWorker:
         for lane in self._running_now():
             return {
                 'type': 'job',
-                'name': lane._current_job_name or lane._current_job_id,
+                'name': repair_i18n.job_name(lane._current_job_id,
+                                            self._jobs.get(lane._current_job_id),
+                                            fallback=lane._current_job_name or lane._current_job_id),
                 'job_id': lane._current_job_id,
             }
         return None
@@ -1967,9 +1972,11 @@ class RepairWorker:
             'progress': self._get_progress(),
         }
 
-        jobs = [{
+        jobs: List[Dict[str, Any]] = [{
             'job_id': lane._current_job_id,
-            'display_name': lane._current_job_name,
+            'display_name': repair_i18n.job_name(
+                lane._current_job_id, self._jobs.get(lane._current_job_id),
+                fallback=lane._current_job_name),
             'progress': lane._current_progress.copy(),
             'started_at': getattr(lane, '_current_job_started', None),
         } for lane in self._running_now()]
@@ -1977,7 +1984,7 @@ class RepairWorker:
         result['running_jobs'] = jobs
         if jobs:
             result['current_job'] = jobs[0]
-            job_progress = jobs[0]['progress']
+            job_progress: Dict[str, Any] = jobs[0]['progress']
             # Include per-job progress in the overall progress for tooltip display
             if job_progress.get('total', 0) > 0:
                 result['progress']['current_job'] = {
@@ -4798,8 +4805,10 @@ class RepairWorker:
             flags = nature_flags(nature)
             catalog.append({
                 'type': slug,
-                'label': meta.get('label') or slug.replace('_', ' ').title(),
-                'verb': (meta.get('verb') or 'Fix') if fixable else None,
+                # text the person reads follows the request's language; `type`
+                # and the flags stay raw for the code that branches on them
+                'label': repair_i18n.finding_label(slug, meta),
+                'verb': repair_i18n.finding_verb(slug, meta) if fixable else None,
                 'fixable': fixable,
                 **flags,
                 'nature': nature,
@@ -4816,7 +4825,7 @@ class RepairWorker:
                 **({'choices': FIX_CHOICES[slug]} if fixable and slug in FIX_CHOICES else {}),
                 # What the bulk-fix confirmation says for this type, where the
                 # generic "moves or deletes files ... cannot be undone" is wrong.
-                **({'confirm': meta['confirm']} if meta.get('confirm') else {}),
+                **({'confirm': repair_i18n.finding_confirm(slug, meta)} if meta.get('confirm') else {}),
             })
         return catalog
 
@@ -4857,10 +4866,9 @@ class RepairWorker:
             if not auto_fix_on(other, {}):
                 choices.pop(other, None)
             if was_on:
-                label = (FINDING_TYPE_META.get(other) or {}).get('label') or other
+                label = repair_i18n.finding_label(other, FINDING_TYPE_META.get(other))
                 reply['turned_off'] = other
-                reply['note'] = (f"{label} stopped fixing itself: it goes the other way, "
-                                 f"and the two would undo each other.")
+                reply['note'] = repair_i18n.auto_fix_opposite_note(label)
         self._config_manager.set(AUTO_FIX_CONFIG_KEY, clean_auto_fix_choices(choices))
         return reply
 
@@ -10257,7 +10265,7 @@ class RepairWorker:
             self._ensure_jobs_loaded()
             for job_id in by_job:
                 job = self._jobs.get(job_id)
-                by_job[job_id]['display_name'] = job.display_name if job else job_id
+                by_job[job_id]['display_name'] = repair_i18n.job_name(job_id, job, fallback=job_id)
 
             return {
                 'pending': status_counts.get('pending', 0),
@@ -10458,7 +10466,7 @@ class RepairWorker:
             for row in cursor.fetchall():
                 # Get display name for this job
                 job = self._jobs.get(row[1])
-                display_name = job.display_name if job else row[1]
+                display_name = repair_i18n.job_name(row[1], job, fallback=row[1])
                 runs.append({
                     'id': row[0],
                     'job_id': row[1],

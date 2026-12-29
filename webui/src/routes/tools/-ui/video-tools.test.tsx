@@ -25,7 +25,7 @@ import { FindingsSurface } from './findings-surface';
 import { triageBuckets } from './operations-studio';
 import { ToolsPage } from './tools-page';
 import { VideoFindingDetail } from './video-finding-detail';
-import { HeldRemovals, videoScanProgressText } from './video-tool-cards';
+import { HeldRemovals, heldRemovalText, videoScanProgressText } from './video-tool-cards';
 
 const fetchMock = vi.fn();
 const toastSpy = vi.fn();
@@ -275,6 +275,45 @@ describe('the video tools tab', () => {
     expect(
       videoScanProgressText({ state: 'done', media_type: 'movie', movies: 3, kept: 246 }).details,
     ).toBe('3 movies, 246 kept for you to review');
+  });
+
+  it('held removals agree with the count: one show is "wasn\'t … was kept"', () => {
+    expect(
+      heldRemovalText({
+        key: 'shows:plex',
+        table: 'shows',
+        server_source: 'plex',
+        count: 1,
+        existing: 2,
+        reason: '',
+        at: '',
+        titles: [],
+      }),
+    ).toBe("1 show wasn't in Plex's answer and was kept");
+    expect(
+      heldRemovalText({
+        key: 'shows:plex',
+        table: 'shows',
+        server_source: 'plex',
+        count: 5,
+        existing: 6,
+        reason: '',
+        at: '',
+        titles: [],
+      }),
+    ).toBe("5 shows weren't in Plex's answer and were kept");
+    expect(
+      heldRemovalText({
+        key: 'movies:jellyfin',
+        table: 'movies',
+        server_source: 'jellyfin',
+        count: 1,
+        existing: 2,
+        reason: '',
+        at: '',
+        titles: [],
+      }),
+    ).toBe("1 movie wasn't in Jellyfin's answer and was kept");
   });
 
   it('#2488: a held removal is shown, confirmed, and only then removed', async () => {

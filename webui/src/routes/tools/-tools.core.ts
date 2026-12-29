@@ -8,6 +8,8 @@
  * rather than an accident.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   BulkFixStatus,
   CacheHealthScore,
@@ -101,7 +103,11 @@ export function pickDuplicateToKeep<T extends DuplicateTrackLike>(tracks: readon
 /** From `_prettifyRepairSettingKey` (enrichment.js). Full-key overrides first,
  *  then acronym fix-ups the naive Title Case would botch. */
 const SETTING_FULL_KEY_LABELS: Record<string, string> = {
-  deep_audio_verify: 'Deep Audio Verify (ffmpeg decode — CPU heavy)',
+  get deep_audio_verify() {
+    return i18nT('tools.core.settingLabels.deepAudioVerify', {
+      defaultValue: 'Deep Audio Verify (ffmpeg decode — CPU heavy)',
+    });
+  },
 };
 
 /** Preserve structured setting values as JSON instead of "[object Object]". */
@@ -126,10 +132,21 @@ const SETTING_ACRONYMS: Record<string, string> = {
   cd: 'CD',
 };
 
+/** `max_unresolved_fraction` → `maxUnresolvedFraction` — the key segment the
+ *  `tools.server.setting*` catalogs use (mirrors core/repair_i18n.camel). */
+function camelKey(key: string): string {
+  return key
+    .replace(/^_+/, '')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((word, index) => (index === 0 ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join('');
+}
+
 export function prettifyRepairSettingKey(key: string): string {
   const override = SETTING_FULL_KEY_LABELS[key];
   if (override) return override;
-  return key
+  const english = key
     .replace(/^_+/, '')
     .split('_')
     .map(
@@ -137,6 +154,24 @@ export function prettifyRepairSettingKey(key: string): string {
         SETTING_ACRONYMS[word.toLowerCase()] || word.charAt(0).toUpperCase() + word.slice(1),
     )
     .join(' ');
+  // The server sends no setting labels: the fields are named by their config
+  // key, so the Russian label lives beside this helper, in the shared catalog.
+  return i18nT(`tools.server.settings.${camelKey(key)}`, { defaultValue: english });
+}
+
+/** A select option's caption (`review`, `fill_missing`, `1w`) — same idea as
+ *  prettifyRepairSettingKey, under its own catalog branch because the option
+ *  values are shared between jobs with different meanings of the same word. */
+export function settingOptionLabel(option: string): string {
+  const english = option
+    .replace(/^_+/, '')
+    .split('_')
+    .map(
+      (word) =>
+        SETTING_ACRONYMS[word.toLowerCase()] || word.charAt(0).toUpperCase() + word.slice(1),
+    )
+    .join(' ');
+  return i18nT(`tools.server.settingOptions.${camelKey(option)}`, { defaultValue: english });
 }
 
 /** A `_section_*` key is a group divider, not a setting; its VALUE is the title. */
@@ -215,38 +250,114 @@ export function findingSeverityClass(severity: string | null | undefined): strin
 }
 
 export const FINDING_TYPE_LABELS: Record<string, string> = {
-  dead_file: 'Dead File',
-  library_unreachable: 'Unreachable Library',
-  orphan_file: 'Orphan',
-  acoustid_mismatch: 'Wrong Song',
-  acoustid_no_match: 'No Match',
-  fake_lossless: 'Fake Lossless',
-  duplicate_tracks: 'Duplicate',
-  native_duplicate_tracks: 'Duplicate',
-  native_duplicate_releases: 'Duplicate Release',
-  incomplete_album: 'Incomplete',
-  path_mismatch: 'Path Mismatch',
-  metadata_gap: 'Missing Metadata',
-  missing_cover_art: 'Missing Art',
-  track_number_mismatch: 'Track Number',
-  missing_lyrics: 'Missing Lyrics',
-  expired_download: 'Expired',
-  missing_replaygain: 'No ReplayGain',
-  replaygain_retag: 'RG Re-analyze',
-  zero_length_mp4: 'Shows 0:00',
-  untagged_download: 'Untagged',
-  empty_folder: 'Empty Folder',
-  missing_lossy_copy: 'No Lossy Copy',
-  library_retag: 'Re-tag',
-  quality_upgrade: 'Low Quality',
-  quality_upgrade_review: 'Quality Upgrade Review',
-  quality_format_not_targeted: 'Format Not in Profile',
-  quality_unknown: 'Quality Unknown',
-  short_preview_track: 'Preview Clip',
-  genre_cleanup: 'Genres',
-  genre_enrichment: 'Genre Enrichment',
-  comma_artist_split: 'Comma Artist',
-  suspect_album_tag: 'Suspect Album',
+  get dead_file() {
+    return i18nT('tools.core.typeLabels.deadFile', { defaultValue: 'Dead File' });
+  },
+  get library_unreachable() {
+    return i18nT('tools.core.typeLabels.libraryUnreachable', {
+      defaultValue: 'Unreachable Library',
+    });
+  },
+  get orphan_file() {
+    return i18nT('tools.core.typeLabels.orphanFile', { defaultValue: 'Orphan' });
+  },
+  get acoustid_mismatch() {
+    return i18nT('tools.core.typeLabels.acoustidMismatch', { defaultValue: 'Wrong Song' });
+  },
+  get acoustid_no_match() {
+    return i18nT('tools.core.typeLabels.acoustidNoMatch', { defaultValue: 'No Match' });
+  },
+  get fake_lossless() {
+    return i18nT('tools.core.typeLabels.fakeLossless', { defaultValue: 'Fake Lossless' });
+  },
+  get duplicate_tracks() {
+    return i18nT('tools.core.typeLabels.duplicateTracks', { defaultValue: 'Duplicate' });
+  },
+  get native_duplicate_tracks() {
+    return i18nT('tools.core.typeLabels.nativeDuplicateTracks', { defaultValue: 'Duplicate' });
+  },
+  get native_duplicate_releases() {
+    return i18nT('tools.core.typeLabels.nativeDuplicateReleases', {
+      defaultValue: 'Duplicate Release',
+    });
+  },
+  get incomplete_album() {
+    return i18nT('tools.core.typeLabels.incompleteAlbum', { defaultValue: 'Incomplete' });
+  },
+  get path_mismatch() {
+    return i18nT('tools.core.typeLabels.pathMismatch', { defaultValue: 'Path Mismatch' });
+  },
+  get metadata_gap() {
+    return i18nT('tools.core.typeLabels.metadataGap', { defaultValue: 'Missing Metadata' });
+  },
+  get missing_cover_art() {
+    return i18nT('tools.core.typeLabels.missingCoverArt', { defaultValue: 'Missing Art' });
+  },
+  get track_number_mismatch() {
+    return i18nT('tools.core.typeLabels.trackNumberMismatch', {
+      defaultValue: 'Track Number',
+    });
+  },
+  get missing_lyrics() {
+    return i18nT('tools.core.typeLabels.missingLyrics', { defaultValue: 'Missing Lyrics' });
+  },
+  get expired_download() {
+    return i18nT('tools.core.typeLabels.expiredDownload', { defaultValue: 'Expired' });
+  },
+  get missing_replaygain() {
+    return i18nT('tools.core.typeLabels.missingReplaygain', {
+      defaultValue: 'No ReplayGain',
+    });
+  },
+  get replaygain_retag() {
+    return i18nT('tools.core.typeLabels.replaygainRetag', { defaultValue: 'RG Re-analyze' });
+  },
+  get zero_length_mp4() {
+    return i18nT('tools.core.typeLabels.zeroLengthMp4', { defaultValue: 'Shows 0:00' });
+  },
+  get untagged_download() {
+    return i18nT('tools.core.typeLabels.untaggedDownload', { defaultValue: 'Untagged' });
+  },
+  get empty_folder() {
+    return i18nT('tools.core.typeLabels.emptyFolder', { defaultValue: 'Empty Folder' });
+  },
+  get missing_lossy_copy() {
+    return i18nT('tools.core.typeLabels.missingLossyCopy', { defaultValue: 'No Lossy Copy' });
+  },
+  get library_retag() {
+    return i18nT('tools.core.typeLabels.libraryRetag', { defaultValue: 'Re-tag' });
+  },
+  get quality_upgrade() {
+    return i18nT('tools.core.typeLabels.qualityUpgrade', { defaultValue: 'Low Quality' });
+  },
+  get quality_upgrade_review() {
+    return i18nT('tools.core.typeLabels.qualityUpgradeReview', {
+      defaultValue: 'Quality Upgrade Review',
+    });
+  },
+  get quality_format_not_targeted() {
+    return i18nT('tools.core.typeLabels.qualityFormatNotTargeted', {
+      defaultValue: 'Format Not in Profile',
+    });
+  },
+  get quality_unknown() {
+    return i18nT('tools.core.typeLabels.qualityUnknown', { defaultValue: 'Quality Unknown' });
+  },
+  get short_preview_track() {
+    return i18nT('tools.core.typeLabels.shortPreviewTrack', { defaultValue: 'Preview Clip' });
+  },
+  get genre_cleanup() {
+    return i18nT('tools.core.typeLabels.genreCleanup', { defaultValue: 'Genres' });
+  },
+  get genre_enrichment() {
+    return i18nT('tools.core.typeLabels.genreEnrichment', { defaultValue: 'Genre Enrichment' });
+  },
+  get comma_artist_split() {
+    return i18nT('tools.core.typeLabels.commaArtistSplit', { defaultValue: 'Comma Artist' });
+  },
+  get suspect_album_tag() {
+    return i18nT('tools.core.typeLabels.suspectAlbumTag', { defaultValue: 'Suspect Album' });
+  },
 };
 
 /** Unknown types fall back to the raw id with underscores spaced out. */
@@ -258,43 +369,113 @@ export function findingTypeLabel(findingType: string): string {
  *  `missing_discography_track` is fixable but has NO entry in the type labels
  *  above — that asymmetry is in the vanilla and is preserved. */
 export const FINDING_FIXABLE_TYPES: Record<string, string> = {
-  dead_file: 'Re-download or remove',
-  library_unreachable: 'They are gone',
-  orphan_file: 'Resolve',
-  track_number_mismatch: 'Fix',
-  missing_cover_art: 'Apply Art',
-  missing_lyrics: 'Apply Lyrics',
-  missing_replaygain: 'Apply RG',
-  replaygain_retag: 'Re-analyze',
-  zero_length_mp4: 'Fix Length',
-  untagged_download: 'Write Tags',
-  empty_folder: 'Delete Folder',
-  expired_download: 'Delete',
-  metadata_gap: 'Apply',
+  get dead_file() {
+    return i18nT('tools.core.fixLabels.deadFile', { defaultValue: 'Re-download or remove' });
+  },
+  get library_unreachable() {
+    return i18nT('tools.core.fixLabels.libraryUnreachable', { defaultValue: 'They are gone' });
+  },
+  get orphan_file() {
+    return i18nT('tools.core.fixLabels.orphanFile', { defaultValue: 'Resolve' });
+  },
+  get track_number_mismatch() {
+    return i18nT('tools.core.fixLabels.trackNumberMismatch', { defaultValue: 'Fix' });
+  },
+  get missing_cover_art() {
+    return i18nT('tools.core.fixLabels.missingCoverArt', { defaultValue: 'Apply Art' });
+  },
+  get missing_lyrics() {
+    return i18nT('tools.core.fixLabels.missingLyrics', { defaultValue: 'Apply Lyrics' });
+  },
+  get missing_replaygain() {
+    return i18nT('tools.core.fixLabels.missingReplaygain', { defaultValue: 'Apply RG' });
+  },
+  get replaygain_retag() {
+    return i18nT('tools.core.fixLabels.replaygainRetag', { defaultValue: 'Re-analyze' });
+  },
+  get zero_length_mp4() {
+    return i18nT('tools.core.fixLabels.zeroLengthMp4', { defaultValue: 'Fix Length' });
+  },
+  get untagged_download() {
+    return i18nT('tools.core.fixLabels.untaggedDownload', { defaultValue: 'Write Tags' });
+  },
+  get empty_folder() {
+    return i18nT('tools.core.fixLabels.emptyFolder', { defaultValue: 'Delete Folder' });
+  },
+  get expired_download() {
+    return i18nT('tools.core.fixLabels.expiredDownload', { defaultValue: 'Delete' });
+  },
+  get metadata_gap() {
+    return i18nT('tools.core.fixLabels.metadataGap', { defaultValue: 'Apply' });
+  },
   // duplicate_tracks (3.6.1's) has no fixer since the native detector replaced it (G16-3)
-  native_duplicate_tracks: 'Keep Best',
-  native_duplicate_releases: 'Review Merge',
-  incomplete_album: 'Auto-Fill',
-  missing_lossy_copy: 'Convert',
-  acoustid_mismatch: 'Fix',
-  quality_upgrade: 'Upgrade',
-  quality_upgrade_review: 'Wishlist & Upgrade',
-  quality_format_not_targeted: 'Leave As-is',
-  quality_unknown: 'Leave As-is',
-  missing_discography_track: 'Add to Wishlist',
-  library_retag: 'Apply Tags',
-  short_preview_track: 'Re-download',
-  fake_lossless: 'Re-download',
-  genre_cleanup: 'Clean Genres',
-  genre_enrichment: 'Apply Genres',
-  comma_artist_split: 'Split Artists',
-  suspect_album_tag: 'Re-identify',
+  get native_duplicate_tracks() {
+    return i18nT('tools.core.fixLabels.nativeDuplicateTracks', { defaultValue: 'Keep Best' });
+  },
+  get native_duplicate_releases() {
+    return i18nT('tools.core.fixLabels.nativeDuplicateReleases', {
+      defaultValue: 'Review Merge',
+    });
+  },
+  get incomplete_album() {
+    return i18nT('tools.core.fixLabels.incompleteAlbum', { defaultValue: 'Auto-Fill' });
+  },
+  get missing_lossy_copy() {
+    return i18nT('tools.core.fixLabels.missingLossyCopy', { defaultValue: 'Convert' });
+  },
+  get acoustid_mismatch() {
+    return i18nT('tools.core.fixLabels.acoustidMismatch', { defaultValue: 'Fix' });
+  },
+  get quality_upgrade() {
+    return i18nT('tools.core.fixLabels.qualityUpgrade', { defaultValue: 'Upgrade' });
+  },
+  get quality_upgrade_review() {
+    return i18nT('tools.core.fixLabels.qualityUpgradeReview', {
+      defaultValue: 'Wishlist & Upgrade',
+    });
+  },
+  get quality_format_not_targeted() {
+    return i18nT('tools.core.fixLabels.qualityFormatNotTargeted', {
+      defaultValue: 'Leave As-is',
+    });
+  },
+  get quality_unknown() {
+    return i18nT('tools.core.fixLabels.qualityUnknown', { defaultValue: 'Leave As-is' });
+  },
+  get missing_discography_track() {
+    return i18nT('tools.core.fixLabels.missingDiscographyTrack', {
+      defaultValue: 'Add to Wishlist',
+    });
+  },
+  get library_retag() {
+    return i18nT('tools.core.fixLabels.libraryRetag', { defaultValue: 'Apply Tags' });
+  },
+  get short_preview_track() {
+    return i18nT('tools.core.fixLabels.shortPreviewTrack', { defaultValue: 'Re-download' });
+  },
+  get fake_lossless() {
+    return i18nT('tools.core.fixLabels.fakeLossless', { defaultValue: 'Re-download' });
+  },
+  get genre_cleanup() {
+    return i18nT('tools.core.fixLabels.genreCleanup', { defaultValue: 'Clean Genres' });
+  },
+  get genre_enrichment() {
+    return i18nT('tools.core.fixLabels.genreEnrichment', { defaultValue: 'Apply Genres' });
+  },
+  get comma_artist_split() {
+    return i18nT('tools.core.fixLabels.commaArtistSplit', { defaultValue: 'Split Artists' });
+  },
+  get suspect_album_tag() {
+    return i18nT('tools.core.fixLabels.suspectAlbumTag', { defaultValue: 'Re-identify' });
+  },
 };
 
 export function findingFixLabel(findingType: string, entityType?: string | null): string | null {
   // a poisoned album is fixed one track at a time, so its finding opens the
   // album instead of the single-track re-identify (#1567)
-  if (findingType === 'suspect_album_tag' && entityType === 'album') return 'Open album';
+  if (findingType === 'suspect_album_tag' && entityType === 'album') {
+    return i18nT('tools.core.openAlbum', { defaultValue: 'Open album' });
+  }
   return FINDING_FIXABLE_TYPES[findingType] ?? null;
 }
 
@@ -318,7 +499,7 @@ export function findingRowFixLabel(finding: {
   entity_id?: string | number | null;
 }): string | null {
   if (!finding.entity_id && SUBJECTLESS_DELETE_ONLY_TYPES.has(finding.finding_type)) {
-    return 'Delete File';
+    return i18nT('tools.core.deleteFile', { defaultValue: 'Delete File' });
   }
   return findingFixLabel(finding.finding_type, finding.entity_type);
 }
@@ -342,40 +523,106 @@ export function findingRedownloadTrackId(finding: {
 }
 
 export const FINDING_ACTION_LABELS: Record<string, string> = {
-  removed_db_entry: 'Entry Removed',
-  added_to_wishlist: 'Wishlisted',
-  deleted_file: 'File Deleted',
-  genres_cleaned: 'Genres Cleaned',
-  artists_split: 'Artists Split',
-  kept_whole: 'Kept As One Artist',
-  already_gone: 'Already Gone',
-  fixed_track_number: 'Track # Fixed',
-  applied_cover_art: 'Art Applied',
-  applied_metadata: 'Metadata Applied',
-  applied_lyrics: 'Lyrics Applied',
-  wrote_tags: 'Tags Written',
-  already_tagged: 'Already Tagged',
-  fixed_length: 'Length Fixed',
-  deleted_expired: 'Deleted',
-  removed_duplicates: 'Duplicates Removed',
-  genres_applied: 'Genres Applied',
-  genres_kept: 'Kept As Is',
-  ignored: 'Ignored',
+  get removed_db_entry() {
+    return i18nT('tools.core.actionLabels.removedDbEntry', { defaultValue: 'Entry Removed' });
+  },
+  get added_to_wishlist() {
+    return i18nT('tools.core.actionLabels.addedToWishlist', { defaultValue: 'Wishlisted' });
+  },
+  get deleted_file() {
+    return i18nT('tools.core.actionLabels.deletedFile', { defaultValue: 'File Deleted' });
+  },
+  get genres_cleaned() {
+    return i18nT('tools.core.actionLabels.genresCleaned', { defaultValue: 'Genres Cleaned' });
+  },
+  get artists_split() {
+    return i18nT('tools.core.actionLabels.artistsSplit', { defaultValue: 'Artists Split' });
+  },
+  get kept_whole() {
+    return i18nT('tools.core.actionLabels.keptWhole', { defaultValue: 'Kept As One Artist' });
+  },
+  get already_gone() {
+    return i18nT('tools.core.actionLabels.alreadyGone', { defaultValue: 'Already Gone' });
+  },
+  get fixed_track_number() {
+    return i18nT('tools.core.actionLabels.fixedTrackNumber', { defaultValue: 'Track # Fixed' });
+  },
+  get applied_cover_art() {
+    return i18nT('tools.core.actionLabels.appliedCoverArt', { defaultValue: 'Art Applied' });
+  },
+  get applied_metadata() {
+    return i18nT('tools.core.actionLabels.appliedMetadata', { defaultValue: 'Metadata Applied' });
+  },
+  get applied_lyrics() {
+    return i18nT('tools.core.actionLabels.appliedLyrics', { defaultValue: 'Lyrics Applied' });
+  },
+  get wrote_tags() {
+    return i18nT('tools.core.actionLabels.wroteTags', { defaultValue: 'Tags Written' });
+  },
+  get already_tagged() {
+    return i18nT('tools.core.actionLabels.alreadyTagged', { defaultValue: 'Already Tagged' });
+  },
+  get fixed_length() {
+    return i18nT('tools.core.actionLabels.fixedLength', { defaultValue: 'Length Fixed' });
+  },
+  get deleted_expired() {
+    return i18nT('tools.core.actionLabels.deletedExpired', { defaultValue: 'Deleted' });
+  },
+  get removed_duplicates() {
+    return i18nT('tools.core.actionLabels.removedDuplicates', {
+      defaultValue: 'Duplicates Removed',
+    });
+  },
+  get genres_applied() {
+    return i18nT('tools.core.actionLabels.genresApplied', { defaultValue: 'Genres Applied' });
+  },
+  get genres_kept() {
+    return i18nT('tools.core.actionLabels.genresKept', { defaultValue: 'Kept As Is' });
+  },
+  get ignored() {
+    return i18nT('tools.core.actionLabels.ignored', { defaultValue: 'Ignored' });
+  },
   // the file a finding was about vanished before it was fixed (#1143)
-  obsolete: 'File Gone',
+  get obsolete() {
+    return i18nT('tools.core.actionLabels.obsolete', { defaultValue: 'File Gone' });
+  },
   // the video side's fix actions
-  wishlisted: 'Wishlisted',
-  grabbed: 'Grabbed',
-  refreshed: 'Refreshed',
-  removed: 'Removed',
-  marked_deleted: 'Marked Deleted',
-  forgotten: 'Forgotten',
-  flagged: 'Flagged',
-  cleaned: 'Cleaned',
-  renamed: 'Renamed',
-  queued: 'Queued',
+  get wishlisted() {
+    return i18nT('tools.core.actionLabels.wishlisted', { defaultValue: 'Wishlisted' });
+  },
+  get grabbed() {
+    return i18nT('tools.core.actionLabels.grabbed', { defaultValue: 'Grabbed' });
+  },
+  get refreshed() {
+    return i18nT('tools.core.actionLabels.refreshed', { defaultValue: 'Refreshed' });
+  },
+  get removed() {
+    return i18nT('tools.core.actionLabels.removed', { defaultValue: 'Removed' });
+  },
+  get marked_deleted() {
+    return i18nT('tools.core.actionLabels.markedDeleted', { defaultValue: 'Marked Deleted' });
+  },
+  get forgotten() {
+    return i18nT('tools.core.actionLabels.forgotten', { defaultValue: 'Forgotten' });
+  },
+  get flagged() {
+    return i18nT('tools.core.actionLabels.flagged', { defaultValue: 'Flagged' });
+  },
+  get cleaned() {
+    return i18nT('tools.core.actionLabels.cleaned', { defaultValue: 'Cleaned' });
+  },
+  get renamed() {
+    return i18nT('tools.core.actionLabels.renamed', { defaultValue: 'Renamed' });
+  },
+  get queued() {
+    return i18nT('tools.core.actionLabels.queued', { defaultValue: 'Queued' });
+  },
   // retired by a later scan that no longer saw the problem
-  'superseded by a newer scan': 'Gone on rescan',
+  get 'superseded by a newer scan'() {
+    return i18nT('tools.core.actionLabels.supersededByNewerScan', {
+      defaultValue: 'Gone on rescan',
+    });
+  },
 };
 
 /** The badge shown on a non-pending finding: the user action if we have a label
@@ -504,14 +751,22 @@ export function cacheHealthScore(
 }
 
 export function cacheHealthLabel(score: CacheHealthScore): string {
-  if (score === 'healthy') return 'Healthy';
-  return score === 'fair' ? 'Needs Cleanup' : 'Needs Attention';
+  if (score === 'healthy') {
+    return i18nT('tools.core.cacheHealth.healthy', { defaultValue: 'Healthy' });
+  }
+  return score === 'fair'
+    ? i18nT('tools.core.cacheHealth.fair', { defaultValue: 'Needs Cleanup' })
+    : i18nT('tools.core.cacheHealth.poor', { defaultValue: 'Needs Attention' });
 }
 
 /** The modal words the same score differently from the inline bar. */
 export function cacheHealthModalLabel(score: CacheHealthScore): string {
-  if (score === 'healthy') return 'Cache is healthy';
-  return score === 'fair' ? 'Minor issues detected' : 'Cleanup recommended';
+  if (score === 'healthy') {
+    return i18nT('tools.core.cacheHealth.modalHealthy', { defaultValue: 'Cache is healthy' });
+  }
+  return score === 'fair'
+    ? i18nT('tools.core.cacheHealth.modalFair', { defaultValue: 'Minor issues detected' })
+    : i18nT('tools.core.cacheHealth.modalPoor', { defaultValue: 'Cleanup recommended' });
 }
 
 const CACHE_SOURCE_COLORS: Record<string, string> = {
@@ -552,9 +807,19 @@ export function cacheSourceBars(
 /** From `_formatFileSize`. Note 0 bytes renders as '-', not '0 B'. */
 export function formatFileSize(bytes: number | null | undefined): string {
   if (!bytes) return '-';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1048576).toFixed(1)} MB`;
+  if (bytes < 1024) {
+    return i18nT('tools.core.size.bytes', { size: bytes, defaultValue: '{{size}} B' });
+  }
+  if (bytes < 1048576) {
+    return i18nT('tools.core.size.kb', {
+      size: (bytes / 1024).toFixed(1),
+      defaultValue: '{{size}} KB',
+    });
+  }
+  return i18nT('tools.core.size.mb', {
+    size: (bytes / 1048576).toFixed(1),
+    defaultValue: '{{size}} MB',
+  });
 }
 
 /** From `formatCacheAge` (wishlist-tools.js). Compact form: 'now', '5m', '3h',
@@ -585,13 +850,22 @@ export function formatCacheAge(
   const minutes = Math.floor((now - parseDbTimestamp(timestamp)) / 60000);
   // A future stamp is clock skew, not a negative age. Say "now" rather than
   // printing "-3h" at somebody.
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1) return i18nT('tools.core.age.now', { defaultValue: 'now' });
+  if (minutes < 60) {
+    return i18nT('tools.core.age.minutes', { count: minutes, defaultValue: '{{count}}m' });
+  }
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) {
+    return i18nT('tools.core.age.hours', { count: hours, defaultValue: '{{count}}h' });
+  }
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  return `${Math.floor(days / 30)}mo`;
+  if (days < 30) {
+    return i18nT('tools.core.age.days', { count: days, defaultValue: '{{count}}d' });
+  }
+  return i18nT('tools.core.age.months', {
+    count: Math.floor(days / 30),
+    defaultValue: '{{count}}mo',
+  });
 }
 
 /**
@@ -614,15 +888,26 @@ export function timeAgo(dateStr: string | null | undefined, now: number = Date.n
   let stamp = dateStr;
   if (!stamp.includes('Z') && !stamp.includes('+') && !stamp.includes('-', 10)) stamp += 'Z';
   const seconds = Math.floor((now - new Date(stamp).getTime()) / 1000);
-  if (seconds < 5) return 'just now';
-  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 5) return i18nT('tools.core.ago.justNow', { defaultValue: 'just now' });
+  if (seconds < 60) {
+    return i18nT('tools.core.ago.seconds', { count: seconds, defaultValue: '{{count}}s ago' });
+  }
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) {
+    return i18nT('tools.core.ago.minutes', { count: minutes, defaultValue: '{{count}}m ago' });
+  }
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) {
+    return i18nT('tools.core.ago.hours', { count: hours, defaultValue: '{{count}}h ago' });
+  }
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
+  if (days < 30) {
+    return i18nT('tools.core.ago.days', { count: days, defaultValue: '{{count}}d ago' });
+  }
+  return i18nT('tools.core.ago.months', {
+    count: Math.floor(days / 30),
+    defaultValue: '{{count}}mo ago',
+  });
 }
 
 /** From `_renderScoreBar`: a 0..1 score to a percent plus its band class. */
@@ -641,9 +926,18 @@ export function backupSummary(
   now: number = Date.now(),
 ): { lastBackup: string; latestSize: string } {
   if (backups && backups.length > 0) {
-    return { lastBackup: timeAgo(backups[0].created, now), latestSize: `${backups[0].size_mb} MB` };
+    return {
+      lastBackup: timeAgo(backups[0].created, now),
+      latestSize: i18nT('tools.core.size.mb', {
+        size: backups[0].size_mb,
+        defaultValue: '{{size}} MB',
+      }),
+    };
   }
-  return { lastBackup: 'Never', latestSize: '—' };
+  return {
+    lastBackup: i18nT('tools.core.never', { defaultValue: 'Never' }),
+    latestSize: '—',
+  };
 }
 
 /**
@@ -658,8 +952,16 @@ export function backupTimestamp(created: string): Date {
 /** From `updateDuplicateCleanProgressUI` — GB above 1024 MB, else MB. Note the
  *  stat row uses 2 decimals and the completion toast uses 1 for MB. */
 export function formatFreedSpace(spaceMb: number, decimals: 1 | 2 = 2): string {
-  if (spaceMb >= 1024) return `${(spaceMb / 1024).toFixed(2)} GB`;
-  return `${spaceMb.toFixed(decimals)} MB`;
+  if (spaceMb >= 1024) {
+    return i18nT('tools.core.size.gb', {
+      size: (spaceMb / 1024).toFixed(2),
+      defaultValue: '{{size}} GB',
+    });
+  }
+  return i18nT('tools.core.size.mb', {
+    size: spaceMb.toFixed(decimals),
+    defaultValue: '{{size}} MB',
+  });
 }
 
 /** From `loadMetadataCacheStats`: the card sums the four first-party sources
@@ -685,15 +987,38 @@ export function repairJobMeta(
   now: number = Date.now(),
 ): string[] {
   const parts: string[] = [];
-  parts.push('Last: ' + (job.last_run ? formatCacheAge(job.last_run.finished_at, now) : 'Never'));
-  parts.push(
-    'Next: ' + (job.next_run ? formatCacheAge(job.next_run, now) : job.enabled ? 'Pending' : '-'),
-  );
+  const lastAge = job.last_run
+    ? formatCacheAge(job.last_run.finished_at, now)
+    : i18nT('tools.core.never', { defaultValue: 'Never' });
+  parts.push(i18nT('tools.core.meta.last', { age: lastAge, defaultValue: 'Last: {{age}}' }));
+  const nextAge = job.next_run
+    ? formatCacheAge(job.next_run, now)
+    : job.enabled
+      ? i18nT('tools.core.meta.pending', { defaultValue: 'Pending' })
+      : '-';
+  parts.push(i18nT('tools.core.meta.next', { age: nextAge, defaultValue: 'Next: {{age}}' }));
   if (job.last_run) {
-    parts.push(`Scanned: ${(job.last_run.items_scanned || 0).toLocaleString()}`);
-    if (job.last_run.auto_fixed) parts.push(`Fixed: ${job.last_run.auto_fixed}`);
+    parts.push(
+      i18nT('tools.core.meta.scanned', {
+        scanned: (job.last_run.items_scanned || 0).toLocaleString(),
+        defaultValue: 'Scanned: {{scanned}}',
+      }),
+    );
+    if (job.last_run.auto_fixed) {
+      parts.push(
+        i18nT('tools.core.meta.fixed', {
+          count: job.last_run.auto_fixed,
+          defaultValue: 'Fixed: {{count}}',
+        }),
+      );
+    }
     if (job.last_run.duration_seconds) {
-      parts.push(`${job.last_run.duration_seconds.toFixed(1)}s`);
+      parts.push(
+        i18nT('tools.core.meta.duration', {
+          seconds: job.last_run.duration_seconds.toFixed(1),
+          defaultValue: '{{seconds}}s',
+        }),
+      );
     }
   }
   return parts;
@@ -751,12 +1076,34 @@ export function repairHistoryStatusClass(status: string | null | undefined): Rep
 export function repairHistoryStats(
   run: Pick<RepairJobRun, 'items_scanned' | 'findings_created' | 'auto_fixed' | 'errors'>,
 ): Array<{ kind: string; count: number; label: string }> {
-  const stats = [{ kind: '', count: run.items_scanned || 0, label: 'scanned' }];
+  const stats = [
+    {
+      kind: '',
+      count: run.items_scanned || 0,
+      label: i18nT('tools.core.historyStat.scanned', { defaultValue: 'scanned' }),
+    },
+  ];
   if (run.findings_created) {
-    stats.push({ kind: 'findings', count: run.findings_created, label: 'findings' });
+    stats.push({
+      kind: 'findings',
+      count: run.findings_created,
+      label: i18nT('tools.core.historyStat.findings', { defaultValue: 'findings' }),
+    });
   }
-  if (run.auto_fixed) stats.push({ kind: 'fixed', count: run.auto_fixed, label: 'fixed' });
-  if (run.errors) stats.push({ kind: 'errors', count: run.errors, label: 'errors' });
+  if (run.auto_fixed) {
+    stats.push({
+      kind: 'fixed',
+      count: run.auto_fixed,
+      label: i18nT('tools.core.historyStat.fixed', { defaultValue: 'fixed' }),
+    });
+  }
+  if (run.errors) {
+    stats.push({
+      kind: 'errors',
+      count: run.errors,
+      label: i18nT('tools.core.historyStat.errors', { defaultValue: 'errors' }),
+    });
+  }
   return stats;
 }
 
@@ -844,11 +1191,15 @@ export function nativeRetagChanges(diff: unknown): FindingDetailRow[] {
     .map((row) => {
       const before = row.file_value === '' || row.file_value == null ? '∅' : str(row.file_value);
       const after = row.db_value === '' || row.db_value == null ? '∅' : str(row.db_value);
-      return [
-        str(row.field),
-        `${before}   →   ${after}${row.manual ? '   (set by hand)' : ''}`,
-        'highlight',
-      ];
+      const change = i18nT('tools.core.retag.change', {
+        before,
+        after,
+        defaultValue: '{{before}}   →   {{after}}',
+      });
+      const manual = row.manual
+        ? i18nT('tools.core.retag.setByHand', { defaultValue: '   (set by hand)' })
+        : '';
+      return [str(row.field), `${change}${manual}`, 'highlight'];
     });
 }
 
@@ -860,9 +1211,24 @@ export const LIBRARY_RETAG_TRACK_CAP = 40;
 export function libraryRetagDetail(details: Details | null | undefined): LibraryRetagDetail {
   const d = details || {};
   const meta: string[] = [];
-  if (d.source) meta.push(`Source: ${str(d.source)}`);
-  if (d.mode) meta.push(`Mode: ${str(d.mode)}`);
-  if (d.cover_action) meta.push(`Cover: ${str(d.cover_action)}`);
+  if (d.source) {
+    meta.push(
+      i18nT('tools.core.retag.source', { value: str(d.source), defaultValue: 'Source: {{value}}' }),
+    );
+  }
+  if (d.mode) {
+    meta.push(
+      i18nT('tools.core.retag.mode', { value: str(d.mode), defaultValue: 'Mode: {{value}}' }),
+    );
+  }
+  if (d.cover_action) {
+    meta.push(
+      i18nT('tools.core.retag.cover', {
+        value: str(d.cover_action),
+        defaultValue: 'Cover: {{value}}',
+      }),
+    );
+  }
 
   const all = arr<{ file_path?: string; title?: string; changes?: Record<string, unknown> }>(
     d.tracks,
@@ -871,11 +1237,20 @@ export function libraryRetagDetail(details: Details | null | undefined): Library
 
   const tracks = changed.slice(0, LIBRARY_RETAG_TRACK_CAP).map((t) => {
     const filename = (t.file_path || '').split(/[\\/]/).pop() || '';
-    const label = t.title || filename || 'Unknown';
+    const label =
+      t.title || filename || i18nT('tools.core.retag.unknownTrack', { defaultValue: 'Unknown' });
     const rows: FindingDetailRow[] = Object.entries(t.changes || {}).map(([field, change]) => {
       const c = (change || {}) as { old?: unknown; new?: unknown };
       const before = c.old === '' || c.old == null ? '∅' : str(c.old);
-      return [field.replace(/_/g, ' '), `${before}   →   ${str(c.new)}`, 'highlight'];
+      return [
+        field.replace(/_/g, ' '),
+        i18nT('tools.core.retag.change', {
+          before,
+          after: str(c.new),
+          defaultValue: '{{before}}   →   {{after}}',
+        }),
+        'highlight',
+      ];
     });
     return { label, filename: filename && filename !== label ? filename : null, rows };
   });
@@ -918,7 +1293,14 @@ export function commaSplitChips(details: Details | null | undefined): CommaSplit
     const id = p.library_artist_id;
     return {
       name: str(p.name),
-      mark: inLibrary ? ' ✓ in your library' : p.verified_via ? ` ✓ ${p.verified_via}` : '',
+      mark: inLibrary
+        ? i18nT('tools.core.commaSplit.inLibrary', { defaultValue: ' ✓ in your library' })
+        : p.verified_via
+          ? i18nT('tools.core.commaSplit.verifiedVia', {
+              via: p.verified_via,
+              defaultValue: ' ✓ {{via}}',
+            })
+          : '',
       inLibrary,
       libraryArtistId: id != null && id !== '' ? String(id) : null,
     };
@@ -973,9 +1355,18 @@ export function findingsBulkBarState(
   const allPageSelected = selectedCount > 0 && selectedCount >= cardsOnPage;
   return {
     showBar: selectedCount > 0,
-    countLabel: selectedCount > 0 ? `${selectedCount} selected` : '',
+    countLabel:
+      selectedCount > 0
+        ? i18nT('tools.core.bulk.selected', {
+            count: selectedCount,
+            defaultValue: '{{count}} selected',
+          })
+        : '',
     showFixAll: total > 0 && allPageSelected && total > selectedCount,
-    fixAllLabel: `Fix All ${total}`,
+    fixAllLabel: i18nT('tools.core.bulk.fixAll', {
+      count: total,
+      defaultValue: 'Fix All {{count}}',
+    }),
     selectAllChecked: cardsOnPage > 0 && selectedCount >= cardsOnPage,
     selectAllIndeterminate: selectedCount > 0 && selectedCount < cardsOnPage,
   };
@@ -1010,11 +1401,38 @@ export function bulkFixRunMessage(
   // #2179: a Keep Best all says what it kept and who it left for you, never
   // a bare "skipped" that reads like it did the work
   const held = heldCount(status.needs_you);
-  const verb = status.finding_type === 'native_duplicate_tracks' ? 'Kept best on' : 'Fixed';
+  const verb =
+    status.finding_type === 'native_duplicate_tracks'
+      ? i18nT('tools.core.bulk.verbKeptBest', { defaultValue: 'Kept best on' })
+      : i18nT('tools.core.bulk.verbFixed', { defaultValue: 'Fixed' });
   const otherSkipped = Math.max(skipped - held, 0);
-  let message = `${verb} ${fixed}${partialClause(partial)}${needsYouClause(status.needs_you, held)}${failed ? `, ${failed} failed` : ''}${otherSkipped ? `, ${otherSkipped} skipped` : ''} of ${status.total || 0}`;
+  const failedText = failed
+    ? i18nT('tools.core.bulk.failedClause', { count: failed, defaultValue: ', {{count}} failed' })
+    : '';
+  const skippedText = otherSkipped
+    ? i18nT('tools.core.bulk.skippedClause', {
+        count: otherSkipped,
+        defaultValue: ', {{count}} skipped',
+      })
+    : '';
+  const partialText = partialClause(partial);
+  const needsYouText = needsYouClause(status.needs_you, held);
+  let message = i18nT('tools.core.bulk.runMessage', {
+    verb,
+    fixed,
+    partial: partialText,
+    needsYou: needsYouText,
+    failed: failedText,
+    skipped: skippedText,
+    total: status.total || 0,
+    defaultValue: '{{verb}} {{fixed}}{{partial}}{{needsYou}}{{failed}}{{skipped}} of {{total}}',
+  });
   if (status.stopped) {
-    message = `Bulk fix stopped — ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
+    const rest = `${message.charAt(0).toLowerCase()}${message.slice(1)}`;
+    message = i18nT('tools.core.bulk.stopped', {
+      message: rest,
+      defaultValue: 'Bulk fix stopped — {{message}}',
+    });
   }
   // A run-level error (e.g. the LRCLib circuit breaker stopping the
   // run, #1879) explains WHY the run stopped — prefer it over the
@@ -1044,7 +1462,11 @@ function heldCount(needs: Record<string, number> | null | undefined): number {
  *  finding: said apart, so "fixed" never counts a row that is still open. */
 function partialClause(partial: number): string {
   return partial
-    ? `, filled the blank tags in ${partial} more (what differs is left for you to review)`
+    ? i18nT('tools.core.bulk.partialClause', {
+        count: partial,
+        defaultValue:
+          ', filled the blank tags in {{count}} more (what differs is left for you to review)',
+      })
     : '';
 }
 
@@ -1061,13 +1483,39 @@ export function bulkFixLoopMessage(
 ): { message: string; type: 'success' | 'error' } {
   // #2179: the duplicates a Keep Best left for you, by why
   const held = heldCount(keepBest?.needs);
-  const verb = keepBest?.only ? 'Kept best on' : 'Fixed';
+  const verb = keepBest?.only
+    ? i18nT('tools.core.bulk.verbKeptBest', { defaultValue: 'Kept best on' })
+    : i18nT('tools.core.bulk.verbFixed', { defaultValue: 'Fixed' });
   const otherSkipped = Math.max(skipped - held, 0);
-  let message = `${verb} ${fixed}${partialClause(partial)}${needsYouClause(keepBest?.needs, held)}${failed ? `, ${failed} failed` : ''}${otherSkipped ? `, ${otherSkipped} skipped` : ''}`;
+  const failedText = failed
+    ? i18nT('tools.core.bulk.failedClause', { count: failed, defaultValue: ', {{count}} failed' })
+    : '';
+  const skippedText = otherSkipped
+    ? i18nT('tools.core.bulk.skippedClause', {
+        count: otherSkipped,
+        defaultValue: ', {{count}} skipped',
+      })
+    : '';
+  const partialText = partialClause(partial);
+  const needsYouText = needsYouClause(keepBest?.needs, held);
+  let message = i18nT('tools.core.bulk.loopMessage', {
+    verb,
+    fixed,
+    partial: partialText,
+    needsYou: needsYouText,
+    failed: failedText,
+    skipped: skippedText,
+    defaultValue: '{{verb}} {{fixed}}{{partial}}{{needsYou}}{{failed}}{{skipped}}',
+  });
   if (failed && lastError) message += `: ${lastError}`;
   // A failed gated finding's own error already carries this sentence.
   if (otherArtistSkipped && !lastError.includes('other artists were not added')) {
-    message += `: ${otherArtistSkipped} track(s) by other artists were not added to the wishlist. To add them, fix the album on its own (reopen its finding first if it resolved)`;
+    const otherArtistsText = i18nT('tools.core.bulk.otherArtists', {
+      count: otherArtistSkipped,
+      defaultValue:
+        '{{count}} track(s) by other artists were not added to the wishlist. To add them, fix the album on its own (reopen its finding first if it resolved)',
+    });
+    message += `: ${otherArtistsText}`;
   }
   // Same rule as bulkFixRunMessage: skipped-by-design softens the type
   // only when nothing actually failed.

@@ -7,15 +7,24 @@
 
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { PastMoves, PathMoveBatch, PathMoveJob } from '../-path-moves.api';
 
 import { fetchPastMoves, fetchPathMoveBatches, runPathMoveJob } from '../-path-moves.api';
 import styles from './file-locations-card.module.css';
 import { ToolCard, ToolProgress } from './tool-card';
 
-const files = (n: number) => `${n.toLocaleString()} file${n === 1 ? '' : 's'}`;
+const files = (n: number) =>
+  i18nT('tools.pathMoves.files', {
+    count: n,
+    formatted: n.toLocaleString(),
+    defaultValue_one: '{{formatted}} file',
+    defaultValue_other: '{{formatted}} files',
+  });
 
 export function PathMovesCard() {
+  const { t } = useTranslation();
   const [batches, setBatches] = useState<PathMoveBatch[] | null>(null);
   const [past, setPast] = useState<PastMoves | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,7 +34,11 @@ export function PathMovesCard() {
     setBusy(true);
     try {
       const found = await fetchPathMoveBatches();
-      if (found === null) window.showToast?.('Could not read the moves', 'error');
+      if (found === null)
+        window.showToast?.(
+          i18nT('tools.pathMoves.toast.readError', { defaultValue: 'Could not read the moves' }),
+          'error',
+        );
       else setBatches(found);
     } finally {
       setBusy(false);
@@ -36,7 +49,13 @@ export function PathMovesCard() {
     setBusy(true);
     try {
       const found = await fetchPastMoves();
-      if (found === null) window.showToast?.('Could not look for past moves', 'error');
+      if (found === null)
+        window.showToast?.(
+          i18nT('tools.pathMoves.toast.pastError', {
+            defaultValue: 'Could not look for past moves',
+          }),
+          'error',
+        );
       else setPast(found);
     } finally {
       setBusy(false);
@@ -46,9 +65,13 @@ export function PathMovesCard() {
   const undo = async (batch: PathMoveBatch) => {
     const left = batch.moves - batch.undone;
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Undo These Moves',
-      message: `Move ${files(left)} back to where they were? A file that moved again since, or whose old place is taken, stays where it is.`,
-      confirmText: 'Undo',
+      title: i18nT('tools.pathMoves.confirm.undoTitle', { defaultValue: 'Undo These Moves' }),
+      message: i18nT('tools.pathMoves.confirm.undoMessage', {
+        defaultValue:
+          'Move {{files}} back to where they were? A file that moved again since, or whose old place is taken, stays where it is.',
+        files: files(left),
+      }),
+      confirmText: i18nT('common.action.undo', { defaultValue: 'Undo' }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -58,7 +81,16 @@ export function PathMovesCard() {
       const result = (done?.result ?? {}) as { undone?: number; kept?: number };
       if (done)
         window.showToast?.(
-          `Moved ${files(result.undone || 0)} back${result.kept ? `, ${result.kept.toLocaleString()} stayed` : ''}`,
+          result.kept
+            ? i18nT('tools.pathMoves.toast.undoneKept', {
+                defaultValue: 'Moved {{files}} back, {{kept}} stayed',
+                files: files(result.undone || 0),
+                kept: result.kept.toLocaleString(),
+              })
+            : i18nT('tools.pathMoves.toast.undone', {
+                defaultValue: 'Moved {{files}} back',
+                files: files(result.undone || 0),
+              }),
           'success',
         );
       await load();
@@ -73,15 +105,30 @@ export function PathMovesCard() {
     const groups = fromRoot ? past.groups.filter((g) => g.from_root === fromRoot) : past.groups;
     const count = groups.reduce((sum, g) => sum + g.restorable, 0);
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Move Files Back',
+      title: i18nT('tools.pathMoves.confirm.restoreTitle', { defaultValue: 'Move Files Back' }),
       message: [
-        `Move ${files(count)} back into the library folder they came from?`,
+        i18nT('tools.pathMoves.confirm.restoreIntro', {
+          defaultValue: 'Move {{files}} back into the library folder they came from?',
+          files: files(count),
+        }),
         ...groups
           .filter((g) => g.restorable)
-          .map((g) => `${g.restorable.toLocaleString()}: ${g.to} back to ${g.from}`),
-        'Each one is checked again first, and this can be undone like any other run.',
+          .map((g) =>
+            i18nT('tools.pathMoves.confirm.restoreGroup', {
+              defaultValue: '{{n}}: {{to}} back to {{from}}',
+              n: g.restorable.toLocaleString(),
+              to: g.to,
+              from: g.from,
+            }),
+          ),
+        i18nT('tools.pathMoves.confirm.restoreNote', {
+          defaultValue:
+            'Each one is checked again first, and this can be undone like any other run.',
+        }),
       ].join('\n\n'),
-      confirmText: 'Move back',
+      confirmText: i18nT('tools.pathMoves.confirm.restoreConfirm', {
+        defaultValue: 'Move back',
+      }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -95,7 +142,16 @@ export function PathMovesCard() {
       const result = (done?.result ?? {}) as { restored?: number; skipped?: number };
       if (done)
         window.showToast?.(
-          `Moved ${files(result.restored || 0)} back${result.skipped ? `, ${result.skipped.toLocaleString()} stayed` : ''}`,
+          result.skipped
+            ? i18nT('tools.pathMoves.toast.restoredSkipped', {
+                defaultValue: 'Moved {{files}} back, {{skipped}} stayed',
+                files: files(result.restored || 0),
+                skipped: result.skipped.toLocaleString(),
+              })
+            : i18nT('tools.pathMoves.toast.restored', {
+                defaultValue: 'Moved {{files}} back',
+                files: files(result.restored || 0),
+              }),
           'success',
         );
       await Promise.all([findPast(), load()]);
@@ -110,34 +166,43 @@ export function PathMovesCard() {
     ? job.waiting
       ? `${job.waiting}…`
       : job.action === 'undo'
-        ? 'Moving files back…'
-        : 'Moving files back to their library…'
+        ? t('tools.pathMoves.phase.movingBack', { defaultValue: 'Moving files back…' })
+        : t('tools.pathMoves.phase.movingToLibrary', {
+            defaultValue: 'Moving files back to their library…',
+          })
     : batches === null
-      ? 'Ready'
+      ? t('tools.pathMoves.phase.ready', { defaultValue: 'Ready' })
       : batches.length
-        ? `${batches.length} recorded run${batches.length === 1 ? '' : 's'}`
-        : 'No recorded moves yet';
+        ? t('tools.pathMoves.phase.recordedRuns', {
+            count: batches.length,
+            defaultValue_one: '{{count}} recorded run',
+            defaultValue_other: '{{count}} recorded runs',
+          })
+        : t('tools.pathMoves.phase.none', { defaultValue: 'No recorded moves yet' });
 
   return (
     <ToolCard
       id="path-moves-card"
       icon="rename"
-      title="Path Mismatch Moves"
-      info={
-        <>
-          Every file a Path Mismatch fix moves is recorded here, run by run, and a run can be put
-          back. Find Past Moves looks at fixes from before this record and finds files an older run
-          moved out of a library folder, so you can move them back.
-        </>
-      }
+      title={t('tools.pathMoves.title', { defaultValue: 'Path Mismatch Moves' })}
+      info={t('tools.pathMoves.info', {
+        defaultValue:
+          'Every file a Path Mismatch fix moves is recorded here, run by run, and a run can be put back. Find Past Moves looks at fixes from before this record and finds files an older run moved out of a library folder, so you can move them back.',
+      })}
       stats={[
-        { label: 'Runs:', value: batches ? batches.length : '—' },
-        { label: 'Past moves:', value: past ? past.moves : '—' },
+        {
+          label: t('tools.pathMoves.stats.runs', { defaultValue: 'Runs:' }),
+          value: batches ? batches.length : '—',
+        },
+        {
+          label: t('tools.pathMoves.stats.pastMoves', { defaultValue: 'Past moves:' }),
+          value: past ? past.moves : '—',
+        },
       ]}
       controls={
         <>
           <button type="button" id="path-moves-load" disabled={busy} onClick={() => void load()}>
-            Show Runs
+            {t('tools.pathMoves.button.showRuns', { defaultValue: 'Show Runs' })}
           </button>
           <button
             type="button"
@@ -145,7 +210,7 @@ export function PathMovesCard() {
             disabled={busy}
             onClick={() => void findPast()}
           >
-            Find Past Moves
+            {t('tools.pathMoves.button.findPast', { defaultValue: 'Find Past Moves' })}
           </button>
         </>
       }
@@ -153,7 +218,13 @@ export function PathMovesCard() {
         <ToolProgress
           phase={phase}
           details={
-            running && job.total ? `${job.checked.toLocaleString()} / ${files(job.total)}` : ''
+            running && job.total
+              ? t('tools.pathMoves.progress.details', {
+                  checked: job.checked.toLocaleString(),
+                  files: files(job.total),
+                  defaultValue: '{{checked}} / {{files}}',
+                })
+              : ''
           }
           percent={running && job.total ? (job.checked / job.total) * 100 : 0}
           phaseId="path-moves-phase"
@@ -163,19 +234,29 @@ export function PathMovesCard() {
       }
     >
       {batches && batches.length > 0 ? (
-        <ul className={styles.runs} aria-label="Recorded runs">
+        <ul
+          className={styles.runs}
+          aria-label={t('tools.pathMoves.aria.recordedRuns', { defaultValue: 'Recorded runs' })}
+        >
           {batches.map((batch) => (
             <li key={batch.batch_id} className={styles.group}>
               <span className={styles.run}>
                 <span>
                   <strong>
-                    {batch.kind === 'restore' ? 'Moved back' : 'Path Mismatch'},{' '}
-                    {files(batch.moves)}
+                    {batch.kind === 'restore'
+                      ? t('tools.pathMoves.kind.restore', { defaultValue: 'Moved back' })
+                      : t('tools.pathMoves.kind.pathMismatch', { defaultValue: 'Path Mismatch' })}
+                    , {files(batch.moves)}
                   </strong>
                   <span className={styles.roots}>
                     {' '}
                     {batch.finished}
-                    {batch.undone ? `, ${batch.undone.toLocaleString()} undone` : ''}
+                    {batch.undone
+                      ? t('tools.pathMoves.batch.undoneSuffix', {
+                          defaultValue: ', {{n}} undone',
+                          n: batch.undone.toLocaleString(),
+                        })
+                      : ''}
                   </span>
                 </span>
                 <button
@@ -183,7 +264,7 @@ export function PathMovesCard() {
                   disabled={busy || batch.undone >= batch.moves}
                   onClick={() => void undo(batch)}
                 >
-                  Undo
+                  {t('common.action.undo', { defaultValue: 'Undo' })}
                 </button>
               </span>
             </li>
@@ -194,23 +275,38 @@ export function PathMovesCard() {
         past.moves ? (
           <>
             <p className={styles.note}>
-              {files(past.moves)} moved out of a library folder by older runs:{' '}
-              {past.restorable.toLocaleString()} can go back, {past.gone.toLocaleString()} are not
-              where the run put them any more, {past.occupied.toLocaleString()} have a file back in
-              their old place, {past.no_root.toLocaleString()} came from a folder that is not a
-              library folder now.
+              {t('tools.pathMoves.past.summary', {
+                defaultValue:
+                  '{{files}} moved out of a library folder by older runs: {{restorable}} can go back, {{gone}} are not where the run put them any more, {{occupied}} have a file back in their old place, {{noRoot}} came from a folder that is not a library folder now.',
+                files: files(past.moves),
+                restorable: past.restorable.toLocaleString(),
+                gone: past.gone.toLocaleString(),
+                occupied: past.occupied.toLocaleString(),
+                noRoot: past.no_root.toLocaleString(),
+              })}
             </p>
-            <ul className={styles.runs} aria-label="Past moves">
+            <ul
+              className={styles.runs}
+              aria-label={t('tools.pathMoves.aria.pastMoves', { defaultValue: 'Past moves' })}
+            >
               {past.groups.map((group) => (
                 <li key={`${group.from_root}|${group.to_root}`} className={styles.group}>
                   <span className={styles.run}>
                     <span>
                       <strong>
-                        {group.moves.toLocaleString()} from {group.from}
+                        {t('tools.pathMoves.group.movesFrom', {
+                          defaultValue: '{{n}} from {{from}}',
+                          n: group.moves.toLocaleString(),
+                          from: group.from,
+                        })}
                       </strong>
                       <span className={styles.roots}>
                         {' '}
-                        to {group.to}, {group.restorable.toLocaleString()} can go back
+                        {t('tools.pathMoves.group.toMeta', {
+                          defaultValue: 'to {{to}}, {{n}} can go back',
+                          to: group.to,
+                          n: group.restorable.toLocaleString(),
+                        })}
                       </span>
                     </span>
                     <button
@@ -218,7 +314,7 @@ export function PathMovesCard() {
                       disabled={busy || !group.restorable || !group.from_root}
                       onClick={() => void restore(group.from_root)}
                     >
-                      Move back
+                      {t('tools.pathMoves.button.moveBack', { defaultValue: 'Move back' })}
                     </button>
                   </span>
                 </li>
@@ -226,7 +322,11 @@ export function PathMovesCard() {
             </ul>
           </>
         ) : (
-          <p className={styles.note}>No files moved out of a library folder by older runs.</p>
+          <p className={styles.note}>
+            {t('tools.pathMoves.past.none', {
+              defaultValue: 'No files moved out of a library folder by older runs.',
+            })}
+          </p>
         )
       ) : null}
     </ToolCard>

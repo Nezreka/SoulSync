@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import {
   tagChangeAfter,
   tagChangeBefore,
@@ -21,13 +23,18 @@ export function TagChangeTable({
   beforeLabel: string;
   afterLabel: string;
 }) {
+  const { t } = useTranslation();
   // a row with nothing on either side says nothing
   const rows = allRows.filter((row) => row.before || row.after);
   if (!rows.length) return null;
   return (
-    <div className="tag-changes" role="table" aria-label="Tag changes">
+    <div
+      className="tag-changes"
+      role="table"
+      aria-label={t('tools.tagChanges.table', { defaultValue: 'Tag changes' })}
+    >
       <div className="tag-changes-head" role="row">
-        <span role="columnheader">Tag</span>
+        <span role="columnheader">{t('tools.tagChanges.colTag', { defaultValue: 'Tag' })}</span>
         <span role="columnheader">{beforeLabel}</span>
         <span aria-hidden="true" />
         <span role="columnheader">{afterLabel}</span>
@@ -40,7 +47,7 @@ export function TagChangeTable({
               {tagChangeLabel(row)}
             </span>
             <span className={`tag-changes-before${before ? '' : ' empty'}`} role="cell">
-              {before || 'Empty'}
+              {before || t('tools.tagChanges.empty', { defaultValue: 'Empty' })}
             </span>
             <span className="tag-changes-arrow" aria-hidden="true">
               <svg
@@ -57,8 +64,12 @@ export function TagChangeTable({
               </svg>
             </span>
             <span className="tag-changes-after" role="cell">
-              {tagChangeAfter(row) || 'Empty'}
-              {row.manual ? <span className="tag-changes-note">set by hand</span> : null}
+              {tagChangeAfter(row) || t('tools.tagChanges.empty', { defaultValue: 'Empty' })}
+              {row.manual ? (
+                <span className="tag-changes-note">
+                  {t('tools.tagChanges.manual', { defaultValue: 'set by hand' })}
+                </span>
+              ) : null}
             </span>
           </div>
         );
