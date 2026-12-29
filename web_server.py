@@ -27662,6 +27662,11 @@ app.register_blueprint(_bp_ra())
 from api.sides import create_blueprint as _bp_sides
 app.register_blueprint(_bp_sides())
 
+# formal capability-flagged bootstrap contract (api/bootstrap.py)
+from api.bootstrap import configure as _cfg_bootstrap, create_blueprint as _bp_bootstrap
+_cfg_bootstrap(config_manager=config_manager, version=SOULSYNC_VERSION.split('+')[0])
+app.register_blueprint(_bp_bootstrap())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic

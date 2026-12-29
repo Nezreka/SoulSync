@@ -56,9 +56,33 @@ jobs:
     with:
       ref: ${{ needs.commit.outputs.sha }}
 
+  webui:
+    needs: commit
+    if: needs.commit.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.commit.outputs.sha }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - name: Install WebUI dependencies
+        working-directory: webui
+        run: npm ci
+      - name: Run WebUI format, lint, CSS, and build checks
+        working-directory: webui
+        run: npm run check && npm run build
+
   # only after every test passed
   image:
-    needs: [commit, python]
+    needs: [commit, python, webui]
     runs-on: ubuntu-latest
     permissions:
       contents: read
