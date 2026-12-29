@@ -117,7 +117,7 @@ describe('formatTrigger', () => {
   it('prefers the map over block definitions, then falls back to them', () => {
     const block = (t: string) => (t === 'watchlist_new_release' ? 'WRONG' : `Block ${t}`);
     expect(formatTrigger('watchlist_new_release', null, block)).toBe('New Release Found');
-    expect(formatTrigger('webhook_received', null, block)).toBe('Block webhook_received');
+    expect(formatTrigger('video_something_new', null, block)).toBe('Block video_something_new');
   });
 
   it('humanizes an unknown type rather than showing the identifier', () => {
@@ -451,7 +451,7 @@ describe('automationSchedule', () => {
         { id: 1, name: 'x', enabled: 1, trigger_type: 'schedule', next_run: at(7_200_000) },
         NOW,
       ),
-    ).toEqual({ state: 'waiting', label: 'Next in 2h', ticking: true });
+    ).toEqual({ state: 'waiting', label: 'Next in 2h', countdown: 'in 2h', ticking: true });
   });
 
   it('says due, not overdue, once the stored time has passed', () => {

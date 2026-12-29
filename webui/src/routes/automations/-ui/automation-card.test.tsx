@@ -64,8 +64,10 @@ describe('AutomationCard row', () => {
   it('drops the prefixes the section already says', () => {
     show(<AutomationCard automation={auto({ id: 1, name: '[System] Dead File Cleaner' })} />);
     expect(screen.getByText('Dead File Cleaner')).toBeInTheDocument();
-    // the full name is still what a screen reader and the tooltip get
-    expect(screen.getByLabelText('Run [System] Dead File Cleaner now')).toBeInTheDocument();
+    // the name a screen reader and the tooltip get is the one on the card: the
+    // prefix is section noise, and a shipped built-in name speaks the interface
+    // language (features/automations/names.ts)
+    expect(screen.getByLabelText('Run Dead File Cleaner now')).toBeInTheDocument();
   });
 
   it('says what it does as when, then do, in words', () => {
