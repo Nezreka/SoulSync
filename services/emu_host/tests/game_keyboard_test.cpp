@@ -140,7 +140,31 @@ static void unknown_keys_are_nothing() {
     CHECK(game_key('Z').code == RETROK_z && game_key(0x7B).code == RETROK_F12 && game_key(0x69).code == RETROK_KP9);
 }
 
+static void close_unblocks_run_ahead_after_release() {
+    GameKeyboard kb;
+    Plugs plugs;
+    kb.set_controller_info(kPorts);
+    kb.key('A', true, 0);
+    kb.step(kAlone, into(plugs));
+    CHECK(kb.used() && kb.state(RETROK_a));
+    kb.let_go();
+    CHECK(kb.used());
+    kb.step(kAlone, into(plugs));
+    CHECK(!kb.used() && !kb.state(RETROK_a));
+    CHECK((plugs == Plugs{{3, RETRO_DEVICE_KEYBOARD}, {3, RETRO_DEVICE_JOYPAD}}));
+    kb.open();
+    kb.let_go();
+    kb.open();
+    kb.step(kAlone, into(plugs));
+    CHECK(kb.used());
+    kb.let_go();
+    kb.key('B', true, 0);
+    kb.step(kAlone, into(plugs));
+    CHECK(kb.used() && kb.state(RETROK_b));
+}
+
 int main() {
+    close_unblocks_run_ahead_after_release();
     a_core_without_one_never_gets_a_key();
     a_word_arrives_whole_however_fast_it_was_typed();
     it_goes_in_the_last_free_port_and_makes_room();

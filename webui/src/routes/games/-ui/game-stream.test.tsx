@@ -105,7 +105,7 @@ it('shows a denied playlist and retries with a new player', async () => {
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   mount();
   await waitFor(() => expect(mock.on).toHaveBeenCalled());
-  act(() => mock.on.mock.calls[0][1]('error', { fatal: true, response: { code: 403 } }));
+  await act(() => mock.on.mock.calls[0][1]('error', { fatal: true, response: { code: 403 } }));
   expect(screen.getByText(/access to this stream was denied/i)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
@@ -120,14 +120,14 @@ it('comes back by itself a few times before it asks for a hand', async () => {
     const lose = () =>
       act(() => mock.on.mock.lastCall![1]('error', { fatal: true, details: 'levelLoadError' }));
     for (const [n, wait] of [1000, 2000, 4000].entries()) {
-      lose();
+      await lose();
       expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
       await act(() => vi.advanceTimersByTimeAsync(wait - 1));
       expect(mock.load).toHaveBeenCalledTimes(n + 1);
       await act(() => vi.advanceTimersByTimeAsync(1));
       expect(mock.load).toHaveBeenCalledTimes(n + 2);
     }
-    lose();
+    await lose();
     expect(screen.getByText('The stream was lost. The game may have ended.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   } finally {
@@ -176,4 +176,69 @@ it('negotiates only receive tracks and switches to HLS on peer failure', async (
   await waitFor(() => expect(mock.load).toHaveBeenCalled());
   expect(close).toHaveBeenCalledOnce();
   expect(mock.signal).toHaveBeenCalledWith('one', expect.any(String), 'close');
+});
+
+it('starts during gathering, delivers late relay candidates and retries a missed renewal', async () => {
+  vi.useFakeTimers();
+  try {
+    const rx = { jitterBufferTarget: 100 };
+    Object.defineProperty(rx, 'playoutDelayHint', {
+      set: () => {
+        throw new Error('unsupported');
+      },
+    });
+    let candidate = () => {};
+    vi.stubGlobal('MediaStream', class {});
+    vi.stubGlobal(
+      'RTCPeerConnection',
+      class {
+        iceGatheringState = 'gathering';
+        localDescription = { sdp: 'early' };
+        onicecandidate?: (event: object) => void;
+        constructor() {
+          candidate = () =>
+            this.onicecandidate?.({ candidate: { candidate: 'relay candidate', sdpMid: 'v' } });
+        }
+        addTransceiver = () => ({ receiver: rx });
+        createOffer = async () => ({ sdp: 'initial' });
+        setLocalDescription = async () => {};
+        setRemoteDescription = async () => {};
+        close() {}
+      },
+    );
+    let accept = () => {};
+    mock.signal.mockResolvedValue({ ok: true });
+    mock.signal.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve({ ok: true, sdp: 'answer' });
+        }),
+    );
+    mock.join.mockResolvedValueOnce({ watch_ice: [], hls_url: '/stream.m3u8' });
+    const view = mount();
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(1);
+    expect(rx.jitterBufferTarget).toBe(0);
+    expect(mock.signal).toHaveBeenCalledWith('one', expect.any(String), 'offer', 'early');
+    candidate();
+    expect(mock.signal).toHaveBeenCalledTimes(1);
+    accept();
+    await pass(1);
+    expect(mock.signal).toHaveBeenCalledWith('one', expect.any(String), 'ice', undefined, {
+      candidate: 'relay candidate',
+      sdpMid: 'v',
+    });
+    fireEvent.playing(view.container.querySelector('video')!);
+    mock.signal.mockRejectedValueOnce(new Error('wifi interruption'));
+    await pass(11600);
+    expect(mock.signal.mock.calls.filter((args) => args[2] === 'renew')).toHaveLength(2);
+    expect(mock.load).not.toHaveBeenCalled();
+    view.unmount();
+    const count = mock.signal.mock.calls.length;
+    candidate();
+    await pass(30000);
+    expect(mock.signal).toHaveBeenCalledTimes(count);
+  } finally {
+    vi.useRealTimers();
+  }
 });

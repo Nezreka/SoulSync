@@ -134,4 +134,80 @@ private:
     std::chrono::steady_clock::time_point asked_at_{};
 };
 
+
+// A slow Opus send must not block the player or any other viewer.
+// Sound stays independent of the video worker. Unlike video, Opus can
+// resume at the newest packets without requesting a keyframe.
+class ViewerAudio {
+public:
+    using Clock = std::chrono::steady_clock;
+    struct Packet {
+        uint32_t pts;
+        std::vector<uint8_t> data;
+        Clock::time_point queued = Clock::now();
+    };
+    using Item = std::shared_ptr<const Packet>;
+    static constexpr size_t kPackets = 8;
+    static constexpr size_t kMaxBytes = 16 * 1024;
+    static constexpr auto kMaxAge = std::chrono::milliseconds(40);
+
+    ~ViewerAudio() { stop(); }
+
+    template<class Send>
+    bool start(Send send) {
+        stop();
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stopped_ = false;
+        }
+        try {
+            worker_ = std::thread([this, send] {
+                for (;;) {
+                    Item packet;
+                    {
+                        std::unique_lock<std::mutex> lk(mu_);
+                        ready_.wait(lk, [this] { return stopped_ || !queue_.empty(); });
+                        if (stopped_) return;
+                        packet = std::move(queue_.front());
+                        queue_.pop_front();
+                    }
+                    if (Clock::now() - packet->queued <= kMaxAge) send(*packet);
+                }
+            });
+        } catch (const std::system_error &) {
+            stop();
+            return false;
+        }
+        return true;
+    }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stopped_ = true;
+            queue_.clear();
+        }
+        ready_.notify_one();
+        if (worker_.joinable()) worker_.join();
+    }
+
+    // Share the immutable payload across all spectators of this layout.
+    void push(Item &shared, const uint8_t *data, size_t size, uint32_t pts) {
+        if (!size || size > kMaxBytes) return;
+        if (!shared) shared = std::make_shared<Packet>(Packet{pts, {data, data + size}});
+        std::lock_guard<std::mutex> lk(mu_);
+        if (stopped_) return;
+        if (queue_.size() == kPackets) queue_.pop_front();
+        queue_.push_back(shared);
+        ready_.notify_one();
+    }
+
+private:
+    std::mutex mu_;
+    std::condition_variable ready_;
+    std::thread worker_;
+    std::deque<Item> queue_;
+    bool stopped_ = true;
+};
+
 } // namespace soulsync_stream

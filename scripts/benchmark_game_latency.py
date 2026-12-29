@@ -19,10 +19,12 @@ MIN_TRIALS = 30
 
 
 def _stats(samples: list[float]) -> dict:
+    ordered = sorted(samples)
     return {
         "trials": len(samples),
         "median_ms": statistics.median(samples),
-        "p95_ms": sorted(samples)[math.ceil(0.95 * len(samples)) - 1],
+        "p95_ms": ordered[math.ceil(0.95 * len(samples)) - 1],
+        "p99_ms": ordered[math.ceil(0.99 * len(samples)) - 1],
     }
 
 
@@ -63,6 +65,8 @@ def compare(file: TextIO) -> list[dict]:
             "soulsync": ours,
             "baseline": theirs,
             "small_sample": min(ours["trials"], theirs["trials"]) < MIN_TRIALS,
+            "p99_small_sample": min(ours["trials"], theirs["trials"]) < 100,
+            "p99_difference_ms": ours["p99_ms"] - theirs["p99_ms"],
             "median_difference_ms": ours["median_ms"] - theirs["median_ms"],
             "p95_difference_ms": ours["p95_ms"] - theirs["p95_ms"],
         }
