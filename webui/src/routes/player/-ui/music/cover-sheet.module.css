@@ -1,0 +1,122 @@
+/* changing a playlist's cover: the picture on its page, and the sheet */
+
+.change {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.changeHint {
+  position: absolute;
+  right: calc(var(--u) * 0.6);
+  bottom: calc(var(--u) * 0.6);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.8);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--pl-ink-rgb), 0.82);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.8);
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 160ms var(--pl-ease);
+}
+
+.changeHint svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+.change:hover .changeHint,
+.change:focus-visible .changeHint {
+  opacity: 1;
+}
+
+.all {
+  display: grid;
+  gap: calc(var(--u) * 0.95);
+}
+
+.frame {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  width: min(100%, calc(var(--u) * 19));
+  margin: 0 auto;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--elev-a06);
+}
+
+.frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 160ms var(--pl-ease);
+}
+
+.frame[data-busy] img {
+  opacity: 0.45;
+}
+
+.wait,
+.note {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.85);
+}
+
+.note {
+  margin: 0;
+}
+
+.looks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(var(--u) * 0.45);
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 0.55);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.9);
+  cursor: pointer;
+}
+
+.name input {
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+  accent-color: var(--accent);
+}
+
+.own {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(var(--u) * 0.5);
+  padding-top: calc(var(--u) * 0.8);
+  border-top: 1px solid var(--pl-line);
+}
+
+@media (hover: none) {
+  .changeHint {
+    font-size: 0;
+    opacity: 1;
+  }
+
+  .changeHint svg {
+    width: calc(var(--u) * 1);
+    height: calc(var(--u) * 1);
+  }
+}

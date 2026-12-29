@@ -39,6 +39,12 @@ _MBID_RE = re.compile(
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _BANDCAMP_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bandcamp\.com$")
 
+# links that hold no songs of their own, but make a playlist
+PLAYLIST_LINKS = {
+    "setlistfm": ("a setlist", "A playlist of what they played"),
+    "road_trip": ("a drive", "A playlist for this drive"),
+}
+
 # Hosts recognized as pasteable music links (even without scheme).
 KNOWN_LINK_HOSTS = frozenset({
     "open.spotify.com",
@@ -70,6 +76,10 @@ KNOWN_LINK_HOSTS = frozenset({
     "album.link",
     "artist.link",
     "odesli.co",
+    "setlist.fm",
+    "www.setlist.fm",
+    "maps.app.goo.gl",
+    "maps.google.com",
 })
 
 FALLBACK_CATALOGS = ("deezer", "itunes", "musicbrainz")
@@ -189,6 +199,31 @@ def parse_any_music_link(raw: Any) -> Optional[ParsedLink]:
             item_id="/".join(segs) or bare_host,
             canonical_url=f"https://{bare_host}/{'/'.join(segs)}" if segs else f"https://{bare_host}",
         )
+
+    # 4b. setlist.fm (single show or artist current tour)
+    if bare_host == "setlist.fm":
+        from core.concerts_client import parse_setlistfm_url
+        sl_parsed = parse_setlistfm_url(full_url)
+        if sl_parsed:
+            ident = sl_parsed.get("setlist_id") or sl_parsed.get("artist_code") or "setlist"
+            return ParsedLink(
+                service="setlistfm",
+                kind="playlist",
+                item_id=ident,
+                canonical_url=sl_parsed["url"],
+            )
+        return None
+
+    # 4c. Google Maps directions -> Road Trip playlist
+    if bare_host.startswith(("maps.", "google.", "goo.gl")):
+        from core.playlists.road_trip import is_directions_link
+        if is_directions_link(full_url):
+            return ParsedLink(
+                service="road_trip",
+                kind="playlist",
+                item_id=full_url,
+                canonical_url=full_url,
+            )
 
     # 5. Spotify
     if bare_host in ("open.spotify.com", "play.spotify.com"):
@@ -961,6 +996,17 @@ def resolve_music_link(
             ),
             "catalog_chain": [],
         }
+
+    if parsed.service in PLAYLIST_LINKS:
+        # nothing to look up: the player makes a playlist of these itself
+        # (core/playlists/from_link), and only when you ask it to
+        name, title = PLAYLIST_LINKS[parsed.service]
+        return {"available": True, "query": cleaned_raw, "input_service": parsed.service, "source": parsed.service,
+                "resolved_via": parsed.service, "catalog_chain": [], "kind": "playlist", "id": parsed.item_id,
+                "url": parsed.canonical_url, "title": title, "artist": "", "tracks": [], "from_link": True,
+                "message": f"That's a link to {name}. The player makes a playlist of it: "
+                           "Playlists, then Add by link.",
+                "library": {}, "actions": _build_actions({"kind": "playlist"}, {})}
 
     cache_key = f"{parsed.service}:{parsed.kind or '*'}:{parsed.item_id}"
     if use_cache and client_resolver is None and http_get is None:

@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestQueryClient } from '@/test/query-client';
 
+import { linkKind } from '../../-lib/playlist-from-link';
 import { AddByLink, FollowedPlaylists } from './followed-playlists';
 
+const navigate = vi.fn();
 // player links ride the router; a plain anchor stands in for it here
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigate,
   Link: ({
     to,
     children,
@@ -59,11 +62,14 @@ const PREVIEW = {
 let follows: unknown[];
 let preview: Record<string, unknown>;
 let sent: [string, string, unknown][];
+let looks: Record<string, unknown>[];
 
 beforeEach(() => {
   follows = [MIRROR, STREAM];
   preview = PREVIEW;
   sent = [];
+  looks = [];
+  navigate.mockReset();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: Request | string, init?: RequestInit) => {
@@ -72,11 +78,18 @@ beforeEach(() => {
       const path = new URL(req?.url ?? String(input), 'http://x').pathname;
       const body = init?.body ?? (req && method !== 'GET' ? await req.clone().text() : null);
       if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
+      const at = path.split('/from-link')[1];
       const payload = path.endsWith('/preview')
         ? { preview }
-        : method === 'GET'
-          ? { follows }
-          : { success: true, follow: STREAM };
+        : at !== undefined
+          ? at.endsWith('/make')
+            ? { playlist_id: 12, name: 'Road trip: A to B' }
+            : at
+              ? (looks.shift() ?? {})
+              : { id: 'k1', kind: 'trip', state: 'working', step: 'Opening the link', error: null }
+          : method === 'GET'
+            ? { follows }
+            : { success: true, follow: STREAM };
       return new Response(JSON.stringify(payload), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -125,7 +138,7 @@ describe('the Shared tab', () => {
 describe('Add by link', () => {
   const URL_IN = 'https://them.example/share/tok123';
   const lookUp = async () => {
-    fireEvent.change(screen.getByLabelText('Playlist link'), { target: { value: URL_IN } });
+    fireEvent.change(screen.getByLabelText('Link'), { target: { value: URL_IN } });
     fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
     await screen.findByText('Live Wire');
   };
@@ -151,7 +164,7 @@ describe('Add by link', () => {
     wrap(<AddByLink onClose={() => {}} />);
     await lookUp();
     fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.change(screen.getByLabelText('Playlist link'), { target: { value: `${URL_IN}4` } });
+    fireEvent.change(screen.getByLabelText('Link'), { target: { value: `${URL_IN}4` } });
     expect(screen.queryByText('Live Wire')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
     await screen.findByText('Live Wire');
@@ -169,4 +182,72 @@ describe('Add by link', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Follow' }).disabled).toBe(true);
   });
+});
+
+describe('a setlist or a drive', () => {
+  const DRIVE = 'https://maps.app.goo.gl/AbC123';
+  const base = { id: 'k1', kind: 'trip', error: null };
+  const FOUND = {
+    ...base,
+    state: 'ready',
+    step: '',
+    found: {
+      name: 'Road trip: A to B',
+      count: 40,
+      about: '2 h 10 min from A to B, with artists from 9 places on the way.',
+      refreshes: false,
+      duration_ms: 7_800_000,
+      songs: [{ title: 'Going Home', artist: 'The Locals', why: 'From Midway' }],
+    },
+  };
+  const paste = (url: string) => {
+    fireEvent.change(screen.getByLabelText('Link'), { target: { value: url } });
+    fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
+  };
+
+  it('says who sees the route before asking, shows the songs, then makes it', async () => {
+    looks = [{ ...base, state: 'working', step: 'Picking their songs' }, FOUND];
+    const onClose = vi.fn();
+    wrap(<AddByLink onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText('Link'), { target: { value: DRIVE } });
+    expect(screen.getByText(/OpenStreetMap works out the route/)).toBeTruthy();
+    expect(sent).toEqual([]);
+    paste(DRIVE);
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(await screen.findByText('Going Home', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText('The Locals · From Midway')).toBeTruthy();
+    expect(screen.getByText('and 39 more')).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Make the playlist' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent[1][1]).toBe('/api/player/music/playlists/from-link/k1/make');
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/player/music/playlist/$playlistId',
+      params: { playlistId: '12' },
+    });
+  });
+
+  it('says what went wrong, and lets you try again', async () => {
+    looks = [
+      { ...base, state: 'failed', step: '', error: "There's no road between those places." },
+    ];
+    wrap(<AddByLink onClose={() => {}} start={DRIVE} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
+    expect((await screen.findByRole('alert', {}, { timeout: 4000 })).textContent).toContain(
+      'no road',
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Look it up' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+  });
+
+  it.each([
+    ['https://www.setlist.fm/setlists/slowdive-5bd6b3a4.html', 'setlist'],
+    ['setlist.fm/setlist/a/2026/b-1b2c3d4e.html', 'setlist'],
+    ['https://www.google.co.uk/maps/dir/Leeds/York', 'trip'],
+    ['https://www.google.com/maps/place/Leeds', null],
+    ['https://google.com.evil.example/maps/dir/A/B', null],
+    ['https://them.example/share/tok123', null],
+    ['two words', null],
+  ])('%s is a %s', (url, kind) => expect(linkKind(url)).toBe(kind));
 });

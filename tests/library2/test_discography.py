@@ -379,6 +379,29 @@ def test_partial_discography_snapshot_never_prunes(
     }
 
 
+@pytest.mark.parametrize("keep", ["a member's wish", "a favorite"])
+def test_a_release_somebody_wants_is_not_pruned(legacy_db, imported_conn, fake_discography, monkeypatch, keep):
+    """#3114: a member's wish is a rule, not the album's own column."""
+    from core.subsonic.store import ensure_tables
+    aid = _artist_id(imported_conn)
+    D.expand_artist_discography(legacy_db, aid)
+    album = imported_conn.execute("SELECT id FROM lib2_albums WHERE title='Scorpion'").fetchone()["id"]
+    if keep == "a favorite":
+        ensure_tables(imported_conn)
+        imported_conn.execute("INSERT INTO subsonic_stars (profile_id, kind, item_id) VALUES (2, 'al', ?)", (album,))
+    else:
+        imported_conn.execute("INSERT INTO lib2_monitor_rules (entity_type, entity_id, profile_id, monitored, provenance) "
+                              "VALUES ('album', ?, 2, 1, 'user_explicit')", (album,))
+    imported_conn.commit()
+    monkeypatch.setattr(
+        "core.metadata.discography.get_artist_detail_discography",
+        lambda artist_id, artist_name="", options=None: _cards(
+            ("albums", {"id": "sp-views", "title": "Views", "album_type": "album", "track_count": 20})),
+    )
+    D.expand_artist_discography(legacy_db, aid)
+    assert imported_conn.execute("SELECT COUNT(*) FROM lib2_albums WHERE id=?", (album,)).fetchone()[0] == 1
+
+
 def test_monitored_discography_row_survives_prune(legacy_db, imported_conn, fake_discography, monkeypatch):
     aid = _artist_id(imported_conn)
     D.expand_artist_discography(legacy_db, aid)

@@ -92,6 +92,8 @@ _scope_file_counts: Dict[int, Any] = {}
 # files or shared metadata. Flask endpoint names of the routes below.
 _OWN_LIBRARY_WISH_ENDPOINTS = frozenset({
     "lib2_set_monitored",
+    # a release MusicBrainz announced: filed in the catalogue, then wished for
+    "lib2_release_calendar_want",
     "lib2_bulk_monitor",
     "lib2_scoped_search",
     # Enhance Quality: monitor the picked upgrades, then the scoped search
@@ -2826,6 +2828,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             listing = _artist_listing(artist_id)
         with closing(_conn()) as conn:
             data = Q.get_artist(conn, artist_id)
+            if data is not None:
+                from core.library2.release_calendar import coming_for
+                data["coming"] = coming_for(conn, artist_id)
         if data is None:
             return _fail("Artist not found", 404)
         if listing:
@@ -4676,6 +4681,23 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_release_calendar_refresh():
         """Ask MusicBrainz about your artists now."""
         return jsonify({"success": True, "started": _release_sweep(force=True)})
+
+    @_route("/api/library/v2/release-calendar/want", methods=["POST"])
+    def lib2_release_calendar_want():
+        """Want an announced release the library doesn't list yet: it is filed in
+        the catalogue and monitored, and the wishlist gets its songs on the day
+        (core/library2/announced). Body: {release_group_mbid}."""
+        from core.library2.announced import file_release
+        group = (request.get_json(silent=True) or {}).get("release_group_mbid")
+        with closing(get_database()._get_connection()) as conn:
+            album_id = file_release(conn, group)
+            if album_id is None:
+                return _fail("That release isn't on the calendar any more", 404)
+            conn.commit()
+        answer = _apply_monitor("albums", album_id, True)
+        if isinstance(answer, tuple):
+            return answer
+        return jsonify({**answer.get_json(), "album_id": album_id})
 
     @_route("/api/library/v2/<entity>/<int:eid>/monitor", methods=["POST"])
     def lib2_set_monitored(entity, eid):

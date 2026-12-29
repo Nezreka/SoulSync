@@ -22,6 +22,19 @@ export interface EndlessPlan {
   jumps: readonly Jump[];
 }
 
+/** how an endless song is going, for whoever draws it */
+export interface EndlessNow {
+  /** seconds: the song's length, and where in it the sound is */
+  length: number;
+  at: number;
+  /** every way there is */
+  jumps: readonly Jump[];
+  /** the one it takes next, the one it came by, and how long ago */
+  next: Jump | null;
+  last: Jump | null;
+  since: number;
+}
+
 /** beats a piece plays before the next jump, unless the song would end */
 const MIN_RUN = 24;
 /** a jump is set this long before its moment at least */
@@ -112,6 +125,18 @@ export class EndlessSound {
   at(): number {
     const p = this.piece;
     return p ? p.from + Math.max(0, this.out.ctx.currentTime - p.since) : 0;
+  }
+
+  now(): EndlessNow {
+    const { piece, recent } = this;
+    return {
+      length: this.song.duration,
+      at: this.at(),
+      jumps: this.plan.jumps,
+      next: this.next?.jump ?? null,
+      last: recent.at(-1) ?? null,
+      since: piece ? Math.max(0, this.out.ctx.currentTime - piece.since) : 0,
+    };
   }
 
   /** how much of the song has been heard, for the listening history */

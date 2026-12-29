@@ -247,6 +247,7 @@ import { ArtistPageLibraryProvider, ReleaseMonitorButton } from './artist-page-r
 import { ArtistYourPlays } from './artist-your-plays';
 import { parseArtworkTarget, watchPendingArtwork } from './artwork-pending';
 import { cardFadeIn } from './card-fade';
+import { ComingReleases } from './coming-releases';
 import {
   applyMusicBrainzDeclutter,
   classifyReleaseContent,
@@ -12981,6 +12982,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
             plays={showSection('your_plays')}
             mostPlayed={showSection('most_played')}
           />
+          <ComingReleases releases={artist.coming} />
 
           <div ref={heroSentinelRef} className={styles.heroSentinel} aria-hidden="true" />
           <div className={styles.releasesBar}>

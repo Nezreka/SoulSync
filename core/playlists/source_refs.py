@@ -21,7 +21,7 @@ _SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{16,32}$")
 
 # sources whose source_playlist_id is a hash of the link, with the link itself
 # kept in description. a refresh needs the link, not the hash (#2147).
-URL_BACKED_SOURCES = frozenset({"spotify_public", "youtube", "itunes_link"})
+URL_BACKED_SOURCES = frozenset({"spotify_public", "youtube", "itunes_link", "setlistfm"})
 
 
 def stable_source_track_id(track: Mapping, existing: Optional[str] = None) -> str:

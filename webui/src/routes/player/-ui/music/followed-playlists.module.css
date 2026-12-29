@@ -65,3 +65,42 @@
   color: var(--pl-text-2);
   line-height: 1.4;
 }
+
+/* a setlist or a drive: what it would hold, under what it is */
+.working {
+  animation: lookBreathes 1.6s ease-in-out infinite;
+}
+
+@keyframes lookBreathes {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .working {
+    animation: none;
+  }
+}
+
+.look {
+  flex-direction: column;
+}
+
+.songs {
+  display: grid;
+  gap: calc(var(--u) * 0.55);
+  width: 100%;
+  max-height: 32vh;
+  margin: 0;
+  padding: 0 0 0 calc(var(--u) * 1.8);
+  overflow-y: auto;
+}
+
+.songs li > span {
+  display: block;
+}
+
+.songName {
+  font-weight: 600;
+}

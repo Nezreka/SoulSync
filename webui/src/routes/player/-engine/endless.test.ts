@@ -236,6 +236,19 @@ describe('the sound', () => {
     expect(glide).toHaveBeenCalledWith(0.8, 0, 0.01);
   });
 
+  it('says which way it takes next and which it came by', () => {
+    const { buffer } = song(20);
+    const ways: Jump[] = [[7.3, 3.3, 0.012]];
+    const { clock, it: s } = sound(plan(ways), buffer);
+    s.begin(5);
+    expect(s.now()).toMatchObject({ length: 20, jumps: ways, next: ways[0], last: null });
+    clock.run(3);
+    const now = s.now();
+    expect(now.last).toBe(ways[0]);
+    expect(now.at).toBeCloseTo(s.at());
+    expect(now.since).toBeLessThan(1);
+  });
+
   it('stays with the element past the last way back', () => {
     const { buffer } = song(20);
     const { clock, dry, it: s } = sound(plan([[7.3, 3.3, 0.012]]), buffer);

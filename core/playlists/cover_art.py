@@ -548,6 +548,8 @@ SOURCE_LABELS = {
     "soulsync_mix": "SoulSync mix",
     "newpipe": "NewPipe playlist",
     "shared": "Shared playlist",
+    "setlistfm": "Setlist",
+    "road_trip": "Road trip",
 }
 
 
@@ -573,12 +575,12 @@ def _wrap(draw: Any, text: str, font: Any, width: float) -> List[str]:
     return lines
 
 
-def _fit_title(draw: Any, text: str, side: int, width: float) -> tuple:
+def _fit_title(draw: Any, text: str, side: int, width: float,
+               path: str = os.path.join(FONT_DIR, TITLE_FONT)) -> tuple:
     """the biggest size the name fits in 3 lines at, down to a floor. past
     that the last line gets an ellipsis."""
     from PIL import ImageFont
 
-    path = os.path.join(FONT_DIR, TITLE_FONT)
     size = round(side * 0.097)
     floor = round(side * 0.06)
     while True:
@@ -601,9 +603,13 @@ def add_name(image: bytes, name: str, label: str) -> bytes:
     """the cover with its name on it. image is a square webp from _encode_cover."""
     from PIL import Image, ImageDraw, ImageFont
 
+    from core.playlists.cover_designs import font_for
+    name = " ".join((name or "").split()) or "Playlist"
+    title_font = font_for(name, TITLE_FONT)
+    if title_font is None:  # no font here has its letters: no row of empty boxes
+        return image
     img = Image.open(io.BytesIO(image)).convert("RGBA")
     side = img.width
-    name = " ".join((name or "").split()) or "Playlist"
 
     # a fade from the top: dark behind the text, gone by halfway down
     reach = side // 2
@@ -618,7 +624,7 @@ def add_name(image: bytes, name: str, label: str) -> bytes:
     pad = round(side * 0.0625)
     label_font = ImageFont.truetype(os.path.join(FONT_DIR, LABEL_FONT), round(side * 0.027))
     draw.text((pad, pad), label.upper(), font=label_font, fill=(235, 235, 240, 255))
-    font, lines, size = _fit_title(draw, name, side, side - 2 * pad)
+    font, lines, size = _fit_title(draw, name, side, side - 2 * pad, title_font)
     y = pad + round(side * 0.047)
     for line in lines:
         draw.text((pad, y), line, font=font, fill=(255, 255, 255, 255))
@@ -661,21 +667,27 @@ def _write(path: str, data: bytes) -> None:
 
 
 def _render_preview(playlist: Dict[str, Any], raw: bytes, show_name: bool,
-                    base_dir: Optional[str]) -> None:
-    data = add_name(raw, playlist.get("name") or "", source_label(playlist)) if show_name else raw
+                    base_dir: Optional[str], design: str = "collage") -> None:
+    from core.playlists import cover_designs
+    data, name = raw, playlist.get("name") or ""
+    if show_name or design in cover_designs.NEEDS_NAME:
+        data = (add_name(raw, name, source_label(playlist)) if design == "collage"
+                else cover_designs.set_name(design, raw, name, source_label(playlist)))
     _write(preview_path(playlist['id'], base_dir), data)
 
 
 def set_preview_name(playlist: Dict[str, Any], show_name: bool, *,
-                     base_dir: Optional[str] = None) -> Dict[str, Any]:
-    """put the name on the preview or take it off. no new image."""
+                     base_dir: Optional[str] = None, design: str = "collage") -> Dict[str, Any]:
+    """put the name on the preview or take it off. no new image. ``design``:
+    the look the preview was made in, each sets the name its own way."""
+    from core.playlists.cover_designs import known
     raw_path = raw_preview_path(playlist['id'], base_dir, mkdir=False)
     if not os.path.isfile(raw_path):
         raise CoverArtError(_t("sync.coverArt.previewGone"), status=404)
     with open(raw_path, "rb") as fh:
         raw = fh.read()
     try:
-        _render_preview(playlist, raw, show_name, base_dir)
+        _render_preview(playlist, raw, show_name, base_dir, known(design))
     except PermissionError as e:
         raise _storage_denied(e, base_dir) from None
     return {'preview_url': preview_url(playlist['id']), 'show_name': bool(show_name)}
@@ -695,14 +707,18 @@ def make_preview(
     base_dir: Optional[str] = None,
     http_get: Optional[Callable[..., Any]] = None,
     style: str = "local",
+    design: str = "collage",
 ) -> Dict[str, Any]:
     """make one cover and park it as this playlist's preview. nothing on the
     playlist changes until apply_preview. ``local`` (the default) is made here
-    from the playlist's own album art; ``ai`` asks pollinations"""
+    from the playlist's own album art, in one of cover_designs' looks; ``ai``
+    asks pollinations"""
+    from core.playlists import cover_designs
+    design = cover_designs.known(design) if style != "ai" else "collage"
     if style != "ai":
         from core.playlists import local_cover
         try:
-            data = up._encode_cover(local_cover.render(db, playlist))
+            data = up._encode_cover(local_cover.render(db, playlist, design, attempt))
         except up.UserPlaylistError:
             raise CoverArtError(_t("sync.coverArt.localFailed")) from None
         vibe, prompt = None, None
@@ -716,7 +732,7 @@ def make_preview(
             raise CoverArtError(_t("sync.coverArt.notImage")) from None
     try:
         _write(raw_preview_path(playlist['id'], base_dir), data)
-        _render_preview(playlist, data, show_name, base_dir)
+        _render_preview(playlist, data, show_name, base_dir, design)
     except PermissionError as e:
         raise _storage_denied(e, base_dir) from None
     logger.info("cover art preview for playlist %s (attempt %s)", playlist['id'], attempt)
@@ -725,8 +741,9 @@ def make_preview(
         'vibe': vibe,
         'prompt': prompt,
         'keyed': bool((api_key or '').strip()),
-        'show_name': bool(show_name),
+        'show_name': bool(show_name) or design in cover_designs.NEEDS_NAME,
         'style': 'ai' if style == 'ai' else 'local',
+        'design': design,
     }
 
 

@@ -1,0 +1,66 @@
+/* an artist's announced releases, above what's out */
+
+.section {
+  margin: 0 0 24px;
+}
+
+.when {
+  flex: 0 0 118px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.what {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.what small {
+  color: var(--fg-a60);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.button {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--elev-a12);
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.button[data-wanted] {
+  color: var(--fg-a60);
+}
+
+@media (max-width: 640px) {
+  .section :global(.artist-concert-row) {
+    flex-wrap: wrap;
+  }
+
+  .when,
+  .what {
+    flex-basis: 100%;
+  }
+}

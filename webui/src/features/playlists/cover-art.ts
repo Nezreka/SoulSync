@@ -23,9 +23,19 @@ export interface CoverArtPreview {
   show_name: boolean;
   /** made here from the playlist's album art, or an ai image */
   style?: CoverArtStyle;
+  /** which of the looks it was made in, for one made here */
+  design?: CoverDesign;
 }
 
 export type CoverArtStyle = 'local' | 'ai';
+
+/** the looks a cover made here can have (core/playlists/cover_designs.py) */
+export const COVER_DESIGNS = ['collage', 'type', 'duotone', 'haze', 'poster'] as const;
+export type CoverDesign = (typeof COVER_DESIGNS)[number];
+/** what a cover is made as: one of the looks, or an ai image */
+export type CoverLook = CoverDesign | 'ai';
+/** a cover that is nothing but its name keeps it */
+export const needsName = (look: CoverLook) => look === 'type';
 
 /** a failed call. retryAfter is set when waiting is the fix (the free tier). */
 export class CoverArtError extends Error {
@@ -75,12 +85,16 @@ export function generateCoverArt(
   playlistId: number,
   attempt = 0,
   showName = true,
-  style: CoverArtStyle = 'local',
+  look: CoverLook = 'collage',
 ): Promise<CoverArtPreview> {
   return call<CoverArtPreview>(base(playlistId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ attempt, show_name: showName, style }),
+    body: JSON.stringify({
+      attempt,
+      show_name: showName,
+      ...(look === 'ai' ? { style: 'ai' } : { style: 'local', design: look }),
+    }),
   });
 }
 
@@ -88,11 +102,12 @@ export function generateCoverArt(
 export function setCoverArtName(
   playlistId: number,
   showName: boolean,
+  look: CoverLook = 'collage',
 ): Promise<{ preview_url: string; show_name: boolean }> {
   return call<{ preview_url: string; show_name: boolean }>(`${base(playlistId)}/name`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ show_name: showName }),
+    body: JSON.stringify({ show_name: showName, ...(look === 'ai' ? {} : { design: look }) }),
   });
 }
 

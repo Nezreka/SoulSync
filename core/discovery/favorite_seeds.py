@@ -1,6 +1,6 @@
 """what you said you love, as taste seeds next to what you play.
 
-three signals, per profile:
+five signals, per profile:
 
 - Liked Songs: the profile's own liked playlist (core.playlists.user_playlists)
 - server favourites: stars and high ratings the media servers reported for
@@ -9,6 +9,8 @@ three signals, per profile:
 - your ratings: songs and albums rated in the player or a music app
   (subsonic_ratings). 4 stars and up is a like, an album more than a song;
   2 stars and under takes units away (never below nothing)
+- your favorites: albums and artists marked in the player or starred in a music
+  app, in the library or not. the lightest say there is: one unit each
 
 each gives an artist some units. a unit is sized to the profile's own play
 seeds (their median weight), so a liked artist lands among your regular
@@ -47,6 +49,8 @@ RATED_LOW = 4
 RATED_TRACK_UNITS = 1.0
 RATED_ALBUM_UNITS = 2.0
 RATED_CAP = 4.0
+FAVORITE_UNITS = 1.0      # per album or artist marked as a favorite
+FAVORITE_CAP = 3.0
 
 # a play seed's weight is lifetime plays plus recent plays; a unit is the
 # median of the top ones, never below this so a light listener's likes count
@@ -227,6 +231,26 @@ def rated_artists(conn, profile_id: int) -> Dict[str, Tuple[str, float]]:
     return out
 
 
+def marked_artists(conn, profile_id: int) -> Dict[str, Tuple[str, float]]:
+    """{artist key: (name, units)} from the albums and artists marked as
+    favorites (core/player/music_favorites), the catalogue's too"""
+    out: Dict[str, Tuple[str, float]] = {}
+    for query in (
+            "SELECT ar.name FROM subsonic_stars s JOIN lib2_artists ar ON ar.id = s.item_id "
+            "WHERE s.kind = 'ar' AND s.profile_id = ?",
+            "SELECT ar.name FROM subsonic_stars s JOIN lib2_albums al ON al.id = s.item_id "
+            "JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE s.kind = 'al' AND s.profile_id = ?",
+            "SELECT CASE WHEN c.kind = 'artist' THEN c.name ELSE c.artist_name END FROM subsonic_stars s "
+            "JOIN subsonic_catalogue c ON c.id = s.item_id "
+            "WHERE s.kind IN ('xar', 'xal') AND s.profile_id = ?"):
+        try:
+            for (name,) in conn.execute(query, (int(profile_id),)).fetchall():
+                _add(out, name, FAVORITE_UNITS, FAVORITE_CAP)
+        except Exception as e:  # noqa: BLE001 - no such table yet: nothing marked there
+            logger.debug("favorites read failed: %s", e)
+    return out
+
+
 def favorite_artist_units(database, profile_id: Any, *, admin_navidrome: Optional[str] = None,
                           now: Optional[datetime] = None) -> Dict[str, float]:
     """{artist name: units} from every favourite signal of this profile.
@@ -248,7 +272,8 @@ def favorite_artist_units(database, profile_id: Any, *, admin_navidrome: Optiona
         for part in (liked_song_artists(conn, pid),
                      server_favorite_artists(conn, pid, admin_navidrome=admin_navidrome),
                      watchlist_artists(conn, pid, now=now),
-                     rated_artists(conn, pid)):
+                     rated_artists(conn, pid),
+                     marked_artists(conn, pid)):
             for key, (name, units) in part.items():
                 shown, have = merged.get(key, (name, 0.0))
                 merged[key] = (shown, max(0.0, min(ARTIST_CAP, have + units)))

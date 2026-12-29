@@ -4,6 +4,7 @@ import { useState, type DragEvent } from 'react';
 
 import { useTranslation } from '@/i18n';
 
+import { CARRIES } from './folders';
 import { droppedBeside, leads, tradesWith, type Placed } from './own-order';
 import s from './shelf-drag.module.css';
 
@@ -47,6 +48,7 @@ export function useShelfDrag(
         e.dataTransfer.effectAllowed = 'move';
         // firefox won't start a drag without data
         e.dataTransfer.setData('text/plain', row.name ?? String(row.id));
+        e.dataTransfer.setData(CARRIES, String(row.id));
         setHeld(row.id);
       },
       onDragOver: (e) => {
@@ -73,6 +75,19 @@ export function useShelfDrag(
     };
   };
 }
+
+/** in a list with no order of its own a card is still dragged, into a folder */
+export const carried = (row: Placed): ShelfDragProps =>
+  leads(row)
+    ? {}
+    : {
+        draggable: true,
+        onDragStart: (e) => {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', row.name ?? String(row.id));
+          e.dataTransfer.setData(CARRIES, String(row.id));
+        },
+      };
 
 const PIN =
   'M15.6 2.6l5.8 5.8-1.5 1.5-1-.2-3.6 3.6.4 3.9-1.6 1.6-4.3-4.3-5.2 5.2-1.2.9-.9-.9.9-1.2 5.2-5.2-4.3-4.3L5.9 7.4l3.9.4 3.6-3.6-.2-1z';

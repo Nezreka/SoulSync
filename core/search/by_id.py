@@ -384,6 +384,8 @@ def resolve_identifier(
                 deps=deps,
                 client_resolver=client_resolver,
             )
+            if lr.get('from_link'):
+                return _empty_result(raw, source=parsed_any.service, message=lr['message'])
             if lr.get('available'):
                 return _project_link_result(raw, lr)
             message = lr.get('error') or _MSG_NOT_FOUND

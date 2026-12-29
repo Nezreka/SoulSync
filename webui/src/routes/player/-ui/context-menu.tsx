@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
-import { usePermOn } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
@@ -56,12 +56,15 @@ import {
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TagIcon,
   TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
+import { useFavorite } from './music/favorites';
+import { openInPicard } from './music/picard-sheet';
 import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { fetchAlbumQueue } from './playback/album-queue';
 import { StartOverIcon } from './playback/icons';
@@ -235,6 +238,13 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   };
   const type = byKind[target.kind];
   return type ? { type, id: target.id } : null;
+}
+
+/** the album or artist a card is about, to mark as a favorite */
+function favoriteThing(target: ContextMenuTarget): { kind: 'album' | 'artist'; id: number } | null {
+  if (target.kind === 'album') return { kind: 'album', id: Number(target.id) };
+  const artist = target.href?.match(/\/player\/music\/artist\/(\d+)$/)?.[1];
+  return artist && target.kind === 'other' ? { kind: 'artist', id: Number(artist) } : null;
 }
 
 /** the song "don't learn my taste from this" is about, when the menu knows it by name */
@@ -459,7 +469,11 @@ export function ContextMenuHost() {
   // your own taste: not in a friend's place
   const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
+  const { isAdmin } = useMyPermissions();
   const playsMissing = usePlaysMissing();
+  // an album's or artist's own page has the button already
+  const marked = target && !target.page ? favoriteThing(target) : null;
+  const favorite = useFavorite(marked?.kind ?? null, marked?.id ?? null);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -758,6 +772,7 @@ export function ContextMenuHost() {
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
+  const musicId = target.kind === 'album' || target.kind === 'track' ? Number(target.id) || 0 : 0;
 
   const canPlayDirect =
     !target.page &&
@@ -970,6 +985,15 @@ export function ContextMenuHost() {
       run: () => openRateSheet(rate),
     });
   }
+  if (favorite.offered) {
+    items.push({
+      key: 'favorite',
+      label: favorite.on ? 'Remove from Favorites' : 'Add to Favorites',
+      icon: <HeartIcon filled={favorite.on} />,
+      run: () => void favorite.toggle(),
+      keepOpen: true,
+    });
+  }
   if (!isOwned && target.onRequest) {
     const fn = target.onRequest;
     items.push({
@@ -1053,6 +1077,18 @@ export function ContextMenuHost() {
       label: taste.label,
       icon: <TasteIcon />,
       run: () => void taste.toggle(),
+    });
+  }
+  if (isAdmin && isOwned && !currentPlace() && musicId) {
+    items.push({
+      key: 'picard',
+      label: 'Open in Picard',
+      icon: <TagIcon />,
+      run: () =>
+        openInPicard({
+          title: target.title,
+          ...(target.kind === 'album' ? { album_id: musicId } : { track_ids: [musicId] }),
+        }),
     });
   }
   if (report) {
