@@ -23,6 +23,7 @@
 - **share a playlist for as long as you like (#3066).** list only, or play from here. it shows the playlist as it is now, and new link ends the old one.
 - **follow a playlist from someone else's soulsync.** paste its link under playlists > shared. a list becomes a playlist here that refreshes every day and can get what you don't have. one that plays from the other server keeps nothing on yours.
 - **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist, song, genre or your own tags, and follow it. it comes through metasync and opens with metasync's next version.
+- **songs you don't own count for metasync's charts too (#3113).** listenbrainz and last.fm send which recording a play was, soulsync keeps it now, and looks up the missing ones on musicbrainz in the background. only while you're connected to metasync, and only ids and counts leave your server.
 - **invite more people** while a party is on.
 
 ## playing music
@@ -78,6 +79,8 @@
 ## downloads, imports and tags
 
 - **"song 2" isn't "song".** artist and length can't make up for another title anymore, and "ultra slowed" isn't "slowed". a title in another alphabet or with "pt. 2" for "part two" is still taken.
+- **an album's files go to the right songs together (#3112).** every pair is weighed at once instead of the best one first, so a file no longer takes the place of the one that fits better, and a bonus track or another edition leaves the rest alone. in 780 made-up messy folders wrong files went from 1,366 to 1,087. soulseek's album picks work the same way.
+- **fake albums and holes (#3112).** a soulseek folder full of files that say they're flac and hold only silence is passed over, an album with short silent tracks isn't one. and a youtube upload by the artist's own topic channel is preferred.
 - **lidarr (#3097, thanks @savemosca).** it judged a manual import as one whole album, so a part of one was refused for good. it's settled song by song now, and a better copy, or your only one, is never given up.
 - **usenet (thanks @Randomname653, #3087, #3089).** sabnzbd's history is cleaned up after an import, a release that several indexers list is sent once, and only jobs soulsync sent itself are touched.
 - **a finished soulseek download says how it really ended (#3058)**, and a file slskd owns under another user is tagged as a copy instead of coming in without tags.
@@ -170,6 +173,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 - **rust where it counts.** 2,500 soulseek results are scored in 1.1 seconds instead of 2.1. inside that, cleaning up 5,000 names went from 105 ms to 2, comparing 5,000 titles from 257 to 13 and 5,000 artists from 276 to 12 (#3057, #3063). it's in the docker image, optional everywhere else, and everything works without it.
 - **holiday music** is found with one search a word, not 34 a song.
+- **checking a long flac, mp3 or m4a for damage** listens to both halves at the same time, and a good file isn't listened to again while the server runs (#3112).
 
 **song analysis**
 

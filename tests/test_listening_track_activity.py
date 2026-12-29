@@ -219,3 +219,11 @@ def test_no_plays_is_an_empty_list(db, client):
     resp = _get(client, since=WEEK_START, until=WEEK_END)
     assert resp.status_code == 200
     assert resp.get_json()["data"]["tracks"] == []
+
+
+def test_the_first_question_switches_the_lookups_on(db, client):
+    from core.listening_import.mbid_enrichment import ASKED_KEY
+
+    assert not db.get_metadata(ASKED_KEY)
+    _rows(client)
+    assert db.get_metadata(ASKED_KEY)

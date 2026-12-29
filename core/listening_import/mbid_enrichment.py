@@ -27,10 +27,10 @@ keeps its id (first attested id wins, the same rule the import dedup
 keeps); a corrected ledger answer applies to plays that are still
 keyless and to future plays.
 
-A miss is retried after the freshness window (30 days) rather than
-never: an answer cached during a MusicBrainz outage must not silence
-a track forever. The window matches the matcher's own negative-cache
-discipline (mbid_resolver.NO_MATCH_TTL_DAYS).
+A miss is retried after the freshness window (30 days): MusicBrainz
+grows. The window matches the matcher's own negative-cache discipline
+(mbid_resolver.NO_MATCH_TTL_DAYS). A "miss" while MusicBrainz is down
+isn't one, it's never written down and the song is asked again.
 
 Only the SHARED pile is enriched: it is the only pile the track
 endpoint reads, and spending matcher calls on plays that can never be
@@ -59,6 +59,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -69,6 +70,10 @@ DEFAULT_BATCH = 40
 # A cached miss — and a cached SOFT hit (see the module docstring) —
 # is retried after this long. Matches mbid_resolver.NO_MATCH_TTL_DAYS.
 MISS_RETRY_DAYS = 30
+# this many songs without an answer and musicbrainz is down, not picky
+GIVE_UP_AFTER = 3
+# set once a node has read the endpoint: from then on the ids are of use
+ASKED_KEY = "listening_track_activity_asked"
 # The rungs whose hits ARE permanent: each is repair-gated or is
 # MusicBrainz itself (labels from core.exports.mbid_resolver). Any
 # other label — the cache, none, something a future rung invents —
@@ -272,7 +277,25 @@ def _stamp(
 def _default_resolve_fn() -> Callable[[str, str], Tuple[Optional[str], Optional[str]]]:
     from core.exports.export_sources import build_resolve_fn
 
-    return build_resolve_fn()
+    # the import already took the id out of the file. opening files here would
+    # only wake sleeping drives, all day long on a big history
+    return build_resolve_fn(file_fn=lambda artist, title: None)
+
+
+def _musicbrainz_answered(artist: str, title: str) -> bool:
+    """was that "not found" musicbrainz talking, or was it down?
+
+    the matcher gives None for both, but only a real answer lands in its cache.
+    without this an evening of outage silenced hundreds of songs for a month."""
+    from core.exports.export_sources import _get_mb_service
+
+    if not title:
+        return True
+    try:
+        return _get_mb_service()._check_cache("recording", title, artist) is not None
+    except Exception as exc:  # noqa: BLE001 - then nobody knows, so ask again later
+        logger.debug("no word on the musicbrainz answer for %r: %s", title, exc)
+        return False
 
 
 def _resolve(
@@ -303,22 +326,34 @@ def enrich_once(
     limit: int = DEFAULT_BATCH,
     resolve_fn: Optional[Callable[[str, str], Tuple[Optional[str], Optional[str]]]] = None,
     owner: Optional[int] = None,
+    answered_fn: Optional[Callable[[str, str], bool]] = None,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> Dict[str, int]:
     """One enrichment pass. Resolves up to ``limit`` fresh keyless
     tracks (plus any number of already-cached ones, which are free),
     stamps their plays, and returns counters for the caller's log:
-    considered / resolved / missed / cached / stamped."""
+    considered / resolved / missed / cached / stamped / unanswered.
+
+    ``answered_fn`` says whether a miss is a real one, a miss that isn't is
+    asked again next time. ``should_stop`` ends the pass between two songs."""
     from core.listening_scope import SHARED_OWNER
 
     if owner is None:
         owner = SHARED_OWNER
     if resolve_fn is None:
         resolve_fn = _default_resolve_fn()
-    conn = db._get_connection()
+        answered_fn = answered_fn or _musicbrainz_answered
+    with closing(db._get_connection()) as conn:
+        return _enrich(conn, limit, resolve_fn, owner, answered_fn, should_stop)
+
+
+def _enrich(conn, limit, resolve_fn, owner, answered_fn, should_stop) -> Dict[str, int]:
     _ensure_ledger(conn)
     now = datetime.now(timezone.utc)
-    stats = {"considered": 0, "resolved": 0, "missed": 0, "cached": 0, "stamped": 0}
+    stats = {"considered": 0, "resolved": 0, "missed": 0, "cached": 0, "stamped": 0, "unanswered": 0}
     for group in _keyless_groups(conn, owner, now):
+        if should_stop():
+            break
         state, ledger_mbid = _ledger_state(conn, group["key"], now)
         if state in ("hit", "soft_hit"):
             # Already answered: stamp any plays that arrived since
@@ -334,6 +369,11 @@ def enrich_once(
             break
         stats["considered"] += 1
         mbid, source = _resolve(resolve_fn, group["artist"], group["title"])
+        if not mbid and answered_fn and not answered_fn(group["artist"], group["title"]):
+            stats["unanswered"] += 1
+            if stats["unanswered"] >= GIVE_UP_AFTER:
+                break  # it's down, the next pass tries again
+            continue
         _ledger_write(conn, group["key"], group, mbid, source if mbid else "none")
         if mbid:
             stats["resolved"] += 1
@@ -355,7 +395,11 @@ def enrichment_stats(db: Any, owner: Optional[int] = None) -> Dict[str, int]:
 
     if owner is None:
         owner = SHARED_OWNER
-    conn = db._get_connection()
+    with closing(db._get_connection()) as conn:
+        return _enrichment_stats(conn, owner)
+
+
+def _enrichment_stats(conn, owner: int) -> Dict[str, int]:
     _ensure_ledger(conn)
     keyless = conn.execute(
         f"""

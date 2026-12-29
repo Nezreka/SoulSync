@@ -5,6 +5,7 @@ Library endpoints — browse artists, albums, tracks, genres, and stats.
 from datetime import datetime, timedelta, timezone
 
 from flask import request, current_app
+from core.listening_import.mbid_enrichment import ASKED_KEY
 from database.music_database import get_database
 from .auth import require_api_key
 from .helpers import api_success, api_error, build_pagination, parse_pagination, parse_fields, parse_profile_id
@@ -617,6 +618,8 @@ def register_routes(bp):
             )
         try:
             db = get_database()
+            if not db.get_metadata(ASKED_KEY):
+                db.set_metadata(ASKED_KEY, "1")
             tracks = db.api_listening_track_activity(since=since, until=until)
             return api_success({"tracks": tracks})
         except Exception as e:

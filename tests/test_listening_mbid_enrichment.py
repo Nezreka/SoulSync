@@ -252,3 +252,58 @@ def test_enrichment_stats_count_keyless_plays_and_ledger(db):
     mbid_enrichment.enrich_once(db, resolve_fn=resolver)
     stats = mbid_enrichment.enrichment_stats(db)
     assert stats == {"keyless_plays": 1, "ledger_hits": 1, "ledger_misses": 1}
+
+
+def test_an_outage_is_not_a_no(db):
+    """musicbrainz was down and hundreds of songs were written off for a month"""
+    for n in range(6):
+        _play(db, f"Song {n}")
+    down = _Resolver({})
+    stats = mbid_enrichment.enrich_once(db, resolve_fn=down, answered_fn=lambda a, t: False)
+    assert (stats["unanswered"], stats["missed"], len(down.calls)) == (3, 0, 3)
+    up = _Resolver({("The Testers", f"Song {n}"): REC for n in range(6)})
+    assert mbid_enrichment.enrich_once(db, resolve_fn=up)["resolved"] == 6
+
+
+@pytest.mark.parametrize("answer, asked_again", [(None, True), ("nothing found", False)])
+def test_only_what_musicbrainz_really_said_is_kept(db, monkeypatch, answer, asked_again):
+    from core.exports import export_sources
+    from core.musicbrainz_service import MusicBrainzService
+
+    service = MusicBrainzService(db)
+    monkeypatch.setattr(export_sources, "_get_mb_service", lambda: service)
+    calls = []
+
+    def search(title, artist, **kwargs):
+        calls.append(title)
+        if answer is None:
+            raise ConnectionError("musicbrainz is down")
+        return None, 0, False
+
+    monkeypatch.setattr(service, "_search_recording_chain", search)
+    monkeypatch.setattr("database.music_database.get_database", lambda *a, **k: db)
+    _play(db, "Lost Song")
+    mbid_enrichment.enrich_once(db)
+    mbid_enrichment.enrich_once(db)
+    assert len(calls) == (2 if asked_again else 1)
+
+
+def test_the_pass_ends_when_somebody_waits(db):
+    _play(db, "One")
+    _play(db, "Two")
+    resolver = _Resolver({})
+    mbid_enrichment.enrich_once(db, resolve_fn=resolver, should_stop=lambda: bool(resolver.calls))
+    assert len(resolver.calls) == 1
+
+
+@pytest.mark.parametrize("node, asked, wanted", [("", False, False), ("http://nas:7777", False, True), ("", True, True)])
+def test_only_somebody_on_metasync_asks_musicbrainz(db, node, asked, wanted):
+    from core.listening_stats_worker import ListeningStatsWorker
+
+    class Config:
+        def get(self, key, default=None):
+            return node if key == "metasync.node_url" else default
+
+    if asked:
+        db.set_metadata(mbid_enrichment.ASKED_KEY, "1")
+    assert ListeningStatsWorker(db, Config())._listening_ids_wanted() is wanted

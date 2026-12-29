@@ -192,14 +192,14 @@ fn solve_assignment(
     }
 
     let mut pairs = Vec::new();
-    for j in 1..=m {
-        if p[j] == 0 {
+    for (j, &i) in p.iter().enumerate().skip(1) {
+        if i == 0 {
             continue;
         }
         let (row, col) = if turned {
-            (j - 1, p[j] - 1)
+            (j - 1, i - 1)
         } else {
-            (p[j] - 1, j - 1)
+            (i - 1, j - 1)
         };
         if present[row * num_cols + col] {
             pairs.push((row, col));

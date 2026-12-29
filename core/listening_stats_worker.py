@@ -211,13 +211,16 @@ class ListeningStatsWorker:
                 # resolutions are batch-capped, so a pass only does
                 # real work for tracks that need it.
                 if now >= next_enrich_at:
-                    self.current_item = "Resolving listening recording IDs..."
-                    self._enrich_listening_mbids()
-                    self.current_item = None
-                    next_enrich_at = now + self.enrich_interval
+                    if self._listening_ids_wanted():
+                        self.current_item = "Resolving listening recording IDs..."
+                        self._enrich_listening_mbids()
+                        self.current_item = None
+                    # a pass is minutes of lookups, so count from its end
+                    next_enrich_at = time.monotonic() + self.enrich_interval
 
                 # Sleep until the next due time. interruptible_sleep wakes
                 # promptly on stop; the loop re-evaluates pause/due-times.
+                now = time.monotonic()
                 wake_in = min(next_scrobble_at, next_enrich_at) - now
                 if stats_enabled:
                     wake_in = min(wake_in, next_poll_at - now)
@@ -367,13 +370,25 @@ class ListeningStatsWorker:
         except Exception as e:
             logger.warning(f"Listening history repair failed, will retry next poll: {e}")
 
+    def _listening_ids_wanted(self):
+        """only metasync reads these ids. somebody who isn't on it has no use
+        for asking musicbrainz about their whole history."""
+        from core.listening_import.mbid_enrichment import ASKED_KEY
+        return bool(str(self.config_manager.get("metasync.node_url", "") or "").strip()
+                    or self.db.get_metadata(ASKED_KEY))
+
     def _enrich_listening_mbids(self):
         """One recording-MBID enrichment pass over keyless shared-pile
         plays (core.listening_import.mbid_enrichment). A failure is a
         skipped pass, never a dead loop — the next cadence retries."""
         try:
             from core.listening_import.mbid_enrichment import enrich_once
-            stats = enrich_once(self.db)
+            # a play that wants to be scrobbled doesn't wait for the lookups
+            stats = enrich_once(self.db, should_stop=lambda: (
+                self.should_stop or self.paused or self._flush_event.is_set()))
+            if stats["unanswered"]:
+                logger.info("Listening MBID enrichment: no answer for %s songs, trying again next time",
+                            stats["unanswered"])
             if stats["resolved"] or stats["missed"]:
                 logger.info(
                     "Listening MBID enrichment: %s resolved, %s no-match, "
