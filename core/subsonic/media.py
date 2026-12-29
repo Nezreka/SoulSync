@@ -14,6 +14,7 @@ import io
 import os
 import re
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
@@ -69,17 +70,38 @@ def sized_image(src: str, size: Optional[int], cache_dir: str) -> str:
         return src
 
 
+# an artist no provider has a picture for, remembered a while: an app asks
+# for it every time it draws the artist grid, and each ask walked the
+# providers again (seconds) only to answer 404. a picture the library's own
+# runs build later is served at once (the file is checked first). albums are
+# left out: their art is mostly local, and a download in progress adds it
+NO_ART_TTL_S = 10 * 60
+_no_art: Dict[Tuple[str, str, str], float] = {}
+_no_art_lock = threading.Lock()
+
+
 def artwork_path(database, conn, config_manager, kind: str, entity_id: int) -> Optional[str]:
     """the cached jpg for an 'album' or 'artist', built when missing."""
     from core.library2 import artwork as A
+    key = (str(getattr(database, "database_path", "") or id(database)), kind, str(entity_id))
     try:
         cached = A.artwork_file(database, kind, entity_id)
         if cached.exists():
             return str(cached)
-        return A.build_artwork(database, conn, config_manager, kind, int(entity_id))
+        if kind == "artist":
+            with _no_art_lock:
+                if time.monotonic() < _no_art.get(key, 0.0):
+                    return None
+        path = A.build_artwork(database, conn, config_manager, kind, int(entity_id))
     except Exception:  # noqa: BLE001 - no art is a 404, not a 500
         logger.debug("artwork for %s %s failed", kind, entity_id, exc_info=True)
-        return None
+        path = None
+    if not path and kind == "artist":
+        with _no_art_lock:
+            if len(_no_art) > 20000:
+                _no_art.clear()
+            _no_art[key] = time.monotonic() + NO_ART_TTL_S
+    return path
 
 
 def sized_cache_dir(database) -> str:
