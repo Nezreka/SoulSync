@@ -245,6 +245,14 @@ Open an album in the player and scroll down: **Credits** names the players, writ
 
 **Reviews** come from CritiqueBrainz, on albums and artists, with a link to write your own there.
 
+## Explore
+
+**Music › Explore** is for finding something else: a city, a record label, a producer, a year, the artists around one you play. The cards closest to what you play come first, then a step away from it, then new ground, and some fit the time of the day. Pick a genre or how far you want to go at the top.
+
+A card opens as a mix: songs by its artists from your library, and the best known ones of those you don't have. **Who's on it** goes on from there, to an artist's page or to the music around them. **Hide for a month** in a card's menu takes it off the page.
+
+What's close to you is worked out on your server from a map of artists the same people listen to. SoulSync draws it once a month from ListenBrainz's public domain statistics and your server downloads it (about 5 MB); what you play is never sent anywhere. The same map answers who an artist is like for the mixes, before any service is asked.
+
 ## Favorites
 
 The star on an album or an artist keeps it under **Music › Favorites**, also when it isn't in your library. Each profile has its own. It's the same star a music app like Symfonium or Feishin sets, so either place shows it. A favorite is only a mark: nothing gets downloaded for it.

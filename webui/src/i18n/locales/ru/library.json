@@ -1129,6 +1129,10 @@
         "selectArtist": "Выбрать {{name}}",
         "upgradableTitle": "Треки ниже их профиля качества"
       },
+      "fromNetwork": {
+        "title": "В вашей библиотеке этого нет. Это данные MetaSync, они не сохраняются.",
+        "line": "{{what}} (из MetaSync)"
+      },
       "artistDetailView": {
         "albumSinglesCount": "{{albums}} альбомов · {{singles}} синглов",
         "artistSettings": "Настройки артиста",

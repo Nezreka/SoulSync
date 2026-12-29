@@ -2279,6 +2279,53 @@ def player_discover_playlist_get(key):
     return jsonify({"success": True, **out})
 
 
+# ── explore (core/player/explore.py): each card opens as one of the playlists above ──
+
+@bp.route("/api/player/explore", methods=["GET"])
+@device_playback
+@requires("music.discover")
+def player_explore():
+    """corners of music to walk into, the closest to what this profile plays first"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.player import explore
+    from database.player_database import get_player_database
+    try:
+        return jsonify({"success": True, **explore.feed(get_database(), get_player_database(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("explore", "Couldn't load Explore.")
+
+
+@bp.route("/api/player/explore/seen", methods=["POST"])
+@device_playback
+@requires("music.discover")
+def player_explore_seen():
+    """what somebody did with the cards: {shown?: [id], opened?: id, hidden?:
+    id, back?: id}. one passed by steps back for a week, a hidden one is gone
+    for a month"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    shown = body.get("shown") or []
+    if not isinstance(shown, list) or not all(isinstance(c, str) for c in shown):
+        return _bad("shown must be a list of cards")
+    one = {k: body.get(k) for k in ("opened", "hidden", "back")}
+    if not all(v is None or isinstance(v, str) for v in one.values()):
+        return _bad("a card is named by its id")
+    from core.player import explore
+    from database.player_database import get_player_database
+    try:
+        explore.note(get_player_database(), pid, shown=shown[:200], opened=one["opened"], hidden=one["hidden"])
+        if one["back"]:
+            explore.bring_back(get_player_database(), pid, one["back"])
+    except Exception:  # noqa: BLE001
+        return _failed("explore seen", "Couldn't save that.")
+    return jsonify({"success": True})
+
+
 @bp.route("/api/player/music/artist/<int:artist_id>/top", methods=["GET"])
 @device_playback
 @requires("music.access")

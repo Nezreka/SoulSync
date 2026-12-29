@@ -666,25 +666,44 @@ def get_artist(ctx):
     return {"artist": artist}
 
 
+# how a title goes on when a guest is written into it, as ranges the index can walk
+_GUEST_AFTER = ((" (f", " (g"), (" [f", " [g"), (" f", " g"))
+
+
 def _owned_song_by_name(ctx, title: str, artist: str, duration_ms: int = 0) -> Optional[int]:
     """a song you have with this title by this artist (any release), else None.
     on the title's index, then the artist checked here"""
     from core.library2.song_search import fold
+    from core.matching.artist_credit import tokens
     from core.matching.recording_length import durations_compatible
-    want = fold(artist)
+    from core.musicbrainz_service import strip_featuring_credit
+    from core.subsonic.on_the_fly import lead_artist
+    want, lead = fold(artist), fold(lead_artist(artist))
     if not title or not want:
         return None
+    # the guest is written into the title by one of the two and only credited by
+    # the other: "side by side (feat. FUWAMOCO)" is "side by side" (#3132). the
+    # version stays ("... (Instrumental)" is "side by side (Instrumental)")
+    bare = strip_featuring_credit(title) or title
+    titles = list(dict.fromkeys((title, bare)))
+    song = re.split(r"\s*[(\[]", bare)[0] or bare       # the guest stands before the version
+    guest = " OR ".join("(LOWER(t.title) >= LOWER(?) || ? AND LOWER(t.title) < LOWER(?) || ?)" for _ in _GUEST_AFTER)
+    said = [x for a, b in _GUEST_AFTER for x in (song, a, song, b)]
     rows = ctx.conn.execute(
-        "SELECT t.id, COALESCE(NULLIF(t.track_artist, ''), ar.name), t.duration FROM lib2_tracks t "
+        "SELECT t.id, COALESCE(NULLIF(t.track_artist, ''), ar.name), t.duration, t.title FROM lib2_tracks t "
         "JOIN lib2_albums al ON al.id = t.album_id LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-        f"WHERE LOWER(t.title) = LOWER(?) AND {L.owned_track_sql('t')}{ctx.lib._hidden('t', 'al')} LIMIT 25",
-        (title,)).fetchall()
-    for tid, name, length in rows:
+        f"WHERE (LOWER(t.title) IN ({', '.join('LOWER(?)' for _ in titles)}) OR {guest}) "
+        f"AND {L.owned_track_sql('t')}{ctx.lib._hidden('t', 'al')} LIMIT 500",      # a big library has hundreds of an "Intro"
+        [*titles, *said]).fetchall()
+    same = {fold(t) for t in titles}
+    for tid, name, length, mine in rows:
+        if fold(mine) not in same and fold(strip_featuring_credit(mine or "")) not in same:
+            continue
         # same title, a different song (an Intro on another album, #2574): the
         # length has to agree too
         if not durations_compatible(length, duration_ms):
             continue
-        if want and want in fold(name or ""):
+        if want in fold(name or "") or lead and lead in map(fold, tokens(name)[0]):
             return int(tid)
     return None
 
@@ -1053,24 +1072,46 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     if _catalogue_on(ctx):
         # a page. an app that asks for 500 only counts them (#3124): the rest
         # get their album when their page is asked for
-        extra = [_link_catalogue_album(ctx, song) for song in extra[:_LINKED_A_PAGE]] + extra[_LINKED_A_PAGE:]
+        extra = _link_catalogue_albums(ctx, extra[:_LINKED_A_PAGE]) + extra[_LINKED_A_PAGE:]
     return owned + extra
 
 
-def _link_catalogue_album(ctx, song: Dict[str, Any]) -> Dict[str, Any]:
-    """a searched song with no library album to link to: its catalogue album
-    (and that album's artist), like a tracklist song (#2574). one cached
-    lookup on the catalogue's own pool; no match leaves the song as it was"""
+# how long a search waits for the albums of its songs, all of them together
+_LINK_ALBUMS_S = 2.0
+
+
+def _link_catalogue_albums(ctx, songs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """the songs of one answer, each linked to its catalogue album. asked for
+    together and waited for together (#3136): one after another, six seconds
+    each, a slow deezer held a search of four songs for sixteen. what comes
+    late is there for the next search"""
     from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
-    if song.get("albumId") or not song.get("album") or not song.get("artist"):
-        return song
+    rows = {}
+    for song in songs:
+        if not song.get("albumId") and song.get("album") and song.get("artist"):
+            try:
+                rows[song["id"]] = OTF.get_track(ctx.db, L.parse_id(str(song.get("id") or ""), L.OTF)[1])
+            except Exception:  # noqa: BLE001 - the song still plays without the link
+                logger.debug("no row for a searched song", exc_info=True)
+    if not rows:
+        return songs
+    people = {sid: OTF.row_artists(row) if row else None for sid, row in rows.items()}
+    C.look_ahead_for_albums((s["artist"], s["album"], people[s["id"]]) for s in songs if s.get("id") in rows)
+    budget = C.Budget(_LINK_ALBUMS_S)
+    return [_link_catalogue_album(ctx, s, people[s["id"]], budget) if s.get("id") in rows else s for s in songs]
+
+
+def _link_catalogue_album(ctx, song: Dict[str, Any], artists: Optional[List[str]], budget) -> Dict[str, Any]:
+    """a searched song with no library album to link to: its catalogue album
+    (and that album's artist), like a tracklist song (#2574). ``artists``:
+    every credited one, a collab's album is its main artist's (#2754). no match
+    leaves the song as it was"""
+    from core.subsonic import catalogue as C
+    from core.subsonic import on_the_fly as OTF
     try:
         _kind, otf_id = L.parse_id(str(song.get("id") or ""), L.OTF)
-        otf_row = OTF.get_track(ctx.db, otf_id)
-        # every credited artist: a collab's album is its main artist's (#2754)
-        row = C.find_album(ctx.db, song["artist"], song["album"],
-                           artists=OTF.row_artists(otf_row) if otf_row else None)
+        row = C.find_album(ctx.db, song["artist"], song["album"], artists=artists, budget=budget)
         if not row:
             return song
         OTF.link_ext_album(ctx.db, otf_id, int(row["id"]))
@@ -2902,8 +2943,9 @@ def get_top_songs(ctx):
     songs = ctx.lib.songs(ordered)[:count]
     if _catalogue_on(ctx) and len(songs) < count:
         # #2564: the hits you don't have, after yours
+        from core.musicbrainz_service import strip_featuring_credit
         songs += _catalogue_top_songs(ctx, L.sid(L.ARTIST, aid), name, count - len(songs),
-                                      {fold(t) for t in by_title})
+                                      set(by_title) | {fold(strip_featuring_credit(t or "")) for _i, t, _m in rows})
     return {"topSongs": {"song": songs}}
 
 
@@ -2913,6 +2955,7 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, 
     their album (#2564). ``skip``: folded titles already listed. ``radio``:
     their radio instead, songs by artists like them too (#3125)"""
     from core.library2.song_search import fold
+    from core.musicbrainz_service import strip_featuring_credit
     from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
     if not _catalogue_on(ctx) or count <= 0:
@@ -2929,7 +2972,9 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, 
     page_artist_id = artist_id if kind else "%s-%s" % (C.XARTIST, row["id"])
     out = []
     for t in C.radio_tracks(row) if radio else C.top_tracks(row, count + len(skip)):
-        if fold(t["title"]) in skip:
+        # the guest written into the title or not, it's the same song
+        titles = {fold(t["title"]), fold(strip_featuring_credit(t["title"]))}
+        if titles & skip:
             continue
         main = (t.get("artists") or [t["artist"]])[0]
         owned = _owned_song_by_name(ctx, t["title"], main, t.get("duration_ms") or 0)
@@ -2973,7 +3018,7 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, 
                     arow = C.artist_for_provider_id(ctx.db, t["album_artist_provider_id"], main)
                     song["artistId"] = "%s-%s" % (C.XARTIST, arow["id"])
             out.append(song)
-        skip.add(fold(t["title"]))
+        skip |= titles
         if len(out) >= count:
             break
     return out

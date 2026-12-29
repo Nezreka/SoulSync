@@ -379,6 +379,8 @@ export interface LibraryV2ArtistDetail {
   mood: string | null;
   label: string | null;
   genres: string[];
+  /** what MetaSync knows where the library knows nothing. shown, never saved */
+  from_network?: { genres?: string[] };
   monitored: boolean;
   monitor_new_items: string;
   quality_profile: LibraryV2QualityProfile | null;
@@ -734,6 +736,8 @@ export interface LibraryV2AlbumDetail {
   year: number | null;
   image_url: string | null;
   genres: string[];
+  /** what MetaSync knows where the library knows nothing. shown, never saved */
+  from_network?: { genres?: string[]; label?: string };
   /** §48 rich-metadata-edit fields — provider baseline overlaid with any admin override. */
   explicit: boolean | null;
   label: string | null;

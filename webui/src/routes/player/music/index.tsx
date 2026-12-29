@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 
 import { apiClient } from '@/app/api-client';
 import { asArranged, pinsFirst } from '@/features/playlists/own-order';
+import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { RailCard } from '../-lib/rails';
 import type { LibAlbum, LibArtist, LibSong, Pagination } from '../-player.types';
@@ -32,6 +33,7 @@ import {
 } from '../-ui/kit';
 import { ContinueElsewhere } from '../-ui/music/continue-elsewhere';
 import { DiscoverCard } from '../-ui/music/discover-card';
+import { MusicExplore } from '../-ui/music/explore';
 import { MusicFavorites } from '../-ui/music/favorites';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
@@ -54,12 +56,13 @@ const MUSIC_ROWS = [
   'playlists',
 ] as const;
 
-type MusicTab = 'foryou' | 'artists' | 'albums' | 'songs' | 'playlists' | 'favorites';
+type MusicTab = 'foryou' | 'explore' | 'artists' | 'albums' | 'songs' | 'playlists' | 'favorites';
 
 export const Route = createFileRoute('/player/music/')({
   validateSearch: (search: Record<string, unknown>): { tab?: MusicTab } => {
     const tab = search.tab;
     return tab === 'foryou' ||
+      tab === 'explore' ||
       tab === 'albums' ||
       tab === 'songs' ||
       tab === 'artists' ||
@@ -116,9 +119,14 @@ function MusicBrowse() {
   const sections = useSections();
   const [view, setView] = useViewMode('music');
   const { tab: picked = 'foryou' } = Route.useSearch();
+  // explore ranks by what you play, so it's yours and not a friend's
+  const explores = usePermNotOff('music.discover') && !sections.visiting;
   // a friend shares music, not playlists, and your favorites are at home
   const tab =
-    sections.visiting && (picked === 'playlists' || picked === 'favorites') ? 'foryou' : picked;
+    (sections.visiting && (picked === 'playlists' || picked === 'favorites')) ||
+    (picked === 'explore' && !explores)
+      ? 'foryou'
+      : picked;
   const navigate = useNavigate({ from: '/player/music/' });
   const [albumSort, setAlbumSort] = useState<'added' | 'title' | 'year'>('added');
 
@@ -481,6 +489,7 @@ function MusicBrowse() {
           value={tab}
           options={[
             { value: 'foryou', label: sections.visiting ? 'Music' : 'For you' },
+            ...(explores ? [{ value: 'explore' as const, label: 'Explore' }] : []),
             { value: 'artists', label: 'Artists' },
             { value: 'albums', label: 'Albums' },
             { value: 'songs', label: 'Songs' },
@@ -534,6 +543,8 @@ function MusicBrowse() {
           {editor}
         </>
       ) : null}
+
+      {tab === 'explore' && explores ? <MusicExplore /> : null}
 
       {tab === 'favorites' ? <MusicFavorites /> : null}
 

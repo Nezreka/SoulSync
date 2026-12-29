@@ -176,6 +176,8 @@ OPTED_IN = {
     "user_playlists.unlike_songs": A.PLAYBACK,
     "player.player_discover_playlists": A.PLAYBACK,
     "player.player_discover_playlist": A.PLAYBACK,
+    "player.player_explore": A.PLAYBACK,
+    "player.player_explore_seen": A.PLAYBACK,
     "player.artist_top_tracks": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,

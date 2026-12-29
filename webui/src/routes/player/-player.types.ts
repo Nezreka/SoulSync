@@ -247,6 +247,8 @@ export interface LibArtistDetail {
   mood?: string | null;
   label?: string | null;
   genres?: string[];
+  /** what MetaSync knows where the library knows nothing */
+  from_network?: { genres?: string[] };
   album_count?: number;
   single_count?: number;
   albums?: LibRelease[];
@@ -294,6 +296,8 @@ export interface LibAlbumDetail {
   image_url: string | null;
   genres?: string[];
   label?: string | null;
+  /** what MetaSync knows where the library knows nothing */
+  from_network?: { genres?: string[]; label?: string };
   primary_artist?: { id: number; name: string } | null;
   tracks: LibTrack[];
   track_count?: number;
