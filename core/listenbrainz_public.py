@@ -3,6 +3,7 @@
 - an artist's most played recordings (popularity, needs a token since nov 2026)
 - similar artists (the labs dataset)
 - a user's top artists (stats)
+- what everybody is releasing around now
 
 the api reads send a saved listenbrainz token when there is one
 (core.listenbrainz_auth): better rate limits, and the top recordings answer
@@ -178,6 +179,14 @@ def similar_artists(mbid: str, limit: int = 30) -> List[Dict[str, Any]]:
     rows, _how = provider_cache.cached("listenbrainz", "similar-artists", {"mbid": mbid},
                                        CATALOGUE_TTL, fetch)
     return list(rows or [])[:limit]
+
+
+def fresh_releases(days: int = 90) -> Optional[List[Dict[str, Any]]]:
+    """everything released or announced within ``days`` either side of today,
+    everybody's (about 40,000, one answer of 4 MB). None when it didn't answer"""
+    data = _get(f"{API}/explore/fresh-releases/", {"days": int(days), "past": "true", "future": "true"}, timeout=60)
+    found = ((data or {}).get("payload") or {}).get("releases") if isinstance(data, dict) else None
+    return found if isinstance(found, list) and found else None
 
 
 def user_top_artists(username: str, limit: int = 200, range_: str = "all_time") -> List[Dict[str, Any]]:

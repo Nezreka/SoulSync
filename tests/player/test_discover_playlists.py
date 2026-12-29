@@ -161,7 +161,7 @@ def test_the_shelf_reads_stored_rows_in_section_order(mdb, lib, monkeypatch):
     _no_generators(monkeypatch)
 
     sections = D.list_for(mdb, 1)
-    assert [s["id"] for s in sections] == ["made", "fresh", "picks", "listenbrainz"]
+    assert [s["id"] for s in sections] == ["made", "fresh", "picks", "explore", "listenbrainz"]
     keys = {s["id"]: [p["key"] for p in s["playlists"]] for s in sections}
     assert keys["made"] == ["flow", "daily-2", "mood-chill"]
     assert keys["fresh"] == ["curated-release_radar", "curated-discovery_weekly", "listening-mix",

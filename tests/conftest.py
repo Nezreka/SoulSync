@@ -1360,6 +1360,9 @@ def _fresh_fold_index():
     # nor does a mix look up who its seeds are like
     from core.personalized import recipe_circle as _recipe_circle
     saved_circle, _recipe_circle.ONLINE = _recipe_circle.ONLINE, False
+    # and nothing downloads the taste map
+    from core.discovery import taste_map as _taste_map
+    saved_map, _taste_map.ONLINE = _taste_map.ONLINE, False
     _artist_facts.clear_cache()
     # the library's name for a download's artist (#2165) is cached for 30s;
     # one test's library must not name the next test's download
@@ -1382,6 +1385,7 @@ def _fresh_fold_index():
     metadata_cache._TOUCH_FLUSH_SECONDS = saved_touch
     _artist_facts.ONLINE_LOOKUP = saved_online
     _recipe_circle.ONLINE = saved_circle
+    _taste_map.ONLINE = saved_map
 
 
 def _open_databases():

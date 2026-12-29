@@ -1,16 +1,17 @@
-"""What your artists are releasing: a daily MusicBrainz sweep for the calendar.
+"""What your artists are releasing: a daily sweep for the calendar.
 
 The library's catalogue knows the releases it has seen, but not what's
-announced. Once a day the artists that are yours (you own something by them,
-or they're on your watchlist) are asked of MusicBrainz in batches, one
-release-group search per batch of artist ids, for albums, EPs and singles
-first released within ``WINDOW_DAYS`` either side of today. What comes back
-is kept in ``music_release_calendar`` and the calendar shows it beside the
-catalogue's own releases.
+announced. Once a day ListenBrainz's list of everybody's releases within
+``WINDOW_DAYS`` either side of today is read, one request, and what's by an
+artist of yours (you own something by them, or they're on your watchlist) is
+kept in ``music_release_calendar``. The calendar shows it beside the
+catalogue's own releases. Nothing about your artists is sent for that.
 
-Goes through SoulSync's MusicBrainz client, so it shares the one pace every
+Once a week, or when that list didn't answer, MusicBrainz is asked about your
+artists in batches as well, for the few releases the list leaves out. That
+goes through SoulSync's MusicBrainz client, so it shares the one pace every
 MusicBrainz call keeps (a mirror set in Settings is used too). Only public
-artist ids are sent. A sweep that can't finish keeps what the last one found:
+artist ids are sent. Batches that can't finish keep what the last ones found:
 rows are replaced only when nearly every batch answered.
 """
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from utils.logging_config import get_logger
 
@@ -29,6 +30,7 @@ WINDOW_DAYS = 90
 BATCH = 40              # artist ids per search (the url stays well under 2k)
 MAX_PAGES = 5           # 500 release groups a batch at most
 STALE_HOURS = 20        # a calendar opened after this asks again
+BATCHES_DAYS = 7        # the slow question, artist by artist, only this often
 REPLACE_SHARE = 0.9     # rows are replaced only when this share of batches answered
 
 # kinds of release that aren't a release you'd wait for
@@ -74,19 +76,22 @@ def status(conn) -> Dict[str, Any]:
             "last_error": _meta(conn, "last_error") or None}
 
 
-def is_stale(conn, now: Optional[datetime] = None) -> bool:
-    ensure_table(conn)
-    raw = _meta(conn, "swept_at")
+def _older(conn, key: str, than: timedelta, now: Optional[datetime] = None) -> bool:
+    raw = _meta(conn, key)
     if not raw:
         return True
     try:
-        swept = datetime.fromisoformat(raw)
+        at = datetime.fromisoformat(raw)
     except ValueError:
         return True
-    now = now or datetime.now(timezone.utc)
-    if swept.tzinfo is None:
-        swept = swept.replace(tzinfo=timezone.utc)
-    return now - swept > timedelta(hours=STALE_HOURS)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return (now or datetime.now(timezone.utc)) - at > than
+
+
+def is_stale(conn, now: Optional[datetime] = None) -> bool:
+    ensure_table(conn)
+    return _older(conn, "swept_at", timedelta(hours=STALE_HOURS), now)
 
 
 def artists_to_sweep(conn) -> List[str]:
@@ -122,17 +127,66 @@ def _rows_from(groups: List[Dict[str, Any]], batch: List[str]) -> List[tuple]:
     return out
 
 
+def _rows_of_list(releases: List[Dict[str, Any]], yours: Set[str], first: str, last: str) -> Dict[str, tuple]:
+    """ListenBrainz's list, only what's by your artists"""
+    out: Dict[str, tuple] = {}
+    for r in releases:
+        if not isinstance(r, dict):
+            continue
+        artist = next((str(a).lower() for a in r.get("artist_mbids") or [] if str(a).lower() in yours), None)
+        group, title = str(r.get("release_group_mbid") or "").lower(), str(r.get("release_name") or "")
+        day = str(r.get("release_date") or "")
+        kind = str(r.get("release_group_secondary_type") or "").lower()
+        if artist and group and title and len(day) == 10 and first <= day <= last and kind not in SKIP_SECONDARY:
+            out[group] = (group, artist, title, str(r.get("release_group_primary_type") or "").lower() or None,
+                          kind or None, day)
+    return out
+
+
+_KEEP = ("INSERT INTO music_release_calendar(release_group_mbid, artist_mbid, title, primary_type, "
+         "secondary_types, release_date, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+         "ON CONFLICT(release_group_mbid) DO UPDATE SET artist_mbid=excluded.artist_mbid, "
+         "title=excluded.title, primary_type=excluded.primary_type, "
+         "secondary_types=excluded.secondary_types, release_date=excluded.release_date, "
+         "fetched_at=excluded.fetched_at")
+
+
+def _take_list(conn, listed: Dict[str, tuple], yours: Set[str], first: str, last: str, stamp: str) -> None:
+    """the day's list into the calendar. what the batches found and the list
+    doesn't have stays, until it's out of the window or the artist is"""
+    gone = [(r[0],) for r in conn.execute("SELECT DISTINCT artist_mbid FROM music_release_calendar").fetchall()
+            if r[0] not in yours]
+    with conn:
+        conn.execute("DELETE FROM music_release_calendar WHERE release_date < ? OR release_date > ?", (first, last))
+        conn.executemany("DELETE FROM music_release_calendar WHERE artist_mbid = ?", gone)
+        conn.executemany(_KEEP, [(*row, stamp) for row in listed.values()])
+        _set_meta(conn, "swept_at", stamp)
+        _set_meta(conn, "last_error", "")
+
+
 def sweep(conn, client, *, today: Optional[date] = None,
           sleep: Callable[[float], None] = time.sleep) -> Dict[str, Any]:
-    """Ask MusicBrainz about every artist of yours and keep what's dated
-    within the window. Returns ``{artists, batches, answered, releases}``."""
+    """What your artists release within the window: ListenBrainz's list, and once
+    a week MusicBrainz about every one of them.
+    Returns ``{artists, batches, answered, releases}``."""
     ensure_table(conn)
     today = today or date.today()
     first = (today - timedelta(days=WINDOW_DAYS)).isoformat()
     last = (today + timedelta(days=WINDOW_DAYS)).isoformat()
     artists = artists_to_sweep(conn)
-    batches = [artists[i:i + BATCH] for i in range(0, len(artists), BATCH)]
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    from core.listenbrainz_public import fresh_releases
+    everybody = fresh_releases(WINDOW_DAYS) if artists else None
     found: Dict[str, tuple] = {}
+    listed = everybody is not None
+    if everybody is not None:
+        found = _rows_of_list(everybody, set(artists), first, last)
+        del everybody
+        _take_list(conn, found, set(artists), first, last, stamp)
+        if not _older(conn, "batches_at", timedelta(days=BATCHES_DAYS)):
+            logger.info("release calendar: %d artists, %d releases on ListenBrainz's list", len(artists), len(found))
+            return {"artists": len(artists), "batches": 0, "answered": 0, "releases": len(found), "complete": True}
+    batches = [artists[i:i + BATCH] for i in range(0, len(artists), BATCH)]
     answered = 0
     error = None
     for batch in batches:
@@ -150,23 +204,16 @@ def sweep(conn, client, *, today: Optional[date] = None,
         except Exception as e:  # noqa: BLE001 - one batch that fails is retried next sweep
             error = f"{type(e).__name__}: {e}"
             logger.info("release calendar: a MusicBrainz batch failed (%s)", error)
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     complete = not batches or answered / len(batches) >= REPLACE_SHARE
     with conn:
         if complete:
             conn.execute("DELETE FROM music_release_calendar")
-        conn.executemany(
-            "INSERT INTO music_release_calendar(release_group_mbid, artist_mbid, title, primary_type, "
-            "secondary_types, release_date, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(release_group_mbid) DO UPDATE SET artist_mbid=excluded.artist_mbid, "
-            "title=excluded.title, primary_type=excluded.primary_type, "
-            "secondary_types=excluded.secondary_types, release_date=excluded.release_date, "
-            "fetched_at=excluded.fetched_at",
-            [(*row, stamp) for row in found.values()])
+        conn.executemany(_KEEP, [(*row, stamp) for row in found.values()])
         if complete:
             _set_meta(conn, "swept_at", stamp)
+            _set_meta(conn, "batches_at", stamp)
             _set_meta(conn, "last_error", "")
-        else:
+        elif not listed:
             _set_meta(conn, "last_error", error or "MusicBrainz didn't answer every batch")
     logger.info("release calendar: %d artists, %d/%d batches answered, %d releases",
                 len(artists), answered, len(batches), len(found))

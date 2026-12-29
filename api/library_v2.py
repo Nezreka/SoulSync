@@ -4664,7 +4664,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/release-calendar", methods=["GET"])
     def lib2_release_calendar():
         """Your artists' releases in a window of days (core/library2/release_calendar).
-        Opening it starts the day's MusicBrainz sweep when the last is old."""
+        Opening it starts the day's sweep when the last is old."""
         from core.library2.release_calendar import read_window
         from core.library2.release_sweep import status
         started = _release_sweep()
@@ -4679,7 +4679,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     @_route("/api/library/v2/release-calendar/refresh", methods=["POST"])
     def lib2_release_calendar_refresh():
-        """Ask MusicBrainz about your artists now."""
+        """Look for your artists' releases now."""
         return jsonify({"success": True, "started": _release_sweep(force=True)})
 
     @_route("/api/library/v2/release-calendar/want", methods=["POST"])

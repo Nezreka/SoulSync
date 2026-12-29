@@ -434,6 +434,14 @@ export interface DiscoverDetail extends DiscoverCard {
   songs: DiscoverSong[];
   playable_count: number;
   hides_explicit: boolean;
+  /** who a card of explore is about: yours, and the way on from the others */
+  artists?: {
+    name: string;
+    artist_id: number | null;
+    image_url: string | null;
+    /** the card of the artists around this one */
+    key: string | null;
+  }[];
 }
 
 export const discoverPlaylistsQuery = () =>
