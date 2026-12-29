@@ -21,7 +21,7 @@ import {
   PeopleIcon,
   PhoneIcon,
   PlayIcon,
-  PlugIcon,
+  PuzzleIcon,
   SparkIcon,
   TvIcon,
 } from '../icons';
@@ -287,7 +287,7 @@ const SHARE_LINKS: SectionInfo = {
 const PLUGINS: SectionInfo = {
   id: 'plugins',
   group: 'you',
-  icon: <PlugIcon />,
+  icon: <PuzzleIcon />,
   title: 'Plugins',
   inside: 'What they need to know from you',
   description:

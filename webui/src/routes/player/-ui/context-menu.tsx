@@ -53,7 +53,7 @@ import {
   MoreIcon,
   PeopleIcon,
   PlayIcon,
-  PlugIcon,
+  PuzzleIcon,
   PlusIcon,
   SendIcon,
   ShuffleIcon,
@@ -1123,7 +1123,7 @@ export function ContextMenuHost() {
       items.push({
         key: `plugin:${plugin.id}:${action.name}`,
         label: action.label,
-        icon: <PlugIcon />,
+        icon: <PuzzleIcon />,
         run: () => pressPlugin(plugin.id, { ...action, action: action.name }, on),
       });
     }
