@@ -229,7 +229,7 @@ describe('MetaSync', () => {
 
   it('Hear says what a big library costs before anybody says yes', () => {
     expect(hearLines(hear).join(' ')).toBe(
-      "Your library is a big one: 312,267 songs need about 60 GB on MetaSync's computer, and days to work out.",
+      "Your library is a big one: 312,267 songs need about 60 GB on MetaSync's computer, and days to work out. It starts when you switch it on.",
     );
     expect(hearLines({ ...hear, node_configured: false })).toEqual([
       'Connect MetaSync first, it keeps the fingerprints.',

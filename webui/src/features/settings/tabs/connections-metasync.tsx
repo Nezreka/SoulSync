@@ -177,7 +177,9 @@ export function hearLines(hear: HearView | null): string[] {
     );
   }
   if (hear.asks_first && all)
-    lines.push(`Your library is a big one: ${all} on MetaSync's computer, and days to work out.`);
+    lines.push(
+      `Your library is a big one: ${all} on MetaSync's computer, and days to work out. It starts when you switch it on.`,
+    );
   else if (all) lines.push(`All ${all} on MetaSync's computer.`);
   return lines;
 }
