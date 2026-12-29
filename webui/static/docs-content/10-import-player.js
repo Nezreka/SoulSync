@@ -429,6 +429,26 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 `
         },
         {
+            id: 'player-desktop',
+            title: 'Desktop App',
+            lede: 'SoulSync as a program on Windows, Mac and Linux: open the server you have, or run one on the computer.',
+            body: `
+Get it from the [newest release](https://github.com/Nezreka/SoulSync/releases/latest): \`SoulSync-…-win-x64.exe\`, \`-mac-arm64.dmg\` (Apple silicon), or \`-linux-x86_64.AppImage\` and \`.deb\`. On its first start it asks one thing:
+
+- **Open my server.** Type the address you open SoulSync with. The app remembers that server by its own key, so it can have an address at home and one away and never opens somebody else's.
+- **Run it on this computer.** No Docker and no Python to install. The app fetches the server once (250 to 400 MB before the first start and 210 MB of pictures after it; an update only brings what changed), starts it with itself and ends it with itself. Your music goes into **Music/SoulSync**, everything else into the app's own folder.
+
+**Beside the clock.** Close the window and it plays on. A click on the icon opens a small player: the song, its buttons, what comes next, and a search over your library that plays right away. On Windows the taskbar has the buttons too, and the keyboard's media keys work everywhere.
+
+**Settings, This computer** (in the player, only inside the app): another server, the addresses of this one, playing on when the window is closed, starting with the computer, and updates. For a server on this computer also **Open it to your other devices**, with the address phones and TVs type in, and its folder and logs.
+
+> [!NOTE]
+> The app isn't signed by Microsoft or Apple, that costs money every year. Windows says it doesn't know the program: **More info**, then **Run anyway**. On a Mac: **System Settings, Privacy & Security, Open Anyway**.
+
+An update never touches your data. On a Mac the app shows you the new file, on Windows and with the AppImage it puts the new one in by itself when you say so.
+`
+        },
+        {
             id: 'player-discord',
             title: 'Discord Status',
             lede: "Show the song you're playing on your Discord profile.",
@@ -438,7 +458,7 @@ Your Discord profile can say **Listening to** with the song, who it's by, the al
 Discord only listens to programs on the computer it runs on, so there are two ways:
 
 - **Discord on SoulSync's own computer**: for when you sit at the computer SoulSync runs on. One switch, for an admin. It shows one profile. A SoulSync in Docker can't reach the Discord outside it, so use the other way there.
-- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
+- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. In the desktop app no file is needed: it tells the Discord on its computer by itself. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
 
 **The name it shows.** Discord says SoulSync. An admin who wants another name makes an application with it in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID** in the same settings. Everyone on the server uses it, and an empty box goes back to SoulSync's own.
 

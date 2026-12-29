@@ -115,4 +115,20 @@ describe('discord status', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New file' }));
     await waitFor(() => expect(api.calls).toEqual([{ new_link: true }]));
   });
+
+  it('needs no file inside the desktop app', async () => {
+    const call = vi.fn(async (name: string) =>
+      name === 'state' ? { discord: { on: true, there: true } } : undefined,
+    );
+    vi.stubGlobal('soulsyncDesktop', { call, onState: () => () => undefined });
+    try {
+      mount(member);
+      fireEvent.click(await screen.findByRole('switch', { name: 'Discord status' }));
+      expect(await screen.findByRole('switch', { name: 'Discord on this computer' })).toBeChecked();
+      expect(screen.queryByRole('link', { name: 'Download the file' })).toBeNull();
+      expect(call).toHaveBeenCalledWith('discord');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

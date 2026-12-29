@@ -289,6 +289,10 @@ declare global {
     pauseLibraryPlayback?: () => void;
     /** media-player.js: the media keys are for the mini player again. */
     claimLibraryKeys?: () => void;
+    /** media-player.js, for the desktop app's mini player: the songs after
+     *  this one, and one of them now. */
+    npQueueNext?: (most: number) => { title: string; artist: string; art: string; index: number }[];
+    npQueueJump?: (index: number) => void;
     /** media-player.js: the queue's neighbours, and out with the song. */
     playPreviousInQueue?: () => void;
     playNextInQueue?: () => void;

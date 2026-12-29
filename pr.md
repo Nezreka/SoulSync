@@ -173,6 +173,14 @@
 - **it is still a program on your server** and can do what a program there can do, so only put in ones from people you trust. your profile needs a pin or a password before it can add any. children and guests start without them.
 - **writing one** is two small files, [the guide](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md) has the first to copy. an ai client can write and try them with a key that lasts a day. what it writes stays off until you switch it on.
 
+## the desktop app (#3141)
+
+- **soulsync as a program for windows, mac and linux.** it opens the server you have, at home and away, and knows it by its own key. or it runs a whole soulsync right there: no docker, no python, one click.
+- **it plays on beside the clock.** a click on the icon opens a small player with the song, what comes next and a search that plays right away. windows has the buttons in the taskbar.
+- **discord without a file to run.** the app shows your song on your profile by itself.
+- **settings > this computer** in the player: change server, start with the computer, open it to your phones and tvs, updates.
+- windows and macs ask on the first start, the app isn't signed.
+
 ## ai and apps
 
 - **an ai client can look after your library over mcp (#3086, thanks @nick2000713).** find out what went wrong, run a check on one album, take a change back, search for a file and pick the hit, or change a setting. it needs an admin key, says what it would do before it does it, never sees a password or a key, and can't delete a file unless you switch that on.

@@ -41,6 +41,8 @@ export default defineConfig(({ command }) => ({
         path.resolve(import.meta.dirname, 'src/screensaver-embed/main.tsx'),
         // a one-time share link's page: the player alone (/share/<token>)
         path.resolve(import.meta.dirname, 'src/share/main.tsx'),
+        // the desktop app's mini player beside the clock (/player/mini)
+        path.resolve(import.meta.dirname, 'src/mini/main.tsx'),
       ],
     },
   },

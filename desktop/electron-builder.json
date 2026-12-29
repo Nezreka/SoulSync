@@ -1,0 +1,26 @@
+{
+  "appId": "net.ssync.desktop",
+  "productName": "SoulSync",
+  "artifactName": "SoulSync-${version}-${os}-${arch}.${ext}",
+  "directories": { "output": "release", "buildResources": "assets" },
+  "files": ["dist/src/**", "ui/**", "assets/**", "package.json"],
+  "extraResources": [{ "from": "build/server.json", "to": "server.json" }],
+  "publish": { "provider": "github", "owner": "Nezreka", "repo": "SoulSync" },
+  "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "assets/icon.png" },
+  "nsis": { "oneClick": true, "perMachine": false, "deleteAppDataOnUninstall": false },
+  "mac": {
+    "target": ["dmg", "zip"],
+    "icon": "assets/icon.png",
+    "category": "public.app-category.music",
+    "identity": "-",
+    "hardenedRuntime": false
+  },
+  "linux": {
+    "target": ["AppImage", "deb"],
+    "icon": "assets/icon.png",
+    "executableName": "soulsync",
+    "category": "AudioVideo",
+    "synopsis": "Your music, films, shows and games",
+    "maintainer": "Nezreka <noreply@github.com>"
+  }
+}

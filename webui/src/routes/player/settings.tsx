@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useRouteContext } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import { desktop } from '@/platform/desktop';
 import { usePermOn } from '@/platform/shell/my-permissions';
 
 import { useMyPlugins } from './-lib/plugins';
@@ -26,6 +27,7 @@ import {
   type SectionInfo,
 } from './-ui/settings/catalog';
 import { ConvertingSection } from './-ui/settings/converting';
+import { DesktopSection } from './-ui/settings/desktop';
 import { DiscordCard } from './-ui/settings/discord';
 import { SavedContext } from './-ui/settings/kit';
 import { LinkDeviceSection } from './-ui/settings/link-device';
@@ -95,6 +97,8 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
       return <PluginsSection />;
     case 'link':
       return <LinkDeviceSection />;
+    case 'computer':
+      return <DesktopSection />;
     case 'setup':
       return <SetupSection />;
     case 'downloads':
@@ -173,7 +177,7 @@ function SettingsPage() {
   const openIssues = issues.data?.open_count ?? 0;
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   const asksMe = useMyPlugins().some((x) => x.settings);
-  const sections = sectionsFor(isAdmin, isAdmin || canShareLinks, asksMe);
+  const sections = sectionsFor(isAdmin, isAdmin || canShareLinks, asksMe, !!desktop());
   const current = pickSection(asked, sections);
   // a phone shows the list until a section is picked
   const view = asked && current.id === asked ? 'section' : 'list';

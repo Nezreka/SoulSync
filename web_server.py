@@ -4560,14 +4560,8 @@ def index():
     return render_template('index.html')
 
 
-@app.route('/player/screensaver-embed')
-@public
-@device_playback
-def screensaver_embed():
-    """the screensaver alone, full screen, for the apps' web view: the
-    scenes and their art are public static files, so the page needs no
-    sign-in (webui/src/screensaver-embed/main.tsx)"""
-    entry = 'src/screensaver-embed/main.tsx'
+def _light_page(entry, root, title, head=''):
+    """a page of its own entry, without the manager and the player app"""
     # the built bundle when there is one, even on a server running the web ui
     # from the vite dev server: an app's web view loads every file through
     # the app's own connection, and a script from the dev server's address
@@ -4581,15 +4575,39 @@ def screensaver_embed():
     html = (
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>SoulSync screensaver</title>'
+        f'<title>{title}</title>{head}'
         + build_webui_vite_assets('head', dev=dev, entry=entry)
-        + '</head><body><div id="screensaver-root"></div>'
+        + f'</head><body><div id="{root}"></div>'
         + build_webui_vite_assets('body', dev=dev, entry=entry)
         + '</body></html>'
     )
     response = make_response(html)
     response.headers['Cache-Control'] = 'no-cache'
     return response
+
+
+@app.route('/player/screensaver-embed')
+@public
+@device_playback
+def screensaver_embed():
+    """the screensaver alone, full screen, for the apps' web view: the
+    scenes and their art are public static files, so the page needs no
+    sign-in (webui/src/screensaver-embed/main.tsx)"""
+    return _light_page('src/screensaver-embed/main.tsx', 'screensaver-root', 'SoulSync screensaver')
+
+
+@app.route('/player/mini')
+@public
+def mini_player():
+    """the mini player beside the clock, for the desktop app (desktop/): what's
+    on in its main window, and a search. the page holds nothing, its search
+    asks as whoever is signed in (webui/src/mini/main.tsx)"""
+    from markupsafe import escape
+    base = escape(request.script_root)
+    return _light_page(
+        'src/mini/main.tsx', 'mini-root', 'SoulSync',
+        f'<meta name="soulsync-url-base" content="{base}">'
+        f'<link rel="stylesheet" href="{base}/static/tokens.css?v={_get_static_v()}">')
 
 
 @app.route('/static/screensaver/roku/<path:rel>')
@@ -17429,6 +17447,8 @@ def _update_check_payload():
         'severity': rel.get('severity'),
         'release_url': rel.get('release_url'),
         'is_docker': os.path.exists('/.dockerenv'),
+        # the desktop app runs this server and brings the next one with it
+        'is_desktop': bool(os.environ.get('SOULSYNC_STOP_WITH_PARENT')),
     }
 
 
@@ -29777,6 +29797,9 @@ if _DIRECT_RUN:
     web_run_port = int(os.environ.get('SOULSYNC_WEB_BIND_PORT', '8008'))
     display_host = '127.0.0.1' if web_run_host in {'0.0.0.0', '::'} else web_run_host
     logger.info("Starting SoulSync Web UI Server...")
+    # started by the desktop app: it ends when the app does
+    from core.stop_with_parent import watch as _watch_parent
+    _watch_parent()
     logger.info(f"Open your browser and navigate to http://{display_host}:{web_run_port}")
     logger.info("Tip: For production, use gunicorn -c gunicorn.conf.py wsgi:application")
     start_runtime_services()

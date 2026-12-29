@@ -885,7 +885,11 @@ def check_updates() -> List[dict]:
         latest = info.get("latest_version")
         sev = "warning" if str(info.get("severity") or "") in ("critical", "major") else "info"
         title = f"SoulSync {latest} is out" if latest else "A SoulSync update is out"
-        how = "Pull the new image and recreate the container." if info.get("is_docker") else "Update when it suits you."
+        how = "Update when it suits you."
+        if info.get("is_docker"):
+            how = "Pull the new image and recreate the container."
+        elif info.get("is_desktop"):
+            how = "The desktop app it runs in brings it: the player's Settings, This computer."
         crit = " It fixes something serious." if info.get("severity") == "critical" else ""
         fix = [fix_external("Release notes", info["release_url"])] if info.get("release_url") else None
         return [finding("updates.version", sev, "updates", title, f"You're on {current}.{crit} {how}", fix)]

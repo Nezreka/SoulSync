@@ -436,6 +436,20 @@ def test_the_file_is_filled_in_and_runs(world, tmp_path):
         assert world.c.get("/api/player/discord/helper.py", query_string={"server": bad}).status_code == 400
 
 
+def test_the_desktop_app_gets_the_link_of_whoever_is_signed_in(world):
+    c = world.c
+    nothing = {"success": True, "path": "", "app": ""}
+    assert c.get("/api/player/discord/link").get_json() == nothing
+    c.put("/api/player/discord", json={"on": True})
+    said = c.get("/api/player/discord/link")
+    assert said.get_json() == {"success": True, "path": D.link_path(D.get(world.db, 2)["token"]), "app": APP}
+    assert said.headers["Cache-Control"] == "no-store"
+    assert c.get(said.get_json()["path"]).status_code == 200
+    # the server's own discord has it: the app would say it twice
+    D.turn_on(world.db, 2, here=True)
+    assert c.get("/api/player/discord/link").get_json() == nothing
+
+
 def test_what_only_an_admin_may(world):
     c = world.c
     assert c.put("/api/player/discord", json={"here": True}).status_code == 403

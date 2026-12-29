@@ -49,3 +49,25 @@ def test_what_it_answers(monkeypatch):
     assert body["api"]["features"] == list(API_FEATURES)
     assert body["server"]["sides"]["games"] is False and body["server"]["sides"]["music"] is True
     assert web_server.SOULSYNC_VERSION.startswith(body["server"]["version"])
+
+def test_the_key_is_the_one_whoami_answers_are_signed_with():
+    """an app keeps it, and takes another address only when this server answers there"""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from core.connect.identity import b64url_decode
+    with web_server.app.test_client() as client:
+        key = client.get("/api/health/bootstrap").get_json()["server"]["key"]
+        said = client.get("/api/devices/whoami?c=" + "a" * 32).get_json()
+    Ed25519PublicKey.from_public_bytes(b64url_decode(key)).verify(
+        b64url_decode(said["sig"]), f"soulsync-whoami-v1\n{'a' * 32}\n{said['public_url']}".encode())
+
+
+def test_no_key_is_no_reason_to_answer_nothing(monkeypatch):
+    import core.connect.server_key as identity
+
+    def broken(*_a, **_k):
+        raise RuntimeError("the database is locked")
+    monkeypatch.setattr(identity, "server_identity", broken)
+    with web_server.app.test_client() as client:
+        said = client.get("/api/health/bootstrap")
+    assert said.status_code == 200 and "key" not in said.get_json()["server"]

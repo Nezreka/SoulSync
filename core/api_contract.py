@@ -35,9 +35,12 @@ def features_of(routes: Iterable[str]) -> List[str]:
 
 
 def build_bootstrap_payload(routes: Iterable[str], *, server_version: str = "dev",
-                            sides: Mapping[str, bool] | None = None) -> Dict[str, Any]:
+                            sides: Mapping[str, bool] | None = None, key: str = "") -> Dict[str, Any]:
+    server = {"version": str(server_version or "dev"), "sides": dict(sides or {})}
+    if key:
+        server["key"] = key
     return {
         "ok": True,
         "api": {"version": API_CONTRACT_VERSION, "features": features_of(routes)},
-        "server": {"version": str(server_version or "dev"), "sides": dict(sides or {})},
+        "server": server,
     }
