@@ -125,7 +125,7 @@ def _timeout(budget: Optional[Budget]) -> float:
 _TELL_AFTER_S = 60.0
 _WHAT = {"artists": "artist search", "artist-by-name": "artist search", "albums": "album search",
          "album-by-name": "album search", "album-title": "album search", "releases": "artist albums",
-         "album-raw": "album details", "top": "top songs", "radio": "artist radio"}
+         "album-raw": "album details", "song": "song details", "top": "top songs", "radio": "artist radio"}
 _without: Counter = Counter()
 _last_error = ""
 _without_lock = threading.Lock()
@@ -243,11 +243,16 @@ def ensure_table(conn) -> None:
             fetched_at REAL,
             created_at REAL NOT NULL,
             album_count INTEGER,                -- an artist's releases, when known (#2754)
+            genre_id INTEGER,                   -- an album's main genre, deezer's number (#3162)
+            genres TEXT,                        -- all of them by name, from its own page
             UNIQUE(kind, provider, provider_id)
         )""")
     cols = {r[1] for r in conn.execute("PRAGMA table_info(subsonic_catalogue)").fetchall()}
     if "album_count" not in cols:
         conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN album_count INTEGER")
+    if "genres" not in cols:
+        conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN genre_id INTEGER")
+        conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN genres TEXT")
     # which catalogue artist a library artist is, found by something other
     # than a deezer id it has (#2754). catalogue_id NULL: looked for, not
     # there. checked_at: when, so a weaker link or a miss is looked at again
@@ -286,8 +291,8 @@ def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
         conn.execute(
             "INSERT INTO subsonic_catalogue (kind, provider, provider_id, name, artist_name, "
             " artist_provider_id, image_url, release_date, release_type, track_count, album_count, "
-            " created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, provider, provider_id) DO UPDATE SET "
+            " genre_id, genres, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, provider, provider_id) DO UPDATE SET "
             # a stand-in name never replaces a real one: opening an album
             # whose artist deezer didn't name renamed the artist (#2754)
             f" name=CASE WHEN excluded.name IN ({_NO_NAMES_SQL}) THEN subsonic_catalogue.name "
@@ -302,11 +307,14 @@ def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
             " release_type=COALESCE(NULLIF(excluded.release_type, ''), subsonic_catalogue.release_type), "
             " track_count=COALESCE(excluded.track_count, subsonic_catalogue.track_count), "
             # a search's count stands in until the artist's page counts them
-            " album_count=COALESCE(subsonic_catalogue.album_count, excluded.album_count)",
+            " album_count=COALESCE(subsonic_catalogue.album_count, excluded.album_count), "
+            " genre_id=COALESCE(excluded.genre_id, subsonic_catalogue.genre_id), "
+            " genres=COALESCE(excluded.genres, subsonic_catalogue.genres)",
             (kind, PROVIDER, pid, facts.get("name") or "Unknown", facts.get("artist_name"),
              str(facts["artist_provider_id"]) if facts.get("artist_provider_id") else None,
              facts.get("image_url"), facts.get("release_date"), facts.get("release_type"),
-             facts.get("track_count"), facts.get("album_count"), time.time()))
+             facts.get("track_count"), facts.get("album_count"), facts.get("genre_id"),
+             json.dumps(facts["genres"]) if facts.get("genres") else None, time.time()))
         conn.commit()
         row = conn.execute("SELECT * FROM subsonic_catalogue WHERE kind=? AND provider=? AND provider_id=?",
                            (kind, PROVIDER, pid)).fetchone()
@@ -390,13 +398,42 @@ def _album_facts(al: Any, artist: Optional[Dict[str, Any]] = None) -> Optional[D
             "artist_provider_id": a_id or (artist or {}).get("provider_id"),
             "image_url": image, "release_date": get_("release_date"),
             "release_type": get_("album_type") or get_("record_type"),
-            "track_count": get_("total_tracks") or get_("nb_tracks")}
+            "track_count": get_("total_tracks") or get_("nb_tracks"),
+            "genre_id": get_("genre_id") if (get_("genre_id") or 0) > 0 else None,     # -1: it has none
+            "genres": _genre_names(get_("genres"))}
+
+
+def _genre_names(raw: Any) -> List[str]:
+    """the names in an album page's genres ({"data": [{"name"}]})"""
+    listed = raw.get("data") if isinstance(raw, dict) else raw
+    return list(dict.fromkeys(str(g.get("name") or "").strip() for g in listed or []
+                              if isinstance(g, dict) and str(g.get("name") or "").strip()))
+
+
+def _people(raw: Any) -> List[Dict[str, str]]:
+    """a deezer answer's contributors as [{name, deezer_id}], each once: one
+    artist can be there as Main and again as Featured"""
+    out: Dict[str, Dict[str, str]] = {}
+    for c in (raw or {}).get("contributors") or [] if isinstance(raw, dict) else []:
+        if isinstance(c, dict) and c.get("id") and _real_name(c.get("name")):
+            out.setdefault(str(c["id"]), {"name": str(c["name"]).strip(), "deezer_id": str(c["id"])})
+    return list(out.values())
 
 
 # ── what apps see ───────────────────────────────────────────────────────
 
 _RELEASE_TYPES = {"album": "Album", "single": "Single", "ep": "EP", "compile": "Compilation",
                   "compilation": "Compilation"}
+
+
+def _genres_of(row: Dict[str, Any]) -> List[str]:
+    """an album's genres by name: its page's list, else the one its artist's
+    page and a search give the number of (#3162)"""
+    if row.get("genres"):
+        return json.loads(row["genres"])
+    from core.metadata.cache import MetadataCache
+    name = MetadataCache._DEEZER_GENRE_MAP.get(row.get("genre_id"))
+    return [name] if name else []
 
 
 def artist_id3(row: Dict[str, Any], album_count: Optional[int] = None) -> Dict[str, Any]:
@@ -433,6 +470,9 @@ def album_id3(row: Dict[str, Any], artist_id: Optional[str] = None,
     kind = _RELEASE_TYPES.get(_norm(row.get("release_type")))
     if kind:
         out["releaseTypes"] = [kind]
+    genres = _genres_of(row)
+    if genres:
+        out["genre"], out["genres"] = genres[0], [{"name": g} for g in genres]
     if songs is not None:
         out["songCount"] = len(songs)
         out["duration"] = sum(int(s.get("duration") or 0) for s in songs)
@@ -561,7 +601,8 @@ def _set(db, row_id: int, **values) -> None:
 
 def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
     """the album's tracks: [{title, artist, track, disc, duration_ms, provider_id}],
-    stored on the row once read"""
+    and ``artists`` [{name, deezer_id}] when every one is known. stored on the row
+    once read"""
     if album_row.get("data_json") and time.time() - float(album_row.get("fetched_at") or 0) < ENTITY_TTL_S:
         try:
             return json.loads(album_row["data_json"])
@@ -584,7 +625,14 @@ def _tracks_job(db, album_row: Dict[str, Any]) -> Future:
     the job keeps the answer itself: one that came after the app stopped
     waiting was thrown away, and asked for again on the next visit (#3129)"""
     key = (str(getattr(db, "database_path", id(db))), int(album_row["id"]))
-    ask = _checked(lambda: _client().get_album_tracks_raw(album_row["provider_id"]))
+    def songs() -> Any:
+        try:
+            found = _single(db, album_row)
+        except Exception as e:  # noqa: BLE001 - its page is a bonus, the tracklist is what's wanted
+            logger.debug("a single's own page wasn't usable: %s", e)
+            found = None
+        return found or _client().get_album_tracks_raw(album_row["provider_id"])
+    ask = _checked(songs)
 
     def done(f: Future) -> None:
         with _cache_lock:
@@ -601,6 +649,38 @@ def _tracks_job(db, album_row: Dict[str, Any]) -> Future:
     return fut
 
 
+def _single(db, album_row: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """a single's songs from its own page, one call like its tracklist, and it
+    names the genres and the guests too (#3162). None: ask for the tracklist.
+    only for a single: the page doesn't say which disc a song is on"""
+    if _norm(album_row.get("release_type")) != "single":
+        return None
+    from core.deezer_client import failures_noted
+    with failures_noted():                  # not answered: its tracklist may be
+        raw = _client().get_album_raw(album_row["provider_id"])
+    songs = ((raw or {}).get("tracks") or {}).get("data") if isinstance(raw, dict) else None
+    if not songs or len(songs) != raw.get("nb_tracks"):
+        return None
+    facts = _album_facts(raw)
+    if facts and str(facts["provider_id"]) == str(album_row["provider_id"]):
+        _remember(db, "album", facts["provider_id"], **facts)
+    songs = [{**t, "track_position": n} for n, t in enumerate(songs, 1) if isinstance(t, dict)]
+    if len(songs) == 1:
+        # the album's artists are its one song's, when it names more than one.
+        # with one, a guest may only be in the title: five of nine were. then
+        # the song's own page knows
+        from core.musicbrainz_service import strip_featuring_credit
+        title = str(songs[0].get("title") or "")
+        page: Any = raw
+        if len(_people(raw)) < 2:
+            page = None
+            if strip_featuring_credit(title) != title:
+                with failures_noted():
+                    page = _client().get_track_raw(songs[0].get("id"))
+        songs[0]["contributors"] = (page or {}).get("contributors")
+    return songs
+
+
 def _keep_tracks(db, album_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]]:
     if raw is None:
         raise ProviderFailed("no answer")
@@ -615,7 +695,8 @@ def _keep_tracks(db, album_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]
                        "disc": t.get("disk_number") or t.get("disc_number") or 1,
                        "duration_ms": int(t.get("duration") or 0) * 1000
                        if int(t.get("duration") or 0) < 10000 else int(t.get("duration") or 0),
-                       "provider_id": str(t.get("id") or "")})
+                       "provider_id": str(t.get("id") or ""),
+                       **({"artists": _people(t)} if _people(t) else {})})
     tracks = [t for t in tracks if t["title"]]
     conn = _conn(db)
     try:
@@ -691,6 +772,29 @@ def _songs(artist_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]]:
                     "duration_ms": duration_ms,
                     "provider_id": str(t.get("id") or "")})
     return [t for t in out if t["title"]]
+
+
+def song_artists(provider_id: Any, budget: Optional[Budget] = None) -> List[Dict[str, str]]:
+    """everybody on one song, [{name, deezer_id}]: only the song's own page names its
+    guests, an album's lists the album's (#3162)"""
+    pid = str(provider_id)
+    return _people(_cached(("song", pid, 0), lambda: _client().get_track_raw(pid), None, budget))
+
+
+_background = threading.BoundedSemaphore(_MOST_WAITING)
+
+
+def in_background(job: Callable[[], Any]) -> None:
+    """something worth knowing next time, that nobody waits for now"""
+    def run():
+        try:
+            job()
+        except Exception:  # noqa: BLE001
+            logger.debug("catalogue: a background lookup failed", exc_info=True)
+        finally:
+            _background.release()
+    if _background.acquire(blocking=False):
+        _links_pool.submit(run)
 
 
 def find_artist(db, name: str, budget: Optional[Budget] = None) -> Optional[Dict[str, Any]]:

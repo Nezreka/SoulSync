@@ -128,6 +128,7 @@ export const RELEASES: Release[] = [
       "Music apps: a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), and Artist Radio on somebody you don't own plays artists like them too (#3125).",
       "Music apps: a big artist's albums have their songs on the next visit (#3129), and an artist nobody has a picture of isn't searched for on every look (#3130).",
       "Music apps: a song you own is recognised when its title names the guest (#3132) or the artists are joined with & (#3137), and a search no longer waits for each song's album in turn (#3136).",
+      "Music apps: albums and songs you don't own have their genres and their guests (#3162), and the log says which album or search was slow (#3161).",
       'Plugins: small programs that add rows, pages, menu entries, search results, playlists or a download source. An admin puts one in from GitHub or a zip and says what it may do. It runs apart from your keys and is switched off when it keeps breaking, but only add ones from people you trust (#3138).',
       'The desktop app for Windows, Mac and Linux opens the SoulSync you have, at home and away, or runs a whole one right there without Docker or Python. It plays on beside the clock with a small player and a search, and shows your song on Discord by itself (#3141).',
       'An AI client can look after your library over MCP with an admin key: it says what it would do first, never sees a password, and only deletes a file if you allow it, thanks to @nick2000713 (#3086).',
