@@ -658,7 +658,23 @@ static void recover_encoder_after_guest() {
     CHECK(pool.on_report(0, 0, 4, 4) == 6000);
 }
 
+static void transfer_cost_probe() {
+    for (double gpu : {0.5, 0.96, 2.0}) {
+        TransferProbe probe;
+        CHECK(probe.baseline());
+        for (size_t i = 0; i < TransferProbe::kCount; ++i) probe.readback(i == 10 ? 200 : 1);
+        CHECK(!probe.baseline());
+        for (size_t i = 0; i < TransferProbe::kCount; ++i) {
+            const bool fallback = probe.slower(i == 12 ? 200 : gpu);
+            CHECK(fallback == (i + 1 == TransferProbe::kCount && gpu >= 0.95));
+        }
+        CHECK(probe.done() && probe.cpu_ms() == 1 && probe.gpu_ms() == gpu);
+        CHECK(!probe.slower(100)); // decision is final
+    }
+}
+
 int main() {
+    transfer_cost_probe();
     recover_encoder_after_guest();
     opus_pacing();
     audio_full_speed_is_continuous();

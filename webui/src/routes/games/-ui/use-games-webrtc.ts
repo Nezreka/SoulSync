@@ -384,11 +384,11 @@ export function useGamesWebRtc({
     let dc: RTCDataChannel | null = null;
     let pollTimer: number | undefined;
     let statsTimer: number | undefined;
-    let seq = 0;
+    let nextSeq = 0;
     // what each player here last sent, and when
     const said = new Map<
       number,
-      { mask: number; kind: number; key: string; at: number; again: boolean }
+      { mask: number; kind: number; key: string; at: number; again: number | null }
     >();
     const isRemote = isRemoteGameSession(sessionId);
     let triggersPull = isRemote; // the host reads how far, not just whether
@@ -492,10 +492,9 @@ export function useGamesWebRtc({
       input: PadState,
       kind: number,
       change: boolean,
-      again = false,
+      seq: number,
     ) => {
       if (!dc || dc.readyState !== 'open') return;
-      if (!again) seq++;
       const { mask, axes, l2, r2 } = input;
       if (change && slot === slotRef.current) latency.noteSent(seq, performance.now());
       try {
@@ -538,13 +537,16 @@ export function useGamesWebRtc({
       const key = `${input.mask},${input.axes.join(',')},${input.l2},${input.r2},${kind}`;
       if (key !== last?.key) {
         if (input.mask & ~(last?.mask ?? 0)) onInputPressRef.current?.();
-        said.set(slot, { mask: input.mask, kind, key, at: now, again: true });
-        sendInput(slot, input, kind, true);
-      } else if (last.again || now - last.at >= HEARTBEAT_MS) {
-        const again = last.again;
-        last.again = false;
+        // Another local pad can send on the same tick. Each retry must
+        // keep its own sequence, including when a queued motion was deferred.
+        const seq = ++nextSeq;
+        said.set(slot, { mask: input.mask, kind, key, at: now, again: seq });
+        sendInput(slot, input, kind, true, seq);
+      } else if (last.again != null || now - last.at >= HEARTBEAT_MS) {
+        const seq = last.again ?? ++nextSeq;
+        last.again = null;
         last.at = now;
-        sendInput(slot, input, kind, false, again);
+        sendInput(slot, input, kind, false, seq);
       }
     };
     const kindOf = (pad: Gamepad | null | undefined, motion = false) =>
@@ -1092,7 +1094,12 @@ export function useGamesWebRtc({
 
   const openDualSense = useCallback(async (again: boolean): Promise<boolean> => {
     const mine = (dualSenseRef.current ??= new DualSenseHidSession(
-      (motion) => sayTo(dcRef.current, motion),
+      (motion) => {
+        // Preserve bandwidth for button edges. The next WebHID report
+        // already contains the latest orientation on both USB and Bluetooth.
+        const channel = dcRef.current;
+        if (channel && channel.bufferedAmount < 1024) sayTo(channel, motion);
+      },
       (touch) => pressRef.current?.(touch),
       () => wholeDualSenseRef.current,
     ));

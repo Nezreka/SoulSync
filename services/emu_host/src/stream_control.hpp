@@ -30,6 +30,36 @@
 
 namespace soulsync {
 
+// In auto mode compare render-thread cost at the same output size. Use the
+// ordinary readback for the first frames, then the CUDA pool. Exclude initial
+// allocations, require a measurable win, and decide only once per session.
+class TransferProbe {
+public:
+    static constexpr size_t kWarm = 4, kSample = 21, kCount = kWarm + kSample;
+    bool baseline() const { return cpu_count_ < kCount; }
+    bool done() const { return gpu_count_ == kCount; }
+    void readback(double ms) {
+        if (!baseline()) return;
+        if (cpu_count_ >= kWarm) cpu_[cpu_count_ - kWarm] = ms;
+        ++cpu_count_;
+    }
+    bool slower(double ms) {
+        if (baseline() || done()) return false;
+        if (gpu_count_ >= kWarm) gpu_[gpu_count_ - kWarm] = ms;
+        ++gpu_count_;
+        if (!done()) return false;
+        std::sort(cpu_.begin(), cpu_.end());
+        std::sort(gpu_.begin(), gpu_.end());
+        return gpu_[kSample / 2] >= cpu_[kSample / 2] * 0.95;
+    }
+    double cpu_ms() const { return cpu_[kSample / 2]; }
+    double gpu_ms() const { return gpu_[kSample / 2]; }
+private:
+    size_t cpu_count_ = 0, gpu_count_ = 0;
+    std::array<double, kSample> cpu_{}, gpu_{};
+};
+
+
 // Cores produce a frame's worth of sound at once. Space the 10 ms Opus
 // packets by their RTP clock, not by callback arrival. Never prime a buffer:
 // the first packet (also after a gap) is due immediately.

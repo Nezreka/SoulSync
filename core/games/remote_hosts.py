@@ -1072,7 +1072,7 @@ class RemoteHostManager:
         by_stdin = bool(caps.get("secrets_stdin"))
         if by_stdin:
             argv.append("--secrets-stdin")
-        if caps.get("eases"):
+        if caps.get("network_events") or caps.get("eases"):
             argv.append("--events")
 
         def secret(name: str, value: Any) -> None:

@@ -1,0 +1,34 @@
+name: Interactive streaming controls
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "services/emu_host/**"
+      - "services/remote_bridge/**"
+      - "tests/streaming/**"
+      - ".github/workflows/stream-controls.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check standalone hosts use the same spectator queue
+        run: cmp services/{emu_host,remote_bridge}/src/viewer_queue.hpp
+      - name: Replay network impairments and test stalled spectators
+        run: |
+          for src in services/emu_host/tests/stream_control_test.cpp services/remote_bridge/tests/bridge_core_test.cpp tests/streaming/replay.cpp; do
+            g++ -std=c++17 -pthread -O2 -Wall -Wextra "$src" -o "$RUNNER_TEMP/probe"
+            timeout 60 "$RUNNER_TEMP/probe"
+          done
+      - name: Compile the GL and FFmpeg emulator capture paths
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nlohmann-json3-dev libegl-dev libgl-dev libopus-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+          make -C services/emu_host info all

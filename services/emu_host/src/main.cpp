@@ -1781,7 +1781,8 @@ private:
         const bool want_hevc =
             webrtc_.allow_hevc() && webrtc_.all_peers_support_hevc() && !hls_aac_enabled_.load();
         const bool cap_2d_3x = !smooth && !hls_aac_enabled_.load() && webrtc_.all_peers_pixel_scale();
-        if (vcodec_ctx_ && (want_hevc != using_hevc_ || (!smooth && cap_2d_3x != using_2d_3x_))) {
+        if (vcodec_ctx_ && (want_hevc != using_hevc_ || (!smooth && cap_2d_3x != using_2d_3x_) ||
+            (vcodec_ctx_->pix_fmt == AV_PIX_FMT_CUDA && zero_copy_failed_.load() && !hls_aac_enabled_.load()))) {
             close_video_encoder_locked();
         }
         // a link too thin for the stream's height: a step down in height (a new
@@ -3641,7 +3642,7 @@ private:
                     if (cuda_gl_.init_for_current_gl()) {
                         media_.configure_zero_copy(true, cuda_gl_.device_ordinal());
                     } else {
-                        std::fprintf(stderr, "emu-host: SOULSYNC_EMU_ZERO_COPY=1 unavailable (%s); using glReadPixels\n",
+                        std::fprintf(stderr, "emu-host: SOULSYNC_EMU_ZERO_COPY unavailable (%s); using glReadPixels\n",
                                      cuda_gl_.last_error().c_str());
                     }
                 }
@@ -4249,7 +4250,15 @@ private:
 #ifdef SOULSYNC_HAS_CUDA_GL_INTEROP
             // Opt-in zero-copy OpenGL -> CUDA -> NVENC path (SOULSYNC_EMU_ZERO_COPY=1).
             // Snapshots fall through for that single frame so PPM readback stays intact.
-            if (!self->vulkan_ && self->cuda_gl_.ready() && !self->has_pending_snapshot()) {
+            const bool eligible = !self->vulkan_ && self->cuda_gl_.ready() && !self->has_pending_snapshot();
+            auto &probe = self->transfer_;
+            const bool measure = eligible && zero_copy_auto() && !probe.done();
+            if (measure && (self->transfer_w_ != size.first || self->transfer_h_ != size.second)) {
+                self->transfer_w_ = size.first;
+                self->transfer_h_ = size.second;
+                probe = TransferProbe{};
+            }
+            if (eligible && !(measure && probe.baseline())) {
                 unsigned zc_w = 0, zc_h = 0;
                 AVBufferRef *frames_ref = self->media_.acquire_cuda_frames_ref(&zc_w, &zc_h);
                 if (frames_ref) {
@@ -4266,7 +4275,17 @@ private:
                         av_buffer_unref(&frames_ref);
                         if (copied) {
                             self->note_ms(self->readback_ms_, t0);
+                            const bool fallback = measure && probe.slower(std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count());
+                            if (measure && probe.done()) {
+                                std::fprintf(stderr, "emu-host: median readback %.3f ms, CUDA %.3f ms, using %s\n",
+                                             probe.cpu_ms(), probe.gpu_ms(), fallback ? "readback" : "CUDA");
+                            }
                             self->media_.push_cuda_video_frame(gpu_frame, zc_w, zc_h, self->frame_seqs_);
+                            if (fallback) {
+                                self->cuda_gl_.shutdown();
+                                self->media_.mark_zero_copy_failed();
+                            }
                             return;
                         }
                         av_frame_free(&gpu_frame);
@@ -4290,6 +4309,12 @@ private:
                 read = self->hw_.read_frame(width, height, &pixels, &stride, size.first, size.second);
             if (read) {
                 self->note_ms(self->readback_ms_, t0);
+#ifdef SOULSYNC_HAS_CUDA_GL_INTEROP
+                if (measure && probe.baseline()) {
+                    probe.readback(std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0).count());
+                }
+#endif
                 unsigned w = stride > 0 && size.first ? size.first : width;
                 unsigned h = stride > 0 && size.second ? size.second : height;
                 self->maybe_snapshot(pixels, w, h, stride, RETRO_PIXEL_FORMAT_XRGB8888);
@@ -4474,6 +4499,8 @@ private:
     CoreOptions options_;
     HwGlRenderer hw_;
     CudaGlInterop cuda_gl_;
+    TransferProbe transfer_;
+    unsigned transfer_w_ = 0, transfer_h_ = 0;
 #ifdef SOULSYNC_VK
     HwVulkan vk_;
 #endif

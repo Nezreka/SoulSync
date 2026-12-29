@@ -2311,6 +2311,8 @@ static json caps_json() {
     // a PC's stream that's too much for the network can come back smaller,
     // without the player starting over
     caps["eases"] = caps["moonlight"];
+    // Chiaki-only builds can report congestion for the next launch too.
+    caps["network_events"] = caps["moonlight"].get<bool>() || caps["chiaki"].get<bool>();
     return {{"caps", caps}};
 }
 
