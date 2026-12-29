@@ -1948,6 +1948,8 @@ def database_maintenance_info():
         c.execute('PRAGMA freelist_count'); free_pages = c.fetchone()[0]
         c.execute('PRAGMA page_size'); page_size = c.fetchone()[0]
         c.execute('PRAGMA auto_vacuum'); auto_vacuum = c.fetchone()[0]
+        from core.maintenance.compact import room_needed
+        needs = room_needed(conn)
         conn.close()
 
         total_bytes = total_pages * page_size
@@ -1967,9 +1969,9 @@ def database_maintenance_info():
             'wal_size': wal_bytes,
             'wal_size_display': f'{wal_bytes / 1024 / 1024:.1f} MB',
             'free_disk': free_disk,
-            # VACUUM writes a whole new copy before it swaps it in
-            'vacuum_needs': total_bytes,
-            'vacuum_has_room': free_disk is None or free_disk > total_bytes * 1.1,
+            # VACUUM writes a whole new copy, twice, before the old one goes
+            'vacuum_needs': needs,
+            'vacuum_has_room': free_disk is None or free_disk > needs * 1.05,
             'tuning': {'cache_mb': DB_CACHE_MB, 'wal_limit_mb': DB_JOURNAL_SIZE_LIMIT_MB,
                        'mmap_mb': DB_MMAP_MB,
                        'checkpoint_minutes': db_housekeeping.CHECKPOINT_MINUTES},
@@ -1999,40 +2001,51 @@ def _rebuild_fts_after_vacuum(conn):
         logger.warning(f"albums_fts rebuild after VACUUM failed: {e}")
 
 
+def _no_room_to_compact(db_path):
+    """a 409 when the disk can't hold what VACUUM writes: it would fail part
+    way after a long wait. None when there's room, or nobody can say."""
+    import sqlite3
+    from core.maintenance.compact import room_needed
+    conn = sqlite3.connect(db_path, timeout=30)
+    try:
+        needs = room_needed(conn)
+    finally:
+        conn.close()
+    try:
+        free = shutil.disk_usage(os.path.dirname(os.path.abspath(db_path))).free
+    except OSError:
+        return None
+    if free >= needs * 1.05:
+        return None
+    return jsonify({
+        'success': False,
+        'error': (f'not enough free disk space to compact: it needs about {needs / 1024 ** 3:.1f} GB '
+                  f'free next to the database, there is {free / 1024 ** 3:.1f} GB'),
+    }), 409
+
+
 @bp.route('/api/database/maintenance/vacuum', methods=['POST'])
 @admin_only
 def database_vacuum():
     """Run VACUUM to compact the database. Locks DB during operation."""
     try:
         import sqlite3, time
+        from core.maintenance.compact import compact
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
 
-        # Get size before
-        size_before = os.path.getsize(db_path)
-
-        # VACUUM builds a full copy of the database before it replaces the
-        # original: without room for it, it fails part way after a long wait
         body = request.get_json(silent=True) or {}
-        try:
-            free_disk = shutil.disk_usage(os.path.dirname(os.path.abspath(db_path))).free
-        except OSError:
-            free_disk = None
-        if free_disk is not None and free_disk < size_before * 1.1 and not body.get('force'):
-            return jsonify({
-                'success': False,
-                'error': (f'not enough free disk space to compact: VACUUM needs about '
-                          f'{size_before / 1024 / 1024 / 1024:.1f} GB free next to the database, '
-                          f'there is {free_disk / 1024 / 1024 / 1024:.1f} GB'),
-            }), 409
+        refused = _no_room_to_compact(db_path)
+        if refused and not body.get('force'):
+            return refused
 
-        conn = sqlite3.connect(db_path)
         start = time.time()
-        conn.execute('VACUUM')
+        sizes = compact(db_path)
         elapsed = time.time() - start
+        conn = sqlite3.connect(db_path, timeout=30)
         _rebuild_fts_after_vacuum(conn)
         conn.close()
 
-        size_after = os.path.getsize(db_path)
+        size_before, size_after = sizes['size_before'], sizes['size_after']
         saved = size_before - size_after
 
         logger.info(f"Database VACUUM completed in {elapsed:.1f}s — saved {saved / 1024 / 1024:.1f} MB")
@@ -2066,18 +2079,21 @@ def enable_incremental_vacuum():
             conn.close()
             return jsonify({'success': True, 'message': 'Incremental vacuum is already enabled', 'already_enabled': True})
 
-        size_before = os.path.getsize(db_path)
+        conn.close()
 
-        # Set incremental mode and VACUUM to activate it
-        c.execute('PRAGMA auto_vacuum = INCREMENTAL')
+        # the mode only takes hold with a full VACUUM, which needs the room too
+        refused = _no_room_to_compact(db_path)
+        if refused and not (request.get_json(silent=True) or {}).get('force'):
+            return refused
+        from core.maintenance.compact import compact
         start = time.time()
-        conn.execute('VACUUM')
+        sizes = compact(db_path, incremental=True)
         elapsed = time.time() - start
+        conn = sqlite3.connect(db_path, timeout=30)
         _rebuild_fts_after_vacuum(conn)
         conn.close()
 
-        size_after = os.path.getsize(db_path)
-        saved = size_before - size_after
+        saved = sizes['size_before'] - sizes['size_after']
 
         logger.info(f"Incremental auto_vacuum enabled in {elapsed:.1f}s — saved {saved / 1024 / 1024:.1f} MB")
         return jsonify({

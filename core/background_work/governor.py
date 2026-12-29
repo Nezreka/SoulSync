@@ -7,7 +7,8 @@ machine is actually doing and lets each job run as long as the streams have
 room:
 
 - the server's cpu, minus what our own background jobs use (their ffmpeg
-  runs are registered here), is what the streams and everything else need
+  runs are registered here), is what the streams and everything else need.
+  in a container with a cpu limit, the cpu it may use (container_cpu)
 - a conversion on the cpu is the fragile case: heavy work steps aside for it.
   one on the gpu leaves the cpu free
 - a player that reports buffering pauses heavy work at once, for a while
@@ -47,6 +48,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core.background_work.container_cpu import ContainerCpu
 from utils.logging_config import get_logger
 
 logger = get_logger("background_work.governor")
@@ -104,6 +106,9 @@ class Pressure:
                 "holders": list(self.holders)}
 
 
+_CONTAINER = ContainerCpu()
+
+
 def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
     p = Pressure(at=time.time(), stalled_at=stalled_at)
     try:
@@ -125,6 +130,14 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
             except Exception:  # noqa: BLE001 - it ended between looks
                 registered.discard(pid)
         p.background_cpu = min(p.cpu, used / cores)
+        limited = _CONTAINER.look()
+        if limited:
+            allowed, busy = limited
+            ours = min(busy, used / allowed)
+            # the fuller of the two: a busy machine around a small container
+            # hurts a stream as well
+            if busy - ours > p.foreground_cpu:
+                p.cpu, p.background_cpu = busy, ours
     except Exception as exc:  # noqa: BLE001 - no psutil: streams and holds still count
         logger.debug("machine sample failed: %s", exc)
     try:

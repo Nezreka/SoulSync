@@ -29415,6 +29415,12 @@ def start_runtime_services():
                 logger.warning("[Startup] Staged-path repair failed: %s", _repair_err)
         defer_or_call(_repair_staged_paths, get_database(), "staged-path repair")
 
+        # after the staged albums are in: what they brought isn't missing
+        def _pick_up_downloads():
+            from core.downloads import interrupted
+            interrupted.start(get_database(), config_manager.get)
+        defer_or_call(_pick_up_downloads, get_database(), "downloads a restart cut off")
+
         defer_or_call(start_simple_background_monitor, get_database(), "download monitor")
         # tracks waiting for a cooled source retry on their own (#2414)
         defer_or_call(lambda: _source_waits.start(), get_database(), "source waits")

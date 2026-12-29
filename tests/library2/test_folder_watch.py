@@ -833,3 +833,33 @@ def test_real_watchdog_on_windows_ignores_a_read(tmp_path):
         assert calls == []
     finally:
         service.stop()
+
+
+def test_a_share_that_hangs_does_not_stop_the_other_folders(tmp_path, monkeypatch):
+    """a dead nfs mount never answers: it's away, the rest is still watched,
+    and it's back by itself once it answers (#3140)"""
+    import threading
+    service, music, staging, _ = _service(tmp_path)
+    back, questions = threading.Event(), []
+    real = fw._populated
+
+    def hangs(folder):
+        if folder == music:
+            questions.append(folder)
+            back.wait(20)
+        return real(folder)
+
+    monkeypatch.setattr(fw, "_populated", hangs)
+    monkeypatch.setattr(fw, "ANSWER_SECONDS", 0.2)
+    try:
+        service.refresh(0.0)
+        service.refresh(30.0)
+        by_path = {r["path"]: r for r in service.status()["roots"]}
+        assert by_path[music]["reachable"] is False and "not reachable" in by_path[music]["note"]
+        assert by_path[staging]["reachable"] is True and by_path[staging]["mode"] == "live"
+        assert len(questions) == 1          # not one more stuck thread every round
+    finally:
+        back.set()
+    fw._asked[music].join(5)
+    service.refresh(60.0)
+    assert {r["path"]: r for r in service.status()["roots"]}[music]["reachable"] is True

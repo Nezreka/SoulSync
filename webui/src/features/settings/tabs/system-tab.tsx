@@ -1558,7 +1558,7 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
         ? {
             title: 'Compact the database?',
             message:
-              'It rewrites the whole file. Back up first. It needs free disk space about the size of the database, and the database is locked while it runs, which on a very large library can be a long time.' +
+              'It rewrites the whole file. Back up first. It needs up to twice the size of the database free next to it, and the database is locked while it runs, which on a very large library can be a long time.' +
               (noRoom
                 ? ' There is not enough free disk space next to the database right now, so it will likely fail.'
                 : ''),
@@ -1631,7 +1631,7 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
     >
       <Row
         label="Compact the database"
-        help="Rewrites the whole file to give its free space back to the disk. Back up first: it needs free disk space about the size of the database and locks it while it runs."
+        help="Rewrites the whole file to give its free space back to the disk. Back up first: it needs up to twice the size of the database free next to it and locks it while it runs."
       >
         <Btn
           kind="danger"

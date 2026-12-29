@@ -126,6 +126,10 @@
 - **usenet (thanks @Randomname653, #3087, #3089).** sabnzbd's history is cleaned up after an import, a release that several indexers list is sent once, and only jobs soulsync sent itself are touched.
 - **a finished soulseek download says how it really ended (#3058)**, and a file slskd owns under another user is tagged as a copy instead of coming in without tags.
 - **a power cut in the middle of an album upgrade (#3142)** can't mix the old album with the new one anymore. with flac for flac, the restart took the half done swap for a finished one and put songs of the old album into the deleted files. it also cleans up the copies a killed import leaves next to your music, and a song that was just being put in place no longer shows as missing.
+- **a restart in the middle of a download (#3140)** doesn't lose the rest of it anymore. the songs that hadn't come yet go on your wishlist when SoulSync starts again, for whoever asked for them, and Activity says how many. what you cancelled stays cancelled.
+- **compacting the database (#3140)** writes its big temp copy next to the database now. it went to the system's temp folder before, so a 12 gb library could fill up another drive, or the small disk of a docker container. it runs in a process of its own, gives its memory back, and says beforehand how much room it needs.
+- **a container with a cpu limit (#3140)** steps aside for your streams in time. SoulSync looked at the whole machine, so with 2 of 16 cores both full it still read 12%.
+- **one dead network share (#3140)** can't stop the watch over your other music folders anymore.
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
