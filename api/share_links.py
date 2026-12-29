@@ -26,12 +26,14 @@ import json
 import time
 from html import escape
 
-from flask import Blueprint, g, jsonify, make_response, request
+from flask import Blueprint, Response, g, jsonify, make_response, request, stream_with_context
 
 from core.connect.device_access import device_playback
 from core.permissions import public, requires
 from core.player import party_links as PL
+from core.player import share_downloads as SD
 from core.player import share_links as SL
+from core.profile_context import admin_only
 from core.security.rate_limit import AttemptLimiter
 from utils.logging_config import get_logger
 
@@ -45,6 +47,8 @@ _require_login_enabled = None
 
 # a token is 24 random bytes, so nobody guesses one; this is for noise
 _wrong = AttemptLimiter(max_attempts=30, window_seconds=300)
+# strict 4-digit party PIN brute-force limiter: 5 failures / 5 minutes per IP
+_pin_limiter = AttemptLimiter(max_attempts=5, window_seconds=300)
 
 ENTRY = "src/share/main.tsx"
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -559,8 +563,210 @@ def party_take_back(song_id):
 def party_leave():
     def work(row, guest, party):
         PL.put_out(get_database(), party, PL.visit_of(guest))
+        PL.party_events.publish(party, "member_left", {"party_id": party})
         return jsonify({"success": True})
     return _in_room(work)
+
+
+@bp.route("/api/shared/party/join", methods=["POST"])
+@public
+def party_join_with_pin():
+    """Join a listening party share link, verifying an optional 4-digit PIN
+    with constant-time compare and 5-failures/5m per-IP rate limiting."""
+    body = request.get_json(silent=True) or {}
+    token = str(body.get("token") or "").strip()
+    name = body.get("name") or "Guest"
+    pin = body.get("pin")
+    if not token:
+        return jsonify({"success": False, "error": "missing_token", "message": "Share token is required."}), 400
+    ip, now = request.remote_addr or "unknown", time.time()
+    locked, retry = _pin_limiter.is_locked(ip, now)
+    if locked:
+        return jsonify({"success": False, "error": "rate_limited", "message": "Too many PIN attempts."}), 429, {
+            "Retry-After": str(retry)
+        }
+    try:
+        row = SL.look(g, get_database(), token)
+    except SL.Shut as e:
+        return _shut(e)
+    if not SL.is_party(row):
+        return jsonify({"success": False, "error": "not_a_party", "message": "That link is not a listening party."}), 400
+    pid = PL.party_id(row)
+    if not PL.verify_party_pin(get_database(), pid, pin):
+        _pin_limiter.record_failure(ip, now)
+        return jsonify({"success": False, "error": "invalid_pin", "message": "Incorrect 4-digit access PIN."}), 403
+    try:
+        opened, key = PL.open_link(g, get_database(), row, name, now=now)
+    except SL.Shut as e:
+        return _shut(e)
+    PL.party_events.publish(pid, "member_joined", {"party_id": pid})
+    return jsonify({"success": True, "visit_key": key, "party": _room(opened)})
+
+
+@bp.route("/api/shared/party/events", methods=["GET"])
+@public
+def party_events_sse():
+    """Real-time SSE event stream for Listen Together guests with 20s heartbeats."""
+    try:
+        row, guest, party = _here()
+    except SL.Shut as e:
+        return _shut(e)
+    once = request.args.get("once") in ("1", "true")
+
+    def generate():
+        pid, pair = PL.party_events.subscribe(party)
+        ev, q = pair
+        try:
+            init_payload = json.dumps({"party_id": pid, "ts": time.time()})
+            yield f"event: connected\ndata: {init_payload}\n\n"
+            if once:
+                return
+            while True:
+                fired = ev.wait(timeout=PL.SSE_HEARTBEAT_SECONDS)
+                if not fired:
+                    yield ": heartbeat\n\n"
+                    continue
+                ev.clear()
+                while q:
+                    msg = q.popleft()
+                    yield f"event: {msg['event']}\ndata: {json.dumps(msg['data'])}\n\n"
+        finally:
+            PL.party_events.unsubscribe(pid, pair)
+
+    resp = Response(stream_with_context(generate()), mimetype="text/event-stream")
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
+
+
+@bp.route("/api/shared/party/artists", methods=["GET"])
+@public
+def party_browse_artists():
+    """Browse artists in the host's library when guest adds/suggestions are enabled."""
+    def work(row, guest, party):
+        from contextlib import closing
+        if not PL.may_look(get_database(), row):
+            raise SL.Shut(403, "host_only", "Only the host browses songs here.")
+        q = str(request.args.get("q") or "").strip()[:100]
+        limit = max(1, min(int(request.args.get("limit", 40) or 40), 100))
+        with closing(get_database()._get_connection()) as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            table = "lib2_artists" if "lib2_artists" in tables else ("artists" if "artists" in tables else None)
+            if not table:
+                return jsonify({"success": True, "artists": []})
+            if q:
+                rows = conn.execute(
+                    f"SELECT id, name FROM {table} WHERE LOWER(name) LIKE ? ORDER BY name ASC LIMIT ?",  # noqa: S608
+                    (f"%{q.lower()}%", limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT id, name FROM {table} ORDER BY name ASC LIMIT ?",  # noqa: S608
+                    (limit,),
+                ).fetchall()
+        return jsonify({"success": True, "artists": [{"id": r[0], "name": r[1]} for r in rows]})
+    return _in_room(work)
+
+
+@bp.route("/api/shared/party/albums", methods=["GET"])
+@public
+def party_browse_albums():
+    """Browse albums in the host's library when guest adds/suggestions are enabled."""
+    def work(row, guest, party):
+        from contextlib import closing
+        if not PL.may_look(get_database(), row):
+            raise SL.Shut(403, "host_only", "Only the host browses albums here.")
+        q = str(request.args.get("q") or "").strip()[:100]
+        artist_id = request.args.get("artist_id", type=int)
+        limit = max(1, min(int(request.args.get("limit", 40) or 40), 100))
+        with closing(get_database()._get_connection()) as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            table = "lib2_albums" if "lib2_albums" in tables else ("albums" if "albums" in tables else None)
+            if not table:
+                return jsonify({"success": True, "albums": []})
+            clauses: list[str] = []
+            params: list = []
+            if q:
+                clauses.append("LOWER(title) LIKE ?")
+                params.append(f"%{q.lower()}%")
+            if artist_id is not None:
+                clauses.append("artist_id = ?")
+                params.append(artist_id)
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            params.append(limit)
+            rows = conn.execute(
+                f"SELECT id, title, artist_id FROM {table} {where} ORDER BY title ASC LIMIT ?",  # noqa: S608
+                tuple(params),
+            ).fetchall()
+        key = SL.picture_key(_secret(), row["id"])
+        albums = [
+            {
+                "id": r[0],
+                "title": r[1],
+                "artist_id": r[2],
+                "artwork": SL.picture_url(["album", "album", r[0]], key),
+            }
+            for r in rows
+        ]
+        return jsonify({"success": True, "albums": albums})
+    return _in_room(work)
+
+
+@bp.route("/api/share-links/<int:link_id>/download-policy", methods=["POST"])
+@admin_only
+def set_share_download_policy(link_id: int):
+    """Admin-gated opt-in toggle for public ZIP64 downloads on a share link (off by default)."""
+    body = request.get_json(silent=True) or {}
+    allow = bool(body.get("allow_download", False))
+    result = SD.set_allow_download(get_database(), link_id, allow)
+    return jsonify({"success": True, **result})
+
+
+@bp.route("/api/shared/<token>/download.zip", methods=["GET"])
+@public
+def download_shared_zip64(token: str):
+    """Stream an uncompressed ZIP64 archive when ``allow_download`` is explicitly enabled."""
+    try:
+        row = SL.look(g, get_database(), token)
+    except SL.Shut as e:
+        return _shut(e)
+    if not SD.is_download_allowed(get_database(), int(row["id"])):
+        return jsonify({"success": False, "error": "downloads_disabled",
+                        "message": "Downloads are not enabled for this share link."}), 403
+    entries = []
+    if SL.is_playlist(row):
+        tracks = get_database().get_mirrored_playlist_tracks(
+            int(row["ref_id"]), profile_id=int(row["profile_id"])
+        ) or []
+        for idx, tr in enumerate(tracks, start=1):
+            fp = tr.get("file_path") or tr.get("path")
+            if fp:
+                entries.append({
+                    "path": fp,
+                    "arcname": f"{idx:02d} - {tr.get('artist', 'Unknown')} - {tr.get('title', 'Track')}",
+                })
+    if not entries:
+        return jsonify({"success": False, "error": "no_files", "message": "No downloadable files found."}), 404
+    about = SL.about(row)
+    safe_zip_name = SD.sanitize_archive_name(about.get("title") or "soulsync_share", "soulsync_share") + ".zip"
+    resp = Response(stream_with_context(SD.stream_zip64_chunks(entries)), mimetype="application/zip")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{safe_zip_name}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@bp.route("/api/player/music/shares/import-files", methods=["POST"])
+@requires("music.access")
+def import_shared_music_files():
+    """Direct file-copy import of shared audio files, reusing existing local copies."""
+    body = request.get_json(silent=True) or {}
+    target_dir = str(body.get("target_dir") or "").strip()
+    entries = body.get("entries")
+    if not target_dir or not isinstance(entries, list):
+        return jsonify({"success": False, "error": "target_dir and entries are required"}), 400
+    existing_hashes = set(body.get("existing_hashes") or ())
+    result = SD.import_shared_files(target_dir, entries, existing_hashes=existing_hashes)
+    return jsonify({"success": True, **result})
 
 
 @bp.route("/share/<token>", methods=["GET"])
