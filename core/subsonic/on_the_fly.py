@@ -721,8 +721,8 @@ class _Seen:
     def add(self, artist: Any, title: Any) -> bool:
         """True when it's new"""
         keys = {(str(artist or "").lower(), str(title or "").lower())}
-        # cut at a comma on both sides, so "Earth, Wind & Fire" still finds itself
-        lead = _fold(re.split(r"[;,]", str(artist or ""), maxsplit=1)[0])
+        # Match "A & B" to "A; B" before folding removes punctuation. Keep "AT&T" intact.
+        lead = _fold(re.split(r"[;,]|\s&\s", str(artist or ""), maxsplit=1)[0])
         if lead and _fold(title):
             keys.add(("lead", lead, _fold(title)))
         new = not keys & self._pairs
