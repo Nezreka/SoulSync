@@ -47,7 +47,7 @@ SWEEP_BATCH = 200
 # about 140 KB a song on MetaSync's machine: the v2 packed store's
 # measured cost (the fingerprint, compressed, plus its packed index)
 BYTES_PER_SONG = 140 * 1024
-ON_BY_ITSELF = 50_000        # songs: 10 GB
+ON_BY_ITSELF = 50_000        # songs: 7 GB
 SIZE_GOOD_FOR_S = 1800
 
 NOT_SET_UP = "MetaSync isn't set up on this server yet"

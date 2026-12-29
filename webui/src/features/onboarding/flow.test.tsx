@@ -399,6 +399,20 @@ it('the checklist asks again when the tab comes back, so a share made in slskd t
   expect(calls).toBe(2);
 });
 
+it('an answer without a list shows no card and breaks nothing', async () => {
+  let asked = false;
+  server.use(
+    http.get('*/api/onboarding/checklist', () => {
+      asked = true;
+      return HttpResponse.json({});
+    }),
+  );
+  const { container } = render(<FinishSetupCard />);
+  await vi.waitFor(() => expect(asked).toBe(true));
+  await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+  expect(container).toBeEmptyDOMElement();
+});
+
 it('offers MetaSync once it answers next door, and does not look again within the hour', async () => {
   window.localStorage.removeItem('soulsync-metasync-looked');
   let asked: unknown[] = [];

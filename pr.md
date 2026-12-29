@@ -101,6 +101,7 @@
 
 ## movies, shows and live tv
 
+- **an episode you finished shows as watched** when you're back on its list, and one you left part way shows how far you got. the page kept what it knew from before until you opened it again.
 - **a season you picked stays just that season (#3082).** soulsync watched every show you had a part of, so the next seasons came by themselves. the dialog asks now, also when somebody requests a show.
 - **grab a whole show (#3006)** as one pack, else season by season, and grab season takes the pack when you prefer packs (#3005).
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
@@ -129,6 +130,7 @@
 - **a longer way isn't a slow line (#3143).** when the network takes another route the picture keeps its quality, and a line that really is slower is noticed after four seconds. on a bad connection the last two presses travel along with every new one, so a lost tap still counts. a picture that froze while the stream runs on is asked for again, and the stream is made again when that doesn't help.
 - **playstation (#3127, #3128).** the console hears about lost packets again, and its pictures arrive evenly spaced.
 - **somebody watching on a slow line** no longer holds the game up for the player (#3127), and has the picture up to two seconds sooner (#3143).
+- **playing together on slow lines (#3164).** every guest gets the picture at their own pace, so one that falls behind can't make the others wait. somebody joining no longer holds the live picture up, and a picture that stops is only asked for again when the host says it's still sending.
 - **f9** also says whether the stream runs direct or over a relay, how even the pictures come, and how many were dropped (#3127).
 
 ## downloads, imports and tags
@@ -238,6 +240,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 1 second, it was 2.7. the dashboard, library, discover and settings are there in 2.1 to 2.5 seconds, they took 2.7 to 3.2.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **an artist page** added up its albums by walking every song you have. on 312,000 songs its main lookup takes 1 to 15 ms, it was 25 to 50 (real).
+- **your list of playlists** counts what's on the wishlist three times faster: 42 ms instead of 126 (real, on 312,000 songs).
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
 - **every page while the server is busy.** each row a page read could wait its turn behind background work. next to two busy jobs 300 rows took 4 seconds on linux and up to 16 on windows, now it's about half a second. pc installs and the desktop app get the most out of it.
