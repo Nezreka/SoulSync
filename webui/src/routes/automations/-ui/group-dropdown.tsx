@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { automationGroupName } from '@/features/automations/names';
+import { useTranslation } from '@/i18n';
+
 interface Props {
   /** Every group name that currently exists, for the "move to" list. */
   groups: string[];
@@ -20,6 +23,7 @@ interface Props {
  * leave dangling if a re-render removes the card underneath it.
  */
 export function GroupDropdown({ groups, currentGroup, anchor, onAssign, onClose }: Props) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [flipUp, setFlipUp] = useState(false);
   const [draft, setDraft] = useState('');
@@ -59,7 +63,7 @@ export function GroupDropdown({ groups, currentGroup, anchor, onAssign, onClose 
       {currentGroup ? (
         <>
           <div className="auto-group-option ungroup" onClick={() => onAssign(null)}>
-            Remove from group
+            {t('automations.group.removeFromGroup', { defaultValue: 'Remove from group' })}
           </div>
           <div className="auto-group-divider" />
         </>
@@ -71,15 +75,17 @@ export function GroupDropdown({ groups, currentGroup, anchor, onAssign, onClose 
           className={`auto-group-option${g === currentGroup ? ' active' : ''}`}
           onClick={() => onAssign(g)}
         >
-          {g}
+          {automationGroupName(g)}
         </div>
       ))}
       {groups.length > 0 ? <div className="auto-group-divider" /> : null}
 
       <input
         className="auto-group-input"
-        placeholder="New group name..."
-        aria-label="New group name"
+        placeholder={t('automations.group.newGroupPlaceholder', {
+          defaultValue: 'New group name...',
+        })}
+        aria-label={t('automations.group.newGroupAria', { defaultValue: 'New group name' })}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {

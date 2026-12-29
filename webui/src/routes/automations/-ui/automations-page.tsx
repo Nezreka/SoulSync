@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { automationGroupName } from '@/features/automations/names';
+import { useTranslation } from '@/i18n';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { Automation, AutomationsSearch, AutomationsSide } from '../-automations.types';
@@ -66,6 +68,8 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
     side === 'video' ? '?media=video' : side === 'games' ? '?media=games' : undefined,
   );
 
+  const { t } = useTranslation();
+
   const { profileId, isAdmin } = useProfile();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -105,12 +109,22 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
     document.addEventListener('soulsync:automations-changed', changed);
     return () => document.removeEventListener('soulsync:automations-changed', changed);
   }, [queryClient]);
-  const fail = (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error');
+  const fail = (error: Error) =>
+    window.showToast?.(
+      t('automations.page.errorToast', {
+        defaultValue: 'Error: {{message}}',
+        message: error.message,
+      }),
+      'error',
+    );
 
   const replay = useMutation({
     mutationFn: (id: number) => replayNote(id),
     onSuccess: async () => {
-      window.showToast?.('Sending it again', 'success');
+      window.showToast?.(
+        t('automations.page.sendingAgain', { defaultValue: 'Sending it again' }),
+        'success',
+      );
       await refresh();
     },
     onError: fail,
@@ -131,7 +145,10 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   const run = useMutation({
     mutationFn: (a: Automation) => runAutomation(a.id),
     onSuccess: () => {
-      window.showToast?.('Automation triggered', 'success');
+      window.showToast?.(
+        t('automations.page.automationTriggered', { defaultValue: 'Automation triggered' }),
+        'success',
+      );
       // The run is async server-side; the vanilla page waited 1.5s before
       // refetching so last_run/run_count have a chance to move. Refetching
       // immediately would just redraw the same card.
@@ -143,7 +160,10 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   const duplicate = useMutation({
     mutationFn: (a: Automation) => duplicateAutomation(a.id),
     onSuccess: async () => {
-      window.showToast?.('Automation duplicated', 'success');
+      window.showToast?.(
+        t('automations.page.automationDuplicated', { defaultValue: 'Automation duplicated' }),
+        'success',
+      );
       await refresh();
     },
     onError: fail,
@@ -152,7 +172,10 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   const remove = useMutation({
     mutationFn: (a: Automation) => deleteAutomation(a.id),
     onSuccess: async () => {
-      window.showToast?.('Automation deleted', 'success');
+      window.showToast?.(
+        t('automations.page.automationDeleted', { defaultValue: 'Automation deleted' }),
+        'success',
+      );
       await refresh();
     },
     onError: fail,
@@ -162,7 +185,20 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
     mutationFn: ({ ids, enabled }: { ids: number[]; enabled: boolean }) =>
       bulkToggleAutomations(ids, enabled),
     onSuccess: async (updated, { enabled }) => {
-      window.showToast?.(`${enabled ? 'Enabled' : 'Disabled'} ${updated} automations`, 'success');
+      window.showToast?.(
+        enabled
+          ? t('automations.page.bulkEnabled', {
+              count: updated,
+              defaultValue_one: 'Enabled {{count}} automations',
+              defaultValue_other: 'Enabled {{count}} automations',
+            })
+          : t('automations.page.bulkDisabled', {
+              count: updated,
+              defaultValue_one: 'Disabled {{count}} automations',
+              defaultValue_other: 'Disabled {{count}} automations',
+            }),
+        'success',
+      );
       await refresh();
     },
     onError: fail,
@@ -171,9 +207,22 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   const master = useMutation({
     mutationFn: (enabled: boolean) => setAutomationsMaster(side, enabled),
     onSuccess: async (_v, enabled) => {
-      const sideLabel = side === 'video' ? 'Video' : side === 'games' ? 'Games' : 'Music';
+      const sideLabel =
+        side === 'video'
+          ? t('automations.page.sideVideo', { defaultValue: 'Video' })
+          : side === 'games'
+            ? t('automations.page.sideGames', { defaultValue: 'Games' })
+            : t('automations.page.sideMusic', { defaultValue: 'Music' });
       window.showToast?.(
-        `${sideLabel} automations ${enabled ? 'resumed' : 'paused'}`,
+        enabled
+          ? t('automations.page.masterResumed', {
+              defaultValue: '{{side}} automations resumed',
+              side: sideLabel,
+            })
+          : t('automations.page.masterPaused', {
+              defaultValue: '{{side}} automations paused',
+              side: sideLabel,
+            }),
         enabled ? 'success' : 'info',
       );
       await refresh();
@@ -184,9 +233,12 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   // Destructive, so it is confirm-gated exactly as the vanilla handler was.
   const confirmDelete = async (a: Automation) => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Delete Automation',
-      message: `Delete automation "${a.name}"?`,
-      confirmText: 'Delete',
+      title: t('automations.page.deleteTitle', { defaultValue: 'Delete Automation' }),
+      message: t('automations.page.deleteMessage', {
+        defaultValue: 'Delete automation "{{name}}"?',
+        name: displayName(a),
+      }),
+      confirmText: t('automations.page.deleteConfirm', { defaultValue: 'Delete' }),
       destructive: true,
     });
     if (ok === false) return;
@@ -197,17 +249,31 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
     mutationFn: ({ id, group }: { id: number; group: string | null }) =>
       assignAutomationGroup(id, group),
     onSuccess: async (_v, { group }) => {
-      window.showToast?.(group ? `Moved to "${group}"` : 'Removed from group', 'success');
+      window.showToast?.(
+        group
+          ? t('automations.page.movedToGroup', {
+              defaultValue: 'Moved to "{{group}}"',
+              group: automationGroupName(group),
+            })
+          : t('automations.page.removedFromGroup', { defaultValue: 'Removed from group' }),
+        'success',
+      );
       await refresh();
     },
     onError: fail,
   });
 
   const regroup = useMutation({
-    mutationFn: ({ ids, group }: { ids: number[]; group: string | null; toast: string }) =>
-      regroupAutomations(ids, group),
+    mutationFn: ({
+      ids,
+      group,
+    }: {
+      ids: number[];
+      group: string | null;
+      toast: (n: number) => string;
+    }) => regroupAutomations(ids, group),
     onSuccess: async (updated, { toast }) => {
-      window.showToast?.(toast.replace('{n}', String(updated)), 'success');
+      window.showToast?.(toast(updated), 'success');
       await refresh();
     },
     onError: fail,
@@ -222,7 +288,14 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
       return ids.length;
     },
     onSuccess: async (n) => {
-      window.showToast?.(`Deleted ${n} automation${n !== 1 ? 's' : ''}`, 'success');
+      window.showToast?.(
+        t('automations.page.deletedAutomations', {
+          count: n,
+          defaultValue_one: 'Deleted {{count}} automation',
+          defaultValue_other: 'Deleted {{count}} automations',
+        }),
+        'success',
+      );
       await refresh();
     },
     onError: fail,
@@ -319,11 +392,31 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   const filtering = Boolean(search.q || search.trigger || search.action);
 
   const lenses: LibraryLens[] = [
-    { key: 'all', label: 'All', count: automations.length },
-    { key: 'attention', label: 'Needs attention', count: attention.length },
-    { key: 'scheduled', label: 'Scheduled', count: lensMembers('scheduled').length },
-    { key: 'events', label: 'Event-driven', count: lensMembers('events').length },
-    { key: 'off', label: 'Switched off', count: lensMembers('off').length },
+    {
+      key: 'all',
+      label: t('automations.page.lensAll', { defaultValue: 'All' }),
+      count: automations.length,
+    },
+    {
+      key: 'attention',
+      label: t('automations.page.lensAttention', { defaultValue: 'Needs attention' }),
+      count: attention.length,
+    },
+    {
+      key: 'scheduled',
+      label: t('automations.page.lensScheduled', { defaultValue: 'Scheduled' }),
+      count: lensMembers('scheduled').length,
+    },
+    {
+      key: 'events',
+      label: t('automations.page.lensEvents', { defaultValue: 'Event-driven' }),
+      count: lensMembers('events').length,
+    },
+    {
+      key: 'off',
+      label: t('automations.page.lensOff', { defaultValue: 'Switched off' }),
+      count: lensMembers('off').length,
+    },
   ];
 
   const librarySectionRows = useMemo(() => {
@@ -381,7 +474,15 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
       regroup.mutate({
         ids,
         group: null,
-        toast: `Dissolved group "${name}". {n} automations moved to My Automations`,
+        toast: (n) =>
+          t('automations.page.groupDissolved', {
+            count: n,
+            name: automationGroupName(name),
+            defaultValue_one:
+              'Dissolved group "{{name}}". {{count}} automations moved to My Automations',
+            defaultValue_other:
+              'Dissolved group "{{name}}". {{count}} automations moved to My Automations',
+          }),
       });
     } else {
       deleteGroupAll.mutate(ids);
@@ -400,7 +501,11 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
         regroup.mutate({
           ids: groupMembers.map((a) => a.id),
           group: next,
-          toast: `Renamed to "${next}"`,
+          toast: () =>
+            t('automations.page.renamedTo', {
+              defaultValue: 'Renamed to "{{name}}"',
+              name: next,
+            }),
         }),
       onDeleteGroup: () => {
         const count = groupMembers.length;
@@ -443,10 +548,31 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
     dnd.cardProps(a.id, a.group_name ?? null, a.is_system === true || a.is_system === 1);
 
   const pills: { key: typeof place; label: string; count?: number; go: () => void }[] = [
-    { key: 'overview', label: 'Overview', go: goOverview },
-    { key: 'all', label: 'All automations', count: automations.length, go: () => goLens('all') },
-    { key: 'activity', label: 'Activity', go: goActivity },
-    ...(showGuides ? [{ key: 'guides' as const, label: 'Guides', go: goGuides }] : []),
+    {
+      key: 'overview',
+      label: t('automations.page.pillOverview', { defaultValue: 'Overview' }),
+      go: goOverview,
+    },
+    {
+      key: 'all',
+      label: t('automations.page.pillAll', { defaultValue: 'All automations' }),
+      count: automations.length,
+      go: () => goLens('all'),
+    },
+    {
+      key: 'activity',
+      label: t('automations.page.pillActivity', { defaultValue: 'Activity' }),
+      go: goActivity,
+    },
+    ...(showGuides
+      ? [
+          {
+            key: 'guides' as const,
+            label: t('automations.page.pillGuides', { defaultValue: 'Guides' }),
+            go: goGuides,
+          },
+        ]
+      : []),
   ];
 
   const armed = automations.filter((a) => a.enabled === true || a.enabled === 1).length;
@@ -456,7 +582,7 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
       <div className="automx-page">
         <header className="automx-head">
           <div className="automx-head-main">
-            <h1>Automations</h1>
+            <h1>{t('automations.page.title', { defaultValue: 'Automations' })}</h1>
             <HeadStatus
               automations={automations}
               armed={armed}
@@ -473,19 +599,29 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
               onClick={() => master.mutate(!masterOn)}
               title={
                 masterOn
-                  ? 'Automations are live. Click to pause every scheduled and event run on this side. Individual switches keep their state, and manual Run still works.'
-                  : 'Automations are paused: nothing runs on a schedule or event. Individual switches keep their state, and manual Run still works.'
+                  ? t('automations.page.masterTitleOn', {
+                      defaultValue:
+                        'Automations are live. Click to pause every scheduled and event run on this side. Individual switches keep their state, and manual Run still works.',
+                    })
+                  : t('automations.page.masterTitleOff', {
+                      defaultValue:
+                        'Automations are paused: nothing runs on a schedule or event. Individual switches keep their state, and manual Run still works.',
+                    })
               }
             >
               <span className="automx-master-sw" aria-hidden="true" />
-              <span className="automx-master-label">{masterOn ? 'Automations on' : 'Paused'}</span>
+              <span className="automx-master-label">
+                {masterOn
+                  ? t('automations.page.masterLabelOn', { defaultValue: 'Automations on' })
+                  : t('automations.page.masterLabelOff', { defaultValue: 'Paused' })}
+              </span>
             </button>
             <button
               type="button"
               className="automx-cap automx-cap-primary automx-new-btn"
               onClick={() => openBuilder()}
             >
-              New automation
+              {t('automations.page.newAutomation', { defaultValue: 'New automation' })}
             </button>
           </div>
         </header>
@@ -561,7 +697,7 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
 
       {deletingGroup ? (
         <DeleteGroupDialog
-          groupName={deletingGroup.name}
+          groupName={automationGroupName(deletingGroup.name)}
           count={deletingGroup.count}
           onChoose={onDeleteGroupChoice}
           onCancel={() => setDeletingGroup(null)}
@@ -587,22 +723,35 @@ function HeadStatus({
   attention: number;
 }) {
   useSecondTick();
+  const { t } = useTranslation();
   const next = upcomingRuns(automations, paused)[0];
   const off = automations.length - armed;
-  if (automations.length === 0) return <p className="automx-head-sub">Nothing set up yet</p>;
+  if (automations.length === 0)
+    return (
+      <p className="automx-head-sub">
+        {t('automations.page.nothingSetUp', { defaultValue: 'Nothing set up yet' })}
+      </p>
+    );
   return (
     <p className="automx-head-sub">
-      {armed} on{off ? ` · ${off} off` : ''}
+      {t('automations.page.headOn', { defaultValue: '{{n}} on', n: armed })}
+      {off ? t('automations.page.headOff', { defaultValue: ' · {{n}} off', n: off }) : ''}
       {paused ? (
-        ' · paused'
+        t('automations.page.headPaused', { defaultValue: ' · paused' })
       ) : next?.next_run ? (
         <>
-          {' · next run '}
+          {t('automations.page.headNextRun', { defaultValue: ' · next run ' })}
           <i>{timeUntil(next.next_run)}</i>
         </>
       ) : null}
       {attention ? (
-        <b>{` · ${attention} ${attention === 1 ? 'needs' : 'need'} attention`}</b>
+        <b>
+          {t('automations.page.headAttention', {
+            count: attention,
+            defaultValue_one: ' · {{count}} needs attention',
+            defaultValue_other: ' · {{count}} need attention',
+          })}
+        </b>
       ) : null}
     </p>
   );
@@ -616,6 +765,7 @@ function PillBar<K extends string>({
   pills: { key: K; label: string; count?: number; go: () => void }[];
   active: K;
 }) {
+  const { t } = useTranslation();
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = bar.current;
@@ -626,7 +776,12 @@ function PillBar<K extends string>({
   }, [active, pills.length]);
 
   return (
-    <div className="automx-pills" role="tablist" aria-label="Automations" ref={bar}>
+    <div
+      className="automx-pills"
+      role="tablist"
+      aria-label={t('automations.page.title', { defaultValue: 'Automations' })}
+      ref={bar}
+    >
       <span className="automx-pill-ink" aria-hidden="true" />
       {pills.map((pill) => (
         <button
