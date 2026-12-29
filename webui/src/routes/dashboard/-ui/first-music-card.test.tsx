@@ -116,8 +116,11 @@ describe('the first day', () => {
     render(<FirstMusicCard />);
     await screen.findByRole('heading', { name: 'Get your first music' });
     answer = NO;
-    await numbers();
-    await waitFor(() => expect(title()).toBeNull());
+    // the card listens a moment after it's drawn: a busy machine was quicker
+    await waitFor(async () => {
+      await numbers();
+      expect(title()).toBeNull();
+    });
   });
 
   it('comes after a scan that found nothing', async () => {
