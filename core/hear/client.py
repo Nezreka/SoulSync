@@ -25,6 +25,11 @@ from core.player.playlist_catalog import NOT_CONFIGURED, _call
 # the catalog client's code for "that node has no such surface"
 NO_HEAR = "no_hear"
 
+# a network ask waits out the node's relay window (4 s) plus the time
+# witnesses need to answer and be counted; the catalog transport's
+# flat 10 s default would cut legitimate answers off mid-window
+NETWORK_IDENTIFY_TIMEOUT_S = 35.0
+
 __all__ = ["FORMAT_VERSION", "NOT_CONFIGURED", "NO_HEAR", "blob_digest_hex",
            "configured", "identify", "ingest", "node_config", "node_status", "remove"]
 
@@ -98,4 +103,5 @@ def identify(config: Any, *, blob: bytes, duration_s: float,
         "duration_s": float(duration_s or 0),
         "network": bool(network),
     }
-    return _hear_call(config, "POST", "/local/hear/identify", json=payload)
+    return _hear_call(config, "POST", "/local/hear/identify", json=payload,
+                      timeout=NETWORK_IDENTIFY_TIMEOUT_S if network else 10.0)

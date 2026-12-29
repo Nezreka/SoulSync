@@ -46,6 +46,22 @@ UNREACHABLE_RETRY_S = 3600
 FAIL_STREAK = 5
 REST_S = 600
 REST_MAX_S = 6 * 3600
+PREFLIGHT_OK_S = 60
+PREFLIGHT_REST_S = 120
+MAX_TRACK_S = 30 * 60
+
+# node answers that mean the node could not take ingests at all, as
+# opposed to this one song failing: the node is down, unconfigured,
+# too old for hear, or refusing this server's key. a systemic failure
+# rests the job and stamps NOTHING per-track — the AcoustID job's
+# pre-flight lesson: a three-day outage must not spend every song's
+# three attempts while the node simply was not there.
+SYSTEMIC_ERRORS = ("node_unreachable", "no_hear", "metasync_not_configured",
+                   "no_catalog", "http_401", "http_403")
+
+
+class TrackTooLong(Exception):
+    """a track past the fingerprint length cap: skipped, not failed"""
 
 # the storage estimate the settings card shows before a scan: the P0
 # battery measured about 169 KB per track all-in (blob + index) on its
@@ -129,9 +145,19 @@ def fingerprint_file(path: str) -> tuple:
     """decode one file and extract its blob: (blob bytes, landmark count).
 
     the decode is fpv1's own (ffmpeg to mono 11,025 Hz), so the blob a
-    library song gets is the blob the one reference extractor makes."""
+    library song gets is the blob the one reference extractor makes.
+    (the analysis family decodes through the governor's isolated
+    process runner; hear's decode is the vendored reference's own, and
+    routing it through that runner would mean re-implementing the
+    reference decoder — the length cap below is what bounds it here.)
+    tracks past MAX_TRACK_S are refused before any blob is made: a
+    fingerprint of a two-hour file is not a song fingerprint, and its
+    decode is not a background-sized cost."""
     from core.hear import fpv1
-    hashes, offsets = fpv1.extract_file(path)
+    pcm = fpv1.decode_pcm(path)
+    if len(pcm) > MAX_TRACK_S * fpv1.SAMPLE_RATE:
+        raise TrackTooLong(f"track runs past the {MAX_TRACK_S // 60} minute fingerprint cap")
+    hashes, offsets = fpv1.extract_landmarks(pcm)
     return fpv1.encode_blob(hashes, offsets), len(hashes)
 
 
@@ -140,13 +166,18 @@ class HearFingerprintWorker:
                  extract: Optional[Callable[[str], tuple]] = None,
                  ingest: Optional[Callable[..., tuple]] = None,
                  resolve: Optional[Callable[[str], Optional[str]]] = None,
-                 gate: Optional[Callable[[], Optional[str]]] = None):
+                 gate: Optional[Callable[[], Optional[str]]] = None,
+                 preflight: Optional[Callable[..., tuple]] = None,
+                 remove: Optional[Callable[..., tuple]] = None):
         self.db = db
         self.config_manager = config_manager
         self._extract = extract
         self._ingest = ingest
         self._resolve = resolve
         self._gate = gate
+        self._preflight = preflight
+        self._remove = remove
+        self._preflight_ok_at = 0.0
         self.running = False
         self.paused = False
         self.waiting: Optional[str] = None
@@ -157,7 +188,7 @@ class HearFingerprintWorker:
         self._seen_up_to: Optional[int] = None
         self._cursor: Optional[int] = None
         self.stats = {"fingerprinted": 0, "failed": 0, "unreachable": 0,
-                      "missing": 0, "started": time.time()}
+                      "missing": 0, "skipped": 0, "started": time.time()}
         self._unreachable: Dict[int, float] = {}
         self._fail_streak = 0
         self._rest_until = 0.0
@@ -240,6 +271,56 @@ class HearFingerprintWorker:
         self._rest_until = time.time() + seconds
         self._rest_why = why
 
+    def _node_ready(self) -> bool:
+        """pre-flight, the AcoustID job's pattern: before a scan pass,
+        ask the node whether it can take ingests at all. cached for a
+        minute so a healthy pass costs one status call, and a failed
+        one rests the job (in step) instead of spending attempts"""
+        if time.time() - self._preflight_ok_at < PREFLIGHT_OK_S:
+            return True
+        preflight = self._preflight or (lambda cfg: hear_client.node_status(cfg))
+        try:
+            ok, _answer = preflight(self.config_manager)
+        except Exception:  # noqa: BLE001 - a pre-flight that blew up is a no
+            ok = False
+        if ok:
+            self._preflight_ok_at = time.time()
+        return bool(ok)
+
+    def _systemic_rest(self, why: str) -> bool:
+        self._preflight_ok_at = 0.0
+        self._rest(why, PREFLIGHT_REST_S)
+        self.waiting = why
+        return False
+
+    def _per_file_failure(self, row, exc: BaseException) -> None:
+        """one song failed for its own reasons: stamp the attempt. and
+        when the song's file was replaced, the node is still answering
+        with the OLD file's blob — take it off the node rather than
+        leave a wrong identity answering, possibly forever. the remove
+        is ordered only for genuine per-file failures: during a
+        systemic outage nothing is removed (the node cannot be reached
+        to remove it anyway, and its stored blob is replaced by the
+        re-ingest when the node comes back — see step)."""
+        track_id, file_id = int(row["track_id"]), int(row["id"])
+        logger.debug("hear fingerprint failed for track %s: %s", track_id, exc)
+        with self.db._get_connection() as conn:
+            prior = store.state_for(conn, track_id)
+            store.save_failure(conn, track_id, file_id, f"{type(exc).__name__}: {exc}")
+            conn.commit()
+        if prior and prior.get("file_id") not in (None, file_id) and not prior.get("error"):
+            remove = self._remove or (lambda cfg, **kw: hear_client.remove(cfg, **kw))
+            try:
+                remove(self.config_manager, track_id=track_id)
+            except Exception:  # noqa: BLE001 - best effort; the state row keeps the retry
+                logger.debug("hear remove after failed re-ingest failed", exc_info=True)
+        self.stats["failed"] += 1
+        self._fail_streak += 1
+        if self._fail_streak % FAIL_STREAK == 0:
+            rounds = self._fail_streak // FAIL_STREAK
+            self._rest(f"{self._fail_streak} songs in a row failed, resting a while",
+                       min(REST_MAX_S, REST_S * 2 ** (rounds - 1)))
+
     def step(self) -> bool:
         """fingerprint one song and hand it to the node. False when
         there was nothing to do, no room, or no node to hand it to"""
@@ -249,6 +330,8 @@ class HearFingerprintWorker:
         if not hear_client.configured(self.config_manager):
             self.waiting = "MetaSync isn't set up on this server yet"
             return False
+        if not self._node_ready():
+            return self._systemic_rest("the MetaSync node isn't answering, resting a while")
         why = self.room()
         if why:
             self.waiting = why
@@ -274,41 +357,52 @@ class HearFingerprintWorker:
             self.current = None
             return True
         try:
+            if ident["duration_s"] > MAX_TRACK_S:
+                raise TrackTooLong(f"track runs past the {MAX_TRACK_S // 60} minute fingerprint cap")
             blob, count = (self._extract or fingerprint_file)(local)
-            ingest = self._ingest or (lambda **kw: hear_client.ingest(self.config_manager, **kw))
+        except TrackTooLong as exc:
+            with self.db._get_connection() as conn:
+                store.save_skip(conn, int(row["track_id"]), int(row["id"]), str(exc))
+                conn.commit()
+            self.stats["skipped"] += 1
+            self.current = None
+            return True
+        except InterruptedError as exc:
+            self._rest(str(exc) or "the server is stopping", REST_S)
+            self.current = None
+            return False
+        except Exception as exc:  # noqa: BLE001 - a decode failure is this file's own
+            if not resolve(row["path"]):
+                self._unreachable[int(row["id"])] = time.time()
+                self.stats["unreachable"] += 1
+                self.current = None
+                return True
+            self._per_file_failure(row, exc)
+            self.current = None
+            return True
+        ingest = self._ingest or (lambda **kw: hear_client.ingest(self.config_manager, **kw))
+        try:
             ok, answer = ingest(track_id=int(row["track_id"]),
                                 recording_mbid=ident["recording_mbid"], title=ident["title"],
                                 artist=ident["artist"], album=ident["album"],
                                 duration_s=ident["duration_s"], blob=blob)
-            if not ok:
-                raise RuntimeError(str(answer.get("error") or "node_refused"))
-            with self.db._get_connection() as conn:
-                store.save_done(conn, int(row["track_id"]), int(row["id"]),
-                                landmarks=int(count), blob_digest=hear_client.blob_digest_hex(blob))
-                conn.commit()
-            self.stats["fingerprinted"] += 1
-            self._fail_streak = 0
-        except InterruptedError as exc:
-            self._rest(str(exc) or "the server is stopping", REST_S)
-            return False
-        except Exception as exc:  # noqa: BLE001 - one bad song never stops the job
-            if not resolve(row["path"]):
-                self._unreachable[int(row["id"])] = time.time()
-                self.stats["unreachable"] += 1
-                return True
-            logger.debug("hear fingerprint failed for track %s: %s", row["track_id"], exc)
-            with self.db._get_connection() as conn:
-                store.save_failure(conn, int(row["track_id"]), int(row["id"]),
-                                   f"{type(exc).__name__}: {exc}")
-                conn.commit()
-            self.stats["failed"] += 1
-            self._fail_streak += 1
-            if self._fail_streak % FAIL_STREAK == 0:
-                rounds = self._fail_streak // FAIL_STREAK
-                self._rest(f"{self._fail_streak} songs in a row failed, resting a while",
-                           min(REST_MAX_S, REST_S * 2 ** (rounds - 1)))
-        finally:
+        except Exception:  # noqa: BLE001 - a transport that raised is a node that can't be asked
             self.current = None
+            return self._systemic_rest("the MetaSync node isn't answering, resting a while")
+        if not ok:
+            code = str((answer or {}).get("error") or "node_refused")
+            self.current = None
+            if code in SYSTEMIC_ERRORS:
+                return self._systemic_rest("the MetaSync node isn't answering, resting a while")
+            self._per_file_failure(row, RuntimeError(code))
+            return True
+        with self.db._get_connection() as conn:
+            store.save_done(conn, int(row["track_id"]), int(row["id"]),
+                            landmarks=int(count), blob_digest=hear_client.blob_digest_hex(blob))
+            conn.commit()
+        self.stats["fingerprinted"] += 1
+        self._fail_streak = 0
+        self.current = None
         return True
 
     def _sleep(self, seconds: float) -> None:

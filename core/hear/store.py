@@ -69,6 +69,21 @@ def save_failure(conn, track_id: int, file_id: int, error: str) -> None:
         (int(track_id), int(file_id), time.time(), str(error)[:300]))
 
 
+def save_skip(conn, track_id: int, file_id: int, reason: str) -> None:
+    """a track this scan will not fingerprint (too long): recorded with
+    its attempts spent, so the pick leaves it alone until its file is
+    replaced, and the status counts it honestly instead of retrying it
+    forever"""
+    conn.execute(
+        """INSERT INTO lib2_hear_fingerprints
+               (track_id, file_id, format_version, fingerprinted_at, attempts, error)
+           VALUES (?, ?, 0, ?, 3, ?)
+           ON CONFLICT(track_id) DO UPDATE SET
+               file_id = excluded.file_id, fingerprinted_at = excluded.fingerprinted_at,
+               attempts = 3, error = excluded.error""",
+        (int(track_id), int(file_id), time.time(), str(reason)[:300]))
+
+
 def forget(conn, track_id: int) -> None:
     conn.execute("DELETE FROM lib2_hear_fingerprints WHERE track_id = ?", (int(track_id),))
 

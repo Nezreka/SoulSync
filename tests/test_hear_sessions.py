@@ -37,7 +37,13 @@ class FakeConfig:
         self.values[key] = value
 
 
-def _pcm(seconds: float) -> np.ndarray:
+def _pcm(seconds: float, amp: float = 0.3) -> np.ndarray:
+    """a loud clean tone: hearable by the level + flatness measures"""
+    t = np.arange(int(seconds * SR)) / SR
+    return (amp * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+
+
+def _silence(seconds: float) -> np.ndarray:
     return np.zeros(int(seconds * SR), dtype=np.float32)
 
 
@@ -127,11 +133,15 @@ def test_network_likely_answers_but_local_likely_does_not_end_it():
 
 
 def test_quiet_capture_is_couldnt_hear_not_a_guess():
-    s = _session(extract=lambda pcm: _landmarks(2), seconds=2.0)
+    s = S.Session("s1", config=FakeConfig(),
+                  identify=lambda **kw: (True, {"tier": "none"}),
+                  decode=lambda data: _silence(2.0),
+                  extract=lambda pcm: _landmarks(400))
     s.add_chunk(b"x", 0, False)
-    view = s.add_chunk(b"x", 1, False)
+    s.add_chunk(b"x", 1, False)
+    view = s.add_chunk(b"x", 2, False)   # 6 s of silence: measured, not yet final
     assert view["state"] == "listening"
-    view = s.add_chunk(b"x", 2, False)   # 6 s in, almost no landmarks
+    view = s.add_chunk(b"x", 3, True)    # the capture ends unhearable
     assert view["state"] == "couldnt_hear"
 
 
@@ -149,7 +159,7 @@ def test_duplicate_seq_is_not_counted_twice():
 
 
 def test_store_expires_sessions_and_discards_audio():
-    store = S.SessionStore(config=FakeConfig(), decode=lambda data: _pcm(1.0),
+    store = S.SessionStore(config=FakeConfig(), sweep=False, decode=lambda data: _pcm(1.0),
                            extract=lambda pcm: _landmarks(10),
                            identify=lambda **kw: (True, {"tier": "none"}))
     session = store.create()
@@ -179,7 +189,7 @@ def test_decode_segment_reads_a_real_wav():
 def client(monkeypatch):
     cfg = FakeConfig({"hear.network_ask_enabled": True})
     store = S.SessionStore(
-        config=cfg,
+        config=cfg, sweep=False,
         decode=lambda data: _pcm(2.0),
         extract=lambda pcm: _landmarks(400),
         identify=lambda **kw: (True, {"tier": "match", "source": "local",
@@ -213,7 +223,12 @@ def test_routes_unknown_session_and_missing_audio_are_json(client):
     missing = client.get("/api/hear/session/nope")
     assert missing.status_code == 404 and missing.get_json()["error"] == "no_session"
     started = client.post("/api/hear/session").get_json()
-    empty = client.post(f"/api/hear/session/{started['session_id']}/chunk", data=b"")
+    # an upload with no declared length is refused before anything is read
+    undeclared = client.post(f"/api/hear/session/{started['session_id']}/chunk", data=b"")
+    assert undeclared.status_code == 411 and undeclared.get_json()["error"] == "length_required"
+    # a declared but empty audio field is a plain no_audio
+    empty = client.post(f"/api/hear/session/{started['session_id']}/chunk",
+                        data={"audio": (io.BytesIO(b""), "seg.wav")})
     assert empty.status_code == 400 and empty.get_json()["error"] == "no_audio"
 
 

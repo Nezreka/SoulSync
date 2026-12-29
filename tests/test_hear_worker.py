@@ -78,13 +78,15 @@ def db(tmp_path):
     return FakeDB(tmp_path / "hear.db")
 
 
-def _worker(db, cfg, ingest):
+def _worker(db, cfg, ingest, **kw):
     return hear_worker.HearFingerprintWorker(
         db, cfg,
         extract=lambda path: (b"BLOB:" + path.encode(), 123),
         ingest=ingest,
         resolve=lambda stored: stored,
         gate=lambda: None,
+        preflight=kw.pop("preflight", lambda cfg: (True, {})),
+        **kw,
     )
 
 
@@ -116,15 +118,104 @@ def test_step_fingerprints_and_records_state_only_on_node_success(db):
     assert len(calls) == 1
 
 
-def test_node_refusal_records_a_failure_not_a_done(db):
+def test_per_file_refusal_records_a_failure_not_a_done(db):
     db.add_track()
-    w = _worker(db, FakeConfig(NODE), lambda **kw: (False, {"error": "node_unreachable"}))
+    w = _worker(db, FakeConfig(NODE), lambda **kw: (False, {"error": "blob_too_large"}))
     store.ensure_tables(db)
     assert w.step() is True
     with db._get_connection() as conn:
         st = store.state_for(conn, 1)
-    assert st["error"] and "node_unreachable" in st["error"]
+    assert st["error"] and "blob_too_large" in st["error"]
     assert st["format_version"] == 0 and st["attempts"] == 1
+
+
+def test_systemic_ingest_failure_stamps_nothing_and_rests(db):
+    db.add_track()
+    calls = []
+    w = _worker(db, FakeConfig(NODE), lambda **kw: calls.append(kw) or (False, {"error": "node_unreachable"}))
+    store.ensure_tables(db)
+    assert w.step() is False                      # the job rests, it does not burn the song
+    with db._get_connection() as conn:
+        assert store.state_for(conn, 1) is None   # no attempt stamped, no error recorded
+    assert w.step() is False and len(calls) == 1  # still resting: the node is not re-asked per song
+
+
+def test_preflight_failure_rests_before_any_song_is_touched(db):
+    db.add_track()
+    calls = []
+    w = _worker(db, FakeConfig(NODE), _ok_ingest(calls),
+                preflight=lambda cfg: (False, {"error": "node_unreachable"}))
+    store.ensure_tables(db)
+    assert w.step() is False
+    assert calls == []
+    with db._get_connection() as conn:
+        assert store.state_for(conn, 1) is None
+
+
+def _replace_file(db, conn_file_id=2):
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_track_files SET file_state = 'deleted' WHERE id = 1")
+        conn.execute("INSERT INTO lib2_track_files (id, track_id, path) VALUES (?, 1, '/music/song-v2.flac')",
+                     (conn_file_id,))
+        conn.commit()
+
+
+def test_failed_reingest_of_a_replaced_file_removes_the_old_blob(db):
+    db.add_track()
+    calls, removed = [], []
+    state = {"fail": False}
+
+    def ingest(**kw):
+        calls.append(kw)
+        return (False, {"error": "blob_too_large"}) if state["fail"] else (True, {})
+
+    w = _worker(db, FakeConfig(NODE), ingest,
+                remove=lambda cfg, *, track_id: removed.append(track_id) or (True, {}))
+    store.ensure_tables(db)
+    assert w.step() is True
+    _replace_file(db)
+    state["fail"] = True
+    assert w.step() is True
+    assert removed == [1]   # the node stops answering with the old file's identity
+    with db._get_connection() as conn:
+        st = store.state_for(conn, 1)
+    assert st["error"] and st["attempts"] == 1   # the retry bookkeeping stays
+
+
+def test_systemic_failure_on_reingest_removes_nothing(db):
+    db.add_track()
+    removed = []
+    state = {"fail": False}
+
+    def ingest(**kw):
+        return (False, {"error": "node_unreachable"}) if state["fail"] else (True, {})
+
+    w = _worker(db, FakeConfig(NODE), ingest,
+                remove=lambda cfg, *, track_id: removed.append(track_id) or (True, {}))
+    store.ensure_tables(db)
+    assert w.step() is True
+    _replace_file(db)
+    state["fail"] = True
+    assert w.step() is False                     # resting, not stamping
+    assert removed == []                         # and nothing is taken off the node mid-outage
+    with db._get_connection() as conn:
+        st = store.state_for(conn, 1)
+    assert st["file_id"] == 1 and st["error"] is None   # the done row is untouched
+
+
+def test_too_long_track_is_skipped_not_retried_forever(db):
+    db.add_track()
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET duration_ms = 4000000 WHERE id = 1")
+        conn.commit()
+    calls = []
+    w = _worker(db, FakeConfig(NODE), _ok_ingest(calls))
+    store.ensure_tables(db)
+    assert w.step() is True and calls == []      # never decoded, never sent
+    with db._get_connection() as conn:
+        st = store.state_for(conn, 1)
+    assert "fingerprint cap" in st["error"] and st["attempts"] >= 3
+    assert w.step() is False                     # and not picked again
 
 
 def test_replaced_file_refingerprints(db):

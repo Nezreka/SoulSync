@@ -526,21 +526,46 @@ def get_hear_settings():
     return jsonify(view)
 
 
+def _strict_bool(value):
+    """a settings switch is a real boolean, or the strings 'true' /
+    'false' — nothing else. bool('false') is True in python, and a
+    truthy object is not a switch position: anything else is refused
+    rather than guessed at"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    return None
+
+
 @bp.route("/api/metasync/hear", methods=["PUT"])
 @admin_only
 def put_hear_settings():
     from core.hear import client as hear_client
     body = request.get_json(silent=True) or {}
     cfg = _cfg()
-    if "compute_enabled" in body:
-        cfg.set("hear.compute_enabled", bool(body["compute_enabled"]))
-    if "network_ask_enabled" in body:
-        cfg.set("hear.network_ask_enabled", bool(body["network_ask_enabled"]))
+    saved = []
+    for field, key in (("compute_enabled", "hear.compute_enabled"),
+                       ("network_ask_enabled", "hear.network_ask_enabled")):
+        if field in body:
+            value = _strict_bool(body[field])
+            if value is None:
+                return jsonify({"success": False, "saved": saved,
+                                "error": f"{field} must be true or false."}), 400
+            cfg.set(key, value)
+            saved.append(field)
     if "answering_enabled" in body:
-        ok, answer = hear_client.node_config(cfg, answering_enabled=bool(body["answering_enabled"]))
+        value = _strict_bool(body["answering_enabled"])
+        if value is None:
+            return jsonify({"success": False, "saved": saved,
+                            "error": "answering_enabled must be true or false."}), 400
+        ok, answer = hear_client.node_config(cfg, answering_enabled=value)
         if not ok:
-            return jsonify({"success": False,
+            # the local switches above already saved; say so, and say
+            # which part did not, instead of a silent partial success
+            return jsonify({"success": False, "saved": saved,
                             "error": answer.get("error") or "MetaSync did not take the change."}), 200
+        saved.append("answering_enabled")
     return get_hear_settings()
 
 
