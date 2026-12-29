@@ -5,7 +5,8 @@
 - ``GET /api/player/token-stream/missing/<key>?ct=``: the same, for a player
   that can't send headers. the answer's ``stream_url`` has the token in it
 
-a friend whose music is in this library's lists is asked first, whatever is
+one a playlist keeps out of the library is on this server (core/playlists/apart.py),
+and a friend whose music is in this library's lists is asked next, whatever is
 switched off here (core/friends/merged_play.py).
 
 a whole song is for profiles that may search music. one that may only play it
@@ -16,7 +17,7 @@ the admin's, and everyone's when they're shared (core/player/own_login.py).
 
 from __future__ import annotations
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, request, send_file
 
 from core.connect.device_access import device_playback
 from core.permissions import can, enforcing, public, refusal, requires
@@ -109,7 +110,7 @@ def find_missing_song():
         song["duration_ms"] = max(0, int(body.get("duration_ms") or 0))
     except (TypeError, ValueError):
         song["duration_ms"] = 0
-    found = _at_a_friends(song, body)
+    found = _kept_apart(song, body) or _at_a_friends(song, body)
     if found:
         return _found(found)
     if not settings.get(get_player_database(), get_current_profile_id())["play_missing_songs"]:
@@ -138,15 +139,31 @@ def _found(found):
                     "stream_url": _signed(found["key"])})
 
 
+def _smaller(body):
+    from core.player.song_convert import SMALLER
+    kbps = body.get("kbps")
+    return kbps if isinstance(kbps, int) and kbps in SMALLER else 0
+
+
+def _kept_apart(song, body):
+    """the file a playlist of this profile keeps out of the library.
+    ``apart``: its number, picked in a list"""
+    from core.playlists import apart
+    try:
+        return apart.offer(_db(), get_current_profile_id(), song, asked=body.get("apart"), clean=_clean(),
+                           mp4=_mp3_only(), kbps=_smaller(body))
+    except Exception:  # noqa: BLE001 - then it's looked for like any other
+        logger.exception("couldn't look among the songs kept out of the library")
+        return None
+
+
 def _at_a_friends(song, body):
     """a friend's file of it. ``friend``: {id, song}, picked in a list"""
     from core.friends import merged_play
-    from core.player.song_convert import SMALLER
-    kbps = body.get("kbps")
     try:
         return merged_play.offer(_db(), _deps["config_manager"], get_current_profile_id(), song,
                                  asked=body.get("friend"), clean=_clean(), mp4=_mp3_only(),
-                                 kbps=kbps if isinstance(kbps, int) and kbps in SMALLER else 0)
+                                 kbps=_smaller(body))
     except Exception:  # noqa: BLE001 - then it's looked for like any other
         logger.exception("couldn't ask a friend for a song")
         return None
@@ -190,6 +207,12 @@ def missing_song_audio(key):
 def _sound(key, device=None):
     from core.friends import merged_play
     from core.player import missing_songs
+    from core.playlists import apart
+    if apart.is_ours(key):
+        file = apart.sound(_db(), get_current_profile_id(), key, clean=_clean())
+        if file is None:
+            return jsonify({"success": False, "error": "not_found"}), 404
+        return send_file(file[0], mimetype=file[1], conditional=True, as_attachment=False)
     if merged_play.is_ours(key):
         answer = merged_play.sound(_db(), _deps["config_manager"], get_current_profile_id(), key,
                                    request.headers.get("Range"))

@@ -18,6 +18,7 @@ import type { PlayItem } from '../-engine/types';
 
 import { wantedKbps } from '../-engine/song-size';
 import { playerSettingsQuery, type PlayerSettings } from '../-player.api';
+import { apartSongOf } from './apart-songs';
 import { friendNameOf, friendSongOf } from './merged-friends';
 import { followedSong, isFollowedSong } from './playlist-follows';
 
@@ -40,9 +41,11 @@ class NotToBeHad extends Error {}
 async function look(item: PlayItem): Promise<Playable> {
   if (isFollowedSong(item.id)) return followedSong(item);
   const friend = friendSongOf(item.id);
+  const apart = apartSongOf(item.id);
   const res = await apiClient.post('player/music/missing', {
     json: {
       ...(friend ? { friend } : {}),
+      ...(apart ? { apart } : {}),
       // a friend's upload is slower than your own network
       ...(wantedKbps() ? { kbps: wantedKbps() } : {}),
       title: item.title,
@@ -66,7 +69,7 @@ async function look(item: PlayItem): Promise<Playable> {
   return {
     url: appURL(body.url),
     duration: body.clip ? (body.seconds ?? null) : (item.duration ?? body.seconds ?? null),
-    via: 'online',
+    via: apart ? 'disk' : 'online',
     clip: !!body.clip,
     service: body.service,
     ...(body.mime ? { mime: body.mime } : {}),
@@ -119,8 +122,10 @@ export function itemLine(item: PlayItem, clip = false): string {
       ? 'From a shared playlist'
       : friendSongOf(item.id)
         ? `At ${friendNameOf(item.id)}`
-        : item.missing
-          ? 'Not in your library'
-          : null;
+        : apartSongOf(item.id)
+          ? 'Kept out of your library'
+          : item.missing
+            ? 'Not in your library'
+            : null;
   return [item.subtitle, from].filter(Boolean).join(' · ');
 }

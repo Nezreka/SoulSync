@@ -27063,6 +27063,9 @@ _cfg_quar(config_manager_=config_manager, docker_resolve_path_=docker_resolve_pa
           automation_engine_getter=lambda: automation_engine,
           web_scan_manager_getter=lambda: web_scan_manager)
 app.register_blueprint(_bp_quar())
+# songs a playlist keeps out of the library come in through the normal import
+from core.playlists.apart import configure as _cfg_apart
+_cfg_apart(importer=lambda key, context, path: _post_process_matched_download(key, context, path))
 # Download-client hub - the Clients tab on the downloads page (api/clients.py).
 def _client_known_items():
     """What SoulSync itself dispatched, per client, so hub rows can say what
@@ -29185,6 +29188,8 @@ def start_runtime_services():
             _start_copy_keeper()
             from core.friends.merged import start_keeper as _start_music_keeper
             _start_music_keeper()
+            from core.playlists.apart import start_keeper as _start_apart_keeper
+            _start_apart_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 

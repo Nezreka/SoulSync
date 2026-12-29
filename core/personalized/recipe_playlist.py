@@ -104,9 +104,10 @@ def _about(name: str) -> str:
     return f"Renews with your {name} mix"
 
 
-def follow(database, profile_id: int, recipe_id: int) -> Optional[int]:
+def follow(database, profile_id: int, recipe_id: int, *, kept_apart: bool = False) -> Optional[int]:
     """keep this recipe as a playlist from now on. its id; None when there is
-    no such recipe or it has no songs yet"""
+    no such recipe or it has no songs yet. ``kept_apart``: what it downloads
+    stays out of the library until it's saved (core/playlists/apart.py)"""
     from core.personalized import recipes as R
     from core.playlists import auto_identify
     there = followed(database, profile_id).get(int(recipe_id))
@@ -120,6 +121,8 @@ def follow(database, profile_id: int, recipe_id: int) -> Optional[int]:
         source=SOURCE, source_playlist_id=f"recipe-{int(recipe_id)}", name=payload["name"], tracks=rows,
         profile_id=profile_id, description=_about(payload["name"]))
     if playlist_id:
+        if kept_apart:
+            database.update_mirrored_playlist_preferences(playlist_id, profile_id=profile_id, kept_apart=True)
         auto_identify.request_if_unmatched(playlist_id, rows)
     return playlist_id
 

@@ -19,7 +19,15 @@ import type { SongRef } from '../../-player.api';
 import { clock } from '../../-engine/timeline';
 import { playlistEdits, playlistQuery, playlistsQuery } from '../../-player.api';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
-import { DownloadIcon, GripIcon, HeartIcon, PeopleIcon, PlayIcon } from '../icons';
+import {
+  CheckIcon,
+  DownloadIcon,
+  GripIcon,
+  HeartIcon,
+  PeopleIcon,
+  PlayIcon,
+  PlusIcon,
+} from '../icons';
 import { PlayerLink } from '../kit';
 import { longPress } from '../long-press';
 import { getEngine, usePlayer } from '../playback/use-player';
@@ -55,6 +63,8 @@ export interface TrackRow {
   missingActionLabel?: string;
   missingActionDone?: boolean;
   missingActionBusy?: boolean;
+  /** what the menu calls that action, when it isn't a request */
+  requestLabel?: string;
   /** the song as playlists take it; null: can't be added */
   song?: SongRef | null;
   /** a song that isn't in the library and plays anyway: what the queue takes */
@@ -317,20 +327,10 @@ const Row = memo(function Row({
         {asks ? (
           <button
             type="button"
-            className={s.trackBtn}
-            style={{
-              width: 'auto',
-              padding: '0 10px',
-              height: 26,
-              fontSize: '0.76rem',
-              fontWeight: 600,
-              borderRadius: 999,
-              border: '1px solid rgba(255,255,255,0.16)',
-              background: row.missingActionDone
-                ? 'rgba(255,255,255,0.06)'
-                : 'rgba(var(--accent-rgb), 0.22)',
-              color: '#fff',
-            }}
+            className={`${s.trackBtn} ${s.trackAsk}`}
+            data-done={row.missingActionDone ? 'true' : undefined}
+            aria-label={row.missingActionLabel ?? 'Request'}
+            title={row.missingActionLabel ?? 'Request'}
             disabled={row.missingActionBusy || row.missingActionDone}
             onClick={(e) => {
               e.stopPropagation();
@@ -338,7 +338,11 @@ const Row = memo(function Row({
             }}
             data-nav
           >
-            {row.missingActionLabel ?? 'Request'}
+            {/* a phone has room for the sign alone */}
+            <span className={s.trackAskSign} aria-hidden="true">
+              {row.missingActionDone ? <CheckIcon /> : <PlusIcon />}
+            </span>
+            <span className={s.trackAskWords}>{row.missingActionLabel ?? 'Request'}</span>
           </button>
         ) : null}
         {movable ? (
@@ -488,6 +492,7 @@ export function TrackList({
         ? { entityType: 'track', entityId: id, title: row.title, subtitle: artist ?? undefined }
         : null,
       onRequest: !playable || row.missing ? (row.onMissingAction ?? row.onRequest) : undefined,
+      requestLabel: row.requestLabel,
       extraActions: [
         ...(selection ? [{ label: 'Select', onSelect: () => selection.toggle(row.key) }] : []),
         ...(onAnotherCopy && id

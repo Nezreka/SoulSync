@@ -2207,13 +2207,43 @@ def player_playlist(playlist_id):
     return jsonify({"success": True, "playlist": _at_friends(pid, out)})
 
 
+@bp.route("/api/player/music/apart/keep", methods=["POST"])
+@device_playback
+@requires("music.access")
+def player_keep_apart():
+    """songs a playlist keeps out of the library come into it: ``{"songs": [3, 8]}``,
+    their numbers (``apart`` in a playlist), or ``{"playlist_id": 5}`` for all of one"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.permissions import map_refuses, refusal
+    if map_refuses("music.get", "ask"):
+        return refusal("music.get")
+    from core.playlists import apart
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    db = get_database()
+    if body.get("playlist_id") is not None:
+        playlist = db.get_mirrored_playlist(body["playlist_id"], profile_id=pid) if str(body["playlist_id"]).isdigit() else None
+        found = apart.of_playlist(db, playlist) if playlist else []
+    elif isinstance(body.get("songs"), list):
+        found = [r for r in (apart.one(db, pid, i) for i in body["songs"][:1000]) if r]
+    else:
+        return _bad("Say which songs.")
+    return jsonify({"success": True, "coming": apart.save(db, [r["id"] for r in found])})
+
+
 def _at_friends(pid, playlist):
-    """the songs that aren't here and are at a friend's, whose music is in the
-    lists here, say so (core/friends/merged.py)"""
+    """where the songs that aren't in the library play from: a playlist kept
+    out of it (``apart``, core/playlists/apart.py), or a friend whose music is
+    in the lists here (core/friends/merged.py)"""
     from core.friends import merged
     from core.player.sources.music import hides_explicit
+    from core.playlists import apart
     try:
         away = [s for s in playlist["songs"] if s.get("unplayable") == "missing"]
+        apart.mark(get_database(), pid, away, clean=hides_explicit())
+        away = [s for s in away if not s.get("apart")]
         friends = merged.friends_for(get_database(), pid) if away else []
         if friends:
             with get_database()._get_connection() as conn:

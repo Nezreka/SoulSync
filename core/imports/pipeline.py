@@ -2339,6 +2339,22 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         search_result = context.get('search_result', {}) or {}
         if not isinstance(search_result, dict):
             search_result = {}
+        # a playlist kept out of the library: every check is done, and it's
+        # filed apart (core/playlists/apart.py)
+        from core.playlists import apart as _apart
+        if _apart.goes_apart(context):
+            from database.music_database import get_database as _apart_db
+            _kept_at = _apart.take_in(_apart_db(), context, file_path)
+            if _kept_at:
+                cleanup_slskd_dedup_siblings(file_path)
+                with matched_context_lock:
+                    matched_downloads_context.pop(context_key, None)
+                context['_final_path'] = _kept_at
+                context['_simple_download_completed'] = True
+                context['_pipeline_import_succeeded'] = True
+                add_activity_item("", "Download Complete", os.path.basename(_kept_at), "Now")
+                return
+
         is_simple_download = search_result.get('is_simple_download', False)
         if is_simple_download:
             logger.info(f"Processing simple download (no metadata enhancement): {file_path}")

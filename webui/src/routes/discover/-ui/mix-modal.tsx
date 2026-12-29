@@ -518,6 +518,7 @@ export function MixModal({
                   }
                   // The live sync poller re-enables the button BY THIS ID (5035).
                   id={action.isSync && base ? `${base}-sync-btn` : undefined}
+                  title={action.title}
                   disabled={busy}
                   aria-busy={busy || undefined}
                   onClick={() => onAction(action)}
