@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/pages.gif" alt="A tour of SoulSync's pages" width="900">
+  <img src="./assets/hero.png" alt="SoulSync on desktop and mobile" width="900">
 </p>
 
 SoulSync manages your **music, movies, TV, YouTube, audiobooks and podcasts** and plays them in **its own player**, in a browser or in the **SoulSync Player app** on Android phones, tablets and Android TV. It finds what you want on Soulseek, torrent, usenet, YouTube, Tidal, Qobuz, Deezer and more, checks every file before it lands, tags and files it, and keeps your library honest. **Remote streaming is free**: pair the app with a one-time code and it streams straight from your server, with no subscription, no account to buy and no cloud in the middle. Plex, Jellyfin (or Emby) and Navidrome are welcome, and none of them is required.
@@ -338,7 +338,7 @@ It shows the playlist as it is now, so a song you add today is there today. In *
 
 ### Publish a playlist to the catalog
 
-With MetaSync connected (a version that has the catalog), a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
+With MetaSync connected (a version that has the catalog), a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window, and give it tags of your own there (workout, christmas) for people to find it by; its main genres are added for you. Up to 10 playlists of one server can be in it. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
 
 To find one, open **Music > Playlists > Catalog** in the player and search by playlist, person, artist or song.
 
@@ -436,11 +436,12 @@ Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: o
 
 ## Workers
 
-A spare computer at home can take the song analysis (bpm, key, waveform, how a song sounds) off your server. Run **Processync** on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
+A spare computer at home can take heavy work off your server: song analysis (bpm, key, waveform, how a song sounds), measuring loudness, finding intros, recaps and credits, and making preview thumbnails. Run [**Processync**](https://github.com/Nezreka/processync) on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
 
-- A worker borrows one song at a time, works out the numbers and hands them back. It keeps nothing of your library, and its key opens nothing else on the server.
-- The server goes on analyzing too, and the two never take the same song. When a worker goes away in the middle of one, the song is back in the pile after a few minutes.
-- With song analysis switched off in **Settings > System**, workers rest as well.
+- A worker borrows one song, film or episode at a time and hands back what it worked out. It keeps nothing of your library, and its key opens nothing else on the server.
+- Each kind of work has its own switch there. What you turned off for the server itself, or for a library, workers leave alone too.
+- Nothing new goes out while a stream is struggling, or outside the hours you gave background work.
+- The server goes on working too, and the two never take the same file. When a worker goes away in the middle of one, it's back in the pile after a few minutes. A file one worker can't do is left to the others and the server.
 
 ## Remote access certificates
 

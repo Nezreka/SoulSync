@@ -256,14 +256,24 @@ const WRITES: Write[] = [
     },
   },
   {
-    // Processync: the master switch comes back in the workers list
+    // Processync: the master switch and the per-type switches come
+    // back in the workers list
     on: /^PATCH \/api\/workers\/settings$/,
     lay: ({ body, get, put }) => {
       const answer = get('/api/workers');
-      if (plain(answer) && typeof body.enabled === 'boolean')
-        put('/api/workers', { ...answer, enabled: body.enabled });
+      if (!plain(answer)) return;
+      const next: Dict = { ...answer };
+      for (const key of ['enabled', 'loudness_enabled', 'markers_enabled', 'thumbnails_enabled'])
+        if (typeof body[key] === 'boolean') next[key] = body[key];
+      put('/api/workers', next);
     },
-    answer: ({ body }) => ({ success: true, enabled: body.enabled ?? null }),
+    answer: ({ body }) => ({
+      success: true,
+      enabled: body.enabled ?? null,
+      loudness_enabled: body.loudness_enabled ?? null,
+      markers_enabled: body.markers_enabled ?? null,
+      thumbnails_enabled: body.thumbnails_enabled ?? null,
+    }),
   },
   {
     // one video library's row

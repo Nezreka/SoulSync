@@ -191,10 +191,84 @@
   width: calc(var(--u) * 1.1);
   height: calc(var(--u) * 1.1);
   margin-top: 0.15em;
-  accent-color: var(--pl-accent);
+  accent-color: var(--accent);
 }
 
 .catalogRow small {
   display: block;
   color: var(--pl-text-2);
+}
+
+.catalogTags {
+  margin-top: calc(var(--u) * 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.5);
+}
+
+.catalogTagsLabel {
+  color: var(--pl-text);
+}
+
+.catalogTagsLabel small {
+  display: block;
+  color: var(--pl-text-2);
+}
+
+.catalogTagChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+}
+
+.catalogTag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.3);
+  background: var(--elev-a10);
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.6);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.catalogTag button {
+  border: 0;
+  background: transparent;
+  color: var(--pl-text-2);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+
+.catalogTagAdd {
+  display: flex;
+  gap: calc(var(--u) * 0.5);
+}
+
+.catalogTagInput {
+  font: inherit;
+  color: inherit;
+  background: var(--elev-a05);
+  border: 1px solid var(--line-a12, transparent);
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.7);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.catalogTagBtn {
+  border: 0;
+  background: var(--elev-a10);
+  color: inherit;
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.9);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.88em;
+}
+
+.catalogTagBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

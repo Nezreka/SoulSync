@@ -41,13 +41,24 @@ beforeEach(() => {
       const path = new URL(req?.url ?? String(input), 'http://x').pathname;
       const body = init?.body ?? (method === 'POST' && req ? await req.clone().text() : null);
       if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
-      return new Response(
-        JSON.stringify(method === 'GET' ? { links } : { success: true, ...made }),
-        {
-          status: method === 'POST' ? 201 : 200,
-          headers: { 'content-type': 'application/json' },
-        },
-      );
+      const parsed = body ? JSON.parse(String(body)) : null;
+      const reply =
+        method === 'GET'
+          ? { links }
+          : path.endsWith('/playlist-catalog/publish')
+            ? {
+                success: true,
+                catalog: {
+                  published: Boolean(parsed?.published),
+                  last_error: null,
+                  user_tags: parsed?.user_tags ?? [],
+                },
+              }
+            : { success: true, ...made };
+      return new Response(JSON.stringify(reply), {
+        status: method === 'POST' ? 201 : 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }),
   );
 });
@@ -265,6 +276,186 @@ describe('Publish to the catalog', () => {
         'POST',
         '/api/playlist-catalog/publish',
         { playlist_id: 9, published: true },
+      ]),
+    );
+  });
+
+  it('says the catalog cap in its own words, not as a reachability failure', async () => {
+    const cap =
+      'this server already has 10 playlists in the catalog, the most one server can have. Unpublish one to make room';
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: true, last_error: cap, user_tags: [] },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    expect((await screen.findByRole('status')).textContent).toBe(
+      `It isn't in the catalog yet: ${cap}. SoulSync tries again every day.`,
+    );
+    expect(screen.queryByText(/could not be reached/)).toBeNull();
+  });
+
+  it('cannot add a second tag while a tag save is still in flight', async () => {
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: true, last_error: null, user_tags: [] },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    // the publish endpoint hangs on a tags save: the save stays pending
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Request | string, init?: RequestInit) => {
+        const req = typeof input === 'string' ? null : input;
+        const method = init?.method ?? req?.method ?? 'GET';
+        const path = new URL(req?.url ?? String(input), 'http://x').pathname;
+        const body = init?.body ?? (method === 'POST' && req ? await req.clone().text() : null);
+        const parsed = body ? JSON.parse(String(body)) : null;
+        if (method !== 'GET') sent.push([method, path, parsed]);
+        if (method === 'POST' && path.endsWith('/playlist-catalog/publish') && parsed?.user_tags)
+          return new Promise<Response>(() => {});
+        const reply =
+          method === 'GET'
+            ? { links }
+            : path.endsWith('/playlist-catalog/publish')
+              ? {
+                  success: true,
+                  catalog: {
+                    published: Boolean(parsed?.published),
+                    last_error: null,
+                    user_tags: parsed?.user_tags ?? [],
+                  },
+                }
+              : { success: true, ...made };
+        return new Response(JSON.stringify(reply), {
+          status: method === 'POST' ? 201 : 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    const input = (await screen.findByLabelText('Add a tag')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'one' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // while that save is pending the field can't be typed in, and Enter on it
+    // (or a click that slips through) sends nothing more
+    expect(input.readOnly).toBe(true);
+    fireEvent.change(input, { target: { value: 'two' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('adds the next tag to the one just saved, and keeps one that is refused', async () => {
+    let tags: string[] = [];
+    let refuse = false;
+    const row = () => ({
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: false, last_error: null, user_tags: tags },
+    });
+    const saves: string[][] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Request) => {
+        const answer = (status: number, body: object) =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          });
+        if (input.method === 'GET') {
+          // the list comes back a moment after the save has
+          await new Promise((r) => setTimeout(r, 30));
+          return answer(200, { links: [row()] });
+        }
+        const asked = JSON.parse(await input.clone().text()) as { user_tags?: string[] };
+        if (!asked.user_tags)
+          return answer(201, {
+            link: row(),
+            url: 'https://me.example/share/abc',
+            reach: 'anywhere',
+            no_login: false,
+          });
+        saves.push(asked.user_tags);
+        if (refuse) return answer(400, { error: 'bad_tags', message: 'Up to 24 characters.' });
+        tags = asked.user_tags;
+        return answer(200, { catalog: row().catalog });
+      }),
+    );
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    const field = (await screen.findByLabelText('Add a tag')) as HTMLInputElement;
+    const enter = async (tag: string) => {
+      await waitFor(() => expect(field.readOnly).toBe(false));
+      fireEvent.change(field, { target: { value: tag } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+    };
+    await enter('one');
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await enter('two');
+    await waitFor(() => expect(saves).toEqual([['one'], ['one', 'two']]));
+    refuse = true;
+    await enter('far too long');
+    expect((await screen.findByRole('alert')).textContent).toContain('Up to 24 characters.');
+    expect(field.value).toBe('far too long');
+  });
+
+  it('shows the saved tags, and adds and removes them through the publish endpoint', async () => {
+    const plink = {
+      ...LINK,
+      id: 7,
+      kind: 'playlist',
+      title: 'Admin Mix',
+      mode: 'mirror',
+      persistent: true,
+      state: 'live',
+      ref_id: 9,
+      catalog: { published: true, last_error: null, user_tags: ['workout'] },
+    };
+    links = [plink];
+    made = { link: plink, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'playlist', id: '9', title: 'Admin Mix' }));
+    expect(await screen.findByText('workout')).toBeTruthy();
+    expect(screen.getByText(/Up to 8 tags, 24 characters each/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Add a tag'), { target: { value: 'Christmas' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await waitFor(() =>
+      expect(sent).toContainEqual([
+        'POST',
+        '/api/playlist-catalog/publish',
+        { playlist_id: 9, user_tags: ['workout', 'christmas'] },
+      ]),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tag workout' }));
+    await waitFor(() =>
+      expect(sent).toContainEqual([
+        'POST',
+        '/api/playlist-catalog/publish',
+        { playlist_id: 9, user_tags: [] },
       ]),
     );
   });

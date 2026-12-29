@@ -79,6 +79,31 @@ def _stamp(value):
     return value if 0 < value < 32503680000 else None
 
 
+def _units(value):
+    """a string's length the way the catalog counts it (an emoji is two)"""
+    return len(value.encode("utf-16-le", "ignore")) // 2
+
+
+def _clean_tags(raw, cap, most, lower=False):
+    """one entry's tags made safe to show: a list of strings, trimmed,
+    deduped in order, each within the cap and at most ``most`` of them.
+    anything else in the field is dropped, never the entry. only the
+    first 200 raw items are looked at: a hostile list is not scanned
+    whole just to throw it away"""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[:200]:
+        if not isinstance(item, str):
+            continue
+        tag = item.strip().lower() if lower else item.strip()
+        if tag and _units(tag) <= cap and tag not in out:
+            out.append(tag)
+        if len(out) >= most:
+            break
+    return out
+
+
 def _clean_track(raw):
     if not isinstance(raw, dict):
         return None
@@ -111,6 +136,8 @@ def _clean_entry(db, pid, raw):
             "owner_name": _text(raw.get("owner_name"), 200),
             "server_name": _text(raw.get("server_name"), 200),
             "mode": mode,
+            "genres": _clean_tags(raw.get("genres"), 40, 3),
+            "user_tags": _clean_tags(raw.get("user_tags"), 24, 8, lower=True),
             "track_count": _count(raw.get("track_count")) or len(tracks),
             "tracks": tracks, "share_url": f"{origin}/share/{token}",
             "published_at": _stamp(raw.get("published_at")),
@@ -140,7 +167,16 @@ def publish():
         return jsonify({"success": False, "error": "not_found",
                         "message": "There's no playlist there to publish."}), 404
     try:
-        state = CAT.set_published(db, config_manager, pid, playlist_id, body.get("published") is True)
+        state = None
+        if "user_tags" in body:
+            # the maker's own tags: saved whether or not the playlist is
+            # published, and a published one is pushed again with them
+            state = CAT.save_user_tags(db, pid, playlist_id, body.get("user_tags"))
+            if state["published"] and "published" not in body:
+                CAT.sync_playlist(db, config_manager, pid, playlist_id)
+                state = CAT.state_of(db, pid, playlist_id)
+        if "published" in body or state is None:
+            state = CAT.set_published(db, config_manager, pid, playlist_id, body.get("published") is True)
     except CAT.CatalogError as e:
         status = 409 if e.code in ("legacy_link", "no_live_link", "no_origin") else 400
         return jsonify({"success": False, "error": e.code, "message": e.words}), status
@@ -157,7 +193,10 @@ def search():
         offset = max(0, int(request.args.get("offset", 0)))
     except ValueError:
         limit, offset = 25, 0
-    ok, answer = CAT.search_catalog(config_manager, request.args.get("q", ""), limit, offset)
+    genre = str(request.args.get("genre", "") or "").strip()[:40]
+    tag = str(request.args.get("tag", "") or "").strip().lower()[:24]
+    ok, answer = CAT.search_catalog(config_manager, request.args.get("q", ""), limit, offset,
+                                    genre=genre, tag=tag)
     if not ok:
         return jsonify({"success": True, "configured": True, "results": [],
                         "error": str(answer.get("error") or "node_unreachable")})

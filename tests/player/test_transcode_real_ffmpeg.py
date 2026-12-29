@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 
 import pytest
 
@@ -309,6 +310,50 @@ def test_a_copied_picture_stays_copied_after_a_skip(clips, monkeypatch):
         assert not HLS._no_copy
     finally:
         HLS.close_all()
+
+
+def _times(path, kind):
+    out = _run([FFPROBE, "-v", "error", "-select_streams", f"{kind}:0", "-show_entries", "packet=pts_time",
+                "-of", "csv=p=0", str(path)]).stdout.decode()
+    return [float(x.strip(",")) for x in out.split()]
+
+
+@pytest.mark.parametrize("delay", [0, 250, -250])
+def test_the_first_piece_has_sound_from_its_first_frame(clips, tmp_path, delay):
+    """a guide show joined halfway: the first 0.3 s were picture alone, and the
+    roku played all of it without sound until another track was picked"""
+    plan = replace(T.plan("h264", "ac3", quality="cast", height=360, copyable=({"h264"}, {"aac"})), delay_ms=delay)
+    assert plan.copy_video and not plan.copy_audio
+    seek = HLS.copy_ok(FFPROBE, clips["gop2"], 2)
+    assert seek[0] > seek[1] + 0.1  # past the keyframe, or there's nothing to see here
+    _session(clips["gop2"], plan, 2, tmp_path / "s", hwaccel.CPU, seek)
+    picture, sound = (_times(tmp_path / "s" / "seg_0.ts", k) for k in "va")
+    # an aac encoder starts a frame early, no more: the piece before ends here
+    assert -0.05 < min(sound) - min(picture) < 0.03, (min(sound), min(picture))
+    whole = sound + _times(tmp_path / "s" / "seg_1.ts", "a")
+    assert max(b - a for a, b in zip(whole, whole[1:], strict=False)) < 0.03
+
+
+def test_the_sound_stays_with_the_picture_after_a_skip(tmp_path):
+    """a beep every second, made by a session from the start and by one from the middle"""
+    src = _make(tmp_path / "beep.mkv", "testsrc2=size=640x360:rate=24000/1001:duration=30[out0];"
+                "aevalsrc='if(lt(mod(t,1),0.1),sin(2*PI*1000*t),0)':s=48000:d=30[out1]", "-map", "0:v", "-map", "0:a",
+                "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+                "-c:a", "ac3")
+    plan = T.plan("h264", "ac3", quality="cast", height=360, copyable=({"h264"}, {"aac"}))
+    for name, delay in (("on", 0), ("early", -250), ("late", 250)):
+        _session(src, replace(plan, delay_ms=delay), 2, tmp_path / name, hwaccel.CPU, HLS.copy_ok(FFPROBE, src, 2))
+        at = _beeps(tmp_path / name / "seg_1.ts")
+        off = [((t - delay / 1000 + 0.5) % 1) - 0.5 for t in at]
+        assert len(at) >= 4 and max(abs(o) for o in off) < 0.04, (name, at)
+
+
+def _beeps(path):
+    log = _run([FFMPEG, "-hide_banner", "-copyts", "-i", str(path), "-vn", "-af",
+                "silencedetect=noise=-30dB:d=0.3", "-f", "null", "-"]).stderr.decode()
+    ends = [line.split("silence_end:")[1].split("|") for line in log.splitlines() if "silence_end:" in line]
+    # a whole second's pause ends in a beep. a shorter one is where the piece starts or stops
+    return [float(at) for at, pause in ends if float(pause.split(":")[1]) > 0.8]
 
 
 def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, monkeypatch):

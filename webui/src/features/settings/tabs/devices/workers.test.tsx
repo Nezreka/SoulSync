@@ -66,7 +66,7 @@ const draw = () => render(<WorkersSection opened={1} active />);
 describe('workers', () => {
   it('says what a paired worker is doing, in one line', () => {
     expect(workerLine(KITCHEN, 1_800_000_000_000)).toContain('Switched off');
-    expect(workerLine(KITCHEN, 1_800_000_000_000)).toContain('12 songs analyzed');
+    expect(workerLine(KITCHEN, 1_800_000_000_000)).toContain('12 jobs done');
     expect(workerLine({ ...KITCHEN, enabled: true }, 1_800_000_000_000)).toContain('On.');
     expect(workerLine({ ...KITCHEN, revoked: true })).toContain('Revoked');
     expect(

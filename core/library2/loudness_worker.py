@@ -82,22 +82,28 @@ def _needs_sql(a: str = "a") -> str:
             f"AND COALESCE({a}.analyzed_at, 0) < :retry_before))")
 
 
-def next_backlog_file(conn, after_id: int, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+def next_backlog_file(conn, after_id: int, now: Optional[float] = None, *,
+                      skip: Any = None) -> Optional[Dict[str, Any]]:
     """the next file past ``after_id`` with no loudness anywhere: not in its
-    tag cache, not measured. walks the primary key, so it's cheap"""
+    tag cache, not measured. walks the primary key, so it's cheap. ``skip``:
+    file ids to leave out"""
+    import json
+
     from core.loudness import TABLE
     # Probe analysis before touching the track row or parsing tags.
     # SQLite evaluates CASE lazily even when it reorders WHERE terms.
     row = conn.execute(
-        f"""SELECT f.id, f.track_id, t.album_id FROM lib2_track_files f
+        f"""SELECT f.id, f.track_id, f.path, t.album_id FROM lib2_track_files f
               LEFT JOIN {TABLE} a ON a.file_id = f.id
               CROSS JOIN lib2_tracks t ON t.id = f.track_id
              WHERE f.id > :after AND {_live_file_sql('f')}
+               AND f.id NOT IN (SELECT value FROM json_each(:skip))
                AND CASE WHEN {_needs_sql('a')} THEN
                    json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END,
                                 '$.replaygain_track_gain') IS NULL ELSE 0 END
              ORDER BY f.id LIMIT 1""",
-        {"after": int(after_id), "retry_before": (now or time.time()) - RETRY_AFTER_S}).fetchone()
+        {"after": int(after_id), "retry_before": (now or time.time()) - RETRY_AFTER_S,
+         "skip": json.dumps(sorted(int(x) for x in skip or ()))}).fetchone()
     return dict(row) if row else None
 
 
@@ -155,10 +161,55 @@ def album_files(conn, album_id: int) -> List[Dict[str, Any]]:
     return out
 
 
+def store_failure(conn, file_id: int, track_id: int, error: Any) -> None:
+    """one file's failed measurement, kept the way measure_album keeps
+    it: a 'failed' row, one more attempt, the error trimmed. does not
+    commit. the remote (Processync) path lands its failures here too,
+    so a worker's failure and a local one are the same row."""
+    from core import loudness as L
+    conn.execute(
+        f"""INSERT INTO {L.TABLE} (file_id, track_id, analyzed_at, source, attempts, error)
+            VALUES (?, ?, ?, 'failed', 1, ?)
+            ON CONFLICT(file_id) DO UPDATE SET attempts = {L.TABLE}.attempts + 1,
+                analyzed_at = excluded.analyzed_at, error = excluded.error, source = 'failed'""",
+        (int(file_id), int(track_id), time.time(), str(error)[:300]))
+
+
+# the files being measured right now, by whichever path measures them
+# here (the local worker, through measure_album): a Processync feeder
+# reads this so a song is never measured in two places at once
+_measuring: set = set()
+
+
+def busy_with() -> set:
+    """the file ids this server is measuring right now, if any"""
+    return set(_measuring)
+
+
+def busy_album() -> Optional[int]:
+    """the album this server is working through. it measures every song on it
+    that lacks one, so none of them goes to another machine meanwhile"""
+    return getattr(get_worker(), "current", None)
+
+
+def keep_own_tags(db: Any, file_id: int, local: str) -> bool:
+    """a file that carries ReplayGain its tag cache never got: its own numbers
+    are kept and nothing is measured, the way measure_album does it"""
+    from core import loudness as L
+    tagged = _own_replaygain(local)
+    if not tagged or tagged.get("track_gain") is None:
+        return False
+    with db._get_connection() as conn:
+        L.remember_tags(conn, int(file_id), tagged, L.reference_lufs())
+        conn.commit()
+    return True
+
+
 def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None,
                   measure: Optional[MeasureFn] = None, resolve: Optional[Callable] = None,
                   reference: Optional[float] = None, should_stop: Callable[[], bool] = lambda: False,
-                  pace: Callable[[], None] = lambda: None, write_tags: bool = False) -> Dict[str, int]:
+                  pace: Callable[[], None] = lambda: None, write_tags: bool = False,
+                  skip_file_ids: Optional[set] = None) -> Dict[str, int]:
     """measure what an album lacks, then give the album its album gain.
 
     ffmpeg runs with no connection held; each result is written in its own
@@ -203,6 +254,8 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
         if should_stop():
             return stats
         fid = f["file_id"]
+        if skip_file_ids and fid in skip_file_ids:
+            continue  # a paired worker holds this one: never measured twice at once
         have = known.get(fid)
         if have and have.get("track_gain") is not None:
             lufs[fid] = float(have["reference_lufs"]) - float(have["track_gain"])
@@ -229,6 +282,7 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
             if tagged.get("track_peak"):
                 peaks[fid] = tagged["track_peak"]
             continue
+        _measuring.add(fid)
         try:
             result = measure(local)
             integrated = float(result["integrated_lufs"])
@@ -237,17 +291,14 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
             return stats
         except Exception as e:  # noqa: BLE001 - kept as a failure, tried again later
             with db._get_connection() as conn:
-                conn.execute(
-                    f"""INSERT INTO {L.TABLE} (file_id, track_id, analyzed_at, source, attempts, error)
-                        VALUES (?, ?, ?, 'failed', 1, ?)
-                        ON CONFLICT(file_id) DO UPDATE SET attempts = {L.TABLE}.attempts + 1,
-                            analyzed_at = excluded.analyzed_at, error = excluded.error, source = 'failed'""",
-                    (fid, f["track_id"], time.time(), str(e)[:300]))
+                store_failure(conn, fid, f["track_id"], e)
                 conn.commit()
             stats["failed"] += 1
             logger.debug("loudness: file %s couldn't be measured: %s", fid, e)
             pace()
             continue
+        finally:
+            _measuring.discard(fid)
         with db._get_connection() as conn:
             peak = store_measurement(conn, fid, f["track_id"], integrated, tp_db, ref)
             conn.commit()
@@ -257,8 +308,22 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
         peaks[fid] = peak
         pace()
 
-    # the album's gain, once every track on it is known. a file whose tags
-    # carry an album gain keeps its own (tags first, in core.loudness)
+    stats.update(_finish_album(db, files, known, lufs, peaks, fresh, ref, write_tags))
+    return stats
+
+
+def _finish_album(db: Any, files: List[Dict[str, Any]], known: Dict[int, Any],
+                  lufs: Dict[int, float], peaks: Dict[int, float], fresh: Dict[int, int],
+                  ref: float, write_tags: bool) -> Dict[str, int]:
+    """the album tail measure_album and a remote measurement share: the
+    album's gain, once every track on it is known, and the optional
+    ReplayGain write-back. a file whose tags carry an album gain keeps
+    its own (tags first, in core.loudness)"""
+    import json
+
+    from core import loudness as L
+    stats: Dict[str, int] = {"album": 0}
+    lacking: Dict[int, int] = {}
     on_album = [f for f in files if not f.get("not_on_album")]
     album_gain = album_peak = None
     if len(on_album) > 1 and all(f["file_id"] in lufs for f in on_album):
@@ -293,6 +358,57 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
     if write_tags and (fresh or lacking):
         # after the album gain is stored: Re-tag writes what the db holds
         stats["written"] = write_through_retag(db, {**lacking, **fresh})
+    return stats
+
+
+def land_remote_measurement(db: Any, file_id: int, track_id: int, integrated: float,
+                            tp_db: float, *, reference: Optional[float] = None,
+                            write_tags: bool = False) -> Dict[str, int]:
+    """a paired worker's measurement of one file, landed exactly as a
+    local one is: store_measurement, then the same album-completion and
+    write-back tail measure_album runs (_finish_album), so the two
+    paths cannot drift. the worker's numbers carry no gains: the track
+    gain is derived here from the reference, like a local run's."""
+    from core import loudness as L
+    ref = L.reference_lufs() if reference is None else reference
+    with db._get_connection() as conn:
+        row = conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?",
+                           (int(track_id),)).fetchone()
+        album_id = int(row[0]) if row and row[0] is not None else None
+        peak = store_measurement(conn, int(file_id), int(track_id), float(integrated),
+                                 float(tp_db), ref)
+        conn.commit()
+    stats: Dict[str, int] = {"measured": 1, "album": 0}
+    if album_id is None:
+        return stats
+    with db._get_connection() as conn:
+        files = album_files(conn, album_id)
+        ids = [f["file_id"] for f in files]
+        if int(file_id) not in ids:
+            row = conn.execute(
+                "SELECT f.id, f.track_id, f.path, f.tags_json, t.duration FROM lib2_track_files f "
+                "JOIN lib2_tracks t ON t.id = f.track_id WHERE f.id = ?", (int(file_id),)).fetchone()
+            if row and row["path"]:
+                files.append({"file_id": int(row["id"]), "track_id": int(row["track_id"]),
+                              "path": row["path"],
+                              "duration_s": (row["duration"] or 0) / 1000.0,
+                              "tags_json": row["tags_json"], "not_on_album": True})
+        known = L.for_files(conn, [f["file_id"] for f in files], reference=ref)
+    lufs: Dict[int, float] = {}
+    peaks: Dict[int, float] = {}
+    for f in files:
+        fid = int(f["file_id"])
+        if fid == int(file_id):
+            lufs[fid] = float(integrated)
+            peaks[fid] = peak
+            continue
+        have = known.get(fid)
+        if have and have.get("track_gain") is not None:
+            lufs[fid] = float(have["reference_lufs"]) - float(have["track_gain"])
+            if have.get("track_peak"):
+                peaks[fid] = float(have["track_peak"])
+    stats.update(_finish_album(db, files, known, lufs, peaks,
+                                {int(file_id): int(track_id)}, ref, write_tags))
     return stats
 
 
@@ -645,13 +761,26 @@ class LoudnessWorker:
         self._wake.wait(seconds)
         self._wake.clear()
 
+    def _claimed(self) -> set:
+        """file ids a paired Processync worker holds a live loudness
+        lease on (core/workers). the same song is never measured in two
+        places at once; workers are an accelerator, never a dependency:
+        any trouble reading the claims reads as no claims."""
+        try:
+            from core.workers.store import live_claimed_file_ids
+            with self.db._get_connection() as conn:
+                return live_claimed_file_ids(conn, job_type="loudness")
+        except Exception:  # noqa: BLE001
+            return set()
+
     def _next(self):
         with self._lock:
             if self._priority:
                 return self._priority.popitem(last=False)
+        claimed = self._claimed()
         with self.db._get_connection() as conn:
             if not self._songs_walked:
-                row = next_backlog_file(conn, self._cursor)
+                row = next_backlog_file(conn, self._cursor, skip=claimed)
                 if row is not None:
                     self._cursor = int(row["id"])
                     return int(row["album_id"]), int(row["id"])
@@ -711,7 +840,8 @@ class LoudnessWorker:
                                         resolve=self._resolve,
                                         should_stop=lambda: self._stop.is_set() or self.paused,
                                         pace=lambda: self._stop.wait(BETWEEN_FILES_S),
-                                        write_tags=self._write_tags())
+                                        write_tags=self._write_tags(),
+                                        skip_file_ids=self._claimed())
                 self.current = None
                 self.stats["albums"] += 1
                 for k in ("measured", "from_tags", "failed", "written"):
@@ -755,6 +885,7 @@ def bump_track(conn, track_id: int, file_id: Optional[int]) -> None:
         logger.debug("loudness bump failed: %s", e)
 
 
-__all__ = ["LoudnessWorker", "album_files", "bump_track", "get_worker", "measure_album",
+__all__ = ["LoudnessWorker", "album_files", "bump_track", "busy_album", "busy_with", "get_worker",
+           "keep_own_tags", "land_remote_measurement", "measure_album",
            "next_album_without_gain", "next_backlog_file", "next_unwritten", "start_worker", "stored_measurement",
-           "store_measurement", "write_stored", "write_through_retag", "writes_on"]
+           "store_failure", "store_measurement", "write_stored", "write_through_retag", "writes_on"]

@@ -27,6 +27,29 @@ WINDOW_S = 300
 # before anybody knows who's asking, so it has to have an end
 MAX_BODY = 1024 * 1024
 
+# the one exception: a thumbnails job's sheet upload, one sheet a request
+# (core/workers/service.py has the same limit for a sheet). the gate reads
+# the body before it can check the signature over it, so only a key that is
+# paired gets this much read into memory (web_server's gate)
+MAX_RESULT_FILE_BODY = 32 * 1024 * 1024
+
+
+import re
+
+# the one path shape that earns the raised cap: a sheet upload to a
+# job's result-file door, nothing else. this is matched in the gate
+# before the signer is known, so a substring anywhere else in a path
+# (a heartbeat lookalike, a claim path with the words in it) must not
+# widen the cap a stranger's body is read under
+_RESULT_FILE_PATH = re.compile(r"^/api/workers/jobs/[^/]+/result-file/\d+\.jpg$")
+
+
+def body_cap(path: str) -> int:
+    """the body cap for one worker-channel path."""
+    if _RESULT_FILE_PATH.match(path or ""):
+        return MAX_RESULT_FILE_BODY
+    return MAX_BODY
+
 # what a paired worker may ask for. everything else under /api/workers is
 # the owner's: a worker switching itself on, or approving the next one, is
 # exactly what pairing doesn't give it

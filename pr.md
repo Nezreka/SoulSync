@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3105, with android app 1.0.27 and roku 0.3.27.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter from the music page to the plex updates, with the numbers below. #3004 to #3110, with android app 1.0.27 and roku 0.3.27.
 
 ## before you update
 
@@ -22,7 +22,7 @@
 - **let someone in by link, without an account.** the host makes a link or shows its code. a guest gives a name, hears the party's songs, chats and asks for songs, nothing else. turn the link off and they're out.
 - **share a playlist for as long as you like (#3066).** list only, or play from here. it shows the playlist as it is now, and new link ends the old one.
 - **follow a playlist from someone else's soulsync.** paste its link under playlists > shared. a list becomes a playlist here that refreshes every day and can get what you don't have. one that plays from the other server keeps nothing on yours.
-- **a catalog of shared playlists (#3107).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist or song, and follow it. it comes through metasync and opens with metasync's next version.
+- **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist, song, genre or your own tags, and follow it. it comes through metasync and opens with metasync's next version.
 - **invite more people** while a party is on.
 
 ## playing music
@@ -46,6 +46,7 @@
 - **subtitles come on by themselves** when it's spoken in a language that isn't yours. always and never are there too.
 - **a track you pick is kept** for that film or show, on every device.
 - **a film that plays as it is stays that way.** three minutes in, and after every skip, the rest was converted for no reason.
+- **a film or show joined halfway has its sound on a roku.** a guide show with dolby sound played silent until you picked its track again.
 - **the better picture wins.** a 1080p copy was passed over for the 720p one when only its sound had to be converted.
 
 ## anime (thanks @PapaBearDoes, #3015 to #3024)
@@ -108,7 +109,7 @@
 
 - **an ai client can look after your library over mcp (#3086, thanks @nick2000713).** find out what went wrong, run a check on one album, take a change back, search for a file and pick the hit, or change a setting. it needs an admin key, says what it would do before it does it, never sees a password or a key, and can't delete a file unless you switch that on.
 - **your own key for your own lists (#3064).** a member's api key shows and changes their own wishlist and watchlist, so an app doesn't need an admin's.
-- **another computer can do the song analysis (#3093).** settings > devices > workers is where it's paired. the program for that computer isn't out yet.
+- **another computer can do the heavy work (#3093, #3108).** song analysis, loudness, intros and credits, and preview thumbnails. run [processync](https://github.com/Nezreka/processync) on it and pair it in settings > devices > workers. it works while nobody uses that computer, and every kind of work has its own switch.
 
 ## settings and signing in
 
@@ -136,6 +137,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **the first page** loads 384 kb less. the guides come when you open help.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
+- **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
 - **playlists on the web** only redraw the row that changed (#3102), and a cover that several devices ask for at once is made once.
 
 **the guide and music channels**

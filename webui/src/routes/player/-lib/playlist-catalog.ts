@@ -21,6 +21,10 @@ export interface CatalogEntry {
   owner_name: string;
   server_name: string;
   mode: 'mirror' | 'stream';
+  /** the publisher's genres, tallied from the songs: at most 3 */
+  genres: string[];
+  /** the publisher's own freeform tags: at most 8, lowercased */
+  user_tags: string[];
   track_count: number;
   tracks: CatalogTrack[];
   share_url: string;
@@ -39,10 +43,12 @@ export interface CatalogSearch {
   error?: string | null;
 }
 
-export const searchCatalog = async (q: string) =>
-  readJson(apiClient.get('playlist-catalog/search', { searchParams: { q } })).then(
-    (d) => d as unknown as CatalogSearch,
-  );
+export const searchCatalog = async (q: string, genre = '', tag = '') =>
+  readJson(
+    apiClient.get('playlist-catalog/search', {
+      searchParams: { q, ...(genre ? { genre } : {}), ...(tag ? { tag } : {}) },
+    }),
+  ).then((d) => d as unknown as CatalogSearch);
 
 /** "3:25" from milliseconds */
 export function durationWords(ms: number): string {

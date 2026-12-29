@@ -404,6 +404,10 @@ def cancel(library, job_id: str) -> dict | None:
         row = store.get_job(job_id)
         if row is None:
             return None
+        if row["state"] == "running":
+            # Resume can register a worker after our live check but before
+            # this read. Recheck the live map so it receives the cancel.
+            continue
         if row["state"] not in ("paused", "interrupted"):
             break
         if store.transition(job_id, ("paused", "interrupted"), state="cancelled", phase="Cancelled",

@@ -179,9 +179,9 @@ class GamesLibrary:
                 return []
         hits = self.db.search_games(query, system_id=system_id)
         wish_map = self.db.wishlist_map_for_games([hit["id"] for hit in hits])
+        art = self.db.card_art(hit["id"] for hit in hits)
         for hit in hits:
-            boxart = self.db.art_for(hit["id"], "boxart")
-            hit["boxart_path"] = boxart["local_path"] if boxart else None
+            hit["boxart_path"] = art.get(hit["id"], {}).get("boxart")
             wish = wish_map.get(hit["id"])
             hit["wishlisted"] = wish is not None
             hit["wishlist_id"] = wish["wishlist_id"] if wish else None
@@ -227,6 +227,8 @@ class GamesLibrary:
 
         matched_ids = [v["game_id"] for v in local_by_igdb.values()]
         wish_map = self.db.wishlist_map_for_games(matched_ids) if matched_ids else {}
+        progress = self.db.catalog_match_progress(matched_ids)
+        pending = []
 
         out: list[dict] = []
         for hit in raw_hits:
@@ -246,12 +248,13 @@ class GamesLibrary:
             owned = False
             roms_owned = 0
             roms_total = 0
-            if catalog_game_id is not None:
-                detail = self.game_detail(catalog_game_id)
-                if detail is not None:
-                    owned = bool(detail.get("owned"))
-                    roms_owned = int(detail.get("roms_owned") or 0)
-                    roms_total = int(detail.get("roms_total") or 0)
+            match = progress.get(catalog_game_id)
+            if match:
+                roms_total = match["roms_total"]
+                roms_owned = match["roms_owned"]
+                owned = roms_total > 0 and roms_owned >= roms_total
+                if owned and match["enrichment_state"] in (None, "", "pending"):
+                    pending.append(match["first_id"])
             wish = wish_map.get(catalog_game_id) if catalog_game_id is not None else None
 
             out.append({
@@ -287,6 +290,8 @@ class GamesLibrary:
                 "wishlisted": wish is not None,
                 "wishlist_id": wish["wishlist_id"] if wish else None,
             })
+        if pending and self._enrichment_available():
+            self._queue_auto_enrich(pending, limit=None)
         return out
 
     def search_igdb(
@@ -1891,11 +1896,12 @@ class GamesLibrary:
         systems = []
         totals = {"games": 0, "owned_games": 0, "partial_games": 0, "roms": 0}
         every = self.db.all_system_stats()
+        rom_counts = self.db.catalog_rom_counts()
         for system in self.db.list_systems():
-            counts = self.db.catalog_counts(system["id"])
+            roms = rom_counts.get(system["id"], 0)
             stats = every.get(system["id"]) or {"games": 0, "owned_games": 0, "partial_games": 0}
             games = stats["games"]
-            if games == 0 and stats["owned_games"] == 0 and counts["roms"] == 0:
+            if games == 0 and stats["owned_games"] == 0 and roms == 0:
                 # Skip systems that exist only to anchor wishlist-only IGDB stubs.
                 continue
             systems.append({
@@ -1903,13 +1909,13 @@ class GamesLibrary:
                 "name": system["name"],
                 "dat_source": system["dat_source"],
                 "games": games,
-                "roms": counts["roms"],
+                "roms": roms,
                 "owned_games": stats["owned_games"],
                 "partial_games": stats["partial_games"],
                 "completeness": round(stats["owned_games"] / games, 4) if games else 0.0,
             })
             totals["games"] += games
-            totals["roms"] += counts["roms"]
+            totals["roms"] += roms
             totals["owned_games"] += stats["owned_games"]
             totals["partial_games"] += stats["partial_games"]
         totals["completeness"] = (
@@ -1960,7 +1966,6 @@ class GamesLibrary:
             _DISCS_TOTAL_SQL,
             _IS_OWNED_SQL,
             _ONE_ROW_PER_SET,
-            _ROMS_OWNED_SQL,
             _ROMS_TOTAL_SQL,
         )
 
@@ -1979,7 +1984,6 @@ class GamesLibrary:
                 "m.max_players_offline, m.max_players_online, "
                 "m.coop, m.splitscreen, m.cover_url, "
                 f"{_ROMS_TOTAL_SQL} AS roms_total, "
-                f"{_ROMS_OWNED_SQL} AS roms_owned, "
                 f"{_DISCS_TOTAL_SQL} AS disc_count, "
                 "(CASE WHEN g.disc_set IS NULL THEN (SELECT MAX(o.imported_at) FROM game_roms r "
                 " JOIN game_owned_files o ON o.rom_id = r.id WHERE r.game_id = g.id) "
@@ -2017,7 +2021,8 @@ class GamesLibrary:
         rows.sort(key=lambda r: (r["imported_at"] is not None, str(r["imported_at"] or "")), reverse=True)
 
         play = self.db.play_seconds(pid)
-        favorites = set(self.db.favorite_ids(pid))
+        favorite_ids = self.db.favorite_ids(pid)
+        favorites = set(favorite_ids)
         games: list[dict[str, Any]] = []
         owned_ids: set[int] = set()
         system_counts: dict[str, dict[str, Any]] = {}
@@ -2072,7 +2077,8 @@ class GamesLibrary:
                 "cover_url": r["cover_url"],
                 "boxart_path": r["boxart_path"],
                 "backdrop_path": r["backdrop_path"],
-                "roms_owned": int(r["roms_owned"]),
+                # The query only returns complete sets.
+                "roms_owned": int(r["roms_total"]),
                 "roms_total": int(r["roms_total"]),
                 "imported_at": r["imported_at"],
                 "has_sram": bool(r["has_sram"]),
@@ -2107,7 +2113,7 @@ class GamesLibrary:
             "missing": list(setup["missing"]),
             "profile_id": pid,
             "games": games,
-            "favorites": [i for i in self.db.favorite_ids(pid) if i in owned_ids],
+            "favorites": [i for i in favorite_ids if i in owned_ids],
             "systems": systems_sorted,
             "continue_playing": continue_playing,
             "live_sessions": live_sessions,
@@ -2164,9 +2170,9 @@ class GamesLibrary:
         # queued only when there's a provider to enrich with: marked queued
         # before that check, a game seen before IGDB was set up never was
         can_enrich = self._enrichment_available()
+        art = self.db.card_art(item["id"] for item in items)
         for item in items:
-            boxart = self.db.art_for(item["id"], "boxart")
-            item["boxart_path"] = boxart["local_path"] if boxart else None
+            item["boxart_path"] = art.get(item["id"], {}).get("boxart")
             wish = wish_map.get(item["id"])
             item["wishlisted"] = wish is not None
             item["wishlist_id"] = wish["wishlist_id"] if wish else None
@@ -2229,6 +2235,10 @@ class GamesLibrary:
             group["size"] += int(row.get("size") or 0)
             group["files"] += 1
             group["_units"].setdefault(unit, set()).add(int(row["game_id"]))
+        art = self.db.card_art(
+            (gid for group in groups.values() for ids in group["_units"].values() for gid in ids),
+            fallbacks=True,
+        )
         out = []
         for group in groups.values():
             units = group.pop("_units")
@@ -2238,22 +2248,17 @@ class GamesLibrary:
             game_ids.remove(group["game_id"])
             game_ids.insert(0, group["game_id"])
             group["boxart_path"] = group["snap_path"] = group["cover_url"] = None
-            for gid in game_ids:
-                boxart = self.db.art_for(gid, "boxart")
-                if boxart is not None:
-                    group["boxart_path"] = boxart["local_path"]
+            cards = [art.get(gid, {}) for gid in game_ids]
+            for card in cards:
+                if "boxart" in card:
+                    group["boxart_path"] = card["boxart"]
                     break
             if group["boxart_path"] is None:
-                for gid in game_ids:
-                    cover = (self.db.get_metadata(gid) or {}).get("cover_url")
-                    if cover:
-                        group["cover_url"] = cover
-                        break
+                group["cover_url"] = next((c["cover_url"] for c in cards if c.get("cover_url")), None)
             if group["boxart_path"] is None and group["cover_url"] is None:
-                for gid in game_ids:
-                    snap = self.db.art_for(gid, "title_screen") or self.db.art_for(gid, "screenshot")
-                    if snap is not None:
-                        group["snap_path"] = snap["local_path"]
+                for card in cards:
+                    if "title_screen" in card or "screenshot" in card:
+                        group["snap_path"] = card.get("title_screen", card.get("screenshot"))
                         break
             out.append(group)
         return out
@@ -2331,18 +2336,15 @@ class GamesLibrary:
         is_set = len(discs) > 1
         roms = []
         disc_rows = []
+        files = self.db.roms_with_files([d["id"] for d in discs])
         for disc in discs:
-            filed = True
-            any_rom = False
-            for rom in self.db.roms_for_game(int(disc["id"])):
-                any_rom = True
-                owned_file = self.db.owned_file_for_rom(rom["id"])
-                filed = filed and owned_file is not None
-                roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file,
-                             "disc_number": int(disc["disc_number"] or 0)})
+            disc_roms = files.get(disc["id"], [])
+            for rom in disc_roms:
+                rom["disc_number"] = int(disc["disc_number"] or 0)
+                roms.append(rom)
             if is_set:
                 disc_rows.append({"number": int(disc["disc_number"] or 0), "game_id": int(disc["id"]),
-                                  "name": disc["name"], "owned": bool(any_rom and self.db.disc_is_owned(int(disc["id"])))})
+                                  "name": disc["name"], "owned": bool(disc_roms and self.db.disc_is_owned(int(disc["id"])))})
         # owned by the library's rule (a set's discs, one of a cart's byte
         # orders): this counted every rom, so GoldenEye filed as .z64 was in
         # the library and "not in library" here, with no Play button

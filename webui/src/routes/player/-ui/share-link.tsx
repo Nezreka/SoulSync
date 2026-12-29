@@ -8,7 +8,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { refusalText } from '@/app/api-client';
 
@@ -16,6 +16,7 @@ import {
   createShareLink,
   endShareLink,
   setCatalogPublished,
+  setCatalogUserTags,
   type ShareLink,
   type NewShareLink,
   type ShareLinkAsk,
@@ -209,6 +210,9 @@ function ShareLinkSheet({ ask, onClose }: { ask: ShareLinkAsk; onClose: () => vo
 function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLink }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  // a tag save and the publish toggle both rewrite the catalog row: while
+  // either is in flight the other waits, so neither can land on a stale copy
+  const [tagsPending, setTagsPending] = useState(false);
   const published = Boolean(link.catalog?.published);
   const toggle = useMutation({
     mutationFn: (on: boolean) => setCatalogPublished(playlistId, on),
@@ -228,7 +232,7 @@ function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLi
         <input
           type="checkbox"
           checked={toggle.isPending ? toggle.variables : published}
-          disabled={toggle.isPending}
+          disabled={toggle.isPending || tagsPending}
           onChange={(e) => toggle.mutate(e.target.checked)}
         />
         <span>
@@ -250,6 +254,114 @@ function CatalogToggle({ playlistId, link }: { playlistId: number; link: ShareLi
         <p className={c.warn} role="status">
           {published ? `It isn't in the catalog yet: ` : `It may still be in the catalog: `}
           {problem}. SoulSync tries again every day.
+        </p>
+      ) : null}
+      <CatalogTags
+        playlistId={playlistId}
+        tags={link.catalog?.user_tags ?? []}
+        busy={toggle.isPending}
+        onPendingChange={setTagsPending}
+      />
+    </div>
+  );
+}
+
+/** the maker's own tags for the catalog: people browse by these */
+function CatalogTags({
+  playlistId,
+  tags,
+  busy = false,
+  onPendingChange,
+}: {
+  playlistId: number;
+  tags: string[];
+  /** the publish toggle is mid-save: no tag save may start either */
+  busy?: boolean;
+  onPendingChange?: (pending: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (next: string[]) => setCatalogUserTags(playlistId, next),
+    onSuccess: () => {
+      setError(null);
+      // pending until the list has them: a tag added before that was built on
+      // the old ones and took the last one out again
+      return queryClient.invalidateQueries({ queryKey: shareLinksQuery().queryKey });
+    },
+    onError: async (e) => {
+      setError(await refusalText(e, "Couldn't save the tags."));
+    },
+  });
+  useEffect(() => {
+    onPendingChange?.(save.isPending);
+  }, [save.isPending, onPendingChange]);
+  const add = () => {
+    // a save is already in flight: it was built from the tags as they
+    // stand, and the server overwrites with what it's sent, so adding
+    // from this same stale copy now would silently lose a tag
+    if (save.isPending || busy) return;
+    const tag = draft.trim().toLowerCase();
+    if (!tag) return;
+    if (tags.includes(tag)) setDraft('');
+    // one that's refused stays, to be shortened
+    else save.mutate([...tags, tag], { onSuccess: () => setDraft('') });
+  };
+  return (
+    <div className={c.catalogTags}>
+      <span className={c.catalogTagsLabel}>
+        Your tags for the catalog
+        <small>People can browse the catalog by these. Up to 8 tags, 24 characters each.</small>
+      </span>
+      {tags.length ? (
+        <span className={c.catalogTagChips}>
+          {tags.map((tag) => (
+            <span key={tag} className={c.catalogTag}>
+              {tag}
+              <button
+                type="button"
+                aria-label={`Remove tag ${tag}`}
+                disabled={save.isPending || busy}
+                onClick={() => save.mutate(tags.filter((t) => t !== tag))}
+                data-nav
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </span>
+      ) : null}
+      <span className={c.catalogTagAdd}>
+        <input
+          className={c.catalogTagInput}
+          type="text"
+          value={draft}
+          // not disabled: that took the cursor out after every tag
+          readOnly={save.isPending || busy}
+          placeholder="workout, christmas, break-up…"
+          aria-label="Add a tag"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className={c.catalogTagBtn}
+          disabled={save.isPending || busy || !draft.trim()}
+          onClick={add}
+          data-nav
+        >
+          Add tag
+        </button>
+      </span>
+      {error ? (
+        <p className={c.warn} role="alert">
+          {error}
         </p>
       ) : null}
     </div>
