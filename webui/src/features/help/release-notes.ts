@@ -115,6 +115,7 @@ export const RELEASES: Release[] = [
       'Import a hundred playlist files at once, or a zip of them, or drop them into a watched folder that takes them in one by one (#3156). Exports from Exportify, TuneMyMusic and Soundiiz find the exact songs.',
       "When Spotify, Tidal, Qobuz or Deezer doesn't answer, you see your last playlists with the reason instead of an empty page (#3157, #3158).",
       'Not downloaded goes away on a playlist as soon as the song arrives (#3155), and lyric timing is saved beside its own song, thanks to @alex00010 (#3154).',
+      'Clean up what older imports left in the import folder: SoulSync shows which songs your library has, and only what you tick goes (#3159).',
       'Delete in Review only ever takes its own file, thanks to @Aarpit688 (#3030), approving a song you have by now asks which copy stays (#3040), and hearting an album puts its songs on the Wishlist right away.',
       'Delete all in Quarantine opens its dialog right away and counts in it (#3104), and the attempts at a song hang under it with their covers in line (#3105), thanks to @lozog.',
       'Tags: guests and names with brackets or a dot between them are read right, thanks to @dchaudhari7177 (#3033, #3038, #3041, #3042), right MusicBrainz IDs stay, thanks to @lucifer-135 (#3032), the BPM is the real one, thanks to @zuromu (#3034), and an album from a scan has its year, thanks to @ds1s1s1 (#3099).',
