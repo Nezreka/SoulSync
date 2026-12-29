@@ -21,6 +21,7 @@ import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
 import { findMissing, forgetMissing } from '../-lib/missing-songs';
+import { placeOnTheWay } from '../-lib/places-saved';
 import { isFollowedSong } from '../-lib/playlist-follows';
 import { progressPayload } from '../-lib/progress';
 import { moreLike } from '../-lib/radio';
@@ -273,13 +274,15 @@ async function transcodeStart(url: string, t: number): Promise<{ start: number; 
 
 /** into the credits: it counts as watched (fire and forget) */
 function watched(item: PlayItem) {
-  void fetch(appURL('/api/player/watched'), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ item_type: item.type, item_id: item.id }),
-    keepalive: true,
-    credentials: 'same-origin',
-  }).catch(() => undefined);
+  placeOnTheWay(
+    fetch(appURL('/api/player/watched'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ item_type: item.type, item_id: item.id }),
+      keepalive: true,
+      credentials: 'same-origin',
+    }),
+  );
 }
 
 /** fire and forget, and still sent when the page is closing (keepalive) */
@@ -294,27 +297,30 @@ function save(item: PlayItem, position: number, duration: number | null, finishe
     parent_title: item.parentTitle,
   };
   if (finished) {
-    void fetch(appURL('/api/player/progress/finish'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ item_type: item.type, item_id: item.id, meta }),
-      keepalive: true,
-      credentials: 'same-origin',
-    })
-      // saved as finished: now "rate it?" can ask (the server checks it was)
-      .then((res) => res.ok && announceFinished(item, []))
-      .catch(() => undefined);
+    placeOnTheWay(
+      fetch(appURL('/api/player/progress/finish'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ item_type: item.type, item_id: item.id, meta }),
+        keepalive: true,
+        credentials: 'same-origin',
+      })
+        // saved as finished: now "rate it?" can ask (the server checks it was)
+        .then((res) => res.ok && announceFinished(item, [])),
+    );
     return;
   }
   const payload = progressPayload(item.type, item.id, position, duration, meta);
   if (!payload) return;
-  void fetch(appURL('/api/player/progress'), {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-    keepalive: true,
-    credentials: 'same-origin',
-  }).catch(() => undefined);
+  placeOnTheWay(
+    fetch(appURL('/api/player/progress'), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true,
+      credentials: 'same-origin',
+    }),
+  );
 }
 
 const store = {

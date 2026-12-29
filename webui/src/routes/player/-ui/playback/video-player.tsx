@@ -21,6 +21,7 @@ import type { PlayerState } from '../../-engine/engine';
 
 import { current, nextIndex } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
+import { placesSaved, usePagesCatchUp } from '../../-lib/places-saved';
 import { NextIcon, PauseIcon, PlayIcon } from '../icons';
 import { ReportIssueButton } from '../report-issue';
 import { MomentsLayer, ReactButton, SendMomentButton, useMomentsFor } from '../social/moments';
@@ -524,8 +525,12 @@ export function VideoPlayer() {
   const queryClient = useQueryClient();
   // marked watched: the pages showing it (badges, continue watching) catch up
   useEffect(() => {
-    if (state.watchedKey) void queryClient.invalidateQueries({ queryKey: ['player'] });
+    if (state.watchedKey)
+      void placesSaved().then(() => queryClient.invalidateQueries({ queryKey: ['player'] }));
   }, [state.watchedKey, queryClient]);
+  // closed, made small, or on to the next one: the page under it asks again
+  const covering = open && state.kind === 'video' ? state.item : null;
+  usePagesCatchUp(covering ? `${covering.type}:${covering.id}` : null);
   if (state.kind !== 'video' || !current(state.queue)) return null;
   return inPlayer(
     open ? (
