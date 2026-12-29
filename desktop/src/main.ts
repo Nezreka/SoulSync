@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { type Ask, type Server, find, fingerprintOf, reach } from './address';
-import { type Bundle, bundleFrom, dropOthers, fetchPictures, serverPlaces, toFetch } from './bundle';
+import { type Bundle, bundleFrom, dropOthers, fetchPictures, serverPlaces, toFetch, toFetchLater } from './bundle';
 import { Discord, type Song as DiscordSong, Status } from './discord';
 import { Certificates, keys, openings, originOf, permissions, quitting, stays } from './pages';
 import { type Folders, LocalServer, lanAddress } from './server';
@@ -366,6 +366,7 @@ function state() {
     here: {
       possible: !!what,
       size: what ? toFetch(what, programs()) : 0,
+      later: what ? toFetchLater(what, programs()) : 0,
       on: value.here.on,
       share: value.here.share,
       address: value.here.share && here.running ? lanAddress(value.here.port) : null,

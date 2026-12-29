@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 
-import { type Bundle, type Part, type Step, bundleFrom, dropOthers, fetchPictures, serverPlaces, toFetch } from '../src/bundle';
+import { type Bundle, type Part, type Step, bundleFrom, dropOthers, fetchPictures, serverPlaces, toFetch, toFetchLater } from '../src/bundle';
 import { Discord, Status, activity, frame, places } from '../src/discord';
 import { environment, firstSettings, isFree, lanAddress, portNear } from '../src/server';
 import { Store, clean } from '../src/store';
@@ -96,6 +96,8 @@ test('every part is fetched once, goes on after a cut, and only what changed com
   const [python, soulsync] = info.parts as [Part, Part, Part];
   const all = python.size + soulsync.size;
   assert.equal(toFetch(info, root), all);
+  // the pictures come once soulsync runs, and the first page says so
+  assert.equal(toFetchLater(info, root), info.parts[2]?.size);
   const steps: Step[] = [];
   const go = (what = info) => serverPlaces(what, root, (at) => steps.push(at), going());
   state.cut = 250_000;

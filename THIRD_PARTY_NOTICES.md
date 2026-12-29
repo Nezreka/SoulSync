@@ -26,3 +26,13 @@ The consoles on the remote play cards, in `webui/static/img/consoles/photo/`, tr
 ## MilkDrop visuals
 
 The MilkDrop visual in the players is drawn by [Butterchurn](https://github.com/jberg/butterchurn), with presets from [butterchurn-presets](https://github.com/jberg/butterchurn-presets), both by Jordan Berg and under the MIT license. The presets were made by the MilkDrop community; each one's name says by whom. MilkDrop itself is by Ryan Geiss.
+
+## What the desktop app brings along
+
+The app for your computer (`desktop/`) is SoulSync's own code, MIT like the rest. When it runs a server, it fetches these programs with it. They stay programs of their own that SoulSync starts:
+
+- [FFmpeg](https://ffmpeg.org), under the GNU General Public License v3.0. The builds are from [BtbN](https://github.com/BtbN/FFmpeg-Builds) (Windows, Linux) and [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) (Mac). Its licence and where its source is lie beside it.
+- [Python](https://www.python.org), under the PSF licence, as packed by [python-build-standalone](https://github.com/astral-sh/python-build-standalone), with the libraries of `requirements.txt`. Each one's licence is in its own folder.
+- [Deno](https://github.com/denoland/deno), MIT, which yt-dlp needs for YouTube.
+
+The window is [Electron](https://github.com/electron/electron), MIT. The licences of Chromium's parts are in `LICENSES.chromium.html` beside the app.

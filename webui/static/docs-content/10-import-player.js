@@ -436,7 +436,7 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 Get it from the [newest release](https://github.com/Nezreka/SoulSync/releases/latest): \`SoulSync-…-win-x64.exe\`, \`-mac-arm64.dmg\` (Apple silicon), or \`-linux-x86_64.AppImage\` and \`.deb\`. On its first start it asks one thing:
 
 - **Open my server.** Type the address you open SoulSync with. The app remembers that server by its own key, so it can have an address at home and one away and never opens somebody else's.
-- **Run it on this computer.** No Docker and no Python to install. The app fetches the server once (about 300 MB), starts it with itself and ends it with itself. Your music goes into **Music/SoulSync**, everything else into the app's own folder.
+- **Run it on this computer.** No Docker and no Python to install. The app fetches the server once (250 to 400 MB before the first start and 210 MB of pictures after it; an update only brings what changed), starts it with itself and ends it with itself. Your music goes into **Music/SoulSync**, everything else into the app's own folder.
 
 **Beside the clock.** Close the window and it plays on. A click on the icon opens a small player: the song, its buttons, what comes next, and a search over your library that plays right away. On Windows the taskbar has the buttons too, and the keyboard's media keys work everywhere.
 

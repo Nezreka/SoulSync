@@ -64,6 +64,12 @@ export function toFetch(bundle: Bundle, root: string): number {
   return bundle.parts.filter((it) => it.name !== 'pictures' && !isHere(it, root)).reduce((sum, it) => sum + it.size, 0);
 }
 
+/** what comes after that, while soulsync already runs */
+export function toFetchLater(bundle: Bundle, root: string): number {
+  const it = part(bundle, 'pictures');
+  return isHere(it, root) ? 0 : it.size;
+}
+
 async function sumOf(file: string): Promise<string> {
   const sum = createHash('sha256');
   await pipeline(createReadStream(file), sum);

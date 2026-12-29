@@ -66,6 +66,9 @@ FILES = {
                    "8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa"),
         "ffprobe": (FFMPEG_MAC.format("ffprobe", "arm64"),
                     "d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be"),
+        # the two others have theirs in the archive
+        "licence": ("https://raw.githubusercontent.com/FFmpeg/FFmpeg/n6.1.1/COPYING.GPLv3",
+                    "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"),
         "deno": (DENO.format("aarch64-apple-darwin"),
                  "ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85"),
     },
@@ -166,6 +169,8 @@ def tools(files: dict, cache: Path, stage: Path) -> None:
         for name in ("ffmpeg", "ffprobe"):
             with gzip.open(fetch(files[name], cache)) as f:
                 put(f, stage / "bin" / name, True)
+        with fetch(files["licence"], cache).open("rb") as f:
+            put(f, stage / "bin" / "ffmpeg-LICENSE.txt")
     (stage / "bin" / "ffmpeg-SOURCE.txt").write_text(
         "FFmpeg is free software under the GPL, a program of its own that SoulSync calls.\n"
         f"This copy: {files['ffmpeg'][0]}\nIts source: https://ffmpeg.org/download.html and the\n"
