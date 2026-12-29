@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FriendServer, FriendShare } from './friend-servers.api';
 
-import { FriendShareDialog, shareLine } from './friend-share';
+import { FriendShareDialog, shareLine, musicLine } from './friend-share';
 
 const ALEX = { id: 3, name: "Alex's place", state: 'linked', online: true } as FriendServer;
 const SHARE: FriendShare = {
@@ -18,12 +18,14 @@ const SHARE: FriendShare = {
 
 let share: FriendShare;
 let theirs: [number, unknown];
+let music: Record<string, unknown>;
 let sent: Record<string, unknown>;
 
 beforeEach(() => {
   share = { ...SHARE };
   theirs = [200, { success: true, copies: 'ask', kinds: ['movie'], auto: false }];
   sent = {};
+  music = { on: false, songs: 0, checked_at: null, note: null };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -45,7 +47,9 @@ beforeEach(() => {
             ? [200, { success: true, total_kbps: 12_000, at_once: 3 }]
             : path === '/3/copies'
               ? theirs
-              : [200, { success: true }];
+              : path === '/3/music'
+                ? [200, { success: true, ...music }]
+                : [200, { success: true }];
       return new Response(JSON.stringify(body), { status: status as number });
     }),
   );
@@ -55,6 +59,32 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const draw = () => render(<FriendShareDialog f={ALEX} onClose={() => {}} />);
+
+describe('their music in our library', () => {
+  it('is off until ticked, and saved only when changed', async () => {
+    draw();
+    const box = await screen.findByRole('checkbox', { name: /Show their music in our library/ });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(sent['/3/music']).toEqual({ on: true }));
+  });
+
+  it('says how far it is, and why there is nothing', async () => {
+    music = { on: true, songs: 1204, checked_at: 1, note: null };
+    draw();
+    expect(await screen.findByText('1,204 songs on their list.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(sent['/3/share']).toBeDefined());
+    expect(sent['/3/music']).toBeUndefined();
+    expect(musicLine('Alex', { on: true, songs: 0, checked_at: 1, note: 'old' })).toBe(
+      'Alex needs to update SoulSync first.',
+    );
+    expect(musicLine('Alex', { on: true, songs: 0, checked_at: null, note: null })).toMatch(
+      /Reading their songs/,
+    );
+  });
+});
 
 describe('copies in the sharing window', () => {
   it('is off until picked, and shows limits only then', async () => {

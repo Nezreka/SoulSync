@@ -2204,7 +2204,23 @@ def player_playlist(playlist_id):
         return _failed("playlist", "Couldn't load that playlist.")
     if out is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
-    return jsonify({"success": True, "playlist": out})
+    return jsonify({"success": True, "playlist": _at_friends(pid, out)})
+
+
+def _at_friends(pid, playlist):
+    """the songs that aren't here and are at a friend's, whose music is in the
+    lists here, say so (core/friends/merged.py)"""
+    from core.friends import merged
+    from core.player.sources.music import hides_explicit
+    try:
+        away = [s for s in playlist["songs"] if s.get("unplayable") == "missing"]
+        friends = merged.friends_for(get_database(), pid) if away else []
+        if friends:
+            with get_database()._get_connection() as conn:
+                merged.mark(conn, friends, away, clean=hides_explicit())
+    except Exception:  # noqa: BLE001 - the playlist is what was asked for
+        logger.exception("couldn't look for a playlist's songs at the friends")
+    return playlist
 
 
 # ── discovery playlists (what discover made for this profile) ────────────
@@ -2245,7 +2261,7 @@ def player_discover_playlist(key):
         return _failed("discover playlist", "Couldn't load that mix.")
     if out is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
-    return jsonify({"success": True, "playlist": out})
+    return jsonify({"success": True, "playlist": _at_friends(pid, out)})
 
 
 @bp.route("/api/player/discover-playlists/<key>/get", methods=["POST"])

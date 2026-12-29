@@ -1683,6 +1683,37 @@
 }
 
 /* another copy is 4K: a small tag on the art's top corner */
+/* the friend a card's music is at. a round card (an artist) has no corner */
+.cardFrom {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--u) * 0.45);
+  left: calc(var(--u) * 0.45);
+  max-width: calc(100% - var(--u) * 0.9);
+  overflow: hidden;
+  padding: calc(var(--u) * 0.22) calc(var(--u) * 0.5);
+  border-radius: var(--radius-pill);
+  background: var(--black-a75);
+  box-shadow: inset 0 0 0 1px var(--line-a25);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.66);
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardFrom[data-away] {
+  color: var(--pl-text-3);
+}
+
+[data-round='true'] .cardFrom {
+  top: auto;
+  bottom: calc(var(--u) * 0.45);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .cardChip {
   position: absolute;
   z-index: 1;

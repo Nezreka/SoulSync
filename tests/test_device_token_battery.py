@@ -34,6 +34,10 @@ OPTED_IN = {
     "friend_place.my_friends": A.PLAYBACK,
     "friend_place.visit": A.PLAYBACK,
     "friend_place.shared_here": A.PLAYBACK,
+    "friend_place.shared_songs": A.PLAYBACK,
+    "lib2_friend_album": A.PLAYBACK,
+    "lib2_friend_artist": A.PLAYBACK,
+    "lib2_artist_at_friends": A.PLAYBACK,
     # the apps' screensaver web view (its static files: /static/dist and
     # /static/screensaver only, see test_the_screensaver_page_loads_whole)
     "screensaver_embed": A.PLAYBACK,

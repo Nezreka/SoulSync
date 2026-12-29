@@ -16,7 +16,9 @@ import { appURL } from '@/platform/url-base';
 import type { Playable } from '../-engine/engine';
 import type { PlayItem } from '../-engine/types';
 
+import { wantedKbps } from '../-engine/song-size';
 import { playerSettingsQuery, type PlayerSettings } from '../-player.api';
+import { friendNameOf, friendSongOf } from './merged-friends';
 import { followedSong, isFollowedSong } from './playlist-follows';
 
 /** the server gives up before this, and the queue moves on */
@@ -37,8 +39,12 @@ class NotToBeHad extends Error {}
 
 async function look(item: PlayItem): Promise<Playable> {
   if (isFollowedSong(item.id)) return followedSong(item);
+  const friend = friendSongOf(item.id);
   const res = await apiClient.post('player/music/missing', {
     json: {
+      ...(friend ? { friend } : {}),
+      // a friend's upload is slower than your own network
+      ...(wantedKbps() ? { kbps: wantedKbps() } : {}),
       title: item.title,
       artist: item.subtitle ?? '',
       album: item.parentTitle ?? '',
@@ -53,6 +59,8 @@ async function look(item: PlayItem): Promise<Playable> {
     clip?: boolean;
     seconds?: number | null;
     service?: string;
+    mime?: string;
+    loudness?: Playable['loudness'];
   };
   if (!body.success || !body.url) throw new NotToBeHad(`${item.title} isn't in your library`);
   return {
@@ -61,6 +69,8 @@ async function look(item: PlayItem): Promise<Playable> {
     via: 'online',
     clip: !!body.clip,
     service: body.service,
+    ...(body.mime ? { mime: body.mime } : {}),
+    ...(body.loudness ? { loudness: body.loudness } : {}),
   };
 }
 
@@ -107,8 +117,10 @@ export function itemLine(item: PlayItem, clip = false): string {
     ? '30 s clip'
     : isFollowedSong(item.id)
       ? 'From a shared playlist'
-      : item.missing
-        ? 'Not in your library'
-        : null;
+      : friendSongOf(item.id)
+        ? `At ${friendNameOf(item.id)}`
+        : item.missing
+          ? 'Not in your library'
+          : null;
   return [item.subtitle, from].filter(Boolean).join(' · ');
 }

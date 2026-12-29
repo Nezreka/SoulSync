@@ -8,6 +8,7 @@ import type { PlayItem } from '../-engine/types';
 import type { PlaylistDetail, PlaylistSong, PlaylistSummary, SongRef } from '../-player.api';
 
 import { albumArtwork, remoteImage } from './images';
+import { friendSongId } from './merged-friends';
 import { missingItemId } from './missing-songs';
 
 /** what a queue needs of a song: a playlist's, or a discovery playlist's */
@@ -21,12 +22,13 @@ export type PlayableSong = Pick<
   | 'image_url'
   | 'track_id'
   | 'unplayable'
+  | 'friend'
 >;
 
 /** a song goes in a queue: it's in the library, or (``missing``) found online when it plays.
  *  one hidden for this profile never does */
 export function songPlays(x: PlayableSong, missing: boolean): boolean {
-  if (x.track_id !== null) return true;
+  if (x.track_id !== null || x.friend) return true;
   return missing && x.unplayable === 'missing' && !!x.title && !!x.artist;
 }
 
@@ -42,7 +44,12 @@ export function playlistItems(
     .map((x) => ({
       type: 'track' as const,
       ...(x.track_id === null
-        ? { id: missingItemId(x.title, x.artist), missing: true }
+        ? {
+            id: x.friend
+              ? friendSongId(x.friend.id, x.friend.song)
+              : missingItemId(x.title, x.artist),
+            missing: true,
+          }
         : { id: String(x.track_id) }),
       title: x.title,
       subtitle: x.artist || undefined,

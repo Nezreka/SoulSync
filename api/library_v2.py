@@ -1750,6 +1750,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        if request.args.get("friends"):
+            return _with_friends("albums", limit, "title", lambda conn, search, sort, at: Q.list_albums(
+                conn, search=search, sort=sort, page=at, limit=limit))
         with closing(_conn()) as conn:
             albums, total = Q.list_albums(
                 conn, search=request.args.get("search", ""),
@@ -1802,6 +1805,77 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 {"track_name": song["title"], "artist_name": song["artist_name"]}) in liked
         return songs
 
+    def _merged_friends() -> List[Dict[str, Any]]:
+        """?friends=1: every friend whose music is in this profile's lists,
+        ?friends=<id> only that one"""
+        from core.friends import merged as M
+        friends = M.friends_for(get_database(), _profile())
+        asked = request.args.get("friends", "")
+        return friends if asked == "1" else [f for f in friends if str(f["id"]) == asked]
+
+    def _at_a_friends(friend_id: int, read):
+        from core.friends import merged as M
+        from core.player.sources.music import hides_explicit
+        friend = next((f for f in M.friends_for(get_database(), _profile()) if f["id"] == friend_id), None)
+        with closing(_conn()) as conn:
+            found = read(M, conn, friend, hides_explicit()) if friend else None
+        return jsonify({"success": True, **found}) if found else _fail("Not found", 404)
+
+    @_route("/api/library/v2/friends/<int:friend_id>/albums/<int:album_id>")
+    @device_playback
+    def lib2_friend_album(friend_id, album_id):
+        """an album at a friend's whose music is in the lists here"""
+        return _at_a_friends(friend_id, lambda M, conn, friend, clean: M.album(conn, friend, album_id, clean=clean))
+
+    @_route("/api/library/v2/friends/<int:friend_id>/artists/<int:artist_id>")
+    @device_playback
+    def lib2_friend_artist(friend_id, artist_id):
+        return _at_a_friends(friend_id, lambda M, conn, friend, clean: M.artist(conn, friend, artist_id, clean=clean))
+
+    @_route("/api/library/v2/artists/<int:artist_id>/friends")
+    @device_playback
+    def lib2_artist_at_friends(artist_id):
+        """an artist's albums that aren't here and are at a friend's"""
+        from core.friends import merged as M
+        from core.player.sources.music import hides_explicit
+        friends = M.friends_for(get_database(), _profile())
+        with closing(_conn()) as conn:
+            row = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (artist_id,)).fetchone() if friends else None
+            albums = M.by_artist(conn, friends, row[0], clean=hides_explicit()) if row else []
+        return jsonify({"success": True, "albums": [M.plain(a) for a in albums]})
+
+    def _with_friends(kind: str, limit: int, by: str, read):
+        """a list with the friends' music in its place among ours
+        (core/friends/merged.py). it goes on from ``next`` (?after=) instead of
+        by page: how much of a page is ours differs"""
+        from core.friends import merged as M
+        from core.player.sources.music import hides_explicit
+        friends, only = _merged_friends(), request.args.get("friends") != "1"
+        search, sort = request.args.get("search", ""), request.args.get("sort", by)
+        clean, (a, b) = hides_explicit(), M.cursor(request.args.get("after", ""))
+        with closing(_conn()) as conn:
+            ours: List[Dict[str, Any]] = []
+            total = 0
+            if not only:
+                ours, total = read(conn, search, sort, a // limit + 1)
+                ours = ours[a % limit:]
+                if a % limit and (a // limit + 1) * limit < total:
+                    ours += read(conn, search, sort, a // limit + 2)[0]
+            theirs = M.listed(conn, kind, friends, sort=sort, offset=b, limit=limit, clean=clean, search=search)
+            their_total = M.count(conn, kind, friends, clean=clean, search=search)
+            picked = M.woven(conn, ours, theirs, sort=sort, limit=limit)
+            mine = [r for who, r in picked if who == "ours"]
+            seen = {r["id"] for r in _hidden_out(conn, mine, kind[:-1])}
+        if kind == "songs":
+            _song_payload(mine)
+        else:
+            for row in mine:
+                _apply_artwork_urls(row, kind[:-1])
+        a, b = a + len(mine), b + len(picked) - len(mine)
+        rows = [r if who == "ours" else M.plain(r) for who, r in picked if who == "theirs" or r["id"] in seen]
+        return jsonify({"success": True, kind: rows, "total": total + their_total,
+                        "next": f"{a}.{b}" if a < total or b < their_total else None})
+
     @_route("/api/library/v2/songs")
     @device_playback
     def lib2_list_songs():
@@ -1815,6 +1889,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        if request.args.get("friends"):
+            def songs(conn, search, sort, at):
+                got = Q.list_songs(conn, search=search, sort=sort, page=at, limit=limit,
+                                   profile_id=_intent_profile(), owned_only=True)
+                return got["songs"], got["pagination"]["total_count"]
+            return _with_friends("songs", limit, "title", songs)
         quality = request.args.get("quality", "")
         with closing(_conn()) as conn:
             result = Q.list_songs(
@@ -1872,6 +1952,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core.player.sources.music import _scope, hides_explicit
         seed = request.args.get("seed", "")[:80] or secrets.token_hex(8)
         quality = request.args.get("quality", "")
+        # a letter, a quality or an artist picks among what's here
+        if request.args.get("friends") and not {"letter", "quality", "artist", "dupes"} & set(request.args):
+            return _shuffle_with_friends(count, seed)
         with closing(_conn()) as conn:
             scope, hide = _scope(), hides_explicit()
             ids, go_on = next_songs(
@@ -1884,6 +1967,44 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             songs = song_rows(conn, ids)
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs, "seed": seed, "next": go_on})
+
+    def _shuffle_with_friends(count: int, seed: str):
+        """ours and the friends' songs in one round, as many of each as there
+        are. ``next`` is both places, with nothing for a side that's through"""
+        import random
+        from core.friends import merged as M
+        from core.library2.queries import song_rows
+        from core.library2.song_shuffle import next_songs
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        friends, search = _merged_friends(), request.args.get("search", "")
+        ours, _, theirs = request.args.get("after", "0").partition("_")
+        begins = request.args.get("after", "0") in ("", "0")
+        only = request.args.get("friends") != "1"
+        with closing(_conn()) as conn:
+            scope, hide = _scope(), hides_explicit()
+            here = 0 if only else conn.execute(
+                "SELECT COUNT(*) FROM lib2_track_files WHERE file_state = 'active'").fetchone()[0]
+            place = 0 if begins else int(theirs) if theirs.isdecimal() and len(theirs) < 18 else None
+            there = M.count(conn, "songs", friends, clean=hide, search=search) if place is not None else 0
+            more_ours = here and (begins or ours)
+            share = round(count * there / (here + there)) if more_ours and there else count if there else 0
+            share = min(count - 1, max(1, share)) if more_ours and there and count > 1 else share
+            rows, place, _n = (M.shuffled(conn, friends, seed=seed, place=place or 0, count=share, clean=hide, search=search)
+                               if share else ([], place if there else None, 0))
+            ids, go_on = ([], ours or None) if not more_ours or len(rows) >= count else next_songs(
+                conn, seed=seed, after=ours, count=count - len(rows), search=search, profile_id=_intent_profile(),
+                allow=lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide))
+            songs = song_rows(conn, ids)
+        _song_payload(songs)
+        # where theirs go among ours is drawn from the seed too
+        draw = random.Random(f"{seed} {request.args.get('after', '')}")  # noqa: S311 - an order, not a secret
+        spots = set(draw.sample(range(len(songs) + len(rows)), len(rows)))
+        a, b = iter(songs), iter([M.plain(r) for r in rows])
+        mixed = [next(b) if n in spots else next(a) for n in range(len(songs) + len(rows))]
+        done = go_on is None and place is None
+        return jsonify({"success": True, "songs": mixed, "seed": seed,
+                        "next": None if done else f"{go_on or ''}_{'' if place is None else place}"})
 
     def _by_folder(read):
         """``read(conn, **the profile's limits)``, or a 404 for a folder that's
@@ -1983,6 +2104,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         for a in result["albums"]:
             _apply_artwork_urls(a, "album")
         _song_payload(result["songs"])
+        if request.args.get("friends") and q:
+            from core.friends import merged as M
+            from core.player.sources.music import hides_explicit
+            friends = _merged_friends()
+            with closing(_conn()) as conn:
+                for kind, n in want.items() if friends else ():
+                    result[kind] += [M.plain(r) for r in M.listed(
+                        conn, kind, friends, search=q, limit=n, clean=hides_explicit())]
         from core.library2.song_search import refresh_in_background
         refresh_in_background(get_database())
         return jsonify({"success": True, "query": q, **result})
@@ -2248,6 +2377,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        if request.args.get("friends"):
+            return _with_friends("artists", limit, "name", lambda conn, search, sort, at: Q.list_artists(
+                conn, search=search, sort=sort, page=at, limit=limit, include_size=False))
         with closing(_conn()) as conn:
             # perf25-03/rev25-06/rev25-11: the disk-space roll-up needs a
             # window function over every file of the page's artists — by far

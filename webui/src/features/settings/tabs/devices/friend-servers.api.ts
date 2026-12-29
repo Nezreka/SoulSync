@@ -118,6 +118,19 @@ export const searchFriend = (id: number, auto: boolean) =>
     method: 'PUT',
     body: JSON.stringify({ auto }),
   });
+
+/** a friend's music in this library's own lists (core/friends/merged.py) */
+export interface FriendMusic {
+  on: boolean;
+  songs: number;
+  /** when their list was last read, in seconds; null: not yet */
+  checked_at: number | null;
+  /** why there's nothing: 'away', 'old' (their SoulSync), 'no_music' */
+  note: string | null;
+}
+export const getFriendMusic = (id: number) => call<FriendMusic>(`${BASE}/${id}/music`);
+export const mergeFriendMusic = (id: number, on: boolean) =>
+  call<FriendMusic>(`${BASE}/${id}/music`, { method: 'PUT', body: JSON.stringify({ on }) });
 export const getVisitors = (id: number) => call<Visitors>(`${BASE}/${id}/visitors`);
 export const saveVisitors = (id: number, profiles: number[], tell_names: boolean) =>
   call<{ visitors: number[] }>(`${BASE}/${id}/visitors`, {

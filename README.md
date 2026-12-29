@@ -452,6 +452,7 @@ Through a tunnel, SoulSync treats every request as coming from the internet: wit
 Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: one of you makes a code, the other types it, and the two servers talk straight to each other. Linking shares nothing until you tick it.
 
 - **Visit each other's libraries** from the server switcher on the web, in the app, on Android TV and on Roku: the movie, TV and music libraries you each picked, under the age, speed and stream limits you set. Your place in a movie and your play counts stay on your own server, and a friend never sees your playlists, likes, wishlists or history.
+- **Their music in your lists.** Switch it on per friend and the artists, albums and songs you don't have stand among your own in Music, search and shuffle, marked with their name, in music apps too. They play straight from the friend, nothing is copied, your own copy always comes first, and what a friend shows you is never passed on to anyone else.
 - **Keep a copy** (off until the friend turns it on): **Copy to our server** on a friend's title asks their admin, or starts on its own if they allow that. Movies come in about as fast as they play and songs at four times that, inside daily limits and one upload cap the friend sets, then your server names, tags and files them like any download.
 - **Let the wishlist look there too.** Tick a friend and the wishlist searches what they have after all your own sources, or wherever you put them in the order.
 

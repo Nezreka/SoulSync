@@ -703,6 +703,21 @@ Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. 
 
 The card shows up once this server is connected to \`connect.ssync.net\`. Only admins see it.
 
+### A friend's music in your library
+
+Open **Sharing** on a friend that shares music and tick **Show their music in our library**. The artists, albums and songs you don't have then stand among your own in the player's Music, in search and in shuffle, each marked with the friend's name.
+
+- **They play straight from the friend's server.** Nothing is copied. The play counts in your history here.
+- **Your own copy always comes first.** A song you have isn't listed a second time, and plays from your files.
+- **Whose music** at the top of the Artists, Albums and Songs lists picks everyone's, only yours or one friend's.
+- An artist you both have shows the friend's albums in a row of their own on the artist's page.
+- A playlist song you don't have plays from a friend who does.
+- **When a friend is away**, their songs stay in the lists and look faded. Playing one then looks for it online, if you play songs you don't have.
+- What a friend shows you goes to nobody else: a friend of yours never sees another friend's music.
+- Untick it, or unlink the friend, and their music is out of your lists right away.
+
+The list is read in the background, which takes a few minutes for a big library, and is looked at again every few hours. Music apps show it too: each friend is a music folder of its own there.
+
 ### Copies from a friend
 
 When a friend lets you keep copies, an admin visiting them gets **Copy to our server** on their movies, episodes, seasons, albums and songs. The copy is named, tagged and filed by your own SoulSync, like any download.
@@ -823,6 +838,7 @@ The app shows up under **Paired devices**. **Unpair** it and it stops at once; s
 - **Play counts** are the profile's own when it has a listening history of its own, the server's otherwise. Compilations stay one album: each song names its performer and the album's artist.
 - **Radio** in the app (similar songs, instant mix) is the same radio SoulSync's own player has.
 - **Plays** are recorded in SoulSync for that profile, the same as the web player: they feed Listening stats and mixes, and are scrobbled when the profile scrobbles. A **private session** keeps them out. What is playing now goes to Last.fm and ListenBrainz too. A finished listen of a song you don't own yet (played from search) counts the same way.
+- **A friend's music**, when it's switched on in **Sharing**: in the lists and in search, and as a music folder of its own to pick. Songs can be starred and put in playlists, albums and artists can't.
 - **Show missing album tracks** (under **Show unowned songs and stream on the fly**): an album's tracks you don't have show in it too, in their place, and play on the fly. A song you already have as a single or on another release stays out, so nothing streams that's already on disk. Starring or replaying one gets it for that album (an admin's star wants that exact track, like its heart on the album page).
 - **Show artists and albums you don't have** (also under on the fly, off by default): search lists artists and albums from Deezer after yours, an artist you don't have opens with their releases, top songs and picture, an album you don't have plays on the fly (a song you own plays from your copy), and your own artists' pages list the releases you don't have too. Opening one never downloads anything or touches your library or Watchlist. Starring one makes it a favourite, nothing more.
 - The play queue is kept per app, so you can pick up where you left off.

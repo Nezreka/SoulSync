@@ -176,6 +176,7 @@ export const sharedHereQuery = () =>
 // ── music (library v2) ─────────────────────────────────────────────────
 
 export const artistsQuery = (opts: {
+  friends?: '1';
   page?: number;
   limit?: number;
   sort?: string;
@@ -193,6 +194,7 @@ export const artistsQuery = (opts: {
             limit: opts.limit ?? 120,
             sort: opts.sort ?? 'name',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.friends ? { friends: opts.friends } : {}),
             ...(opts.letter ? { letter: opts.letter } : {}),
           },
         })
@@ -201,6 +203,7 @@ export const artistsQuery = (opts: {
   });
 
 export const albumsQuery = (opts: {
+  friends?: '1';
   page?: number;
   limit?: number;
   sort?: string;
@@ -219,6 +222,7 @@ export const albumsQuery = (opts: {
             limit: opts.limit ?? 120,
             sort: opts.sort ?? 'added',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.friends ? { friends: opts.friends } : {}),
             ...(opts.genre ? { genre: opts.genre } : {}),
             ...(opts.label ? { label: opts.label } : {}),
             ...(opts.letter ? { letter: opts.letter } : {}),
@@ -245,6 +249,7 @@ export const recentAlbumsQuery = (limit = 50) =>
   });
 
 export const songsQuery = (opts: {
+  friends?: '1';
   page?: number;
   limit?: number;
   sort?: string;
@@ -260,6 +265,7 @@ export const songsQuery = (opts: {
             limit: opts.limit ?? 100,
             sort: opts.sort ?? 'title',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.friends ? { friends: opts.friends } : {}),
           },
         })
         .json<{ songs?: LibSong[]; pagination?: Pagination }>(),
@@ -369,6 +375,8 @@ export interface PlaylistSong {
   track_id: number | null;
   /** why it can't play: hidden as explicit for this profile, or not in the library */
   unplayable?: 'explicit' | 'missing' | null;
+  /** it isn't here and plays from this friend (core/friends/merged.py) */
+  friend?: { id: number; name: string; song: number; album_id: number };
 }
 
 export interface PlaylistDetail extends PlaylistSummary {

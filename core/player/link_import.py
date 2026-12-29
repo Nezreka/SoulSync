@@ -22,8 +22,6 @@ import os
 import shutil
 import threading
 import time
-import unicodedata
-from collections import Counter
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from core.player import follow_origin as O
@@ -107,7 +105,9 @@ def begin(db, profile_id: int, origin: str, token: str, *, home: bool) -> Dict[s
         raise CantCopy("None of its files are there right now.")
     # who has one of these addresses has the file, so they're kept like a password
     paths = [s.pop("path") for s in songs]
-    here = _owned(db, songs)
+    from core.library2.same_songs import owned_among
+    with db._get_connection() as conn:
+        here = owned_among(conn, songs)
     for n, s in enumerate(songs):
         s.update(id=n, state=OWNED if n in here else WAITING)
     with db._get_connection() as conn:
@@ -122,35 +122,6 @@ def begin(db, profile_id: int, origin: str, token: str, *, home: bool) -> Dict[s
         conn.commit()
     wake(db)
     return get(db, ident)
-
-
-def _plain(title: Any) -> str:
-    """a title as it's said: brackets stay, marks and accents don't"""
-    text = unicodedata.normalize("NFKD", str(title or "")).casefold()
-    return " ".join("".join(c if c.isalnum() else " " for c in text if not unicodedata.combining(c)).split())
-
-
-def _owned(db, songs: List[Dict[str, Any]]) -> set:
-    """the places in ``songs`` of what has a file here, on that album. "(live)"
-    or "(remastered)" doesn't matter, unless the link has both"""
-    from core.friends.shelf import title_key
-    here: Dict[str, set] = {}
-    with db._get_connection() as conn:
-        for artist in {s["album_artist"] for s in songs}:
-            here[artist] = {(title_key(a), form(t)) for t, a in conn.execute(
-                "SELECT t.title, al.title FROM lib2_artists ar JOIN lib2_albums al ON al.primary_artist_id = ar.id "
-                "JOIN lib2_tracks t ON t.album_id = al.id JOIN lib2_track_files f ON f.track_id = t.id "
-                "AND f.file_state = 'active' WHERE ar.name = ? COLLATE NOCASE", (artist,)).fetchall()
-                for form in (_plain, lambda x: ("wide", title_key(x)))}
-    wide = Counter((s["album_artist"], title_key(s["album"]), title_key(s["title"])) for s in songs)
-    out = set()
-    for n, s in enumerate(songs):
-        album, key = title_key(s["album"]), title_key(s["title"])
-        alone = wide[(s["album_artist"], album, key)] == 1
-        if (album, _plain(s["title"])) in here[s["album_artist"]] or \
-                (alone and (album, ("wide", key)) in here[s["album_artist"]]):
-            out.add(n)
-    return out
 
 
 def stop(db, ident: int) -> bool:

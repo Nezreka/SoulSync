@@ -8,17 +8,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
-import { apiClient, readJson } from '@/app/api-client';
 import { currentPlace, type Place, setPlace } from '@/platform/place';
 import { appURL } from '@/platform/url-base';
 
+import { friendsQuery } from '../-lib/merged-friends';
 import s from './place-switcher.module.css';
-
-interface FriendPlace {
-  id: number;
-  name: string;
-  online: boolean;
-}
 
 export function go(place: Place | null) {
   setPlace(place);
@@ -29,12 +23,7 @@ export function PlaceSwitcher({ homeName }: { homeName: string }) {
   const here = currentPlace();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
-  const friends = useQuery({
-    queryKey: ['player', 'friends'],
-    queryFn: () => readJson<{ friends: FriendPlace[] }>(apiClient.get('friends')),
-    staleTime: 30_000,
-    retry: false,
-  });
+  const friends = useQuery(friendsQuery());
   const list = friends.data?.friends ?? [];
   // a friend's title from this server's own rail: /player?visit=3&to=...
   const asked = typeof location === 'object' ? new URLSearchParams(location.search) : null;

@@ -15,6 +15,7 @@ import pytest
 web_server = pytest.importorskip("web_server")
 
 from core.friends import copies_out as OUT  # noqa: E402
+from core.library2 import same_songs  # noqa: E402
 from core.player import follow_origin as O  # noqa: E402
 from core.player import link_import as L  # noqa: E402
 from tests.test_playlist_follows import ORIGIN, _as, _db, _Web, member, net, shelf  # noqa: E402,F401
@@ -44,7 +45,7 @@ def there(shelf, net, tmp_path, monkeypatch):  # noqa: F811
     OUT._live.clear()
     monkeypatch.setattr(OUT, "limits", lambda: {"total_kbps": 0, "at_once": 3})
     monkeypatch.setattr(L, "wake", lambda db: None)
-    monkeypatch.setattr(L, "_owned", lambda db, songs: set())
+    monkeypatch.setattr(same_songs, "owned_among", lambda conn, songs: set())
     said = []
     monkeypatch.setattr(L, "_say", lambda *a: said.append(a))
     shelf["said"], shelf["root"] = said, tmp_path / "Import"
@@ -91,18 +92,26 @@ def test_an_album_is_copied_into_the_import_folder(there):
 
 
 def test_what_is_here_is_left_out(there, monkeypatch):
-    monkeypatch.setattr(L, "_owned", lambda db, songs: {n for n, s in enumerate(songs) if s["title"] != "Second"})
+    monkeypatch.setattr(same_songs, "owned_among", lambda conn, songs: {n for n, s in enumerate(songs) if s["title"] != "Second"})
     got = _work(there, _copy(_share("album", there["album"])).get_json()["copy"])
     assert (got["copied"], got["owned"]) == (1, 2)
     assert _found(there) == ["Share Band - Share Album/02 Second.wav"]
 
 
 def test_what_counts_as_here(shelf):  # noqa: F811
-    def song(title, album="Share Album"):
-        return {"title": title, "album": album, "artist": "Share Band", "album_artist": "share band"}
-    assert L._owned(_db(), [song("First (Remastered 2011)"), song("Fourth"), song("Nowhere"), song("First", "Other")]) == {0}
+    def song(title, album="Share Album", ms=200000):
+        return {"title": title, "album": album, "artist": "Share Band", "album_artist": "share band", "duration_ms": ms}
+
+    def here(*songs):
+        with _db()._get_connection() as conn:
+            return set(same_songs.owned_among(conn, songs))
+    assert here(song("First (Remastered 2011)"), song("Fourth"), song("Nowhere")) == {0}
     # both in the link: only the one that's really here
-    assert L._owned(_db(), [song("First"), song("First (Live)")]) == {0}
+    assert here(song("First"), song("First (Live)")) == {0}
+    # on another album it's the same one when it's as long
+    assert here(song("First", "Best Of", 201500), song("First", "Best Of", 240000)) == {0}
+    # and nobody's name says nothing
+    assert here({**song("First", "Hits"), "artist": "Various Artists", "album_artist": "Various Artists"}) == set()
 
 
 def test_a_link_without_downloads_is_not_used_up_by_asking(there):

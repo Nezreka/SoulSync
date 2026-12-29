@@ -29183,6 +29183,8 @@ def start_runtime_services():
             _start_friend_keeper()
             from core.friends.copies_in import start_keeper as _start_copy_keeper
             _start_copy_keeper()
+            from core.friends.merged import start_keeper as _start_music_keeper
+            _start_music_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 

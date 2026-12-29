@@ -37,7 +37,8 @@ import {
   type ResolvedMusicLink,
 } from '../-lib/link-resolve';
 import { fetchLiveChannels } from '../-lib/live';
-import { youtubeItems } from '../-lib/play-items';
+import { friendAlbumHref, friendArtistHref, useMergedFriends } from '../-lib/merged-friends';
+import { songItems, youtubeItems } from '../-lib/play-items';
 import { bookCover, posterUrl, youtubeVideoHref } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
 import { useDebounced } from '../-lib/use-debounced';
@@ -169,16 +170,20 @@ export function Search() {
   const resolvedLink: ResolvedMusicLink | null =
     isLink && linkQuery.data?.available ? linkQuery.data : null;
 
+  // a friend's music in your lists is found with yours
+  const theirs = useMergedFriends(open && sections.music).length
+    ? { friends: '1' as const }
+    : undefined;
   const artists = useQuery({
-    ...artistsQuery({ search: q.text, limit: 12 }),
+    ...artistsQuery({ search: q.text, limit: 12, ...theirs }),
     enabled: searching && !isLink && sections.music,
   });
   const albums = useQuery({
-    ...albumsQuery({ search: q.text, limit: 12, sort: 'title' }),
+    ...albumsQuery({ search: q.text, limit: 12, sort: 'title', ...theirs }),
     enabled: searching && !isLink && sections.music,
   });
   const songs = useQuery({
-    ...songsQuery({ search: q.text, limit: 12 }),
+    ...songsQuery({ search: q.text, limit: 12, ...theirs }),
     enabled: searching && !isLink && sections.music,
   });
   const catalog = useQuery({ ...videoCatalogQuery(), enabled: open && sections.video });
@@ -398,11 +403,11 @@ export function Search() {
           q,
           (a) => [a.name],
           (a) => ({
-            key: `ar${a.id}`,
+            key: a.friend ? `far${a.friend.id}-${a.id}` : `ar${a.id}`,
             title: a.name,
-            sub: 'Artist',
+            sub: a.friend ? `Artist at ${a.friend.name}` : 'Artist',
             art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
-            href: `/player/music/artist/${a.id}`,
+            href: a.friend ? friendArtistHref(a.friend.id, a.id) : `/player/music/artist/${a.id}`,
             round: true,
             type: 'Artist',
           }),
@@ -416,12 +421,17 @@ export function Search() {
           q,
           (a) => [a.title, [a.artist_name], a.year],
           (a) => ({
-            key: `al${a.id}`,
+            key: a.friend ? `fal${a.friend.id}-${a.id}` : `al${a.id}`,
             title: a.title,
-            sub: [a.artist_name, a.year].filter(Boolean).join(' · ') || 'Album',
+            sub:
+              [a.artist_name, a.year, a.friend && `at ${a.friend.name}`]
+                .filter(Boolean)
+                .join(' · ') || 'Album',
             art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
-            href: `/player/music/album/${a.id}`,
-            play: { kind: 'album' as const, id: Number(a.id) },
+            href: a.friend ? friendAlbumHref(a.friend.id, a.id) : `/player/music/album/${a.id}`,
+            play: a.friend
+              ? { kind: 'friend-album' as const, id: Number(a.id), friend: a.friend.id }
+              : { kind: 'album' as const, id: Number(a.id) },
             type: 'Album',
           }),
         ),
@@ -433,25 +443,21 @@ export function Search() {
           (songs.data?.songs ?? []).filter((x) => x.album_id),
           q,
           (x) => [x.title, [x.artist_name, x.album_title]],
-          (x) => ({
-            key: `so${x.id}`,
-            title: x.title,
-            sub: [x.artist_name, x.album_title].filter(Boolean).join(' · ') || 'Song',
-            art: albumArtwork(x.album_id),
-            href: `/player/music/album/${x.album_id}`,
-            type: 'Song',
-            playNow: {
-              type: 'track',
-              id: String(x.id),
+          (x) => {
+            const [item] = songItems([x]);
+            return {
+              key: `so${item.id}`,
               title: x.title,
-              subtitle: x.artist_name ?? undefined,
-              artwork: albumArtwork(x.album_id),
-              href: `/player/music/album/${x.album_id}`,
-              duration: x.duration ? x.duration / 1000 : null,
-              parentId: String(x.album_id),
-              parentTitle: x.album_title ?? undefined,
-            },
-          }),
+              sub:
+                [x.artist_name, x.album_title, x.friend && `at ${x.friend.name}`]
+                  .filter(Boolean)
+                  .join(' · ') || 'Song',
+              art: item.artwork,
+              href: item.href ?? '/player/music',
+              type: 'Song',
+              playNow: item,
+            };
+          },
         ),
       );
     }

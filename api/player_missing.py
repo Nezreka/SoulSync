@@ -5,6 +5,9 @@
 - ``GET /api/player/token-stream/missing/<key>?ct=``: the same, for a player
   that can't send headers. the answer's ``stream_url`` has the token in it
 
+a friend whose music is in this library's lists is asked first, whatever is
+switched off here (core/friends/merged_play.py).
+
 a whole song is for profiles that may search music. one that may only play it
 hears clips, where the server streams clips. the player setting "play songs
 you don't have" turns it off. the server's own logins at a music service are
@@ -106,6 +109,9 @@ def find_missing_song():
         song["duration_ms"] = max(0, int(body.get("duration_ms") or 0))
     except (TypeError, ValueError):
         song["duration_ms"] = 0
+    found = _at_a_friends(song, body)
+    if found:
+        return _found(found)
     if not settings.get(get_player_database(), get_current_profile_id())["play_missing_songs"]:
         return jsonify({"success": False, "error": "off"}), 409
     cfg = _deps["config_manager"]
@@ -124,8 +130,26 @@ def find_missing_song():
         found = None
     if not found:
         return jsonify({"success": False, "error": "not_found"}), 404
+    return _found(found)
+
+
+def _found(found):
     return jsonify({"success": True, **found, "url": f"/api/player/music/missing/{found['key']}",
                     "stream_url": _signed(found["key"])})
+
+
+def _at_a_friends(song, body):
+    """a friend's file of it. ``friend``: {id, song}, picked in a list"""
+    from core.friends import merged_play
+    from core.player.song_convert import SMALLER
+    kbps = body.get("kbps")
+    try:
+        return merged_play.offer(_db(), _deps["config_manager"], get_current_profile_id(), song,
+                                 asked=body.get("friend"), clean=_clean(), mp4=_mp3_only(),
+                                 kbps=kbps if isinstance(kbps, int) and kbps in SMALLER else 0)
+    except Exception:  # noqa: BLE001 - then it's looked for like any other
+        logger.exception("couldn't ask a friend for a song")
+        return None
 
 
 def _signed(key):
@@ -164,7 +188,12 @@ def missing_song_audio(key):
 
 
 def _sound(key, device=None):
+    from core.friends import merged_play
     from core.player import missing_songs
+    if merged_play.is_ours(key):
+        answer = merged_play.sound(_db(), _deps["config_manager"], get_current_profile_id(), key,
+                                   request.headers.get("Range"))
+        return answer or (jsonify({"success": False, "error": "not_found"}), 404)
     logins = _own_logins()
 
     def own(key):

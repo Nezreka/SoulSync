@@ -19,6 +19,7 @@ import type {
 import type { GuideProgram } from './schedule';
 
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from './images';
+import { friendSongItem } from './merged-friends';
 import { missingItemId } from './missing-songs';
 import { backdropUrl, bookCover, episodeKey, posterUrl, youtubeVideoHref } from './rails';
 
@@ -247,15 +248,19 @@ export function channelQueue(
 
 /** library songs (the songs list), each with its album's art */
 export function songItems(songs: readonly LibSong[]): PlayItem[] {
-  return songs.map((x) => ({
-    type: 'track' as const,
-    id: String(x.id),
-    title: x.title,
-    subtitle: x.artist_name ?? undefined,
-    artwork: albumArtwork(x.album_id),
-    href: x.album_id ? `/player/music/album/${x.album_id}` : '/player/music',
-    duration: x.duration ? x.duration / 1000 : null,
-    parentId: x.album_id ? String(x.album_id) : undefined,
-    parentTitle: x.album_title ?? undefined,
-  }));
+  return songs.map((x) =>
+    x.friend
+      ? friendSongItem(x.friend, x)
+      : {
+          type: 'track' as const,
+          id: String(x.id),
+          title: x.title,
+          subtitle: x.artist_name ?? undefined,
+          artwork: albumArtwork(x.album_id),
+          href: x.album_id ? `/player/music/album/${x.album_id}` : '/player/music',
+          duration: x.duration ? x.duration / 1000 : null,
+          parentId: x.album_id ? String(x.album_id) : undefined,
+          parentTitle: x.album_title ?? undefined,
+        },
+  );
 }

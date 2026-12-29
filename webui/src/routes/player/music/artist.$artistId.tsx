@@ -11,6 +11,7 @@ import type { LibRelease } from '../-player.types';
 
 import { plainText } from '../-lib/format';
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
+import { atFriendsQuery, friendAlbumCard, useMergedFriends } from '../-lib/merged-friends';
 import { albumName, isHere, pageReleases } from '../-lib/music';
 import { artistItems } from '../-lib/play-items';
 import { artistPageQuery, artistQueue, topTracksQuery } from '../-player.api';
@@ -125,6 +126,22 @@ function Popular({ artistId, artistName }: { artistId: number; artistName: strin
       </div>
     </section>
   );
+}
+
+/** what friends have by them that you don't, when their music is in your lists */
+function AtFriends({ artistId }: { artistId: number }) {
+  const friends = useMergedFriends();
+  const { data } = useQuery({ ...atFriendsQuery(artistId), enabled: friends.length > 0 });
+  const albums = friends.length ? (data?.albums ?? []) : [];
+  return albums.length ? (
+    <CardRail
+      title={friends.length === 1 ? `At ${friends[0].name}` : 'At your friends'}
+      cards={albums.map((x) => ({
+        ...friendAlbumCard({ ...x, artist_name: null }),
+        ...(friends.length === 1 ? { from: undefined } : {}),
+      }))}
+    />
+  ) : null;
 }
 
 type DiscFilter = 'all' | 'albums' | 'eps' | 'singles' | 'appears';
@@ -303,6 +320,8 @@ function ArtistPage() {
       {discFilter === 'all' || discFilter === 'appears' ? (
         <CardRail title="Appears on" cards={releaseCards(appears)} />
       ) : null}
+
+      {discFilter === 'all' ? <AtFriends artistId={a.id} /> : null}
 
       {looking ? (
         <p className={m.plNote} role="status">
