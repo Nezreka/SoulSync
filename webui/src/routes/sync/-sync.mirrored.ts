@@ -25,6 +25,8 @@ import { applyPipelineState } from './-sync.pipeline';
 /** The row as /api/mirrored-playlists returns it. */
 export interface MirroredPlaylistRow {
   id: number;
+  /** the folder of yours it's in (features/playlists/folders) */
+  folder_id?: number | null;
   name?: string;
   display_name?: string;
   /** the name it syncs under on the server, when another mirror shares its name */

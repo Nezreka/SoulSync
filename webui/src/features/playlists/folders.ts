@@ -14,6 +14,9 @@ export interface Filed {
 }
 
 const url = '/api/player/playlists/folders';
+/** this person's folders, for a list that doesn't bring them along */
+export const fetchFolders = () =>
+  send<{ folders?: PlaylistFolder[] }>(url).then((r) => r.folders ?? []);
 export const folderEdits = {
   create: (name: string, parent_id: number | null) =>
     send<{ folder: PlaylistFolder }>(url, json('POST', { name, parent_id })).then((r) => r.folder),

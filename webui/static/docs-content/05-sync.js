@@ -299,6 +299,10 @@ Every change says what it did with an **Undo** beside it, and one press puts all
 
 **Pin** a playlist from its **⋯** menu, on the Playlists page or in the player, and it stays at the top whatever you sort by. **Your order** is a sort of its own: drag the covers where you want them, or move them from the menu on a phone or with a remote. A new playlist comes right after the pinned ones, so it never gets lost at the end. Both are yours alone, also for a playlist you share, and the player follows the same order. **Reset your order** goes back to the usual one and keeps the pins.
 
+## Folders
+
+**+ New folder** on the Playlists page makes one. Drag a cover onto it, use **Move to a folder** in a playlist's **⋯** menu, or tick several with **Select** and move them together. Folders go in folders. Open one to rename, move or delete it: what was in a deleted folder moves up one level. They're the same folders the player shows, and everyone has their own. A search or a filter looks through all of them.
+
 ## When a playlist is gone at its source
 
 When a service won't hand a playlist over any more, its card says why: **Deleted on YouTube**, **Private on Tidal now**, **Sign in to Spotify again**. Its songs stay. You're told once, and SoulSync looks again after a day, then after 2, 4 and 7 days, instead of failing on every run. When only half of a playlist loads, the refresh is dropped and your songs stay as they were. **Refresh** always looks right away, and a playlist that's back carries on as before. An account that's signed out is one message for all its playlists.

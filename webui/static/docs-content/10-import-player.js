@@ -287,7 +287,7 @@ The star on an album or an artist keeps it under **Music › Favorites**, also w
 
 ## Playlist folders
 
-**New folder** on the player's Playlists page makes one. Drag a playlist onto it, or use **Move to a folder** in its menu. Folders go in folders, and everyone has their own. Deleting a folder keeps the playlists in it.
+**New folder** on the player's Playlists page makes one. Drag a playlist onto it, or use **Move to a folder** in its menu. Folders go in folders, and everyone has their own. Deleting a folder keeps the playlists in it. The manager's Playlists page has the same folders.
 
 ## A setlist as a playlist
 

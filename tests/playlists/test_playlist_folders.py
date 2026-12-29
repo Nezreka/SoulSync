@@ -115,6 +115,7 @@ def test_over_the_wire(db, client):  # noqa: F811
     url = "/api/player/playlists/folders"
     made = client.post(url, json={"name": "Gym"}).get_json()["folder"]
     inner = client.post(url, json={"name": "Legs", "parent_id": made["id"]}).get_json()["folder"]
+    assert client.get(url).get_json() == {"success": True, "folders": [made, inner]}
     assert client.put(f"/api/player/playlists/{a}/folder", json={"folder_id": inner["id"]}).get_json() == {
         "success": True, "folder_id": inner["id"]}
     assert client.patch(f"{url}/{inner['id']}", json={"name": "Arms"}).get_json()["folder"] == {
@@ -128,3 +129,4 @@ def test_over_the_wire(db, client):  # noqa: F811
     assert client.delete(f"{url}/{made['id']}").status_code == 404
     client.who["pid"] = None
     assert client.post(url, json={"name": "x"}).status_code == 401
+    assert client.get(url).status_code == 401

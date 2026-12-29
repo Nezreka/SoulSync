@@ -2342,6 +2342,29 @@
       "resetToast": "Reset \"{{name}}\" to fresh state",
       "startIdentifyingFailed": "Couldn't start identifying: {{message}}",
       "unknownError": "unknown error"
+    },
+    "folders": {
+      "all": "All playlists",
+      "count_one": "{{count}} playlist",
+      "count_other": "{{count}} playlists",
+      "create": "Create",
+      "delete": "Delete folder",
+      "deleteMessage": "Delete the folder \"{{name}}\"? Its playlists stay, one level up.",
+      "deleteTitle": "Delete folder",
+      "empty": "No playlists here. Put one in with “Move to a folder” in its ⋯ menu.",
+      "failed": "That didn't work. Try again.",
+      "menuMove": "Move to a folder",
+      "move": "Move",
+      "moveTitle": "Move {{name}} to",
+      "nameAria": "Folder name",
+      "namePlaceholder": "Name the folder",
+      "newBtn": "+ New folder",
+      "newTitle": "New folder",
+      "none": "No folder",
+      "path": "Where you are",
+      "rename": "Rename",
+      "renameTitle": "Rename folder",
+      "save": "Save"
     }
   }
 }

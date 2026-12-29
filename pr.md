@@ -51,7 +51,7 @@
 - **favorites.** a star on any album or artist, yours or not, and a favorites tab. it's the same star your music apps set.
 - **coming soon.** an artist's page counts down to what's announced, and one click gets it on release day.
 - **other editions** of an album are a pick on its page.
-- **playlist folders**, and folders in folders. drag a playlist in.
+- **playlist folders**, and folders in folders, in the player and on the playlists page. drag a playlist in.
 - **several songs at once.** tick songs in any list, then play them, queue them or put them on a playlist.
 - **your playlists are in the player's sidebar.** drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
