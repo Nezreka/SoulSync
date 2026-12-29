@@ -1,20 +1,35 @@
 /** shared bits of the Social pages: a person's circle, the match badge, Now Playing */
 
-import type { CSSProperties } from 'react';
-
 import { Link } from '@tanstack/react-router';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 import type { FriendCard, PublicCard, SocialPresence } from './-social.types';
 
 import s from './-social.module.css';
 
-/** presence counts only while it is fresh: the SIN row lives for 5 minutes */
+/** presence counts only while it is fresh: the SIN row lives for 5 minutes.
+ * an unparseable timestamp is stale, never fresh — and so is one far in
+ * the future (a skewed clock on the other server must not pin a presence
+ * line on forever) */
 export function freshPresence(p: SocialPresence | null | undefined): SocialPresence | null {
   if (!p) return null;
   const raw = p.updated_at;
   const ms = typeof raw === 'number' ? (raw < 1e12 ? raw * 1000 : raw) : Date.parse(raw);
-  if (!Number.isFinite(ms)) return p;
-  return Date.now() - ms <= 5 * 60_000 ? p : null;
+  if (!Number.isFinite(ms)) return null;
+  const age = Date.now() - ms;
+  if (age < -60_000) return null;
+  return age <= 5 * 60_000 ? p : null;
+}
+
+/** re-render on an interval so a presence line ages out on screen
+ * instead of waiting for the next data refetch */
+function useNowTick(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
 }
 
 export function SocialAvatar({
@@ -52,6 +67,7 @@ export function TasteBadge({ match }: { match: number | null | undefined }) {
 }
 
 export function PresenceLine({ presence }: { presence: SocialPresence | null | undefined }) {
+  useNowTick(30_000);
   const fresh = freshPresence(presence);
   if (!fresh) return null;
   return (

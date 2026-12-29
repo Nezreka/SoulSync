@@ -37,6 +37,30 @@ def artist_key(entry: Dict[str, Any]) -> str:
     return f"mbid:{mbid}" if mbid else f"name:{normalize_name(entry.get('name'))}"
 
 
+def _artist_alias_map(*snapshots: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """normalized artist name -> mbid, learned from any snapshot entry
+    that carries both. one side of a comparison often knows an artist's
+    mbid while the other side has the name only; without this map the
+    two key forms never unify and the artist scores as two strangers"""
+    out: Dict[str, str] = {}
+    for snap in snapshots:
+        for period in PERIODS:
+            for entry in _period(snap, period).get("top_artists") or []:
+                if isinstance(entry, dict) and entry.get("name") and entry.get("mbid"):
+                    out.setdefault(normalize_name(entry["name"]), str(entry["mbid"]).strip())
+    return out
+
+
+def _canonical_artist_key(entry: Dict[str, Any], alias: Dict[str, str]) -> str:
+    """the comparison key for one top-artists entry: its own mbid, else
+    the mbid the alias map knows for its name, else the name itself"""
+    mbid = str(entry.get("mbid") or "").strip()
+    if mbid:
+        return f"mbid:{mbid}"
+    known = alias.get(normalize_name(entry.get("name")))
+    return f"mbid:{known}" if known else f"name:{normalize_name(entry.get('name'))}"
+
+
 def track_key(entry: Dict[str, Any]) -> str:
     mbid = str(entry.get("recording_mbid") or "").strip()
     if mbid:
@@ -51,11 +75,13 @@ def _period(snapshot: Optional[Dict[str, Any]], name: str) -> Dict[str, Any]:
     return period if isinstance(period, dict) else {}
 
 
-def _artist_counts(snapshot: Optional[Dict[str, Any]], period: str) -> Dict[str, float]:
+def _artist_counts(snapshot: Optional[Dict[str, Any]], period: str,
+                   alias: Optional[Dict[str, str]] = None) -> Dict[str, float]:
     out: Dict[str, float] = {}
     for entry in _period(snapshot, period).get("top_artists") or []:
         if isinstance(entry, dict) and entry.get("name"):
-            out[artist_key(entry)] = out.get(artist_key(entry), 0.0) + float(entry.get("play_count") or 0)
+            key = _canonical_artist_key(entry, alias or {})
+            out[key] = out.get(key, 0.0) + float(entry.get("play_count") or 0)
     return out
 
 
@@ -91,6 +117,7 @@ def taste_breakdown(snapshot_a: Optional[Dict[str, Any]],
     """the pieces behind taste_match, for the friend page's breakdown:
     per-period artist overlap and genre similarity, and the artists both
     snapshots name (display forms from snapshot_a first)"""
+    alias = _artist_alias_map(snapshot_a, snapshot_b)
     per_period: Dict[str, Dict[str, float]] = {}
     shared: List[str] = []
     seen_shared = set()
@@ -99,28 +126,34 @@ def taste_breakdown(snapshot_a: Optional[Dict[str, Any]],
         for period in PERIODS:
             for entry in _period(snap, period).get("top_artists") or []:
                 if isinstance(entry, dict) and entry.get("name"):
-                    names.setdefault(artist_key(entry), str(entry["name"]))
+                    names.setdefault(_canonical_artist_key(entry, alias), str(entry["name"]))
+    score = 0.0
+    weight_total = 0.0
     for period in PERIODS:
-        a_counts, b_counts = _artist_counts(snapshot_a, period), _artist_counts(snapshot_b, period)
+        a_counts = _artist_counts(snapshot_a, period, alias)
+        b_counts = _artist_counts(snapshot_b, period, alias)
+        a_genres = _genre_shares(snapshot_a, period)
+        b_genres = _genre_shares(snapshot_b, period)
         per_period[period] = {
             "artist_overlap": _weighted_jaccard(a_counts, b_counts),
-            "genre_similarity": _cosine(_genre_shares(snapshot_a, period),
-                                        _genre_shares(snapshot_b, period)),
+            "genre_similarity": _cosine(a_genres, b_genres),
         }
         for key in set(a_counts) & set(b_counts):
             if key not in seen_shared:
                 seen_shared.add(key)
                 shared.append(names.get(key, key))
-    score = 0.0
-    weight_total = 0.0
-    for period in PERIODS:
-        parts = per_period[period]
-        if not parts["artist_overlap"] and not parts["genre_similarity"]:
-            continue
-        weight = PERIOD_WEIGHTS[period]
-        score += weight * (ARTIST_WEIGHT * parts["artist_overlap"]
-                           + GENRE_WEIGHT * parts["genre_similarity"])
-        weight_total += weight
+        # a period counts toward the score whenever EITHER side has any
+        # artist or genre data for it: a period one side has and the
+        # other lacks is a real zero overlap, not an absence — dropping
+        # it would renormalize the weights and inflate the score (two
+        # people identical over 6m but disjoint over 30d are a partial
+        # match, not a perfect one)
+        if a_counts or b_counts or a_genres or b_genres:
+            weight = PERIOD_WEIGHTS[period]
+            parts = per_period[period]
+            score += weight * (ARTIST_WEIGHT * parts["artist_overlap"]
+                               + GENRE_WEIGHT * parts["genre_similarity"])
+            weight_total += weight
     return {"score": round(100.0 * score / weight_total, 1) if weight_total else 0.0,
             "per_period": per_period, "shared_artists": shared}
 
@@ -146,10 +179,15 @@ def in_their_rotation(their_snapshot: Optional[Dict[str, Any]],
         for entry in _period(their_snapshot, period).get("top_artists") or []:
             if not isinstance(entry, dict) or not entry.get("name"):
                 continue
-            key = artist_key(entry)
-            if key in mine or key in seen:
+            # an artist counts as known when EITHER key form is in my
+            # sets: the mbid form when the entry carries one, and the
+            # name form always (callers pass both forms for their own
+            # artists, so an mbid-keyed library artist still matches a
+            # name-only snapshot entry for the same artist)
+            forms = {artist_key(entry), f"name:{normalize_name(entry.get('name'))}"}
+            if forms & mine or forms & seen:
                 continue
-            seen.add(key)
+            seen |= forms
             item: Dict[str, Any] = {"name": str(entry["name"]),
                                     "play_count": int(entry.get("play_count") or 0),
                                     "genres": list(entry.get("genres") or [])[:5]}
@@ -231,7 +269,12 @@ def obscurity_percentile(my_snapshot: Optional[Dict[str, Any]],
             if key in seen:
                 continue
             seen.add(key)
-            pct = lookup.get(str(entry.get("mbid") or "")) or lookup.get(normalize_name(entry.get("name")))
+            # explicit None checks, never `or`: the 0th percentile is a
+            # real answer (the most mainstream artist there is) and a
+            # falsy chain would drop it or fall through to the name key
+            pct = lookup.get(str(entry.get("mbid") or ""))
+            if pct is None:
+                pct = lookup.get(normalize_name(entry.get("name")))
             if pct is not None:
                 found.append(pct)
     if not found:
@@ -255,6 +298,31 @@ def _snapshot_tracks(snapshot: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]
     return out
 
 
+def _track_alias_map(*snapshots: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """normalized title|artist -> recording mbid, learned from any
+    snapshot track entry that carries both, so a track one side knows
+    by mbid and the other by name only still dedupes to one blend item"""
+    out: Dict[str, str] = {}
+    for snap in snapshots:
+        for period in PERIODS:
+            for entry in _period(snap, period).get("top_tracks") or []:
+                if isinstance(entry, dict) and entry.get("recording_mbid"):
+                    name_form = (f"name:{normalize_name(entry.get('title'))}"
+                                 f"|{normalize_name(entry.get('artist'))}")
+                    out.setdefault(name_form, str(entry["recording_mbid"]).strip())
+    return out
+
+
+def _canonical_track_key(entry: Dict[str, Any], alias: Dict[str, str]) -> str:
+    mbid = str(entry.get("recording_mbid") or "").strip()
+    if mbid:
+        return f"mbid:{mbid}"
+    name_form = (f"name:{normalize_name(entry.get('title'))}"
+                 f"|{normalize_name(entry.get('artist'))}")
+    known = alias.get(name_form)
+    return f"mbid:{known}" if known else name_form
+
+
 def build_blend(my_snapshot: Optional[Dict[str, Any]], their_snapshot: Optional[Dict[str, Any]],
                 my_library_lookup: Callable[[Dict[str, Any]], Optional[int]]) -> List[Dict[str, Any]]:
     """an ordered blend of both snapshots' top tracks: the two lists
@@ -263,11 +331,13 @@ def build_blend(my_snapshot: Optional[Dict[str, Any]], their_snapshot: Optional[
     marked owned (with the local track id my_library_lookup found) or
     missing. at most MAX_BLEND_TRACKS items"""
     mine, theirs = _snapshot_tracks(my_snapshot), _snapshot_tracks(their_snapshot)
+    artist_alias = _artist_alias_map(my_snapshot, their_snapshot)
+    track_alias = _track_alias_map(my_snapshot, their_snapshot)
     my_artists = set()
     their_artists = set()
     for period in PERIODS:
-        my_artists |= set(_artist_counts(my_snapshot, period))
-        their_artists |= set(_artist_counts(their_snapshot, period))
+        my_artists |= set(_artist_counts(my_snapshot, period, artist_alias))
+        their_artists |= set(_artist_counts(their_snapshot, period, artist_alias))
     shared_artists = my_artists & their_artists
 
     ordered: List[Any] = []
@@ -280,12 +350,17 @@ def build_blend(my_snapshot: Optional[Dict[str, Any]], their_snapshot: Optional[
     deep: List[Any] = []
     seen = set()
     for entry, source in ordered:
-        key = track_key(entry)
+        key = _canonical_track_key(entry, track_alias)
         if key in seen:
             continue
         seen.add(key)
-        artist = {"name": entry.get("artist"), "mbid": entry.get("artist_mbid")}
-        if len(head) < 50 or artist_key(artist) not in shared_artists:
+        # a snapshot track names its artist by name only (there is no
+        # artist_mbid field on track entries): the shared-artist check
+        # goes through the alias map learned from both snapshots' top
+        # artists, the same canonical form _artist_counts produced
+        artist_mbid = artist_alias.get(normalize_name(entry.get("artist")))
+        artist_form = f"mbid:{artist_mbid}" if artist_mbid else f"name:{normalize_name(entry.get('artist'))}"
+        if len(head) < 50 or artist_form not in shared_artists:
             head.append((entry, source))
         else:
             deep.append((entry, source))

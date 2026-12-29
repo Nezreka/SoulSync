@@ -103,9 +103,14 @@ def test_first_publish_signs_create_proof(player_db, music_db, config, monkeypat
     assert row["friend_code"] == "SS-AAAA-BBBB"
     assert result["profile"]["synced"] is True
     assert "owner_private_key_enc" not in result["profile"]
+    # the profile_key is the bearer token that names this profile to
+    # the node: it never leaves the server either (the friend_code —
+    # public by design — stays)
+    assert "profile_key" not in result["profile"]
+    assert result["profile"]["friend_code"] == "SS-AAAA-BBBB"
 
 
-def test_reclaim_on_409_then_retry(player_db, music_db, config, monkeypatch):
+def test_reclaim_on_rotation_refusal_then_retry(player_db, music_db, config, monkeypatch):
     node = FakeNode(monkeypatch)
     pid = music_db.create_profile("Mover")
     row = MS.ensure_local_profile(player_db, config, pid)
@@ -118,7 +123,11 @@ def test_reclaim_on_409_then_retry(player_db, music_db, config, monkeypatch):
     def publish(method, path, body):
         state["published"] += 1
         if state["published"] == 1:
-            return False, {"error": "http_409"}
+            # what SIN actually answers after a portal-key rotation:
+            # the profile is invisible under the new publisher, the
+            # publish lands in the create branch, and no owner proof
+            # rides a re-publish
+            return False, {"error": "owner_proof_required"}
         return True, {"id": "sin-9", "friend_code": "SS-CCCC-DDDD"}
 
     def reclaim(method, path, body):
@@ -143,6 +152,21 @@ def test_reclaim_on_409_then_retry(player_db, music_db, config, monkeypatch):
     assert "owner_proof" not in retry_body  # not a first publish any more
 
 
+def test_no_reclaim_on_a_plain_409(player_db, music_db, config, monkeypatch):
+    # a generic 409 (handle_taken is one) must NOT trigger the
+    # one-shot reclaim: reclaiming can't fix it and would burn the
+    # profile's recovery path
+    node = FakeNode(monkeypatch)
+    node.answers[("POST", "/local/social/profile")] = (False, {"error": "handle_taken"})
+    pid = music_db.create_profile("Taken")
+    MS.ensure_local_profile(player_db, config, pid)
+    player_db.update_social_profile(pid, enabled=True, handle="taken",
+                                    sin_profile_id="sin-7", last_synced_at=1.0)
+    result = MS.sync_profile(player_db, music_db, config, pid)
+    assert result["ok"] is False
+    assert node.calls_to("/local/social/profile/reclaim") == []
+
+
 def test_no_reclaim_without_sin_id(player_db, music_db, config, monkeypatch):
     node = FakeNode(monkeypatch)
     node.answers[("POST", "/local/social/profile")] = (False, {"error": "http_404"})
@@ -165,13 +189,36 @@ def test_friends_refreshes_accepted_count(player_db, config, monkeypatch):
     assert player_db.get_social_profile(9)["accepted_friend_count"] == 2
 
 
-def test_delete_removes_local_row_even_when_node_fails(player_db, config, monkeypatch):
+def test_delete_keeps_local_row_when_the_node_delete_fails(player_db, config, monkeypatch):
+    # the local row holds the ONLY owner key: deleting it while the
+    # SIN profile still exists would orphan that identity forever.
+    # a failed remote delete keeps the row and says so
     node = FakeNode(monkeypatch)
     node.answers[("DELETE", "/local/social/profile")] = (False, {"error": "node_unreachable"})
     MS.ensure_local_profile(player_db, config, 4)
+    player_db.update_social_profile(4, sin_profile_id="sin-4")
     result = MS.delete_profile(player_db, config, 4)
-    assert result["ok"] is True and "node_error" in result
+    assert result["ok"] is False
+    assert player_db.get_social_profile(4) is not None
+
+
+def test_delete_removes_local_row_when_node_says_gone(player_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    node.answers[("DELETE", "/local/social/profile")] = (False, {"error": "not_found"})
+    MS.ensure_local_profile(player_db, config, 4)
+    player_db.update_social_profile(4, sin_profile_id="sin-4")
+    result = MS.delete_profile(player_db, config, 4)
+    assert result["ok"] is True
     assert player_db.get_social_profile(4) is None
+
+
+def test_delete_purely_local_profile_needs_no_node(player_db, config, monkeypatch):
+    node = FakeNode(monkeypatch)
+    MS.ensure_local_profile(player_db, config, 4)  # never synced: no sin id
+    result = MS.delete_profile(player_db, config, 4)
+    assert result["ok"] is True
+    assert player_db.get_social_profile(4) is None
+    assert node.calls_to("/local/social/profile") == []
 
 
 def test_unconfigured_node_is_a_clean_error(player_db, music_db, config, monkeypatch):

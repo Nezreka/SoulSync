@@ -139,6 +139,125 @@ def test_search_without_node_is_empty_not_broken(rig):
     assert "error" in body
 
 
+def _as_profile(client, pid):
+    client.application.secret_key = "social-test-secret"
+    with client.session_transaction() as sess:
+        sess["profile_id"] = pid
+
+
+def test_member_cannot_act_as_another_profile(rig):
+    # the repo convention (api/helpers target_profile_or_error): a
+    # plain member's named profile_id is ignored — the call acts on
+    # THEIR profile, never the named one
+    music_db, player_db = rig["music_db"], rig["player_db"]
+    admin = 1                                     # the built-in admin: the victim
+    member = music_db.create_profile("Member")    # profile 2: the caller
+    for pid, handle in ((admin, "admin1"), (member, "member1")):
+        player_db.create_social_profile(pid, profile_key="k" * 64)
+        player_db.update_social_profile(pid, enabled=True, handle=handle)
+    client = rig["app"].test_client()
+    _as_profile(client, member)
+    body = client.post("/api/social/profile/delete", json={"profile_id": admin}).get_json()
+    assert body["ok"] is True  # the member deleted their OWN profile
+    assert player_db.get_social_profile(member) is None
+    assert player_db.get_social_profile(admin) is not None  # untouched
+    # reads too: the overview answers for the member, not the named id
+    body = client.get(f"/api/social/overview?profile_id={admin}").get_json()
+    assert body["profile"] is None  # member's row is gone; admin's never leaks
+
+
+def test_household_cards_respect_the_subjects_toggles(rig):
+    music_db, player_db = rig["music_db"], rig["player_db"]
+    me = music_db.create_profile("Me")
+    shy = music_db.create_profile("Shy")
+    secretive = music_db.create_profile("Secretive")
+    _seed_plays(music_db, shy, "Shy Band")
+    _seed_plays(music_db, secretive, "Secret Band")
+    for pid, handle in ((me, "me"), (shy, "shy"), (secretive, "secretive")):
+        player_db.create_social_profile(pid, profile_key="k" * 64)
+        player_db.update_social_profile(pid, enabled=True, handle=handle)
+    # shy: plays public, presence off. secretive: friends_only.
+    player_db.update_social_profile(shy, show_top_plays=True, show_now_playing=False,
+                                    show_playlists=True, visibility="public")
+    player_db.update_social_profile(secretive, show_top_plays=True, show_now_playing=True,
+                                    show_playlists=True, visibility="friends_only")
+    from core.player import presence as player_presence
+
+    for pid in (shy, secretive):
+        player_presence.forget_profile(pid)  # the store is process-global
+        player_presence.beat(pid, {"session": f"s-{pid}", "item_type": "track",
+                                   "item_id": f"t-{pid}", "playing": True, "position": 1.0, "duration": 100.0,
+                                   "meta": {"title": "Live Song", "subtitle": "Live Band",
+                                            "parent_title": "Live Album"}},
+                             shared=True)
+    client = rig["app"].test_client()
+    body = client.get(f"/api/social/overview?profile_id={me}").get_json()
+    cards = {c["handle"]: c for c in body["household"]}
+    # shy shows their snapshot (toggle on) but no presence (toggle off),
+    # even though a shared live session exists
+    assert cards["shy"]["stats_snapshot"] is not None
+    assert cards["shy"]["presence"] is None
+    # friends_only shows the card and nothing else at home either
+    assert cards["secretive"]["stats_snapshot"] is None
+    assert cards["secretive"]["presence"] is None
+    assert cards["secretive"]["playlists"] == []
+    for pid in (shy, secretive):
+        player_presence.forget_profile(pid)
+
+
+def test_household_presence_hides_unshared_sessions(rig):
+    music_db, player_db = rig["music_db"], rig["player_db"]
+    me = music_db.create_profile("Me")
+    mate = music_db.create_profile("Mate")
+    for pid, handle in ((me, "me"), (mate, "mate")):
+        player_db.create_social_profile(pid, profile_key="k" * 64)
+        player_db.update_social_profile(pid, enabled=True, handle=handle,
+                                        show_now_playing=True, visibility="public")
+    from core.player import presence as player_presence
+
+    player_presence.forget_profile(mate)  # the store is process-global
+    player_presence.beat(mate, {"session": "s-mate", "item_type": "track",
+                                "item_id": "t-mate", "playing": True, "position": 1.0, "duration": 100.0,
+                                "meta": {"title": "Hidden Song", "subtitle": "Band",
+                                         "parent_title": "Album"}},
+                         shared=False)  # the player said: not shared
+    client = rig["app"].test_client()
+    body = client.get(f"/api/social/overview?profile_id={me}").get_json()
+    assert body["household"][0]["presence"] is None
+    player_presence.forget_profile(mate)
+
+
+def test_profile_save_validates_like_sin_would(rig):
+    music_db, player_db = rig["music_db"], rig["player_db"]
+    me = music_db.create_profile("Valid")
+    other = music_db.create_profile("Other")
+    player_db.create_social_profile(other, profile_key="k" * 64)
+    player_db.update_social_profile(other, handle="taken")
+    client = rig["app"].test_client()
+    # reserved handle
+    resp = client.post("/api/social/profile/save", json={
+        "profile_id": me, "enabled": True, "handle": "admin"})
+    assert resp.status_code == 400 and resp.get_json()["ok"] is False
+    # malformed handle
+    resp = client.post("/api/social/profile/save", json={
+        "profile_id": me, "enabled": True, "handle": "Bad Handle!"})
+    assert resp.status_code == 400
+    # a handle another profile on THIS server already uses
+    resp = client.post("/api/social/profile/save", json={
+        "profile_id": me, "enabled": True, "handle": "taken"})
+    assert resp.status_code == 400
+    # an over-long bio
+    resp = client.post("/api/social/profile/save", json={
+        "profile_id": me, "enabled": False, "bio": "x" * 281})
+    assert resp.status_code == 400
+    # and a clean save still lands
+    resp = client.post("/api/social/profile/save", json={
+        "profile_id": me, "enabled": False, "handle": "valid", "display_name": "Valid"})
+    assert resp.status_code == 200 and resp.get_json()["ok"] is True
+    # the local view never carries the profile_key bearer token
+    assert "profile_key" not in resp.get_json()["profile"]
+
+
 def test_blend_creates_a_real_playlist(rig):
     music_db, player_db = rig["music_db"], rig["player_db"]
     me = music_db.create_profile("Blender")

@@ -41,29 +41,12 @@ function Breakdown({
     if (score !== null) rows.push({ label, value: score });
   };
   if (breakdown) {
-    push('Artists', breakdown.artists);
-    push('Genres', breakdown.genres);
-    push('Songs', breakdown.tracks);
-    push('Last 30 days', breakdown.period_30d);
-    push('Last 6 months', breakdown.period_6m);
-    for (const [key, v] of Object.entries(breakdown)) {
-      if (
-        ![
-          'artists',
-          'genres',
-          'tracks',
-          'period_30d',
-          'period_6m',
-          'shared_artists',
-          'shared_genres',
-        ].includes(key)
-      ) {
-        push(key.replace(/_/g, ' '), v);
-      }
-    }
+    push('Artists · last 30 days', breakdown.per_period?.period_30d?.artist_overlap);
+    push('Genres · last 30 days', breakdown.per_period?.period_30d?.genre_similarity);
+    push('Artists · last 6 months', breakdown.per_period?.period_6m?.artist_overlap);
+    push('Genres · last 6 months', breakdown.per_period?.period_6m?.genre_similarity);
   }
   const sharedArtists = breakdown?.shared_artists ?? [];
-  const sharedGenres = breakdown?.shared_genres ?? [];
   return (
     <section>
       <div className={s.sectionHead}>
@@ -86,9 +69,6 @@ function Breakdown({
       ))}
       {sharedArtists.length ? (
         <p className={s.note}>You both play: {sharedArtists.join(', ')}</p>
-      ) : null}
-      {sharedGenres.length ? (
-        <p className={s.note}>Shared ground: {sharedGenres.join(', ')}</p>
       ) : null}
     </section>
   );

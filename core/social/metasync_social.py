@@ -41,9 +41,17 @@ ERROR_WORDS = {
     "blocked": "this request can't be sent",
 }
 
-# a publish refusal that means "your portal key no longer owns this
-# profile": the reclaim path's trigger (plus CAT's http_<status> forms)
-_RECLAIM_CODES = {"not_found", "profile_not_found", "owner_key_mismatch", "conflict"}
+# publish refusals that mean "your portal key no longer owns this
+# profile" — the reclaim path's ONLY triggers. under a rotated key SIN
+# can't see the profile under the new publisher, so the publish lands
+# in its create branch and refuses with owner_proof_required (no proof
+# rides a re-publish) or owner_key_in_use / owner_key_mismatch (proof
+# attached, key already claimed); a plain 404 says the same. a generic
+# 409 must NOT trigger it: handle_taken is a 409 too, and reclaiming
+# cannot fix a taken handle — it would burn the one-shot reclaim and
+# still fail
+_RECLAIM_CODES = {"not_found", "profile_not_found", "owner_key_mismatch",
+                  "owner_key_in_use", "owner_proof_required"}
 
 
 def _words(answer: Dict[str, Any]) -> str:
@@ -139,10 +147,14 @@ def ensure_local_profile(player_db, config: Any, profile_id: int) -> Dict[str, A
 
 def local_view(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """the row as the API hands it out: everything but the encrypted
-    private key, plus the sync state said plainly"""
+    private key AND the profile_key (the bearer token that names this
+    profile to the node — handing it to the browser would let any
+    script act as the profile; the friend_code stays, it's the public
+    share-by-design identifier), plus the sync state said plainly"""
     if row is None:
         return None
-    out = {k: v for k, v in row.items() if k != "owner_private_key_enc"}
+    out = {k: v for k, v in row.items()
+           if k not in ("owner_private_key_enc", "profile_key")}
     out["synced"] = bool(row.get("sin_profile_id") and row.get("last_synced_at")
                          and not row.get("last_error"))
     return out
@@ -230,10 +242,9 @@ def sync_profile(player_db, music_db, config: Any, profile_id: int,
 
 def _is_reclaim_trigger(answer: Dict[str, Any]) -> bool:
     code = str(answer.get("error") or "")
-    if code in _RECLAIM_CODES or code in ("http_409", "http_404"):
+    if code in _RECLAIM_CODES or code == "http_404":
         return True
-    status = answer.get("status")
-    return status in (404, 409)
+    return answer.get("status") == 404
 
 
 def _reclaim(player_db, config: Any, row: Dict[str, Any]) -> Dict[str, Any]:
@@ -280,18 +291,34 @@ def rotate_code(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
 
 
 def delete_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
-    """DELETE on the node, then the local row goes too — the local
-    identity is the person's to end even when the node can't be reached
-    (its last_error is moot once the row is gone)"""
+    """remote-first: the local row carries the ONLY copy of the owner
+    key, so deleting it while the SIN profile still exists would
+    orphan that identity forever (unreclaimable, handle held). the
+    local row goes only when the node deleted the profile, the node
+    says it's already gone (404), or the profile never left this
+    server (no SIN id on file). any other node failure keeps the row
+    and reports ok: False, so the person can retry"""
     row = player_db.get_social_profile(profile_id)
-    result: Dict[str, Any] = {"ok": True}
-    if row and row.get("profile_key") and CAT.configured(config):
-        ok, answer = _call(config, "DELETE", "/local/social/profile",
-                           json={"profile_key": row["profile_key"]}, timeout=CAT.WRITE_TIMEOUT)
-        if not ok:
-            result = {"ok": True, "node_error": _words(answer)}
-    player_db.delete_social_profile(profile_id)
-    return result
+    if row is None:
+        return {"ok": True}
+    if not row.get("sin_profile_id"):
+        player_db.delete_social_profile(profile_id)
+        return {"ok": True}
+    if not CAT.configured(config):
+        return {"ok": False,
+                "error": "this profile is published to MetaSync, but no node is "
+                         "configured to unpublish it — the local copy is kept "
+                         "so the published one isn't orphaned"}
+    ok, answer = _call(config, "DELETE", "/local/social/profile",
+                       json={"profile_key": row["profile_key"]}, timeout=CAT.WRITE_TIMEOUT)
+    if ok:
+        player_db.delete_social_profile(profile_id)
+        return {"ok": True}
+    code = str(answer.get("error") or "")
+    if code in ("not_found", "profile_not_found", "http_404") or answer.get("status") == 404:
+        player_db.delete_social_profile(profile_id)
+        return {"ok": True}
+    return _fail(answer)
 
 
 def search(config: Any, q: str, limit: int = 20, offset: int = 0) -> Dict[str, Any]:

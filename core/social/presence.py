@@ -76,9 +76,17 @@ class PresenceSync:
         self._lock = threading.Lock()
         # profile_id -> {"mark": (item_id, paused), "sent_at": float}
         self._live: Dict[int, Dict[str, Any]] = {}
+        # profile_id -> generation, bumped by every clear decision. a
+        # beat records its mark only when the generation is unchanged
+        # since its send began: a stop that lands DURING a send must
+        # not be overwritten by the beat's bookkeeping (the stop found
+        # no mark to clear, so without the generation check the beat
+        # would resurrect a presence nobody cleared)
+        self._gen: Dict[int, int] = {}
 
     def beat(self, profile_id: int, session: Any) -> bool:
-        """one playback beat. True when a presence push went out"""
+        """one playback beat. True when a presence push went out and
+        is the live one"""
         if session is None or getattr(session, "item_type", None) != "track":
             return False
         pid = int(profile_id)
@@ -100,8 +108,30 @@ class PresenceSync:
             live = self._live.get(pid)
             if live and live["mark"] == mark and now - live["sent_at"] < HEARTBEAT_SECONDS:
                 return False
-            self._live[pid] = {"mark": mark, "sent_at": now}
-        self._send(row, payload)
+            gen = self._gen.get(pid, 0)
+        # the mark is recorded only AFTER the send, and only when it
+        # didn't raise: a failed send leaves no mark, so the next beat
+        # retries instead of the heartbeat window suppressing it
+        try:
+            self._send(row, payload)
+        except Exception:  # noqa: BLE001 - presence is best-effort; no mark, next beat retries
+            logger.debug("presence send failed for %s", pid, exc_info=True)
+            return False
+        with self._lock:
+            raced = self._gen.get(pid, 0) != gen
+            if not raced:
+                self._live[pid] = {"mark": mark, "sent_at": now}
+        if raced:
+            # a stop/clear decision landed while this send was in
+            # flight and found nothing to clear: clear the push that
+            # just went out, so the node doesn't keep a presence for
+            # a stopped screen
+            if row:
+                try:
+                    self._clear(row)
+                except Exception:  # noqa: BLE001
+                    logger.debug("presence race clear failed for %s", pid, exc_info=True)
+            return False
         return True
 
     def stop(self, profile_id: int) -> bool:
@@ -111,6 +141,9 @@ class PresenceSync:
 
     def _clear_once(self, pid: int, row: Optional[Dict[str, Any]]) -> bool:
         with self._lock:
+            # every clear decision bumps the generation, even with no
+            # live mark: an in-flight beat must learn its send raced
+            self._gen[pid] = self._gen.get(pid, 0) + 1
             was_live = self._live.pop(pid, None) is not None
         if not was_live or not row:
             return False

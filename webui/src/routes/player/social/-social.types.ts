@@ -109,15 +109,16 @@ export interface SocialOverview {
 }
 
 /** the parts of a % Taste Match, however the backend breaks them down */
+/** the shape api/social.py actually sends (telemetry.taste_breakdown):
+ * a combined score, per-period artist overlap + genre similarity as
+ * 0..1 fractions, and the shared artist names */
 export interface TasteBreakdown {
-  artists?: number;
-  genres?: number;
-  tracks?: number;
-  period_30d?: number;
-  period_6m?: number;
+  score?: number;
+  per_period?: {
+    period_30d?: { artist_overlap?: number; genre_similarity?: number };
+    period_6m?: { artist_overlap?: number; genre_similarity?: number };
+  };
   shared_artists?: string[];
-  shared_genres?: string[];
-  [key: string]: unknown;
 }
 
 export interface RotationItem {

@@ -13,7 +13,11 @@ set to "don't count plays" (mirrored_playlists.private_plays) is kept
 out by private_context at record time. so a snapshot over
 listening_history excludes private sessions and excluded playlists by
 construction. plays carry no playlist id, so nothing more can be
-excluded after the fact.
+excluded after the fact. one exclusion DOES happen at read time: a
+pile's taste-only imports (spotify / youtube takeout kept out of
+stats) — build_snapshot reads inside listening_scope.stats_view, the
+same view the stats page uses, so the snapshot and the stats page
+always agree about what counts.
 """
 
 from __future__ import annotations
@@ -59,9 +63,12 @@ def _genre_names(raw: Any) -> List[str]:
 
 
 def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
-    from core.listening_scope import total_play_ms_sql
+    from core.listening_scope import stats_exclusion_sql, total_play_ms_sql
 
-    where = "WHERE lh.profile_id = ? AND lh.played_at >= ?"
+    # the exclusion is '' unless build_snapshot opened a stats_view —
+    # it always does (a snapshot IS a stats read: taste-only imports
+    # stay out of it, exactly like the stats page)
+    where = "WHERE lh.profile_id = ? AND lh.played_at >= ?" + stats_exclusion_sql(owner, "lh")
     args = (owner, since)
     overview = conn.execute(
         f"""WITH plays AS MATERIALIZED (
@@ -73,17 +80,31 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
     minutes = int(round((overview[1] or 0) / 60000.0))
     unique_artists = int(overview[2] or 0)
 
+    # group by the catalogue artist the plays link to (through track ->
+    # album -> primary artist, name-matched), not by the raw name
+    # string: two different artists who share a name must not collapse
+    # into one entry with one of their mbids, and the same artist's
+    # plays must not split by spelling variants the catalogue resolved
     artist_rows = conn.execute(
-        f"""SELECT lh.artist AS name, COUNT(*) AS plays
-            FROM listening_history lh {where}
+        f"""SELECT lh.artist AS name, ar.musicbrainz_id AS mbid, ar.genres AS genres,
+                   COUNT(*) AS plays
+            FROM listening_history lh
+            LEFT JOIN lib2_tracks t ON t.id = lh.lib2_track_id
+            LEFT JOIN lib2_albums al ON al.id = t.album_id
+            LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                 AND LOWER(ar.name) = LOWER(lh.artist)
+            {where}
               AND lh.artist IS NOT NULL AND lh.artist != ''
-            GROUP BY lh.artist ORDER BY plays DESC, lh.artist LIMIT ?""",
-        (*args, MAX_ARTISTS)).fetchall()
-    # the catalogue's word on each artist: its mbid and genres, matched
-    # through the albums the plays link to, then by name for the rest
+            GROUP BY lh.artist, ar.musicbrainz_id, ar.genres
+            ORDER BY plays DESC, lh.artist LIMIT ?""",
+        (*args, MAX_ARTISTS * 2)).fetchall()
+    # merge the grouped rows back into one entry per artist: plays with
+    # no catalogue link (mbid None) join the name's mbid entry when the
+    # name has exactly one; the name-only remainder keeps the catalogue's
+    # word by name (genres), the way it was enriched before
     enrichment: Dict[str, Dict[str, Any]] = {}
-    if artist_rows:
-        names = [r[0] for r in artist_rows]
+    names = sorted({str(r[0]) for r in artist_rows if r[1] is None})
+    if names:
         marks = ",".join("?" * len(names))
         for name, mbid, genres in conn.execute(
                 f"""SELECT ar.name, ar.musicbrainz_id, ar.genres FROM lib2_artists ar
@@ -91,24 +112,68 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
                 [n.lower() for n in names]).fetchall():
             enrichment.setdefault(str(name).casefold(),
                                   {"mbid": mbid or "", "genres": _genre_names(genres)})
-    top_artists: List[Dict[str, Any]] = []
-    for name, plays in artist_rows:
-        entry: Dict[str, Any] = {"name": str(name), "play_count": int(plays)}
+    merged: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    mbids_by_name: Dict[str, set] = {}
+    for name, mbid, _genres, _plays in artist_rows:
+        if mbid:
+            mbids_by_name.setdefault(str(name).casefold(), set()).add(str(mbid))
+    for name, mbid, genres, plays in artist_rows:
         extra = enrichment.get(str(name).casefold()) or {}
-        if extra.get("mbid"):
-            entry["mbid"] = str(extra["mbid"])
-        if extra.get("genres"):
-            entry["genres"] = extra["genres"][:ARTIST_GENRES]
+        effective_mbid = str(mbid) if mbid else ""
+        if not effective_mbid:
+            known = mbids_by_name.get(str(name).casefold()) or set()
+            effective_mbid = next(iter(known)) if len(known) == 1 else str(extra.get("mbid") or "")
+        key = f"mbid:{effective_mbid}" if effective_mbid else f"name:{str(name).casefold()}"
+        if key not in merged:
+            merged[key] = {"name": str(name), "play_count": 0,
+                           "mbid": effective_mbid,
+                           "genres": _genre_names(genres) or list(extra.get("genres") or [])}
+            order.append(key)
+        merged[key]["play_count"] += int(plays)
+    top_artists: List[Dict[str, Any]] = []
+    for key in sorted(order, key=lambda k: -merged[k]["play_count"])[:MAX_ARTISTS]:
+        entry: Dict[str, Any] = {"name": merged[key]["name"],
+                                 "play_count": merged[key]["play_count"]}
+        if merged[key]["mbid"]:
+            entry["mbid"] = merged[key]["mbid"]
+        if merged[key]["genres"]:
+            entry["genres"] = merged[key]["genres"][:ARTIST_GENRES]
         top_artists.append(entry)
 
+    # the mbids are the MODAL ones (the ids most of the group's linked
+    # plays carry), never MAX(): MAX picks an arbitrary id — the
+    # alphabetically last one — which can name a different recording
+    # than the one actually played
+    modal_mbids: Dict[Any, Any] = {}
+    modal_rgs: Dict[Any, Any] = {}
+    for title, artist, album, mbid, n in conn.execute(
+            f"""SELECT lh.title, lh.artist, lh.album, t.musicbrainz_id, COUNT(*) AS n
+                FROM listening_history lh
+                JOIN lib2_tracks t ON t.id = lh.lib2_track_id
+                {where} AND t.musicbrainz_id IS NOT NULL AND t.musicbrainz_id != ''
+                GROUP BY lh.title, lh.artist, lh.album, t.musicbrainz_id""", args).fetchall():
+        group = (title, artist, album)
+        if group not in modal_mbids or n > modal_mbids[group][1]:
+            modal_mbids[group] = (mbid, n)
+    for title, artist, album, rg, n in conn.execute(
+            f"""SELECT lh.title, lh.artist, lh.album, al.musicbrainz_release_group_id, COUNT(*) AS n
+                FROM listening_history lh
+                JOIN lib2_tracks t ON t.id = lh.lib2_track_id
+                JOIN lib2_albums al ON al.id = t.album_id
+                {where} AND al.musicbrainz_release_group_id IS NOT NULL
+                     AND al.musicbrainz_release_group_id != ''
+                GROUP BY lh.title, lh.artist, lh.album, al.musicbrainz_release_group_id""",
+            args).fetchall():
+        group = (title, artist, album)
+        if group not in modal_rgs or n > modal_rgs[group][1]:
+            modal_rgs[group] = (rg, n)
     top_tracks: List[Dict[str, Any]] = []
-    for title, artist, album, plays, mbid, rg_mbid, ms in conn.execute(
+    for title, artist, album, plays, ms in conn.execute(
             f"""SELECT lh.title, lh.artist, lh.album, COUNT(*) AS plays,
-                       MAX(t.musicbrainz_id), MAX(al.musicbrainz_release_group_id),
                        MAX(COALESCE(NULLIF(lh.duration_ms, 0), t.duration))
                 FROM listening_history lh
                 LEFT JOIN lib2_tracks t ON t.id = lh.lib2_track_id
-                LEFT JOIN lib2_albums al ON al.id = t.album_id
                 {where}
                 GROUP BY lh.title, lh.artist, lh.album
                 ORDER BY plays DESC, lh.title LIMIT ?""",
@@ -116,15 +181,19 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
         entry = {"title": str(title or ""), "artist": str(artist or ""),
                  "album": str(album or ""), "duration_ms": int(ms or 0),
                  "play_count": int(plays)}
-        if mbid:
-            entry["recording_mbid"] = str(mbid)
-        if rg_mbid:
-            entry["release_group_mbid"] = str(rg_mbid)
+        group = (title, artist, album)
+        if group in modal_mbids:
+            entry["recording_mbid"] = str(modal_mbids[group][0])
+        if group in modal_rgs:
+            entry["release_group_mbid"] = str(modal_rgs[group][0])
         top_tracks.append(entry)
 
     # genre shares over the plays that link to a catalogue album: the
-    # album's genres are what a play's genre means everywhere else here
-    genre_plays: Dict[str, int] = {}
+    # album's genres are what a play's genre means everywhere else
+    # here. a play's credit SPLITS across its album's genres — full
+    # credit to every genre made the shares sum to the genre count
+    # (an all-two-genre library read as 200%), not to 1
+    genre_plays: Dict[str, float] = {}
     genre_total = 0
     for genres, plays in conn.execute(
             f"""SELECT al.genres, COUNT(*) FROM listening_history lh
@@ -136,7 +205,7 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
             continue
         genre_total += int(plays)
         for name in names:
-            genre_plays[name] = genre_plays.get(name, 0) + int(plays)
+            genre_plays[name] = genre_plays.get(name, 0.0) + int(plays) / len(names)
     top_genres = [{"name": name, "share": round(n / genre_total, 4)}
                   for name, n in sorted(genre_plays.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_GENRES]] \
         if genre_total else []
@@ -146,21 +215,38 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
 
 
 def _top_albums(conn, owner: int, since: str) -> List[Dict[str, Any]]:
+    from core.listening_scope import stats_exclusion_sql
+
+    where = ("WHERE lh.profile_id = ? AND lh.played_at >= ?" + stats_exclusion_sql(owner, "lh")
+             + " AND lh.album IS NOT NULL AND lh.album != ''")
+    args = (owner, since)
+    # modal release-group id per (album, artist), as in _period: MAX()
+    # would name an arbitrary pressing, not the one played
+    modal_rgs: Dict[Any, Any] = {}
+    for title, artist, rg, n in conn.execute(
+            f"""SELECT lh.album, lh.artist, al.musicbrainz_release_group_id, COUNT(*) AS n
+                FROM listening_history lh
+                JOIN lib2_tracks t ON t.id = lh.lib2_track_id
+                JOIN lib2_albums al ON al.id = t.album_id
+                {where} AND al.musicbrainz_release_group_id IS NOT NULL
+                     AND al.musicbrainz_release_group_id != ''
+                GROUP BY lh.album, lh.artist, al.musicbrainz_release_group_id""",
+            args).fetchall():
+        group = (title, artist)
+        if group not in modal_rgs or n > modal_rgs[group][1]:
+            modal_rgs[group] = (rg, n)
     out: List[Dict[str, Any]] = []
-    for title, artist, plays, rg_mbid in conn.execute(
-            """SELECT lh.album, lh.artist, COUNT(*) AS plays,
-                      MAX(al.musicbrainz_release_group_id)
+    for title, artist, plays in conn.execute(
+            f"""SELECT lh.album, lh.artist, COUNT(*) AS plays
                FROM listening_history lh
-               LEFT JOIN lib2_tracks t ON t.id = lh.lib2_track_id
-               LEFT JOIN lib2_albums al ON al.id = t.album_id
-               WHERE lh.profile_id = ? AND lh.played_at >= ?
-                 AND lh.album IS NOT NULL AND lh.album != ''
+               {where}
                GROUP BY lh.album, lh.artist ORDER BY plays DESC, lh.album LIMIT ?""",
-            (owner, since, MAX_ALBUMS)).fetchall():
+            (*args, MAX_ALBUMS)).fetchall():
         entry: Dict[str, Any] = {"title": str(title), "artist": str(artist or ""),
                                  "play_count": int(plays)}
-        if rg_mbid:
-            entry["release_group_mbid"] = str(rg_mbid)
+        group = (title, artist)
+        if group in modal_rgs:
+            entry["release_group_mbid"] = str(modal_rgs[group][0])
         out.append(entry)
     return out
 
@@ -168,7 +254,7 @@ def _top_albums(conn, owner: int, since: str) -> List[Dict[str, Any]]:
 def build_snapshot(music_db, profile_id: int, *, now: Optional[datetime] = None) -> Dict[str, Any]:
     """the §3.1 stats_snapshot for one profile, exactly the bounded shape
     SIN validates: period_30d / period_6m / top_albums / computed_at"""
-    from core.listening_scope import listening_owner
+    from core.listening_scope import listening_owner, stats_view
 
     moment = now or datetime.now(timezone.utc)
     owner = listening_owner(music_db, int(profile_id))
@@ -177,12 +263,15 @@ def build_snapshot(music_db, profile_id: int, *, now: Optional[datetime] = None)
     since_6m = (moment - timedelta(days=DAYS_6M)).strftime(stamp)
     conn = music_db._get_connection()
     try:
-        snapshot = {
-            "period_30d": _period(conn, owner, since_30d, MAX_TRACKS_30D),
-            "period_6m": _period(conn, owner, since_6m, MAX_TRACKS_6M),
-            "top_albums": _top_albums(conn, owner, since_6m),
-            "computed_at": moment.isoformat().replace("+00:00", "Z"),
-        }
+        # a snapshot is a stats read: inside stats_view the queries'
+        # stats_exclusion_sql drops this pile's taste-only imports
+        with stats_view(music_db):
+            snapshot = {
+                "period_30d": _period(conn, owner, since_30d, MAX_TRACKS_30D),
+                "period_6m": _period(conn, owner, since_6m, MAX_TRACKS_6M),
+                "top_albums": _top_albums(conn, owner, since_6m),
+                "computed_at": moment.isoformat().replace("+00:00", "Z"),
+            }
     finally:
         conn.close()
     return snapshot

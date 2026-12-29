@@ -53,12 +53,63 @@ def test_half_overlap_weighted_jaccard():
 
 
 def test_mbid_and_name_keys_unify():
-    # same artist, one side keyed by mbid, other by name only: the mbid
-    # side's key wins in its own snapshot, so a name-only twin does NOT
-    # unify — but two name-only entries do (case-insensitive)
+    # two name-only entries unify (case-insensitive)
     a = snap(artists30=[artist("The Alpha Band", 10)])
     b = snap(artists30=[artist("the alpha band", 10)])
     assert T.taste_match(a, b) == 100.0 * 0.7 + 0.0  # artists match, no genres either side
+    # and an mbid entry unifies with its name-only twin: the alias map
+    # learned from the mbid side's own entry canonicalizes the other
+    # side's name-only entry onto the same key
+    a2 = snap(artists30=[artist("The Alpha Band", 10, "mbid-alpha")])
+    assert T.taste_match(a2, b) == 70.0
+    assert T.taste_breakdown(a2, b)["shared_artists"] == ["The Alpha Band"]
+
+
+def test_breakdown_counts_periods_present_on_either_side():
+    # disjoint over 30d, identical over 6m: the 30d zero is a REAL zero
+    # and keeps its 0.6 weight — the score is the weighted mean over
+    # both periods (28), not the 6m-only renormalization (70)
+    a = snap(artists30=[artist("Alpha", 10)], artists6=[artist("Alpha", 60)])
+    b = snap(artists30=[artist("Beta", 10)], artists6=[artist("Alpha", 60)])
+    assert T.taste_match(a, b) == 28.0
+
+
+def test_obscurity_zero_percentile_is_a_real_answer():
+    # the 0th percentile (most mainstream there is) must survive: a
+    # falsy `or` chain would drop it and report no percentile at all
+    mine = snap(artists30=[artist("Mainstream Act", 10, "mbid-m")])
+    baselines = {"genre_shares": {},
+                 "obscurity_bands": [{"mbid": "mbid-m", "percentile": 0.0}]}
+    assert T.obscurity_percentile(mine, baselines) == 0.0
+
+
+def test_blend_dedupes_mbid_and_name_only_forms_of_one_track():
+    track_a = {"title": "Same Song", "artist": "Alpha", "album": "Alb",
+               "duration_ms": 1000, "play_count": 5, "recording_mbid": "rec-1"}
+    track_b = {"title": "same song", "artist": "alpha", "album": "Alb",
+               "duration_ms": 1000, "play_count": 3}
+    mine = snap(artists30=[artist("Alpha", 10, "mbid-a")], tracks30=[track_a])
+    theirs = snap(artists30=[artist("Alpha", 10, "mbid-a")], tracks30=[track_b])
+    out = T.build_blend(mine, theirs, lambda t: None)
+    assert len(out) == 1
+    assert out[0]["recording_mbid"] == "rec-1"
+
+
+def test_blend_deep_cuts_use_the_alias_map():
+    # top artists carry mbids; tracks name their artist by name only.
+    # tracks past the head by an artist BOTH snapshots name are deep
+    # cuts and sort after a non-shared artist's track
+    shared_tracks = [{"title": f"Shared {i}", "artist": "Shared Artist", "album": "A",
+                      "duration_ms": 1, "play_count": 1} for i in range(55)]
+    solo = {"title": "Solo Cut", "artist": "Solo Artist", "album": "B",
+            "duration_ms": 1, "play_count": 1}
+    mine = snap(artists30=[artist("Shared Artist", 100, "mbid-s")], tracks30=shared_tracks)
+    theirs = snap(artists30=[artist("Shared Artist", 90, "mbid-s"),
+                              artist("Solo Artist", 5, "mbid-o")],
+                  tracks30=[solo])
+    out = T.build_blend(mine, theirs, lambda t: None)
+    titles = [t["title"] for t in out]
+    assert titles.index("Solo Cut") < titles.index("Shared 54")
 
 
 def test_in_their_rotation():

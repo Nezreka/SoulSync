@@ -88,3 +88,37 @@ def test_gate_closing_clears_once():
     assert rig.cleared == [3]
     assert rig.sync.beat(3, session(position=40.0)) is False
     assert rig.cleared == [3]  # still exactly one delete
+
+
+def test_failed_send_leaves_no_mark_and_retries():
+    # the mark is recorded only after a send that didn't raise: a
+    # failed push must not suppress the next beat for a heartbeat
+    # window while the node never got anything
+    attempts = []
+
+    def flaky(r, payload):
+        attempts.append(payload)
+        if len(attempts) == 1:
+            raise RuntimeError("node down")
+
+    rig = Rig(row())
+    rig.sync._send = flaky
+    assert rig.sync.beat(3, session()) is False
+    assert rig.sync.beat(3, session()) is True  # retried at once, not in 30s
+    assert len(attempts) == 2
+
+
+def test_stop_during_send_is_not_resurrected_by_the_beat():
+    # a stop that lands while a send is in flight finds no live mark;
+    # the beat must notice the generation moved and clear its own
+    # push instead of recording a mark nobody will clear
+    rig = Rig(row())
+
+    def send_then_stop(r, payload):
+        rig.sent.append(payload)
+        rig.sync.stop(3)
+
+    rig.sync._send = send_then_stop
+    assert rig.sync.beat(3, session()) is False
+    assert rig.cleared == [3]  # the beat cleared the push it just made
+    assert rig.sync.stop(3) is False  # and nothing remains to clear

@@ -112,3 +112,92 @@ def test_snapshot_empty_profile(db):
     assert snap["period_30d"]["play_count"] == 0
     assert snap["period_30d"]["top_artists"] == []
     assert snap["top_albums"] == []
+
+
+def _seed_album(db, owner, *, artist_name, artist_mbid, album_title, rg_mbid,
+                album_genres, tracks):
+    """tracks: [(title, track_mbid, plays)] — returns nothing; seeds
+    catalogue rows + that many plays per track, all yesterday"""
+    conn = db._get_connection()
+    try:
+        artist_id = conn.execute(
+            "INSERT INTO lib2_artists (name, musicbrainz_id, genres) VALUES (?, ?, ?)",
+            (artist_name, artist_mbid, '["Unused"]')).lastrowid
+        album_id = conn.execute(
+            "INSERT INTO lib2_albums (primary_artist_id, title, musicbrainz_release_group_id, genres) "
+            "VALUES (?, ?, ?, ?)",
+            (artist_id, album_title, rg_mbid, album_genres)).lastrowid
+        base = NOW - timedelta(days=1)
+        for title, mbid, plays in tracks:
+            track_id = conn.execute(
+                "INSERT INTO lib2_tracks (album_id, title, musicbrainz_id, duration) VALUES (?, ?, ?, ?)",
+                (album_id, title, mbid, 60000)).lastrowid
+            for i in range(plays):
+                # listening_history is unique on (track_id, played_at,
+                # source, profile): each play needs its own timestamp
+                stamp = (base + timedelta(seconds=i * 61 + track_id)).strftime("%Y-%m-%d %H:%M:%S")
+                conn.execute(
+                    "INSERT INTO listening_history (track_id, title, artist, album, played_at, "
+                    "duration_ms, server_source, lib2_track_id, profile_id) "
+                    "VALUES (?, ?, ?, ?, ?, 60000, 'test', ?, ?)",
+                    (str(track_id), title, artist_name, album_title, stamp, track_id, owner))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_genre_shares_split_across_an_albums_genres(db):
+    pid = db.create_profile("Genres")
+    from core.listening_scope import listening_owner
+    owner = listening_owner(db, pid)
+    _seed_album(db, owner, artist_name="Two Genre Band", artist_mbid="a-2g",
+                album_title="Split", rg_mbid="rg-2g",
+                album_genres='["Rock", "Pop"]', tracks=[("Song", "rec-2g", 4)])
+    snap = snapshots.build_snapshot(db, pid, now=NOW)
+    shares = {g["name"]: g["share"] for g in snap["period_30d"]["top_genres"]}
+    # 4 plays split across 2 genres: 0.5 each, summing to 1 — full
+    # credit to both would read 1.0 + 1.0
+    assert shares == {"Rock": 0.5, "Pop": 0.5}
+
+
+def test_top_track_mbid_is_the_modal_one_not_max(db):
+    pid = db.create_profile("Modal")
+    from core.listening_scope import listening_owner
+    owner = listening_owner(db, pid)
+    # the same song on two pressings: rec-aaa played twice, rec-zzz
+    # once. MAX(musicbrainz_id) would name rec-zzz (alphabetically
+    # last); the recording actually played most is rec-aaa
+    _seed_album(db, owner, artist_name="Pressing Band", artist_mbid="a-pr",
+                album_title="Pressings", rg_mbid="rg-pr",
+                album_genres='["Rock"]',
+                tracks=[("Song", "rec-aaa", 2), ("Song", "rec-zzz", 1)])
+    snap = snapshots.build_snapshot(db, pid, now=NOW)
+    top = snap["period_30d"]["top_tracks"][0]
+    assert top["title"] == "Song" and top["play_count"] == 3
+    assert top["recording_mbid"] == "rec-aaa"
+
+
+def test_taste_only_imports_stay_out_of_the_snapshot(db):
+    pid = db.create_profile("TasteOnly")
+    from core.listening_scope import listening_owner
+    owner = listening_owner(db, pid)
+    conn = db._get_connection()
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS spotify_history_imports "
+                     "(profile_id INTEGER, include_in_stats INTEGER)")
+        conn.execute("INSERT INTO spotify_history_imports (profile_id, include_in_stats) "
+                     "VALUES (?, 0)", (owner,))
+        stamp = (NOW - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        for source, title in (("test", "Counted Song"), ("spotify_export", "Taste Only Song")):
+            conn.execute(
+                "INSERT INTO listening_history (track_id, title, artist, album, played_at, "
+                "duration_ms, server_source, profile_id) VALUES (?, ?, 'Some Band', 'Alb', ?, 60000, ?, ?)",
+                (title, title, stamp, source, owner))
+        conn.commit()
+    finally:
+        conn.close()
+    snap = snapshots.build_snapshot(db, pid, now=NOW)
+    # the snapshot is a stats read: the taste-only import is out,
+    # exactly like the stats page — the counted play remains
+    assert snap["period_30d"]["play_count"] == 1
+    assert [t["title"] for t in snap["period_30d"]["top_tracks"]] == ["Counted Song"]
