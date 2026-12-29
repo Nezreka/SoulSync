@@ -1233,7 +1233,7 @@ export function ServerConnections({
           label="Least time between scans"
           htmlFor="media-server-scan-gap"
           field
-          help="After downloads finish, the media server scans again only once this many minutes have passed since its last scan, and every download in between goes in that one scan. 0 scans a minute after downloads finish. A manual or scheduled scan never waits."
+          help="With 60, an hour of downloads goes into one scan. 0 scans a minute after downloads finish. A scan you start or schedule never waits."
         >
           <NumberField
             id="media-server-scan-gap"
