@@ -243,8 +243,12 @@ def _retire_stale_retag_findings(conn: Any, track_ids: Iterable[int]) -> int:
         batch = [f"lib2:{t}" for t in ids[start:start + 400]]
         marks = ",".join("?" for _ in batch)
         stale = [(row[0],) for row in conn.execute(
+            # the unary plus keeps the planner on the entity index: with a
+            # long IN list the planner statistics of a large library make
+            # (finding_type, status) look cheaper, and that walks every
+            # pending re-tag finding (900k+, minutes) with the write lock held
             "SELECT id, details_json FROM repair_findings"
-            " WHERE status='pending' AND finding_type='library_retag'"
+            " WHERE +status='pending' AND +finding_type='library_retag'"
             f"  AND entity_type='track' AND entity_id IN ({marks})", batch).fetchall()
             if _about_the_album_artist(row[1])]
         if not stale:

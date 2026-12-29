@@ -12,12 +12,12 @@
 
 **Your library.** Every change to your metadata is written down and can be taken back, and a source can't turn a song into its remix anymore, thanks to @nick2000713 (#3056).
 
-**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa in place (#2966), and Spotify signs in again (#3060). Plugins can add to it (#3138).
+**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins can add to it (#3138).
 
 **Faster and lighter.** Genre rows open in 0.1 seconds, a Plex update with nothing new reads nothing, checks don't hold 6 GB, and the guide, stats, games and matching got quicker.
 
 **Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
 
-**Fixes.** #3004 to #3143. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1 and @imanhaikal for PRs, and everyone who reported.
+**Fixes.** #3004 to #3152. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal and @rafaelcga for PRs, and everyone who reported.
 
 With app 1.0.27 and Roku 0.3.27. Full notes on GitHub.

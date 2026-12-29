@@ -30,6 +30,24 @@ logger = get_logger("navidrome_client")
 # connections, so a lookup happens per new connection, not per call. subsonic
 # auth rides in the params, and cookies are refused so nothing one caller
 # (or one profile acting as its own user) gets back can follow another's call.
+# The Subsonic error code of the last call this thread made, None when it
+# succeeded or never reached an answer (timeout, HTTP error, bad JSON). Per
+# thread, because the client is shared and its last_api_error is not: a
+# caller that acts on "not found" (code 70) must read its own call's code.
+_call_outcome = threading.local()
+
+
+def last_call_api_error_code():
+    """The Subsonic error code of this thread's last Navidrome call, or None."""
+    return getattr(_call_outcome, 'code', None)
+
+
+def record_api_error_code(code):
+    """Note the Subsonic error code of this thread's call (None for success
+    or no answer). _make_request does it; test doubles may too."""
+    _call_outcome.code = code
+
+
 _http_session: Optional[requests.Session] = None
 _http_session_lock = threading.Lock()
 
@@ -679,6 +697,9 @@ class NavidromeClient(MediaServerBase):
         opposite of the ``_apply_profile_library`` pattern, which sets
         ``client.user_id`` on the shared singleton and leaks it to everyone.
         """
+        # first, before any early return: a call that never reaches the
+        # server must not leave the previous call's code behind
+        record_api_error_code(None)
         if not self.base_url or not self.username:
             return None
 
@@ -707,6 +728,7 @@ class NavidromeClient(MediaServerBase):
             if subsonic_response.get('status') == 'failed':
                 error = subsonic_response.get('error', {})
                 error_message = error.get('message', 'Unknown error')
+                record_api_error_code(error.get('code'))
                 logger.error(f"Navidrome API error: {error_message}")
                 # callers can inspect WHY (e.g. get_all_artists tells an
                 # empty library apart from a broken one — #stale-artists)
@@ -2189,6 +2211,72 @@ class NavidromeClient(MediaServerBase):
         except Exception as e:
             logger.error(f"Error updating Navidrome playlist '{playlist_name}': {e}")
             return False
+
+    # a folder scan names each folder; navidrome takes them all in one POST.
+    # past this many a whole-library scan is the better call
+    folder_scan_limit = 500
+
+    def _libraries(self) -> List[Dict[str, Any]]:
+        """navidrome's libraries ``[{id, path}]`` from its native api (the
+        subsonic one has no paths). kept an hour; [] when they can't be read"""
+        cached = getattr(self, '_libraries_cache', None)
+        if cached and time.time() - cached[0] < 3600:
+            return cached[1]
+        if not self.base_url or not self.username or not self.password:
+            return []
+        try:
+            login = requests.post(f"{self.base_url}/auth/login",
+                                  json={'username': self.username, 'password': self.password},
+                                  timeout=15)
+            token = login.json().get('token') if login.ok else None
+            if not token:
+                return []
+            resp = requests.get(f"{self.base_url}/api/library",
+                                headers={'x-nd-authorization': f'Bearer {token}'}, timeout=15)
+            if not resp.ok:
+                return []
+            libraries = [{'id': int(lib['id']), 'path': str(lib['path'])}
+                         for lib in resp.json() or []
+                         if lib.get('id') is not None and lib.get('path')]
+        except Exception as e:  # noqa: BLE001 - unknown libraries: the whole-library scan
+            logger.debug(f"Navidrome libraries unreadable: {e}")
+            return []
+        self._libraries_cache = (time.time(), libraries)
+        return libraries
+
+    def get_music_library_locations(self) -> List[str]:
+        """the folder of each navidrome library, as navidrome sees it"""
+        return [lib['path'] for lib in self._libraries()]
+
+    def trigger_folder_scan(self, folders: List[str]) -> bool:
+        """Scan only these folders, given as Navidrome sees them: one startScan
+        with a ``target=<library id>:<folder inside it>`` for each (navidrome
+        0.58+). False, with nothing triggered, when any folder sits in no
+        library, so the caller scans the whole library instead of quietly
+        missing an album."""
+        if not folders:
+            return False
+        from core.library2.scan_paths import _parts, location_for
+        libraries = self._libraries()
+        by_path = {lib['path']: lib['id'] for lib in libraries}
+        targets = []
+        for folder in folders:
+            root = location_for(folder, list(by_path))
+            if root is None:
+                return False
+            inside = "/".join(_parts(folder)[len(_parts(root)):])
+            if not inside:
+                return False
+            targets.append(f"{by_path[root]}:{inside}")
+        try:
+            result = self._make_request('startScan', {'target': targets})
+        except Exception as e:  # noqa: BLE001 - the caller falls back to the whole library
+            logger.warning(f"Navidrome folder scan failed: {e}")
+            return False
+        if result is None:
+            return False
+        logger.info(f"Navidrome folder scan triggered for {len(targets)} folder(s)")
+        return True
 
     def trigger_library_scan(self, library_name: str = "Music") -> bool:
         """Trigger Navidrome library scan via Subsonic startScan endpoint."""

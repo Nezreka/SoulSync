@@ -181,7 +181,16 @@ def auto_backup_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[s
                               else f"The {also['name']} database was NOT backed up: {also['error']}"),
                     log_type='success' if also['ok'] else 'error',
                 )
-        return result
+    if result.get('status') == 'completed':
+        # Settings > System > Backups: older backups compressed, on a thread
+        # of their own (tens of minutes on a large library), which waits for
+        # the backup lock this run has just let go of
+        from core.db_integrity import compress_older_backups_soon
+        if compress_older_backups_soon(db_path) is not None:
+            deps.update_progress(config.get('_automation_id'),
+                                 log_line='Compressing the older backups in the background',
+                                 log_type='info')
+    return result
 
 
 def auto_backup_video_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:

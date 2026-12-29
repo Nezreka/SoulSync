@@ -907,6 +907,14 @@ export function ServerConnections({
   const jfTimeout = useLoadedDraft(store, jfSaved, (raw) =>
     store.set('jellyfin', 'api_timeout', parseInt(raw, 10) || 30),
   );
+  const gapSaved = text(((settings.media_server || {}) as Section_).min_scan_interval_minutes ?? 0);
+  const scanGap = useLoadedDraft(store, gapSaved, (raw) =>
+    store.set(
+      'media_server',
+      'min_scan_interval_minutes',
+      Math.max(0, Math.min(1440, parseInt(raw, 10) || 0)),
+    ),
+  );
   const ndUrl = useField(store, 'navidrome', 'base_url');
   const ndUser = useField(store, 'navidrome', 'username');
   const ndPass = useField(store, 'navidrome', 'password');
@@ -1221,6 +1229,22 @@ export function ServerConnections({
             </button>
           ))}
         </div>
+        <Row
+          label="Least time between scans"
+          htmlFor="media-server-scan-gap"
+          field
+          help="After downloads finish, the media server scans again only once this many minutes have passed since its last scan, and every download in between goes in that one scan. 0 scans a minute after downloads finish. A manual or scheduled scan never waits."
+        >
+          <NumberField
+            id="media-server-scan-gap"
+            placeholder="0"
+            min="0"
+            max="1440"
+            unit="minutes"
+            value={scanGap.value}
+            onChange={(event) => scanGap.onChange(event.target.value)}
+          />
+        </Row>
       </Card>
       {host ? createPortal(panels, host) : <div hidden>{panels}</div>}
     </>
