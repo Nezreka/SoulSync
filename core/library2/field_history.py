@@ -286,7 +286,20 @@ _ID_KINDS = {"album": "release_group"}
 # a backup's changes are written later than they happened. ids are always
 # written as they happen, and there are millions of them without an index by time
 _NEWEST = {"values": "h.occurred_at DESC, h.id DESC", "ids": "h.id DESC"}
-_TAKEN_BACK = {"values": "EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id)", "ids": "0"}
+# a run that wrote a field twice goes back as one, and only its last change is
+# named by the one that took it back. whatever it wrote since the field had the
+# value that came back is gone too, or a second undo takes a person's value
+_GONE_BACK = (
+    "(EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id)"
+    # cross join and the plus: by this field's own changes first. sqlite went
+    # through every undo there ever was, for each row
+    " OR h.run_id IS NOT NULL AND EXISTS("
+    "SELECT 1 FROM lib2_field_history l CROSS JOIN lib2_field_history r CROSS JOIN lib2_field_history f"
+    " WHERE l.entity_type=h.entity_type AND l.entity_id=h.entity_id AND l.id>h.id AND l.field=h.field"
+    " AND +l.run_id=h.run_id AND r.reverts=l.id"
+    " AND f.entity_type=h.entity_type AND f.entity_id=h.entity_id AND f.id<=h.id AND f.field=h.field"
+    " AND +f.run_id=h.run_id AND COALESCE(f.old_value,'') IS COALESCE(r.new_value,'')))")
+_TAKEN_BACK = {"values": _GONE_BACK, "ids": "0"}
 
 
 def _asked(history: str, *, entity_type: Optional[str] = None, entity_ids: Iterable[int] = (),
@@ -412,7 +425,7 @@ def _to_revert(conn: Any, run_id: Optional[str], change_ids: Sequence[int], enti
         params += list(fields)
     return _dicts(conn.execute(
         "SELECT * FROM lib2_field_history h"
-        f" WHERE {' AND '.join(where)} AND NOT EXISTS(SELECT 1 FROM lib2_field_history r WHERE r.reverts=h.id)"
+        f" WHERE {' AND '.join(where)} AND NOT {_GONE_BACK}"
         " ORDER BY entity_type, entity_id, field, id", params))
 
 
