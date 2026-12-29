@@ -860,6 +860,14 @@ class WatchlistDiscographyResult:
     albums: List[Any]
     image_url: Optional[str] = None
 
+def _pool_size(key: str, default: int) -> int:
+    try:
+        from core.settings import config_manager
+        return max(1, int(config_manager.get(key, default) or default))
+    except (TypeError, ValueError):
+        return default
+
+
 class WatchlistScanner:
     """Service for scanning watched artists for new releases"""
     
@@ -3878,7 +3886,7 @@ class WatchlistScanner:
         except Exception as e:
             logger.debug("deezer pool genre backfill skipped: %s", e)
 
-    def populate_discovery_pool(self, top_artists_limit: int = 50, albums_per_artist: int = 10, profile_id: int = 1, progress_callback=None):
+    def populate_discovery_pool(self, top_artists_limit: Optional[int] = None, albums_per_artist: Optional[int] = None, profile_id: int = 1, progress_callback=None):
         """
         Populate discovery pool with tracks from top similar artists.
         Called after watchlist scan completes.
@@ -3888,10 +3896,16 @@ class WatchlistScanner:
         - Includes albums, singles, and EPs for comprehensive coverage
         - Appends to existing pool instead of replacing it
         - Cleans up tracks older than 365 days (maintains 1 year rolling window)
+
+        How many artists and albums it asks for comes from discovery.pool_artists
+        (50) and discovery.pool_albums_per_artist (10) unless the caller says.
         """
         try:
             from datetime import datetime, timedelta
             import random
+
+            top_artists_limit = top_artists_limit or _pool_size('discovery.pool_artists', 50)
+            albums_per_artist = albums_per_artist or _pool_size('discovery.pool_albums_per_artist', 10)
 
             # Check if we should run discovery pool population (prevents over-polling)
             skip_pool_population = not self.database.should_populate_discovery_pool(hours_threshold=24, profile_id=profile_id)
