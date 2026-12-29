@@ -1,10 +1,11 @@
 /**
  * the full screen video's shortcuts, and "b" to mark a moment: plain keys only.
- * ctrl+f looks for a word on the page, it isn't full screen.
+ * ctrl+f looks for a word on the page, it isn't full screen. and the page under
+ * it hears when you leave.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const engine = vi.hoisted(() => ({
@@ -12,11 +13,13 @@ const engine = vi.hoisted(() => ({
   skip: vi.fn(),
   setVolume: vi.fn(),
   setMuted: vi.fn(),
+  saveNow: vi.fn(),
   next: vi.fn(),
   activity: () => undefined,
   element: () => document.createElement('video'),
   getState: () => ({ volume: 1, muted: false, chapters: [], position: 0, tracks: null }),
 }));
+const now = vi.hoisted(() => ({ open: true, stopped: false }));
 const item = { type: 'movie', id: '1', title: 'Heat' };
 const state = {
   kind: 'video',
@@ -31,8 +34,8 @@ const state = {
 };
 vi.mock('./use-player', () => ({
   getEngine: () => engine,
-  usePlayer: () => state,
-  useVideoOpen: () => [true, () => undefined],
+  usePlayer: () => (now.stopped ? { ...state, item: null, kind: null } : state),
+  useVideoOpen: () => [now.open, (to: boolean) => (now.open = to)],
 }));
 const nothing = vi.hoisted(() => () => null);
 vi.mock('./use-loading', () => ({ useLoading: nothing }));
@@ -94,6 +97,40 @@ describe('video shortcuts', () => {
       expect(engine.toggle).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe('the page under the video', () => {
+  const SHOW = ['player', 'show', 1];
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+
+  it('asks again when it gets small, and when it stops from there', async () => {
+    const client = new QueryClient();
+    const old = () => client.getQueryState(SHOW)?.isInvalidated;
+    client.setQueryData(SHOW, 'as it was');
+    const ui = () => (
+      <QueryClientProvider client={client}>
+        <VideoPlayer />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui());
+    await settle();
+    expect(old()).toBe(false);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    // where you are goes to the server first
+    expect(engine.saveNow).toHaveBeenCalled();
+    expect(now.open).toBe(false);
+    rerender(ui());
+    await settle();
+    expect(old()).toBe(true);
+
+    client.setQueryData(SHOW, 'read again');
+    now.stopped = true;
+    rerender(ui());
+    await settle();
+    expect(old()).toBe(true);
+    Object.assign(now, { open: true, stopped: false });
+  });
 });
 
 describe('marking a moment', () => {
