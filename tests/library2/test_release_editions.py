@@ -339,3 +339,19 @@ def test_filled_positions_are_saved_before_the_edition_is_counted_again(imported
     fill = next(i for i, s in enumerate(seen) if s.lstrip().startswith("UPDATE lib2_release_tracks"))
     recount = next(i for i, s in enumerate(seen) if i > fill and "COUNT(track_number)" in s)
     assert "<commit>" in seen[fill:recount]
+
+
+def test_the_start_up_sweep_saves_as_it_goes(imported_conn, monkeypatch):
+    """as one transaction the start-up edition sweep held the write lock 16 s
+    on a cold disk after a restart: it gets the commit, and the stop"""
+    import core.library2.editions as editions
+    from core.library2.schema import run_library_v2_backfills
+    seen = {}
+    real = editions.sync_edition_facts
+
+    def spy(cursor, album_ids=None, **kw):
+        seen.update(kw)
+        return real(cursor, album_ids, **kw)
+    monkeypatch.setattr(editions, "sync_edition_facts", spy)
+    run_library_v2_backfills(imported_conn, commit=True)
+    assert callable(seen.get("commit")) and callable(seen.get("should_stop"))
