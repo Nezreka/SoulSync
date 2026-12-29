@@ -9,6 +9,12 @@ import { sectionsFor } from './settings/catalog';
 import { ShareLinksSection } from './settings/share-links';
 import { openShareLink, ShareLinkHost } from './share-link';
 
+const denied = vi.hoisted(() => new Set<string>());
+vi.mock('@/platform/shell/my-permissions', async (load) => ({
+  ...(await load<object>()),
+  usePermOn: (id: string) => !denied.has(id),
+}));
+
 const NOW = Date.now() / 1000;
 const LINK = {
   id: 4,
@@ -30,6 +36,7 @@ let links: unknown[];
 let sent: [string, string, unknown][];
 
 beforeEach(() => {
+  denied.clear();
   made = { link: LINK, url: 'https://me.example/share/abc', reach: 'anywhere', no_login: false };
   links = [LINK];
   sent = [];
@@ -139,6 +146,43 @@ describe('Share a playlist link', () => {
       ['POST', '/api/share-links', { kind: 'playlist', id: '9', mode: 'stream' }],
     ]);
     expect(screen.getByText(/Each person who opens it gets 24 hours/)).toBeTruthy();
+  });
+});
+
+describe('Let them download the files', () => {
+  const box = () => screen.queryByRole('checkbox', { name: /Let them download the files/ });
+
+  it('is off until it is ticked, and goes along with the new link', async () => {
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'album', id: '3', title: 'An album' }));
+    expect((box() as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(box()!);
+    fireEvent.click(screen.getByRole('button', { name: 'Make the link' }));
+    await screen.findByDisplayValue('https://me.example/share/abc');
+    expect(sent).toEqual([['POST', '/api/share-links', { kind: 'album', id: '3', files: true }]]);
+  });
+
+  it('is not there for a film, for a list, or without the right', async () => {
+    wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'movie', id: '3', title: 'Up' }));
+    expect(box()).toBeNull();
+    links = [];
+    act(() => openShareLink({ kind: 'playlist', id: '3', title: 'Mix' }));
+    expect(await screen.findByRole('button', { name: 'Make the link' })).toBeTruthy();
+    expect(box()).toBeNull();
+    denied.add('share.files');
+    act(() => openShareLink({ kind: 'album', id: '3', title: 'An album' }));
+    expect(box()).toBeNull();
+  });
+
+  it('can be taken back from a link that is out', async () => {
+    links = [{ ...LINK, kind: 'album', title: 'An album', files: true }];
+    wrap(<ShareLinksSection />);
+    expect(await screen.findByText(/files can be downloaded/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'No more downloads from An album' }));
+    await waitFor(() =>
+      expect(sent).toEqual([['POST', '/api/share-links/4/files', { on: false }]]),
+    );
   });
 });
 

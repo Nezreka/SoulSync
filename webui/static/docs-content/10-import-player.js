@@ -805,6 +805,8 @@ A playlist is different: **Share a link** on one of yours makes a link that keep
 
 A listening party has a link of its own, made in the party: see **Listen together**.
 
+**Let them download the files** is there for a song, an album and a **Play from here** playlist, when **Downloads from share links** is on in your permissions. The page gets a Download button on every song and one for all of it as a ZIP. It's off until you tick it. You can switch it off again in **Settings \u2192 Shared links**, but what somebody saved is theirs. A playlist that's in the catalog gives no downloads.
+
 Someone with a SoulSync of their own can follow that playlist from there: see **Playlists from Other Servers**.
 
 - **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
@@ -826,6 +828,7 @@ Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste i
 - **A list only link** becomes a playlist here. Its songs are matched to your library, it refreshes every day with your other mirrored playlists, and it can download what you don't have, like any of them.
 - **A link that plays** keeps nothing here. The songs play from their server, in this player and its queue, for as long as the link works. You need the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. It plays in the web player only for now.
 - **Only for this server** makes yours the only SoulSync that can follow the link. Its page still opens for anyone who has it. Whoever shared it sees this in **Settings \u2192 Shared links** and can let any server follow it again.
+- **Copy its files here** is there when whoever made the link lets its files be downloaded, for songs and albums too. They go into your Import folder, whole albums at a time, and what you have already is left out. **Shared** shows how far it is. Auto-import files them if you have it on; if not, they wait on the Import page. You need the right to import.
 - When the link has ended, or their server is off, the card says so. A playlist that was copied keeps all its songs.
 - **Stop following** in a card's \u22ef menu lets go of the link. A copied playlist stays as one of your own.
 - An admin can follow a server at home or on the same Tailscale network. Everyone else needs an address that works from outside.

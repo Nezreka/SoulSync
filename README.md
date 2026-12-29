@@ -334,6 +334,14 @@ Give someone with no account one film, show, season, episode, album or song. Ope
 - **Player Settings > Shared links** lists yours, says when one was opened and what's playing, and **End** stops it (admins see everyone's).
 - For someone outside your home the server needs an address that works from outside ([remote access](#remote-streaming)). The share window says so when it doesn't have one, and warns you when the server doesn't ask anyone to sign in.
 
+### Let them download it
+
+Making a link to a song, an album or a **Play from here** playlist, tick **Let them download the files**. The page then has a Download button on every song and one for all of it as a ZIP: the files as they are, nothing converted. It's off unless you tick it, it needs **Downloads from share links** in your permissions, and **Player Settings > Shared links** switches it off again. What somebody saved stays with them.
+
+Someone with a SoulSync of their own can copy it straight into their library: **Music > Playlists > Shared > Add by link**, paste, **Copy its files here**. The songs land in their Import folder, whole albums at a time, without the ones they have.
+
+Friends' copies and these downloads share one speed limit and the same few places, so a big ZIP doesn't take your whole connection.
+
 ### A playlist, for as long as you like
 
 **Share a link** on one of your playlists makes a link that keeps working until you end it. Pick what it gives:

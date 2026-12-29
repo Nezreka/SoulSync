@@ -1403,6 +1403,9 @@ For the page at `/share/<token>` (no sign-in):
 - `POST /api/shared/<token>/open`: uses it up (a `stream` playlist link opens again and again, 24 hours each time; a `mirror` one is `400 view_only`). `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
 - With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
 
+- A link's files, when its maker lets them be downloaded: `POST /api/share-links` takes `files: true` (`album`, `track`, or a `stream` playlist), and `POST /api/share-links/<id>/files` with `{on: true|false}` changes it. Both need the `share.files` permission (`403`). In a link `files` is true or false, null where there can't be any (a film, a list only playlist, one in the catalog).
+- `GET /api/shared/files` with the key: `{busy, all: {url, name, size} | null, songs: [{id, title, artist, album, album_artist, disc, number, year, duration_ms, size, name, url}]}`. `403 no_files` when it gives none. `all` is a ZIP of everything, null for one song. The addresses are signed for this visit and need no header. A song takes ranges; the ZIP doesn't, but says its length. `503 busy` when the places for downloads are taken, `410 over` when the visit or the link has ended.
+
 For someone in a listening party by its link: `POST /api/shared/<token>/open` with `{name}` (up to 24 letters; they show as "name (guest)") answers with `key` and `party`, the room like in *Listening together* but with no numbers of anyone in it: `yours` marks their own songs. `429 full` past 20 guests. A party with a PIN says `pin: true` and not its title before that, and `open` takes `pin` too: `403 pin` when it's missing or wrong, `429 slow_down` after five wrong ones in five minutes. With the key as `X-Share-Key`:
 
 - `GET /api/shared/party?rev=N`: the room as it is now. `404 gone` when the party is over, `410 over` when they're not in it any more (the host asked them to go, or ended the link).
@@ -1423,6 +1426,15 @@ A playlist link from someone else's SoulSync, followed by a profile here. Needs 
 - `POST /api/playlist-follows/<id>/sync`: read it again now: `{follow, problem}`, `problem` null or why it couldn't be. The daily refresh does the same.
 - `DELETE /api/playlist-follows/<id>`: stop. A copied playlist stays as one of your own. Deleting that playlist stops it too.
 - A `stream` one, also with a paired player's token: `GET /api/playlist-follows/<id>/songs` is `{follow, description, songs: [{id, title, artist, album, duration_ms}]}` as it is over there now, `id` null for what can't play. `GET .../songs/<song>` is `{url, mime, duration, loudness, from}`, and `url` (`.../songs/<song>/sound`) is the sound, with ranges.
+
+#### Copying the files behind a link
+
+The music behind another SoulSync's link, fetched into this server's import folder in the background. Needs `music.import`, and a signed-in session: a paired device's token can't.
+
+- `POST /api/link-imports/preview` with `{url}`: `{preview: {kind, title, subtitle, by, count, files, origin}}`. Never uses the link up. `files` false: it only plays.
+- `POST /api/link-imports` with `{url}`: opens the link and starts. `201 {copy, auto}`; `auto` says whether auto-import files what arrives. `400 bad_link`, `404 gone`, `409 no_files`, `502 unreachable`.
+- `GET /api/link-imports`: `{copies: [{id, title, origin, state, note, total, size, fetched, copied, owned, failed, created_at, finished_at}], auto}`, yours, newest first. `state` is `running`, `done` or `stopped`, and `note` says why it stopped. `fetched` songs are here and wait for the rest of their album, `copied` ones are in the import folder, `owned` ones were in the library already.
+- `POST /api/link-imports/<id>/stop`. Whole albums that are here stay.
 
 #### The playlist catalog
 

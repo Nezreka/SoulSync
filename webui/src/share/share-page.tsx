@@ -8,13 +8,15 @@
  * the room (party-room.tsx).
  */
 
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import type { PlayItem } from '@/routes/player/-engine/types';
 
 import { visitPositions } from '@/routes/player/-engine/browser';
 import { clock } from '@/routes/player/-engine/timeline';
-import { PlayIcon } from '@/routes/player/-ui/icons';
+import { formatBytes } from '@/routes/player/-lib/downloads';
+import { DownloadIcon, PlayIcon } from '@/routes/player/-ui/icons';
 import { NoticeHost } from '@/routes/player/-ui/notice';
 import { FourKAskHost } from '@/routes/player/-ui/playback/fourk-ask';
 import { MusicView } from '@/routes/player/-ui/playback/music-view';
@@ -34,8 +36,10 @@ import s from './share-page.module.css';
 import {
   comeBack,
   forgetVisit,
+  linkFiles,
   lookAtLink,
   openLink,
+  saveFile,
   type ShareCard,
   ShareError,
   type ShareVisitAnswer,
@@ -395,6 +399,15 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
     items.findIndex((i) => !seen(i)?.finished),
   );
   const begun = items.some((i) => seen(i));
+  const files = useQuery({
+    queryKey: ['share-files'],
+    queryFn: linkFiles,
+    enabled: !!visit.files,
+    staleTime: Infinity,
+  });
+  const save = useMutation({ mutationFn: saveFile });
+  const whole = files.data?.all ?? files.data?.songs[0];
+  const fileOf = new Map(files.data?.songs.map((f) => [String(f.id), f]));
   const play = (index: number) => {
     const same = state.item && items[index] && state.item.id === items[index].id;
     if (same) setOpen(true);
@@ -411,6 +424,22 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
           <PlayIcon />
           {state.item ? 'Back to it' : begun ? 'Keep going' : 'Play'}
         </button>
+        {whole ? (
+          <button
+            type="button"
+            className={s.save}
+            disabled={save.isPending}
+            onClick={() => save.mutate(whole.url)}
+          >
+            <DownloadIcon />
+            {files.data?.all ? 'Download all' : 'Download'} · {formatBytes(whole.size)}
+          </button>
+        ) : null}
+        {save.error || files.error ? (
+          <p className={`${s.note} ${s.problem}`} role="alert">
+            {(save.error ?? files.error)?.message}
+          </p>
+        ) : null}
         {visit.kind === 'playlist' ? (
           <p className={s.note}>
             Yours until {untilWords(visit.watch_until)}. The link stays live: when your day is up,
@@ -427,8 +456,9 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
         <ol className={s.list} aria-label="What's in this link">
           {items.map((item, index) => {
             const season = visit.kind === 'show' ? seasonOf(item) : null;
+            const file = item.type === 'track' ? fileOf.get(String(item.id)) : undefined;
             return (
-              <li key={`${item.type}:${item.id}`}>
+              <li key={`${item.type}:${item.id}`} className={s.item}>
                 {season && season !== seasonOf(items[index - 1]) ? (
                   <h2 className={s.season}>{season}</h2>
                 ) : null}
@@ -454,6 +484,18 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
                   </span>
                   <span className={s.rowTime}>{item.duration ? clock(item.duration) : ''}</span>
                 </button>
+                {file ? (
+                  <button
+                    type="button"
+                    className={s.get}
+                    aria-label={`Download ${item.title}`}
+                    title={`Download · ${formatBytes(file.size)}`}
+                    disabled={save.isPending}
+                    onClick={() => save.mutate(file.url)}
+                  >
+                    <DownloadIcon />
+                  </button>
+                ) : null}
               </li>
             );
           })}

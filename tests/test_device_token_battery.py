@@ -250,6 +250,8 @@ OPTED_IN = {
     # a standing playlist link's turn: a new address, the old one dead
     "share_links.rotate_link": A.PLAYBACK,
     "share_links.link_pin": A.PLAYBACK,
+    # letting a link give its files, or not any more: on the one who shares it
+    "share_links.link_files": A.PLAYBACK,
     # letting a server's claim on a playlist link go: the owner's own list
     "share_links.clear_claim": A.PLAYBACK,
     # playlists followed on another server: a device lists and plays them.

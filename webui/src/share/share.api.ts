@@ -27,6 +27,8 @@ export interface ShareCard {
   by: string;
   /** a playlist link's kind: the list only, or playing from the server */
   mode?: 'mirror' | 'stream';
+  /** its files may be downloaded */
+  files?: boolean;
   /** a listening party that also wants its PIN */
   pin?: boolean;
   /** a playlist link's songs, named */
@@ -166,6 +168,30 @@ export interface FoundSong {
   album: string | null;
   artwork: string | null;
   duration_ms: number;
+}
+
+/** what can be saved, each with an address of its own */
+export interface LinkFiles {
+  busy: boolean;
+  /** null for one song: that is the whole of it */
+  all: { url: string; name: string; size: number } | null;
+  songs: { id: number; name: string; size: number; url: string }[];
+}
+
+export const linkFiles = () =>
+  call<LinkFiles>('/api/shared/files', { headers: shareHeaders('/api/shared/files') });
+
+/** starts the browser's own download, or says why it can't right now */
+export async function saveFile(url: string): Promise<void> {
+  const there = await fetch(appURL(url), { method: 'HEAD', credentials: 'omit' }).catch(() => null);
+  if (!there?.ok)
+    throw new ShareError(
+      there?.status === 503
+        ? 'Too many downloads at once. Try again in a few minutes.'
+        : "That can't be downloaded any more.",
+      'files',
+    );
+  window.location.assign(appURL(url));
 }
 
 /** one of the host's, to look through for a song */

@@ -149,6 +149,55 @@
   height: calc(var(--u) * 1.3);
 }
 
+.save {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  height: calc(var(--u) * 2.9);
+  padding: 0 calc(var(--u) * 1.5);
+  border: 1px solid var(--line-a16);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.save:hover:not(:disabled),
+.get:hover:not(:disabled) {
+  background: var(--elev-a10);
+}
+
+.save svg,
+.get svg {
+  width: calc(var(--u) * 1.2);
+  height: calc(var(--u) * 1.2);
+}
+
+/* a song's own file, beside its row */
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.item > .season {
+  grid-column: 1 / -1;
+}
+
+.get {
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 2.9);
+  height: calc(var(--u) * 2.9);
+  border: none;
+  border-radius: var(--radius-circle);
+  background: none;
+  color: var(--pl-text-2);
+  cursor: pointer;
+}
+
 /* no picture beside it (a listening party says nothing of what's on) */
 .hero[data-bare] {
   grid-template-columns: minmax(0, 1fr);

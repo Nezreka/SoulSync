@@ -152,6 +152,17 @@
   background: var(--elev-a06);
 }
 
+/* two buttons leave a phone no room for the words: they go under them */
+@media (max-width: 720px) {
+  .link:has(.actions > :nth-child(2)) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .link:has(.actions > :nth-child(2)) .actions {
+    grid-column: 2;
+  }
+}
+
 .text {
   display: flex;
   flex-direction: column;

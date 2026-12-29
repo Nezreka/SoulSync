@@ -25,12 +25,15 @@ from __future__ import annotations
 import json
 import time
 from html import escape
+from urllib.parse import quote
 
-from flask import Blueprint, g, jsonify, make_response, request
+from flask import Blueprint, Response, g, jsonify, make_response, request
 
 from core.connect.device_access import device_playback
-from core.permissions import public, requires
+from core.library2.album_zip import zip_headers, zip_length, zip_stream
+from core.permissions import can, public, requires
 from core.player import party_links as PL
+from core.player import share_files as SF
 from core.player import share_links as SL
 from core.security.rate_limit import AttemptLimiter
 from utils.logging_config import get_logger
@@ -130,7 +133,9 @@ def _view(row, names=None):
            "count": about["count"], "state": SL.state(row, now), "created_at": row["created_at"],
            "open_by": row["open_by"], "opened_at": row["opened_at"], "watch_until": row["visit_until"],
            "ref_id": row["ref_id"], "season": row["season"], "art": SL.plain_picture(about["art"]), "playing": None,
-           "mode": row.get("mode"), "persistent": SL.is_playlist(row), "claim": SL.claimed(row)}
+           "mode": row.get("mode"), "persistent": SL.is_playlist(row), "claim": SL.claimed(row),
+           # may its files be downloaded. null: it has none to give
+           "files": SF.allowed(get_database(), row) if SF.possible(row) else None}
     if SL.is_party(row):
         out["count"] = PL.guests_here(row, now) if row["ended_at"] is None else 0
         out["pin"] = PL.pin_of(_secret(), row)
@@ -189,6 +194,8 @@ def create_link():
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         return jsonify({"success": False, "error": "bad_request", "message": "Say what to share."}), 400
+    if body.get("files") is True and not can(None, SF.PERMISSION):
+        return _no_files_right()
     try:
         if str(body.get("kind") or "") == SL.PLAYLIST_KIND:
             row, token = SL.create_playlist(get_database(), int(g.profile_id), body.get("id"),
@@ -198,10 +205,37 @@ def create_link():
         else:
             row, token = SL.create(get_database(), int(g.profile_id), str(body.get("kind") or ""), body.get("id"),
                                    body.get("season"))
+        if body.get("files") is True:
+            row = SF.allow(get_database(), row, True)
     except SL.Shut as e:
         return _shut(e)
     _catalog_sync(row)
     return _made(row, token)
+
+
+def _no_files_right():
+    return jsonify({"success": False, "error": "not_allowed",
+                    "message": "Letting people download files isn't part of your profile."}), 403
+
+
+@bp.route("/api/share-links/<int:link_id>/files", methods=["POST"])
+@requires(SL.PERMISSION)
+@device_playback
+def link_files(link_id):
+    """{"on": true}: whoever opens this music link may download its files"""
+    row = SL.by_id(get_database(), link_id)
+    if not _mine_or_admin(row) or row["ended_at"] is not None:
+        return jsonify({"success": False, "error": "not_found", "message": "There's no such link."}), 404
+    body = request.get_json(silent=True)
+    on = body.get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        return jsonify({"success": False, "error": "bad_request", "message": "Say if downloads are on or off."}), 400
+    if on and not can(None, SF.PERMISSION):
+        return _no_files_right()
+    try:
+        return jsonify({"success": True, "link": _view(SF.allow(get_database(), row, on))})
+    except SL.Shut as e:
+        return _shut(e)
 
 
 @bp.route("/api/share-links/<int:link_id>/rotate", methods=["POST"])
@@ -303,19 +337,21 @@ def _card(row):
         return {"kind": "playlist", "mode": row["mode"], "title": meta["name"],
                 "subtitle": f"{meta['count']} song" + ("s" if meta["count"] != 1 else ""),
                 "overview": meta["description"], "count": meta["count"], "art": art, "wide": None,
-                "by": _names().get(int(row["profile_id"]), ""), "tracks": meta["tracks"]}
+                "by": _names().get(int(row["profile_id"]), ""), "tracks": meta["tracks"],
+                "files": SF.allowed(get_database(), row)}
     if SL.is_party(row):
         # who's in there and what's on is for who comes in, and behind a pin
         # its name too
         locked = PL.is_locked(row)
         return {"kind": SL.PARTY_KIND, "title": "Listening party" if locked else SL.about(row)["title"], "pin": locked,
-                "subtitle": "Listening party", "overview": "",
+                "subtitle": "" if locked else "Listening party", "overview": "",
                 "count": 0, "art": None, "wide": None, "by": _names().get(int(row["profile_id"]), "")}
     about = SL.about(row)
     key = SL.picture_key(_secret(), row["id"])
     return {"kind": row["kind"], "title": about["title"], "subtitle": about["subtitle"],
             "overview": about["overview"], "count": about["count"], "art": SL.picture_url(about["art"], key),
-            "wide": SL.picture_url(about["wide"], key, wide=True), "by": _names().get(int(row["profile_id"]), "")}
+            "wide": SL.picture_url(about["wide"], key, wide=True), "by": _names().get(int(row["profile_id"]), ""),
+            "files": SF.allowed(get_database(), row)}
 
 
 @bp.route("/api/shared/<token>", methods=["GET"])
@@ -445,6 +481,89 @@ def visit():
         return jsonify({"success": True, **_visit(row)})
     except SL.Shut as e:
         return _shut(e)
+
+
+# ── taking the files along ───────────────────────────────────────────────
+
+@bp.route("/api/shared/files", methods=["GET"])
+@public
+def link_song_files():
+    """what a visit may download, each with an address of its own: every song
+    as the file it is, and all of them in one zip. ``busy``: not right now"""
+    visit = SL.current()
+    row = SL.by_id(get_database(), visit["id"]) if visit else None
+    if row is None:
+        return _shut(SL.Shut(404, "gone", "This link doesn't work."))
+    if not SF.allowed(get_database(), row):
+        return _shut(SL.Shut(403, "no_files", "The music in this link can be played, not downloaded."))
+    try:
+        found = SF.songs(get_database(), visit)
+    except SL.Shut as e:
+        return _shut(e)
+    if not found:
+        return _shut(SL.Shut(404, "nothing_here", "None of these files are here right now."))
+    secret, one = _secret(), len(found) == 1
+    name, whole = (None, None) if one else SF.whole(get_database(), row, found)
+    return jsonify({
+        "success": True, "busy": not SF.room(row["id"]),
+        "all": None if one else {"url": SF.address(secret, visit, SF.ALL), "name": f"{name}.zip",
+                                 "size": zip_length(whole)},
+        "songs": [{"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "album_artist": s.album_artist,
+                   "disc": s.disc, "number": s.number, "year": s.year, "duration_ms": s.duration_ms, "size": s.size,
+                   "name": SF.song_name(s), "url": SF.address(secret, visit, s.id)} for s in found]})
+
+
+@bp.route("/api/shared/get/<key>", methods=["GET"])
+@public
+def link_download(key):
+    """one song's file, or all of them as a zip: a browser's plain download,
+    so everything it needs to be let in is in the address"""
+    db = get_database()
+    try:
+        row, what = SF.opened(db, _secret(), key)
+        if not SF.allowed(db, row):
+            raise SL.Shut(403, "no_files", "The music in this link can be played, not downloaded.")
+        SL.become(g, db, row)
+        found = SF.songs(db, g.share_visit, None if what == SF.ALL else int(what))
+        if not found:
+            raise SL.Shut(404, "nothing_here", "That file isn't here right now.")
+        name, whole = SF.whole(db, row, found) if what == SF.ALL else (None, None)
+        size = zip_length(whole) if whole else found[0].size
+        start, end = (0, size - 1) if whole else _part_asked(size)
+        chunks = zip_stream(whole) if whole else SF.a_file(found[0].path, start, end)
+        sending = SF.Sending(row["id"], chunks)
+    except SL.Shut as e:
+        return _shut(e)
+    except SF.Busy:
+        return _shut(SL.Shut(503, "busy", "Too many downloads at once. Try again in a few minutes."))
+    until = row["visit_until"] if row.get("mode") is not None else None
+    response = Response(SL.while_open(sending, db, row["id"], until=until), direct_passthrough=True)
+    response.call_on_close(sending.close)
+    if whole:
+        response.mimetype = "application/zip"
+        response.headers.update(zip_headers(name, size))
+    else:
+        from core.player.sources.music import audio_mime
+        response.mimetype = audio_mime(found[0].path)
+        response.headers.update({"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1),
+                                 "Cache-Control": "no-store", "Content-Disposition":
+                                 f"attachment; filename*=UTF-8''{quote(SF.song_name(found[0]), safe='')}"})
+        if (start, end) != (0, size - 1):
+            response.status_code = 206
+            response.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def _part_asked(size):
+    """(first, last) byte for a download that goes on where it stopped"""
+    asked = request.range
+    if asked is None or asked.units != "bytes" or len(asked.ranges) != 1:
+        return 0, size - 1
+    at = asked.range_for_length(size)
+    if at is None:
+        raise SL.Shut(416, "past_the_end", "There's nothing left of that file.")
+    return at[0], at[1] - 1
 
 
 # ── in the room, as a guest ──────────────────────────────────────────────

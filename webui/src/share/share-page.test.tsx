@@ -165,6 +165,42 @@ describe('the share page', () => {
     }
   });
 
+  it('has downloads when the link gives its files, and says when one is refused', async () => {
+    const song = { ...ITEMS[0], type: 'track', id: '7', title: 'First' };
+    answers['POST /api/shared/tok/open'] = [
+      200,
+      { ...VISIT, items: [song, ITEMS[1]], files: true },
+    ];
+    answers['GET /api/shared/files'] = [
+      200,
+      {
+        success: true,
+        busy: false,
+        all: { url: '/api/shared/get/all', name: 'Album.zip', size: 3 * 1024 * 1024 },
+        songs: [{ id: 7, name: 'First.flac', size: 1024 * 1024, url: '/api/shared/get/7' }],
+      },
+    ];
+    answers['HEAD /api/shared/get/7'] = [503, null];
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    expect(await screen.findByRole('button', { name: /Download all · 3/ })).toBeTruthy();
+    expect(asked).toContainEqual(['GET', '/api/shared/files', 'the-key']);
+    // one button for the song, none for what has no file
+    expect(screen.queryByRole('button', { name: 'Download Part 2' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Download First' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Too many downloads');
+    // the address is its own key: nothing else goes with it
+    expect(asked).toContainEqual(['HEAD', '/api/shared/get/7', null]);
+  });
+
+  it('asks for no files when the link gives none', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(paths().some((p) => p.includes('/playable/'))).toBe(true));
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+    expect(paths()).not.toContain('GET /api/shared/files');
+  });
+
   it('has none of the buttons that need an account', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }));

@@ -1,0 +1,66 @@
+/* copies from other servers' links, above the followed playlists */
+
+.copies {
+  margin-bottom: calc(var(--u) * 2);
+}
+
+.heading {
+  margin: 0 0 calc(var(--u) * 0.8);
+  font-size: calc(var(--u) * 1.15);
+}
+
+.list {
+  display: grid;
+  gap: calc(var(--u) * 0.6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.copy {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 1);
+  padding: calc(var(--u) * 0.9) calc(var(--u) * 1.1);
+  border-radius: var(--radius-md);
+  background: var(--elev-a05);
+}
+
+.words {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dim {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.88);
+}
+
+.state {
+  margin-top: calc(var(--u) * 0.35);
+  font-size: calc(var(--u) * 0.92);
+  line-height: 1.4;
+}
+
+.bar {
+  height: calc(var(--u) * 0.3);
+  margin-top: calc(var(--u) * 0.6);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a25);
+}
+
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
