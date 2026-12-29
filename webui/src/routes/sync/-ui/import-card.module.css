@@ -360,6 +360,61 @@
   line-height: 1.45;
 }
 
+.folder {
+  width: 100%;
+  max-width: 620px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+}
+
+.folder > :last-child {
+  margin-bottom: 0;
+}
+
+.folderHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.folderHead > div {
+  flex: 1;
+}
+
+.folder h4 {
+  margin: 0 0 4px;
+  color: var(--text-1);
+  font-size: 14px;
+}
+
+.folder p {
+  margin: 0;
+  color: var(--fg-a55);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.folderPath {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.folderPath input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder .stale {
+  margin: 0 0 12px;
+  color: var(--text-1);
+}
+
+.folder .folderState {
+  color: var(--text-2);
+}
+
 .to {
   display: inline-flex;
   flex: 0 0 auto;

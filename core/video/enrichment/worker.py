@@ -16,6 +16,7 @@ from utils.logging_config import get_logger
 from core.item_clock import ItemClock
 from utils.log_context import with_job
 from core.video.enrichment.match_guard import match_args
+from core.video.numbering import gap_fill
 
 logger = get_logger("video_enrichment.worker")
 
@@ -382,7 +383,13 @@ class VideoEnrichmentWorker:
         fetched, whole = {}, bool(season_numbers)
         for snum in seasons:
             try:
-                fetched[snum] = self.client.season_episodes(tv_id, snum)
+                got = self.client.season_episodes(tv_id, snum)
+                if isinstance(got, list):
+                    # TVDB answers with the bare list, which stopped here at
+                    # every season. it fills TMDB's gaps, and only them: it may
+                    # cut the show at other places (#3036)
+                    got = {"episodes": gap_fill(snum, got, self.db.episode_days(show_id))}
+                fetched[snum] = got
             except Exception:
                 whole = False
                 logger.exception("episode backfill failed: show %s season %s", show_id, snum)

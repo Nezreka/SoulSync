@@ -77,6 +77,12 @@ def request(playlist_id: int, *, delay: float = DEBOUNCE_SECONDS) -> bool:
     return True
 
 
+def waiting() -> int:
+    """how many playlists are being identified or wait for their turn"""
+    with _lock:
+        return len(_pending | _running)
+
+
 def _unmatched(track: dict) -> bool:
     # the discovery worker's own gate, so "unmatched" means the same here,
     # except a Wing It stub: the worker retries those on every pass, but one

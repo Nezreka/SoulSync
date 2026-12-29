@@ -161,9 +161,14 @@ def run_youtube_discovery_worker(url_hash, deps: YoutubeDiscoveryDeps):
                 direct_track = None
                 if url_hash.startswith('mirrored_'):
                     from core.discovery.direct_match import direct_source_match
+                    from core.playlists.track_origin import file_ref
+                    id_source, id_value = playlist.get('source', ''), track.get('id')
+                    if id_source == 'file':
+                        id_source, id_value = file_ref(id_value) or (id_source, None)
                     direct_track = direct_source_match(
-                        playlist.get('source', ''), discovery_source, use_spotify, track.get('id'),
-                        spotify_client=deps.spotify_client, fallback_client=itunes_client)
+                        id_source, discovery_source, use_spotify, id_value,
+                        spotify_client=deps.spotify_client, fallback_client=itunes_client,
+                        artist=cleaned_artist)
                     if direct_track:
                         logger.info(f"DIRECT [{i+1}/{len(tracks)}]: {cleaned_title} → "
                                     f"{direct_track.name} (by {playlist.get('source')} id)")

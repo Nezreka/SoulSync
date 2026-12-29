@@ -219,6 +219,30 @@ def test_tvdb_still_adds_an_episode_tmdb_lacks(db):
     assert sorted(_list(db, show_id)) == [(1, e) for e in range(1, 13)]
 
 
+def _tvdb_match(db, show_id, seasons):
+    VideoEnrichmentWorker(db, "tvdb", FakeTVDB(seasons))._cascade_episodes(show_id, 252322, sorted(seasons))
+
+
+def test_the_tvdb_worker_fills_gaps_too(db):
+    # its client answers with a bare list, so every season of every show ended
+    # in "'list' object has no attribute 'get'"
+    show_id = _show(db)
+    _sync(db, show_id, {1: _cut(10)[1]})
+    _tvdb_match(db, show_id, _cut(12))
+    assert sorted(_list(db, show_id)) == [(1, e) for e in range(1, 13)]
+
+
+@pytest.mark.parametrize("has", [None, HXH_TMDB, HXH_TVDB], ids=["not here", "cut like tmdb", "cut like tvdb"])
+def test_tvdb_first_ends_the_same_as_tmdb_first(db, has):
+    after = []
+    for title, order in (("tmdb first", (_sync, _tvdb_match)), ("tvdb first", (_tvdb_match, _sync))):
+        show_id = _show(db, has, title=title)
+        for step in order:
+            step(db, show_id, HXH_TVDB if step is _tvdb_match else HXH_TMDB)
+        after.append(_list(db, show_id))
+    assert after[0] == after[1] == _as(has or HXH_TMDB)
+
+
 # ── the shows already hit go through the sync once more ──
 
 def test_only_the_shows_it_hit_are_synced_again(db):
