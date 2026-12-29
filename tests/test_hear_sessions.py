@@ -3,7 +3,8 @@
 the session promises, pinned: local identify runs from about 3 seconds
 of accumulated audio; the network ask fires once at about 5 seconds,
 only with no strong local hit and only when the network-ask setting is
-on; a capture with almost no landmarks is couldnt_hear, not a guess;
+on; a quiet room and noise are couldnt_hear, not a guess, and only at
+the end; a MetaSync that couldn't be asked isn't a song nobody knows;
 audio lives in memory only and a finished session holds none of it;
 unknown sessions and bad audio are JSON answers, never HTML. the
 settings endpoints keep the defaults: compute on with a node,
@@ -13,6 +14,7 @@ network asks off, answering read and set through the node.
 from __future__ import annotations
 
 import io
+import time
 import wave
 
 import numpy as np
@@ -45,11 +47,15 @@ def _landmarks(count: int):
     return (np.arange(count, dtype=np.uint32), np.zeros(count, dtype=np.uint32))
 
 
-def _session(cfg=None, *, identify=None, extract=None, seconds=2.0, in_library=None):
+def _tone(seconds: float, amp: float = 0.3) -> np.ndarray:
+    return (amp * np.sin(2 * np.pi * 440.0 * np.arange(int(seconds * SR)) / SR)).astype(np.float32)
+
+
+def _session(cfg=None, *, identify=None, extract=None, seconds=2.0, in_library=None, decode=None):
     return S.Session(
         "s1", config=cfg if cfg is not None else FakeConfig(),
         identify=identify or (lambda **kw: (True, {"tier": "none"})),
-        decode=lambda data: _pcm(seconds),
+        decode=decode or (lambda data: _tone(seconds)),
         extract=extract or (lambda pcm: _landmarks(400)),
         in_library=in_library,
     )
@@ -180,13 +186,44 @@ def test_network_likely_answers_but_local_likely_does_not_end_it():
     assert view["result"]["in_library"] is False
 
 
-def test_quiet_capture_is_couldnt_hear_not_a_guess():
-    s = _session(extract=lambda pcm: _landmarks(2), seconds=2.0)
-    s.add_chunk(b"x", 0, False)
-    view = s.add_chunk(b"x", 1, False)
-    assert view["state"] == "listening"
-    view = s.add_chunk(b"x", 2, False)   # 6 s in, almost no landmarks
-    assert view["state"] == "couldnt_hear"
+def test_a_quiet_room_and_noise_have_nothing_to_hear():
+    noise = (0.3 * np.random.default_rng(3).standard_normal(4 * SR)).astype(np.float32)
+    # noise has as many landmarks as music, so counting them never told
+    assert len(S.hear_extract.landmarks(noise)[0]) > 100
+    assert not S.can_be_heard(noise) and not S.can_be_heard(_pcm(4)) and not S.can_be_heard(_tone(4, amp=0.0005))
+    assert S.can_be_heard(_tone(4)) and S.can_be_heard(np.concatenate([_pcm(3), _tone(2)]))
+
+
+def test_a_quiet_room_asks_nobody_and_says_so_at_the_end():
+    asked = []
+    s = _session(FakeConfig({"hear.network_ask_enabled": True}), decode=lambda data: _pcm(2.0),
+                 identify=lambda **kw: asked.append(kw["network"]) or (True, {"tier": "none"}))
+    for i in range(3):
+        assert s.add_chunk(b"x", i, False)["state"] == "listening"
+    view = s.add_chunk(b"x", 3, True)
+    assert view["state"] == "couldnt_hear" and view["network_asked"] is False and True not in asked
+
+
+def test_a_quiet_beginning_is_no_reason_to_give_up():
+    asked, pieces = [], [_pcm(2), _pcm(2), _pcm(2), _tone(2), _tone(2)]
+    s = _session(FakeConfig({"hear.network_ask_enabled": True}), decode=lambda data: pieces.pop(0),
+                 identify=lambda **kw: asked.append(kw["network"]) or (True, {"tier": "none"}))
+    for i in range(3):
+        s.add_chunk(b"x", i, False)
+    assert True not in asked
+    s.add_chunk(b"x", 3, False)
+    assert asked.count(True) == 1
+    assert s.add_chunk(b"x", 4, True)["state"] == "no_match"
+
+
+def test_nobody_to_ask_is_not_nobody_knows_it():
+    down = _session(identify=lambda **kw: (False, {"error": "node_unreachable"}))
+    down.add_chunk(b"x", 0, False)
+    assert down.add_chunk(b"x", 1, True)["state"] == "node_unavailable"
+    # the others didn't answer, your own did: that's a no
+    s = _session(FakeConfig({"hear.network_ask_enabled": True}), seconds=6.0,
+                 identify=lambda **kw: (False, {}) if kw["network"] else (True, {"tier": "none"}))
+    assert s.add_chunk(b"x", 0, True)["state"] == "no_match"
 
 
 def test_final_chunk_with_no_hit_is_no_match():
@@ -214,6 +251,20 @@ def test_store_expires_sessions_and_discards_audio():
     assert session.pcm is None
 
 
+def test_what_somebody_walked_away_from_goes_by_itself(monkeypatch):
+    monkeypatch.setattr(S, "SWEEP_EVERY_S", 0.02)
+    store = S.SessionStore(config=FakeConfig(), decode=lambda data: _tone(1.0),
+                           extract=lambda pcm: _landmarks(10))
+    session = store.create()
+    session.add_chunk(b"x", 0, False)
+    session.expires_at = 0
+    end = time.monotonic() + 5
+    while (session.pcm is not None or store._sweeper is not None) and time.monotonic() < end:
+        time.sleep(0.01)
+    # and with none left, nothing keeps running
+    assert session.pcm is None and store._sessions == {} and store._sweeper is None
+
+
 def test_decode_segment_reads_a_real_wav():
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
@@ -234,7 +285,7 @@ def client(monkeypatch):
     cfg = FakeConfig({"hear.network_ask_enabled": True})
     store = S.SessionStore(
         config=cfg,
-        decode=lambda data: _pcm(2.0),
+        decode=lambda data: _tone(2.0),
         extract=lambda pcm: _landmarks(400),
         identify=lambda **kw: (True, {"tier": "match", "source": "local",
                                       "recording": {"title": "The Song", "artist": "The Artist"},
@@ -291,6 +342,16 @@ def test_routes_unknown_session_and_missing_audio_are_json(client):
     started = client.post("/api/hear/session").get_json()
     empty = client.post(f"/api/hear/session/{started['session_id']}/chunk", data=b"")
     assert empty.status_code == 400 and empty.get_json()["error"] == "no_audio"
+
+
+def test_a_piece_that_is_too_big_isnt_read(client, monkeypatch):
+    sid = client.post("/api/hear/session").get_json()["session_id"]
+    monkeypatch.setattr(S, "MAX_CHUNK_BYTES", 10)
+    monkeypatch.setattr(hear_routes, "_chunk_bytes", lambda: pytest.fail("read it"))
+    big = client.post(f"/api/hear/session/{sid}/chunk?seq=0", data=b"x" * 11)
+    assert big.status_code == 413 and big.get_json()["error"] == "too_large"
+    unsaid = client.post(f"/api/hear/session/{sid}/chunk?seq=0", data=b"x", headers={"Transfer-Encoding": "chunked"})
+    assert unsaid.status_code == 413
 
 
 def test_routes_carry_the_device_and_permission_marks():
@@ -368,3 +429,12 @@ def test_hear_settings_writes_toggles_and_answering(ms_client, monkeypatch):
     assert cfg.values["hear.compute_enabled"] is False
     assert cfg.values["hear.network_ask_enabled"] is True
     assert seen == [True]
+
+
+def test_a_switch_is_on_or_off_and_nothing_else(ms_client):
+    client, cfg = ms_client
+    for bad in ("yes", 1, 0, ["true"], None):
+        # the good one beside it isn't saved either
+        res = client.put("/api/metasync/hear", json={"compute_enabled": True, "network_ask_enabled": bad})
+        assert res.status_code == 400, bad
+        assert not [k for k in cfg.values if k.startswith("hear.")]

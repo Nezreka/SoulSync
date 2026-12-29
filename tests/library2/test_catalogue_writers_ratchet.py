@@ -29,6 +29,7 @@ MAY_REPLACE = {
     "core/library2/legacy_columns.py": "a column's old spelling",
     "core/library2/schema.py": "a migration",
     "core/library/missing_track_import.py": "the row of a file it has just moved in",
+    "core/library2/announced.py": "a release that isn't out yet was put off to a later day (#3114)",
     "core/library2/download_catalogue.py": "the day of a date whose year it has",
     "core/library_reorganize.py": "the kind the approved plan filed the album under",
     "core/repair_worker.py": "the kind an approved finding is about",

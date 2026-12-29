@@ -184,6 +184,24 @@ def test_replaced_file_refingerprints(db):
         assert store.state_for(conn, 1)["file_id"] == 2
 
 
+def test_a_replaced_file_nobody_can_read_leaves_metasync(db, monkeypatch):
+    db.add_track()
+    gone = []
+    monkeypatch.setattr(client, "remove", lambda cfg, *, track_id: gone.append(track_id) or (True, {}))
+    w = _worker(db, FakeConfig(NODE), _ok_ingest([]))
+    store.ensure_tables(db)
+    assert w.step() is True
+    for _ in range(hear_worker.MAX_ATTEMPTS):
+        assert gone == []           # it may only be a drive having a bad day
+        w._failed(1, 2, "broken")
+    assert gone == [1]
+    with db._get_connection() as conn:
+        state = store.state_for(conn, 1)
+    assert state["blob_digest"] is None and state["error"] == "broken"
+    w._failed(1, 2, "broken")       # it's told once
+    assert gone == [1]
+
+
 def test_no_node_configured_waits_and_does_nothing(db):
     db.add_track()
     calls = []

@@ -324,7 +324,7 @@ def test_every_player_route_declares_its_access():
     app.register_blueprint(player_api.create_blueprint())
     rules = [r for r in app.url_map.iter_rules() if r.rule.startswith("/api/player/")]
     own = [r for r in rules if "/progress" in r.rule or r.rule.endswith("/continue")
-           or "/favorites" in r.rule or r.rule.endswith("/home-layout")
+           or ("/favorites" in r.rule and "/music/" not in r.rule) or r.rule.endswith("/home-layout")
            or "/page-layout/" in r.rule
            or r.rule.endswith("/watchlist") or "/watchlist/sync" in r.rule or r.rule == "/api/player/watched"
            or r.rule.endswith("/settings") or "/presence" in r.rule
@@ -337,7 +337,7 @@ def test_every_player_route_declares_its_access():
            or "/player/skins" in r.rule]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
     discover = [r for r in rules if "/discover-playlists" in r.rule]
-    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track")
+    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track") or "/music/favorites" in r.rule
                                                                   or r.rule.endswith("/more"))]
     year = [r for r in rules if "/player/year" in r.rule]
     library = [r for r in rules if r not in own and r not in year and r not in music and r not in playlists and r not in discover]
@@ -346,7 +346,8 @@ def test_every_player_route_declares_its_access():
     # playlists includes pinning one and putting them in your own order
     # own includes the watchlist sync's 8 (#2845), when those channels are on (2),
     # the equalizer's curves and headphones (3, #3059), and the skins people share (2)
-    assert len(own) == 89 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
+    # playlists includes folders (3) and the favorites of the music side (3, #3114)
+    assert len(own) == 89 and len(library) == 17 and len(music) == 2 and len(playlists) == 16
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:

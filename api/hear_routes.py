@@ -105,6 +105,12 @@ def _meta() -> tuple:
     return seq_i, is_final
 
 
+def _too_big() -> bool:
+    """by what the request says of itself, before any of it is read"""
+    return ((request.content_length or 0) > hear_sessions.MAX_CHUNK_BYTES
+            or "chunked" in request.headers.get("Transfer-Encoding", "").lower())
+
+
 def _chunk_bytes() -> bytes | None:
     upload = request.files.get("audio")
     if upload is not None:
@@ -135,11 +141,11 @@ def add_chunk(session_id: str):
     session = _get_store().get(session_id, _me())
     if session is None:
         return _error("no_session", "That one is over. Start again.", 404)
+    if _too_big():
+        return _error("too_large", "That audio segment is too big, or doesn't say how big it is.", 413)
     data = _chunk_bytes()
     if not data:
         return _error("no_audio", "Send the segment as the request body or the multipart field 'audio'.", 400)
-    if len(data) > hear_sessions.MAX_CHUNK_BYTES:
-        return _error("too_large", "That audio segment is too big.", 413)
     if not _slots.acquire(blocking=False):
         return _error("busy", "Too many identifications are already running. Try again in a moment.", 429)
     try:

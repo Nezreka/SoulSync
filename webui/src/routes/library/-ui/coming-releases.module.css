@@ -55,7 +55,7 @@
 }
 
 @media (max-width: 640px) {
-  .section :global(.artist-concert-row) {
+  .section li {
     flex-wrap: wrap;
   }
 
