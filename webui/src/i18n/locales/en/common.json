@@ -296,6 +296,21 @@
     },
     "undo": {
       "couldNotRemove": "Could not remove: {{error}}"
+    },
+    "backupJob": {
+      "stage": {
+        "check": "Checking the database",
+        "copy": "Copying the database",
+        "verify": "Checking the copy",
+        "transfer": "Moving the copy to the backup folder",
+        "confirm": "Checking the transferred copy",
+        "rotate": "Applying retention settings",
+        "companions": "Backing up companion databases"
+      },
+      "starting": "Starting backup",
+      "percentSuffix": " ({{percent}}%)",
+      "statusUnavailable": "Backup status unavailable",
+      "unconfirmed": "Could not confirm completion. Check the backup list before retrying."
     }
   }
 }

@@ -14,6 +14,7 @@ import clsx from 'clsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import {
   fetchShelfLifePlan,
@@ -31,6 +32,7 @@ export interface ShelfLifeCleanupProps {
 }
 
 export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) {
+  const { t } = useTranslation();
   const [plan, setPlan] = useState<ShelfLifePlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState('');
@@ -49,10 +51,12 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
         setPlan(next);
         setChosen(new Set(next.items.map((item) => item.id)));
       } catch {
-        setError("Couldn't load the Shelf Life list.");
+        setError(
+          t('tools.shelfLife.loadError', { defaultValue: "Couldn't load the Shelf Life list." }),
+        );
       }
     },
-    [ids],
+    [ids, t],
   );
 
   useEffect(() => {
@@ -77,14 +81,26 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
     const gb = Number(target);
     if (!target.trim()) void load(null);
     else if (Number.isFinite(gb) && gb > 0) void load(gb);
-    else setError('Type how many GB you want back, e.g. 500.');
+    else
+      setError(
+        t('tools.shelfLife.invalidTarget', {
+          defaultValue: 'Type how many GB you want back, e.g. 500.',
+        }),
+      );
   };
 
   const freed = plan?.recycling
-    ? `goes to the recycle bin and comes back as free space after ${plan.keep_days} day${
-        plan.keep_days === 1 ? '' : 's'
-      } (or when you empty the bin)`
-    : 'is deleted for good (the recycle bin is off)';
+    ? t('tools.shelfLife.freedRecycling', {
+        count: plan.keep_days,
+        days: plan.keep_days,
+        defaultValue_one:
+          'goes to the recycle bin and comes back as free space after {{days}} day (or when you empty the bin)',
+        defaultValue_other:
+          'goes to the recycle bin and comes back as free space after {{days}} days (or when you empty the bin)',
+      })
+    : t('tools.shelfLife.freedDeleted', {
+        defaultValue: 'is deleted for good (the recycle bin is off)',
+      });
 
   return (
     <DialogFrame
@@ -95,12 +111,18 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
       viewportClassName={clsx('confirm-modal-overlay', styles.witnessOverlay)}
       className={styles.witnessBox}
       initialFocus={targetRef}
-      aria-label="Free up space with Shelf Life"
+      aria-label={t('tools.shelfLife.dialogAria', {
+        defaultValue: 'Free up space with Shelf Life',
+      })}
     >
-      <h3 style={{ margin: '0 0 8px', fontSize: '1.2em' }}>Free up space</h3>
+      <h3 style={{ margin: '0 0 8px', fontSize: '1.2em' }}>
+        {t('tools.shelfLife.title', { defaultValue: 'Free up space' })}
+      </h3>
       <p style={{ margin: '0 0 12px', fontSize: '0.9em', opacity: 0.85 }}>
-        Lowest Shelf Life first. Each title is deleted the way Delete Title does it, and hidden from
-        Discover.
+        {t('tools.shelfLife.intro', {
+          defaultValue:
+            'Lowest Shelf Life first. Each title is deleted the way Delete Title does it, and hidden from Discover.',
+        })}
       </p>
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '0 0 12px' }}>
         <input
@@ -109,7 +131,7 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
           type="number"
           min={1}
           inputMode="decimal"
-          placeholder="GB to free"
+          placeholder={t('tools.shelfLife.targetPlaceholder', { defaultValue: 'GB to free' })}
           value={target}
           onChange={(event) => setTarget(event.target.value)}
           onKeyDown={(event) => {
@@ -130,7 +152,9 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
           className="repair-inbox-btn"
           onClick={applyTarget}
         >
-          {target.trim() ? 'Plan' : 'Show all'}
+          {target.trim()
+            ? t('tools.shelfLife.planButton', { defaultValue: 'Plan' })
+            : t('tools.shelfLife.showAllButton', { defaultValue: 'Show all' })}
         </button>
       </div>
       {error ? (
@@ -175,7 +199,10 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
             </ul>
           ) : (
             <p>
-              No open Shelf Life findings. Run the job first; it only offers titles below the line.
+              {t('tools.shelfLife.empty', {
+                defaultValue:
+                  'No open Shelf Life findings. Run the job first; it only offers titles below the line.',
+              })}
             </p>
           )}
           {plan.skipped?.length ? (
@@ -183,7 +210,9 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
               id="shelf-life-skipped"
               style={{ margin: '8px 0 0', fontSize: '0.85em', opacity: 0.8 }}
             >
-              Left out, checked again just now:{' '}
+              {t('tools.shelfLife.skippedPrefix', {
+                defaultValue: 'Left out, checked again just now:',
+              })}{' '}
               {plan.skipped
                 .map((item) => `${item.title}${item.year ? ` (${item.year})` : ''}: ${item.reason}`)
                 .join('; ')}
@@ -191,17 +220,31 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
             </p>
           ) : null}
           <p id="shelf-life-total" style={{ margin: '12px 0 4px', fontWeight: 600 }}>
-            {picked.length.toLocaleString()} title{picked.length === 1 ? '' : 's'},{' '}
+            {t('tools.shelfLife.totalTitles', {
+              count: picked.length,
+              formatted: picked.length.toLocaleString(),
+              defaultValue_one: '{{formatted}} title',
+              defaultValue_other: '{{formatted}} titles',
+            })}
+            {', '}
             {formatLibrarySize(total)}
           </p>
           {plan.target_bytes && plan.short_bytes > 0 ? (
             <p id="shelf-life-short" style={{ margin: '0 0 4px', fontSize: '0.9em' }}>
-              {formatLibrarySize(plan.short_bytes)} short of {formatLibrarySize(plan.target_bytes)}:
-              that is everything below the line. Raise the threshold in the job's settings to reach
-              further.
+              {t('tools.shelfLife.shortLine', {
+                short: formatLibrarySize(plan.short_bytes),
+                target: formatLibrarySize(plan.target_bytes),
+                defaultValue:
+                  "{{short}} short of {{target}}: that is everything below the line. Raise the threshold in the job's settings to reach further.",
+              })}
             </p>
           ) : null}
-          <p style={{ margin: '0 0 16px', fontSize: '0.85em', opacity: 0.8 }}>The space {freed}.</p>
+          <p style={{ margin: '0 0 16px', fontSize: '0.85em', opacity: 0.8 }}>
+            {t('tools.shelfLife.spaceNote', {
+              defaultValue: 'The space {{freed}}.',
+              freed,
+            })}
+          </p>
         </>
       ) : null}
       <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
@@ -211,7 +254,7 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
           className="repair-inbox-btn ghost"
           onClick={() => resolve(null)}
         >
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           id="shelf-life-delete"
@@ -220,7 +263,12 @@ export function ShelfLifeCleanupDialog({ ids, resolve }: ShelfLifeCleanupProps) 
           disabled={!picked.length}
           onClick={() => resolve(picked.map((item) => item.id))}
         >
-          Delete {picked.length.toLocaleString()} title{picked.length === 1 ? '' : 's'}…
+          {t('tools.shelfLife.deleteButton', {
+            count: picked.length,
+            formatted: picked.length.toLocaleString(),
+            defaultValue_one: 'Delete {{formatted}} title…',
+            defaultValue_other: 'Delete {{formatted}} titles…',
+          })}
         </button>
       </div>
     </DialogFrame>

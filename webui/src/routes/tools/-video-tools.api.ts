@@ -8,6 +8,7 @@
  */
 
 import { runBackup } from '@/app/backup-job';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' } as const;
 
@@ -181,7 +182,10 @@ export async function requestServerScan(
   try {
     return await sendJson('/api/video/scan/server', 'POST', { media_type: mediaType });
   } catch {
-    return { ok: false, error: 'Could not reach server' };
+    return {
+      ok: false,
+      error: i18nT('tools.videoApi.serverUnreachable', { defaultValue: 'Could not reach server' }),
+    };
   }
 }
 
@@ -263,7 +267,12 @@ export async function startRenamePreview(): Promise<RenamePreview> {
   try {
     return await sendJson<RenamePreview>('/api/video/organization/rename/preview', 'GET');
   } catch {
-    return { success: false, error: 'could not reach the server' };
+    return {
+      success: false,
+      error: i18nT('tools.videoApi.serverUnreachableLower', {
+        defaultValue: 'could not reach the server',
+      }),
+    };
   }
 }
 
@@ -271,7 +280,12 @@ export async function fetchRenamePreviewStatus(): Promise<RenamePreview> {
   try {
     return await sendJson<RenamePreview>('/api/video/organization/rename/preview/status', 'GET');
   } catch {
-    return { success: false, error: 'could not reach the server' };
+    return {
+      success: false,
+      error: i18nT('tools.videoApi.serverUnreachableLower', {
+        defaultValue: 'could not reach the server',
+      }),
+    };
   }
 }
 
@@ -339,7 +353,8 @@ export function keepShelfLifeTitle(
 }
 
 /** what has to be typed to delete ``count`` titles at once (the server's
- *  batch_phrase; it checks it again). */
+ *  batch_phrase; it checks it again — in English, so the phrase is not
+ *  translated: a typed Russian phrase would be refused). */
 export function shelfLifePhrase(count: number): string {
   return `delete ${count} title${count === 1 ? '' : 's'}`;
 }
@@ -358,23 +373,70 @@ export function startShelfLifeDelete(
 /** bytes -> "1.2 TB" / "340.0 GB" / "12.5 MB", the vanilla card's units. */
 export function formatLibrarySize(bytes: number): string {
   const mb = (Number(bytes) || 0) / 1048576;
-  if (mb >= 1048576) return `${(mb / 1048576).toFixed(2)} TB`;
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  return `${mb.toFixed(1)} MB`;
+  if (mb >= 1048576) {
+    return i18nT('tools.core.size.tb', {
+      size: (mb / 1048576).toFixed(2),
+      defaultValue: '{{size}} TB',
+    });
+  }
+  if (mb >= 1024) {
+    return i18nT('tools.core.size.gb', {
+      size: (mb / 1024).toFixed(2),
+      defaultValue: '{{size}} GB',
+    });
+  }
+  return i18nT('tools.core.size.mb', { size: mb.toFixed(1), defaultValue: '{{size}} MB' });
 }
 
 /** what a library scan read, for the progress line. a movies-only scan
  *  doesn't print "0 shows". */
 export function scanCountsLabel(status: VideoScanStatus): string {
   const target = status.media_type || 'all';
-  if (target === 'movie') return `${status.movies || 0} movies`;
-  const anime = status.anime != null ? `, ${status.anime} anime` : '';
-  if (target === 'show') {
-    const animeEpisodes =
-      status.anime != null ? `, ${status.anime_episodes || 0} anime episodes` : '';
-    return `${status.shows || 0} shows, ${status.episodes || 0} episodes${anime}${animeEpisodes}`;
+  if (target === 'movie') {
+    const count = status.movies || 0;
+    return i18nT('tools.videoApi.scanCounts.movies', {
+      count,
+      defaultValue: '{{count}} movies',
+    });
   }
-  return `${status.movies || 0} movies, ${status.shows || 0} shows${anime}`;
+  if (target === 'show') {
+    const shows = status.shows || 0;
+    const episodes = status.episodes || 0;
+    if (status.anime != null) {
+      return i18nT('tools.videoApi.scanCounts.showsWithAnime', {
+        count: shows,
+        shows,
+        episodes,
+        anime: status.anime,
+        animeEpisodes: status.anime_episodes || 0,
+        defaultValue:
+          '{{shows}} shows, {{episodes}} episodes, {{anime}} anime, {{animeEpisodes}} anime episodes',
+      });
+    }
+    return i18nT('tools.videoApi.scanCounts.shows', {
+      count: shows,
+      shows,
+      episodes,
+      defaultValue: '{{shows}} shows, {{episodes}} episodes',
+    });
+  }
+  const movies = status.movies || 0;
+  const shows = status.shows || 0;
+  if (status.anime != null) {
+    return i18nT('tools.videoApi.scanCounts.allWithAnime', {
+      count: movies,
+      movies,
+      shows,
+      anime: status.anime,
+      defaultValue: '{{movies}} movies, {{shows}} shows, {{anime}} anime',
+    });
+  }
+  return i18nT('tools.videoApi.scanCounts.all', {
+    count: movies,
+    movies,
+    shows,
+    defaultValue: '{{movies}} movies, {{shows}} shows',
+  });
 }
 
 export function serverLabel(server: string | null | undefined): string {
@@ -383,11 +445,25 @@ export function serverLabel(server: string | null | undefined): string {
 }
 
 export function backupSizeLabel(bytes: number): string {
-  return bytes >= 1e6 ? `${Math.round(bytes / 1e5) / 10} MB` : `${Math.round(bytes / 1e3)} KB`;
+  return bytes >= 1e6
+    ? i18nT('tools.core.size.mb', {
+        size: String(Math.round(bytes / 1e5) / 10),
+        defaultValue: '{{size}} MB',
+      })
+    : i18nT('tools.core.size.kb', {
+        size: String(Math.round(bytes / 1e3)),
+        defaultValue: '{{size}} KB',
+      });
 }
 
 export function mediaTargetLabel(target: VideoMediaTarget): string {
-  return target === 'movie' ? 'Movies' : target === 'show' ? 'TV' : 'Movies + TV';
+  if (target === 'movie') {
+    return i18nT('tools.videoApi.mediaTarget.movie', { defaultValue: 'Movies' });
+  }
+  if (target === 'show') {
+    return i18nT('tools.videoApi.mediaTarget.show', { defaultValue: 'TV' });
+  }
+  return i18nT('tools.videoApi.mediaTarget.all', { defaultValue: 'Movies + TV' });
 }
 
 // ── Leaving Soon (#2503) ─────────────────────────────────────────────────────
@@ -517,13 +593,24 @@ export function undoLeaving(
 
 /** "Jan 3", from epoch seconds */
 export function leavingDate(epoch: number): string {
-  return new Date(epoch * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(epoch * 1000).toLocaleDateString(dateLocale(), {
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 export const LEAVING_ACTIONS: Record<LeavingAction, string> = {
-  recycle: 'Delete to the recycle bin',
-  unmonitor: 'Stop following it',
-  unwish: 'Take it off the wishlist',
+  get recycle() {
+    return i18nT('tools.videoApi.leaving.recycle', {
+      defaultValue: 'Delete to the recycle bin',
+    });
+  },
+  get unmonitor() {
+    return i18nT('tools.videoApi.leaving.unmonitor', { defaultValue: 'Stop following it' });
+  },
+  get unwish() {
+    return i18nT('tools.videoApi.leaving.unwish', { defaultValue: 'Take it off the wishlist' });
+  },
 };
 
 // ── Download cleanup (#2502): the ignore list and orphaned downloads ─────────

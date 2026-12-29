@@ -42,7 +42,9 @@ def test_click_resolves_exact_name_no_fuzzy_guess():
     assert "searchLibraryArtists(" in fn
     assert "findExactArtist(" in fn                  # exact match only
     assert "navigateToArtistDetail" in fn
-    assert "isn't in your library" in fn             # honest miss, not a guess
+    # honest miss, not a guess — the toast text now lives in the catalog
+    assert "tools.finding.toast.notInLibrary" in fn
+    assert "in your library" in fn
 
 
 def test_click_prefers_stored_artist_id():

@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { scanHistoryRows } from '@/routes/dashboard/-dash.library';
 
 import type {
@@ -56,6 +57,7 @@ const isRunning = (state: { status?: string }) => state.status === 'running';
  * so there is no double-start risk (#859).
  */
 export function DbUpdaterCard() {
+  const { t } = useTranslation();
   const [refreshType, setRefreshType] = useState<DbRefreshType>('incremental');
   const [stats, setStats] = useState<DatabaseStats | null>(null);
   const [starting, setStarting] = useState(false);
@@ -91,24 +93,34 @@ export function DbUpdaterCard() {
   const state = poll.state;
   const running = Boolean(state && isRunning(state));
   // 'Starting…' also counts as busy for the label, but the button stays live.
-  const buttonLabel = running ? 'Stop Update' : starting ? 'Starting...' : 'Update Database';
+  const buttonLabel = running
+    ? t('tools.scanning.stopUpdate', { defaultValue: 'Stop Update' })
+    : starting
+      ? t('tools.scanning.starting', { defaultValue: 'Starting...' })
+      : t('tools.scanning.updateDatabase', { defaultValue: 'Update Database' });
 
   const onClick = useCallback(async () => {
-    if (buttonLabel === 'Update Database') {
+    if (
+      buttonLabel === i18nT('tools.scanning.updateDatabase', { defaultValue: 'Update Database' })
+    ) {
       if (refreshType === 'full') {
         const ok = await window.showConfirmDialog?.({
-          title: 'Full Refresh',
-          message:
-            'A full refresh re-reads your whole library and updates what changed. Nothing is cleared first. It can take a long time.\n\nAre you sure you want to proceed?',
-          confirmText: 'Proceed',
+          title: t('tools.scanning.fullRefresh', { defaultValue: 'Full Refresh' }),
+          message: t('tools.scanning.fullRefreshMessage', {
+            defaultValue:
+              'A full refresh re-reads your whole library and updates what changed. Nothing is cleared first. It can take a long time.\n\nAre you sure you want to proceed?',
+          }),
+          confirmText: t('tools.scanning.proceed', { defaultValue: 'Proceed' }),
         });
         if (!ok) return;
       } else if (refreshType === 'deep') {
         const ok = await window.showConfirmDialog?.({
-          title: 'Deep Scan',
-          message:
-            'A deep scan re-checks every track in your library against the database.\n\n• Catches what the regular scans missed\n• Removes tracks that are no longer there\n• Preserves all existing metadata and enrichment data\n\nThis may take a while for large libraries. Proceed?',
-          confirmText: 'Proceed',
+          title: t('tools.scanning.deepScan', { defaultValue: 'Deep Scan' }),
+          message: t('tools.scanning.deepScanMessage', {
+            defaultValue:
+              'A deep scan re-checks every track in your library against the database.\n\n• Catches what the regular scans missed\n• Removes tracks that are no longer there\n• Preserves all existing metadata and enrichment data\n\nThis may take a while for large libraries. Proceed?',
+          }),
+          confirmText: t('tools.scanning.proceed', { defaultValue: 'Proceed' }),
         });
         if (!ok) return;
       }
@@ -117,10 +129,19 @@ export function DbUpdaterCard() {
         const result = await startDatabaseUpdate(refreshType);
         if (!result.ok) {
           setStarting(false);
-          toast(`Error: ${result.error}`, 'error');
+          toast(
+            t('tools.scanning.errorLine', {
+              defaultValue: 'Error: {{message}}',
+              message: result.error,
+            }),
+            'error',
+          );
           return;
         }
-        toast('Database update started!', 'success');
+        toast(
+          t('tools.scanning.updateStarted', { defaultValue: 'Database update started!' }),
+          'success',
+        );
         await poll.refresh();
         poll.arm();
         safety.arm();
@@ -128,7 +149,12 @@ export function DbUpdaterCard() {
         // A network failure must restore the button, not strand it on
         // "Starting…" behind an unhandled rejection.
         setStarting(false);
-        toast('Failed to start update process.', 'error');
+        toast(
+          t('tools.scanning.updateStartFailed', {
+            defaultValue: 'Failed to start update process.',
+          }),
+          'error',
+        );
       }
       return;
     }
@@ -136,35 +162,60 @@ export function DbUpdaterCard() {
     // start cancellable.
     try {
       const ok = await stopDatabaseUpdate();
-      toast(ok ? 'Stop request sent.' : 'Failed to send stop request.', ok ? 'info' : 'error');
+      toast(
+        ok
+          ? t('tools.scanning.stopRequestSent', { defaultValue: 'Stop request sent.' })
+          : t('tools.scanning.stopRequestFailed', { defaultValue: 'Failed to send stop request.' }),
+        ok ? 'info' : 'error',
+      );
     } catch {
-      toast('Error sending stop request.', 'error');
+      toast(
+        t('tools.scanning.stopRequestError', { defaultValue: 'Error sending stop request.' }),
+        'error',
+      );
     }
-  }, [buttonLabel, poll, refreshType, safety]);
+  }, [buttonLabel, poll, refreshType, safety, t]);
 
   const processed = state?.processed ?? 0;
   const total = state?.total ?? 0;
   const percent = state?.progress ?? 0;
 
-  let phase = 'Idle';
+  let phase = t('tools.scanning.idle', { defaultValue: 'Idle' });
   // Matches the markup's initial text until the first status lands; the vanilla
   // only blanks this once its `else` branch runs.
-  let details = state ? '' : '0 / 0 artists (0.0%)';
+  let details = state
+    ? ''
+    : t('tools.scanning.dbDetailsInitial', { defaultValue: '0 / 0 artists (0.0%)' });
   let barPercent = 0;
   let barColor: string | undefined;
 
   if (running) {
-    phase = state?.phase || 'Processing...';
+    phase = state?.phase || t('tools.scanning.processing', { defaultValue: 'Processing...' });
     // The unit comes from the backend: "artists" while the scan walks the
     // library, "tracks" while the post-scan reconcile reads file tags.
-    const unit = state?.unit || 'artists';
-    details = `${processed} / ${total} ${unit} (${percent.toFixed(1)}%)`;
+    const rawUnit = state?.unit || 'artists';
+    const unit =
+      rawUnit === 'tracks'
+        ? t('tools.scanning.unitTracks', { defaultValue: 'tracks' })
+        : rawUnit === 'artists'
+          ? t('tools.scanning.unitArtists', { defaultValue: 'artists' })
+          : rawUnit;
+    details = t('tools.scanning.dbDetails', {
+      defaultValue: '{{processed}} / {{total}} {{unit}} ({{percent}}%)',
+      processed,
+      total,
+      unit,
+      percent: percent.toFixed(1),
+    });
     barPercent = percent;
   } else if (state?.status === 'error') {
-    phase = `Error: ${state.error_message}`;
+    phase = t('tools.scanning.errorLine', {
+      defaultValue: 'Error: {{message}}',
+      message: state.error_message,
+    });
     barColor = ERROR_BAR;
   } else if (state) {
-    phase = state.phase || 'Idle';
+    phase = state.phase || t('tools.scanning.idle', { defaultValue: 'Idle' });
     barColor = ACCENT_BAR;
     // finished keeps a full bar; every other terminal state clears it, so a
     // completed run doesn't leave a frozen partial bar behind (#859).
@@ -180,7 +231,14 @@ export function DbUpdaterCard() {
       id="db-updater-card"
       icon="database"
       feature
-      title={serverName ? `${serverName} Database Updater` : 'Database Updater'}
+      title={
+        serverName
+          ? t('tools.scanning.dbTitle', {
+              defaultValue: '{{server}} Database Updater',
+              server: serverName,
+            })
+          : t('tools.scanning.dbTitlePlain', { defaultValue: 'Database Updater' })
+      }
       helpTool="db-updater"
       info={
         // each scan kind's last success, and how its newest run went
@@ -210,22 +268,22 @@ export function DbUpdaterCard() {
       }
       stats={[
         {
-          label: 'Artists:',
+          label: t('tools.scanning.statArtists', { defaultValue: 'Artists:' }),
           valueId: 'db-stat-artists',
           value: (stats?.artists ?? 0).toLocaleString(),
         },
         {
-          label: 'Albums:',
+          label: t('tools.scanning.statAlbums', { defaultValue: 'Albums:' }),
           valueId: 'db-stat-albums',
           value: (stats?.albums ?? 0).toLocaleString(),
         },
         {
-          label: 'Tracks:',
+          label: t('tools.scanning.statTracks', { defaultValue: 'Tracks:' }),
           valueId: 'db-stat-tracks',
           value: (stats?.tracks ?? 0).toLocaleString(),
         },
         {
-          label: 'Size:',
+          label: t('tools.scanning.statSize', { defaultValue: 'Size:' }),
           valueId: 'db-stat-size',
           value: formatDatabaseSize(stats?.database_size_mb ?? 0),
         },
@@ -238,9 +296,15 @@ export function DbUpdaterCard() {
             disabled={running}
             onChange={(event) => setRefreshType(event.target.value as DbRefreshType)}
           >
-            <option value="incremental">Incremental Update</option>
-            <option value="full">Full Refresh</option>
-            <option value="deep">Deep Scan</option>
+            <option value="incremental">
+              {t('tools.scanning.incrementalUpdate', { defaultValue: 'Incremental Update' })}
+            </option>
+            <option value="full">
+              {t('tools.scanning.fullRefresh', { defaultValue: 'Full Refresh' })}
+            </option>
+            <option value="deep">
+              {t('tools.scanning.deepScan', { defaultValue: 'Deep Scan' })}
+            </option>
           </select>
           <button type="button" id="db-update-button" onClick={() => void onClick()}>
             {buttonLabel}
@@ -265,14 +329,23 @@ export function DbUpdaterCard() {
 /** "10749.96 MB" is a number to decode. past a gigabyte it is said in GB, and
  *  a megabyte count needs no decimals. */
 export function formatDatabaseSize(megabytes: number): string {
-  if (megabytes >= 1024) return `${(megabytes / 1024).toFixed(1)} GB`;
-  return `${Math.round(megabytes)} MB`;
+  if (megabytes >= 1024) {
+    return i18nT('tools.scanning.sizeGb', {
+      defaultValue: '{{size}} GB',
+      size: (megabytes / 1024).toFixed(1),
+    });
+  }
+  return i18nT('tools.scanning.sizeMb', {
+    defaultValue: '{{size}} MB',
+    size: Math.round(megabytes),
+  });
 }
 
 // ── Import IDs from File Tags ────────────────────────────────────────────────
 
 /** `handleReconcileIdsButtonClick` + `updateReconcileIdsProgressUI`. */
 export function ReconcileIdsCard() {
+  const { t } = useTranslation();
   // The vanilla has THREE button states, not two: 'Scan Library' ->
   // 'Starting...' (set on click) -> 'Scanning…' (set by the UI updater once the
   // status says running). Collapsing the middle one loses the feedback between
@@ -296,8 +369,17 @@ export function ReconcileIdsCard() {
       if (state.status === 'done' && wasRunningRef.current && !justFinished) {
         setJustFinished(true);
         toast(
-          `Tag import complete — ${state.ids_filled} IDs filled` +
-            (state.conflicts ? `, ${state.conflicts} conflicts skipped` : ''),
+          state.conflicts
+            ? t('tools.scanning.tagImportToastConflicts', {
+                defaultValue:
+                  'Tag import complete — {{ids}} IDs filled, {{conflicts}} conflicts skipped',
+                ids: state.ids_filled,
+                conflicts: state.conflicts,
+              })
+            : t('tools.scanning.tagImportToast', {
+                defaultValue: 'Tag import complete — {{ids}} IDs filled',
+                ids: state.ids_filled,
+              }),
           'success',
         );
       }
@@ -312,10 +394,12 @@ export function ReconcileIdsCard() {
     // flag, which covers the same "already running" case.
     if (running || starting) return;
     const ok = await window.showConfirmDialog?.({
-      title: 'Import IDs from File Tags',
-      message:
-        'Scan every library file for embedded provider IDs and fill any that are missing in the database?\n\nEach file is read once. Existing matches are never overwritten. This can take a while on large libraries.',
-      confirmText: 'Scan Library',
+      title: t('tools.scanning.reconcileTitle', { defaultValue: 'Import IDs from File Tags' }),
+      message: t('tools.scanning.reconcileConfirmMessage', {
+        defaultValue:
+          'Scan every library file for embedded provider IDs and fill any that are missing in the database?\n\nEach file is read once. Existing matches are never overwritten. This can take a while on large libraries.',
+      }),
+      confirmText: t('tools.scanning.scanLibrary', { defaultValue: 'Scan Library' }),
     });
     if (!ok) return;
     setStarting(true);
@@ -323,36 +407,78 @@ export function ReconcileIdsCard() {
       const result = await startReconcileIds();
       if (!result.ok) {
         setStarting(false);
-        toast(`Error: ${result.error}`, 'error');
+        toast(
+          t('tools.scanning.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message: result.error,
+          }),
+          'error',
+        );
         return;
       }
-      toast('Tag import started!', 'success');
+      toast(
+        t('tools.scanning.tagImportStarted', { defaultValue: 'Tag import started!' }),
+        'success',
+      );
       setJustFinished(false);
       await poll.refresh();
       poll.arm();
     } catch {
       setStarting(false);
-      toast('Failed to start tag import.', 'error');
+      toast(
+        t('tools.scanning.tagImportStartFailed', { defaultValue: 'Failed to start tag import.' }),
+        'error',
+      );
     }
-  }, [poll, running, starting]);
+  }, [poll, running, starting, t]);
 
   const processed = state?.processed ?? 0;
   const total = state?.total ?? 0;
   const percent = total > 0 ? (processed / total) * 100 : 0;
 
-  let phase = 'Ready to scan';
-  let details = '0 / 0 files scanned (0.0%)';
+  let phase = t('tools.scanning.readyToScan', { defaultValue: 'Ready to scan' });
+  let details = t('tools.scanning.reconcileDetailsInitial', {
+    defaultValue: '0 / 0 files scanned (0.0%)',
+  });
   let barPercent = 0;
 
   if (running) {
-    phase = state?.current ? `Scanning: ${state.current}` : 'Scanning…';
-    details = `${processed} / ${total} files scanned (${percent.toFixed(1)}%)`;
+    phase = state?.current
+      ? t('tools.scanning.scanningWithFile', {
+          defaultValue: 'Scanning: {{current}}',
+          current: state.current,
+        })
+      : t('tools.scanning.scanningEllipsis', { defaultValue: 'Scanning…' });
+    details = t('tools.scanning.reconcileDetails', {
+      defaultValue: '{{processed}} / {{total}} files scanned ({{percent}}%)',
+      processed,
+      total,
+      percent: percent.toFixed(1),
+    });
     barPercent = percent;
   } else if (state?.status === 'done') {
     const filled = state.ids_filled ?? 0;
     const updated = state.entities_updated ?? 0;
-    phase = `Done — filled ${filled} ID${filled === 1 ? '' : 's'} across ${updated} row${updated === 1 ? '' : 's'}`;
-    details = `${processed} / ${total} files scanned (100%)`;
+    const ids = t('tools.scanning.doneIds', {
+      count: filled,
+      defaultValue_one: '{{count}} ID',
+      defaultValue_other: '{{count}} IDs',
+    });
+    const rows = t('tools.scanning.doneRows', {
+      count: updated,
+      defaultValue_one: '{{count}} row',
+      defaultValue_other: '{{count}} rows',
+    });
+    phase = t('tools.scanning.doneSummary', {
+      defaultValue: 'Done — filled {{ids}} across {{rows}}',
+      ids,
+      rows,
+    });
+    details = t('tools.scanning.reconcileDetailsDone', {
+      defaultValue: '{{processed}} / {{total}} files scanned (100%)',
+      processed,
+      total,
+    });
     barPercent = 100;
   }
 
@@ -360,25 +486,30 @@ export function ReconcileIdsCard() {
     <ToolCard
       id="reconcile-ids-card"
       icon="tags"
-      title="Import IDs from File Tags"
+      title={t('tools.scanning.reconcileTitle', { defaultValue: 'Import IDs from File Tags' })}
       helpTool="reconcile-ids"
-      info={
-        <>
-          Read provider IDs (Spotify, MusicBrainz, iTunes, Deezer&hellip;) already embedded in your
-          files and fill them into the database &mdash; lets enrichment workers skip redundant API
-          lookups. Only fills blanks; never overwrites an existing match.
-        </>
-      }
+      info={t('tools.scanning.reconcileInfo', {
+        defaultValue:
+          'Read provider IDs (Spotify, MusicBrainz, iTunes, Deezer…) already embedded in your files and fill them into the database — lets enrichment workers skip redundant API lookups. Only fills blanks; never overwrites an existing match.',
+      })}
       stats={[
-        { label: 'IDs Filled:', valueId: 'reconcile-stat-filled', value: state?.ids_filled ?? 0 },
         {
-          label: 'Rows Updated:',
+          label: t('tools.scanning.statIdsFilled', { defaultValue: 'IDs Filled:' }),
+          valueId: 'reconcile-stat-filled',
+          value: state?.ids_filled ?? 0,
+        },
+        {
+          label: t('tools.scanning.statRowsUpdated', { defaultValue: 'Rows Updated:' }),
           valueId: 'reconcile-stat-updated',
           value: state?.entities_updated ?? 0,
         },
-        { label: 'Conflicts:', valueId: 'reconcile-stat-conflicts', value: state?.conflicts ?? 0 },
         {
-          label: 'Unreadable:',
+          label: t('tools.scanning.statConflicts', { defaultValue: 'Conflicts:' }),
+          valueId: 'reconcile-stat-conflicts',
+          value: state?.conflicts ?? 0,
+        },
+        {
+          label: t('tools.scanning.statUnreadable', { defaultValue: 'Unreadable:' }),
           valueId: 'reconcile-stat-unreadable',
           value: state?.unreadable ?? 0,
         },
@@ -390,7 +521,11 @@ export function ReconcileIdsCard() {
           disabled={running || starting}
           onClick={() => void onClick()}
         >
-          {running ? 'Scanning…' : starting ? 'Starting...' : 'Scan Library'}
+          {running
+            ? t('tools.scanning.scanningEllipsis', { defaultValue: 'Scanning…' })
+            : starting
+              ? t('tools.scanning.starting', { defaultValue: 'Starting...' })
+              : t('tools.scanning.scanLibrary', { defaultValue: 'Scan Library' })}
         </button>
       }
       progress={
@@ -412,6 +547,7 @@ export function ReconcileIdsCard() {
 
 /** `handleDuplicateCleanButtonClick` + `updateDuplicateCleanProgressUI`. */
 export function DuplicateCleanerCard() {
+  const { t } = useTranslation();
   const [starting, setStarting] = useState(false);
   const announcedRef = useRef(false);
 
@@ -429,7 +565,14 @@ export function DuplicateCleanerCard() {
         announcedRef.current = true;
         // The toast uses ONE decimal for MB; the stat row uses two.
         const freed = formatFreedSpace(state.space_freed_mb || 0, 1);
-        toast(`Cleaning complete! ${state.deleted} files removed, ${freed} freed`, 'success');
+        toast(
+          t('tools.scanning.duplicateToast', {
+            defaultValue: 'Cleaning complete! {{deleted}} files removed, {{freed}} freed',
+            deleted: state.deleted,
+            freed,
+          }),
+          'success',
+        );
       }
     },
   });
@@ -441,9 +584,19 @@ export function DuplicateCleanerCard() {
     if (running) {
       try {
         const ok = await stopDuplicateClean();
-        toast(ok ? 'Stop request sent.' : 'Failed to send stop request.', ok ? 'info' : 'error');
+        toast(
+          ok
+            ? t('tools.scanning.stopRequestSent', { defaultValue: 'Stop request sent.' })
+            : t('tools.scanning.stopRequestFailed', {
+                defaultValue: 'Failed to send stop request.',
+              }),
+          ok ? 'info' : 'error',
+        );
       } catch {
-        toast('Error sending stop request.', 'error');
+        toast(
+          t('tools.scanning.stopRequestError', { defaultValue: 'Error sending stop request.' }),
+          'error',
+        );
       }
       return;
     }
@@ -452,34 +605,58 @@ export function DuplicateCleanerCard() {
       const result = await startDuplicateClean();
       if (!result.ok) {
         setStarting(false);
-        toast(`Error: ${result.error}`, 'error');
+        toast(
+          t('tools.scanning.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message: result.error,
+          }),
+          'error',
+        );
         return;
       }
-      toast('Duplicate cleaner started!', 'success');
+      toast(
+        t('tools.scanning.duplicateStarted', { defaultValue: 'Duplicate cleaner started!' }),
+        'success',
+      );
       await poll.refresh();
       poll.arm();
     } catch {
       setStarting(false);
-      toast('Failed to start duplicate cleaner.', 'error');
+      toast(
+        t('tools.scanning.duplicateStartFailed', {
+          defaultValue: 'Failed to start duplicate cleaner.',
+        }),
+        'error',
+      );
     }
-  }, [poll, running]);
+  }, [poll, running, t]);
 
   const percent = state?.progress ?? 0;
 
-  let phase = 'Ready to scan';
-  let details = '0 files scanned (0.0%)';
+  let phase = t('tools.scanning.readyToScan', { defaultValue: 'Ready to scan' });
+  let details = t('tools.scanning.duplicateDetailsInitial', {
+    defaultValue: '0 files scanned (0.0%)',
+  });
   let barPercent = 0;
   let barColor: string | undefined;
 
   if (running) {
-    phase = state?.phase || 'Scanning...';
-    details = `${state?.files_scanned ?? 0} / ${state?.total_files ?? 0} files scanned (${percent.toFixed(1)}%)`;
+    phase = state?.phase || t('tools.scanning.scanningThreeDots', { defaultValue: 'Scanning...' });
+    details = t('tools.scanning.duplicateDetails', {
+      defaultValue: '{{scanned}} / {{total}} files scanned ({{percent}}%)',
+      scanned: state?.files_scanned ?? 0,
+      total: state?.total_files ?? 0,
+      percent: percent.toFixed(1),
+    });
     barPercent = percent;
   } else if (state?.status === 'error') {
-    phase = `Error: ${state.error_message}`;
+    phase = t('tools.scanning.errorLine', {
+      defaultValue: 'Error: {{message}}',
+      message: state.error_message,
+    });
     barColor = ERROR_BAR;
   } else if (state) {
-    phase = state.phase || 'Ready to scan';
+    phase = state.phase || t('tools.scanning.readyToScan', { defaultValue: 'Ready to scan' });
     barColor = ACCENT_BAR;
   }
 
@@ -487,23 +664,29 @@ export function DuplicateCleanerCard() {
     <ToolCard
       id="duplicate-cleaner-card"
       icon="copies"
-      title="Duplicate Cleaner"
+      title={t('tools.scanning.duplicateTitle', { defaultValue: 'Duplicate Cleaner' })}
       helpTool="duplicate-cleaner"
-      info="Detect and remove duplicate tracks in your music library folder"
+      info={t('tools.scanning.duplicateInfo', {
+        defaultValue: 'Detect and remove duplicate tracks in your music library folder',
+      })}
       stats={[
         {
-          label: 'Files Scanned:',
+          label: t('tools.scanning.statFilesScanned', { defaultValue: 'Files Scanned:' }),
           valueId: 'duplicate-stat-scanned',
           value: state?.files_scanned ?? 0,
         },
         {
-          label: 'Duplicates Found:',
+          label: t('tools.scanning.statDuplicatesFound', { defaultValue: 'Duplicates Found:' }),
           valueId: 'duplicate-stat-found',
           value: state?.duplicates_found ?? 0,
         },
-        { label: 'Deleted:', valueId: 'duplicate-stat-deleted', value: state?.deleted ?? 0 },
         {
-          label: 'Space Freed:',
+          label: t('tools.scanning.statDeleted', { defaultValue: 'Deleted:' }),
+          valueId: 'duplicate-stat-deleted',
+          value: state?.deleted ?? 0,
+        },
+        {
+          label: t('tools.scanning.statSpaceFreed', { defaultValue: 'Space Freed:' }),
           valueId: 'duplicate-stat-space',
           value: formatFreedSpace(state?.space_freed_mb ?? 0, 2),
         },
@@ -515,7 +698,11 @@ export function DuplicateCleanerCard() {
           disabled={starting}
           onClick={() => void onClick()}
         >
-          {running ? 'Stop Cleaning' : starting ? 'Starting...' : 'Clean Duplicates'}
+          {running
+            ? t('tools.scanning.stopCleaning', { defaultValue: 'Stop Cleaning' })
+            : starting
+              ? t('tools.scanning.starting', { defaultValue: 'Starting...' })
+              : t('tools.scanning.cleanDuplicates', { defaultValue: 'Clean Duplicates' })}
         </button>
       }
       progress={

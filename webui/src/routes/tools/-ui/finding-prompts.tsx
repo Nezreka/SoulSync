@@ -28,6 +28,7 @@ import clsx from 'clsx';
 import { useCallback, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { KeepBestTally, RecordingPair } from '../-tools.keep-best-bulk';
 import type {
@@ -131,6 +132,7 @@ function PromptOverlay({
   onCancel: () => void;
   children: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <DialogFrame
       open
@@ -147,7 +149,7 @@ function PromptOverlay({
       <div style={BODY}>{body}</div>
       {children}
       <button id={cancelId} type="button" style={CANCEL} onClick={onCancel}>
-        Cancel
+        {t('common.action.cancel', { defaultValue: 'Cancel' })}
       </button>
     </DialogFrame>
   );
@@ -156,17 +158,20 @@ function PromptOverlay({
 // ── The five action prompts ──────────────────────────────────────────────────
 
 function OrphanPrompt({ resolve }: { resolve: (value: OrphanFixAction | null) => void }) {
+  const { t } = useTranslation();
   return (
     <PromptOverlay
       maxWidth={380}
-      title="Orphan File Action"
-      body="Choose how to handle orphan files. Staging is safe and reversible."
+      title={t('tools.prompts.orphan.title', { defaultValue: 'Orphan File Action' })}
+      body={t('tools.prompts.orphan.body', {
+        defaultValue: 'Choose how to handle orphan files. Staging is safe and reversible.',
+      })}
       cancelId="_orphan-cancel"
       onCancel={() => resolve(null)}
     >
       <div style={ROW_WRAP}>
         <button id="_orphan-staging" type="button" style={GREEN} onClick={() => resolve('staging')}>
-          Move to Staging
+          {t('tools.prompts.orphan.moveToStaging', { defaultValue: 'Move to Staging' })}
         </button>
         <button
           id="_orphan-index"
@@ -174,16 +179,17 @@ function OrphanPrompt({ resolve }: { resolve: (value: OrphanFixAction | null) =>
           style={INDIGO_LIGHT}
           onClick={() => resolve('index')}
         >
-          Add where it is
+          {t('tools.prompts.orphan.addWhereItIs', { defaultValue: 'Add where it is' })}
         </button>
         <button id="_orphan-delete" type="button" style={RED} onClick={() => resolve('delete')}>
-          Delete
+          {t('common.action.delete', { defaultValue: 'Delete' })}
         </button>
       </div>
       <div style={HINT}>
-        Add where it is reads the file&apos;s own tags (Picard&apos;s too) and adds it to the
-        library in place: no matching, no move, nothing written. Only for a file in a music library
-        folder.
+        {t('tools.prompts.orphan.hint', {
+          defaultValue:
+            "Add where it is reads the file's own tags (Picard's too) and adds it to the library in place: no matching, no move, nothing written. Only for a file in a music library folder.",
+        })}
       </div>
     </PromptOverlay>
   );
@@ -194,19 +200,23 @@ export function deadFileWording(count = 1): { title: string; body: string } {
   // remove?", and with nothing left on disk "remove" read as deleting files
   if (count > 1) {
     return {
-      title: `${count.toLocaleString()} files are gone`,
-      body:
-        'The library lists these tracks, but their files are not where it looked. If a song is on disk ' +
-        'under another name or another record, use that file. Otherwise download fresh copies, or take ' +
-        'the tracks out of your library. Nothing is deleted from disk either way.',
+      title: i18nT('tools.prompts.deadFile.titleMany', {
+        count,
+        formatted: count.toLocaleString(),
+        defaultValue: '{{formatted}} files are gone',
+      }),
+      body: i18nT('tools.prompts.deadFile.bodyMany', {
+        defaultValue:
+          'The library lists these tracks, but their files are not where it looked. If a song is on disk under another name or another record, use that file. Otherwise download fresh copies, or take the tracks out of your library. Nothing is deleted from disk either way.',
+      }),
     };
   }
   return {
-    title: 'This file is gone',
-    body:
-      'The library lists this track, but its file is not where it looked. If the song is on disk ' +
-      'under another name or another record, use that file. Otherwise download a fresh copy, or take ' +
-      'the track out of your library. Nothing is deleted from disk either way.',
+    title: i18nT('tools.prompts.deadFile.titleOne', { defaultValue: 'This file is gone' }),
+    body: i18nT('tools.prompts.deadFile.bodyOne', {
+      defaultValue:
+        'The library lists this track, but its file is not where it looked. If the song is on disk under another name or another record, use that file. Otherwise download a fresh copy, or take the track out of your library. Nothing is deleted from disk either way.',
+    }),
   };
 }
 
@@ -217,6 +227,7 @@ function DeadFilePrompt({
   count?: number;
   resolve: (value: DeadFileFixAction | null) => void;
 }) {
+  const { t } = useTranslation();
   const words = deadFileWording(count);
   return (
     <PromptOverlay
@@ -233,7 +244,7 @@ function DeadFilePrompt({
           style={INDIGO}
           onClick={() => resolve('use_live_file')}
         >
-          Use the file that&apos;s there
+          {t('tools.prompts.deadFile.useLive', { defaultValue: "Use the file that's there" })}
         </button>
         <button
           id="_dead-redownload"
@@ -241,16 +252,17 @@ function DeadFilePrompt({
           style={GREEN}
           onClick={() => resolve('redownload')}
         >
-          Re-download
+          {t('tools.prompts.action.redownload', { defaultValue: 'Re-download' })}
         </button>
         <button id="_dead-remove" type="button" style={RED} onClick={() => resolve('remove')}>
-          Remove from library
+          {t('tools.prompts.deadFile.remove', { defaultValue: 'Remove from library' })}
         </button>
       </div>
       <div style={HINT}>
-        Use the file that&apos;s there points the record at the song&apos;s file when it was
-        renamed, or makes two records of one song into one, keeping plays, ratings and playlists. A
-        song with no other copy on disk is left as it is. Nothing is downloaded or deleted.
+        {t('tools.prompts.deadFile.hint', {
+          defaultValue:
+            "Use the file that's there points the record at the song's file when it was renamed, or makes two records of one song into one, keeping plays, ratings and playlists. A song with no other copy on disk is left as it is. Nothing is downloaded or deleted.",
+        })}
       </div>
     </PromptOverlay>
   );
@@ -265,11 +277,15 @@ function KeepNamePrompt({
   artists: Array<{ id: number; name: string }>;
   resolve: (value: string | null) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <PromptOverlay
       maxWidth={460}
-      title="Which name should stay?"
-      body="The two become one artist, with all the albums of both. You can undo it from Artist Merge Review."
+      title={t('tools.prompts.keepName.title', { defaultValue: 'Which name should stay?' })}
+      body={t('tools.prompts.keepName.body', {
+        defaultValue:
+          'The two become one artist, with all the albums of both. You can undo it from Artist Merge Review.',
+      })}
       cancelId="_keep-name-cancel"
       onCancel={() => resolve(null)}
     >
@@ -300,11 +316,22 @@ function GenrePickPrompt({
   choices: Array<{ raw: string; candidates: string[] }>;
   resolve: (value: string | null) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <PromptOverlay
       maxWidth={460}
-      title={name ? `Pick a genre for ${name}` : 'Pick a genre'}
-      body="These genres could mean more than one of your allowed genres. Pick the one that fits, or keep the genres as they are."
+      title={
+        name
+          ? t('tools.prompts.genrePick.titleNamed', {
+              name,
+              defaultValue: 'Pick a genre for {{name}}',
+            })
+          : t('tools.prompts.genrePick.title', { defaultValue: 'Pick a genre' })
+      }
+      body={t('tools.prompts.genrePick.body', {
+        defaultValue:
+          'These genres could mean more than one of your allowed genres. Pick the one that fits, or keep the genres as they are.',
+      })}
       cancelId="_genre-pick-cancel"
       onCancel={() => resolve(null)}
     >
@@ -330,7 +357,7 @@ function GenrePickPrompt({
       </div>
       <div style={ROW}>
         <button id="_genre-pick-keep" type="button" style={GREY} onClick={() => resolve('keep')}>
-          Keep as is
+          {t('tools.prompts.genrePick.keepAsIs', { defaultValue: 'Keep as is' })}
         </button>
       </div>
     </PromptOverlay>
@@ -346,6 +373,7 @@ function AcoustidPrompt({
   count?: number;
   resolve: (value: string | null) => void;
 }) {
+  const { t } = useTranslation();
   // An ambiguous fingerprint names several possible recordings. The finding
   // carries them, so let the user PICK one — retag/relocate then act on that
   // choice ('retag:<n>') instead of refusing and pointing at manual tools.
@@ -364,15 +392,32 @@ function AcoustidPrompt({
   return (
     <PromptOverlay
       maxWidth={460}
-      title={confirmRelocate ? 'Confirm Relocate' : 'AcoustID Mismatch'}
+      title={
+        confirmRelocate
+          ? t('tools.prompts.acoustid.confirmRelocate', { defaultValue: 'Confirm Relocate' })
+          : t('tools.prompts.acoustid.title', { defaultValue: 'AcoustID Mismatch' })
+      }
       body={
         confirmRelocate
           ? count && count > 1
-            ? `This will move ${count} files out of your library into Staging for re-import, and remove their library entries. Continue?`
-            : 'This will move the file out of your library into Staging for re-import, and remove its library entry. Continue?'
+            ? t('tools.prompts.acoustid.bodyConfirmMany', {
+                count,
+                defaultValue:
+                  'This will move {{count}} files out of your library into Staging for re-import, and remove their library entries. Continue?',
+              })
+            : t('tools.prompts.acoustid.bodyConfirmOne', {
+                defaultValue:
+                  'This will move the file out of your library into Staging for re-import, and remove its library entry. Continue?',
+              })
           : ambiguous
-            ? 'The fingerprint matches several recordings. Pick the one this file really is, then choose how to fix it.'
-            : "The audio fingerprint doesn't match the expected track. Choose how to fix it."
+            ? t('tools.prompts.acoustid.bodyAmbiguous', {
+                defaultValue:
+                  'The fingerprint matches several recordings. Pick the one this file really is, then choose how to fix it.',
+              })
+            : t('tools.prompts.acoustid.body', {
+                defaultValue:
+                  "The audio fingerprint doesn't match the expected track. Choose how to fix it.",
+              })
       }
       cancelId="_acid-cancel"
       onCancel={() => resolve(null)}
@@ -385,7 +430,14 @@ function AcoustidPrompt({
             style={AMBER}
             onClick={() => act('relocate')}
           >
-            {count && count > 1 ? `Yes, relocate ${count} files` : 'Yes, relocate it'}
+            {count && count > 1
+              ? t('tools.prompts.acoustid.confirmRelocateMany', {
+                  count,
+                  defaultValue: 'Yes, relocate {{count}} files',
+                })
+              : t('tools.prompts.acoustid.confirmRelocateOne', {
+                  defaultValue: 'Yes, relocate it',
+                })}
           </button>
           <button
             id="_acid-relocate-back"
@@ -393,7 +445,7 @@ function AcoustidPrompt({
             style={INDIGO}
             onClick={() => setConfirmRelocate(false)}
           >
-            Back
+            {t('tools.prompts.acoustid.back', { defaultValue: 'Back' })}
           </button>
         </div>
       ) : (
@@ -406,10 +458,15 @@ function AcoustidPrompt({
               textAlign: 'left',
             }}
           >
-            Picks which catalogue recording this file really is — nothing is re-downloaded.
+            {t('tools.prompts.acoustid.infoLead', {
+              defaultValue:
+                'Picks which catalogue recording this file really is — nothing is re-downloaded.',
+            })}
             <br />
-            Saved as: library row + file tags (relocate also moves the file). Affects next sync:
-            indirectly.
+            {t('tools.prompts.acoustid.infoSaved', {
+              defaultValue:
+                'Saved as: library row + file tags (relocate also moves the file). Affects next sync: indirectly.',
+            })}
           </div>
           {ambiguous ? (
             <div
@@ -445,10 +502,10 @@ function AcoustidPrompt({
           ) : null}
           <div style={ROW_WRAP}>
             <button id="_acid-retag" type="button" style={INDIGO} onClick={() => act('retag')}>
-              Retag
+              {t('tools.prompts.acoustid.retag', { defaultValue: 'Retag' })}
             </button>
             <button id="_acid-relocate" type="button" style={AMBER} onClick={() => act('relocate')}>
-              Relocate
+              {t('tools.prompts.acoustid.relocate', { defaultValue: 'Relocate' })}
             </button>
             <button
               id="_acid-redownload"
@@ -456,16 +513,17 @@ function AcoustidPrompt({
               style={GREEN}
               onClick={() => resolve('redownload')}
             >
-              Re-download
+              {t('tools.prompts.action.redownload', { defaultValue: 'Re-download' })}
             </button>
             <button id="_acid-delete" type="button" style={RED} onClick={() => resolve('delete')}>
-              Delete
+              {t('common.action.delete', { defaultValue: 'Delete' })}
             </button>
           </div>
           <div style={HINT}>
-            Retag = update metadata in place &bull; Relocate = retag + move to Staging so it&apos;s
-            re-imported into the correct artist/album &bull; Re-download = add correct track to
-            wishlist &amp; delete wrong file &bull; Delete = remove file and DB entry
+            {t('tools.prompts.acoustid.hint', {
+              defaultValue:
+                "Retag = update metadata in place • Relocate = retag + move to Staging so it's re-imported into the correct artist/album • Re-download = add correct track to wishlist & delete wrong file • Delete = remove file and DB entry",
+            })}
           </div>
         </>
       )}
@@ -474,11 +532,14 @@ function AcoustidPrompt({
 }
 
 function QualityPrompt({ resolve }: { resolve: (value: QualityFixAction | null) => void }) {
+  const { t } = useTranslation();
   return (
     <PromptOverlay
       maxWidth={460}
-      title="Low-Quality Track"
-      body="This file is below your quality profile. Choose what to do."
+      title={t('tools.prompts.quality.title', { defaultValue: 'Low-Quality Track' })}
+      body={t('tools.prompts.quality.body', {
+        defaultValue: 'This file is below your quality profile. Choose what to do.',
+      })}
       cancelId="_qual-cancel"
       onCancel={() => resolve(null)}
     >
@@ -489,18 +550,20 @@ function QualityPrompt({ resolve }: { resolve: (value: QualityFixAction | null) 
           style={GREEN}
           onClick={() => resolve('redownload')}
         >
-          Re-download
+          {t('tools.prompts.action.redownload', { defaultValue: 'Re-download' })}
         </button>
         <button id="_qual-delete" type="button" style={RED} onClick={() => resolve('delete')}>
-          Delete
+          {t('common.action.delete', { defaultValue: 'Delete' })}
         </button>
         <button id="_qual-ignore" type="button" style={GREY} onClick={() => resolve('ignore')}>
-          Ignore
+          {t('tools.prompts.quality.ignore', { defaultValue: 'Ignore' })}
         </button>
       </div>
       <div style={HINT}>
-        Re-download = add to wishlist for a better-quality copy &amp; delete this file &bull; Delete
-        = remove file and DB entry &bull; Ignore = keep the file and dismiss this finding
+        {t('tools.prompts.quality.hint', {
+          defaultValue:
+            'Re-download = add to wishlist for a better-quality copy & delete this file • Delete = remove file and DB entry • Ignore = keep the file and dismiss this finding',
+        })}
       </div>
     </PromptOverlay>
   );
@@ -522,15 +585,30 @@ function BackfillPrompt({
   count: number;
   resolve: (value: BackfillFixAction | null) => void;
 }) {
+  const { t } = useTranslation();
   const isSingle = count <= 1;
   return (
     <PromptOverlay
       maxWidth={460}
-      title={isSingle ? 'Missing Discography Track' : `Missing Discography Tracks (${count})`}
+      title={
+        isSingle
+          ? t('tools.prompts.backfill.titleOne', { defaultValue: 'Missing Discography Track' })
+          : t('tools.prompts.backfill.titleMany', {
+              count,
+              defaultValue: 'Missing Discography Tracks ({{count}})',
+            })
+      }
       body={
         isSingle
-          ? 'Add this track to the wishlist for automatic download, or just clear the finding?'
-          : `Add all ${count} selected tracks to the wishlist for automatic download, or just clear the findings?`
+          ? t('tools.prompts.backfill.bodyOne', {
+              defaultValue:
+                'Add this track to the wishlist for automatic download, or just clear the finding?',
+            })
+          : t('tools.prompts.backfill.bodyMany', {
+              count,
+              defaultValue:
+                'Add all {{count}} selected tracks to the wishlist for automatic download, or just clear the findings?',
+            })
       }
       cancelId="_dbf-cancel"
       onCancel={() => resolve(null)}
@@ -542,7 +620,12 @@ function BackfillPrompt({
           style={GREEN}
           onClick={() => resolve('add_to_wishlist')}
         >
-          {isSingle ? 'Add to Wishlist' : `Add All ${count} to Wishlist`}
+          {isSingle
+            ? t('tools.prompts.backfill.addOne', { defaultValue: 'Add to Wishlist' })
+            : t('tools.prompts.backfill.addMany', {
+                count,
+                defaultValue: 'Add All {{count}} to Wishlist',
+              })}
         </button>
         <button
           id="_dbf-dismiss"
@@ -550,7 +633,9 @@ function BackfillPrompt({
           style={INDIGO_LIGHT}
           onClick={() => resolve('dismiss')}
         >
-          {isSingle ? 'Just Clear Finding' : 'Just Clear Findings'}
+          {isSingle
+            ? t('tools.prompts.backfill.clearOne', { defaultValue: 'Just Clear Finding' })
+            : t('tools.prompts.backfill.clearMany', { defaultValue: 'Just Clear Findings' })}
         </button>
       </div>
     </PromptOverlay>
@@ -580,6 +665,7 @@ function RetagPrompt({
   onlyDiffer: number;
   resolve: (value: RetagFixAction | null) => void;
 }) {
+  const { t } = useTranslation();
   const safeCount = Math.max(count - manualCount, 0);
   if (bulk) {
     // a bulk run fills and does not replace: the safe answer is the big one,
@@ -588,15 +674,26 @@ function RetagPrompt({
     return (
       <PromptOverlay
         maxWidth={480}
-        title={`Apply Tags (${count.toLocaleString()})`}
-        body="Fix All fills the tags that are blank in a file. A tag a file already has is left as it is, even where the library says something else: those findings stay open, and you apply or dismiss each one where both values are shown."
+        title={t('tools.prompts.retag.bulk.title', {
+          count,
+          formatted: count.toLocaleString(),
+          defaultValue: 'Apply Tags ({{formatted}})',
+        })}
+        body={t('tools.prompts.retag.bulk.body', {
+          defaultValue:
+            'Fix All fills the tags that are blank in a file. A tag a file already has is left as it is, even where the library says something else: those findings stay open, and you apply or dismiss each one where both values are shown.',
+        })}
         cancelId="_retag-cancel"
         onCancel={() => resolve(null)}
       >
         <div style={ROW_WRAP}>
           {fills ? (
             <button id="_retag-safe" type="button" style={GREEN} onClick={() => resolve('safe')}>
-              {`Fill blank tags (${fills.toLocaleString()})`}
+              {t('tools.prompts.retag.bulk.fill', {
+                count: fills,
+                formatted: fills.toLocaleString(),
+                defaultValue: 'Fill blank tags ({{formatted}})',
+              })}
             </button>
           ) : null}
           <button
@@ -605,12 +702,16 @@ function RetagPrompt({
             style={INDIGO_LIGHT}
             onClick={() => resolve('replace_differences')}
           >
-            Also replace tags that differ…
+            {t('tools.prompts.retag.bulk.replace', {
+              defaultValue: 'Also replace tags that differ…',
+            })}
           </button>
         </div>
         <div style={HINT}>
-          Every change is kept on its finding with the value before and after, and can be undone
-          there.
+          {t('tools.prompts.retag.bulk.hint', {
+            defaultValue:
+              'Every change is kept on its finding with the value before and after, and can be undone there.',
+          })}
         </div>
       </PromptOverlay>
     );
@@ -618,18 +719,38 @@ function RetagPrompt({
   return (
     <PromptOverlay
       maxWidth={480}
-      title={`Apply Tags (${count})`}
+      title={t('tools.prompts.retag.single.title', {
+        count,
+        defaultValue: 'Apply Tags ({{count}})',
+      })}
       body={
         manualCount > 0
-          ? `${count} finding(s), ${manualCount} of them holding a field you set by hand. Applying keeps your value unless you say otherwise.`
-          : `Write the library's metadata into ${count} file(s)? Nothing here was edited by hand.`
+          ? t('tools.prompts.retag.single.bodyManual', {
+              count,
+              manual: manualCount,
+              defaultValue:
+                '{{count}} finding(s), {{manual}} of them holding a field you set by hand. Applying keeps your value unless you say otherwise.',
+            })
+          : t('tools.prompts.retag.single.bodyPlain', {
+              count,
+              defaultValue:
+                "Write the library's metadata into {{count}} file(s)? Nothing here was edited by hand.",
+            })
       }
       cancelId="_retag-cancel"
       onCancel={() => resolve(null)}
     >
       <div style={ROW_WRAP}>
         <button id="_retag-safe" type="button" style={GREEN} onClick={() => resolve('safe')}>
-          {manualCount > 0 ? `Keep My Edits (${safeCount} changed)` : `Apply All ${count}`}
+          {manualCount > 0
+            ? t('tools.prompts.retag.single.keepEdits', {
+                count: safeCount,
+                defaultValue: 'Keep My Edits ({{count}} changed)',
+              })
+            : t('tools.prompts.retag.single.applyAll', {
+                count,
+                defaultValue: 'Apply All {{count}}',
+              })}
         </button>
         {manualCount > 0 ? (
           <button
@@ -638,7 +759,10 @@ function RetagPrompt({
             style={INDIGO_LIGHT}
             onClick={() => resolve('overwrite_manual')}
           >
-            Overwrite My Edits Too ({count})
+            {t('tools.prompts.retag.single.overwrite', {
+              count,
+              defaultValue: 'Overwrite My Edits Too ({{count}})',
+            })}
           </button>
         ) : null}
       </div>
@@ -663,6 +787,7 @@ function WitnessMeDialog({
   orphanCount: number;
   resolve: (value: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const match = text.trim().toLowerCase() === WITNESS_PHRASE;
@@ -678,22 +803,34 @@ function WitnessMeDialog({
       viewportClassName={clsx('confirm-modal-overlay', styles.witnessOverlay)}
       className={styles.witnessBox}
       initialFocus={inputRef}
-      aria-label="Mass Deletion Warning"
+      aria-label={t('tools.prompts.witness.title', { defaultValue: 'Mass Deletion Warning' })}
     >
       <h3 style={{ margin: '0 0 8px', color: 'var(--danger)', fontSize: '1.2em' }}>
-        Mass Deletion Warning
+        {t('tools.prompts.witness.title', { defaultValue: 'Mass Deletion Warning' })}
       </h3>
       <p style={{ margin: '0 0 12px', fontSize: '0.95em', opacity: 0.9 }}>
-        You are about to <strong>permanently delete {orphanCount.toLocaleString()} files</strong>{' '}
-        from your disk.
+        {t('tools.prompts.witness.lead', { defaultValue: 'You are about to' })}{' '}
+        <strong>
+          {t('tools.prompts.witness.leadStrong', {
+            count: orphanCount,
+            formatted: orphanCount.toLocaleString(),
+            defaultValue: 'permanently delete {{formatted}} files',
+          })}
+        </strong>{' '}
+        {t('tools.prompts.witness.tail', { defaultValue: 'from your disk.' })}
       </p>
       <p style={{ margin: '0 0 12px', fontSize: '0.9em', opacity: 0.75 }}>
-        This many orphans usually means a path mismatch between your database and filesystem — not
-        actual orphan files. A previous user lost their entire library this way.
+        {t('tools.prompts.witness.detail', {
+          defaultValue:
+            'This many orphans usually means a path mismatch between your database and filesystem — not actual orphan files. A previous user lost their entire library this way.',
+        })}
       </p>
       <p style={{ margin: '0 0 6px', fontSize: '0.9em', opacity: 0.9 }}>
-        To confirm you understand the risk, type{' '}
-        <strong style={{ color: 'var(--danger)' }}>witness me</strong> below:
+        {t('tools.prompts.witness.typeLead', {
+          defaultValue: 'To confirm you understand the risk, type',
+        })}{' '}
+        <strong style={{ color: 'var(--danger)' }}>witness me</strong>{' '}
+        {t('tools.prompts.witness.typeTail', { defaultValue: 'below:' })}
       </p>
       <input
         type="text"
@@ -701,7 +838,9 @@ function WitnessMeDialog({
         ref={inputRef}
         autoComplete="off"
         spellCheck={false}
-        placeholder="Type the phrase here..."
+        placeholder={t('tools.prompts.witness.placeholder', {
+          defaultValue: 'Type the phrase here...',
+        })}
         value={text}
         onChange={(event) => setText(event.target.value)}
         style={{
@@ -731,7 +870,7 @@ function WitnessMeDialog({
             fontSize: '0.9em',
           }}
         >
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           id="witness-confirm"
@@ -750,7 +889,7 @@ function WitnessMeDialog({
             transition: 'all 0.2s',
           }}
         >
-          Delete Files
+          {t('tools.prompts.witness.deleteFiles', { defaultValue: 'Delete Files' })}
         </button>
       </div>
     </DialogFrame>
@@ -775,6 +914,7 @@ function KeepBestBulkPrompt({
   pairs: RecordingPair[];
   resolve: (value: KeepBestBulkChoice | null) => void;
 }) {
+  const { t } = useTranslation();
   const [move, setMove] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const now = tally(move, confirm);
@@ -784,7 +924,12 @@ function KeepBestBulkPrompt({
   const offerMove = (plain.needs.playlist || 0) > 0;
   const unblocked = moved.ready - plain.ready;
   const reasons = needsYouList(now.needs);
-  const title = `Keep Best on ${now.total.toLocaleString()} duplicate${now.total === 1 ? '' : 's'}`;
+  const title = t('tools.prompts.keepBest.title', {
+    count: now.total,
+    formatted: now.total.toLocaleString(),
+    defaultValue_one: 'Keep Best on {{formatted}} duplicate',
+    defaultValue_other: 'Keep Best on {{formatted}} duplicates',
+  });
   return (
     <DialogFrame
       open
@@ -797,16 +942,20 @@ function KeepBestBulkPrompt({
     >
       <div style={TITLE}>{title}</div>
       <p className={styles.keepLead}>
-        Keeps the recommended copy of each and moves the rest to recoverable quarantine. Protected
-        copies stay.
+        {t('tools.prompts.keepBest.lead', {
+          defaultValue:
+            'Keeps the recommended copy of each and moves the rest to recoverable quarantine. Protected copies stay.',
+        })}
       </p>
       <div className={styles.keepTally} data-testid="keep-best-tally">
         <span className={styles.keepCount}>
-          <b>{now.ready.toLocaleString()}</b> go through
+          <b>{now.ready.toLocaleString()}</b>{' '}
+          {t('tools.prompts.keepBest.goThrough', { defaultValue: 'go through' })}
         </span>
         {now.held ? (
           <span className={clsx(styles.keepCount, styles.keepHeld)}>
-            <b>{now.held.toLocaleString()}</b> need you
+            <b>{now.held.toLocaleString()}</b>{' '}
+            {t('tools.prompts.keepBest.needYou', { defaultValue: 'need you' })}
           </span>
         ) : null}
       </div>
@@ -826,11 +975,21 @@ function KeepBestBulkPrompt({
             onChange={(event) => setMove(event.target.checked)}
           />
           <span>
-            Move playlist entries to the kept copy
+            {t('tools.prompts.keepBest.moveLabel', {
+              defaultValue: 'Move playlist entries to the kept copy',
+            })}
             <span className={styles.keepNote}>
-              {unblocked > 0 ? `Lets ${unblocked.toLocaleString()} more go through. ` : ''}
-              A removed copy&apos;s entry in a playlist the kept copy is not in points at the kept
-              copy instead, in the same place. Smart playlists are never changed.
+              {unblocked > 0
+                ? t('tools.prompts.keepBest.unblocked', {
+                    count: unblocked,
+                    formatted: unblocked.toLocaleString(),
+                    defaultValue: 'Lets {{formatted}} more go through. ',
+                  })
+                : ''}
+              {t('tools.prompts.keepBest.moveNote', {
+                defaultValue:
+                  "A removed copy's entry in a playlist the kept copy is not in points at the kept copy instead, in the same place. Smart playlists are never changed.",
+              })}
             </span>
           </span>
         </label>
@@ -838,9 +997,18 @@ function KeepBestBulkPrompt({
       {pairs.length ? (
         <div className={styles.keepPairs}>
           <div className={styles.keepPairsHead}>
-            Named differently ({pairs.length.toLocaleString()})
+            {t('tools.prompts.keepBest.namedDifferently', {
+              count: pairs.length,
+              formatted: pairs.length.toLocaleString(),
+              defaultValue: 'Named differently ({{formatted}})',
+            })}
           </div>
-          <ul className={styles.keepPairList} aria-label="Copies named differently">
+          <ul
+            className={styles.keepPairList}
+            aria-label={t('tools.prompts.keepBest.pairsAria', {
+              defaultValue: 'Copies named differently',
+            })}
+          >
             {pairs.map((pair) => (
               <li key={pair.id} className={styles.keepPair}>
                 {pair.copies.map((one, index) => (
@@ -862,9 +1030,13 @@ function KeepBestBulkPrompt({
               onChange={(event) => setConfirm(event.target.checked)}
             />
             <span>
-              I checked these: each pair is the same recording
+              {t('tools.prompts.keepBest.confirmLabel', {
+                defaultValue: 'I checked these: each pair is the same recording',
+              })}
               <span className={styles.keepNote}>
-                Leave it off and they stay open for you to look at one by one.
+                {t('tools.prompts.keepBest.confirmNote', {
+                  defaultValue: 'Leave it off and they stay open for you to look at one by one.',
+                })}
               </span>
             </span>
           </label>
@@ -872,13 +1044,15 @@ function KeepBestBulkPrompt({
       ) : null}
       {now.held ? (
         <p className={styles.keepNote}>
-          The ones that need you stay open, marked Needs you. Sort the list by Needs you first to
-          find them.
+          {t('tools.prompts.keepBest.heldNote', {
+            defaultValue:
+              'The ones that need you stay open, marked Needs you. Sort the list by Needs you first to find them.',
+          })}
         </p>
       ) : null}
       <div className={styles.keepActions}>
         <button id="_keep-best-cancel" type="button" style={GREY} onClick={() => resolve(null)}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           id="_keep-best-go"
@@ -887,7 +1061,15 @@ function KeepBestBulkPrompt({
           disabled={now.ready === 0}
           onClick={() => resolve({ move, confirm })}
         >
-          {now.ready ? `Keep Best on ${now.ready.toLocaleString()}` : 'Nothing can go through'}
+          {now.ready
+            ? t('tools.prompts.keepBest.go', {
+                count: now.ready,
+                formatted: now.ready.toLocaleString(),
+                defaultValue: 'Keep Best on {{formatted}}',
+              })
+            : t('tools.prompts.keepBest.nothingReady', {
+                defaultValue: 'Nothing can go through',
+              })}
         </button>
       </div>
     </DialogFrame>
@@ -915,6 +1097,7 @@ function TypeToConfirmDialog({
   options: TypeToConfirmOptions;
   resolve: (value: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const match = text.trim() !== '' && text.trim() === options.phrase.trim();
@@ -935,7 +1118,9 @@ function TypeToConfirmDialog({
       </h3>
       <p style={{ margin: '0 0 12px', fontSize: '0.9em', opacity: 0.85 }}>{options.message}</p>
       <p style={{ margin: '0 0 6px', fontSize: '0.9em', opacity: 0.9 }}>
-        To confirm, type <strong style={{ color: 'var(--danger)' }}>{options.phrase}</strong> below:
+        {t('tools.prompts.typeToConfirm.lead', { defaultValue: 'To confirm, type' })}{' '}
+        <strong style={{ color: 'var(--danger)' }}>{options.phrase}</strong>{' '}
+        {t('tools.prompts.typeToConfirm.tail', { defaultValue: 'below:' })}
       </p>
       <input
         type="text"
@@ -975,7 +1160,7 @@ function TypeToConfirmDialog({
             fontSize: '0.9em',
           }}
         >
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           id="type-to-confirm-confirm"

@@ -18,6 +18,8 @@
 
 import type { ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 export interface ToolCardStat {
   label: string;
   value: ReactNode;
@@ -192,6 +194,7 @@ export function ToolCard({
   hidden,
   variant = 'operation',
 }: ToolCardProps) {
+  const { t } = useTranslation();
   return (
     <div
       className={`tool-card${variant === 'launcher' ? ' tool-card--launcher' : ''}${
@@ -225,8 +228,13 @@ export function ToolCard({
                 type="button"
                 className="tool-help-button"
                 data-tool={helpTool}
-                title="Learn more about this tool"
-                aria-label={`Learn more about ${title}`}
+                title={t('tools.toolCard.helpTitle', {
+                  defaultValue: 'Learn more about this tool',
+                })}
+                aria-label={t('tools.toolCard.helpAria', {
+                  title,
+                  defaultValue: 'Learn more about {{title}}',
+                })}
                 onClick={(event) => {
                   event.stopPropagation();
                   window.openToolHelpModal?.(helpTool);

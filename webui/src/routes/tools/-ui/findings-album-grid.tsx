@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { fetchFindingAlbums, type FindingAlbumGroup } from '../-tools.api';
 import { VinylCoverFallback } from './album-cover-fallback';
 
@@ -58,19 +60,19 @@ function initial(group: FindingAlbumGroup): string {
 function findingTagLabel(type: string): string {
   switch (type) {
     case 'corrupt_audio':
-      return 'Corrupt';
+      return i18nT('tools.albumGrid.tag.corrupt', { defaultValue: 'Corrupt' });
     case 'short_preview_track':
-      return 'Preview';
+      return i18nT('tools.albumGrid.tag.preview', { defaultValue: 'Preview' });
     case 'quality_upgrade':
-      return 'Low Quality';
+      return i18nT('tools.albumGrid.tag.lowQuality', { defaultValue: 'Low Quality' });
     case 'fake_lossless':
-      return 'Fake FLAC';
+      return i18nT('tools.albumGrid.tag.fakeFlac', { defaultValue: 'Fake FLAC' });
     case 'dead_file':
-      return 'Dead File';
+      return i18nT('tools.albumGrid.tag.deadFile', { defaultValue: 'Dead File' });
     case 'missing_discography_track':
-      return 'Missing';
+      return i18nT('tools.albumGrid.tag.missing', { defaultValue: 'Missing' });
     case 'missing_lyrics':
-      return 'Missing Lyrics';
+      return i18nT('tools.albumGrid.tag.missingLyrics', { defaultValue: 'Missing Lyrics' });
     default:
       return type.replace(/_/g, ' ');
   }
@@ -87,7 +89,11 @@ export function qualityRange(group: FindingAlbumGroup): string {
 }
 
 export function trackLabel(count: number): string {
-  return count === 1 ? '1 track' : `${count} tracks`;
+  return i18nT('tools.albumGrid.trackLabel', {
+    count,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
 }
 
 /** how many albums the landing shelf shows before "See all" */
@@ -105,6 +111,7 @@ export function FindingsAlbumGrid({
   onLoaded,
   shelf = false,
 }: FindingsAlbumGridProps) {
+  const { t } = useTranslation();
   const [groups, setGroups] = useState<FindingAlbumGroup[] | null>(null);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
@@ -128,14 +135,20 @@ export function FindingsAlbumGrid({
   if (shelf && !groups?.length) return null;
 
   if (groups === null) {
-    return <div className="repair-album-grid-empty">Grouping findings…</div>;
+    return (
+      <div className="repair-album-grid-empty">
+        {t('tools.albumGrid.grouping', { defaultValue: 'Grouping findings…' })}
+      </div>
+    );
   }
 
   if (!groups.length) {
     return (
       <div className="repair-album-grid-empty">
-        Nothing to group here. This view needs findings that recorded an album and artist, which
-        today means the quality jobs.
+        {t('tools.albumGrid.empty', {
+          defaultValue:
+            'Nothing to group here. This view needs findings that recorded an album and artist, which today means the quality jobs.',
+        })}
       </div>
     );
   }
@@ -146,6 +159,8 @@ export function FindingsAlbumGrid({
         const art = artFor(group);
         const name = group.group_by === 'artist' ? group.artist : group.album;
         const isSelected = selectedGroupKey === group.key;
+        const unknown = t('tools.albumGrid.unknown', { defaultValue: 'Unknown' });
+        const groupName = name || t('tools.albumGrid.thisGroup', { defaultValue: 'this group' });
 
         return (
           <button
@@ -154,27 +169,38 @@ export function FindingsAlbumGrid({
             className={`repair-album-card ${isSelected ? 'active' : ''}`}
             key={group.key}
             onClick={() => onOpen(group)}
-            title={`Show the ${trackLabel(group.count)} flagged in ${name || 'this group'}`}
+            title={t('tools.albumGrid.cardTitle', {
+              count: group.count,
+              name: groupName,
+              defaultValue_one: 'Show the {{count}} track flagged in {{name}}',
+              defaultValue_other: 'Show the {{count}} tracks flagged in {{name}}',
+            })}
           >
             <div className="repair-album-art">
               {art ? (
                 <img src={art} alt="" loading="lazy" />
               ) : (
-                <VinylCoverFallback name={name || 'Unknown'} initialChar={initial(group)} />
+                <VinylCoverFallback name={name || unknown} initialChar={initial(group)} />
               )}
               <span className="repair-album-count">{group.count}</span>
               {group.error_count && group.error_count > 0 ? (
                 <span
                   className="repair-album-error-badge"
-                  title={`${group.error_count} fix attempts failed`}
+                  title={t('tools.albumGrid.errorTitle', {
+                    count: group.error_count,
+                    defaultValue: '{{count}} fix attempts failed',
+                  })}
                 >
-                  {group.error_count} failed
+                  {t('tools.albumGrid.errorBadge', {
+                    count: group.error_count,
+                    defaultValue: '{{count}} failed',
+                  })}
                 </span>
               ) : null}
             </div>
             <div className="repair-album-meta">
               <div className="repair-album-name" title={name || ''}>
-                {name || 'Unknown'}
+                {name || unknown}
               </div>
               {group.group_by === 'album' && group.artist ? (
                 <div className="repair-album-artist" title={group.artist}>
