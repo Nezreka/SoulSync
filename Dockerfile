@@ -32,7 +32,7 @@ COPY scripts/screensaver_pack/ scripts/screensaver_pack/
 RUN node scripts/screensaver_pack/bake_world.mjs /src /bake
 
 FROM --platform=$BUILDPLATFORM python:3.11-slim AS roku-city-pack
-RUN pip install --no-cache-dir Pillow==12.2.0 numpy==2.2.6
+RUN pip install --no-cache-dir Pillow==13.0.0 numpy==2.2.6
 WORKDIR /src
 COPY core/screensaver/roku_pack.py core/screensaver/roku_pack.py
 COPY webui/src/routes/player/-ui/screensaver/ webui/src/routes/player/-ui/screensaver/

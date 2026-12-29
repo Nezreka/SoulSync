@@ -203,6 +203,8 @@
 - **the library upgrade (#2542).** a finished one stays finished, one unreadable file doesn't fail it, and it says what it's doing at the end.
 - **the managed preset really switches its jobs on (#3035)**, thanks @zuromu and @adityaanikam.
 - **fix all safe counts what it takes (#3085).**
+- **libraries with known holes are out.** pillow, which opens every cover, aiohttp, brotli, cryptography and three smaller ones are on versions without them. from now on they're looked through every week, a pull request that brings one in is stopped, and every outside step of our builds is one exact version. found something yourself? [SECURITY.md](https://github.com/Nezreka/SoulSync/blob/main/SECURITY.md) says how to tell us in private.
+- **old release images stay on github's registry.** the weekly cleanup of dev builds took the oldest images whatever they were, 2.33 went that way. docker hub was never touched.
 - **the diagnostics file** hides where you live, your account names and open sign-in links. it gets posted in public.
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
 - **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, tools, automations and sample studio pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153). the job list on tools fits a phone now: names don't break or run under the switch.
