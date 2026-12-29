@@ -233,12 +233,21 @@ def _track_plan(context) -> list:
         if not conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'").fetchone():
             return []
+        # a run scoped to a list of files reads only those rows (the path
+        # index), not the plan of the whole library filtered page by page
+        scope = getattr(context, "scope", None)
+        listed = scope.get("file_paths") if isinstance(scope, dict) else None
+        narrow, params = "", ()
+        if isinstance(listed, (list, tuple, set, frozenset)):
+            import json
+            narrow = " AND f.path IN (SELECT value FROM json_each(?))"
+            params = (json.dumps(sorted({str(p) for p in listed if p})),)
         rows = conn.execute(
             "SELECT f.id, f.track_id, f.is_primary FROM lib2_track_files f "
             "WHERE f.path IS NOT NULL AND f.path<>'' AND f.track_id IS NOT NULL "
             "AND f.derived_from_file_id IS NULL "
-            "AND COALESCE(f.file_state,'active')='active'"
-            + owner_clause(column="f.owner_profile_id")
+            "AND COALESCE(f.file_state,'active')='active'" + narrow
+            + owner_clause(column="f.owner_profile_id"), params
         )
         keyed: Dict[str, Any] = {}
         for file_id, track_id, is_primary in rows:
@@ -294,6 +303,10 @@ class AcoustIDScannerJob(RepairJob):
     }
     auto_fix = False  # User chooses fix action per finding
     supports_file_scope = True
+    # a first pass over a big library fingerprints every file (days): it works
+    # a turn at a time and lets the other jobs in, and the next turn carries on
+    # from the checkpoint. A scoped run (artist, listed files) is never sliced
+    resumes_by_itself = True
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -501,6 +514,12 @@ class AcoustIDScannerJob(RepairJob):
             for i, (track_id, track_info) in enumerate(track_iter):
                 if context.check_stop():
                     save_progress(last_completed_id)
+                    return result
+                if whole_pass and i and callable(turn_over := getattr(context, 'slice_over', None)) and turn_over():
+                    # turn over: saved where it is, the worker gives it the next
+                    # turn once the queued jobs have run
+                    save_progress(last_completed_id)
+                    result.end_slice()
                     return result
                 if i % 10 == 0 and context.wait_if_paused():
                     save_progress(last_completed_id)
