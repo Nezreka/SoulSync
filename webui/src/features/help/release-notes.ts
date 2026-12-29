@@ -235,7 +235,6 @@ export const RELEASES: Release[] = [
         title: 'On your computer',
         icon: 'music',
         desc: 'A desktop app for Windows, Mac and Linux. It opens your server or runs one right there, no Docker needed (#3141).',
-        page: 'player',
       },
       {
         title: 'Plugins',
