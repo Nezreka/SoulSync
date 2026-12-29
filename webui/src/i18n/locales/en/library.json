@@ -1017,6 +1017,10 @@
         "selectArtist": "Select {{name}}",
         "upgradableTitle": "Tracks below their quality profile"
       },
+      "fromNetwork": {
+        "title": "Your library has nothing here. This is what MetaSync knows, it isn’t saved.",
+        "line": "{{what}} (from MetaSync)"
+      },
       "artistDetailView": {
         "albumSinglesCount": "{{albums}} albums · {{singles}} singles",
         "artistSettings": "Artist Settings",

@@ -16,7 +16,7 @@ import { artistItems } from '../-lib/play-items';
 import { artistPageQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
-import { LabelLink, MusicGenreLinks } from '../-ui/links';
+import { FromNetwork, LabelLink, MusicGenreLinks } from '../-ui/links';
 import { ComingSoon } from '../-ui/music/coming';
 import { OutsideReviews } from '../-ui/music/credits';
 import { FavoriteButton } from '../-ui/music/favorites';
@@ -201,6 +201,7 @@ function ArtistPage() {
               </span>
             ) : null}
             <MusicGenreLinks genres={(a.genres ?? []).slice(0, 4)} />
+            <FromNetwork {...a.from_network} />
             {a.label ? <LabelLink label={a.label} /> : null}
           </>
         }

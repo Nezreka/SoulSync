@@ -21,7 +21,7 @@ import { CopyButton } from '../-ui/copy-button';
 import { DownloadButton } from '../-ui/download-button';
 import { DownloadIcon, LinkIcon, PlusIcon } from '../-ui/icons';
 import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit';
-import { LabelLink, MusicGenreLinks } from '../-ui/links';
+import { FromNetwork, LabelLink, MusicGenreLinks } from '../-ui/links';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
 import { LinerNotes, OutsideReviews } from '../-ui/music/credits';
 import { EditionPicker } from '../-ui/music/edition-picker';
@@ -206,6 +206,7 @@ function AlbumPage() {
             {totalMs ? <span>{runtime(totalMs / 1000)}</span> : null}
             <MusicGenreLinks genres={(a.genres ?? []).slice(0, 3)} />
             {a.label ? <LabelLink label={a.label} /> : null}
+            <FromNetwork {...a.from_network} />
           </>
         }
         badges={

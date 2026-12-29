@@ -360,6 +360,26 @@ const Route = getRouteApi('/library');
  *  their entity + quality-profile context (audit P1-16/P1-17). */
 type ActionHandler = (action: string, entity?: Lib2EntityRef) => void;
 
+/** genres and label the library doesn't have and MetaSync does */
+function FromNetwork({ genres, label }: { genres?: string[]; label?: string }) {
+  const { t } = useTranslation();
+  const known = [...(genres ?? []), ...(label ? [label] : [])];
+  if (!known.length) return null;
+  return (
+    <p
+      className={styles.genres}
+      title={t('library.page.fromNetwork.title', {
+        defaultValue: 'Your library has nothing here. This is what MetaSync knows, it isn’t saved.',
+      })}
+    >
+      {t('library.page.fromNetwork.line', {
+        defaultValue: '{{what}} (from MetaSync)',
+        what: known.join(', '),
+      })}
+    </p>
+  );
+}
+
 function trackProgress(present: number, total: number): string {
   return `${present}/${total}`;
 }
@@ -9553,6 +9573,7 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
               {album.genres.length > 0 ? (
                 <p className={styles.genres}>{album.genres.join(', ')}</p>
               ) : null}
+              <FromNetwork {...album.from_network} />
             </div>
           </header>
           {/* the page's own query: one request, and the table sees the
@@ -12968,6 +12989,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                 {artist.genres.length > 0 ? (
                   <p className={styles.genres}>{artist.genres.join(', ')}</p>
                 ) : null}
+                <FromNetwork {...artist.from_network} />
                 <div className={styles.artistLinkedMetadata}>
                   <ArtistMatchChips artist={artist} />
                   <ArtistAliases artistId={artist.id} artistName={artist.name} {...filePreviews} />

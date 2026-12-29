@@ -2814,6 +2814,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core import holiday_music as H
         return jsonify({"success": True, "overrides": H.list_overrides(get_database())})
 
+    def _from_network(kind: str, id: int, data: Dict[str, Any]) -> None:
+        """genres and label MetaSync knows and the library doesn't (#3120)"""
+        from core.library2.from_network import fill
+        from core.settings import config_manager as cfg
+        fill(get_database(), cfg, kind, id, data)
+
     @_route("/api/library/v2/artists/<int:artist_id>")
     @device_playback
     def lib2_get_artist(artist_id):
@@ -2833,6 +2839,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 data["coming"] = coming_for(conn, artist_id)
         if data is None:
             return _fail("Artist not found", 404)
+        _from_network("artist", artist_id, data)
         if listing:
             data["listing"] = {"status": listing}
             for kind in ("albums", "eps", "singles", "appears_on"):
@@ -3149,6 +3156,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if _tracklist_resolve_pending(album_id) and sync.get("status") != "ready":
             data["tracklist_sync"] = {**sync, "status": "pending"}
         _apply_artwork_urls(data, "album")
+        _from_network("album", album_id, data)
         return jsonify({"success": True, "album": data})
 
     @_route("/api/library/v2/albums/<int:album_id>/credits")

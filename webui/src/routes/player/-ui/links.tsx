@@ -53,6 +53,18 @@ export function LabelLink({ label }: { label: string }) {
   );
 }
 
+/** genres and label the library doesn't have and MetaSync does. no links:
+ *  nothing here is filed under them */
+export function FromNetwork({ genres, label }: { genres?: string[]; label?: string }) {
+  const known = [...(genres ?? []).slice(0, 3), ...(label ? [label] : [])];
+  if (!known.length) return null;
+  return (
+    <span title="Your library has nothing here. This is what MetaSync knows.">
+      {known.join(', ')} (from MetaSync)
+    </span>
+  );
+}
+
 export function StudioLink({ studio }: { studio: string }) {
   return (
     <Link

@@ -31,7 +31,6 @@ like the charts endpoints):
 from flask import Blueprint, current_app, jsonify, request
 
 from core import metasync_depot as depot
-from core.permissions import requires
 from core.profile_context import admin_only
 from database.music_database import get_database
 from utils.logging_config import get_logger
@@ -105,50 +104,3 @@ def post_metasync_depot_reconcile():
     except Exception as e:
         logger.error(f"Error reconciling MetaSync depot: {e}")
         return jsonify({"error": "Failed to reconcile depot"}), 500
-
-
-@bp.route("/api/metasync/depot/search", methods=["GET"])
-@requires("music.access")
-def get_metasync_depot_search():
-    """Non-blocking local search over MetaSync depot candidates."""
-    q = (request.args.get("q") or "").strip()
-    kind = (request.args.get("kind") or "").strip() or None
-    try:
-        limit = int(request.args.get("limit", 20))
-    except (TypeError, ValueError):
-        limit = 20
-    try:
-        items = depot.search_depot_local(get_database(), q, kind=kind, limit=limit)
-        return jsonify({
-            "source": "metasync_depot",
-            "labelled_candidate": True,
-            "query": q,
-            "count": len(items),
-            "items": items,
-        })
-    except Exception as e:
-        logger.error(f"Error searching MetaSync depot: {e}")
-        return jsonify({"error": "Failed to search depot"}), 500
-
-
-@bp.route("/api/metasync/depot/entity/<subject>", methods=["GET"])
-@requires("music.access")
-def get_metasync_depot_entity(subject: str):
-    """Non-blocking depot jump-start lookup for a single soul_* subject."""
-    kind = (request.args.get("kind") or "").strip() or None
-    queue_on_miss = request.args.get("queue", "1").lower() not in ("0", "false", "no")
-    try:
-        soulsync_ctx = getattr(current_app, "soulsync", None) or {}
-        config_manager = soulsync_ctx.get("config_manager")
-        config_get = config_manager.get if config_manager is not None else None
-        result = depot.lookup_depot_entity(
-            get_database(),
-            subject,
-            config_get=config_get,
-            kind=kind,
-            queue_on_miss=queue_on_miss,
-        )
-        return jsonify(result)
-    except Exception as e:
-        logger.error(f"Error looking up MetaSync depot entity {subject}: {e}")
-        return jsonify({"error": "Failed to look up depot entity"}), 500
