@@ -29,6 +29,7 @@ from core.async_utils import run_blocking
 
 # Import Soulseek data structures for drop-in replacement compatibility
 from core.playlists import source_state
+from core.playlists.account_lists import ListUnavailable, account_mark
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus
 from core.quality.source_map import quality_from_qobuz, quality_tier_for_source
 
@@ -839,6 +840,7 @@ class QobuzClient(DownloadSourcePlugin):
         on-demand via `get_playlist()` when the user selects one.
         Matches the Tidal `get_user_playlists_metadata_only` contract
         so the Sync page renderer can treat both services uniformly.
+        raises ListUnavailable unless every page of them came (#3157).
         """
         if not self.is_authenticated():
             logger.warning("Qobuz not authenticated — cannot list playlists")
@@ -852,7 +854,13 @@ class QobuzClient(DownloadSourcePlugin):
                 'offset': offset,
             })
             if not data:
-                break
+                if not self.is_authenticated():
+                    raise ListUnavailable("Qobuz wants you to sign in again, in Settings > Connections.", signed_out=True)
+                raise ListUnavailable(
+                    "Qobuz got too many requests and doesn't answer for a moment. Your sign-in is fine."
+                    if _qobuz_is_rate_limited() else
+                    "Qobuz isn't answering at the moment. Your sign-in is kept, try again in a minute.",
+                    got=playlists)
 
             container = data.get('playlists') or {}
             items = container.get('items', []) or []
@@ -872,6 +880,10 @@ class QobuzClient(DownloadSourcePlugin):
 
         logger.info(f"Retrieved {len(playlists)} Qobuz user playlists")
         return playlists
+
+    def account_mark(self) -> str:
+        """which account is signed in, without asking qobuz"""
+        return account_mark(self.user_auth_token)
 
     def get_playlist(self, playlist_id: str) -> Optional[Dict[str, Any]]:
         """Fetch a Qobuz playlist with its full tracklist.

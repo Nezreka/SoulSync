@@ -8,7 +8,10 @@ just rotated different ones into the single page read).
 
 from __future__ import annotations
 
+import pytest
+
 import core.tidal_client as tc
+from core.playlists.account_lists import ListUnavailable
 from core.tidal_client import TidalClient
 
 
@@ -87,5 +90,6 @@ def test_mid_walk_error_keeps_earlier_pages(monkeypatch):
         _page(["a"], next_link="/playlists?page%5Bcursor%5D=x2"),
         err,
     ])
-    got = c.get_user_playlists_metadata_only()
-    assert [p.id for p in got] == ["a"]        # first page survives the failure
+    with pytest.raises(ListUnavailable) as e:
+        c.get_user_playlists_metadata_only()
+    assert [p.id for p in e.value.got] == ["a"]        # first page survives the failure

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { AccountPlaylistRow } from '../-sync.accounts';
-import type { AccountPlaylistTracks } from '../-sync.api';
+import type { AccountList, AccountPlaylistTracks, StaleList } from '../-sync.api';
 import type { ImportSpec } from '../-sync.importer';
 
 import {
@@ -31,6 +31,7 @@ import {
 import { DEEZER_PLAYLIST_PROGRESS_EVENT } from '../-sync.events';
 import { ImportCard, ImportGrid, ImportIntro } from './import-card';
 import { PlaylistSearch, noMatchText, playlistNameMatches } from './playlist-search';
+import { StaleNote } from './stale-note';
 import { useImporter } from './use-importer';
 
 // Lives in -sync.events now that both deezer tabs listen for the same frames.
@@ -86,11 +87,12 @@ function AccountRowsTab({
   containerId: string;
   cardIdPrefix: string;
   noun: string;
-  fetchRows: () => Promise<unknown>;
+  fetchRows: () => Promise<AccountList>;
   fetchTracks: (id: string) => Promise<AccountPlaylistTracks>;
 }) {
   const { t } = useTranslation();
   const [rows, setRows] = useState<AccountPlaylistRow[] | null>(null);
+  const [stale, setStale] = useState<StaleList | null>(null);
   const [placeholder, setPlaceholder] = useState<
     { kind: 'loading' } | { kind: 'empty' } | { kind: 'error'; message: string }
   >({ kind: 'loading' });
@@ -103,9 +105,10 @@ function AccountRowsTab({
     setRows(null);
     setRefreshing(true);
     try {
-      const list = (await fetchRows()) as AccountPlaylistRow[];
-      setRows(list);
-      if (list.length === 0) setPlaceholder({ kind: 'empty' });
+      const list = await fetchRows();
+      setRows(list.rows as AccountPlaylistRow[]);
+      setStale(list.stale);
+      if (list.rows.length === 0) setPlaceholder({ kind: 'empty' });
     } catch (error) {
       const message =
         error instanceof Error
@@ -171,6 +174,7 @@ function AccountRowsTab({
           <div className="playlist-placeholder">{noMatchText(query)}</div>
         ) : (
           <>
+            <StaleNote list={stale} />
             <ImportIntro
               canCopy
               remaining={remaining.length}
