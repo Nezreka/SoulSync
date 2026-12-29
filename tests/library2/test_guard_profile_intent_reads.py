@@ -50,6 +50,9 @@ PROFILE_FACING_EXCEPTIONS = {
 # (the four marked "split literal" were always there: their SQL is split over
 # adjacent string literals, which the token reader saw one piece at a time)
 BACKGROUND_BASELINE = {
+    # what's asked for on release day (#3114): the shared flag and every
+    # profile's rule are both read, and each gets its own wish
+    "core/library2/announced.py": 2,
     # an act a cut had made two of (#2974) takes the shared flag of the half
     # that was followed, and a half somebody follows stays: the shared flag and
     # every profile's rule are both read for that. rules are merged beside it

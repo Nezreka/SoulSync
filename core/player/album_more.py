@@ -1,6 +1,7 @@
 """More under an album (Wave 4b):
 - Featured on your playlists (playlists belonging to the active profile that
   include tracks from this album).
+- The album's other editions (standard, deluxe, an anniversary reissue).
 - You might also like (sonically similar albums via ``core/analysis/sonic``,
   falling back to shared-genre library albums when sonic analysis is pending).
 """
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from core.analysis import sonic
@@ -252,13 +254,67 @@ def similar_albums_for_album(db: Any, album_id: int, limit: int = 12) -> List[Di
     return out
 
 
-def album_more(db: Any, album_id: int, profile_id: Optional[int], limit: int = 12) -> Dict[str, Any]:
-    """Bundle 'Featured on your playlists' and 'You might also like' for an album."""
+def _edition_label(title: str, group: str) -> str:
+    """what the title says beyond the album's name: "Deluxe Edition", or
+    "Standard" when that's nothing"""
+    text = " ".join(title.split())
+    if not text.lower().startswith(group):
+        return text
+    rest = re.sub(r"[()\[\]{}]", " ", text[len(group):]).strip(" -\u2013\u2014:,")
+    return " ".join(rest.split()) or "Standard"
+
+
+def editions(db: Any, album_id: int, *, missing: bool = False) -> List[Dict[str, Any]]:
+    """the album and its other editions, the standard one first; [] when it's the
+    only one. ``missing``: those that aren't in the library too, for a listener
+    who plays songs that aren't. grouped the way the watchlist picks one edition
+    per album (core/edition_grouping), so a live album or a remix is its own"""
+    from core.edition_grouping import edition_group_key
+    from core.library2.sql_util import owned_sql
+    from core.profile_visibility import explicit_hidden
+    with db._get_connection() as conn:
+        this = conn.execute("SELECT primary_artist_id, title, album_type FROM lib2_albums WHERE id = ?",
+                            (int(album_id),)).fetchone()
+        if not this:
+            return []
+        group = edition_group_key(str(this[1] or ""))
+        short = str(this[2] or "album").lower() == "single"
+        found = []
+        for r in conn.execute(
+                f"SELECT al.id, al.title, al.album_type, al.year, al.explicit, "
+                f"  COALESCE(al.expected_track_count, al.track_count, 0), "
+                f"  (SELECT COUNT(*) FROM lib2_tracks t WHERE t.album_id = al.id), "
+                f"  CASE WHEN {owned_sql('album', 'al')} THEN 1 ELSE 0 END "
+                f"FROM lib2_albums al WHERE al.primary_artist_id = ?", (this[0],)):
+            same = int(r[0]) == int(album_id)
+            if not same and (not (r[7] or missing) or (str(r[2] or "album").lower() == "single") != short
+                             or edition_group_key(str(r[1] or "")) != group):
+                continue
+            found.append({"id": int(r[0]), "title": r[1], "label": _edition_label(str(r[1] or ""), group),
+                          "year": r[3], "songs": int(r[5] or 0) or int(r[6] or 0), "here": bool(r[7])})
+        hidden = explicit_hidden("album", [e["id"] for e in found], music_conn=conn) if len(found) > 1 else set()
+    found = [e for e in found if e["id"] not in hidden]
+    if len(found) < 2:
+        return []
+    # two of one label are told apart by their year, else by their size
+    labels = [e["label"].lower() for e in found]
+    for e in found:
+        twins = [x for x in found if x["label"].lower() == e["label"].lower()]
+        if labels.count(e["label"].lower()) > 1:
+            years = {x["year"] for x in twins}
+            e["note"] = str(e["year"]) if len(years) == len(twins) and e["year"] else f"{e['songs']} songs"
+    return sorted(found, key=lambda e: (e["label"] != "Standard", e["year"] or 9999, e["songs"], e["id"]))
+
+
+def album_more(db: Any, album_id: int, profile_id: Optional[int], limit: int = 12, *,
+               missing: bool = False) -> Dict[str, Any]:
+    """Bundle the editions, 'Featured on your playlists' and 'You might also like' for an album."""
     return {
         "album_id": int(album_id),
+        "editions": editions(db, album_id, missing=missing),
         "featured_on": featured_on_playlists(db, album_id, profile_id),
         "similar_albums": similar_albums_for_album(db, album_id, limit=limit),
     }
 
 
-__all__ = ["featured_on_playlists", "similar_albums_for_album", "album_more"]
+__all__ = ["editions", "featured_on_playlists", "similar_albums_for_album", "album_more"]

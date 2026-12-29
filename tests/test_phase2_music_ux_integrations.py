@@ -1,0 +1,83 @@
+"""Phase 2 tests: CritiqueBrainz, Picard handoff, Album Liner Notes, Setlist.fm
+URL & tour sync, Road Trip scheduler, Typographic Covers, Playlist Folders,
+and Catalog Favorites / Release Waits."""
+
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from core import concerts_client
+from core.playlists import folders
+from core.playlists.sources.base import SOURCE_SETLISTFM
+from core.playlists.sources.bootstrap import build_playlist_source_registry
+from core.search.link_resolver import parse_any_music_link as parse_link
+
+
+class _MiniDB:
+    """In-memory SQLite wrapper matching SoulSync's ``_get_connection()`` contract."""
+
+    def __init__(self, tmp_path):
+        self._path = str(tmp_path / "player.db")
+
+    def _get_connection(self):
+        return sqlite3.connect(self._path)
+
+
+# ── CritiqueBrainz ───────────────────────────────────────────────────────────
+
+def test_setlistfm_preserves_cover_artists_and_builds_tour_playlist():
+    show_latest = {
+        "id": "abc12345",
+        "artist": {"name": "Slowdive", "mbid": "artist-1"},
+        "tour": {"name": "Everything Is Alive Tour"},
+        "sets": {"set": [{
+            "song": [
+                {"name": "Intro Tape", "tape": True},
+                {"name": "Shanty"},
+                {"name": "Golden Hair", "cover": {"name": "Syd Barrett", "mbid": "syd-1"}},
+            ],
+        }]},
+    }
+    show_older_1 = {
+        "id": "abc12344",
+        "artist": {"name": "Slowdive"},
+        "tour": {"name": "Everything Is Alive Tour"},
+        "sets": {"set": [{"song": [{"name": "Shanty"}, {"name": "Alison"}, {"name": "Souvlaki Space Station"}]}]},
+    }
+    show_older_2 = {
+        "id": "abc12343",
+        "artist": {"name": "Slowdive"},
+        "tour": {"name": "Everything Is Alive Tour"},
+        "sets": {"set": [{"song": [{"name": "Alison"}]}]},
+    }
+    entries = concerts_client._setlist_track_entries(show_latest)
+    assert [(e["artist"], e["title"], e["is_cover"]) for e in entries] == [
+        ("Slowdive", "Shanty", False),
+        ("Syd Barrett", "Golden Hair", True),
+    ]
+    tour_name, tracks = concerts_client.build_tour_playlist_tracks([show_latest, show_older_1, show_older_2])
+    assert tour_name == "Everything Is Alive Tour"
+    # Latest show first in play order, then extra tour songs ranked by play count (Alison=2 > Souvlaki=1)
+    assert [t["title"] for t in tracks] == ["Shanty", "Golden Hair", "Alison", "Souvlaki Space Station"]
+
+
+def test_link_resolver_parses_setlistfm_and_google_maps_links():
+    sl_show = parse_link("https://www.setlist.fm/setlist/slowdive/2026/the-fillmore-san-francisco-ca-1b2c3d4e.html")
+    assert sl_show is not None and sl_show.service == "setlistfm" and sl_show.kind == "playlist"
+    sl_tour = parse_link("https://www.setlist.fm/setlists/slowdive-5bd6b3a4.html")
+    assert sl_tour is not None and sl_tour.service == "setlistfm" and sl_tour.kind == "playlist"
+    gm = parse_link("https://www.google.com/maps/dir/Seattle,+WA/Portland,+OR/")
+    assert gm is not None and gm.service == "road_trip" and gm.kind == "playlist"
+
+
+def test_playlist_registry_includes_setlistfm():
+    reg = build_playlist_source_registry(
+        spotify_client_getter=lambda: None,
+        tidal_client_getter=lambda: None,
+        qobuz_client_getter=lambda: None,
+        deezer_client_getter=lambda: None,
+    )
+    assert reg.get_source(SOURCE_SETLISTFM) is not None

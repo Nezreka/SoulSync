@@ -1,10 +1,11 @@
 """your playlists in the order you put them: the pinned ones first, then your own order.
 
 per profile, so a shared playlist can lead one person's list and sit at the
-end of another's. two separate places are kept:
+end of another's. kept for each:
 
-  pin    its place among the pinned ones, NULL when it isn't pinned
-  place  its place among the ones dragged into order, NULL when it never was
+  pin        its place among the pinned ones, NULL when it isn't pinned
+  place      its place among the ones dragged into order, NULL when it never was
+  folder_id  the folder it's in (core/playlists/folders.py), NULL when it's loose
 
 a playlist that was never dragged (a new one) has neither: the lists show it
 right after the pinned ones, newest first, so making one never hides it at the
@@ -31,6 +32,7 @@ def ensure_schema(cursor) -> None:
             playlist_id INTEGER NOT NULL,
             pin INTEGER,
             place INTEGER,
+            folder_id INTEGER,
             PRIMARY KEY (profile_id, playlist_id),
             FOREIGN KEY (playlist_id) REFERENCES mirrored_playlists(id) ON DELETE CASCADE
         )
@@ -38,31 +40,44 @@ def ensure_schema(cursor) -> None:
     # what deleting a playlist looks up
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_playlist_order_playlist "
                    "ON playlist_order (playlist_id)")
+    if "folder_id" not in {r[1] for r in cursor.execute("PRAGMA table_info(playlist_order)").fetchall()}:
+        cursor.execute("ALTER TABLE playlist_order ADD COLUMN folder_id INTEGER")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS playlist_folders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            parent_id INTEGER,
+            created_at INTEGER
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_playlist_folders_profile ON playlist_folders (profile_id)")
 
 
-def _saved(conn, profile_id: int) -> Dict[int, Tuple[Optional[int], Optional[int]]]:
-    return {int(r[0]): (r[1], r[2]) for r in conn.execute(
-        "SELECT playlist_id, pin, place FROM playlist_order WHERE profile_id = ?",
+def _saved(conn, profile_id: int) -> Dict[int, Tuple[Optional[int], Optional[int], Optional[int]]]:
+    return {int(r[0]): (r[1], r[2], r[3]) for r in conn.execute(
+        "SELECT playlist_id, pin, place, folder_id FROM playlist_order WHERE profile_id = ?",
         (int(profile_id),)).fetchall()}
 
 
 def stamp(db: Any, profile_id: Any, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """``pinned`` and ``position`` on list rows (dicts with ``id``), in place.
+    """``pinned``, ``position`` and ``folder_id`` on list rows (dicts with ``id``), in place.
     the rows keep the order they came in: who shows them sorts them."""
-    saved: Dict[int, Tuple[Optional[int], Optional[int]]] = {}
+    saved: Dict[int, Tuple[Optional[int], Optional[int], Optional[int]]] = {}
     try:
         with db._get_connection() as conn:
             saved = _saved(conn, int(profile_id))
     except Exception as e:  # noqa: BLE001 - the list still has every playlist
         logger.debug("playlist order unavailable: %s", e)
     for row in rows:
-        pin, place = saved.get(int(row["id"]), (None, None))
+        pin, place, folder = saved.get(int(row["id"]), (None, None, None))
         row["pinned"] = pin is not None
         row["position"] = pin if pin is not None else place
+        row["folder_id"] = folder
     return rows
 
 
-def _movable(db: Any, profile_id: int) -> List[int]:
+def movable(db: Any, profile_id: int) -> List[int]:
     """the playlists this profile has on its lists: its own and the ones shared
     with it, without Liked Songs"""
     from core.playlists import collab
@@ -85,7 +100,7 @@ def _write(conn, profile_id: int, column: str, order: Iterable[int]) -> None:
 def set_pinned(db: Any, profile_id: int, playlist_id: int, pinned: bool) -> Optional[Dict[str, Any]]:
     """pin one (after the ones already pinned) or unpin it. says where it
     stands now, as the lists do. None: not on this profile's lists."""
-    if int(playlist_id) not in _movable(db, profile_id):
+    if int(playlist_id) not in movable(db, profile_id):
         return None
     with db._get_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -98,14 +113,15 @@ def set_pinned(db: Any, profile_id: int, playlist_id: int, pinned: bool) -> Opti
         else:
             conn.execute("UPDATE playlist_order SET pin = NULL WHERE profile_id = ? AND playlist_id = ?",
                          (int(profile_id), int(playlist_id)))
-            _sweep(conn, profile_id)
+            sweep(conn, profile_id)
         conn.commit()
     row = stamp(db, profile_id, [{"id": int(playlist_id)}])[0]
     return {"pinned": row["pinned"], "position": row["position"]}
 
 
-def _sweep(conn, profile_id: int) -> None:
-    conn.execute("DELETE FROM playlist_order WHERE profile_id = ? AND pin IS NULL AND place IS NULL",
+def sweep(conn, profile_id: int) -> None:
+    conn.execute("DELETE FROM playlist_order WHERE profile_id = ? AND pin IS NULL AND place IS NULL "
+                 "AND folder_id IS NULL",
                  (int(profile_id),))
 
 
@@ -124,7 +140,7 @@ def save_order(db: Any, profile_id: int, ids: Iterable[int]) -> int:
     """these playlists, in the order the person put them. pinned ones are
     ordered among the pinned, the rest among the rest. says how many it placed;
     ones that aren't on this profile's lists (deleted meanwhile) are left out."""
-    mine = set(_movable(db, profile_id))
+    mine = set(movable(db, profile_id))
     wanted = [i for i in dict.fromkeys(int(i) for i in ids) if i in mine]
     if not wanted:
         return 0
@@ -153,8 +169,8 @@ def clear_order(db: Any, profile_id: int, ids: Optional[Iterable[int]] = None) -
         else:
             conn.executemany("UPDATE playlist_order SET place = NULL WHERE profile_id = ? AND playlist_id = ?",
                              [(int(profile_id), int(i)) for i in ids])
-        _sweep(conn, profile_id)
+        sweep(conn, profile_id)
         conn.commit()
 
 
-__all__ = ["MAX_IDS", "clear_order", "ensure_schema", "save_order", "set_pinned", "stamp"]
+__all__ = ["MAX_IDS", "clear_order", "ensure_schema", "movable", "save_order", "set_pinned", "stamp", "sweep"]

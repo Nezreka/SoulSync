@@ -25,6 +25,7 @@ import { RetryImg } from '../retry-img';
 import { VisualsIcon } from './icons';
 import { PopMenu, type MenuOption } from './menu';
 import s from './music-view.module.css';
+import { setOrbit, useOrbit } from './orbit';
 import { getEngine } from './use-player';
 
 /** a skin has its own background: a visual goes behind one only when it's picked there */
@@ -185,13 +186,27 @@ function useMilkdropOptions(on: boolean): MenuOption[] {
   ];
 }
 
-/** every visual, and what the one that's on can do */
-export function useVisualOptions(): MenuOption[] {
+/** every visual, and what the one that's on can do. the ring is offered where
+ * a song goes on endlessly and its cover is there to make room */
+export function useVisualOptions(ring = false): MenuOption[] {
   const current = useVisual();
   const skinned = useSkins().on !== DEFAULT_SKIN;
   const movingBg = useMovingBg();
   const presets = useMilkdropOptions(current === 'milkdrop');
+  const orbit = useOrbit();
   return [
+    ...(ring
+      ? [
+          {
+            key: '__orbit__',
+            label: orbit ? 'Endless ring: On' : 'Endless ring: Off',
+            detail: 'The whole song and every place it can jump',
+            selected: orbit,
+            keepOpen: true,
+            onSelect: () => setOrbit(!orbit),
+          },
+        ]
+      : []),
     ...presets,
     // a skin's background moves by itself
     ...(skinned && current === 'none'
@@ -219,14 +234,14 @@ export function useVisualOptions(): MenuOption[] {
   ];
 }
 
-export function VisualsMenu() {
+export function VisualsMenu({ ring }: { ring?: boolean }) {
   return (
     <PopMenu
       label="Visuals"
       title="Visuals (v)"
       below
       icon={<VisualsIcon />}
-      options={useVisualOptions()}
+      options={useVisualOptions(ring)}
     />
   );
 }

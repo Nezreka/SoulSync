@@ -584,6 +584,14 @@ class ConfigManager:
         default_audiobook_path = "/app/audiobooks" if is_docker else "./audiobooks"
         return {
             "active_media_server": "plex",
+            "hear": {
+                # fingerprints for Hear. None: nobody chose, so on once
+                # MetaSync is connected, unless the library is a big one
+                # (core/hear/worker.py)
+                "compute_enabled": None,
+                # may it ask the others when your own library doesn't have it
+                "network_ask_enabled": False
+            },
             "spotify": {
                 "client_id": "",
                 "client_secret": "",

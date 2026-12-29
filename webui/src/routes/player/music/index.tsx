@@ -32,6 +32,7 @@ import {
 } from '../-ui/kit';
 import { ContinueElsewhere } from '../-ui/music/continue-elsewhere';
 import { DiscoverCard } from '../-ui/music/discover-card';
+import { MusicFavorites } from '../-ui/music/favorites';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { TrackList } from '../-ui/music/track-list';
@@ -53,7 +54,7 @@ const MUSIC_ROWS = [
   'playlists',
 ] as const;
 
-type MusicTab = 'foryou' | 'artists' | 'albums' | 'songs' | 'playlists';
+type MusicTab = 'foryou' | 'artists' | 'albums' | 'songs' | 'playlists' | 'favorites';
 
 export const Route = createFileRoute('/player/music/')({
   validateSearch: (search: Record<string, unknown>): { tab?: MusicTab } => {
@@ -62,7 +63,8 @@ export const Route = createFileRoute('/player/music/')({
       tab === 'albums' ||
       tab === 'songs' ||
       tab === 'artists' ||
-      tab === 'playlists'
+      tab === 'playlists' ||
+      tab === 'favorites'
       ? { tab }
       : {};
   },
@@ -114,8 +116,9 @@ function MusicBrowse() {
   const sections = useSections();
   const [view, setView] = useViewMode('music');
   const { tab: picked = 'foryou' } = Route.useSearch();
-  // a friend shares music, not playlists
-  const tab = sections.visiting && picked === 'playlists' ? 'foryou' : picked;
+  // a friend shares music, not playlists, and your favorites are at home
+  const tab =
+    sections.visiting && (picked === 'playlists' || picked === 'favorites') ? 'foryou' : picked;
   const navigate = useNavigate({ from: '/player/music/' });
   const [albumSort, setAlbumSort] = useState<'added' | 'title' | 'year'>('added');
 
@@ -481,7 +484,12 @@ function MusicBrowse() {
             { value: 'artists', label: 'Artists' },
             { value: 'albums', label: 'Albums' },
             { value: 'songs', label: 'Songs' },
-            ...(sections.visiting ? [] : [{ value: 'playlists' as const, label: 'Playlists' }]),
+            ...(sections.visiting
+              ? []
+              : [
+                  { value: 'playlists' as const, label: 'Playlists' },
+                  { value: 'favorites' as const, label: 'Favorites' },
+                ]),
           ]}
           onChange={(next) => void navigate({ search: { tab: next }, replace: true })}
         />
@@ -526,6 +534,8 @@ function MusicBrowse() {
           {editor}
         </>
       ) : null}
+
+      {tab === 'favorites' ? <MusicFavorites /> : null}
 
       {current?.isLoading ? <div className={s.skeleton} style={{ height: '40vh' }} /> : null}
       {current?.isError ? (

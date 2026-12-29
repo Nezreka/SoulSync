@@ -51,7 +51,9 @@ LIKED_NAME = 'Liked Songs'
 # (core/metasync_charts.py updates every copy), never pulled.
 # 'soulsync_mix' is a mix you kept: a copy of that day, on purpose, or one that
 # renews with its recipe (core/personalized/recipe_playlist, has_upstream).
-NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix')
+# 'road_trip' is made for one drive, and the link isn't kept: it can start at
+# someone's home (core/playlists/road_trip).
+NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix', 'road_trip')
 
 # sources the pipeline won't run at all (it 400s them). user playlists are
 # NOT in here, they get the whole pipeline. beatport is decided per mirror

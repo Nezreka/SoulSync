@@ -25,6 +25,7 @@
 - **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers can find it under playlists > catalog, by playlist, person, artist, song, genre or your own tags, and follow it. it comes through metasync and opens with metasync's next version.
 - **songs you don't own count for metasync's charts too (#3113).** listenbrainz and last.fm send which recording a play was, soulsync keeps it now, and looks up the missing ones on musicbrainz in the background. only while you're connected to metasync, and only ids and counts leave your server.
 - **invite more people** while a party is on.
+- **hear is getting ready (#3126).** hold your phone up to a song and your own library says what it is, without asking another company. the server half is in, it opens with the next app and the next metasync.
 
 ## playing music
 
@@ -40,6 +41,20 @@
 - **your year in listening** is there for the apps, and every song of it plays.
 - **browse by folder**, for the players and apps.
 - **the sleep timer fades out**, and pause stops a song that's fading out.
+
+## albums, artists and playlists in the player (#3114)
+
+- **who made it.** an album's page names its players, writers, producers and engineers, and shows what its songs sample and who sampled them. click a name and you see everything they worked on, yours first.
+- **reviews** of albums and artists from critiquebrainz, with a link to write one.
+- **favorites.** a star on any album or artist, yours or not, and a favorites tab. it's the same star your music apps set.
+- **coming soon.** an artist's page counts down to what's announced, and one click gets it on release day.
+- **other editions** of an album are a pick on its page.
+- **playlist folders**, and folders in folders. drag a playlist in.
+- **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
+- **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
+- **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
+- **watch an endless song.** a ring shows every place it can jump to, and lights up as it goes round.
+- **open in picard** from an album or a song, for admins.
 
 ## films and shows start in your language
 
@@ -124,7 +139,7 @@
 - **your own key for your own lists (#3064).** a member's api key shows and changes their own wishlist and watchlist, so an app doesn't need an admin's.
 - **another computer can do the heavy work (#3093, #3108).** song analysis, loudness, intros and credits, and preview thumbnails. run [processync](https://github.com/Nezreka/processync) on it and pair it in settings > devices > workers. it works while nobody uses that computer, and every kind of work has its own switch.
 
-- **music apps and songs you don't own (thanks @PfannkuchenWolf).** starting a song in feishin no longer counts as hearing it, so nothing lands on the wishlist by itself (#3115). a song goes on after a pause instead of stopping (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118). a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), artist radio on somebody you don't own brings in artists like them (#3125), and a song nobody played yet says m4a instead of mp3 (#3123).
+- **music apps and songs you don't own (thanks @PfannkuchenWolf).** starting a song in feishin no longer counts as hearing it, so nothing lands on the wishlist by itself (#3115). a song goes on after a pause instead of stopping (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118). a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), artist radio on somebody you don't own brings in artists like them (#3125), and a song nobody played yet says m4a instead of mp3 (#3123). the songs of a big artist's albums are there on the next visit instead of being asked for again (#3129), and an artist nobody has a picture of isn't searched for on every look, in the apps and on the web (#3130).
 
 ## settings and signing in
 

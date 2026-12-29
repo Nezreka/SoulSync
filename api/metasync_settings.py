@@ -461,6 +461,91 @@ def get_metasync_status():
     return jsonify({"success": True, "connected": True, "status": payload})
 
 
+# Hear: which song is playing? the fingerprints and the network ask are this
+# server's settings (hear.*). answering other people is MetaSync's, because it's
+# the one that answers: read from it and written to it.
+
+def _hear_on(value) -> bool:
+    from core.hear.worker import _on
+    return _on(value)
+
+
+def _hear_view():
+    from core.hear import client as hear_client
+    from core.hear import worker as hear_worker
+    cfg = _cfg()
+    configured = hear_client.configured(cfg)
+    chosen = cfg.get(hear_worker.ENABLED_KEY, None)
+    songs = _hear_library_count() if configured or chosen is not None else None
+    big = songs is not None and songs > hear_worker.ON_BY_ITSELF
+    view = {
+        "success": True,
+        "compute_enabled": _hear_on(chosen) if chosen is not None else configured and songs is not None and not big,
+        # nobody chose yet, and the library is too big to just start
+        "asks_first": chosen is None and configured and big,
+        "network_ask_enabled": _hear_on(cfg.get("hear.network_ask_enabled", False)),
+        "node_configured": configured,
+        "answering_enabled": None,
+        "node_status": None,
+        "node_error": None,
+        "library_tracks": songs,
+        "estimated_bytes": None if songs is None else songs * hear_worker.BYTES_PER_SONG,
+    }
+    if configured:
+        ok, answer = hear_client.node_status(cfg)
+        if ok:
+            view["node_status"] = answer
+            view["answering_enabled"] = answer.get("answering_enabled")
+        else:
+            old = hear_client.said_no(answer) == hear_client.NO_HEAR
+            view["node_error"] = "too_old" if old else "not_there"
+    return view
+
+
+def _hear_library_count():
+    from core.hear.worker import library_songs
+    from database.music_database import get_database
+    try:
+        with get_database()._get_connection() as conn:
+            return library_songs(conn)
+    except Exception:  # noqa: BLE001 - the page still has its switches
+        logger.debug("couldn't count the songs for Hear", exc_info=True)
+        return None
+
+
+@bp.route("/api/metasync/hear", methods=["GET"])
+@admin_only
+def get_hear_settings():
+    return jsonify(_hear_view())
+
+
+@bp.route("/api/metasync/hear", methods=["PUT"])
+@admin_only
+def put_hear_settings():
+    from core.hear import client as hear_client
+    from core.hear import worker as hear_worker
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    # a switch is on or off. anything else is refused before the first is saved
+    for name in ("compute_enabled", "network_ask_enabled", "answering_enabled"):
+        if name in body and str(body[name]).strip().lower() not in ("true", "false"):
+            return jsonify({"success": False, "error": f"{name} must be true or false"}), 400
+    cfg = _cfg()
+    if "compute_enabled" in body:
+        cfg.set(hear_worker.ENABLED_KEY, _hear_on(body["compute_enabled"]))
+        job = hear_worker.get_worker()
+        if job is not None:
+            job.wake()
+    if "network_ask_enabled" in body:
+        cfg.set("hear.network_ask_enabled", _hear_on(body["network_ask_enabled"]))
+    if "answering_enabled" in body:
+        ok, answer = hear_client.node_config(cfg, answering_enabled=_hear_on(body["answering_enabled"]))
+        if not ok:
+            logger.info("MetaSync didn't take the answering switch: %s", hear_client.said_no(answer))
+            return jsonify({"success": False, "error": "MetaSync didn't take the change"}), 200
+    return jsonify(_hear_view())
+
+
 @bp.route("/api/metasync/disconnect", methods=["POST"])
 @admin_only
 def post_disconnect():

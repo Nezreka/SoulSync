@@ -6,6 +6,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
@@ -22,6 +23,7 @@ import {
   type FollowPreview,
   type PlaylistFollow,
 } from '../../-lib/playlist-follows';
+import { linkKind, makeFromLook, startLook, type LinkLook } from '../../-lib/playlist-from-link';
 import { songCount, sourceName } from '../../-lib/playlists';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
 import { Empty, PlayerLink, styles as k } from '../kit';
@@ -30,6 +32,7 @@ import { notify } from '../notice';
 import { ConfirmSheet, Sheet } from '../sheet';
 import sh from '../sheet.module.css';
 import f from './followed-playlists.module.css';
+import { BeforeLook, LookResult, useLook } from './link-look';
 import { PlaylistCover } from './playlist-cover';
 
 /** the lists that change when a follow does */
@@ -49,10 +52,14 @@ const RESULT = {
   stream: 'Nothing is copied. Its songs play from their server, for as long as the link works.',
 };
 
-/** paste a link, see what it is, then follow it */
-export function AddByLink({ onClose }: { onClose: () => void }) {
+/** paste a link, see what it is, then add it: someone's shared playlist to
+ * follow, or a setlist or a drive to make one of */
+export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?: string }) {
   const changed = useFollowsChanged();
-  const [url, setUrl] = useState('');
+  const navigate = useNavigate();
+  const [url, setUrl] = useState(start);
+  const [started, setStarted] = useState<LinkLook | null>(null);
+  const { look: linked, lost } = useLook(started);
   const [seen, setSeen] = useState<FollowPreview | null>(null);
   const [claim, setClaim] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,11 +77,30 @@ export function AddByLink({ onClose }: { onClose: () => void }) {
       setBusy(false);
     }
   };
+  const makes = linkKind(url) !== null;
   const look = () =>
     run(
-      async () => setSeen(await previewFollow(url.trim())),
+      async () =>
+        makes ? setStarted(await startLook(url.trim())) : setSeen(await previewFollow(url.trim())),
       "That link didn't answer. Check it and try again.",
     );
+  const make = () =>
+    run(async () => {
+      const made = await makeFromLook(linked!.id);
+      await changed();
+      notify(`Made ${made.name}`);
+      onClose();
+      void navigate({
+        to: '/player/music/playlist/$playlistId',
+        params: { playlistId: String(made.playlist_id) },
+      });
+    }, "Couldn't make that playlist. Try again.");
+  const looking = linked?.state === 'working' && !lost;
+  const failed = lost
+    ? 'Lost sight of that one. Try again.'
+    : linked?.state === 'failed'
+      ? linked.error
+      : null;
   const follow = () =>
     run(async () => {
       const made = await createFollow(url.trim(), claim);
@@ -83,11 +109,24 @@ export function AddByLink({ onClose }: { onClose: () => void }) {
       onClose();
     }, "Couldn't follow that link.");
   const ready = seen?.allowed && !seen.following;
+  const next = linked?.found ? make : seen ? follow : look;
+  const stuck = looking || (seen !== null && !ready);
+  const label = linked?.found
+    ? busy
+      ? 'Making…'
+      : 'Make the playlist'
+    : seen
+      ? busy
+        ? 'Following…'
+        : 'Follow'
+      : busy || looking
+        ? 'Looking…'
+        : 'Look it up';
 
   return (
     <Sheet
-      title="Follow a playlist"
-      subtitle="From someone else's SoulSync"
+      title="Add by link"
+      subtitle="SoulSync, setlist.fm or Google Maps"
       onClose={onClose}
       footer={
         <>
@@ -97,11 +136,11 @@ export function AddByLink({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className={sh.btnPrimary}
-            disabled={busy || !url.trim() || (seen !== null && !ready)}
-            onClick={() => void (seen ? follow() : look())}
+            disabled={busy || !url.trim() || stuck}
+            onClick={() => void next()}
             data-nav
           >
-            {seen ? (busy ? 'Following…' : 'Follow') : busy ? 'Looking…' : 'Look it up'}
+            {label}
           </button>
         </>
       }
@@ -109,11 +148,11 @@ export function AddByLink({ onClose }: { onClose: () => void }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void (seen ? ready && follow() : look());
+          if (!stuck) void next();
         }}
       >
         <label className={sh.field}>
-          Playlist link
+          Link
           <input
             className={sh.input}
             value={url}
@@ -125,17 +164,27 @@ export function AddByLink({ onClose }: { onClose: () => void }) {
             onChange={(e) => {
               setUrl(e.target.value);
               setSeen(null);
+              setStarted(null);
               setClaim(false);
               setError(null);
             }}
           />
         </label>
       </form>
-      {error ? (
+      {error || failed ? (
         <p className={sh.error} role="alert">
-          {error}
+          {error || failed}
         </p>
       ) : null}
+      {linked && !failed ? <LookResult look={linked} /> : null}
+      {linked || seen || error ? null : url.trim() ? (
+        <BeforeLook url={url} />
+      ) : (
+        <p className={f.does}>
+          Three kinds of link work: a playlist shared from another SoulSync, a show or an artist on
+          setlist.fm, and driving directions shared from Google Maps.
+        </p>
+      )}
       {seen ? (
         <div className={f.found}>
           <PlaylistCover

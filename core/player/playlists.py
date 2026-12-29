@@ -77,8 +77,10 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
 def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """the profile's playlists: yours (Liked Songs first, newest edit next),
     then mirrored (newest first). request lists are a download tool, not
-    something to listen to, so they stay out. ``pinned`` and ``position`` say
-    how this profile arranged them; the order here doesn't change for it."""
+    something to listen to, so they stay out. ``pinned``, ``position`` and
+    ``folder_id`` say how this profile arranged them; the order here doesn't
+    change for it."""
+    from core.playlists.folders import listed
     from core.playlists.shelf_order import stamp
     from core.playlists.smart import refresh_soon
     refresh_soon(db, int(profile_id))
@@ -92,7 +94,7 @@ def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     mirrored = sorted((p for p in shelf if p["kind"] == "mirrored"),
                       key=lambda p: str(p["updated_at"] or ""), reverse=True)
     stamp(db, profile_id, shelf)
-    return {"yours": yours, "mirrored": mirrored}
+    return {"yours": yours, "mirrored": mirrored, "folders": listed(db, profile_id)}
 
 
 def _shared(db: Any, profile_id: int) -> List[Dict[str, Any]]:

@@ -50,6 +50,48 @@ def _plain(text: Any) -> str:
     return re.sub(r"[\W_]+", " ", text).strip()
 
 
+def cover_for(image_url: Any, release_group: Any) -> Optional[str]:
+    """a release's cover: its own, else what the Cover Art Archive has for it"""
+    if image_url:
+        return str(image_url)
+    group = str(release_group or "").strip()
+    return f"https://coverartarchive.org/release-group/{group}/front-250" if len(group) == 36 else None
+
+
+def coming_for(conn, artist_id: int, today: Optional[date] = None) -> List[Dict[str, Any]]:
+    """What one artist has announced, soonest first: the calendar's releases
+    dated after today, for the artist's page. The shared library's intent is
+    read the way the calendar reads it, per profile."""
+    from core.library2.sql_util import monitored_sql, owned_sql
+
+    today = today or date.today()
+    last = today + timedelta(days=MAX_DAYS)
+    marks = ",".join("?" for _ in TYPES)
+    rows = conn.execute(
+        f"SELECT al.id, al.title, al.album_type, al.release_date, al.image_url, ar.name, "
+        f"       al.musicbrainz_release_group_id, "
+        f"       CASE WHEN {monitored_sql('album', 'al')}=1 THEN 1 ELSE 0 END, "
+        f"       CASE WHEN {owned_sql('album', 'al')} THEN 1 ELSE 0 END "
+        f"FROM lib2_albums al JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+        f"WHERE al.primary_artist_id = ? AND al.release_date > ? AND al.release_date <= ? "
+        f"  AND length(al.release_date) >= 10 AND LOWER(COALESCE(al.album_type, 'album')) IN ({marks})",
+        (int(artist_id), f"{today.isoformat()}~", last.isoformat(), *TYPES)).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        key = (_plain(r[1]), str(r[3])[:10])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"id": int(r[0]), "title": r[1], "type": str(r[2] or "album").lower(),
+                    "date": str(r[3])[:10], "image_url": cover_for(r[4], r[6]),
+                    "artist_id": int(artist_id), "artist_name": r[5],
+                    "state": "owned" if r[8] else "wanted" if r[7] else "upcoming"})
+    out += [{k: v for k, v in rel.items() if k != "on_watchlist"}
+            for rel in _swept(conn, today + timedelta(days=1), last, today, "all", out,
+                              yours=f"ar.id = {int(artist_id)}")]
+    return sorted(out, key=lambda r: (r["date"], str(r["title"]).lower()))
+
+
 def _swept(conn, first: date, last: date, today: date, scope: str,
            known: List[Dict[str, Any]], yours: str = "1=1") -> List[Dict[str, Any]]:
     """The sweep's releases in the window that the catalogue doesn't have."""
@@ -105,7 +147,7 @@ def _swept(conn, first: date, last: date, today: date, scope: str,
             "title": title,
             "type": str(kind or "album").lower(),
             "date": day,
-            "image_url": f"https://coverartarchive.org/release-group/{rg}/front-250",
+            "image_url": cover_for(None, rg),
             "artist_id": artist["id"],
             "artist_name": artist["name"],
             "on_watchlist": artist["watched"],
@@ -145,7 +187,7 @@ def read_window(conn, *, start: Any = None, days: Any = 7, scope: str = "all",
     marks = ",".join("?" for _ in TYPES)
     rows = conn.execute(
         f"SELECT al.id, al.title, al.album_type, al.release_date, al.image_url, "
-        f"       ar.id AS artist_id, ar.name AS artist_name, "
+        f"       al.musicbrainz_release_group_id AS release_group, ar.id AS artist_id, ar.name AS artist_name, "
         f"       CASE WHEN {owned_album} THEN 1 ELSE 0 END AS owned, "
         f"       CASE WHEN {album_wanted}=1 THEN 1 ELSE 0 END AS wanted, "
         f"       CASE WHEN {artist_watched}=1 THEN 1 ELSE 0 END AS watched "
@@ -161,7 +203,7 @@ def read_window(conn, *, start: Any = None, days: Any = 7, scope: str = "all",
     seen = set()
     for r in rows:
         row = dict(r) if hasattr(r, "keys") else dict(zip(
-            ("id", "title", "album_type", "release_date", "image_url", "artist_id",
+            ("id", "title", "album_type", "release_date", "image_url", "release_group", "artist_id",
              "artist_name", "owned", "wanted", "watched"), r, strict=True))
         # one release per artist, title and day (the catalogue can hold two
         # editions of one release on the same date)
@@ -177,7 +219,7 @@ def read_window(conn, *, start: Any = None, days: Any = 7, scope: str = "all",
             "title": row["title"],
             "type": str(row["album_type"] or "album").lower(),
             "date": row["release_date"],
-            "image_url": row["image_url"] or None,
+            "image_url": cover_for(row["image_url"], row["release_group"]),
             "artist_id": int(row["artist_id"]),
             "artist_name": row["artist_name"],
             "on_watchlist": bool(row["watched"]),

@@ -16,7 +16,18 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { SettingsTabProps } from '../host';
 
-import { Btn, Card, DangerRow, FieldNote, More, Note, Row, StatusWords, TextField } from '../ui';
+import {
+  Btn,
+  Card,
+  DangerRow,
+  FieldNote,
+  More,
+  Note,
+  Row,
+  StatusWords,
+  Switch,
+  TextField,
+} from '../ui';
 import s from '../ui/settings.module.css';
 import { text } from './source-panels';
 
@@ -125,6 +136,54 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
   return lines;
 }
 
+interface HearView {
+  compute_enabled: boolean;
+  /** nobody chose yet, and the library is too big to just start */
+  asks_first: boolean;
+  network_ask_enabled: boolean;
+  answering_enabled: boolean | null;
+  node_configured: boolean;
+  node_error: 'too_old' | 'not_there' | null;
+  estimated_bytes: number | null;
+  library_tracks: number | null;
+  node_status: { tracks?: number; bytes_used?: number; data_dir?: string } | null;
+}
+
+const hearSize = (bytes: number) => {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 1) return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+};
+
+/** where the fingerprints stand, in a sentence or two */
+export function hearLines(hear: HearView | null): string[] {
+  if (!hear) return ['Checking with MetaSync.'];
+  if (!hear.node_configured) return ['Connect MetaSync first, it keeps the fingerprints.'];
+  const lines: string[] = [];
+  const songs = hear.library_tracks;
+  const all =
+    songs != null && hear.estimated_bytes != null
+      ? `${songs.toLocaleString()} songs need about ${hearSize(hear.estimated_bytes)}`
+      : '';
+  if (hear.node_error === 'too_old')
+    lines.push('Your MetaSync needs an update before it can do this.');
+  else if (hear.node_error) lines.push("MetaSync isn't answering right now.");
+  else if (hear.node_status?.tracks) {
+    const { tracks, bytes_used, data_dir } = hear.node_status;
+    lines.push(
+      `${tracks.toLocaleString()} songs are in${bytes_used == null ? '' : `, ${hearSize(bytes_used)}`}${
+        data_dir ? ` in ${data_dir}` : ''
+      }.`,
+    );
+  }
+  if (hear.asks_first && all)
+    lines.push(
+      `Your library is a big one: ${all} on MetaSync's computer, and days to work out. It starts when you switch it on.`,
+    );
+  else if (all) lines.push(`All ${all} on MetaSync's computer.`);
+  return lines;
+}
+
 /** _msAutoDetectTried: one auto-detect a page load, not one a Settings visit
  *  (the page unmounts when it is left; SETTINGS_PORT.md step V4c) */
 export const detectTried = { done: false };
@@ -137,6 +196,7 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
   const [poolKeySet, setPoolKeySet] = useState(false);
   const [connected, setConnected] = useState('Not connected');
   const [pair, setPair] = useState<{ code: string; fingerprint: string } | null>(null);
+  const [hear, setHear] = useState<HearView | null>(null);
   const [status, setStatus] = useState('Loading...');
   const [statusTone, setStatusTone] = useState<'idle' | 'ok' | 'warn'>('idle');
   const [detail, setDetail] = useState<ReactNode[]>([]);
@@ -222,8 +282,36 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     }
   }
 
+  async function loadHear() {
+    try {
+      const data = await msApi('GET', '/hear');
+      if (data?.success) setHear(data as unknown as HearView);
+    } catch {
+      // the rest of the page stands without it
+    }
+  }
+
+  async function saveHear(body: Record<string, unknown>) {
+    try {
+      const data = await msApi('PUT', '/hear', body);
+      if (data?.success) {
+        setHear(data as unknown as HearView);
+        toast('Saved', 'success');
+      } else {
+        toast(text(data?.error) || "Couldn't save that", 'error');
+        void loadHear();
+      }
+    } catch (error) {
+      toast(`Couldn't save that: ${errText(error)}`, 'error');
+      void loadHear();
+    }
+  }
+
   useEffect(() => {
-    if (opened > 0) void load();
+    if (opened > 0) {
+      void load();
+      void loadHear();
+    }
   }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save() {
@@ -513,6 +601,48 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
                 </Fragment>
               ))}
             </FieldNote>
+          </Row>
+        </Card>
+
+        <Card title="Hear" hint="Hold your phone up to a song and your own library says what it is">
+          <Row
+            label="Fingerprint my library"
+            htmlFor="hear-compute"
+            help="Every song gets a small fingerprint, in the background, so it can be recognised by its sound. MetaSync keeps them. It makes room for whoever is playing something."
+          >
+            <Switch
+              id="hear-compute"
+              checked={!!hear?.compute_enabled}
+              disabled={!hear?.node_configured}
+              onChange={(event) => void saveHear({ compute_enabled: event.target.checked })}
+            />
+          </Row>
+          <Row label="So far" stack>
+            <FieldNote>{hearLines(hear).join(' ')}</FieldNote>
+          </Row>
+          <Row
+            label="Ask other servers too"
+            htmlFor="hear-network-ask"
+            help="For a song you don't have, the other SoulSyncs on the network are asked. They get the fingerprint of a few seconds, never the sound, and see that somebody is hearing that song now."
+          >
+            <Switch
+              id="hear-network-ask"
+              checked={!!hear?.network_ask_enabled}
+              disabled={!hear?.node_configured}
+              onChange={(event) => void saveHear({ network_ask_enabled: event.target.checked })}
+            />
+          </Row>
+          <Row
+            label="Answer other servers"
+            htmlFor="hear-answering"
+            help="When somebody else asks and the song is in your library, MetaSync tells them its name. They can tell that a server here has it."
+          >
+            <Switch
+              id="hear-answering"
+              checked={!!hear?.answering_enabled}
+              disabled={!hear || hear.answering_enabled === null}
+              onChange={(event) => void saveHear({ answering_enabled: event.target.checked })}
+            />
           </Row>
         </Card>
 

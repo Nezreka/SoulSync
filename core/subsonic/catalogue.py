@@ -53,6 +53,10 @@ _SEARCH_CACHE_MAX = 256
 _NO_NAMES = ("Unknown Artist", "Unknown")
 
 _pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-catalogue")
+# an app's artist page asks for every album of the artist at once. in a pool of
+# their own, a hundred tracklists don't hold up a search (#3129)
+_tracks_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-tracklists")
+_track_jobs: Dict[Tuple[str, int], Future] = {}
 _search_cache: Dict[Tuple[str, str, int], Tuple[float, Any]] = {}
 _inflight: Dict[Tuple[str, str, int], Future] = {}
 _cache_lock = threading.Lock()
@@ -515,12 +519,43 @@ def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
             return json.loads(album_row["data_json"])
         except (TypeError, ValueError):
             pass
-    raw = _call(lambda: _client().get_album_tracks_raw(album_row["provider_id"]), None)
+    try:
+        return _tracks_job(db, album_row).result(timeout=TIMEOUT_S)
+    except FutureTimeout:
+        logger.debug("a tracklist is still on its way")
+    except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
+        logger.debug("tracklist failed: %s", e)
+    try:
+        return json.loads(album_row.get("data_json") or "[]")
+    except (TypeError, ValueError):
+        return []
+
+
+def _tracks_job(db, album_row: Dict[str, Any]) -> Future:
+    """deezer asked for one album's songs, once for everybody who wants them.
+    the job keeps the answer itself: one that came after the app stopped
+    waiting was thrown away, and asked for again on the next visit (#3129)"""
+    key = (str(getattr(db, "database_path", id(db))), int(album_row["id"]))
+    ask = _checked(lambda: _client().get_album_tracks_raw(album_row["provider_id"]))
+
+    def done(f: Future) -> None:
+        with _cache_lock:
+            if _track_jobs.get(key) is f:
+                _track_jobs.pop(key, None)
+
+    with _cache_lock:
+        fut = _track_jobs.get(key)
+        fresh = fut is None
+        if fresh:
+            fut = _track_jobs[key] = _tracks_pool.submit(lambda: _keep_tracks(db, album_row, ask()))
+    if fresh:
+        fut.add_done_callback(done)
+    return fut
+
+
+def _keep_tracks(db, album_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]]:
     if raw is None:
-        try:
-            return json.loads(album_row.get("data_json") or "[]")
-        except (TypeError, ValueError):
-            return []
+        raise ProviderFailed("no answer")
     tracks = []
     for t in raw or []:
         if not isinstance(t, dict):

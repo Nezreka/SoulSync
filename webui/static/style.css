@@ -69728,16 +69728,16 @@ body.src-modal-open { overflow: hidden; }
 .cover-art-note { margin: 14px 2px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 /* the name on the cover: a quiet switch row, the watchlist panel's switch */
 .cover-art-styles {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
     gap: 4px;
     margin-top: 12px;
     padding: 4px;
     border: 1px solid var(--line-a10);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-lg);
 }
 .cover-art-styles button {
-    flex: 1;
-    padding: 7px 12px;
+    padding: 7px 6px;
     border: 0;
     border-radius: var(--radius-pill);
     background: none;

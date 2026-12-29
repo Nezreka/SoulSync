@@ -152,6 +152,11 @@ OPTED_IN = {
     # pinned playlists and the profile's own order of them
     "player.player_pin_playlist": A.PLAYBACK,
     "player.player_order_playlists": A.PLAYBACK,
+    "player.player_music_favorite_ids": A.PLAYBACK,
+    "player.player_music_favorite_songs": A.PLAYBACK,
+    "player.player_music_favorites": A.PLAYBACK,
+    "player.player_playlist_folders": A.PLAYBACK,
+    "player.player_playlist_into_folder": A.PLAYBACK,
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
@@ -465,6 +470,10 @@ OPTED_IN = {
     "hls_vod_api.hls_start": A.PLAYBACK,
     "hls_vod_api.hls_serve_file": A.PLAYBACK,
     "hls_vod_api.hls_stop": A.PLAYBACK,
+    # Hear: the app streams a capture to its own server to be identified
+    "hear_routes.start_session": A.PLAYBACK,
+    "hear_routes.add_chunk": A.PLAYBACK,
+    "hear_routes.get_session": A.PLAYBACK,
     "media_analysis_api.get_track_analysis": A.PLAYBACK,
     "media_analysis_api.get_similar_tracks": A.PLAYBACK,
     "media_analysis_api.get_sonic_adventure": A.PLAYBACK,

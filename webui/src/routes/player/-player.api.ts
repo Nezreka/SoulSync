@@ -3,6 +3,7 @@ import type { ResponsePromise } from 'ky';
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import type { FilesDeleted } from '@/features/playlists/files-too';
+import type { PlaylistFolder } from '@/features/playlists/folders';
 import type { SourceProblem } from '@/features/playlists/source-problem';
 
 import { apiClient, readJson, refusalText } from '@/app/api-client';
@@ -347,6 +348,8 @@ export interface PlaylistSummary {
   pinned?: boolean;
   /** its place among the pinned ones, or in the order you dragged; null: none yet */
   position?: number | null;
+  /** the folder you put it in; null: none */
+  folder_id?: number | null;
 }
 
 export interface PlaylistSong {
@@ -380,10 +383,17 @@ export const playlistsQuery = () =>
   queryOptions({
     queryKey: ['player', 'playlists'],
     queryFn: async () => {
-      const body = await apiClient
-        .get('player/playlists')
-        .json<{ yours?: PlaylistSummary[]; mirrored?: PlaylistSummary[] }>();
-      return { yours: body.yours ?? [], mirrored: body.mirrored ?? [] };
+      const body = await apiClient.get('player/playlists').json<{
+        yours?: PlaylistSummary[];
+        mirrored?: PlaylistSummary[];
+        folders?: PlaylistFolder[];
+      }>();
+      return {
+        yours: body.yours ?? [],
+        mirrored: body.mirrored ?? [],
+        // an older server has none
+        folders: body.folders ?? [],
+      };
     },
     staleTime: 2 * MINUTE,
   });
@@ -1259,8 +1269,22 @@ export interface AlbumMoreSimilar {
   reason?: 'sonic' | 'genre';
 }
 
+/** the same album as another record: "Deluxe Edition", or "Standard" */
+export interface AlbumEdition {
+  id: number;
+  title: string;
+  label: string;
+  /** what tells two of one label apart: a year, or how long it is */
+  note?: string;
+  year: number | null;
+  songs: number;
+  here: boolean;
+}
+
 export interface AlbumMore {
   album_id: number;
+  /** this album and its others, empty when there's only this one */
+  editions?: AlbumEdition[];
   featured_on: AlbumMorePlaylist[];
   similar_albums: AlbumMoreSimilar[];
 }

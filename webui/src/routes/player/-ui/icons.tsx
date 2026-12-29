@@ -202,6 +202,19 @@ export const InfoIcon = () => (
   </Icon>
 );
 
+export const FolderIcon = () => (
+  <Icon>
+    <path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+  </Icon>
+);
+
+export const TagIcon = () => (
+  <Icon>
+    <path d="M12.6 3.5H20a.5.5 0 0 1 .5.5v7.4L12 20 4 12z" />
+    <path d="M16 8v.01" />
+  </Icon>
+);
+
 export const PlusIcon = () => (
   <Icon strokeWidth={2.2}>
     <path d="M12 5v14M5 12h14" />

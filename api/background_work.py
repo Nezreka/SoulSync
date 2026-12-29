@@ -112,6 +112,18 @@ def music_lane() -> Dict[str, Any]:
                          "verb": "Measuring", "item": {}})
     except Exception:  # noqa: BLE001
         logger.debug("loudness status failed", exc_info=True)
+    try:
+        from core.hear.worker import get_worker as get_hear
+        hw = get_hear()
+        if hw is not None:
+            st = _live_status(hw)
+            cur = st.get("current") or {}
+            jobs.append({"key": "hear-fingerprints", "label": "Hear fingerprints", "state": _job_state(st),
+                         "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
+                         "eta_s": st.get("eta_s"), "per_hour": st.get("per_hour"),
+                         "verb": "Fingerprinting", "item": _track_label(cur.get("track_id"))})
+    except Exception:  # noqa: BLE001
+        logger.debug("hear fingerprint status failed", exc_info=True)
     return _lane("music", "Music", jobs)
 
 
@@ -235,7 +247,8 @@ def live():
 
 
 _LANE_JOBS = {
-    "music": ("core.analysis.worker:get_worker", "core.library2.loudness_worker:get_worker"),
+    "music": ("core.analysis.worker:get_worker", "core.library2.loudness_worker:get_worker",
+              "core.hear.worker:get_worker"),
     "video": ("core.video.markers.job:peek_job", "core.video.preview_thumbs_job:get_job"),
 }
 

@@ -139,6 +139,8 @@ const SOURCES: Record<string, string> = {
   soulsync_smart: 'your rules',
   soulsync_mix: 'your mix',
   shared: 'a shared link',
+  setlistfm: 'setlist.fm',
+  road_trip: 'a road trip',
   file: 'a file',
   m3u: 'a file',
 };

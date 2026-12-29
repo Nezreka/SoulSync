@@ -25583,6 +25583,15 @@ try:
 except Exception as e:
     logger.error(f"Music analysis worker initialization failed: {e}")
 
+# Hear: a fingerprint of every song, for MetaSync, in the background
+# (core/hear/worker.py)
+try:
+    from database.music_database import MusicDatabase
+    from core.hear.worker import start_worker as _start_hear_worker
+    _start_hear_worker(MusicDatabase(), config_manager)
+except Exception as e:
+    logger.error(f"Hear fingerprint worker initialization failed: {e}")
+
 # Deezer sign-in events ('Deezer Sign-in Failed' / 'Restored' triggers): the
 # download client sends them itself once it knows where to.
 if automation_engine is not None and download_orchestrator is not None:
@@ -26951,6 +26960,13 @@ _configure_listen_api(get_database=get_database,
                       config_manager=config_manager)
 app.register_blueprint(_create_listen_blueprint())
 
+# Hear: the app holds the phone up and your own library answers. not the Shazam
+# one above
+from api.hear_routes import configure as _configure_hear_api, create_blueprint as _create_hear_blueprint
+_configure_hear_api(get_database=get_database,
+                    config_manager=config_manager)
+app.register_blueprint(_create_hear_blueprint())
+
 # AcoustID account linking for the settings card (#2318)
 from api.acoustid_routes import configure as _configure_acoustid_api, create_blueprint as _create_acoustid_blueprint
 _configure_acoustid_api(config_manager_=config_manager)
@@ -27661,6 +27677,11 @@ app.register_blueprint(_bp_ra())
 # which sides this server runs, and freeing the space of one that's off (#2783)
 from api.sides import create_blueprint as _bp_sides
 app.register_blueprint(_bp_sides())
+
+# credits, critiquebrainz reviews, picard, playlists from a setlist or a drive
+from api.music_extras import configure as _cfg_music_extras, create_blueprint as _bp_music_extras
+_cfg_music_extras(get_database=get_database, automation_engine=automation_engine)
+app.register_blueprint(_bp_music_extras())
 
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens

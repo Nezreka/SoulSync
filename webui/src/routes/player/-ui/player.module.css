@@ -998,9 +998,9 @@
 }
 
 .searchLinkBtn[data-primary='true'] {
-  border-color: var(--pl-accent);
-  background: var(--pl-accent);
-  color: var(--pl-bg);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: rgb(var(--on-accent-rgb));
 }
 
 .searchLinkBtn:disabled {

@@ -395,6 +395,8 @@ describe('the three compare labels + icons (298, 312-314, 323-326)', () => {
       deezer: '🟣',
       file: '📄',
       newpipe: '▶️',
+      setlistfm: '🎤',
+      road_trip: '🚗',
     });
     // 314: three keys only, and deezer's purple circle here means JELLYFIN.
     expect(COMPARE_SERVER_ICONS).toEqual({ plex: '🟠', jellyfin: '🟣', navidrome: '🔵' });
@@ -417,6 +419,8 @@ describe('the three compare labels + icons (298, 312-314, 323-326)', () => {
     expect(compareSourceLabel(undefined, true)).toBe('Source');
     expect(compareSourceLabel('tidal', true)).toBe('Tidal');
     expect(compareSourceLabel('newpipe', true)).toBe('NewPipe');
+    expect(compareSourceLabel('setlistfm', true)).toBe('setlist.fm');
+    expect(compareSourceLabel('road_trip', true)).toBe('Road trip');
   });
 
   it('builds the meta line with zero fallbacks (301)', () => {

@@ -279,6 +279,12 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **YouTube**: a video you downloaded plays in the player with resume and queue; one you haven't plays in YouTube's own embed. Channels work like shows: each video shows where you got to or a watched check, the menu marks it watched or unwatched, a channel marks all its videos at once (it asks first), says how many are left on its card, and its page can show just the unwatched ones.
 - **Mark watched or unwatched at every level**: a film, an episode, a season, a whole show, a YouTube video or channel, an audiobook, a podcast episode or a whole podcast, a home video, from its More menu on the web, phone, TV and Roku. Either way it starts from the beginning next time, and Continue Watching lets it go (the media server's resume point too).
 - **Endless song**: one more stop on the repeat button. The song never ends: it jumps between moments of itself that sound alike, on the beat, where you can't hear it.
+- **Watch an endless song**: the **Endless ring** draws the song as a circle, with an arc for every place it can jump to. It lights up as it plays, you see the next jump coming, and a tap on the ring goes there. Pick it with the other visuals while Endless song is on.
+- **Who made it**: an album's page names its performers, writers, producers and engineers from MusicBrainz, what its songs sample and who sampled them. Click a name to see everything they worked on, your own songs and albums first.
+- **What people wrote**: reviews of an album or artist from CritiqueBrainz on their pages, with a link to write your own.
+- **Favorites**: a star on any album or artist, in your library or not, and a **Favorites** tab on the Music page. It's the same star your music apps set, and it's yours alone.
+- **Coming soon**: an artist's page counts down to releases that are announced but not out, and one click has SoulSync get them on release day. The release calendar can do that for them too.
+- **Other editions** of an album are a pick on its page: the standard one, the deluxe, the anniversary reissue, each saying whether you have it.
 - **Your other browsers**: music playing in another tab or on another computer of yours shows in the player. Pause it, skip, seek, turn it down and see its queue from here, or move it here at the same moment.
 - **Radio from anything**: a song, an album, an artist or a playlist starts one, in both players.
 - **Shuffle everything**: the whole library, or whatever you filtered it to, each song once before any repeats.
@@ -344,7 +350,7 @@ To find one, open **Music > Playlists > Catalog** in the player and search by pl
 
 ### Follow a playlist from another server
 
-Got a playlist link from someone who runs their own SoulSync? In the player, **Music > Playlists > Shared > Add by link** and paste it. SoulSync shows what it is before you follow it.
+Got a playlist link from someone who runs their own SoulSync? In the player, **Playlists > Add by link** and paste it. SoulSync shows what it is before you follow it.
 
 - **List only** becomes a playlist here. It's matched to your library, refreshes every day with your other mirrored playlists, and can download what you don't have, like any of them.
 - **Play from here** keeps nothing on your server. The songs play from theirs, in your own player and queue, for as long as the link works. Your profile needs the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. The web player only for now.
@@ -501,6 +507,9 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Get another copy** of a song right from the playlist when the file is bad or the wrong version. It keeps its place everywhere.
 - **Lidarr can follow a playlist**: each playlist can have a private link for Lidarr's Custom List, with the artists of the songs you don't have (or all of them).
 - **Pins and your own order**: keep playlists at the top and drag the rest where you want them, per person, the same in the player.
+- **Folders in the player**: put playlists in folders, and folders in folders. Drag a playlist onto one or use its menu. Everyone has their own.
+- **A setlist as a playlist**: paste a show from setlist.fm into the player (**Playlists > Add by link**, or the search box) and you get it in the order they played it. Paste the artist's page and you get everything on their current tour, read again whenever your playlists refresh. A cover is credited to who wrote it, so it's found. Needs a free setlist.fm key (Settings > Connections > Concerts).
+- **A playlist for a drive**: share driving directions from Google Maps and paste the link the same way. You get music by artists from the towns on the way, about where you pass them, as long as the drive. No keys. OpenStreetMap works out the route, so it sees where you start and end; SoulSync keeps neither the link nor an address.
 - **Says when a playlist is gone**: deleted, private or signed out at its service, in words on the card. The songs stay.
 - **Delete a playlist with the songs it downloaded**, when nothing else wants them. They go to the deleted files, not for good.
 - **Suggested songs** for each of your playlists, by sound and by artist, each saying why, and an order **By sound** that lets every song lead into the next.
@@ -526,7 +535,7 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Bootlegs, edits and unofficial remixes**: turn on *Find uncatalogued tracks* in a playlist's Settings and the tracks no catalog has are searched for by the playlist's own artist and title on every sync. A file is only taken when its name says it is that exact version, so the original never stands in for a remix of it, and it is tagged from the playlist.
 - **Rotating playlists**: turn on *Rotating* in a playlist's Settings and a song it downloaded is removed once it leaves the playlist. Anything you played, favourited, rated or still have in another playlist is kept, and removals wait for your approval until you turn dry run off.
 - **Playlist covers**: playlists keep their source's own artwork, and any playlist (mirrored, yours, or a request list) can take your own cover: upload one, use a song's artwork, or paste a link. *Restore original cover* puts the source's back. Your cover survives refreshes and syncs to Plex, Jellyfin or Navidrome.
-- **Cover art**: *Generate cover art* in any playlist's ⋯ menu paints a cover from its genres, mood and era with [Pollinations](https://pollinations.ai). Preview it with or without the playlist's name across the top, try another style, keep the one you like. It survives refreshes and syncs to your server. Free with no key (one image every 45s, small Pollinations mark), or add a key in Settings to lift both.
+- **Cover art**: *Generate cover art* in any playlist's ⋯ menu, or a click on the cover in the player, makes one. Five looks are drawn on your server from the playlist's own album covers (a collage, big type, duotone, haze, poster), with no key and no waiting. **AI image** paints one from its genres, mood and era with [Pollinations](https://pollinations.ai): free with no key (one image every 45s, small Pollinations mark), or add a key in Settings to lift both. Try another, show the playlist's name on it or not, or use your own picture. It survives refreshes and syncs to your server.
 
 </details>
 
@@ -639,6 +648,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Library**: every artist, filterable by letter, watch state, and which metadata sources each one is (or isn't) matched to. Export as JSON / CSV / text / M3U.
 - **Songs**: every song you own, searchable by title from any library view. Each one shows its album and file quality so copies are easy to tell apart. Play it, add it to a playlist, and (admins) delete it.
 - **Fix a wrong match** by pasting the artist's link or ID from Spotify, Apple Music, Deezer, Discogs, Tidal, Qobuz and more. The watchlist follows the fix.
+- **Open in Picard**: an admin can hand an album or songs to MusicBrainz Picard from their menu. When Picard runs on another computer, you get links it understands instead.
 - **Artist pages**: full discography with ownership, and live records, compilations, soundtracks, remixes and spoken word in sections of their own. Live completion bars for albums / EPs / singles, a bio, tags and listener numbers (Last.fm first; without a working key, TheAudioDB or Wikipedia, MusicBrainz, ListenBrainz and Deezer fill in and say so), top tracks, a flame on each album's most played tracks (Last.fm), similar artists, who is in the band and the bands someone is in (MusicBrainz), a **music video player**, and **concerts** (Ticketmaster dates and Setlist.fm setlists you can play from your own library).
 - **Gap-fill** pulls in releases your other metadata sources know about.
 - **Every kind of music file**: FLAC, ALAC, WAV, AIFF, WavPack, APE, DSD (DSF and DFF), MP3, AAC, Ogg, Opus and WMA are found, imported and read with their tags.
@@ -694,7 +704,7 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 - **Tasks** under Settings > System: every background worker on the music and video side in one list, running, idle, paused or failed, what it's on, its last run, and **stuck** when it has gone far longer than its own normal. Pause, resume, stop and clear stuck right there.
 - **One Activity view**: running jobs and recent history from every job system (games, automations, repair, downloads, scans, video jobs, overlays, backups) in a drawer you open from any page.
 - **Server Comparison** (admins): SoulSync's artist, album and track counts next to your media server's, with what's linked and what isn't. **Read the Server** reads every track the server has, **Only on the server** and **Not linked** list the difference, and **Link** writes only the confident matches.
-- **Outage pauses**: a service that keeps failing (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, the Cover Art Archive, fanart.tv, Ticketmaster, setlist.fm, Amazon Music) is paused for a while instead of every request waiting out its timeout, and the enrichment workers wait instead of marking your library "not found". One call checks when the pause ends; the API monitor and Tasks say until when, with a **Resume** button.
+- **Outage pauses**: a service that keeps failing (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, the Cover Art Archive, fanart.tv, Ticketmaster, setlist.fm, CritiqueBrainz, OpenStreetMap, Wikidata, Amazon Music) is paused for a while instead of every request waiting out its timeout, and the enrichment workers wait instead of marking your library "not found". One call checks when the pause ends; the API monitor and Tasks say until when, with a **Resume** button.
 - **Update file locations** after moving the music library folder: the library's records follow the files to the new folder (checked, grouped by folder, undoable; scans do it on their own once the old folder is gone).
 - **Path mismatch moves you can undo**: a path fix plans the move again from today's settings before anything moves, never files a song outside your library folders, moves between library folders only when you allow it, and keeps every run under **Tools > Path Mismatch Moves** with undo.
 - **Removed library folders**: take a music folder out on purpose and SoulSync asks whether to keep its songs or check the folder. The check shows what's still there, what you have a copy of elsewhere and what would be looked for again, then marks only what's really gone as missing. Folders removed before that are listed under Tools.
@@ -1051,6 +1061,15 @@ The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off unt
 4. **Only crowds count.** An album appears in a chart only once **15 or more different installs** reported it that week. Below that it's never shown to anyone, and those counts are deleted after 3 weeks.
 5. **Charts are built once, for everyone.** Each charted album contributes its 2 most popular songs by ListenBrainz's public statistics.
 6. **SoulSync shows them.** The *Refresh MetaSync Charts* system automation asks your node for the charts once a day, matches every song in the background, and shows a chart only when every song in it is matched.
+
+### Hear: what's this song?
+
+Hold your phone up to a song and your own library says what it is, in a few seconds. No account and no other company: SoulSync gives every song a small fingerprint, MetaSync keeps them, and the app asks your server. It needs a MetaSync and an app version that have Hear.
+
+- **Settings > Connections > MetaSync > Hear** has the switches and how far along it is. It works through the library in the background, new songs first, and makes room for whoever is playing something.
+- It takes about 200 KB a song on MetaSync's computer, so 10,000 songs are 2 GB. Up to 50,000 songs it starts by itself. A bigger library waits until you switch it on.
+- **Ask other servers too** (off) also asks the other SoulSyncs about a song you don't have. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song.
+- The sound your phone records goes to your server and nowhere else, and it's dropped as soon as there's an answer.
 
 ### The charts
 

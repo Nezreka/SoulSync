@@ -220,6 +220,7 @@ export interface LibRelease {
   title: string;
   album_type?: string | null;
   year?: number | null;
+  release_date?: string | null;
   image_url: string | null;
   remote_image_url?: string | null;
   /** 'library' or 'discography' (a provider-only release) */
@@ -252,6 +253,8 @@ export interface LibArtistDetail {
   eps?: LibRelease[];
   singles?: LibRelease[];
   appears_on?: LibRelease[];
+  /** what they have announced, soonest first */
+  coming?: import('./-ui/music/favorites-api').ComingRelease[];
   listing?: ArtistListing;
 }
 

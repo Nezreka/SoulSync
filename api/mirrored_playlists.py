@@ -722,7 +722,7 @@ def generate_mirrored_cover_art(playlist_id):
         result = cover_art.make_preview(
             database, playlist, api_key=api_key, attempt=max(0, attempt),
             show_name=data.get('show_name') is not False, base_dir=_cover_base_dir(),
-            style='ai' if data.get('style') == 'ai' else 'local',
+            style='ai' if data.get('style') == 'ai' else 'local', design=data.get('design'),
         )
         return jsonify({"success": True, **result})
     except cover_art.CoverArtError as e:
@@ -764,7 +764,7 @@ def set_mirrored_cover_art_name(playlist_id):
             return jsonify({"error": "Playlist not found"}), 404
         data = request.get_json(silent=True) or {}
         result = cover_art.set_preview_name(
-            playlist, data.get('show_name') is not False, base_dir=_cover_base_dir())
+            playlist, data.get('show_name') is not False, base_dir=_cover_base_dir(), design=data.get('design'))
         return jsonify({"success": True, **result})
     except cover_art.CoverArtError as e:
         return _cover_art_error(e)

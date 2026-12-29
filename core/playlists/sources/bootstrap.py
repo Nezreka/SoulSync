@@ -19,6 +19,7 @@ from core.playlists.sources.base import (
     SOURCE_LASTFM,
     SOURCE_LISTENBRAINZ,
     SOURCE_QOBUZ,
+    SOURCE_SETLISTFM,
     SOURCE_SHARED,
     SOURCE_SOULSYNC_DISCOVERY,
     SOURCE_SPOTIFY,
@@ -34,6 +35,7 @@ from core.playlists.sources.lastfm import LastFMPlaylistSource
 from core.playlists.sources.listenbrainz import ListenBrainzPlaylistSource
 from core.playlists.sources.qobuz import QobuzPlaylistSource
 from core.playlists.sources.registry import PlaylistSourceRegistry
+from core.playlists.sources.setlistfm import SetlistFMPlaylistSource
 from core.playlists.sources.shared import SharedPlaylistSource
 from core.playlists.sources.soulsync_discovery import (
     SoulSyncDiscoveryPlaylistSource,
@@ -91,6 +93,7 @@ def build_playlist_source_registry(
         SOURCE_SHARED,
         lambda: SharedPlaylistSource(shared_reader or _no_url_parser),
     )
+    reg.register(SOURCE_SETLISTFM, lambda: SetlistFMPlaylistSource())
 
     _no_auth = lambda: None
     reg.register(

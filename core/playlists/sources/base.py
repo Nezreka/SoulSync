@@ -45,6 +45,8 @@ SOURCE_LASTFM = "lastfm"
 SOURCE_SOULSYNC_DISCOVERY = "soulsync_discovery"
 SOURCE_BEATPORT = "beatport"
 SOURCE_SHARED = "shared"        # followed on another soulsync server
+SOURCE_SETLISTFM = "setlistfm"
+SOURCE_ROAD_TRIP = "road_trip"
 
 ALL_SOURCES = (
     SOURCE_SPOTIFY,
@@ -60,6 +62,8 @@ ALL_SOURCES = (
     SOURCE_SOULSYNC_DISCOVERY,
     SOURCE_BEATPORT,
     SOURCE_SHARED,
+    SOURCE_SETLISTFM,
+    SOURCE_ROAD_TRIP,
 )
 
 
