@@ -27,7 +27,7 @@ function draw(state) {
   $('here-title').textContent = here.on ? 'Open the SoulSync on this computer' : 'Run SoulSync on this computer';
   $('here-sub').textContent = here.on
     ? 'Your library, settings and playlists are still here.'
-    : `Nothing else to install. It downloads ${Math.round(here.size / 1e6)} MB, once.`;
+    : `Nothing else to install. ${here.size ? `It downloads ${Math.round(here.size / 1e6)} MB, once.` : ""}`;
   $('address-label').textContent = servers.length ? 'Open another one' : 'Open the SoulSync you have';
   $('servers').replaceChildren(
     ...servers.map((server) => {

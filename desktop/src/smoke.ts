@@ -52,12 +52,14 @@ export async function smoke(parts: Parts) {
       return parts.window()?.webContents.getURL().startsWith('http://127.0.0.1:');
     }, 420);
     await until('the page is drawn', () => run('document.body && document.body.innerText.trim().length > 40'), 90);
-    await wait(2500);
+    await wait(9000);
     await shot('3-first-page');
     note(`page: ${await run('location.pathname')} "${await run('document.title')}"`);
     note(`secure: ${await run('isSecureContext')}, bridge: ${await run('typeof window.soulsyncDesktop?.call')}`);
     for (const type of ['audio/flac', 'audio/mp4; codecs="mp4a.40.2"', 'audio/mp4; codecs="ec-3"', 'video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="hvc1.1.6.L120.90"', 'video/mp4; codecs="av01.0.08M.08"'])
       note(`plays ${type}: ${(await run(`document.createElement('video').canPlayType(${JSON.stringify(type)})`)) || 'no'}`);
+    // they come after the start, into folders that were empty until then
+    await until('the pictures are there', () => run(`fetch('/static/screensaver/journey.json').then((r) => r.ok)`), 120);
     // a second of silence, said to be a song: the way a real one goes
     await run(`(async () => {
       const rate = 8000, n = rate * 20, v = new DataView(new ArrayBuffer(44 + n));

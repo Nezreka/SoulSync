@@ -8,8 +8,10 @@ import { delimiter, join } from 'node:path';
 import { type Ask, isPrivate, lookAt } from './address';
 
 export interface Folders {
-  /** where this version's files are */
-  app: string;
+  /** python, its libraries, and ffmpeg */
+  python: string;
+  /** soulsync itself */
+  soulsync: string;
   /** databases, settings, log: stays when the app goes */
   data: string;
   /** where new music goes, until somebody picks another folder in soulsync */
@@ -26,8 +28,8 @@ const PATIENCE = 15 * 60_000;
 /** ends this often within ten minutes: it isn't coming up */
 const FALLS = 3;
 
-export const pythonOf = (app: string) =>
-  process.platform === 'win32' ? join(app, 'python', 'python.exe') : join(app, 'python', 'bin', 'python3');
+export const pythonOf = (place: string) =>
+  process.platform === 'win32' ? join(place, 'python', 'python.exe') : join(place, 'python', 'bin', 'python3');
 
 /** is this port free on every address of this computer? */
 export function isFree(port: number): Promise<boolean> {
@@ -69,7 +71,7 @@ export function environment(folders: Folders, port: number, share: boolean, base
   for (const [name, value] of Object.entries(base))
     if (!/^(PYTHON|VIRTUAL_ENV|CONDA|SOULSYNC_|ELECTRON_|DATABASE_PATH$|LD_LIBRARY_PATH$|DYLD_)/i.test(name)) env[name] = value;
   const path = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
-  env[path] = [join(folders.app, 'bin'), env[path]].filter(Boolean).join(delimiter);
+  env[path] = [join(folders.python, 'bin'), env[path]].filter(Boolean).join(delimiter);
   return {
     ...env,
     PYTHONNOUSERSITE: '1',
@@ -135,7 +137,7 @@ export class LocalServer {
     const file = join(folders.data, 'logs', 'desktop-server.log');
     if (existsSync(file) && statSync(file).size > 4_000_000) renameSync(file, `${file}.1`);
     const log = createWriteStream(file, { flags: 'a' });
-    const child = spawn(pythonOf(folders.app), [join(folders.app, 'soulsync', 'web_server.py')], {
+    const child = spawn(pythonOf(folders.python), [join(folders.soulsync, 'soulsync', 'web_server.py')], {
       cwd: folders.data,
       env: environment(folders, port, share),
       stdio: ['pipe', 'pipe', 'pipe'],

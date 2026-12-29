@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { type Ask, type Server, find, fingerprintOf, reach } from './address';
-import { type Bundle, bundleFrom, dropOthers, serverFolder } from './bundle';
+import { type Bundle, bundleFrom, dropOthers, fetchPictures, serverPlaces, toFetch } from './bundle';
 import { Discord, type Song as DiscordSong, Status } from './discord';
 import { Certificates, keys, openings, originOf, permissions, quitting, stays } from './pages';
 import { type Folders, LocalServer, lanAddress } from './server';
@@ -323,26 +323,29 @@ async function runHere() {
   try {
     said('Getting ready');
     let last = -1;
-    const folder = await serverFolder(
+    const places = await serverPlaces(
       what,
       programs(),
       (at) => {
-        const percent = Math.floor(at.share * 100);
+        const percent = Math.floor((at.done / at.all) * 100);
         if (at.what === 'download' && percent === last) return;
         last = percent;
         if (at.what === 'unpack') said('Unpacking');
-        else said(`Downloading SoulSync ${what.version}`, at.share, `${Math.round((what.size * at.share) / 1e6)} of ${Math.round(what.size / 1e6)} MB, only this once`);
+        else said(`Downloading SoulSync ${what.version}`, at.done / at.all, `${Math.round(at.done / 1e6)} of ${Math.round(at.all / 1e6)} MB`);
       },
       mine.signal,
     );
     if (mine.signal.aborted) return;
     said('Starting SoulSync', undefined, 'The first start takes a minute.');
-    const folders: Folders = { app: folder, data: dataFolder(), music: musicFolder() };
+    const folders: Folders = { ...places, data: dataFolder(), music: musicFolder() };
     const { port } = await here.start(folders, store.value.here.port, store.value.here.share, mine.signal);
     if (mine.signal.aborted) return;
     store.change({ current: HERE, here: { ...store.value.here, on: true, port } });
     dropOthers(what, programs());
     await load(here.base);
+    // the screensaver's art and the help's pictures. what doesn't come now is
+    // asked for again at the next start
+    fetchPictures(what, programs(), mine.signal).catch((err: unknown) => console.log('pictures:', err));
   } catch (err) {
     if (mine.signal.aborted) return;
     await here.stop(3000);
@@ -362,7 +365,7 @@ function state() {
     servers: value.servers.map(({ id, name, home, away }) => ({ id, name, home, away: away ?? '' })),
     here: {
       possible: !!what,
-      size: what?.size ?? 0,
+      size: what ? toFetch(what, programs()) : 0,
       on: value.here.on,
       share: value.here.share,
       address: value.here.share && here.running ? lanAddress(value.here.port) : null,

@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { zstdCompressSync } from 'node:zlib';
 
-import { type Bundle, bundleFrom, dropOthers, serverFolder } from '../src/bundle';
+import { type Bundle, type Part, type Step, bundleFrom, dropOthers, fetchPictures, serverPlaces, toFetch } from '../src/bundle';
 import { Discord, Status, activity, frame, places } from '../src/discord';
 import { environment, firstSettings, isFree, lanAddress, portNear } from '../src/server';
 import { Store, clean } from '../src/store';
@@ -38,58 +39,99 @@ test('settings survive nonsense in the file, and a half written one', () => {
   rmSync(dir, { recursive: true });
 });
 
-/** a tiny server.tar.gz and the web server that hands it out */
+/** three tiny parts and the web server that hands them out */
 async function release(dir: string) {
-  mkdirSync(join(dir, 'src', 'soulsync'), { recursive: true });
-  writeFileSync(join(dir, 'src', 'soulsync', 'web_server.py'), 'print(1)\n'.repeat(4000));
-  writeFileSync(join(dir, 'src', 'soulsync', 'big.bin'), randomBytes(400_000));
-  const file = join(dir, 'server.tar.gz');
+  const files: Record<string, string> = {
+    'python/python/bin/python3': 'x',
+    'soulsync/soulsync/web_server.py': 'print(1)\n'.repeat(4000),
+    'pictures/webui/static/screensaver/sea.png': 'sea',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(dir, name, '..'), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  writeFileSync(join(dir, 'soulsync', 'soulsync', 'big.bin'), randomBytes(400_000));
   const tar = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-  assert.equal(spawnSync(tar, ['-czf', file, '-C', join(dir, 'src'), 'soulsync']).status, 0);
-  const bytes = readFileSync(file);
-  const asked: (string | undefined)[] = [];
-  const state = { bytes, cut: 0 };
+  const asked: string[] = [];
+  const state = { bytes: {} as Record<string, Buffer>, cut: 0 };
   const web = httpServer((req, res) => {
-    asked.push(req.headers.range);
+    asked.push(`${req.url} ${req.headers.range ?? 'all'}`);
+    const bytes = state.bytes[(req.url ?? '').slice(1)] as Buffer;
     const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1] ?? 0);
-    res.writeHead(from ? 206 : 200, { 'Content-Length': state.bytes.length - from });
-    if (state.cut) {
-      res.write(state.bytes.subarray(from, from + state.cut), () => setTimeout(() => res.destroy(), 150));
+    res.writeHead(from ? 206 : 200, { 'Content-Length': bytes.length - from });
+    if (state.cut && req.url === '/soulsync.tar.zst') {
+      res.write(bytes.subarray(from, from + state.cut), () => setTimeout(() => res.destroy(), 150));
       state.cut = 0;
-    } else res.end(state.bytes.subarray(from));
+    } else res.end(bytes.subarray(from));
   });
   await new Promise<void>((ok) => web.listen(0, '127.0.0.1', ok));
-  const info: Bundle = {
-    version: '3.7.6',
-    file: 'soulsync-server-3.7.6.tar.gz',
-    url: `http://127.0.0.1:${(web.address() as AddressInfo).port}/x`,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-    size: bytes.length,
-  };
+  const parts = (['python', 'soulsync', 'pictures'] as const).map((name) => {
+    const made = join(dir, `${name}.tar`);
+    assert.equal(spawnSync(tar, ['-cf', made, '-C', join(dir, name), name === 'pictures' ? 'webui' : name]).status, 0);
+    // the pictures are packed already
+    const file = name === 'pictures' ? `${name}.tar` : `${name}.tar.zst`;
+    const bytes = name === 'pictures' ? readFileSync(made) : zstdCompressSync(readFileSync(made));
+    state.bytes[file] = bytes;
+    return {
+      name,
+      key: `${name[0]}1`,
+      file,
+      url: `http://127.0.0.1:${(web.address() as AddressInfo).port}/${file}`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      size: bytes.length,
+      ...(name === 'pictures' ? { links: ['webui/static/screensaver'] } : {}),
+    };
+  });
+  const info: Bundle = { version: '3.7.6', parts };
   return { info, asked, state, end: () => web.close() };
 }
 
-test('the server is fetched once, goes on after a cut, and old ones go', async () => {
+const quiet = () => undefined;
+const going = () => new AbortController().signal;
+
+test('every part is fetched once, goes on after a cut, and only what changed comes again', async () => {
   const dir = temp();
   const root = join(dir, 'server');
   const { info, asked, state, end } = await release(dir);
-  const none = () => undefined;
-  const go = () => serverFolder(info, root, none, new AbortController().signal);
+  const [python, soulsync] = info.parts as [Part, Part, Part];
+  const all = python.size + soulsync.size;
+  assert.equal(toFetch(info, root), all);
+  const steps: Step[] = [];
+  const go = (what = info) => serverPlaces(what, root, (at) => steps.push(at), going());
   state.cut = 250_000;
   await assert.rejects(go());
-  const half = statSync(join(root, info.file)).size;
-  assert.ok(half > 0 && half < info.size, String(half));
-  const place = await go();
-  assert.equal(asked.at(-1), `bytes=${half}-`);
-  assert.ok(existsSync(join(place, 'soulsync', 'web_server.py')));
-  assert.equal(existsSync(join(root, info.file)), false);
+  const half = statSync(join(root, soulsync.file)).size;
+  assert.ok(half > 0 && half < soulsync.size, String(half));
+  assert.equal(toFetch(info, root), soulsync.size);
+  const places = await go();
+  assert.equal(asked.at(-1), `/soulsync.tar.zst bytes=${half}-`);
+  assert.equal(asked.filter((it) => it.startsWith('/python')).length, 1);
+  assert.deepEqual(steps.at(-1), { what: 'unpack', done: soulsync.size, all: soulsync.size });
+  assert.ok(existsSync(join(places.python, 'python', 'bin', 'python3')));
+  assert.ok(existsSync(join(places.soulsync, 'soulsync', 'web_server.py')));
+  assert.equal(existsSync(join(root, soulsync.file)), false);
+
+  // the pictures come later, into the places that were kept for them
+  const sea = (at: string) => join(at, 'soulsync', 'webui', 'static', 'screensaver', 'sea.png');
+  assert.equal(existsSync(sea(places.soulsync)), false);
+  await fetchPictures(info, root, going());
+  assert.equal(readFileSync(sea(places.soulsync), 'utf8'), 'sea');
+
   const before = asked.length;
-  assert.equal(await go(), place);
+  assert.deepEqual(await go(), places);
+  await fetchPictures(info, root, going());
   assert.equal(asked.length, before);
-  mkdirSync(join(root, '3.7.5', 'soulsync'), { recursive: true });
-  dropOthers(info, root);
-  assert.equal(existsSync(join(root, '3.7.5')), false);
-  assert.ok(existsSync(place));
+
+  // the next version: python and the pictures stay, and outlive the old one
+  const next = { version: '3.7.7', parts: info.parts.map((it) => (it.name === 'soulsync' ? { ...it, key: 's2' } : it)) };
+  assert.equal(toFetch(next, root), soulsync.size);
+  const newer = await go(next);
+  assert.equal(newer.python, places.python);
+  assert.deepEqual(asked.slice(before), ['/soulsync.tar.zst all']);
+  dropOthers(next, root);
+  assert.equal(existsSync(places.soulsync), false);
+  assert.equal(readFileSync(sea(newer.soulsync), 'utf8'), 'sea');
+  assert.deepEqual(readdirSync(root).sort(), ['pictures-p1', 'python-p1', 'soulsync-s2']);
   end();
   rmSync(dir, { recursive: true });
 });
@@ -98,17 +140,31 @@ test('a file that is not the one it should be is never unpacked', async () => {
   const dir = temp();
   const root = join(dir, 'server');
   const { info, state, end } = await release(dir);
-  const go = () => serverFolder(info, root, () => undefined, new AbortController().signal);
-  const good = state.bytes;
-  state.bytes = Buffer.from(good);
-  state.bytes[30]! ^= 1;
+  const go = () => serverPlaces(info, root, quiet, going());
+  const name = 'python.tar.zst';
+  const good = state.bytes[name] as Buffer;
+  const bad = (state.bytes[name] = Buffer.from(good));
+  bad[30]! ^= 1;
   await assert.rejects(go(), /isn't the file/);
-  assert.equal(existsSync(join(root, '3.7.6')), false);
-  assert.equal(existsSync(join(root, info.file)), false);
-  state.bytes = Buffer.concat([good, good]);
+  assert.deepEqual(readdirSync(root), []);
+  state.bytes[name] = Buffer.concat([good, good]);
   await assert.rejects(go(), /bigger/);
-  state.bytes = good;
+  state.bytes[name] = good;
   assert.ok(await go());
+  end();
+  rmSync(dir, { recursive: true });
+});
+
+test('a file that ends too early leaves nothing that looks whole', async () => {
+  const dir = temp();
+  const root = join(dir, 'server');
+  const { info, state, end } = await release(dir);
+  const soulsync = info.parts[1] as Part;
+  const torn = (state.bytes[soulsync.file] as Buffer).subarray(0, 200_000);
+  state.bytes[soulsync.file] = torn;
+  Object.assign(soulsync, { size: torn.length, sha256: createHash('sha256').update(torn).digest('hex') });
+  await assert.rejects(serverPlaces(info, root, quiet, going()), /unpack/);
+  assert.equal(existsSync(join(root, 'soulsync-s1')), false);
   end();
   rmSync(dir, { recursive: true });
 });
@@ -117,10 +173,22 @@ test('what the app was built with is checked before it is believed', () => {
   const dir = temp();
   const file = join(dir, 'server.json');
   assert.equal(bundleFrom(file), null);
-  const good = { version: '3.7.6', file: 'a.tar.gz', url: 'https://x', sha256: 'a'.repeat(64), size: 5 };
-  for (const [bad, ok] of [[good, true], [{ ...good, version: '../..' }, false], [{ ...good, file: '../a' }, false], [{ ...good, sha256: '' }, false]] as const) {
-    writeFileSync(file, JSON.stringify(bad));
-    assert.equal(!!bundleFrom(file), ok, JSON.stringify(bad));
+  const one = (name: string, more = {}) => ({ name, key: 'k1', file: `${name}.tar`, url: 'https://x', sha256: 'a'.repeat(64), size: 5, ...more });
+  const with_ = (more = {}, version = '3.7.6') => ({ version, parts: [one('python'), one('soulsync', more), one('pictures', { links: ['webui/static/docs'] })] });
+  const cases: [unknown, boolean][] = [
+    [with_(), true],
+    [with_({}, '../..'), false],
+    [with_({ file: '../a' }), false],
+    [with_({ key: '..' }), false],
+    [with_({ sha256: '' }), false],
+    [with_({ links: ['../../x'] }), false],
+    [with_({ links: ['/etc'] }), false],
+    [{ version: '1', parts: [one('python'), one('python'), one('soulsync')] }, false],
+    [{ version: '1' }, false],
+  ];
+  for (const [it, ok] of cases) {
+    writeFileSync(file, JSON.stringify(it));
+    assert.equal(!!bundleFrom(file), ok, JSON.stringify(it));
   }
   rmSync(dir, { recursive: true });
 });
@@ -137,7 +205,7 @@ test('a taken port is left alone', async () => {
 });
 
 test("the server gets its own folders and nothing of the person's python", () => {
-  const folders = { app: '/app', data: '/data', music: '/music' };
+  const folders = { python: '/app', soulsync: '/soul', data: '/data', music: '/music' };
   const env = environment(folders, 8010, false, { Path: '/usr/bin', PYTHONPATH: '/evil', SOULSYNC_WEB_BIND_HOST: '0.0.0.0', DATABASE_PATH: '/other.db', HOME: '/me', HTTP_PROXY: 'p' });
   assert.equal(env.PYTHONPATH, undefined);
   assert.equal(env.SOULSYNC_WEB_BIND_HOST, '127.0.0.1');

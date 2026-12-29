@@ -109,10 +109,10 @@ jobs:
         working-directory: desktop
         run: |
           export SOULSYNC_DESKTOP_SMOKE="$PWD/smoke" SOULSYNC_DESKTOP_HOME="$RUNNER_TEMP/home"
-          export SOULSYNC_SERVER_FILE="$(ls "$PWD"/build/SoulSync-server-*.tar.gz)"
+          export SOULSYNC_SERVER_PARTS="$PWD/build"
           if [ "$RUNNER_OS" = Windows ]; then
             SOULSYNC_DESKTOP_SMOKE="$(cygpath -w "$SOULSYNC_DESKTOP_SMOKE")"
-            SOULSYNC_SERVER_FILE="$(cygpath -w "$SOULSYNC_SERVER_FILE")"
+            SOULSYNC_SERVER_PARTS="$(cygpath -w "$SOULSYNC_SERVER_PARTS")"
           fi
           mkdir -p smoke
           if [ "$RUNNER_OS" = Linux ]; then
@@ -121,6 +121,7 @@ jobs:
             "$PWD/${{ matrix.program }}" > smoke/said.txt 2>&1 || true
           fi
           cat smoke/log.txt || tail -40 smoke/said.txt
+          ls build | grep pictures > smoke/pictures.txt
           cp "$RUNNER_TEMP"/home/soulsync/logs/*.log smoke/ 2>/dev/null || true
           test -f smoke/ok.txt
 
@@ -134,8 +135,9 @@ jobs:
             left="$(pgrep -fl 'soulsync/web_server\.py' || true)"
           fi
           if [ -n "$left" ]; then echo "still there: $left"; exit 1; fi
-          place="$(dirname "$(find "$RUNNER_TEMP/home" -name web_server.py -path '*soulsync*' | head -1)")"
-          (cd "$place" && find . -type f -newer "$GITHUB_WORKSPACE/desktop/build/server.json" | grep -v __pycache__ | head -20) | tee smoke/written.txt
+          ls "$RUNNER_TEMP/home/server" | tee smoke/parts.txt
+          (cd "$RUNNER_TEMP/home/server" && find . -type f -newer "$GITHUB_WORKSPACE/desktop/build/server.json" | head -20) > smoke/written.txt
+          if [ -s smoke/written.txt ]; then echo "written while it ran:"; cat smoke/written.txt; exit 1; fi
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -150,6 +152,7 @@ jobs:
             desktop/release/SoulSync-*
             desktop/build/SoulSync-server-*
             desktop/build/server.json
+            desktop/build/libraries.txt
           compression-level: 0
           retention-days: 5
 
@@ -160,6 +163,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "${{ github.event.release.tag_name }}" = "$VERSION"
-          for file in build/SoulSync-server-*.tar.gz release/SoulSync-* release/latest*.yml; do
+          # the pictures are the same file on all three
+          if [ "$RUNNER_OS" != Linux ]; then rm -f build/SoulSync-pictures-*; fi
+          for file in build/SoulSync-*.tar* release/SoulSync-* release/latest*.yml; do
             if [ -f "$file" ]; then gh release upload "$VERSION" -R "$GITHUB_REPOSITORY" --clobber "$file"; fi
           done
+
+  same:
+    needs: app
+    name: The pictures are the same file everywhere
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: smoke-*
+      - run: |
+          cat smoke-*/pictures.txt
+          test "$(cat smoke-*/pictures.txt | sort -u | wc -l)" = 1
