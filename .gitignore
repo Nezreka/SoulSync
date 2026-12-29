@@ -145,3 +145,9 @@ database/playlist_covers/
 database/screensaver-roku-mp3/
 storage/avatars/
 storage/*.migrated/
+
+# the desktop app (desktop/README.md)
+desktop/node_modules/
+desktop/dist/
+desktop/build/
+desktop/release/

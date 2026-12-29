@@ -304,7 +304,7 @@ A cold page load asks for the shell's small status calls (sidebar badges, auth p
 
 ### What this server can do (web UI route)
 
-- `GET /api/health/bootstrap`: for a paired device and anybody signed in, `{ok, api: {version: 1, features: ["music.explore", "music.hear", ...]}, server: {version, sides: {music: true, games: false, ...}}}`. An app checks a name in `features` instead of the server's version. A name is only listed when its route is on this server, and names are never renamed or taken away (`core/api_contract.py`).
+- `GET /api/health/bootstrap`: for a paired device and anybody signed in, `{ok, api: {version: 1, features: ["music.explore", "music.hear", ...]}, server: {version, sides: {music: true, games: false, ...}, key}}`. An app checks a name in `features` instead of the server's version. `key` is the server's public Ed25519 key (base64url): `GET /api/devices/whoami` answers are signed with it, so an app can tell this server at another address. A name is only listed when its route is on this server, and names are never renamed or taken away (`core/api_contract.py`).
 
 ### Library songs (web UI route)
 

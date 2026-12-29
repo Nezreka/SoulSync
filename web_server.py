@@ -29777,6 +29777,9 @@ if _DIRECT_RUN:
     web_run_port = int(os.environ.get('SOULSYNC_WEB_BIND_PORT', '8008'))
     display_host = '127.0.0.1' if web_run_host in {'0.0.0.0', '::'} else web_run_host
     logger.info("Starting SoulSync Web UI Server...")
+    # started by the desktop app: it ends when the app does
+    from core.stop_with_parent import watch as _watch_parent
+    _watch_parent()
     logger.info(f"Open your browser and navigate to http://{display_host}:{web_run_port}")
     logger.info("Tip: For production, use gunicorn -c gunicorn.conf.py wsgi:application")
     start_runtime_services()

@@ -1,0 +1,26 @@
+{
+  "name": "soulsync-desktop",
+  "productName": "SoulSync",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SoulSync on your computer: open the server you have, or run one right here.",
+  "homepage": "https://github.com/Nezreka/SoulSync",
+  "author": "Nezreka <noreply@github.com>",
+  "license": "MIT",
+  "main": "dist/src/main.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test \"dist/test/*.test.js\"",
+    "start": "tsc && electron .",
+    "dist": "tsc && electron-builder --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "typescript": "7.1.2"
+  }
+}
