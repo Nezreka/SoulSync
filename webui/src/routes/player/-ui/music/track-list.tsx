@@ -3,20 +3,23 @@
  * click or enter, shows which one is playing (moving bars, still when
  * paused), and keeps two things on the row: the Heart (Liked Songs) and a
  * ⋯ that opens the More menu (play next, queue, playlist, download, info,
- * report), the same one right-click opens.
+ * report), the same one right-click opens. several can be ticked (the box
+ * beside a row, shift or ctrl and a click, Select in the menu) and played,
+ * queued or put on a playlist together.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { SongTick } from '@/features/playlists/selection-bar';
-import { useStretch } from '@/features/playlists/use-song-selection';
+import { SelectionBar, SongTick } from '@/features/playlists/selection-bar';
+import { useSongSelection, useStretch } from '@/features/playlists/use-song-selection';
 import { currentPlace } from '@/platform/place';
 
 import type { PlayItem } from '../../-engine/types';
 import type { SongRef } from '../../-player.api';
 
 import { clock } from '../../-engine/timeline';
+import { songCount, songFromItem } from '../../-lib/playlists';
 import { playlistEdits, playlistQuery, playlistsQuery } from '../../-player.api';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
 import {
@@ -30,8 +33,10 @@ import {
 } from '../icons';
 import { PlayerLink } from '../kit';
 import { longPress } from '../long-press';
-import { getEngine, usePlayer } from '../playback/use-player';
+import { notify } from '../notice';
+import { getEngine, playItems, usePlayer } from '../playback/use-player';
 import { RetryImg } from '../retry-img';
+import { openAddToPlaylist } from './add-to-playlist';
 import s from './music.module.css';
 
 export interface TrackRow {
@@ -381,6 +386,8 @@ export function TrackList({
   onAnotherCopy?: (index: number) => void;
   /** one of your playlists: move a row from one place to another */
   onMove?: (from: number, to: number) => void;
+  /** a page with a bar of its own for the ticked songs. without one the list
+   *  has it */
   selection?: TrackSelection;
 }) {
   // a friend's songs have no heart and join no playlist of yours
@@ -390,6 +397,8 @@ export function TrackList({
     [given, visiting],
   );
   const { count, more, end } = useStretch(rows.length);
+  const own = useSongSelection(useMemo(() => rows.map((r) => r.key), [rows]));
+  const ticks = selection ?? own;
   const player = usePlayer('now-playing');
   const queryClient = useQueryClient();
   const playingId = player.item?.type === 'track' ? player.item.id : null;
@@ -494,7 +503,7 @@ export function TrackList({
       onRequest: !playable || row.missing ? (row.onMissingAction ?? row.onRequest) : undefined,
       requestLabel: row.requestLabel,
       extraActions: [
-        ...(selection ? [{ label: 'Select', onSelect: () => selection.toggle(row.key) }] : []),
+        { label: 'Select', onSelect: () => ticks.toggle(row.key) },
         ...(onAnotherCopy && id
           ? [{ label: 'Get another copy', onSelect: () => onAnotherCopy(index) }]
           : []),
@@ -543,13 +552,17 @@ export function TrackList({
     drop: (i) => now.current.drop(i),
   }));
 
-  return (
+  const ticked = own.picking && !selection ? rows.filter((r) => own.picked.has(r.key)) : [];
+  const items = ticked.filter(plays).map(rowItem);
+  const songs = ticked.flatMap((r) => (plays(r) ? (r.song ?? songFromItem(rowItem(r)) ?? []) : []));
+
+  const list = (
     <div
       className={s.tracks}
       data-art={showArt ? 'true' : undefined}
       data-album={showAlbum ? 'true' : undefined}
       data-end={rows.some((r) => r.end) ? 'true' : undefined}
-      data-picking={selection?.picking ? 'true' : undefined}
+      data-picking={ticks.picking ? 'true' : undefined}
       role="list"
       aria-label={label}
     >
@@ -577,13 +590,71 @@ export function TrackList({
                   : 'before'
                 : undefined
             }
-            onTick={selection?.toggle}
-            picked={selection?.picked.has(row.key) ?? false}
-            picking={selection?.picking ?? false}
+            onTick={ticks.toggle}
+            picked={ticks.picked.has(row.key)}
+            picking={ticks.picking}
           />
         );
       })}
       {more ? <div ref={end} className={s.trackMore} aria-hidden="true" /> : null}
     </div>
+  );
+  if (selection || !own.picking) return list;
+  return (
+    <>
+      {list}
+      <div className={s.plSelecting}>
+        <SelectionBar
+          count={ticked.length}
+          allPicked={own.allPicked}
+          onToggleAll={own.toggleAll}
+          onClear={own.clear}
+          actions={[
+            {
+              label: 'Play',
+              disabled: !items.length,
+              run: () => {
+                playItems(items);
+                own.clear();
+              },
+            },
+            ...(hasActivePlayback
+              ? [
+                  {
+                    label: 'Play next',
+                    disabled: !items.length,
+                    run: () => {
+                      getEngine().playNext(items);
+                      notify(`${songCount(items.length)} up next`);
+                      own.clear();
+                    },
+                  },
+                ]
+              : []),
+            {
+              label: 'Add to queue',
+              disabled: !items.length,
+              run: () => {
+                getEngine().append(items);
+                notify(`${songCount(items.length)} added to the queue`);
+                own.clear();
+              },
+            },
+            ...(visiting
+              ? []
+              : [
+                  {
+                    label: 'Add to playlist',
+                    disabled: !songs.length,
+                    run: () => {
+                      openAddToPlaylist(songs);
+                      own.clear();
+                    },
+                  },
+                ]),
+          ]}
+        />
+      </div>
+    </>
   );
 }

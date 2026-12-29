@@ -2388,6 +2388,22 @@ def artist_top_tracks(artist_id):
     return jsonify({"success": True, "tracks": rows})
 
 
+@bp.route("/api/player/music/artist/<int:artist_id>/playlists", methods=["GET"])
+@device_playback
+@requires("music.access")
+def artist_on_playlists(artist_id):
+    """which of this profile's playlists have songs this artist is on"""
+    from core.player.album_more import playlists_with_artist
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        rows = playlists_with_artist(get_database(), artist_id, pid)
+    except Exception:  # noqa: BLE001
+        return _failed("artist playlists", "Couldn't look through your playlists.")
+    return jsonify({"success": True, "playlists": rows})
+
+
 def _ids_arg(name, cap):
     """?name=1,2,3 as ids, the junk left out"""
     return [int(x) for x in str(request.args.get(name) or "").split(",") if x.strip().isdigit()][:cap]

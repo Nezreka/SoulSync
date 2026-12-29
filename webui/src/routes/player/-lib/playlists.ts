@@ -5,10 +5,17 @@
  */
 
 import type { PlayItem } from '../-engine/types';
-import type { PlaylistDetail, PlaylistSong, PlaylistSummary, SongRef } from '../-player.api';
+import type {
+  AlbumMorePlaylist,
+  PlaylistDetail,
+  PlaylistSong,
+  PlaylistSummary,
+  SongRef,
+} from '../-player.api';
+import type { RailCard } from './rails';
 
 import { apartSongId } from './apart-songs';
-import { albumArtwork, remoteImage } from './images';
+import { albumArtwork, libraryThumb, remoteImage } from './images';
 import { friendSongId } from './merged-friends';
 import { missingItemId } from './missing-songs';
 
@@ -111,6 +118,18 @@ export function sortSongs(
     length: (a, b) => a.duration_ms - b.duration_ms,
   };
   return [...songs].sort(by[sort]);
+}
+
+/** a playlist under an album or an artist, with how much of it is theirs */
+export function playlistHoldsCard(p: AlbumMorePlaylist): RailCard {
+  return {
+    key: `on-${p.id}`,
+    title: p.name,
+    subtitle: songCount(p.matched_tracks),
+    art: libraryThumb(p.image_url) ?? remoteImage(p.image_url) ?? remoteImage(p.cover_tiles?.[0]),
+    href: `/player/music/playlist/${p.id}`,
+    shape: 'square',
+  };
 }
 
 /** a playlist song as the routes take it */

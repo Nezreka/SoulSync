@@ -261,3 +261,37 @@ def test_album_more_leaves_out_request_lists_and_reads_playlists_in_one_query(tm
     out = album_more.featured_on_playlists(db, 10, 1)
     assert sorted(p["name"] for p in out) == ["Drive", "Party"]
     assert sum("mirrored_playlist_tracks" in s for s in seen) == 1
+
+
+def test_an_artists_playlists_know_guests_and_other_spellings(tmp_path):
+    """the artist's page lists the playlists they're on: as a guest and under
+    another spelling too, not an act whose name only contains theirs, not a
+    request list, and nobody else's"""
+    db = MusicDatabase(str(tmp_path / "onlists.db"))
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'Beyoncé', 'Beyoncé')")
+        conn.execute("INSERT INTO lib2_artists (id, name, sort_name, canonical_artist_id)"
+                     " VALUES (2, 'Queen Bey', 'Queen Bey', 1)")
+        conn.commit()
+
+    def playlist(name, artists, profile=1, **more):
+        pk = db.mirror_playlist(source="file", source_playlist_id=name, name=name, profile_id=profile, tracks=[
+            {"track_name": f"{name} {n}", "artist_name": a, "source_track_id": f"{name}{n}"}
+            for n, a in enumerate(artists)])
+        if more:
+            with db._get_connection() as conn:
+                conn.execute("UPDATE mirrored_playlists SET is_request_list = 1 WHERE id = ?", (pk,))
+                conn.commit()
+        return pk
+
+    party = playlist("Party", ["Beyonce", "JAY-Z feat. Beyoncé", "Somebody"])
+    drive = playlist("Drive", ["Queen Bey"])
+    playlist("Tribute", ["Beyoncé Tribute Band"])
+    playlist("Asked", ["Beyoncé"], asked=True)
+    kids = playlist("Theirs", ["Beyoncé"], profile=2)
+
+    for artist in (1, 2):
+        got = album_more.playlists_with_artist(db, artist, 1)
+        assert [(p["id"], p["name"], p["matched_tracks"]) for p in got] == [(party, "Party", 2), (drive, "Drive", 1)]
+    assert [p["id"] for p in album_more.playlists_with_artist(db, 1, 2)] == [kids]
+    assert album_more.playlists_with_artist(db, 77, 1) == []

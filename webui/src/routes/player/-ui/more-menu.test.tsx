@@ -113,6 +113,7 @@ describe('the More menu', () => {
       'Info',
       "Don't learn my taste from this",
       'Report an issue',
+      'Select',
     ]);
     expect(document.activeElement).toBe(items[0]);
   });
