@@ -6,7 +6,6 @@ Exposes:
 - Album Liner Notes & Music Person Credits (MusicBrainz relationships)
 - Road Trip playlist generation from Google Maps directions URLs
 - Deterministic local typographic playlist cover templates
-- Per-profile collapsible playlist folders
 - Non-downloading Catalog Favorites & Pre-Release Wait countdowns
 """
 
@@ -29,13 +28,6 @@ from core.music_bookmarks import (
 )
 from core.permissions import requires
 from core.playlists.cover_templates import STYLES, generate_template_cover
-from core.playlists.folders import (
-    assign_playlist,
-    create_folder,
-    delete_folder,
-    list_folders,
-    update_folder,
-)
 from core.player.playlists import _facts as song_facts
 from core.playlists.road_trip import build_road_trip_playlist
 from core.profile_context import admin_only, get_current_profile_id
@@ -222,95 +214,6 @@ def post_cover_template():
     raw = generate_template_cover(title, subtitle=subtitle, style=style, size=512, output_format="WEBP")
     data_url = "data:image/webp;base64," + base64.b64encode(raw).decode("ascii")
     return jsonify({"style": style, "styles": list(STYLES), "data_url": data_url})
-
-
-# ── Collapsible Playlist Folders ─────────────────────────────────────────────
-
-@bp.route("/api/player/music/playlist-folders", methods=["GET"])
-@requires("music.access")
-def api_list_folders():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"folders": []})
-    return jsonify(list_folders(_player_db(), pid))
-
-
-@bp.route("/api/player/music/playlist-folders", methods=["POST"])
-@requires("music.access")
-def api_create_folder():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    try:
-        folder = create_folder(
-            _player_db(),
-            pid,
-            str(body.get("name") or ""),
-            parent_id=body.get("parent_id"),
-        )
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify({"folder": folder}), 201
-
-
-@bp.route("/api/player/music/playlist-folders/<int:folder_id>", methods=["PATCH"])
-@requires("music.access")
-def api_update_folder(folder_id: int):
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    try:
-        folder = update_folder(
-            _player_db(),
-            pid,
-            folder_id,
-            name=body["name"] if "name" in body else None,
-            collapsed=bool(body["collapsed"]) if "collapsed" in body else None,
-            sort_order=int(body["sort_order"]) if "sort_order" in body else None,
-            parent_id=body["parent_id"] if "parent_id" in body else ...,
-        )
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    if folder is None:
-        return jsonify({"error": "Folder not found"}), 404
-    return jsonify({"folder": folder})
-
-
-@bp.route("/api/player/music/playlist-folders/<int:folder_id>", methods=["DELETE"])
-@requires("music.access")
-def api_delete_folder(folder_id: int):
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    if not delete_folder(_player_db(), pid, folder_id):
-        return jsonify({"error": "Folder not found"}), 404
-    return jsonify({"ok": True})
-
-
-@bp.route("/api/player/music/playlist-folders/assign", methods=["PUT"])
-@requires("music.access")
-def api_assign_folder_item():
-    pid = get_current_profile_id()
-    if pid is None:
-        return jsonify({"error": "Pick a profile first"}), 400
-    body = request.get_json(silent=True) or {}
-    playlist_key = str(body.get("playlist_key") or "")
-    folder_id = body.get("folder_id")
-    try:
-        ok = assign_playlist(
-            _player_db(),
-            pid,
-            playlist_key,
-            int(folder_id) if folder_id is not None else None,
-            sort_order=int(body.get("sort_order") or 0),
-        )
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    if not ok:
-        return jsonify({"error": "Folder not found"}), 404
-    return jsonify({"ok": True})
 
 
 # ── Non-Downloading Catalog Favorites & Release Waits ────────────────────────

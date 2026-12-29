@@ -2,17 +2,19 @@
  *  and pinning it from ⋯, a right click or a long press */
 
 import { PinIcon, PinMark, type ShelfDragProps } from '@/features/playlists/shelf-drag';
+import { currentPlace } from '@/platform/place';
 
 import type { PlaylistSummary } from '../../-player.api';
 
 import { songCount, sourceName } from '../../-lib/playlists';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
-import { BackIcon, ChevronIcon } from '../icons';
+import { BackIcon, ChevronIcon, FolderIcon } from '../icons';
 import { CardPlay, PlayerLink, styles as k } from '../kit';
 import { longPress } from '../long-press';
 import { notify } from '../notice';
 import { usePlayCard } from '../playback/play-card';
 import { PlaylistCover } from './playlist-cover';
+import { putInFolder } from './playlist-folders';
 import { usePlaylistOrder } from './playlist-order';
 
 export function PlaylistCard({
@@ -58,6 +60,15 @@ export function PlaylistCard({
               icon: <PinIcon on={Boolean(playlist.pinned)} />,
               onSelect: () => void order.pin(playlist),
             },
+            ...(currentPlace()
+              ? []
+              : [
+                  {
+                    label: playlist.folder_id ? 'Move to another folder' : 'Put in a folder',
+                    icon: <FolderIcon />,
+                    onSelect: () => putInFolder(playlist),
+                  },
+                ]),
           ]),
       ...(onEarlier ? [{ label: 'Move earlier', icon: <BackIcon />, onSelect: onEarlier }] : []),
       ...(onLater ? [{ label: 'Move later', icon: <ChevronIcon />, onSelect: onLater }] : []),

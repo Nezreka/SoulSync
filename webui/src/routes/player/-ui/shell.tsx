@@ -43,6 +43,7 @@ import { ItemInfoHost } from './item-info';
 import { ManagerLink } from './manager-link';
 import { AddToPlaylistHost } from './music/add-to-playlist';
 import { PicardHost } from './music/picard-sheet';
+import { FolderHost } from './music/playlist-folders';
 import { AdventureHost } from './music/sonic-adventure';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
@@ -646,6 +647,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <OtherBrowserHost />
       <ShareLinkHost />
       <PicardHost />
+      <FolderHost />
       <RatePromptHost />
       <RateSheetHost />
       <ContextMenuHost />

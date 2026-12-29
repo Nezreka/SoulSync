@@ -2129,6 +2129,63 @@ def player_order_playlists():
     return jsonify({"success": True, "placed": placed})
 
 
+@bp.route("/api/player/playlists/folders", methods=["POST"])
+@bp.route("/api/player/playlists/folders/<int:folder_id>", methods=["PATCH", "DELETE"])
+@device_playback
+@requires("music.access")
+def player_playlist_folders(folder_id=None):
+    """a folder on this profile's shelf. POST ``{"name", "parent_id"}`` makes
+    one, PATCH takes the same to rename or move it, DELETE takes it away and
+    leaves what's in it where the folder was. the playlists list has them all"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.playlists import folders
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    given = {k: body[k] for k in ("name", "parent_id") if k in body}
+    try:
+        if folder_id is None:
+            return jsonify({"success": True, "folder": folders.create(
+                get_database(), pid, body.get("name"), body.get("parent_id"))})
+        if request.method == "DELETE":
+            done = folders.remove(get_database(), pid, folder_id)
+            answer = {"success": True}
+        else:
+            done = folders.change(get_database(), pid, folder_id, **given)
+            answer = {"success": True, "folder": done}
+    except folders.FolderError as e:
+        return _bad(str(e))
+    except Exception:  # noqa: BLE001
+        return _failed("playlist folder", "Couldn't save that folder.")
+    if not done:
+        return jsonify({"success": False, "error": "not_found", "message": "That folder is gone."}), 404
+    return jsonify(answer)
+
+
+@bp.route("/api/player/playlists/<int:playlist_id>/folder", methods=["PUT"])
+@device_playback
+@requires("music.access")
+def player_playlist_into_folder(playlist_id):
+    """put a playlist in a folder: ``{"folder_id": 3}``, or null to take it out"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "folder_id" not in body:
+        return _bad("Say which folder.")
+    from core.playlists import folders
+    try:
+        done = folders.put(get_database(), pid, playlist_id, body["folder_id"])
+    except folders.FolderError as e:
+        return _bad(str(e))
+    except Exception:  # noqa: BLE001
+        return _failed("playlist folder", "Couldn't move that playlist.")
+    if done is None:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, **done})
+
+
 @bp.route("/api/player/playlists/<int:playlist_id>", methods=["GET"])
 @device_playback
 @requires("music.access")

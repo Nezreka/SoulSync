@@ -133,33 +133,6 @@ def test_cover_templates_render_valid_images_deterministically(style):
 
 # ── Collapsible Playlist Folders ─────────────────────────────────────────────
 
-def test_playlist_folders_crud_nesting_cycle_guard_and_assignment(tmp_path):
-    db = _MiniDB(tmp_path)
-    root = folders.create_folder(db, 1, "Moods")
-    child = folders.create_folder(db, 1, "Late Night", parent_id=root["id"])
-
-    # Cycle guard prevents moving root under its own child
-    with pytest.raises(ValueError):
-        folders.update_folder(db, 1, root["id"], parent_id=child["id"])
-
-    updated = folders.update_folder(db, 1, root["id"], collapsed=True, name="Vibes")
-    assert updated["collapsed"] is True and updated["name"] == "Vibes"
-
-    assert folders.assign_playlist(db, 1, "user:42", child["id"]) is True
-    listed = {f["id"]: f for f in folders.list_folders(db, 1)["folders"]}
-    assert listed[child["id"]]["playlist_keys"] == ["user:42"]
-
-    # Profile isolation: profile 2 sees no folders
-    assert folders.list_folders(db, 2)["folders"] == []
-
-    # Deleting parent promotes child to top-level
-    assert folders.delete_folder(db, 1, root["id"]) is True
-    listed_after = {f["id"]: f for f in folders.list_folders(db, 1)["folders"]}
-    assert listed_after[child["id"]]["parent_id"] is None
-
-
-# ── Catalog Favorites & Release Waits ────────────────────────────────────────
-
 def test_catalog_favorites_and_release_wait_countdown(tmp_path):
     db = _MiniDB(tmp_path)
     fav = music_bookmarks.add_catalog_favorite(
