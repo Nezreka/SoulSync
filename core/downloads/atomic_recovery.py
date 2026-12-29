@@ -435,6 +435,34 @@ def recover_orphan_staging(transfer_dirs: Iterable[str], *,
     return stats
 
 
+def _published_to(staged: str, exists) -> Optional[str]:
+    """where a staged file went, None while it's still there or went nowhere."""
+    parts = _publish.split_staged_path(staged)
+    if not parts or exists(staged):
+        return None
+    final = os.path.join(parts[0], parts[2])
+    return final if exists(final) else None
+
+
+def _repair_file_rows(conn, exists) -> int:
+    """the library's own row of a song whose publish was cut off between the
+    move and the row (#3142). it kept naming the staged file, so a song that
+    was there showed as missing. not when another row names the file already:
+    a scan was quicker."""
+    from core.library2.track_files import repoint_file_path
+    moved = 0
+    try:
+        for (staged,) in conn.execute(
+                "SELECT DISTINCT path FROM lib2_track_files WHERE instr(path, ?) > 0"
+                " AND COALESCE(file_state, 'active') <> 'deleted'", (_publish.STAGING_DIRNAME,)).fetchall():
+            final = _published_to(staged, exists)
+            if final and conn.execute("SELECT 1 FROM lib2_track_files WHERE path = ? LIMIT 1", (final,)).fetchone() is None:
+                moved += repoint_file_path(conn, staged, final)
+    except Exception as exc:  # noqa: BLE001 - no Library v2 yet: nothing to repair
+        logger.debug("[Atomic Repair] could not read the file rows: %s", exc)
+    return moved
+
+
 def repair_staged_path_records(db, *, exists=os.path.exists) -> Dict[str, int]:
     """One-time repair: point records that still name a staging path at the library.
 
@@ -459,6 +487,9 @@ def repair_staged_path_records(db, *, exists=os.path.exists) -> Dict[str, int]:
         return fixed
     try:
         cur = conn.cursor()
+        moved = _repair_file_rows(conn, exists)
+        if moved:
+            fixed["lib2_track_files"] = moved
         for table in _PATH_RECORD_TABLES:
             try:
                 cur.execute(f"SELECT DISTINCT file_path FROM {table} "
@@ -469,12 +500,8 @@ def repair_staged_path_records(db, *, exists=os.path.exists) -> Dict[str, int]:
                 continue
             count = 0
             for staged in staged_paths:
-                parts = _publish.split_staged_path(staged)
-                if not parts or exists(staged):
-                    continue
-                transfer_dir, _root, rel = parts
-                final = os.path.join(transfer_dir, rel)
-                if not exists(final):
+                final = _published_to(staged, exists)
+                if not final:
                     continue
                 cur.execute(f"UPDATE {table} SET file_path = ? WHERE file_path = ?",
                             (final, staged))

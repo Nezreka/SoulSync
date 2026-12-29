@@ -56,9 +56,32 @@ jobs:
     with:
       ref: ${{ needs.commit.outputs.sha }}
 
+  # dev is made of branches that were each green alone. this is them together
+  webui:
+    needs: commit
+    if: needs.commit.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.commit.outputs.sha }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - name: Check and build the web app
+        working-directory: webui
+        run: npm ci && npm run check && npm run build
+
   # only after every test passed
   image:
-    needs: [commit, python]
+    needs: [commit, python, webui]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -93,6 +116,22 @@ jobs:
         run: |
           echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # the same layers the push below uses, so this costs the start and little else
+      - name: Build the image for this machine
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          pull: true
+          cache-from: type=gha
+          build-args: |
+            COMMIT_SHA=${{ needs.commit.outputs.sha }}
+          tags: soulsync:smoke
+
+      - name: Start it and look at its pages
+        run: bash .github/scripts/smoke-image.sh soulsync:smoke
 
       - name: Build and push to GHCR
         uses: docker/build-push-action@v7
