@@ -246,8 +246,8 @@ def for_batch(db: Any, owner: Any, *, ref: Any = None, name: Any = None, source:
             return None
         return Batch(db, owner, playlist_for(db, owner, ref, name=name, source=source) if on else None)
     except Exception as exc:  # noqa: BLE001 - downloads go on as they always did
-        # no traceback: whoever keeps the record would keep the run's search results too
-        logger.error("couldn't look for playlists kept out of the library: %r", exc)
+        # its words alone: whoever keeps the error itself keeps the run's search results
+        logger.error(f"couldn't look for playlists kept out of the library: {exc!r}")
         return None
 
 
