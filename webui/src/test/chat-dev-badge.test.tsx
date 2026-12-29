@@ -76,8 +76,14 @@ describe('sidebar groups', () => {
 
   it('the lead group renders first', () => {
     const page = readFileSync(resolve(process.cwd(), 'src/routes/chat/-ui/chat-page.tsx'), 'utf8');
-    expect(page.indexOf('👑 Lead Developer')).toBeGreaterThan(-1);
-    expect(page.indexOf('👑 Lead Developer')).toBeLessThan(page.indexOf('🛠️ Developer'));
-    expect(page.indexOf('🛠️ Developer')).toBeLessThan(page.indexOf('>You<'));
+    // the labels are catalog keys now; their English defaults carry the same words
+    const leads = page.indexOf('chat.page.groupLeads');
+    const devs = page.indexOf('chat.page.groupDevs');
+    const you = page.indexOf('chat.page.you', devs);
+    expect(leads).toBeGreaterThan(-1);
+    expect(leads).toBeLessThan(devs);
+    expect(devs).toBeLessThan(you);
+    expect(page).toContain("defaultValue: '👑 Lead Developer · {{count}}'");
+    expect(page).toContain("defaultValue: '🛠️ Developer · {{count}}'");
   });
 });

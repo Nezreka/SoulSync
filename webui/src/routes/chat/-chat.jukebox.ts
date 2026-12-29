@@ -6,6 +6,8 @@
  * clock, when the room's DJ moves it on, and what auto-DJ searches from.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface JbxTrack {
   id: string;
   ti: string;
@@ -141,11 +143,18 @@ export function fallbackQuery(title: string): string {
 
 /** what the panel says with nothing playing */
 export function idleMessage(st: JbxState): string {
-  if (st.queue.length) return 'Waiting for the next track…';
-  if (st.radio && !st.history.length) {
-    return 'Auto-DJ is on, but it needs a starting point: add one song and it takes over from there.';
+  if (st.queue.length) {
+    return i18nT('chat.jukebox.idleWaiting', { defaultValue: 'Waiting for the next track…' });
   }
-  return 'Nothing playing. Add a song above and get the room voting.';
+  if (st.radio && !st.history.length) {
+    return i18nT('chat.jukebox.idleRadio', {
+      defaultValue:
+        'Auto-DJ is on, but it needs a starting point: add one song and it takes over from there.',
+    });
+  }
+  return i18nT('chat.jukebox.idleEmpty', {
+    defaultValue: 'Nothing playing. Add a song above and get the room voting.',
+  });
 }
 
 export function fmtSecs(s: number | null): string {

@@ -6,6 +6,8 @@
  */
 import { useEffect, useRef } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { sizeText } from '../-chat.share';
 
 export interface ShareSheetData {
@@ -36,6 +38,7 @@ export function ChatShareSheet({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const confirmRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     confirmRef.current?.focus();
@@ -47,7 +50,11 @@ export function ChatShareSheet({
       className="chat-share-modal-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={offer ? 'Direct share' : 'Direct share offer'}
+      aria-label={
+        offer
+          ? t('chat.share.ariaOffer', { defaultValue: 'Direct share' })
+          : t('chat.share.ariaIncoming', { defaultValue: 'Direct share offer' })
+      }
       onClick={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
@@ -57,24 +64,35 @@ export function ChatShareSheet({
             <span className="chat-share-icon">{offer ? '⚡' : '🎁'}</span>
             <div>
               <div className="chat-share-heading">
-                {offer ? 'Direct P2P Share' : 'Direct Share Offer'}
+                {offer
+                  ? t('chat.share.headingOffer', { defaultValue: 'Direct P2P Share' })
+                  : t('chat.share.headingIncoming', { defaultValue: 'Direct Share Offer' })}
               </div>
               <div className="chat-share-sub">
                 {offer ? (
                   <>
-                    Offer your library files directly to{' '}
+                    {t('chat.share.subOfferPrefix', {
+                      defaultValue: 'Offer your library files directly to',
+                    })}{' '}
                     <span className="chat-share-target-user">@{data.who}</span>
                   </>
                 ) : (
                   <>
-                    <span className="chat-share-target-user">@{data.who}</span> is sharing their
-                    library copy with you!
+                    <span className="chat-share-target-user">@{data.who}</span>{' '}
+                    {t('chat.share.subIncomingSuffix', {
+                      defaultValue: 'is sharing their library copy with you!',
+                    })}
                   </>
                 )}
               </div>
             </div>
           </div>
-          <button type="button" className="chat-peer-close" title="Close (Esc)" onClick={onClose}>
+          <button
+            type="button"
+            className="chat-peer-close"
+            title={t('chat.share.closeHint', { defaultValue: 'Close (Esc)' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
@@ -112,7 +130,11 @@ export function ChatShareSheet({
                 {(data.type || 'album').toUpperCase()}
               </span>
               <span className="chat-share-pill">
-                {data.trackCount} {data.trackCount === 1 ? 'track' : 'tracks'}
+                {t('chat.share.trackCount', {
+                  count: data.trackCount,
+                  defaultValue_one: '{{count}} track',
+                  defaultValue_other: '{{count}} tracks',
+                })}
               </span>
               {data.totalSize ? (
                 <span className="chat-share-pill">{sizeText(data.totalSize)}</span>
@@ -122,7 +144,9 @@ export function ChatShareSheet({
           </div>
         </div>
         <div className="chat-share-tracklist-label">
-          {offer ? 'Tracks in your share:' : 'Offered tracks:'}
+          {offer
+            ? t('chat.share.listLabelOffer', { defaultValue: 'Tracks in your share:' })
+            : t('chat.share.listLabelIncoming', { defaultValue: 'Offered tracks:' })}
         </div>
         <div className="chat-share-tracklist">
           {data.tracks.map((t, i) => (
@@ -137,14 +161,19 @@ export function ChatShareSheet({
           {data.trackCount > data.tracks.length ? (
             <div className="chat-share-track-item">
               <span className="chat-share-track-name">
-                and {data.trackCount - data.tracks.length} more from the same folder
+                {t('chat.share.andMore', {
+                  defaultValue: 'and {{count}} more from the same folder',
+                  count: data.trackCount - data.tracks.length,
+                })}
               </span>
             </div>
           ) : null}
         </div>
         <div className="chat-share-modal-foot">
           <button type="button" className="chat-card-btn" onClick={onClose}>
-            {offer ? 'Cancel' : 'Decline'}
+            {offer
+              ? t('common.action.cancel', { defaultValue: 'Cancel' })
+              : t('chat.share.decline', { defaultValue: 'Decline' })}
           </button>
           <button
             ref={confirmRef}
@@ -155,11 +184,11 @@ export function ChatShareSheet({
           >
             {offer
               ? busy
-                ? 'Sending…'
-                : '🚀 Send Share Offer'
+                ? t('chat.share.sending', { defaultValue: 'Sending…' })
+                : t('chat.share.sendOffer', { defaultValue: '🚀 Send Share Offer' })
               : busy
-                ? 'Queueing…'
-                : '📥 Accept & Start Download'}
+                ? t('chat.share.queueing', { defaultValue: 'Queueing…' })
+                : t('chat.share.acceptDownload', { defaultValue: '📥 Accept & Start Download' })}
           </button>
         </div>
       </div>

@@ -300,7 +300,8 @@ def test_the_pre_join_probe_cannot_refire_on_every_render():
 
 def test_the_stage_has_its_own_volume_like_the_jukebox():
     stage = _fn(_UI, "Stage")
-    assert 'aria-label="Party volume"' in stage
+    # the label is a catalog key now; its English default is the old text
+    assert "chat.watch.volumeAria" in stage and "'Party volume'" in stage
     assert "v.current.volume =" in stage, "the element must honour the stored level on mount"
 
 

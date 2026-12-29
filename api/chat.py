@@ -29,8 +29,14 @@ from flask import Blueprint, g, jsonify, request
 
 from utils.logging_config import get_logger
 from core.permissions import requires
+from core.chat_i18n import text as _chat_text
 
 logger = get_logger("chat.api")
+
+
+def _err(key, fallback, **params):
+    """An API error in the request's language."""
+    return _chat_text("chat.server.errors." + key, fallback, **params)
 
 _MAX_MESSAGE_LEN = 1000
 # Preset chat avatars live at webui/static/avatar/1.png .. <AVATAR_COUNT>.png.
@@ -820,7 +826,7 @@ def create_blueprint() -> Blueprint:
             return _run_async(probe(), timeout=5)
         except Exception:
             return {"connected": False, "code": "slskd_unavailable",
-                    "error": "Cannot reach slskd. Check its connection before sending. Your draft is preserved."}
+                    "error": _err("reachSlskd", "Cannot reach slskd. Check its connection before sending. Your draft is preserved.")}
 
     @bp.before_request
     def require_soulseek_connection():
@@ -852,7 +858,7 @@ def create_blueprint() -> Blueprint:
     def arcade_bank_get():
         db = _db()
         if db is None:
-            return jsonify({"error": "Database unavailable"}), 503
+            return jsonify({"error": _err("databaseUnavailable", "Database unavailable")}), 503
         return jsonify(db.get_arcade_bank(int(getattr(g, "profile_id", 1) or 1)))
 
     @bp.route("/api/chat/arcade/bank", methods=["POST"])
@@ -863,14 +869,14 @@ def create_blueprint() -> Blueprint:
         is the one rule a bank like this can actually enforce."""
         db = _db()
         if db is None:
-            return jsonify({"error": "Database unavailable"}), 503
+            return jsonify({"error": _err("databaseUnavailable", "Database unavailable")}), 503
         data = request.json or {}
         try:
             delta = int(data.get("delta"))
         except (TypeError, ValueError, OverflowError):
-            return jsonify({"error": "delta must be a whole number"}), 400
+            return jsonify({"error": _err("deltaWholeNumber", "delta must be a whole number")}), 400
         if abs(delta) > _ARCADE_MAX_STAKE * 100:
-            return jsonify({"error": "Amount out of range"}), 400
+            return jsonify({"error": _err("amountOutOfRange", "Amount out of range")}), 400
         out = db.adjust_arcade_bank(int(getattr(g, "profile_id", 1) or 1), delta)
         if out.get("refused"):
             return jsonify(dict(out, error="Not enough in the bank")), 400
@@ -883,7 +889,7 @@ def create_blueprint() -> Blueprint:
         server-wide). The GIPHY key is never echoed back, only whether one
         is configured."""
         if not bool(getattr(g, "is_admin", True)):
-            return jsonify({"error": "Admin access required"}), 403
+            return jsonify({"error": _err("adminRequired", "Admin access required")}), 403
         def _cfg(key, default):
             try:
                 return _config_get(key, default)
@@ -913,9 +919,9 @@ def create_blueprint() -> Blueprint:
     @requires("chat.use")
     def chat_settings_set():
         if not bool(getattr(g, "is_admin", True)):
-            return jsonify({"error": "Admin access required"}), 403
+            return jsonify({"error": _err("adminRequired", "Admin access required")}), 403
         if _config_set is None:
-            return jsonify({"error": "settings backend not wired"}), 500
+            return jsonify({"error": _err("settingsNotWired", "settings backend not wired")}), 500
         body = request.get_json(silent=True) or {}
         old_room = _room_name()
         try:
@@ -950,7 +956,7 @@ def create_blueprint() -> Blueprint:
             _raw = str(body.get("badge") or "")
             _clean = _cc.badge_of({"bg": _raw}) or ""
             if _raw.strip() and not _clean:
-                return jsonify({"error": 'That badge can\'t be used — keep it short, plain text, and nothing staff-like ("admin", "dev"…) or profane.'}), 400
+                return jsonify({"error": _err("badgeRefused", 'That badge can\'t be used — keep it short, plain text, and nothing staff-like ("admin", "dev"…) or profane.')}), 400
             _config_set("soulseek.chat_badge", _clean)
         if "history_retention_days" in body:
             try:
@@ -1007,9 +1013,9 @@ def create_blueprint() -> Blueprint:
         can't be un-sent and live as long as slskd's room buffer."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         if not _can_send():
-            return jsonify({"error": "Chat sending is admin-only on this server"}), 403
+            return jsonify({"error": _err("sendAdminOnly", "Chat sending is admin-only on this server")}), 403
         from core import chat_codec
         body = request.get_json(silent=True) or {}
         target_user = str(body.get("target_user") or "").strip()
@@ -1018,20 +1024,20 @@ def create_blueprint() -> Blueprint:
             "k": chat_codec.react_key(target_user, target_text) if target_user else "",
             "e": body.get("e")}})
         if not react:
-            return jsonify({"error": "bad reaction"}), 400
+            return jsonify({"error": _err("badReaction", "bad reaction")}), 400
         wrapped = chat_codec.encode("", {"re": react})
         room = _resolve_room(body.get("room"))
         if room is None:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         try:
             if not _ensure_joined(client, room):
-                return jsonify({"error": "Could not join room '%s'" % room}), 502
+                return jsonify({"error": _err("joinRoom", "Could not join room '%s'" % room, room=room)}), 502
             ok = _run_async(client.send_room_message(room, wrapped))
         except Exception as e:
             logger.exception("chat: react send failed")
             return jsonify({"error": str(e)}), 502
         if not ok:
-            return jsonify({"error": "slskd rejected the reaction"}), 502
+            return jsonify({"error": _err("reactionRejected", "slskd rejected the reaction")}), 502
         return jsonify({"ok": True})
 
     @bp.route("/api/chat/user/<path:username>", methods=["GET"])
@@ -1041,7 +1047,7 @@ def create_blueprint() -> Blueprint:
         per field (peers can be offline / refuse info)."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         out = {"username": username}
         try:
             st = _run_async(client.get_user_status(username))
@@ -1077,14 +1083,14 @@ def create_blueprint() -> Blueprint:
     def chat_user_note_set(username):
         """Save the local, private note for a user ('' clears it)."""
         if not _can_use_shared_account():
-            return jsonify({"error": "Notes on the shared Soulseek account are the admin's"}), 403
+            return jsonify({"error": _err("notesAdminOnly", "Notes on the shared Soulseek account are the admin's")}), 403
         db = _db()
         if db is None:
-            return jsonify({"error": "database unavailable"}), 503
+            return jsonify({"error": _err("databaseUnavailableLower", "database unavailable")}), 503
         payload = request.get_json(silent=True) or {}
         note = str(payload.get("note") or "")[:2000]
         if not db.set_chat_user_note(username, note):
-            return jsonify({"error": "could not save note"}), 500
+            return jsonify({"error": _err("saveNoteFailed", "could not save note")}), 500
         return jsonify({"ok": True, "note": note.strip()})
 
     @bp.route("/api/chat/user/<path:username>/shares", methods=["GET"])
@@ -1095,7 +1101,7 @@ def create_blueprint() -> Blueprint:
         files and nobody needs them all at once."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         try:
             dirs = _run_async(client.browse_user_shares(username))
         except Exception as e:
@@ -1105,9 +1111,9 @@ def create_blueprint() -> Blueprint:
             # Not necessarily "offline": most browse failures are slskd being
             # unable to open a direct/indirect peer connection (NAT/firewall).
             # Retries often succeed once the route is warmed up.
-            return jsonify({"error": "Couldn't connect to %s — they may be "
+            return jsonify({"error": _err("connectFailed", "Couldn't connect to %s — they may be "
                             "offline, or their client couldn't accept a "
-                            "connection. Trying again often works." % username,
+                            "connection. Trying again often works." % username, user=username),
                             "retryable": True}), 502
         return jsonify({"username": username, "directories": dirs})
 
@@ -1117,17 +1123,17 @@ def create_blueprint() -> Blueprint:
         """One directory of a peer's share: [{filename, size}]."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         directory = str(request.args.get("dir") or "").strip()
         if not directory:
-            return jsonify({"error": "dir required"}), 400
+            return jsonify({"error": _err("dirRequired", "dir required")}), 400
         try:
             files = _run_async(client.browse_user_directory(username, directory))
         except Exception as e:
             logger.exception("chat: directory browse failed for %r", username)
             return jsonify({"error": str(e)}), 502
         if files is None:
-            return jsonify({"error": "Could not read that folder"}), 502
+            return jsonify({"error": _err("readFolderFailed", "Could not read that folder")}), 502
         out = []
         for f in files:
             if isinstance(f, dict) and f.get("filename"):
@@ -1146,15 +1152,15 @@ def create_blueprint() -> Blueprint:
         grab). Gated on the profile's download permission."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         if not (bool(getattr(g, "is_admin", True)) or bool(getattr(g, "can_download", True))):
-            return jsonify({"error": "Your profile can't start downloads"}), 403
+            return jsonify({"error": _err("profileCannotDownload", "Your profile can't start downloads")}), 403
         from core.permissions import can, enforcing, refusal
         if enforcing() and not can(None, "music.get", "download"):
             return refusal("music.get")
         files = (request.get_json(silent=True) or {}).get("files")
         if not isinstance(files, list) or not files:
-            return jsonify({"error": "files required"}), 400
+            return jsonify({"error": _err("filesRequired", "files required")}), 400
         files = files[:100]   # one click, one sane batch
         queued = 0
         for f in files:
@@ -1171,7 +1177,7 @@ def create_blueprint() -> Blueprint:
                 logger.debug("chat: enqueue failed for %r from %r",
                              f.get("filename"), username, exc_info=True)
         if not queued:
-            return jsonify({"error": "slskd accepted none of the files"}), 502
+            return jsonify({"error": _err("filesAcceptedNone", "slskd accepted none of the files")}), 502
         return jsonify({"ok": True, "queued": queued, "failed": len(files) - queued})
 
     @bp.route("/api/chat/gifs", methods=["GET"])
@@ -1186,11 +1192,11 @@ def create_blueprint() -> Blueprint:
         except Exception:
             key = ""
         if not key:
-            return jsonify({"error": "No GIPHY API key — add soulseek.chat_giphy_key "
-                                     "(free at developers.giphy.com) to enable GIF search"}), 503
+            return jsonify({"error": _err("giphyKeyMissing", "No GIPHY API key — add soulseek.chat_giphy_key "
+                                     "(free at developers.giphy.com) to enable GIF search")}), 503
         q = str(request.args.get("q") or "").strip()[:100]
         if not q:
-            return jsonify({"error": "empty query"}), 400
+            return jsonify({"error": _err("emptyQuery", "empty query")}), 400
         try:
             data = _gif_fetch("https://api.giphy.com/v1/gifs/search", {
                 "q": q, "api_key": key, "limit": 24, "rating": "pg-13",
@@ -1249,11 +1255,11 @@ def create_blueprint() -> Blueprint:
         """Look up local library files matching a Wanted/ISO card, computing the
         relative share filenames for Soulseek P2P direct sharing."""
         if not _can_send():
-            return jsonify({"error": "Sending is disabled for this profile"}), 403
+            return jsonify({"error": _err("sendingDisabled", "Sending is disabled for this profile")}), 403
 
         db = _db()
         if db is None:
-            return jsonify({"ok": False, "error": "Database is unavailable"}), 503
+            return jsonify({"ok": False, "error": _err("databaseIsUnavailable", "Database is unavailable")}), 503
 
         payload = request.get_json(silent=True) or {}
         title = str(payload.get("title") or "").strip()
@@ -1262,7 +1268,7 @@ def create_blueprint() -> Blueprint:
         req_type = str(payload.get("type") or "album").strip().lower()
 
         if not title and not artist:
-            return jsonify({"ok": False, "error": "Title or artist required"}), 400
+            return jsonify({"ok": False, "error": _err("titleOrArtistRequired", "Title or artist required")}), 400
 
         # Try to resolve configured slskd share directories
         share_dirs = []
@@ -1455,14 +1461,14 @@ def create_blueprint() -> Blueprint:
         user's filepost API key (Settings → chat cog); size-capped at 50MB
         (filepost free tier). Same gate as talking — this SENDS content."""
         if not _can_send():
-            return jsonify({"error": "Sending is disabled for this profile"}), 403
+            return jsonify({"error": _err("sendingDisabled", "Sending is disabled for this profile")}), 403
         try:
             api_key = str(_config_get("soulseek.chat_filepost_key", "") or "").strip()
         except Exception:
             api_key = ""
         if not api_key:
-            return jsonify({"error": "No filepost.dev API key configured "
-                                     "(chat settings cog)"}), 503
+            return jsonify({"error": _err("filepostKeyMissing", "No filepost.dev API key configured "
+                                     "(chat settings cog)")}), 503
 
         max_bytes = 50 * 1024 * 1024
         name = None
@@ -1474,8 +1480,8 @@ def create_blueprint() -> Blueprint:
             # over the file size, never under), so this rejects before any
             # bytes stream to filepost or hang the worker.
             if (request.content_length or 0) > max_bytes + 1024 * 1024:
-                return jsonify({"error": "File is too big — filepost.dev caps "
-                                         "uploads at 50 MB"}), 413
+                return jsonify({"error": _err("fileTooBig", "File is too big — filepost.dev caps "
+                                         "uploads at 50 MB")}), 413
             fs = request.files["file"]
             name = str(fs.filename or "file")[:200]
             stream = fs.stream
@@ -1483,19 +1489,19 @@ def create_blueprint() -> Blueprint:
             body = request.get_json(silent=True) or {}
             track_id = body.get("track_id")
             if not track_id:
-                return jsonify({"error": "No file or track_id given"}), 400
+                return jsonify({"error": _err("noFileOrTrack", "No file or track_id given")}), 400
             db = _db()
             path = _resolve_track_path(db, track_id) if db is not None else None
             if not path:
-                return jsonify({"error": "Can't reach that track's file — it's "
+                return jsonify({"error": _err("trackFileUnreachable", "Can't reach that track's file — it's "
                                          "stored at your media server's path. Add "
                                          "where SoulSync sees your music under "
-                                         "Settings → Library → Music Paths."}), 404
+                                         "Settings → Library → Music Paths.")}), 404
             import os as _os
             size = _os.path.getsize(path)
             if size > max_bytes:
-                return jsonify({"error": "File is %.0f MB — filepost.dev caps "
-                                         "uploads at 50 MB" % (size / 1048576)}), 413
+                return jsonify({"error": _err("fileTooBigSize", "File is %.0f MB — filepost.dev caps "
+                                         "uploads at 50 MB" % (size / 1048576), mb="%.0f" % (size / 1048576))}), 413
             name = _os.path.basename(path)
             stream = open(path, "rb")
 
@@ -1507,7 +1513,7 @@ def create_blueprint() -> Blueprint:
             result = _filepost_upload(api_key, name, stream, expiry or None)
         except Exception as e:
             logger.exception("chat: filepost upload failed")
-            return jsonify({"error": "Upload failed: %s" % e}), 502
+            return jsonify({"error": _err("uploadFailed", "Upload failed: %s" % e, error=e)}), 502
         finally:
             try:
                 if stream is not None and hasattr(stream, "close"):
@@ -1520,7 +1526,7 @@ def create_blueprint() -> Blueprint:
             if not url and isinstance(result.get("file"), dict):
                 url = result["file"].get("url")
         if not url:
-            return jsonify({"error": "filepost.dev returned no URL"}), 502
+            return jsonify({"error": _err("filepostNoUrl", "filepost.dev returned no URL")}), 502
         import mimetypes as _mt
         mime = _mt.guess_type(name)[0] or ""
         return jsonify({"ok": True, "url": url, "name": name,
@@ -1536,18 +1542,18 @@ def create_blueprint() -> Blueprint:
         Admin-only: it writes a file into your library's intake folder."""
         import os as _os
         if not bool(getattr(g, "is_admin", True)):
-            return jsonify({"error": "Saving to the library is admin-only"}), 403
+            return jsonify({"error": _err("saveAdminOnly", "Saving to the library is admin-only")}), 403
         body = request.get_json(silent=True) or {}
         url = str(body.get("url") or "").strip()
         name = _os.path.basename(str(body.get("name") or "").strip())
         mime = str(body.get("mime") or "").lower()
 
         if not _is_safe_filepost_url(url):
-            return jsonify({"error": "Only filepost.dev links can be saved"}), 400
+            return jsonify({"error": _err("onlyFilepostLinks", "Only filepost.dev links can be saved")}), 400
         is_audio = mime.startswith("audio/") or name.lower().endswith(_AUDIO_EXTS)
         if not is_audio:
-            return jsonify({"error": "Only audio files can be saved to your "
-                                     "library right now"}), 400
+            return jsonify({"error": _err("onlyAudioFiles", "Only audio files can be saved to your "
+                                     "library right now")}), 400
         if not name or name in (".", ".."):
             name = "shared-track"
             for ext in _AUDIO_EXTS:
@@ -1562,12 +1568,12 @@ def create_blueprint() -> Blueprint:
             _os.makedirs(staging, exist_ok=True)
         except Exception as e:
             logger.exception("chat: staging dir unavailable")
-            return jsonify({"error": "Couldn't reach the import staging folder: %s" % e}), 500
+            return jsonify({"error": _err("stagingUnreachable", "Couldn't reach the import staging folder: %s" % e, error=e)}), 500
 
         dest = _os.path.join(staging, name)
         if _os.path.exists(dest):
-            return jsonify({"error": "A file named %r is already waiting to "
-                                     "import" % name}), 409
+            return jsonify({"error": _err("fileWaiting", "A file named %r is already waiting to "
+                                     "import" % name, name=repr(name))}), 409
 
         # 60MB ceiling — a little above the 50MB filepost upload cap, room for
         # the encoding overhead a re-hosted file can carry.
@@ -1576,7 +1582,7 @@ def create_blueprint() -> Blueprint:
             got = _fetch_url_to_file(url, dest, max_bytes)
         except Exception as e:
             logger.warning("chat: library import fetch failed: %s", e)
-            return jsonify({"error": "Couldn't fetch that file (%s)" % e}), 502
+            return jsonify({"error": _err("fetchFailed", "Couldn't fetch that file (%s)" % e, error=e)}), 502
 
         auto = bool(_config_get("auto_import.enabled", False))
         logger.info("chat: saved shared file to staging (%s, %d bytes, auto=%s)",
@@ -1604,7 +1610,7 @@ def create_blueprint() -> Blueprint:
         filters client-side."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         import time as _time
         now = _time.time()
         if _AVAILABLE["rooms"] is None or now - _AVAILABLE["at"] > 300:
@@ -1632,23 +1638,23 @@ def create_blueprint() -> Blueprint:
         """Admin joins a public room: persisted to config (slskd forgets rooms
         on restart; the hydrate re-joins on demand) + joined now."""
         if not bool(getattr(g, "is_admin", True)):
-            return jsonify({"error": "Only the admin can join rooms — the app is one "
-                                     "shared Soulseek account"}), 403
+            return jsonify({"error": _err("joinRoomsAdminOnly", "Only the admin can join rooms — the app is one "
+                                     "shared Soulseek account")}), 403
         if _config_set is None:
-            return jsonify({"error": "settings backend not wired"}), 500
+            return jsonify({"error": _err("settingsNotWired", "settings backend not wired")}), 500
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         room = str((request.get_json(silent=True) or {}).get("room") or "").strip()[:64]
         if not room:
-            return jsonify({"error": "room name required"}), 400
+            return jsonify({"error": _err("roomNameRequired", "room name required")}), 400
         if room != _room_name():
             rooms = _extra_rooms()
             if room not in rooms:
                 _config_set("soulseek.chat_rooms", rooms + [room])
         try:
             if not _ensure_joined(client, room):
-                return jsonify({"error": "Could not join room '%s'" % room}), 502
+                return jsonify({"error": _err("joinRoom", "Could not join room '%s'" % room, room=room)}), 502
         except Exception as e:
             logger.exception("chat: room join failed")
             return jsonify({"error": str(e)}), 502
@@ -1660,16 +1666,16 @@ def create_blueprint() -> Blueprint:
         """Admin leaves an extra room (config + slskd). The home room is left
         via the auto-join setting, not here — one obvious path each."""
         if not bool(getattr(g, "is_admin", True)):
-            return jsonify({"error": "Only the admin can leave rooms"}), 403
+            return jsonify({"error": _err("leaveRoomsAdminOnly", "Only the admin can leave rooms")}), 403
         if _config_set is None:
-            return jsonify({"error": "settings backend not wired"}), 500
+            return jsonify({"error": _err("settingsNotWired", "settings backend not wired")}), 500
         room = str((request.get_json(silent=True) or {}).get("room") or "").strip()
         if not room or room == _room_name():
-            return jsonify({"error": "Leave the community room by turning auto-join off "
-                                     "in chat settings"}), 400
+            return jsonify({"error": _err("leaveHomeRoom", "Leave the community room by turning auto-join off "
+                                     "in chat settings")}), 400
         rooms = _extra_rooms()
         if room not in rooms:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         _config_set("soulseek.chat_rooms", [r for r in rooms if r != room])
         client = _client()
         if client is not None:
@@ -1706,10 +1712,10 @@ def create_blueprint() -> Blueprint:
         then messages + user list."""
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         room = _resolve_room(request.args.get("room"))
         if room is None:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         # popwaffle9000: auto-join OFF must mean OUT. This endpoint used to
         # _ensure_joined unconditionally, so the page's 4s poll silently
         # re-joined within seconds of the settings cog walking you out —
@@ -1727,8 +1733,8 @@ def create_blueprint() -> Blueprint:
                             "users": [], "can_send": _can_send()})
         try:
             if not _ensure_joined(client, room):
-                return jsonify({"error": "Could not join room '%s' — is slskd connected "
-                                         "to the Soulseek network?" % room}), 502
+                return jsonify({"error": _err("joinRoomUnavailable", "Could not join room '%s' — is slskd connected "
+                                         "to the Soulseek network?" % room, room=room)}), 502
             # timeout=5: the chat page hydrates this every 4s, and the app has
             # 8 request threads total — an unbounded wait on a slow slskd let
             # one hung hydrate pin a slot indefinitely (perf sweep, Aug 2026).
@@ -1828,32 +1834,32 @@ def create_blueprint() -> Blueprint:
         from core import chat_codec
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         if not _can_send():
-            return jsonify({"error": "Sending is disabled for this profile"}), 403
+            return jsonify({"error": _err("sendingDisabled", "Sending is disabled for this profile")}), 403
         payload = request.get_json(silent=True) or {}
         proto = chat_codec.protocol_of({"p": payload.get("p")})
         if proto is None:
-            return jsonify({"error": "Malformed protocol payload"}), 400
+            return jsonify({"error": _err("malformedProtocol", "Malformed protocol payload")}), 400
         room = _resolve_room(payload.get("room"))
         if room is None:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         # NOTE: the avatar rides INSIDE the protocol payload for carriers (the
         # 'hello' beacon sends {k:'hello', av:N}) — an envelope-level field
         # would be dropped here, since pure carriers never reach the message
         # unwrap path that reads it.
         encoded = chat_codec.encode("", {"p": proto})
         if encoded is None:
-            return jsonify({"error": "Protocol payload too large"}), 400
+            return jsonify({"error": _err("protocolTooLarge", "Protocol payload too large")}), 400
         try:
             if not _ensure_joined(client, room):
-                return jsonify({"error": "Could not join room"}), 502
+                return jsonify({"error": _err("joinRoomPlain", "Could not join room")}), 502
             ok = _run_async(client.send_room_message(room, encoded))
         except Exception as e:
             logger.exception("chat: protocol send failed")
             return jsonify({"error": str(e)}), 502
         if not ok:
-            return jsonify({"error": "slskd refused the message"}), 502
+            return jsonify({"error": _err("messageRefused", "slskd refused the message")}), 502
         return jsonify({"ok": True})
 
     @bp.route("/api/chat/jukebox/resolve", methods=["POST"])
@@ -1867,11 +1873,11 @@ def create_blueprint() -> Blueprint:
         sending protocol chatter, so a client that can't speak can't make
         the server fetch on its behalf either."""
         if not _can_send():
-            return jsonify({"error": "Sending is disabled for this profile"}), 403
+            return jsonify({"error": _err("sendingDisabled", "Sending is disabled for this profile")}), 403
         payload = request.get_json(silent=True) or {}
         q = str(payload.get("q") or "").strip()
         if not q or len(q) > 200:
-            return jsonify({"error": "Give me a YouTube link or a search"}), 400
+            return jsonify({"error": _err("jukeboxQueryRequired", "Give me a YouTube link or a search")}), 400
 
         vid = _parse_youtube_id(q)
         if vid:
@@ -1891,12 +1897,12 @@ def create_blueprint() -> Blueprint:
             }]})
 
         if _youtube_search is None:
-            return jsonify({"error": "Search is unavailable — paste a YouTube link"}), 503
+            return jsonify({"error": _err("searchUnavailable", "Search is unavailable — paste a YouTube link")}), 503
         try:
             found = _youtube_search(q, _JUKEBOX_SEARCH_POOL) or []
         except Exception:
             logger.exception("chat: jukebox search failed")
-            return jsonify({"error": "YouTube search failed"}), 502
+            return jsonify({"error": _err("youtubeSearchFailed", "YouTube search failed")}), 502
         results = []
         for v in rank_jukebox_results(found):
             vid2 = str(getattr(v, "video_id", "") or "")
@@ -1915,11 +1921,11 @@ def create_blueprint() -> Blueprint:
         """Fetch OpenGraph and page metadata for an external link in chat."""
         raw_url = str(request.args.get("url") or "").strip()
         if not raw_url or len(raw_url) > 500:
-            return jsonify({"error": "Valid url parameter required"}), 400
+            return jsonify({"error": _err("validUrlRequired", "Valid url parameter required")}), 400
 
         meta = _fetch_link_preview(raw_url)
         if not meta:
-            return jsonify({"error": "Preview unavailable"}), 404
+            return jsonify({"error": _err("previewUnavailable", "Preview unavailable")}), 404
         return jsonify(meta)
 
     # ── Auto-DJ radio brain ────────────────────────────────────────────────
@@ -1991,7 +1997,7 @@ def create_blueprint() -> Blueprint:
     @requires("chat.use")
     def chat_jukebox_radio():
         if not _can_send():
-            return jsonify({"error": "Chat sending is admin-only on this server"}), 403
+            return jsonify({"error": _err("sendAdminOnly", "Chat sending is admin-only on this server")}), 403
         body = request.get_json(silent=True) or {}
         kind, artist, track, vibe = _radio_parse(body.get("title"))
         avoid = set()
@@ -2166,7 +2172,7 @@ def create_blueprint() -> Blueprint:
             limit = 100
         room = _resolve_room(request.args.get("room"))
         if room is None:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         msgs = db.get_chat_messages(room, before=before or None, limit=limit)
         return jsonify({"messages": msgs, "done": len(msgs) < limit})
 
@@ -2180,7 +2186,7 @@ def create_blueprint() -> Blueprint:
             return jsonify({"messages": []})
         room = _resolve_room(request.args.get("room"))
         if room is None:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         qstr = str(request.args.get("q") or "").strip()[:200]
         if not qstr:
             return jsonify({"messages": []})
@@ -2191,9 +2197,9 @@ def create_blueprint() -> Blueprint:
     def chat_room_send():
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         if not _can_send():
-            return jsonify({"error": "Chat sending is admin-only on this server"}), 403
+            return jsonify({"error": _err("sendAdminOnly", "Chat sending is admin-only on this server")}), 403
         msg = _clean_message(request.get_json(silent=True))
         # An overlay share carries no text on purpose - the CARD is the message,
         # the way a poll or a game move is - so this guard has to know about it or
@@ -2201,7 +2207,7 @@ def create_blueprint() -> Blueprint:
         # url IS the text.
         _shared_overlay = isinstance((request.get_json(silent=True) or {}).get("overlay"), dict)
         if not msg and not _shared_overlay:
-            return jsonify({"error": "empty message"}), 400
+            return jsonify({"error": _err("emptyMessage", "empty message")}), 400
         # Room messages ride the SoulSync envelope (rich format; other clients
         # see line noise). PMs are NEVER encoded — they must stay readable to
         # non-SoulSync users (and the ProveIt bots need literal plaintext).
@@ -2218,32 +2224,36 @@ def create_blueprint() -> Blueprint:
         # than quietly dropped — silently sending a bare sentence when someone
         # attached a template is the same class of lie this mode exists to fix.
         if body.get("plain") is True:
-            for field, label in (("overlay", "an overlay template"), ("file", "a file"),
-                                 ("reply", "a reply"), ("edit", "an edit"),
-                                 ("np", "a Now Playing card"), ("want", "a Wanted card")):
+            for field, what_key, label in (
+                    ("overlay", "overlay", "an overlay template"), ("file", "file", "a file"),
+                    ("reply", "reply", "a reply"), ("edit", "edit", "an edit"),
+                    ("np", "np", "a Now Playing card"), ("want", "want", "a Wanted card")):
                 if body.get(field):
-                    return jsonify({"error": "Plain text can't carry %s — every Soulseek "
-                                             "client has to be able to read it. Switch back "
-                                             "to SoulSync format to send that." % label}), 400
+                    what = _chat_text("chat.server.plainWhat." + what_key, label)
+                    return jsonify({"error": _err(
+                        "plainCannotCarry",
+                        "Plain text can't carry %s — every Soulseek client has to be "
+                        "able to read it. Switch back to SoulSync format to send that."
+                        % label, what=what)}), 400
             chan = str(body.get("chan") or "").strip().lower()
             if chan and chan != "general":
-                return jsonify({"error": "Plain text always goes to the main room — a "
-                                         "channel tag needs the SoulSync envelope."}), 400
+                return jsonify({"error": _err("plainMainRoomOnly", "Plain text always goes to the main room — a "
+                                         "channel tag needs the SoulSync envelope.")}), 400
             if body.get("thread"):
-                return jsonify({"error": "Plain text can't go in a thread — threads need "
-                                         "the SoulSync envelope."}), 400
+                return jsonify({"error": _err("plainNoThread", "Plain text can't go in a thread — threads need "
+                                         "the SoulSync envelope.")}), 400
             room = _resolve_room(body.get("room"))
             if room is None:
-                return jsonify({"error": "Not in that room"}), 404
+                return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
             try:
                 if not _ensure_joined(client, room):
-                    return jsonify({"error": "Could not join room '%s'" % room}), 502
+                    return jsonify({"error": _err("joinRoom", "Could not join room '%s'" % room, room=room)}), 502
                 ok = _run_async(client.send_room_message(room, _flatten_for_wire(msg)))
             except Exception as e:
                 logger.exception("chat: plain room send failed")
                 return jsonify({"error": str(e)}), 502
             if not ok:
-                return jsonify({"error": "slskd rejected the message"}), 502
+                return jsonify({"error": _err("messageRejected", "slskd rejected the message")}), 502
             return jsonify({"ok": True, "plain": True})
 
         extra = None
@@ -2257,8 +2267,8 @@ def create_blueprint() -> Blueprint:
         # as a broken design rather than as a message that did not fit.
         ovl = chat_codec.overlay_of({"o": body.get("overlay")})
         if body.get("overlay") is not None and ovl is None:
-            return jsonify({"error": "That overlay template can't be shared "
-                                     "(it needs a name and at least one layer)."}), 400
+            return jsonify({"error": _err("overlayCantShare", "That overlay template can't be shared "
+                                     "(it needs a name and at least one layer).")}), 400
         if ovl:
             extra = dict(extra or {})
             extra["o"] = ovl
@@ -2300,7 +2310,7 @@ def create_blueprint() -> Blueprint:
         if _badge_raw:
             _bd = chat_codec.badge_of({"bg": _badge_raw})
             if _bd is None:
-                return jsonify({"error": 'That badge can\'t be used — keep it short, plain text, and nothing staff-like ("admin", "dev"…) or profane.'}), 400
+                return jsonify({"error": _err("badgeRefused", 'That badge can\'t be used — keep it short, plain text, and nothing staff-like ("admin", "dev"…) or profane.')}), 400
             extra = dict(extra or {})
             extra["bg"] = _bd
         # Thread membership (parent message key + carried display name).
@@ -2326,22 +2336,22 @@ def create_blueprint() -> Blueprint:
             # to shorten a sentence that was already short.
             if ovl:
                 layers = len((ovl.get("d") or {}).get("layers") or [])
-                return jsonify({"error": "That template is too big to send over chat "
+                return jsonify({"error": _err("templateTooBig", "That template is too big to send over chat "
                                          "(%d layers). Export it to a file instead."
-                                         % layers}), 400
-            return jsonify({"error": "message too long for Soulseek chat"}), 400
+                                         % layers, layers=layers)}), 400
+            return jsonify({"error": _err("messageTooLong", "message too long for Soulseek chat")}), 400
         room = _resolve_room(body.get("room"))
         if room is None:
-            return jsonify({"error": "Not in that room"}), 404
+            return jsonify({"error": _err("notInRoom", "Not in that room")}), 404
         try:
             if not _ensure_joined(client, room):
-                return jsonify({"error": "Could not join room '%s'" % room}), 502
+                return jsonify({"error": _err("joinRoom", "Could not join room '%s'" % room, room=room)}), 502
             ok = _run_async(client.send_room_message(room, wrapped))
         except Exception as e:
             logger.exception("chat: room send failed")
             return jsonify({"error": str(e)}), 502
         if not ok:
-            return jsonify({"error": "slskd rejected the message"}), 502
+            return jsonify({"error": _err("messageRejected", "slskd rejected the message")}), 502
         return jsonify({"ok": True})
 
     @bp.route("/api/chat/conversations", methods=["GET"])
@@ -2349,7 +2359,7 @@ def create_blueprint() -> Blueprint:
     def chat_conversations():
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         # private messages are the shared account's: a member who may not act
         # as it gets an empty list, not the admin's inbox
         if not _can_use_shared_account():
@@ -2366,9 +2376,9 @@ def create_blueprint() -> Blueprint:
     def chat_conversation(username):
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         if not _can_use_shared_account():
-            return jsonify({"error": "Private messages on the shared Soulseek account are the admin's"}), 403
+            return jsonify({"error": _err("pmAdminOnly", "Private messages on the shared Soulseek account are the admin's")}), 403
         try:
             convo = _run_async(client.get_conversation(username))
             # Reading a conversation marks it read (clears slskd's unread flag).
@@ -2395,19 +2405,19 @@ def create_blueprint() -> Blueprint:
     def chat_conversation_send(username):
         client = _client()
         if client is None:
-            return jsonify({"error": "Soulseek (slskd) is not configured"}), 503
+            return jsonify({"error": _err("slskdNotConfigured", "Soulseek (slskd) is not configured")}), 503
         if not _can_send():
-            return jsonify({"error": "Chat sending is admin-only on this server"}), 403
+            return jsonify({"error": _err("sendAdminOnly", "Chat sending is admin-only on this server")}), 403
         msg = _clean_message(request.get_json(silent=True))
         if not msg:
-            return jsonify({"error": "empty message"}), 400
+            return jsonify({"error": _err("emptyMessage", "empty message")}), 400
         try:
             ok = _run_async(client.send_private_message(username, _flatten_for_wire(msg)))
         except Exception as e:
             logger.exception("chat: PM send failed")
             return jsonify({"error": str(e)}), 502
         if not ok:
-            return jsonify({"error": "slskd rejected the message"}), 502
+            return jsonify({"error": _err("messageRejected", "slskd rejected the message")}), 502
         return jsonify({"ok": True})
 
     return bp

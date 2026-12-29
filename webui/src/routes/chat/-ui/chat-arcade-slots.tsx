@@ -6,6 +6,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { SLOT_PAYS, SLOT_STAKES, slotPayout, slotSpin } from '../-chat.slots';
 import { type ArcCtx } from './chat-arcade';
 
@@ -16,6 +18,7 @@ export function SlotMachine({
   c: ArcCtx;
   api: { arcadeBankDelta: (d: number) => Promise<{ balance: number; allowance?: number }> };
 }) {
+  const { t } = useTranslation();
   const { arc } = c;
   const [reels, setReels] = useState<string[]>(['🍒', '🍋', '🔔']);
   const [stake, setStake] = useState(25);
@@ -34,7 +37,7 @@ export function SlotMachine({
   const pull = async () => {
     if (spinning) return;
     if (!bank || bank.balance < stake) {
-      c.toast('Not enough in the bank', 'error');
+      c.toast(t('chat.arcade.slotNotEnough', { defaultValue: 'Not enough in the bank' }), 'error');
       return;
     }
     setSpinning(true);
@@ -44,7 +47,12 @@ export function SlotMachine({
       after = await api.arcadeBankDelta(-stake);
     } catch (e) {
       setSpinning(false);
-      c.toast(e instanceof Error ? e.message : 'The bank said no', 'error');
+      c.toast(
+        e instanceof Error
+          ? e.message
+          : t('chat.arcade.slotBankError', { defaultValue: 'The bank said no' }),
+        'error',
+      );
       return;
     }
     arc.setBank(after);
@@ -70,7 +78,13 @@ export function SlotMachine({
   return (
     <div className="chat-slot-wrap">
       <div className={`chat-slot-cab${spinning ? ' chat-slot-cab--spin' : ''}`}>
-        <div className="chat-slot-reels" aria-label={`Reels: ${reels.join(' ')}`}>
+        <div
+          className="chat-slot-reels"
+          aria-label={t('chat.arcade.slotReelsAria', {
+            defaultValue: 'Reels: {{reels}}',
+            reels: reels.join(' '),
+          })}
+        >
           {reels.map((r, i) => (
             <div className="chat-slot-reel" key={i}>
               {r}
@@ -86,15 +100,18 @@ export function SlotMachine({
             : last
               ? last.win > 0
                 ? `+${last.win.toLocaleString()}`
-                : 'no luck'
-              : 'pull to play'}
+                : t('chat.arcade.slotNoLuck', { defaultValue: 'no luck' })
+              : t('chat.arcade.slotPullToPlay', { defaultValue: 'pull to play' })}
         </div>
       </div>
       <div className="chat-slot-bank">
         <span className="chat-slot-balance">{bank ? bank.balance.toLocaleString() : '…'}</span>
         <span className="chat-slot-banklabel">
-          in the bank · back up to {(bank?.allowance ?? 10000).toLocaleString()} at midnight if you
-          drop below · winnings are yours
+          {t('chat.arcade.slotBankNote', {
+            defaultValue:
+              'in the bank · back up to {{amount}} at midnight if you drop below · winnings are yours',
+            amount: (bank?.allowance ?? 10000).toLocaleString(),
+          })}
         </span>
       </div>
       <div className="chat-slot-stakes">
@@ -115,7 +132,7 @@ export function SlotMachine({
           disabled={spinning}
           onClick={() => void pull()}
         >
-          Pull
+          {t('chat.arcade.slotPull', { defaultValue: 'Pull' })}
         </button>
       </div>
       <div className="chat-slot-pays">
@@ -129,8 +146,10 @@ export function SlotMachine({
         ))}
       </div>
       <div className="chat-arc-note">
-        Play money, kept on this machine only. It is not worth anything and cannot be staked against
-        another player: nobody else can see it, so nobody else could trust it.
+        {t('chat.arcade.slotNote', {
+          defaultValue:
+            'Play money, kept on this machine only. It is not worth anything and cannot be staked against another player: nobody else can see it, so nobody else could trust it.',
+        })}
       </div>
     </div>
   );

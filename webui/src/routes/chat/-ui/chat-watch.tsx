@@ -6,6 +6,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { LibraryResult } from '../-chat.watch';
 
 import { fmtSecs } from '../-chat.jukebox';
@@ -44,39 +46,61 @@ function Poster({ w, e, cls }: { w: Watch; e: { key: string; po: string }; cls: 
 }
 
 function OwnChip({ w, k }: { w: Watch; k: string }) {
+  const { t } = useTranslation();
   if (w.denied) return null;
   const own = w.owned[k];
-  if (own === true) return <span className="chat-watch-own">✓ you have this</span>;
+  if (own === true) {
+    return (
+      <span className="chat-watch-own">
+        {t('chat.watch.haveIt', { defaultValue: '✓ you have this' })}
+      </span>
+    );
+  }
   if (own !== false) return null; // the probe is still out
-  if (w.grabbed[k]) return <span className="chat-watch-own chat-watch-own--want">grabbing…</span>;
+  if (w.grabbed[k]) {
+    return (
+      <span className="chat-watch-own chat-watch-own--want">
+        {t('chat.watch.grabbing', { defaultValue: 'grabbing…' })}
+      </span>
+    );
+  }
   return (
     <button
       type="button"
       className="chat-arc-btn chat-watch-grab"
-      title="You don't have this: send it to the video wishlist and search now"
+      title={t('chat.watch.grabTitle', {
+        defaultValue: "You don't have this: send it to the video wishlist and search now",
+      })}
       onClick={() => void w.grab(k)}
     >
-      Grab
+      {t('chat.watch.grab', { defaultValue: 'Grab' })}
     </button>
   );
 }
 
 function JoinChip({ w }: { w: Watch }) {
+  const { t } = useTranslation();
   const now = w.st.now;
   if (!now || w.denied) return null;
   // an empty action row here reads as broken, right when someone looks for play
   if (!(now.key in w.owned))
-    return <span className="chat-watch-own chat-watch-own--wait">checking your library…</span>;
+    return (
+      <span className="chat-watch-own chat-watch-own--wait">
+        {t('chat.watch.checkingLibrary', { defaultValue: 'checking your library…' })}
+      </span>
+    );
   if (w.owned[now.key] !== true) return null;
   if (w.joined === now.key) {
     return (
       <button
         type="button"
         className="chat-arc-btn"
-        title="Stop playing here: the party carries on without you"
+        title={t('chat.watch.leaveTitle', {
+          defaultValue: 'Stop playing here: the party carries on without you',
+        })}
         onClick={w.leave}
       >
-        ⏏ Leave
+        {t('chat.watch.leave', { defaultValue: '⏏ Leave' })}
       </button>
     );
   }
@@ -88,14 +112,23 @@ function JoinChip({ w }: { w: Watch }) {
       <button
         type="button"
         className={`chat-arc-btn${bad ? '' : ' chat-arc-btn--go'}`}
-        title={bad ? `${why}, you can still try` : 'Play your copy, synced to the room'}
+        title={
+          bad
+            ? t('chat.watch.tryAnywayTitle', {
+                defaultValue: '{{why}}, you can still try',
+                why,
+              })
+            : t('chat.watch.joinTitle', { defaultValue: 'Play your copy, synced to the room' })
+        }
         onClick={w.join}
       >
-        {bad ? '▶ Join anyway' : '▶ Join party'}
+        {bad
+          ? t('chat.watch.joinAnyway', { defaultValue: '▶ Join anyway' })
+          : t('chat.watch.joinParty', { defaultValue: '▶ Join party' })}
       </button>
       {bad ? (
         <span className="chat-watch-own chat-watch-own--bad" title={why}>
-          ⚠ won't play here
+          {t('chat.watch.wontPlay', { defaultValue: "⚠ won't play here" })}
         </span>
       ) : null}
     </>
@@ -104,6 +137,7 @@ function JoinChip({ w }: { w: Watch }) {
 
 /** the screen: mounted once per showing, so room events never restart the film */
 function Stage({ w }: { w: Watch }) {
+  const { t } = useTranslation();
   const now = w.st.now;
   const v = w.video;
   useEffect(() => {
@@ -126,7 +160,10 @@ function Stage({ w }: { w: Watch }) {
         onError={() =>
           // the browser is the last word on playability: say so, never a black box
           w.setErr(
-            (w.play?.reasons ?? []).join(' · ') || 'It may be an unsupported codec or container.',
+            (w.play?.reasons ?? []).join(' · ') ||
+              t('chat.watch.unsupportedCodec', {
+                defaultValue: 'It may be an unsupported codec or container.',
+              }),
           )
         }
       />
@@ -138,8 +175,8 @@ function Stage({ w }: { w: Watch }) {
           min={0}
           max={100}
           value={w.vol}
-          title="Volume (just yours)"
-          aria-label="Party volume"
+          title={t('chat.watch.volumeTitle', { defaultValue: 'Volume (just yours)' })}
+          aria-label={t('chat.watch.volumeAria', { defaultValue: 'Party volume' })}
           onChange={(e) => w.setVol(Number.parseInt(e.target.value, 10))}
         />
       </div>
@@ -168,6 +205,7 @@ export function WatchCard({
   isMod: boolean;
   onNominate: () => void;
 }) {
+  const { t } = useTranslation();
   const [, tick] = useState(0);
   const { st } = w;
   // the live clock moves while a showing plays
@@ -181,13 +219,16 @@ export function WatchCard({
   const pos = now ? Math.floor((watchPosition(now, Date.now()) ?? 0) / 1000) : 0;
   return (
     <>
-      <div className="chat-watch" aria-label="Watch Together">
+      <div
+        className="chat-watch"
+        aria-label={t('chat.watch.title', { defaultValue: 'Watch Together' })}
+      >
         <div className={`chat-watch-headrow ${styles.watchHead}`}>
-          🎬 <b>Watch Together</b>
+          🎬 <b>{t('chat.watch.title', { defaultValue: 'Watch Together' })}</b>
           <span className="chat-jbx-meta">{watchHeadline(st)}</span>
           {canSend ? (
             <button type="button" className="chat-fmt-btn chat-watch-nombtn" onClick={onNominate}>
-              + Nominate
+              {t('chat.watch.nominate', { defaultValue: '+ Nominate' })}
             </button>
           ) : null}
         </div>
@@ -199,23 +240,30 @@ export function WatchCard({
                 <Label e={now} />
               </div>
               <div className="chat-jbx-meta">
-                {now.paused ? '⏸ paused at ' : '🔴 live · '}
-                {fmtSecs(pos)} · started by {now.by}
+                {now.paused
+                  ? t('chat.watch.pausedAt', { defaultValue: '⏸ paused at' })
+                  : t('chat.watch.live', { defaultValue: '🔴 live' })}
+                {now.paused ? ' ' : ' · '}
+                {fmtSecs(pos)} ·{' '}
+                {t('chat.watch.startedBy', {
+                  defaultValue: 'started by {{by}}',
+                  by: now.by,
+                })}
               </div>
               <div className="chat-watch-now-acts">
                 {w.boss ? (
                   <>
                     {now.paused ? (
                       <button type="button" className="chat-arc-btn" onClick={w.resume}>
-                        ▶ Resume
+                        {t('chat.watch.resume', { defaultValue: '▶ Resume' })}
                       </button>
                     ) : (
                       <button type="button" className="chat-arc-btn" onClick={w.pause}>
-                        ⏸ Pause
+                        {t('chat.watch.pause', { defaultValue: '⏸ Pause' })}
                       </button>
                     )}
                     <button type="button" className="chat-arc-btn" onClick={() => void w.end()}>
-                      ⏹ End
+                      {t('chat.watch.end', { defaultValue: '⏹ End' })}
                     </button>
                   </>
                 ) : null}
@@ -236,8 +284,14 @@ export function WatchCard({
                   <Label e={n} />
                 </div>
                 <div className="chat-jbx-meta">
-                  by {n.by}
-                  {n.votes ? ` · ${n.votes} vote${n.votes === 1 ? '' : 's'}` : ''}
+                  {t('chat.watch.by', { defaultValue: 'by {{by}}', by: n.by })}
+                  {n.votes
+                    ? ` · ${t('chat.watch.votes', {
+                        count: n.votes,
+                        defaultValue_one: '{{count}} vote',
+                        defaultValue_other: '{{count}} votes',
+                      })}`
+                    : ''}
                 </div>
               </div>
               <div className="chat-watch-row-acts">
@@ -247,8 +301,11 @@ export function WatchCard({
                     <button
                       type="button"
                       className="chat-arc-btn"
-                      title="Vote for this one"
-                      aria-label={`Vote for ${label}`}
+                      title={t('chat.watch.voteTitle', { defaultValue: 'Vote for this one' })}
+                      aria-label={t('chat.watch.voteAria', {
+                        defaultValue: 'Vote for {{title}}',
+                        title: label,
+                      })}
                       onClick={() => w.vote(n.key)}
                     >
                       👍{n.votes ? ` ${n.votes}` : ''}
@@ -256,11 +313,16 @@ export function WatchCard({
                     <button
                       type="button"
                       className="chat-arc-btn chat-arc-btn--go"
-                      title="Start the party with this"
-                      aria-label={`Play ${label}`}
+                      title={t('chat.watch.startTitle', {
+                        defaultValue: 'Start the party with this',
+                      })}
+                      aria-label={t('chat.watch.playAria', {
+                        defaultValue: 'Play {{title}}',
+                        title: label,
+                      })}
                       onClick={() => w.start(n.key)}
                     >
-                      ▶ Play
+                      {t('chat.watch.play', { defaultValue: '▶ Play' })}
                     </button>
                   </>
                 ) : n.votes ? (
@@ -270,8 +332,13 @@ export function WatchCard({
                   <button
                     type="button"
                     className="chat-pin-del"
-                    title="Withdraw this nomination"
-                    aria-label={`Withdraw ${label}`}
+                    title={t('chat.watch.withdrawTitle', {
+                      defaultValue: 'Withdraw this nomination',
+                    })}
+                    aria-label={t('chat.watch.withdrawAria', {
+                      defaultValue: 'Withdraw {{title}}',
+                      title: label,
+                    })}
                     onClick={() => w.unnominate(n.key)}
                   >
                     ×
@@ -289,6 +356,7 @@ export function WatchCard({
 
 /** nominate from YOUR library: Watch Together runs on what someone can press play on */
 export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [results, setResults] = useState<LibraryResult[]>([]);
   const [note, setNote] = useState<string | null>(null);
@@ -306,25 +374,34 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
       setPicking(-1);
       return;
     }
-    const t = setTimeout(() => {
-      if (!results.length) setNote('Searching…');
+    const timer = setTimeout(() => {
+      if (!results.length) setNote(t('chat.watch.searching', { defaultValue: 'Searching…' }));
       w.search(text)
         .then((r) => {
           if (mine !== seq.current) return;
           setPicking(-1);
           setResults(r.results ?? []);
-          setNote(r.results?.length ? null : `Nothing in your library matches “${text}”.`);
+          setNote(
+            r.results?.length
+              ? null
+              : t('chat.watch.noMatches', {
+                  defaultValue: 'Nothing in your library matches “{{query}}”.',
+                  query: text,
+                }),
+          );
         })
         .catch((e: unknown) => {
           if (mine !== seq.current) return;
           setNote(
             (e as { status?: number })?.status === 403
-              ? 'Video access is disabled for this profile.'
-              : 'Search failed, try again.',
+              ? t('chat.watch.videoDisabled', {
+                  defaultValue: 'Video access is disabled for this profile.',
+                })
+              : t('chat.watch.searchFailed', { defaultValue: 'Search failed, try again.' }),
           );
         });
     }, 300);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
     // results only decides whether to show "Searching…"
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, w.search]);
@@ -350,17 +427,21 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
         className="chat-settings-modal chat-watch-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Nominate for Watch Together"
+        aria-label={t('chat.watch.pickerTitle', { defaultValue: 'Nominate for Watch Together' })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
-        <h3 className="chat-settings-title">🎬 Nominate for Watch Together</h3>
+        <h3 className="chat-settings-title">
+          🎬 {t('chat.watch.pickerTitle', { defaultValue: 'Nominate for Watch Together' })}
+        </h3>
         <form className="chat-jbx-searchform" onSubmit={(e) => e.preventDefault()}>
           <input
             className="chat-input"
             type="text"
             maxLength={200}
-            placeholder="Search your library: movies & shows appear as you type…"
-            aria-label="Search your library"
+            placeholder={t('chat.watch.pickerPlaceholder', {
+              defaultValue: 'Search your library: movies & shows appear as you type…',
+            })}
+            aria-label={t('chat.watch.pickerSearch', { defaultValue: 'Search your library' })}
             autoComplete="off"
             autoFocus
             value={q}
@@ -371,9 +452,13 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
           {note ? <div className="chat-watch-resnote">{note}</div> : null}
           {!results.length && !note ? (
             <div className="chat-watch-resnote">
-              Type at least two letters: this searches YOUR library.
+              {t('chat.watch.pickerHintLine1', {
+                defaultValue: 'Type at least two letters: this searches YOUR library.',
+              })}
               <br />
-              Watch Together runs on what someone can actually press play on.
+              {t('chat.watch.pickerHintLine2', {
+                defaultValue: 'Watch Together runs on what someone can actually press play on.',
+              })}
             </div>
           ) : null}
           {results.map((r, i) => {
@@ -388,7 +473,17 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
                 <button
                   type="button"
                   className={styles.watchPick}
-                  aria-label={show ? `Pick an episode of ${r.title}` : `Nominate ${r.title}`}
+                  aria-label={
+                    show
+                      ? t('chat.watch.pickEpisodeAria', {
+                          defaultValue: 'Pick an episode of {{title}}',
+                          title: r.title,
+                        })
+                      : t('chat.watch.nominateAria', {
+                          defaultValue: 'Nominate {{title}}',
+                          title: r.title,
+                        })
+                  }
                   onClick={() => (show ? setPicking(open ? -1 : i) : void go(r, false))}
                 >
                   <div className="chat-watch-resposter">
@@ -404,19 +499,27 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
                       <span
                         className={`chat-watch-reskind${show ? ' chat-watch-reskind--show' : ''}`}
                       >
-                        {show ? 'SHOW' : 'MOVIE'}
+                        {show
+                          ? t('chat.watch.kindShow', { defaultValue: 'SHOW' })
+                          : t('chat.watch.kindMovie', { defaultValue: 'MOVIE' })}
                       </span>
                       {rating ? <span>★ {rating}</span> : null}
                       {show && r.episode_count ? (
                         <span>
-                          {r.owned_count ?? 0}/{r.episode_count} episodes on hand
+                          {t('chat.watch.episodesOnHand', {
+                            defaultValue: '{{owned}}/{{total}} episodes on hand',
+                            owned: r.owned_count ?? 0,
+                            total: r.episode_count,
+                          })}
                         </span>
                       ) : null}
                     </div>
                   </div>
                   {!open ? (
                     <span className="chat-watch-resact chat-watch-resnom">
-                      {show ? 'Pick episode ▸' : 'Nominate ▸'}
+                      {show
+                        ? t('chat.watch.pickEpisode', { defaultValue: 'Pick episode ▸' })
+                        : t('chat.watch.nominateItem', { defaultValue: 'Nominate ▸' })}
                     </span>
                   ) : null}
                 </button>
@@ -424,17 +527,22 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
                   <button
                     type="button"
                     className={`chat-arc-btn chat-arc-btn--go chat-watch-resnow ${styles.watchNow}`}
-                    title="Put it on right now: skips the ballot"
-                    aria-label={`Start ${r.title} now`}
+                    title={t('chat.watch.startNowTitle', {
+                      defaultValue: 'Put it on right now: skips the ballot',
+                    })}
+                    aria-label={t('chat.watch.startNowAria', {
+                      defaultValue: 'Start {{title}} now',
+                      title: r.title,
+                    })}
                     onClick={() => void go(r, true)}
                   >
-                    Start now
+                    {t('chat.watch.startNow', { defaultValue: 'Start now' })}
                   </button>
                 ) : null}
                 {open ? (
                   <div className={`chat-watch-sepick ${styles.watchSe}`}>
                     <label>
-                      Season{' '}
+                      {t('chat.watch.season', { defaultValue: 'Season' })}{' '}
                       <input
                         className="chat-input chat-watch-sein"
                         type="number"
@@ -446,7 +554,7 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
                       />
                     </label>
                     <label>
-                      Episode{' '}
+                      {t('chat.watch.episode', { defaultValue: 'Episode' })}{' '}
                       <input
                         className="chat-input chat-watch-sein"
                         type="number"
@@ -461,14 +569,14 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
                       className="chat-send-btn"
                       onClick={() => void go(r, false, true)}
                     >
-                      Nominate S·E
+                      {t('chat.watch.nominateSE', { defaultValue: 'Nominate S·E' })}
                     </button>
                     <button
                       type="button"
                       className="chat-send-btn"
                       onClick={() => void go(r, true, true)}
                     >
-                      Start now
+                      {t('chat.watch.startNow', { defaultValue: 'Start now' })}
                     </button>
                   </div>
                 ) : null}
@@ -478,7 +586,7 @@ export function WatchPicker({ w, onClose }: { w: Watch; onClose: () => void }) {
         </div>
         <div className="chat-settings-actions">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Close
+            {t('common.action.close', { defaultValue: 'Close' })}
           </button>
         </div>
       </div>

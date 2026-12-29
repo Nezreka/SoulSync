@@ -3,6 +3,8 @@
 // data attributes, and this file answers them for the React page, the way
 // chat.js's page-wide click handler does for its own.
 
+import { t as i18nT } from '@/i18n';
+
 import type { WantedCardInfo } from '../-chat.share';
 import type { ChatMessage } from '../-chat.types';
 
@@ -78,8 +80,14 @@ function mountPlayer(btn: HTMLElement, kind: 'audio' | 'video', url: string) {
   const slot = card?.querySelector('.chat-file-slot');
   if (!card || !slot) return;
   const eq = card.querySelector('.chat-file-eq');
-  const idle = kind === 'audio' ? '▶ Preview' : '▶ Play Video';
-  const busy = kind === 'audio' ? '⏸ Pause' : '⏸ Pause Video';
+  const idle =
+    kind === 'audio'
+      ? i18nT('chat.cards.preview', { defaultValue: '▶ Preview' })
+      : i18nT('chat.cards.playVideo', { defaultValue: '▶ Play Video' });
+  const busy =
+    kind === 'audio'
+      ? i18nT('chat.cards.pause', { defaultValue: '⏸ Pause' })
+      : i18nT('chat.cards.pauseVideo', { defaultValue: '⏸ Pause Video' });
   const existing = slot.querySelector<HTMLMediaElement>(kind);
   if (existing) {
     if (existing.paused) void existing.play().catch(() => undefined);
@@ -113,25 +121,33 @@ async function saveToLibrary(btn: HTMLButtonElement, api: ChatMediaApi) {
   if (!url || btn.disabled) return;
   const was = btn.textContent;
   btn.disabled = true;
-  btn.textContent = 'saving…';
+  btn.textContent = i18nT('chat.cards.saving', { defaultValue: 'saving…' });
   try {
     const r = await api.importFile(
       url,
       btn.getAttribute('data-chat-file-name') ?? '',
       btn.getAttribute('data-chat-file-mime') ?? '',
     );
-    if (!r.ok) throw new Error('Could not save that file');
-    btn.textContent = '✓ saved';
+    if (!r.ok)
+      throw new Error(i18nT('chat.api.importFailed', { defaultValue: 'Could not save that file' }));
+    btn.textContent = i18nT('chat.cards.saved', { defaultValue: '✓ saved' });
     toast(
       r.auto_import
-        ? '➕ Saved, auto-import will pick it up'
-        : '➕ Saved to your Staging folder, import it from the Import page',
+        ? i18nT('chat.cards.savedAuto', { defaultValue: '➕ Saved, auto-import will pick it up' })
+        : i18nT('chat.cards.savedStaging', {
+            defaultValue: '➕ Saved to your Staging folder, import it from the Import page',
+          }),
       'success',
     );
   } catch (e) {
     btn.disabled = false;
     btn.textContent = was;
-    toast(e instanceof Error ? e.message : 'Could not save that file', 'error');
+    toast(
+      e instanceof Error
+        ? e.message
+        : i18nT('chat.api.importFailed', { defaultValue: 'Could not save that file' }),
+      'error',
+    );
   }
 }
 
@@ -184,7 +200,11 @@ export function handleCardClick(
     // chat.js's own adopt (its card builder registered the template)
     const fn = page()?.adoptOverlay;
     if (typeof fn === 'function') fn(adopt);
-    else toast('That template is no longer on screen', 'error');
+    else
+      toast(
+        i18nT('chat.cards.templateGone', { defaultValue: 'That template is no longer on screen' }),
+        'error',
+      );
     return true;
   }
   if (!el.closest('.chat-file-card')) return false;
@@ -209,14 +229,22 @@ export function handleCardClick(
       const open = wrap.hidden !== false;
       wrap.hidden = !open;
       card.classList.toggle('chat-file-card--expanded', open);
-      if (btn) btn.textContent = open ? '🔼 Collapse Preview' : '🖼 Expand Preview';
+      if (btn)
+        btn.textContent = open
+          ? i18nT('chat.cards.collapsePreview', { defaultValue: '🔼 Collapse Preview' })
+          : i18nT('chat.cards.expandPreview', { defaultValue: '🖼 Expand Preview' });
     }
     return true;
   }
   t = el.closest<HTMLElement>('[data-chat-file-lightbox]');
   if (t) {
     const url = httpsUrl(t.getAttribute('data-chat-file-lightbox'));
-    if (url) openImage(url, t.getAttribute('data-chat-file-title') || 'Image Preview');
+    if (url)
+      openImage(
+        url,
+        t.getAttribute('data-chat-file-title') ||
+          i18nT('chat.cards.imagePreview', { defaultValue: 'Image Preview' }),
+      );
     return true;
   }
   t = el.closest<HTMLElement>('[data-chat-copy-url]');
@@ -225,7 +253,12 @@ export function handleCardClick(
     if (url) {
       void navigator.clipboard
         ?.writeText(url)
-        .then(() => toast('Link copied to clipboard', 'success'))
+        .then(() =>
+          toast(
+            i18nT('chat.cards.linkCopied', { defaultValue: 'Link copied to clipboard' }),
+            'success',
+          ),
+        )
         .catch(() => undefined);
     }
     return true;

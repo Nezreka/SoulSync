@@ -38,7 +38,7 @@ def test_pin_wiring():
     # React page's since the handover)
     assert "cp.reducePins(state.protocol)" in _PAGE
     assert "k: 'pin.add'" in _PAGE and "k: 'pin.del'" in _PAGE
-    assert 'title="Pinned messages"' in _PAGE
+    assert "chat.page.pinnedMessages" in _PAGE and "'Pinned messages'" in _PAGE
     assert ".chat-pinbar" in _CSS
 
 def test_poll_wiring():
@@ -47,7 +47,7 @@ def test_poll_wiring():
     assert "k: 'poll.vote'" in _PAGE and "k: 'poll.end'" in _PAGE
     # only the starter (or a moderator) sees End poll; the reducer enforces it too
     assert "poll.by === self || isMod" in _POLL
-    assert 'title="Start a room poll"' in _COMPOSER
+    assert "chat.composer.poll" in _COMPOSER and "'Start a room poll'" in _COMPOSER
     assert ".chat-poll-bar" in _CSS
 
 def test_topic_wiring():
@@ -71,7 +71,7 @@ def test_bus_surfaces_paint_together():
 
 def test_polls_are_room_only():
     """Bus events mean nothing in a PM — the poll button must hide there."""
-    gate = _COMPOSER[:_COMPOSER.index('title="Start a room poll"')][-300:]
+    gate = _COMPOSER[:_COMPOSER.index("chat.composer.poll")][-300:]
     assert "p.isRoom" in gate
 
 def test_p4_review_catches_pinned():

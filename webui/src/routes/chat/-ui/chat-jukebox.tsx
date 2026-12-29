@@ -6,6 +6,8 @@
  */
 import { useState, type FormEvent } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { JbxResult } from '../-chat.jukebox';
 
 import { fmtSecs, fmtViews, idleMessage, jbxThumb } from '../-chat.jukebox';
@@ -21,9 +23,22 @@ async function lookUp(jb: Jukebox, q: string): Promise<{ results: JbxResult[]; e
     const results = (r.results ?? []).filter((x) => x?.id);
     return results.length
       ? { results }
-      : { results: [], error: r.error || 'Nothing found. Try a link or a different search.' };
+      : {
+          results: [],
+          error:
+            r.error ||
+            i18nT('chat.jukebox.nothingFound', {
+              defaultValue: 'Nothing found. Try a link or a different search.',
+            }),
+        };
   } catch (e) {
-    return { results: [], error: e instanceof Error ? e.message : 'Lookup failed, try again.' };
+    return {
+      results: [],
+      error:
+        e instanceof Error
+          ? e.message
+          : i18nT('chat.jukebox.lookupFailed', { defaultValue: 'Lookup failed, try again.' }),
+    };
   }
 }
 
@@ -36,6 +51,7 @@ export function JukeboxBar({
   canSend: boolean;
   onPicker: (results: JbxResult[], q: string) => void;
 }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -44,7 +60,7 @@ export function JukeboxBar({
     const text = q.trim();
     if (!text || busy) return;
     setBusy(true);
-    setNote('Looking that up…');
+    setNote(t('chat.jukebox.lookingUp', { defaultValue: 'Looking that up…' }));
     const r = await lookUp(jb, text);
     setBusy(false);
     if (!r.results.length) {
@@ -61,9 +77,17 @@ export function JukeboxBar({
   };
   return (
     <div className={`chat-jbx-headbar ${styles.jbxBar}`}>
-      <span className="chat-jbx-brand">♫ Jukebox</span>
+      <span className="chat-jbx-brand">
+        ♫ {t('chat.jukebox.title', { defaultValue: 'Jukebox' })}
+      </span>
       <span className={`chat-jbx-listeners ${styles.jbxListeners}`}>
-        {jb.view.tuned ? `♪ ${jb.view.tuned} listening` : ''}
+        {jb.view.tuned
+          ? t('chat.jukebox.listening', {
+              count: jb.view.tuned,
+              defaultValue_one: '♪ {{count}} listening',
+              defaultValue_other: '♪ {{count}} listening',
+            })
+          : ''}
       </span>
       {canSend ? (
         <>
@@ -71,18 +95,25 @@ export function JukeboxBar({
             type="button"
             className={`chat-fmt-btn chat-jbx-radiobtn${jb.view.st.radio ? ' chat-filter-btn--on chat-jbx-radiobtn--on' : ''}`}
             aria-pressed={jb.view.st.radio}
-            title="Auto-DJ: when the queue runs dry, keep the music going with related tracks"
+            title={t('chat.jukebox.autoDjTitle', {
+              defaultValue:
+                'Auto-DJ: when the queue runs dry, keep the music going with related tracks',
+            })}
             onClick={jb.toggleRadio}
           >
-            📻 Auto-DJ
+            {t('chat.jukebox.autoDj', { defaultValue: '📻 Auto-DJ' })}
           </button>
           <form className="chat-jbx-form" onSubmit={(e) => void submit(e)}>
             <input
               className="chat-input chat-jbx-input"
               type="text"
               maxLength={200}
-              placeholder="Add a song or paste a YouTube link…"
-              aria-label="Add a song or paste a YouTube link"
+              placeholder={t('chat.jukebox.addPlaceholder', {
+                defaultValue: 'Add a song or paste a YouTube link…',
+              })}
+              aria-label={t('chat.jukebox.addAria', {
+                defaultValue: 'Add a song or paste a YouTube link',
+              })}
               autoComplete="off"
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -92,7 +123,7 @@ export function JukeboxBar({
               className="chat-fmt-btn chat-jbx-add"
               disabled={busy || !q.trim()}
             >
-              Add
+              {t('chat.jukebox.add', { defaultValue: 'Add' })}
             </button>
           </form>
           {note ? (
@@ -117,6 +148,7 @@ export function JukeboxPanel({
   selfName: string;
   shown: boolean;
 }) {
+  const { t } = useTranslation();
   const { view } = jb;
   const { now, st } = view;
   const pct =
@@ -125,7 +157,11 @@ export function JukeboxPanel({
       : 0;
   return (
     // kept in the page while tuned in, even hidden (a DM open): the player lives here
-    <div className={`chat-jukebox ${styles.jbxPanel}`} hidden={!shown} aria-label="Room jukebox">
+    <div
+      className={`chat-jukebox ${styles.jbxPanel}`}
+      hidden={!shown}
+      aria-label={t('chat.jukebox.panelAria', { defaultValue: 'Room jukebox' })}
+    >
       <div className="chat-jbx-now">
         {now ? (
           <>
@@ -149,7 +185,10 @@ export function JukeboxPanel({
                   </a>
                 </div>
                 <div className="chat-jbx-meta">
-                  added by {now.by || '?'}
+                  {t('chat.jukebox.addedBy', {
+                    defaultValue: 'added by {{by}}',
+                    by: now.by || '?',
+                  })}
                   {view.elapsed !== null ? (
                     <>
                       {' · '}
@@ -166,31 +205,42 @@ export function JukeboxPanel({
             <div className="chat-jbx-controls">
               {jb.tunedIn ? (
                 <button type="button" className="chat-fmt-btn chat-jbx-tune" onClick={jb.tuneOut}>
-                  Tune out
+                  {t('chat.jukebox.tuneOut', { defaultValue: 'Tune out' })}
                 </button>
               ) : (
                 <button type="button" className="chat-send-btn chat-jbx-tune" onClick={jb.tuneIn}>
-                  ▶ Tune in
+                  {t('chat.jukebox.tuneIn', { defaultValue: '▶ Tune in' })}
                 </button>
               )}
               <button
                 type="button"
                 className="chat-fmt-btn"
                 disabled={!canSend}
-                title="Vote to skip this track (majority of listeners)"
+                title={t('chat.jukebox.skipTitle', {
+                  defaultValue: 'Vote to skip this track (majority of listeners)',
+                })}
                 onClick={() => jb.skip(now.id)}
               >
-                ⏭ Skip{st.skips ? ` ${st.skips}/${view.needed}` : ''}
+                {t('chat.jukebox.skip', { defaultValue: '⏭ Skip' })}
+                {st.skips ? ` ${st.skips}/${view.needed}` : ''}
               </button>
               {jb.tunedIn ? (
                 <>
                   <button
                     type="button"
                     className="chat-fmt-btn"
-                    title={jb.videoHidden ? 'Show the video' : 'Audio only: hide the video'}
+                    title={
+                      jb.videoHidden
+                        ? t('chat.jukebox.showVideo', { defaultValue: 'Show the video' })
+                        : t('chat.jukebox.audioOnlyTitle', {
+                            defaultValue: 'Audio only: hide the video',
+                          })
+                    }
                     onClick={jb.toggleVideo}
                   >
-                    {jb.videoHidden ? '🎬 Video' : '🎧 Audio only'}
+                    {jb.videoHidden
+                      ? t('chat.jukebox.video', { defaultValue: '🎬 Video' })
+                      : t('chat.jukebox.audioOnly', { defaultValue: '🎧 Audio only' })}
                   </button>
                   <input
                     className="chat-jbx-vol"
@@ -198,8 +248,8 @@ export function JukeboxPanel({
                     min={0}
                     max={100}
                     value={jb.vol}
-                    title="Volume (just yours)"
-                    aria-label="Volume"
+                    title={t('chat.jukebox.volumeTitle', { defaultValue: 'Volume (just yours)' })}
+                    aria-label={t('chat.jukebox.volumeAria', { defaultValue: 'Volume' })}
                     onChange={(e) => jb.setVol(Number.parseInt(e.target.value, 10))}
                   />
                 </>
@@ -211,7 +261,7 @@ export function JukeboxPanel({
             <div className="chat-jbx-meta chat-jbx-idle">{idleMessage(st)}</div>
             {jb.tunedIn ? (
               <button type="button" className="chat-fmt-btn chat-jbx-tune" onClick={jb.tuneOut}>
-                Tune out
+                {t('chat.jukebox.tuneOut', { defaultValue: 'Tune out' })}
               </button>
             ) : null}
           </>
@@ -240,11 +290,15 @@ export function JukeboxPanel({
                 <span className={`chat-jbx-meta ${styles.jbxMeta}`}>
                   {next ? (
                     <>
-                      <b className="chat-jbx-next">up next</b>
+                      <b className="chat-jbx-next">
+                        {t('chat.jukebox.upNext', { defaultValue: 'up next' })}
+                      </b>
                       {' · '}
                     </>
                   ) : null}
-                  {e.auto ? `📻 ${e.why || 'auto'} · ` : ''}
+                  {e.auto
+                    ? `📻 ${e.why || t('chat.jukebox.autoFallback', { defaultValue: 'auto' })} · `
+                    : ''}
                   {e.d ? `${fmtSecs(e.d)} · ` : ''}
                   {e.by}
                 </span>
@@ -253,8 +307,13 @@ export function JukeboxPanel({
                 type="button"
                 className={`chat-jbx-vote ${styles.jbxVote}`}
                 disabled={!canSend}
-                title="Vote to play this next"
-                aria-label={`Vote for ${e.ti || e.id}, ${e.votes ?? 0} votes`}
+                title={t('chat.jukebox.voteTitle', { defaultValue: 'Vote to play this next' })}
+                aria-label={t('chat.jukebox.voteAria', {
+                  count: e.votes ?? 0,
+                  title: e.ti || e.id,
+                  defaultValue_one: 'Vote for {{title}}, {{count}} vote',
+                  defaultValue_other: 'Vote for {{title}}, {{count}} votes',
+                })}
                 onClick={() => jb.vote(e.id)}
               >
                 ▲ {e.votes ?? 0}
@@ -263,8 +322,11 @@ export function JukeboxPanel({
                 <button
                   type="button"
                   className="chat-jbx-unsub"
-                  title="Remove your submission"
-                  aria-label={`Remove ${e.ti || e.id}`}
+                  title={t('chat.jukebox.unsubTitle', { defaultValue: 'Remove your submission' })}
+                  aria-label={t('chat.jukebox.unsubAria', {
+                    defaultValue: 'Remove {{title}}',
+                    title: e.ti || e.id,
+                  })}
                   onClick={() => jb.unsub(e.id)}
                 >
                   ×
@@ -281,7 +343,11 @@ export function JukeboxPanel({
               aria-expanded={jb.histOpen}
               onClick={jb.toggleHistory}
             >
-              {jb.histOpen ? '▾' : '▸'} Recently played ({st.history.length})
+              {jb.histOpen ? '▾' : '▸'}{' '}
+              {t('chat.jukebox.recentlyPlayed', {
+                defaultValue: 'Recently played ({{count}})',
+                count: st.history.length,
+              })}
             </button>
             {jb.histOpen
               ? st.history.map((h, i) => (
@@ -300,8 +366,11 @@ export function JukeboxPanel({
                       <button
                         type="button"
                         className={`chat-jbx-vote ${styles.jbxVote}`}
-                        title="Queue it again"
-                        aria-label={`Queue ${h.ti || h.id} again`}
+                        title={t('chat.jukebox.requeueTitle', { defaultValue: 'Queue it again' })}
+                        aria-label={t('chat.jukebox.requeueAria', {
+                          defaultValue: 'Queue {{title}} again',
+                          title: h.ti || h.id,
+                        })}
                         onClick={() =>
                           void jb.pick({ id: h.id, title: h.ti, duration: h.d ?? undefined })
                         }
@@ -329,6 +398,7 @@ export function JukeboxSearch({
   initial: { results: JbxResult[]; q: string };
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState(initial.q);
   const [results, setResults] = useState(initial.results);
   const [note, setNote] = useState<string | null>(null);
@@ -338,7 +408,7 @@ export function JukeboxSearch({
     const text = q.trim();
     if (!text || busy) return;
     setBusy(true);
-    setNote('Searching…');
+    setNote(t('chat.jukebox.searching', { defaultValue: 'Searching…' }));
     const r = await lookUp(jb, text);
     setBusy(false);
     setResults(r.results);
@@ -353,24 +423,30 @@ export function JukeboxSearch({
         className="chat-settings-modal chat-jbx-search-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Add to the jukebox"
+        aria-label={t('chat.jukebox.searchAria', { defaultValue: 'Add to the jukebox' })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
-        <h3 className="chat-settings-title">♫ Add to the jukebox</h3>
+        <h3 className="chat-settings-title">
+          ♫ {t('chat.jukebox.searchTitle', { defaultValue: 'Add to the jukebox' })}
+        </h3>
         <form className="chat-jbx-searchform" onSubmit={(e) => void search(e)}>
           <input
             className="chat-input"
             type="text"
             maxLength={200}
-            placeholder="Search YouTube, or paste a link…"
-            aria-label="Search YouTube, or paste a link"
+            placeholder={t('chat.jukebox.searchPlaceholder', {
+              defaultValue: 'Search YouTube, or paste a link…',
+            })}
+            aria-label={t('chat.jukebox.searchInputAria', {
+              defaultValue: 'Search YouTube, or paste a link',
+            })}
             autoComplete="off"
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
           <button type="submit" className="chat-send-btn" disabled={busy}>
-            Search
+            {t('common.action.search', { defaultValue: 'Search' })}
           </button>
         </form>
         <div className="chat-jbx-searchgrid">
@@ -382,7 +458,10 @@ export function JukeboxSearch({
                 key={r.id}
                 type="button"
                 className="chat-jbx-vcard"
-                aria-label={`Add ${r.title || r.id}`}
+                aria-label={t('chat.jukebox.addResultAria', {
+                  defaultValue: 'Add {{title}}',
+                  title: r.title || r.id,
+                })}
                 onClick={() => {
                   void jb.pick(r);
                   onClose();
@@ -398,7 +477,19 @@ export function JukeboxSearch({
                     {r.title || r.id}
                   </div>
                   <div className="chat-jbx-vchannel">
-                    {[r.channel, views ? `${views} views` : ''].filter(Boolean).join(' · ')}
+                    {[
+                      r.channel,
+                      views
+                        ? t('chat.jukebox.views', {
+                            count: Number(r.views) || 0,
+                            views,
+                            defaultValue_one: '{{views}} view',
+                            defaultValue_other: '{{views}} views',
+                          })
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </div>
                 </div>
               </button>
@@ -407,7 +498,7 @@ export function JukeboxSearch({
         </div>
         <div className="chat-settings-actions">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Close
+            {t('common.action.close', { defaultValue: 'Close' })}
           </button>
         </div>
       </div>

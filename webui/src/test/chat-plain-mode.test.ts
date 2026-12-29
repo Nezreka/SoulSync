@@ -119,7 +119,7 @@ describe('the hint explains the exception', () => {
   it('hides the controls that cannot work without an envelope', () => {
     // the format bar, poll and GIF go with plain text; the np and wanted
     // cards are only offered when the page says cards can ride (cardsOk)
-    for (const tool of ['<FormatToolbar', 'title="Start a room poll"', 'title="Send a GIF"']) {
+    for (const tool of ['<FormatToolbar', 'chat.composer.poll', 'chat.composer.gif']) {
       const at = COMPOSER.indexOf(tool);
       expect(at, tool).toBeGreaterThan(-1);
       expect(COMPOSER.slice(Math.max(0, at - 260), at), tool).toContain('!p.plain');

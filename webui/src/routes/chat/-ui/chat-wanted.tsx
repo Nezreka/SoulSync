@@ -6,8 +6,10 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { chatApi, type ChatApi } from '../-chat.api';
-import { WANT_SOURCES, wantedItems, type WantedItem } from '../-chat.music';
+import { wantSources, wantedItems, type WantedItem } from '../-chat.music';
 
 export function ChatWanted({
   initial = '',
@@ -21,6 +23,7 @@ export function ChatWanted({
   /** false when the card couldn't go (the drawer stays open) */
   onPost: (item: WantedItem) => boolean;
 }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState(initial);
   const [src, setSrc] = useState('auto');
   const [res, setRes] = useState<{ items: WantedItem[] | null; error?: string; for: string }>({
@@ -40,7 +43,7 @@ export function ChatWanted({
     let alive = true;
     const delay = now.current ? 0 : 350;
     now.current = false;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       setRes({ items: null, for: text });
       api
         .metaSearch(text, src)
@@ -51,26 +54,34 @@ export function ChatWanted({
             setRes({
               items: [],
               for: text,
-              error: `Search failed: ${e instanceof Error ? e.message : String(e)}`,
+              error: t('chat.wanted.searchFailed', {
+                defaultValue: 'Search failed: {{error}}',
+                error: e instanceof Error ? e.message : String(e),
+              }),
             }),
         );
     }, delay);
     return () => {
       alive = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
-  }, [q, src, api]);
+  }, [q, src, api, t]);
 
   const text = q.trim();
   const status =
     text.length < 2
-      ? 'Type 2+ letters to search across metadata providers'
+      ? t('chat.wanted.typeToSearch', {
+          defaultValue: 'Type 2+ letters to search across metadata providers',
+        })
       : res.error
         ? res.error
         : res.items === null
-          ? 'Searching metadata providers…'
+          ? t('chat.wanted.searching', { defaultValue: 'Searching metadata providers…' })
           : !res.items.length
-            ? `No releases found for "${text}"`
+            ? t('chat.wanted.noResults', {
+                defaultValue: 'No releases found for "{{query}}"',
+                query: text,
+              })
             : null;
 
   return (
@@ -80,7 +91,7 @@ export function ChatWanted({
         className="chat-peer-drawer chat-want-drawer visible"
         role="dialog"
         aria-modal="true"
-        aria-label="Post a Wanted card"
+        aria-label={t('chat.wanted.aria', { defaultValue: 'Post a Wanted card' })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
         <div className="chat-want-hero">
@@ -88,17 +99,21 @@ export function ChatWanted({
             <div className="chat-want-identity">
               <div className="chat-want-hero-icon">🔍</div>
               <div className="chat-want-title-wrap">
-                <div className="chat-want-title">Post Wanted / ISO Card</div>
+                <div className="chat-want-title">
+                  {t('chat.wanted.title', { defaultValue: 'Post Wanted / ISO Card' })}
+                </div>
                 <div className="chat-want-subtitle">
-                  Search metadata &amp; post an In Search Of card to chat
+                  {t('chat.wanted.subtitle', {
+                    defaultValue: 'Search metadata & post an In Search Of card to chat',
+                  })}
                 </div>
               </div>
             </div>
             <button
               type="button"
               className="chat-peer-close"
-              title="Close (Esc)"
-              aria-label="Close"
+              title={t('chat.wanted.closeTitle', { defaultValue: 'Close (Esc)' })}
+              aria-label={t('common.action.close', { defaultValue: 'Close' })}
               onClick={onClose}
             >
               ×
@@ -110,8 +125,12 @@ export function ChatWanted({
               ref={input}
               type="text"
               className="chat-want-search-input"
-              placeholder="Search track, album, EP or artist…"
-              aria-label="Search track, album, EP or artist"
+              placeholder={t('chat.wanted.searchPlaceholder', {
+                defaultValue: 'Search track, album, EP or artist…',
+              })}
+              aria-label={t('chat.wanted.searchAria', {
+                defaultValue: 'Search track, album, EP or artist',
+              })}
               autoComplete="off"
               autoFocus
               value={q}
@@ -121,8 +140,8 @@ export function ChatWanted({
               <button
                 type="button"
                 className="chat-want-search-clear"
-                title="Clear"
-                aria-label="Clear"
+                title={t('chat.wanted.clear', { defaultValue: 'Clear' })}
+                aria-label={t('chat.wanted.clear', { defaultValue: 'Clear' })}
                 onClick={() => {
                   setQ('');
                   input.current?.focus();
@@ -133,7 +152,7 @@ export function ChatWanted({
             ) : null}
           </div>
           <div className="chat-want-sources-bar">
-            {WANT_SOURCES.map(([k, label]) => (
+            {wantSources().map(([k, label]) => (
               <button
                 key={k}
                 type="button"
@@ -186,7 +205,7 @@ export function ChatWanted({
                     if (onPost(item)) onClose();
                   }}
                 >
-                  ⭐ Post to Chat
+                  {t('chat.wanted.post', { defaultValue: '⭐ Post to Chat' })}
                 </button>
               </div>
             ))}

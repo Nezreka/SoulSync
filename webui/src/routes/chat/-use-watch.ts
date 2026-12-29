@@ -9,6 +9,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ChatApi } from './-chat.api';
 import type { ChatProtocolEvent } from './-chat.types';
 
@@ -241,11 +243,31 @@ export function useWatch(o: {
         });
       try {
         const r = await api.watchGrab(p);
-        if (!r.success) throw new Error(r.error || 'Grab failed. Is the video side set up?');
-        toast("🎬 Grabbing: it's on the video wishlist and searching now", 'success');
+        if (!r.success) {
+          throw new Error(
+            r.error ||
+              i18nT('chat.watch.grabFailed', {
+                defaultValue: 'Grab failed. Is the video side set up?',
+              }),
+          );
+        }
+        // the room's wishlist toast: a plain interface notice, translated when shown
+        toast(
+          i18nT('chat.watch.grabbingToast', {
+            defaultValue: "🎬 Grabbing: it's on the video wishlist and searching now",
+          }),
+          'success',
+        );
       } catch (e) {
         drop();
-        toast(e instanceof Error ? e.message : 'Grab failed. Is the video side set up?', 'error');
+        toast(
+          e instanceof Error
+            ? e.message
+            : i18nT('chat.watch.grabFailed', {
+                defaultValue: 'Grab failed. Is the video side set up?',
+              }),
+          'error',
+        );
       }
     },
     [st, grabbed, api, toast],
@@ -291,9 +313,12 @@ export function useWatch(o: {
       // a moderator ending someone else's showing gets a beat to reconsider
       if (now.by !== selfName && isMod) {
         const yes = await (window.showConfirmDialog?.({
-          title: 'End the party?',
-          message: `This ends ${now.by}'s showing for the whole room.`,
-          confirmText: 'End it',
+          title: i18nT('chat.watch.endTitle', { defaultValue: 'End the party?' }),
+          message: i18nT('chat.watch.endMessage', {
+            defaultValue: "This ends {{by}}'s showing for the whole room.",
+            by: now.by,
+          }),
+          confirmText: i18nT('chat.watch.endConfirm', { defaultValue: 'End it' }),
           destructive: true,
         }) ?? Promise.resolve(true));
         if (yes === false) return;
@@ -304,10 +329,19 @@ export function useWatch(o: {
     nominate: async (r: LibraryResult, ep?: { s: number; e: number }, now?: boolean) => {
       const n = nominateEvent(r, ep);
       if (now) autoStart.current = n.key;
-      if (await send(n.p)) toast(now ? '🎬 Starting…' : '🎬 Nominated: the room votes', 'success');
-      else {
+      if (await send(n.p)) {
+        toast(
+          now
+            ? i18nT('chat.watch.startingToast', { defaultValue: '🎬 Starting…' })
+            : i18nT('chat.watch.nominatedToast', { defaultValue: '🎬 Nominated: the room votes' }),
+          'success',
+        );
+      } else {
         autoStart.current = '';
-        toast('That could not be nominated', 'error');
+        toast(
+          i18nT('chat.watch.nominateFailed', { defaultValue: 'That could not be nominated' }),
+          'error',
+        );
       }
     },
     search: api.watchLibrary,
