@@ -285,3 +285,139 @@ def test_a_key_of_another_kind_of_link_opens_no_room(shelf):
     assert _ask(opened).status_code == 404
     assert _anyone("/api/shared/party", key="nonsense").status_code == 410
     assert _anyone("/api/shared/party", env=REMOTE).status_code in (401, 403, 404)
+
+
+# ── the pin, browsing and the doorbell (#3121) ───────────────────────────
+
+def _pin(shared, on=True, pid=1):
+    return _as(pid).post(f"/api/share-links/{shared['link']['id']}/pin", json={"on": on})
+
+
+@pytest.fixture
+def tries():
+    from api import share_links as api
+    for limiter in (api._pins, api._pins_anywhere):
+        limiter.reset()
+    return api
+
+
+def test_a_party_with_a_pin_lets_nobody_in_by_the_link_alone(shelf, tries):
+    party = _start(shelf)
+    shared = _invite(party)
+    early = _come(shared, "Early")
+    pin = _pin(shared).get_json()["link"]["pin"]
+    assert len(pin) == 4 and pin.isdigit()
+    door = shared["path"].replace("/share/", "/api/shared/")
+    # the door says there's a pin, and not even what the party is called
+    seen = _anyone(door).get_json()
+    assert seen["pin"] is True and "Friday" not in str(seen)
+    assert "Friday" not in _anyone(shared["path"]).get_data(as_text=True)
+    asked = _anyone(door + "/open", "POST", json={"name": "Ann"})
+    assert asked.status_code == 403 and asked.get_json()["error"] == "pin"
+    wrong = f"{(int(pin) + 1) % 10_000:04d}"
+    assert _anyone(door + "/open", "POST", json={"name": "Ann", "pin": wrong}).status_code == 403
+    assert _anyone(door + "/open", "POST", json={"name": "Ann", "pin": pin}).get_json()["party"]["title"] == "Friday"
+    # who was in before stays, and asking for the link again says the pin again
+    assert _ask(early).status_code == 200
+    assert _invite(party)["link"]["pin"] == pin
+
+
+def test_a_new_pin_ends_the_old_one_and_off_is_off(shelf, tries):
+    shared = _invite(_start(shelf))
+    door = shared["path"].replace("/share/", "/api/shared/") + "/open"
+    first = _pin(shared).get_json()["link"]["pin"]
+    second = _pin(shared).get_json()["link"]["pin"]
+    assert first != second
+    assert _anyone(door, "POST", json={"name": "Ann", "pin": first}).status_code == 403
+    assert _pin(shared, False).get_json()["link"]["pin"] is None
+    assert _anyone(door, "POST", json={"name": "Ann"}).status_code == 200
+
+
+def test_guessing_a_pin_is_stopped_after_a_few(shelf, tries):
+    shared = _invite(_start(shelf))
+    door = shared["path"].replace("/share/", "/api/shared/") + "/open"
+    pin = _pin(shared).get_json()["link"]["pin"]
+    wrong = [f"{(int(pin) + n) % 10_000:04d}" for n in range(1, 6)]
+    # being asked for it isn't a try
+    for _ in range(8):
+        assert _anyone(door, "POST", json={"name": "Ann"}).status_code == 403
+    assert [_anyone(door, "POST", json={"name": "Ann", "pin": w}).status_code for w in wrong] == [403] * 5
+    late = _anyone(door, "POST", json={"name": "Ann", "pin": pin})
+    assert late.status_code == 429 and late.get_json()["error"] == "slow_down"
+
+
+def test_only_the_host_sets_the_pin_of_their_party(shelf):
+    other = _db().create_profile("Kim")
+    _allow(other, True)
+    shared = _invite(_start(shelf))
+    assert _pin(shared, pid=other).status_code == 404
+    assert _as(1).post(f"/api/share-links/{shared['link']['id']}/pin", json={"on": "yes"}).status_code == 400
+
+
+def test_a_guest_browses_only_where_they_may_add_and_only_what_plays(shelf):
+    ann = _come(_invite(_start(shelf, "one", "two", adds="host")))
+    assert _ask(ann, "/browse").status_code == 403
+    ann = _come(_invite(_start(shelf, "one", "two", adds="everyone")))
+    got = _ask(ann, "/browse").get_json()
+    assert got["artists"] and got["more"] is False
+    who = got["artists"][0]
+    albums = _ask(ann, f"/browse?artist={who['id']}").get_json()
+    assert albums["artist"]["name"] == who["name"] and albums["albums"]
+    songs = _ask(ann, f"/browse?album={albums['albums'][0]['id']}").get_json()
+    assert songs["album"]["title"] == albums["albums"][0]["title"] and songs["songs"][0]["track_id"]
+    assert _ask(ann, "/browse?artist=999999").status_code == 404
+    assert _ask(ann, "/browse?album=999999").status_code == 404
+    assert "path" not in str(got) + str(albums) + str(songs)
+    # and its covers open for them
+    assert "share_pic=" in albums["albums"][0]["artwork"]
+    assert b"not_shared" not in _anyone(albums["albums"][0]["artwork"]).data
+
+
+def test_the_doorbell_rings_for_a_chat_and_when_someone_is_put_out(shelf):
+    from core.player import party_bell
+    party = _start(shelf)
+    ann = _come(_invite(party))
+    r = _ask(ann, "/events", buffered=False)
+    assert r.status_code == 200 and r.mimetype == "text/event-stream"
+    lines = r.iter_encoded()
+    assert next(lines) == b": here\n\n"
+    _as(1).post(f"/api/player/parties/{party['id']}/chat", json={"kind": "chat", "body": "hi"})
+    assert next(lines) == b"data: changed\n\n"
+    guest = next(m for m in _host(party)["members"] if not m["you"])["profile"]["guest_id"]
+    assert PL.put_out(_db(), party["id"], guest)
+    assert next(lines) == b"data: changed\n\n"
+    r.close()
+    assert not party_bell._ears
+    # out: nothing more, and no other way in to it
+    assert _ask(ann, "/events").status_code == 410
+    assert _anyone("/api/shared/party/events").status_code in (401, 403, 404)
+
+
+def test_the_doorbell_never_takes_every_request_thread(shelf, monkeypatch):
+    from core.player import party_bell
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "8")
+    party = _start(shelf)
+    lines = [party_bell.listen(party["id"]) for _ in range(3)]
+    assert [x is None for x in lines] == [False, False, True]
+    r = _as(1).get(f"/api/player/parties/{party['id']}/events")
+    assert r.status_code == 503 and r.get_json()["error"] == "busy"
+    lines[0].close()
+    r = _as(1).get(f"/api/player/parties/{party['id']}/events", buffered=False)
+    assert r.status_code == 200
+    r.close()
+    lines[1].close()
+    assert not party_bell._ears
+    assert _as(1).get("/api/player/parties/0badcafe/events").status_code == 404
+
+
+def test_the_doorbell_goes_past_the_gate_again(monkeypatch):
+    import threading
+
+    from core.player import party_bell
+    now = [0.0]
+    gone = []
+    line = party_bell._Line(threading.Event(), lambda: gone.append(1), lambda: now[0])
+    monkeypatch.setattr(party_bell, "BEAT", 0.01)
+    assert next(line) == next(line) == ": here\n\n"
+    now[0] = party_bell.LASTS + 1
+    assert list(line) == [] and gone

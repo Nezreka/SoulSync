@@ -49,7 +49,7 @@ type View =
 
 const AUDIO = new Set(['album', 'track', 'playlist', 'party']);
 /** nothing's wrong with the link: the same again in a moment may work */
-const FOR_NOW = new Set(['offline', 'failed', 'slow_down', 'full']);
+const FOR_NOW = new Set(['offline', 'failed', 'slow_down', 'full', 'pin']);
 const goneFor = (e: unknown) => !(e instanceof ShareError && FOR_NOW.has(e.code));
 const NAME_KEY = 'soulsync.share.name';
 
@@ -128,15 +128,18 @@ export function SharePage({ token }: { token: string }) {
     [token, load],
   );
 
-  const enter = async (name?: string) => {
+  const enter = async (name?: string, pin?: string) => {
     setBusy(true);
     setProblem(null);
     allowSound();
     try {
-      const visit = await openLink(token, name);
+      const visit = await openLink(token, name, pin);
       setView({ at: 'in', visit });
       if (!visit.room) playItems(visit.items);
     } catch (e) {
+      // the PIN was turned on after this page came up
+      if (e instanceof ShareError && e.code === 'pin')
+        setView((was) => (was.at === 'door' ? { ...was, card: { ...was.card, pin: true } } : was));
       if (e instanceof ShareError && goneFor(e))
         setView({ at: 'closed', words: (e as Error).message, retry: false });
       else setProblem((e as Error).message);
@@ -166,7 +169,11 @@ export function SharePage({ token }: { token: string }) {
       ) : null}
       {view.at === 'door' && view.card.kind === 'party' ? (
         <Hero card={view.card}>
-          <NameForm busy={busy} onJoin={(name) => void enter(name)} />
+          <NameForm
+            busy={busy}
+            pin={!!view.card.pin}
+            onJoin={(name, pin) => void enter(name, pin)}
+          />
           {problem ? (
             <p className={s.problem} role="alert">
               {problem}
@@ -175,6 +182,7 @@ export function SharePage({ token }: { token: string }) {
           <p className={s.note}>
             You'll hear what everyone in the room hears, at the same moment. They see the name you
             type here.
+            {view.card.pin ? ' The PIN comes from whoever sent you the link.' : null}
           </p>
         </Hero>
       ) : null}
@@ -212,17 +220,28 @@ export function SharePage({ token }: { token: string }) {
   );
 }
 
-function NameForm({ busy, onJoin }: { busy: boolean; onJoin: (name: string) => void }) {
+function NameForm({
+  busy,
+  pin,
+  onJoin,
+}: {
+  busy: boolean;
+  /** it also wants the party's four digits */
+  pin: boolean;
+  onJoin: (name: string, pin?: string) => void;
+}) {
   const [name, setName] = useState(nameBefore);
+  const [digits, setDigits] = useState('');
+  const ready = !!name.trim() && (!pin || digits.length === 4);
   const join = (ev: FormEvent) => {
     ev.preventDefault();
-    if (busy || !name.trim()) return;
+    if (busy || !ready) return;
     try {
       localStorage.setItem(NAME_KEY, name.trim());
     } catch {
       /* no storage: they type it again next time */
     }
-    onJoin(name.trim());
+    onJoin(name.trim(), pin ? digits : undefined);
   };
   return (
     <form className={s.join} onSubmit={join}>
@@ -236,7 +255,20 @@ function NameForm({ busy, onJoin }: { busy: boolean; onJoin: (name: string) => v
         enterKeyHint="go"
         onChange={(ev) => setName(ev.target.value)}
       />
-      <button type="submit" className={s.play} disabled={busy || !name.trim()}>
+      {pin ? (
+        <input
+          className={`${s.name} ${s.pin}`}
+          value={digits}
+          maxLength={4}
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="PIN"
+          placeholder="PIN"
+          enterKeyHint="go"
+          onChange={(ev) => setDigits(ev.target.value.replace(/\D/g, ''))}
+        />
+      ) : null}
+      <button type="submit" className={s.play} disabled={busy || !ready}>
         <PlayIcon />
         {busy ? 'Opening…' : 'Join'}
       </button>

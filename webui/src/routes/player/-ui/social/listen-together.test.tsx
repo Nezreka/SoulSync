@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   social: true,
   link: vi.fn(),
   endLink: vi.fn(),
+  pin: vi.fn(),
   engine: {} as Record<string, ReturnType<typeof vi.fn>>,
 }));
 
@@ -42,6 +43,7 @@ vi.mock('../../-lib/share-links', async (original) => ({
   ...(await original<object>()),
   createShareLink: (ask: object) => h.link(ask),
   endShareLink: (id: number) => h.endLink(id),
+  setPartyPin: (id: number, on: boolean) => h.pin(id, on),
 }));
 
 import {
@@ -413,6 +415,18 @@ describe('the room', () => {
     expect(h.link).toHaveBeenCalledWith({ kind: 'party', id: 'room', title: 'Friday' });
     expect(screen.getByRole('img', { name: 'A code to scan, for the same link' })).toBeTruthy();
     expect(screen.getByText(/only opens on your home network/)).toBeTruthy();
+    // a PIN besides it, another one, and none again
+    h.pin.mockResolvedValueOnce({ link: { id: 7, pin: '0412' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for a PIN' }));
+    expect(await screen.findByText('0412')).toBeTruthy();
+    expect(h.pin).toHaveBeenLastCalledWith(7, true);
+    h.pin.mockResolvedValueOnce({ link: { id: 7, pin: '7700' } });
+    fireEvent.click(screen.getByRole('button', { name: 'New PIN' }));
+    expect(await screen.findByText('7700')).toBeTruthy();
+    h.pin.mockResolvedValueOnce({ link: { id: 7, pin: null } });
+    fireEvent.click(screen.getByRole('button', { name: 'No PIN' }));
+    expect(await screen.findByRole('button', { name: 'Ask for a PIN' })).toBeTruthy();
+    expect(h.pin).toHaveBeenLastCalledWith(7, false);
     fireEvent.click(screen.getByRole('button', { name: 'Turn the link off' }));
     await waitFor(() => expect(h.endLink).toHaveBeenCalledWith(7));
     expect(await screen.findByRole('button', { name: /Make a link/ })).toBeTruthy();

@@ -185,6 +185,13 @@
   font-size: max(16px, calc(var(--u) * 1.05));
 }
 
+.join .pin {
+  flex: none;
+  width: calc(var(--u) * 6.4);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .name::placeholder {
   color: var(--pl-text-3);
 }

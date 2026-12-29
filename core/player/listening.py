@@ -28,6 +28,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from core.player import parties as P
 from core.player.parties import PartyError
+from core.player.party_bell import rings
 
 KIND = "track"
 MUSIC_TABLE = "player_listening"
@@ -349,6 +350,7 @@ def _at(body: Dict[str, Any], room: _Room) -> float:
     return min(at, max(0.0, length - 1.0)) if length else at
 
 
+@rings
 def steer(db: Any, party_id: str, profile_id: int, body: Any, *, is_admin: bool = False,
           now: Optional[float] = None) -> Dict[str, Any]:
     """play, resume, pause, seek, next, previous, song (``song_id``), end;
@@ -409,6 +411,7 @@ def steer(db: Any, party_id: str, profile_id: int, body: Any, *, is_admin: bool 
 
 # ── the queue ─────────────────────────────────────────────────────────────
 
+@rings
 def add(db: Any, party_id: str, profile_id: int, songs: List[Dict[str, Any]], *, where: str = "end",
         is_admin: bool = False, now: Optional[float] = None) -> Dict[str, Any]:
     """songs into the room's queue, or up as suggestions, by what the host
@@ -494,6 +497,7 @@ def _into_queue(room: _Room, songs: List[Dict[str, Any]], *, by: int, play_next:
     return new[0]
 
 
+@rings
 def change_song(db: Any, party_id: str, profile_id: int, song_id: int, action: str, *,
                 before: Optional[int] = None, is_admin: bool = False, now: Optional[float] = None) -> Dict[str, Any]:
     """one song of the room: ``remove`` it, ``move`` it before another

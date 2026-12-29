@@ -28,6 +28,7 @@ from collections import deque
 from typing import Any, Deque, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from core.player import share_links as SL
+from core.player.party_bell import ring
 
 KIND = MODE = "party"
 MAX_GUESTS = 20
@@ -115,6 +116,40 @@ def _going(party: str) -> Optional[Tuple[int, str]]:
     if not row or row[3] != listening.KIND or row[7] == "ended":
         return None
     return int(row[1]), str(row[2] or "Listening party")
+
+
+# ── the pin ──────────────────────────────────────────────────────────────
+
+def pin_of(secret: bytes, row: Mapping[str, Any]) -> Optional[str]:
+    """the four digits a guest types besides having the link, None without one.
+    made from the link's number and which pin of its this is, so the host can
+    always be told it and no list of pins is kept anywhere"""
+    if not is_locked(row):
+        return None
+    made = hmac.new(secret, f"party-pin:{row['id']}:{row['ref_id']}:{row['pin']}".encode("ascii"), hashlib.sha256)
+    return f"{int.from_bytes(made.digest()[:8], 'big') % 10_000:04d}"
+
+
+def is_locked(row: Mapping[str, Any]) -> bool:
+    return bool(row.get("pin"))
+
+
+def set_pin(db, row: Mapping[str, Any], on: bool, secret: bytes) -> Dict[str, Any]:
+    """on: a new pin, never the one before. who's in the room already stays"""
+    was, turn = pin_of(secret, row), None
+    if on:
+        turn = int(time.time() * 1000)
+        while pin_of(secret, {**row, "pin": turn}) == was:
+            turn += 1
+    with db._get_connection() as conn:
+        conn.execute("UPDATE share_links SET pin = ? WHERE id = ? AND kind = ?", (turn, int(row["id"]), KIND))
+        conn.commit()
+    return SL.by_id(db, row["id"])
+
+
+def right_pin(secret: bytes, row: Mapping[str, Any], said: Any) -> bool:
+    pin = pin_of(secret, row)
+    return pin is None or hmac.compare_digest(pin.encode("ascii"), str(said or "").strip().encode("utf-8"))
 
 
 def link_for(db, profile_id: int, party: Any) -> Optional[Dict[str, Any]]:
@@ -293,6 +328,7 @@ def everyone_out(row: Mapping[str, Any]) -> None:
         conn.execute(f"DELETE FROM {parties.MEMBERS_TABLE} WHERE party_id = ? AND profile_id <= ?",  # noqa: S608
                      (party_id(row), -_FIRST_GUEST))
         conn.commit()
+    ring(party_id(row))
 
 
 _said: Dict[int, Deque[float]] = {}
@@ -309,132 +345,6 @@ def may_say(guest: int, *, now: Optional[float] = None) -> bool:
     return True
 
 
-# ── opt-in rotating 4-digit access PIN (Phase 4.3) ───────────────────────
-
-SSE_HEARTBEAT_SECONDS = 20.0
-
-
-def ensure_pin_schema(db: Any) -> None:
-    with db._get_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS party_access_pins (
-                party_id TEXT PRIMARY KEY,
-                pin_hash TEXT NOT NULL,
-                salt TEXT NOT NULL,
-                enabled INTEGER NOT NULL DEFAULT 1,
-                rotated_at REAL NOT NULL
-            )
-            """
-        )
-        conn.commit()
-
-
-def _hash_pin(pin: str, salt: str) -> str:
-    return hashlib.sha256(f"{salt}:{pin}".encode("utf-8")).hexdigest()
-
-
-def rotate_party_pin(db: Any, party: str, *, enabled: bool = True, now: Optional[float] = None) -> Dict[str, Any]:
-    """Generate and persist a fresh cryptographic 4-digit PIN for a listening party."""
-    ensure_pin_schema(db)
-    pid = str(party).strip().lower()
-    pin = f"{secrets.randbelow(10000):04d}"
-    salt = secrets.token_hex(16)
-    ts = time.time() if now is None else float(now)
-    with db._get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO party_access_pins (party_id, pin_hash, salt, enabled, rotated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(party_id) DO UPDATE SET
-                pin_hash = excluded.pin_hash,
-                salt = excluded.salt,
-                enabled = excluded.enabled,
-                rotated_at = excluded.rotated_at
-            """,
-            (pid, _hash_pin(pin, salt), salt, 1 if enabled else 0, ts),
-        )
-        conn.commit()
-    return {"party_id": pid, "pin": pin, "enabled": bool(enabled), "rotated_at": ts}
-
-
-def disable_party_pin(db: Any, party: str) -> None:
-    ensure_pin_schema(db)
-    with db._get_connection() as conn:
-        conn.execute("UPDATE party_access_pins SET enabled = 0 WHERE party_id = ?", (str(party).strip().lower(),))
-        conn.commit()
-
-
-def is_pin_required(db: Any, party: str) -> bool:
-    ensure_pin_schema(db)
-    with db._get_connection() as conn:
-        row = conn.execute(
-            "SELECT enabled FROM party_access_pins WHERE party_id = ?",
-            (str(party).strip().lower(),),
-        ).fetchone()
-    return bool(row and row[0])
-
-
-def verify_party_pin(db: Any, party: str, candidate_pin: Any) -> bool:
-    """Constant-time 4-digit PIN check. Returns True if PIN is disabled or matches."""
-    ensure_pin_schema(db)
-    with db._get_connection() as conn:
-        row = conn.execute(
-            "SELECT pin_hash, salt, enabled FROM party_access_pins WHERE party_id = ?",
-            (str(party).strip().lower(),),
-        ).fetchone()
-    if not row or not row[2]:
-        return True
-    pin_str = str(candidate_pin or "").strip()
-    if not re.fullmatch(r"\d{4}", pin_str):
-        return False
-    expected_hash, salt, _ = row
-    computed = _hash_pin(pin_str, salt)
-    return hmac.compare_digest(expected_hash, computed)
-
-
-# ── in-process SSE event hub for real-time guest push ────────────────────
-
-class PartyEventHub:
-    """Lightweight thread-safe pub/sub hub for Listen Together SSE clients."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._subscribers: Dict[str, List[Tuple[threading.Event, Deque[Dict[str, Any]]]]] = {}
-
-    def publish(self, party: str, event: str, data: Mapping[str, Any]) -> int:
-        pid = str(party).strip().lower()
-        msg = {"event": str(event), "data": dict(data), "ts": time.time()}
-        with self._lock:
-            subs = list(self._subscribers.get(pid, ()))
-            for ev, q in subs:
-                q.append(msg)
-                ev.set()
-            return len(subs)
-
-    def subscribe(self, party: str):
-        pid = str(party).strip().lower()
-        ev = threading.Event()
-        q: Deque[Dict[str, Any]] = deque(maxlen=64)
-        pair = (ev, q)
-        with self._lock:
-            self._subscribers.setdefault(pid, []).append(pair)
-        return pid, pair
-
-    def unsubscribe(self, pid: str, pair: Any) -> None:
-        with self._lock:
-            subs = self._subscribers.get(pid)
-            if subs and pair in subs:
-                subs.remove(pair)
-                if not subs:
-                    self._subscribers.pop(pid, None)
-
-
-party_events = PartyEventHub()
-
-
-__all__ = ["KIND", "MODE", "MAX_GUESTS", "SSE_HEARTBEAT_SECONDS", "guest_id", "visit_of", "clean_name",
-           "with_guests", "still_here", "party_id", "guests_here", "link_for", "create", "standing", "forget_over",
-           "items", "may_look", "album_shows", "open_link", "put_out", "everyone_out", "may_say",
-           "ensure_pin_schema", "rotate_party_pin", "disable_party_pin", "is_pin_required", "verify_party_pin",
-           "PartyEventHub", "party_events"]
+__all__ = ["pin_of", "is_locked", "set_pin", "right_pin", "KIND", "MODE", "MAX_GUESTS", "guest_id", "visit_of", "clean_name", "with_guests", "still_here", "party_id",
+           "guests_here", "link_for", "create", "standing", "forget_over", "items", "may_look", "album_shows", "open_link", "put_out",
+           "everyone_out", "may_say"]

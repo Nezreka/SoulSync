@@ -16,10 +16,9 @@ import time
 from flask import Blueprint, jsonify, request
 
 from core.friends import links as F
-from core.friends import merged_library as ML
 from core.friends import store as S
 from core.friends import wire as W
-from core.permissions import public, requires
+from core.permissions import public
 from core.profile_context import admin_only
 from core.security.rate_limit import AttemptLimiter
 from core.security.step_up import recent_auth
@@ -251,36 +250,3 @@ def peer_contact():
 @public
 def peer_unlink():
     return _peer(lambda headers, body, _data: F.unlinked_by(headers, body))
-
-
-# ── merged friend libraries mode (Phase 4.1) ─────────────────────────────
-
-@bp.route("/api/friend-servers/<int:friend_id>/merge-music", methods=["POST"])
-@admin_only
-def set_friend_merge_music(friend_id: int):
-    """Per-friend opt-in toggle to merge a friend's music into local library search."""
-    body = request.get_json(silent=True) or {}
-    enabled = bool(body.get("merge_music", False))
-    result = ML.set_merge_music(get_database(), friend_id, enabled)
-    _audit("friend_server_merge_music", detail=f"link={friend_id} merge_music={enabled}")
-    return jsonify({"success": True, **result})
-
-
-@bp.route("/api/friend-servers/merged/search", methods=["GET"])
-@requires("music.access")
-def search_merged_friend_music():
-    """Search merged opted-in friend library tracks (local-wins deduplication)."""
-    q = (request.args.get("q") or "").strip()
-    include_unavailable = request.args.get("include_unavailable", "0") in ("1", "true")
-    try:
-        limit = int(request.args.get("limit", 50))
-    except (TypeError, ValueError):
-        limit = 50
-    items = ML.merged_search(
-        get_database(),
-        local_tracks=(),
-        query=q,
-        include_unavailable=include_unavailable,
-        limit=limit,
-    )
-    return jsonify({"success": True, "query": q, "count": len(items), "items": items})

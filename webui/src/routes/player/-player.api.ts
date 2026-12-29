@@ -971,6 +971,9 @@ export const watchPartyApi = {
         headers: asRoomPlayer(),
       }),
     ),
+  /** the open request that says when to ``get`` again (-lib/party-bell.ts) */
+  events: (partyId: string, signal: AbortSignal): Promise<Response> =>
+    apiClient.get(partyUrl(partyId, '/events'), { signal, timeout: false, throwHttpErrors: false }),
   create: (payload: {
     title?: string;
     item_type: 'movie' | 'episode' | 'youtube';

@@ -28,9 +28,12 @@ import {
 } from '../-player.api';
 import { notify } from '../-ui/notice';
 import { getEngine } from '../-ui/playback/use-player';
+import { type Bell, hearBell } from './party-bell';
 import { roomPlayer } from './room-player';
 
 const POLL_MS = 1_800;
+/** and this often while the doorbell says when to ask */
+const CALM_MS = 7_000;
 const FOLLOW_MS = 500;
 const STORE_KEY = 'ss-player:listening';
 
@@ -48,7 +51,8 @@ const OVER = 'The listening party is over';
 export type RoomCalls = Pick<
   typeof watchPartyApi,
   'get' | 'addSongs' | 'changeSong' | 'chat' | 'leave' | 'state'
->;
+> &
+  Partial<Pick<typeof watchPartyApi, 'events'>>;
 
 export interface ListeningRoom {
   party: WatchParty;
@@ -157,6 +161,10 @@ let clock = { offset: 0, trip: Infinity, at: 0 };
 /** an answer asked for before the last thing done here is old news */
 let done = 0;
 let polling = false;
+/** something changed while an answer was on its way */
+let askAgain = false;
+let askedAt = 0;
+let bell: Bell | null = null;
 let timers: number[] = [];
 let startTimer = 0;
 let seekedAt = 0;
@@ -353,9 +361,20 @@ function take(party: WatchParty, sent: number, got: number) {
   emit();
 }
 
+/** asked by the clock. a doorbell that works says when, and the clock only makes sure */
+function pollInTime() {
+  if (!bell?.working() || Date.now() - askedAt >= CALM_MS) void poll();
+}
+
 async function poll() {
-  if (!room || polling) return;
+  if (!room) return;
+  if (polling) {
+    askAgain = true;
+    return;
+  }
   polling = true;
+  askAgain = false;
+  askedAt = Date.now();
   const { party } = room;
   const asked = done;
   const sent = Date.now();
@@ -372,6 +391,7 @@ async function poll() {
   } finally {
     polling = false;
   }
+  if (askAgain) void poll();
 }
 
 /** ask the room for something, and go where it says */
@@ -570,7 +590,15 @@ function enter(party: WatchParty, sent: number, got: number) {
   room = { party, songs: [], suggestions: party.music?.suggestions ?? [], away: false };
   if (!playsElsewhere(party)) getEngine().setRoom(act);
   if (!visiting()) remember(party.id);
-  timers = [window.setInterval(() => void poll(), POLL_MS), window.setInterval(follow, FOLLOW_MS)];
+  timers = [window.setInterval(pollInTime, POLL_MS), window.setInterval(follow, FOLLOW_MS)];
+  bell?.close();
+  const { events } = calls();
+  bell = events
+    ? hearBell(
+        (signal) => events(party.id, signal),
+        () => void poll(),
+      )
+    : null;
   take(party, sent, got);
 }
 
@@ -579,6 +607,8 @@ function leave() {
   if (!room) return;
   timers.forEach((t) => window.clearInterval(t));
   timers = [];
+  bell?.close();
+  bell = null;
   window.clearTimeout(startTimer);
   const quiet = playsElsewhere(room.party);
   room = null;

@@ -1393,6 +1393,8 @@ A playlist's link stands until it's ended. `POST /api/share-links` with `{kind: 
 
 A listening party's link lasts as long as the party. `POST /api/share-links` with `{kind: "party", id}`: the id of a party you host. Asking again answers with the same link. In a link, `state` is `live` or `ended` and `count` is how many are listening by it now. `DELETE` ends it and takes everyone who came by it out of the room.
 
+- `POST /api/share-links/<id>/pin` with `{on: true|false}`: guests of that party type a PIN too. `{link}` with `pin`, four digits, or null without one; the list has it as well, and saying `on` again makes another one. Who is in already stays.
+
 For the page at `/share/<token>` (no sign-in):
 
 - `GET /api/shared/<token>`: what it is, with `by` and `open_by`. Never uses the link up.
@@ -1401,11 +1403,12 @@ For the page at `/share/<token>` (no sign-in):
 - `POST /api/shared/<token>/open`: uses it up (a `stream` playlist link opens again and again, 24 hours each time; a `mirror` one is `400 view_only`). `{key, pictures, items, watch_until, ...}`, once. Send `key` as `X-Share-Key`.
 - With that key, GET only, and only for the link's own titles: `/api/shared/visit` (the same titles again, after a refresh), `/api/player/playable`, `/api/player/tracks`, `/api/player/subtitle`, `/api/player/lyrics/track` and `/api/player/speedtest`. The addresses in the answers are signed for the link and stop with it. Every other route answers `404 not_shared`, whatever cookie came along. Pictures take `?share_pic=<pictures>`.
 
-For someone in a listening party by its link: `POST /api/shared/<token>/open` with `{name}` (up to 24 letters; they show as "name (guest)") answers with `key` and `party`, the room like in *Listening together* but with no numbers of anyone in it: `yours` marks their own songs. `429 full` past 20 guests. With the key as `X-Share-Key`:
+For someone in a listening party by its link: `POST /api/shared/<token>/open` with `{name}` (up to 24 letters; they show as "name (guest)") answers with `key` and `party`, the room like in *Listening together* but with no numbers of anyone in it: `yours` marks their own songs. `429 full` past 20 guests. A party with a PIN says `pin: true` and not its title before that, and `open` takes `pin` too: `403 pin` when it's missing or wrong, `429 slow_down` after five wrong ones in five minutes. With the key as `X-Share-Key`:
 
 - `GET /api/shared/party?rev=N`: the room as it is now. `404 gone` when the party is over, `410 over` when they're not in it any more (the host asked them to go, or ended the link).
 - `POST /api/shared/party/chat` with `{kind: "chat"|"reaction", body}`.
-- `GET /api/shared/party/find?q=`: songs they could ask for, `403 host_only` where only the host adds. `POST /api/shared/party/songs` with `{tracks: [id]}`, one at a time, adds or suggests it by the host's rule. `POST /api/shared/party/songs/<song_id>` with `{action: "remove"|"dismiss"}` takes back their own.
+- `GET /api/shared/party/find?q=`: songs they could ask for, `403 host_only` where only the host adds. `POST /api/shared/party/songs` with `{tracks: [id]}`, one at a time, adds or suggests it by the host's rule. `GET /api/shared/party/browse?page=N`: the host's artists by name, 60 at a time (`{artists: [{id, name, artwork}], more}`); `?artist=<id>` answers with that artist's `albums`, `?album=<id>` with that album's `songs`, like `find`'s. `POST /api/shared/party/songs/<song_id>` with `{action: "remove"|"dismiss"}` takes back their own.
+- `GET /api/shared/party/events`: the same as `/api/player/parties/<id>/events` below.
 - `POST /api/shared/party/leave`.
 
 A guest never steers, hosts or keeps a party going, and only the songs in its queue play for them. In a jukebox (`music.plays` is false) they only pick.
@@ -1480,6 +1483,7 @@ A listening party is a watch party with music in it, on the same routes.
 - `GET /api/player/parties?music=1`: the parties, listening ones too. Without it they're left out.
 - `POST /api/player/parties` with `{item_type: "track", tracks: [ids], index?, position?, title?, adds?: "host"|"suggest"|"everyone", sound?: "all"|"host", player?, control_mode?, invite?}` starts one. `adds` says who puts songs in the queue ("suggest" when left out: others suggest, the host takes them). 500 songs at most.
 - `sound: "host"` makes it a jukebox: only the host's device plays, the others pick. `adds` is "everyone" then when left out. Songs people add come before the ones it began with, and take turns by person. It ends when the host leaves, or after ten minutes without them; nobody takes it over. `player` is a name the device that plays makes up for itself (8 to 64 letters, numbers, `-`, `_`): send it as `X-Room-Player` on every party request too, and the host's other devices are told they don't play. `POST .../state` with `{sound}` or `{player}` (the host) changes either later.
+- `GET /api/player/parties/<id>/events`: an open answer (`text/event-stream`) that says `data: changed` when somebody came, left, wrote, or changed the song or the queue. Ask for the party then; it never says what changed. A line that starts with `:` comes every 20 seconds and means it's still there, and after ten minutes it ends: open the next one. Only so many are open at once, past that it's `503 busy`: ask for the party every two seconds then, as without it.
 - `GET /api/player/parties/<id>?rev=N`: the party with `music`: `{song_id, adds, sound, plays, finished, rev, can_add: "yes"|"suggest"|"no", songs, suggestions}`. `plays: false` is a jukebox on another device: show it, play nothing. A song's `asked` is 1 when somebody added it, 0 when the party began with it. With the `rev` you have, an unchanged `songs` and `suggestions` are left out. A song this profile may not play has `may_play: false` and no name; it keeps its turn.
 - `POST /api/player/parties/<id>/songs` `{tracks: [ids], where?: "end"|"next"|"now"}`: `{party, added: "queue"|"suggested"}`.
 - `POST /api/player/parties/<id>/songs/<song_id>` `{action: "move"|"remove"|"accept"|"dismiss", before?}`: `{party}`.

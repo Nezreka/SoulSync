@@ -27,6 +27,8 @@ export interface ShareCard {
   by: string;
   /** a playlist link's kind: the list only, or playing from the server */
   mode?: 'mirror' | 'stream';
+  /** a listening party that also wants its PIN */
+  pin?: boolean;
   /** a playlist link's songs, named */
   tracks?: ShareTrackMeta[];
 }
@@ -137,12 +139,16 @@ const json = (body: object): RequestInit => ({
 });
 
 /** Play: the link is used up, and this tab has it. ``name``: who comes into
- *  a listening party */
-export async function openLink(token: string, name?: string): Promise<ShareVisitAnswer> {
+ *  a listening party, and its ``pin`` if it has one */
+export async function openLink(
+  token: string,
+  name?: string,
+  pin?: string,
+): Promise<ShareVisitAnswer> {
   const sent = Date.now();
   const body = await call<Wire>(
     `/api/shared/${encodeURIComponent(token)}/open`,
-    name === undefined ? { method: 'POST' } : json({ name }),
+    name === undefined ? { method: 'POST' } : json({ name, pin }),
   );
   keep(token, body.key!);
   return begin(body.key!, body, sent);
@@ -162,6 +168,20 @@ export interface FoundSong {
   duration_ms: number;
 }
 
+/** one of the host's, to look through for a song */
+export interface HostArtist {
+  id: number;
+  name: string;
+  artwork: string | null;
+}
+export interface HostAlbum {
+  id: number;
+  title: string;
+  artist: string;
+  year: number | null;
+  artwork: string | null;
+}
+
 const inRoom = <T>(path: string, init: RequestInit = {}) => {
   // read when it's sent: a guest who comes in again has another key
   const { headers, ...rest } = init;
@@ -179,11 +199,27 @@ export const guestCalls: RoomCalls = {
     (await inRoom<{ party: WatchParty }>(`/songs/${song}`, json({ action }))).party,
   chat: (_, kind, body) => inRoom('/chat', json({ kind, body })),
   leave: async () => void (await inRoom('/leave', json({}))),
+  events: (_, signal) =>
+    fetch(appURL('/api/shared/party/events'), {
+      headers: shareHeaders('/api/shared/party'),
+      credentials: 'omit',
+      cache: 'no-store',
+      signal,
+    }),
   state: () => Promise.reject(new Error('Only the host can control the music here')),
 };
 
 export const findSongs = async (q: string, signal?: AbortSignal) =>
   (await inRoom<{ songs: FoundSong[] }>(`/find?q=${encodeURIComponent(q)}`, { signal })).songs;
+
+export const browseArtists = (page: number, signal?: AbortSignal) =>
+  inRoom<{ artists: HostArtist[]; more: boolean }>(`/browse?page=${page}`, { signal });
+
+export const browseArtist = (id: number, signal?: AbortSignal) =>
+  inRoom<{ artist: { name: string }; albums: HostAlbum[] }>(`/browse?artist=${id}`, { signal });
+
+export const browseAlbum = (id: number, signal?: AbortSignal) =>
+  inRoom<{ album: HostAlbum; songs: FoundSong[] }>(`/browse?album=${id}`, { signal });
 
 /** this tab opened it before (a refresh): the same thing again, or null */
 export async function comeBack(token: string): Promise<ShareVisitAnswer | null> {

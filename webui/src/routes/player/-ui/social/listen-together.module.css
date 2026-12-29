@@ -168,6 +168,20 @@
   min-width: 0;
 }
 
+.pin {
+  display: block;
+  margin-top: calc(var(--u) * 0.5);
+  color: var(--pl-text-2);
+}
+
+.pin b {
+  margin-left: calc(var(--u) * 0.4);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 1.5);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
 .guestActs {
   display: flex;
   flex-wrap: wrap;

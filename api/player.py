@@ -3884,6 +3884,22 @@ def get_watch_party(party_id):
     return jsonify({"success": True, "party": _hydrate_party_profiles(party, who)})
 
 
+@bp.route("/api/player/parties/<party_id>/events", methods=["GET"])
+@device_playback
+@self_only
+def watch_party_events(party_id):
+    """one open request that says when the room changed (core/player/party_bell.py).
+    what changed is the room itself, asked for as ever"""
+    from core.player import parties, party_bell
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    if not party or party.get("status") == "ended" or not (party.get("is_host") or party.get("is_member")):
+        return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
+    return party_bell.answer(party_id)
+
+
 @bp.route("/api/player/parties/<party_id>/join", methods=["POST"])
 @device_playback
 @self_only

@@ -70,6 +70,8 @@ export interface ShareLink {
   mode: ShareLinkMode | null;
   /** a standing link: it stands until it's ended or turned */
   persistent: boolean;
+  /** a listening party's: the four digits its guests type, null without */
+  pin?: string | null;
   /** null: any server may follow it */
   claim?: ShareLinkClaim | null;
   /** this playlist link's place in the MetaSync catalog, playlist links only */
@@ -112,6 +114,10 @@ export const createShareLink = async (ask: ShareLinkAsk) =>
     .json<NewShareLink>();
 
 export const endShareLink = async (id: number) => apiClient.delete(`share-links/${id}`).json();
+
+/** a listening party's guests type a PIN too. on again: another one */
+export const setPartyPin = async (id: number, on: boolean) =>
+  apiClient.post(`share-links/${id}/pin`, { json: { on } }).json<{ link: ShareLink }>();
 
 /** a standing link's new address: the old one and its visits die */
 export const rotateShareLink = async (id: number) =>

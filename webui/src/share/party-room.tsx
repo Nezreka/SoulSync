@@ -32,6 +32,7 @@ import {
   Suggestions,
 } from '@/routes/player/-ui/social/listen-together';
 
+import { HostLibrary } from './host-library';
 import p from './party-room.module.css';
 import s from './share-page.module.css';
 import { findSongs, type FoundSong, guestCalls } from './share.api';
@@ -175,6 +176,29 @@ function FindSong({ suggest }: { suggest: boolean }) {
     if (!ok) setSent((was) => was.filter((x) => x !== song.track_id));
   };
 
+  const list = (songs: FoundSong[]) => (
+    <ul className={p.found} aria-label="Songs">
+      {songs.map((x) => {
+        const done = sent.includes(x.track_id);
+        return (
+          <li key={x.track_id}>
+            <SongLine song={{ ...x, may_play: true }}>
+              <button
+                type="button"
+                className={p.add}
+                aria-label={`${suggest ? 'Suggest' : 'Add'} ${x.title}`}
+                disabled={done}
+                onClick={() => void add(x)}
+              >
+                {done ? (suggest ? 'Suggested' : 'Added') : suggest ? 'Suggest' : 'Add'}
+              </button>
+            </SongLine>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   const label = suggest ? 'Suggest a song' : 'Add a song';
   return (
     <>
@@ -195,28 +219,8 @@ function FindSong({ suggest }: { suggest: boolean }) {
           {words}
         </p>
       ) : null}
-      {found?.length ? (
-        <ul className={p.found} aria-label="Songs">
-          {found.map((x) => {
-            const done = sent.includes(x.track_id);
-            return (
-              <li key={x.track_id}>
-                <SongLine song={{ ...x, may_play: true }}>
-                  <button
-                    type="button"
-                    className={p.add}
-                    aria-label={`${suggest ? 'Suggest' : 'Add'} ${x.title}`}
-                    disabled={done}
-                    onClick={() => void add(x)}
-                  >
-                    {done ? (suggest ? 'Suggested' : 'Added') : suggest ? 'Suggest' : 'Add'}
-                  </button>
-                </SongLine>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      {found?.length ? list(found) : null}
+      {q ? null : <HostLibrary songs={list} />}
     </>
   );
 }

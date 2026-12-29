@@ -249,6 +249,7 @@ OPTED_IN = {
     "share_links.end_link": A.PLAYBACK,
     # a standing playlist link's turn: a new address, the old one dead
     "share_links.rotate_link": A.PLAYBACK,
+    "share_links.link_pin": A.PLAYBACK,
     # letting a server's claim on a playlist link go: the owner's own list
     "share_links.clear_claim": A.PLAYBACK,
     # playlists followed on another server: a device lists and plays them.
@@ -431,6 +432,7 @@ OPTED_IN = {
     "player.create_watch_party": A.PLAYBACK,
     "player.get_watch_party": A.PLAYBACK,
     "player.join_watch_party": A.PLAYBACK,
+    "player.watch_party_events": A.PLAYBACK,
     "player.leave_watch_party": A.PLAYBACK,
     "player.update_watch_party_state": A.PLAYBACK,
     "player.post_watch_party_chat": A.PLAYBACK,
