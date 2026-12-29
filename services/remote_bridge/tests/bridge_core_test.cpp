@@ -391,6 +391,11 @@ static void a_network_too_small_is_noticed() {
     CHECK(got.too_much && got.got_kbps == 37000);
     // the first bad second is half a good one, and says too much for a small
     // network: the one in the middle counts
+    NetworkWatch fast;
+    CHECK(after(fast, fine) == 0);
+    CHECK(!fast.note({25, 55000, 72000, 0, 0}).too_much);
+    const auto early = fast.note({78, 15000, 70000, 4, 0});
+    CHECK(early.too_much && early.got_kbps == 15000 && early.sent_kbps == 70000);
     NetworkWatch n;
     CHECK(after(n, fine) == 0);
     n.note({5, 55000, 72000, 0, 0});
@@ -399,8 +404,8 @@ static void a_network_too_small_is_noticed() {
     // and where nearly nothing came for a second, that one doesn't
     NetworkWatch d;
     CHECK(after(d, fine) == 0);
-    d.note({5, 40000, 72000, 1, 0});
-    d.note({97, 2000, 72000, 1, 0});
+    d.note({40, 40000, 72000, 1, 0});
+    CHECK(!d.note({97, 2000, 72000, 1, 0}).too_much);
     CHECK(d.note({80, 15000, 72000, 1, 0}).got_kbps == 15000);
     // a player that asks for whole pictures while nothing gets lost has another
     // trouble: a smaller stream wouldn't help it
@@ -434,7 +439,8 @@ static void slow_viewer_does_not_block_play() {
                 gate.wait();
             } else if (frame.number == 7) resumed.set_value();
         }));
-        const auto start = std::chrono::steady_clock::now();
+        // Control producer time independently of thread scheduling.
+        const auto start = std::chrono::steady_clock::now() + 5s;
         auto push = [&](uint64_t n, bool whole = false) {
             auto f = std::make_shared<Frame>(Frame{n, 0, false, whole, {1}});
             f->queued = start;
@@ -462,7 +468,28 @@ static void slow_viewer_does_not_block_play() {
     }
 }
 
+static void stale_viewer_frame_is_discarded_without_another_push() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    std::promise<void> refresh, sent;
+    std::vector<uint64_t> seen;
+    ViewerQueue q;
+    CHECK(q.start([&](const Frame &f) {
+        seen.push_back(f.number);
+        if (f.number == 3) sent.set_value();
+    }, [&] { refresh.set_value(); }));
+    const auto now = std::chrono::steady_clock::now();
+    CHECK(!q.push(std::make_shared<Frame>(Frame{1, 0, false, false, {1}, now - 100ms})));
+    CHECK(refresh.get_future().wait_for(2s) == std::future_status::ready);
+    CHECK(!q.push(std::make_shared<Frame>(Frame{2, 0, false, false, {1}, now + 5s})));
+    CHECK(!q.push(std::make_shared<Frame>(Frame{3, 0, false, true, {1}, now + 5s})));
+    CHECK(sent.get_future().wait_for(2s) == std::future_status::ready);
+    q.stop();
+    CHECK((seen == std::vector<uint64_t>{3}));
+}
+
 int main() {
+    stale_viewer_frame_is_discarded_without_another_push();
     slow_viewer_does_not_block_play();
     sound_knows_what_time_it_is();
     a_stream_that_starts_over_goes_on_in_time();

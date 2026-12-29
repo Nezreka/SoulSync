@@ -960,7 +960,7 @@ public:
         if (res.value("ok", false)) {
             if (!free_slot->video.start([free_slot](const soulsync_stream::Frame &f) {
                     free_slot->rtc->send_video(f.number, f.data.data(), f.data.size(), f.pts, f.hevc);
-                })) {
+                }, [free_slot] { free_slot->rtc->request_viewer_refresh(); })) {
                 free_slot->rtc->close();
                 return {{"ok", false}};
             }

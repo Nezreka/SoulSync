@@ -1282,7 +1282,7 @@ public:
         if (result.value("ok", false)) {
             if (!free->video.start([free](const soulsync_stream::Frame &f) {
                     free->bridge.send_h264(f.data.data(), f.data.size(), f.pts, f.hevc);
-                })) {
+                }, [free] { free->bridge.request_viewer_refresh(); })) {
                 free->bridge.close();
                 return {{"ok", false}};
             }

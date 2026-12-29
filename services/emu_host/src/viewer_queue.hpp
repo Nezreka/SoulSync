@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <system_error>
@@ -31,30 +32,39 @@ public:
     using Item = std::shared_ptr<const Frame>;
     static constexpr size_t kBytes = 8u << 20;
     static constexpr size_t kFrames = 3;
+    static constexpr auto kMaxAge = std::chrono::milliseconds(50);
 
     ~ViewerQueue() { stop(); }
 
     // start/stop run on the control thread. One worker per active spectator.
     template <typename Send>
-    bool start(Send send) {
+    bool start(Send send, std::function<void()> refresh = {}) {
         stop();
         {
             std::lock_guard<std::mutex> lock(mu_);
             stopped_ = false;
         }
         try {
-            worker_ = std::thread([this, send] {
+            worker_ = std::thread([this, send, refresh] {
                 for (;;) {
                     Item item;
                     {
                         std::unique_lock<std::mutex> lock(mu_);
                         ready_.wait(lock, [this] { return stopped_ || !queue_.empty(); });
                         if (stopped_) return;
-                        item = std::move(queue_.front());
-                        queue_.pop_front();
-                        bytes_ -= item->data.size();
+                        // A blocked send can age the remaining pictures
+                        // even if nothing else arrived to trigger push().
+                        if (std::chrono::steady_clock::now() - queue_.front()->queued > kMaxAge) {
+                            clear();
+                            waiting_ = true;
+                        } else {
+                            item = std::move(queue_.front());
+                            queue_.pop_front();
+                            bytes_ -= item->data.size();
+                        }
                     }
-                    send(*item);
+                    if (item) send(*item);
+                    else if (refresh) refresh();
                 }
             });
         } catch (const std::system_error &) {
@@ -84,7 +94,7 @@ public:
             return false;
         }
         if (queue_.size() >= kFrames || frame->data.size() > kBytes - bytes_ ||
-            (!queue_.empty() && frame->queued - queue_.front()->queued > std::chrono::milliseconds(50))) {
+            (!queue_.empty() && frame->queued - queue_.front()->queued > kMaxAge)) {
             clear();
             waiting_ = true;
             return true;

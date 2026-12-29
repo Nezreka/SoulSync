@@ -427,6 +427,14 @@ public:
         else if (clean_ < 60 && ++clean_ == 60)
             return {false, 0, 0, true};
         if (sum < kTooMuch && severe_ < 2 && rising_ < 3) return {};
+        if (severe_ >= 2 && got.size() == 2) {
+            // Two reports have no middle. The first can include traffic
+            // from before the collapse. Prefer the latest complete interval.
+            // A single near-blackout gets one more reading for the median.
+            if (s.lost_pct >= 95 && last_[last_.size() - 2].first.lost_pct < 95) return {};
+            start_over();
+            return {true, s.got_kbps, s.sent_kbps};
+        }
         if (rising_ >= 3 && sum < kTooMuch && severe_ < 2) {
             // No measured loss. Take a conservative step from the profile,
             // never infer link capacity from the bitrate of a still scene.
