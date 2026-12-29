@@ -7,7 +7,8 @@ machine is actually doing and lets each job run as long as the streams have
 room:
 
 - the server's cpu, minus what our own background jobs use (their ffmpeg
-  runs are registered here), is what the streams and everything else need
+  runs are registered here), is what the streams and everything else need.
+  in a container with a cpu limit, the cpu it may use (container_cpu)
 - a conversion on the cpu is the fragile case: heavy work steps aside for it.
   one on the gpu leaves the cpu free
 - a player that reports buffering pauses heavy work at once, for a while
@@ -47,6 +48,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core.background_work.container_cpu import ContainerCpu
 from utils.logging_config import get_logger
 
 logger = get_logger("background_work.governor")
@@ -60,9 +62,6 @@ SAMPLE_SECONDS = 2.0
 # under which it may resume once it has stayed there RESUME_AFTER seconds
 PAUSE_AT = {HEAVY: 55.0, MEDIUM: 80.0}
 RESUME_UNDER = {HEAVY: 35.0, MEDIUM: 60.0}
-# Linux cgroup CPU PSI (some avg10 %) thresholds: complements coarse CPU%
-CPU_PSI_PAUSE_AT = {HEAVY: 25.0, MEDIUM: 50.0}
-CPU_PSI_RESUME_UNDER = {HEAVY: 12.0, MEDIUM: 30.0}
 RESUME_AFTER = 20.0
 STALL_HOLD = 120.0        # a reported stall keeps heavy work off this long
 MIN_FREE_MEMORY = 0.08    # share of ram that must stay free for heavy work
@@ -90,7 +89,6 @@ class Pressure:
     stalled_at: float = 0.0       # last stall a player reported
     stall_kind: str = "player"    # who reported it: "player" or "game"
     games: int = 0                # game sessions streaming from this server
-    cpu_psi_some_avg10: float = 0.0  # Linux cgroup CPU PSI some avg10 (%)
     holders: List[str] = field(default_factory=list)  # scans / syncs holding the db
 
     @property
@@ -100,13 +98,15 @@ class Pressure:
     def as_dict(self) -> Dict[str, Any]:
         return {"cpu": round(self.cpu, 1), "background_cpu": round(self.background_cpu, 1),
                 "foreground_cpu": round(self.foreground_cpu, 1),
-                "cpu_psi_some_avg10": round(self.cpu_psi_some_avg10, 2),
                 "free_memory": round(self.free_memory, 3), "playing": self.playing,
                 "transcodes": self.transcodes, "cpu_transcodes": self.cpu_transcodes,
                 "stalled_ago": (round(self.at - self.stalled_at) if self.stalled_at else None),
                 "stall_kind": self.stall_kind if self.stalled_at else None,
                 "games": self.games,
                 "holders": list(self.holders)}
+
+
+_CONTAINER = ContainerCpu()
 
 
 def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
@@ -130,15 +130,16 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
             except Exception:  # noqa: BLE001 - it ended between looks
                 registered.discard(pid)
         p.background_cpu = min(p.cpu, used / cores)
+        limited = _CONTAINER.look()
+        if limited:
+            allowed, busy = limited
+            ours = min(busy, used / allowed)
+            # the fuller of the two: a busy machine around a small container
+            # hurts a stream as well
+            if busy - ours > p.foreground_cpu:
+                p.cpu, p.background_cpu = busy, ours
     except Exception as exc:  # noqa: BLE001 - no psutil: streams and holds still count
         logger.debug("machine sample failed: %s", exc)
-    try:
-        from core.background_work.cpu_psi import read_cpu_psi
-        psi = read_cpu_psi()
-        if psi is not None:
-            p.cpu_psi_some_avg10 = psi.some_avg10
-    except Exception as exc:  # noqa: BLE001 - non-Linux or unavailable PSI
-        logger.debug("cpu psi read failed: %s", exc)
     try:
         from core.player import presence
         p.playing = sum(1 for s in presence.everyone() if getattr(s, "playing", True))
@@ -360,7 +361,7 @@ class Governor:
                 return "a stream is being converted on the CPU"
             if p.free_memory < MIN_FREE_MEMORY:
                 return LOW_MEMORY
-        if p.foreground_cpu >= PAUSE_AT[cost] or p.cpu_psi_some_avg10 >= CPU_PSI_PAUSE_AT[cost]:
+        if p.foreground_cpu >= PAUSE_AT[cost]:
             return "the server is busy" if not p.playing else "streams need the CPU"
         return None
 
@@ -391,8 +392,7 @@ class Governor:
                     # frozen for hours on a server that never got quiet (#2630)
                     cpu_pause = was in _CPU_REASONS
                     limit = RESUME_UNDER[cost] if cpu_pause else PAUSE_AT[cost]
-                    psi_limit = CPU_PSI_RESUME_UNDER[cost] if cpu_pause else CPU_PSI_PAUSE_AT[cost]
-                    if p.foreground_cpu < limit and p.cpu_psi_some_avg10 < psi_limit:
+                    if p.foreground_cpu < limit:
                         self._room_since[cost] = self._room_since[cost] or now
                         if now - self._room_since[cost] >= RESUME_AFTER:
                             self._paused[cost] = None

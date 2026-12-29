@@ -140,6 +140,8 @@ When you select an album or track to download, a modal appears with:
 
 Downloads can be started from many places: Enhanced Search results, artist discography pages, the Download Missing modal, wishlist auto-processing, and playlist sync.
 
+A restart doesn't lose a running download: the songs that hadn't come yet go on the wishlist when SoulSync starts again (for downloads of the last 7 days), and Activity says how many. Songs you cancelled stay cancelled.
+
 ## Download candidate selection
 
 If a download fails — or no suitable file is found — you can open the cached search candidates and **manually pick an alternative file** from a different user. This recovers failed downloads without restarting the entire search.

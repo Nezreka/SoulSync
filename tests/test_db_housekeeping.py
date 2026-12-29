@@ -287,7 +287,8 @@ def _admin_client():
 def test_info_reports_the_wal_tuning_and_room_to_vacuum():
     data = _admin_client().get("/api/database/maintenance/info").get_json()
     assert data["success"] is True
-    assert "wal_size" in data and data["vacuum_needs"] == data["total_size"]
+    # the copy is written twice: a temp file and the wal
+    assert "wal_size" in data and data["vacuum_needs"] == 2 * (data["total_size"] - data["free_size"])
     assert data["tuning"]["wal_limit_mb"] == 64
     assert isinstance(data["vacuum_has_room"], bool)
 
