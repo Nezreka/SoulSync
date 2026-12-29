@@ -35,6 +35,7 @@ runs from both the schema-ensure step and the importer.
 from __future__ import annotations
 
 import hashlib
+import time
 import unicodedata
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
@@ -484,9 +485,13 @@ def _editions_with_facts(cursor: Any, scope: str, page: int) -> Iterator[tuple]:
             yield edition, albums.get(edition["release_group_id"]), edition["id"] in fill, slots.get(edition["id"])
 
 
+# the longest sync_edition_facts keeps changes uncommitted (the write lock)
+HOLD_SECONDS = 1.0
+
+
 def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
                        commit: Any = None, should_stop: Any = None,
-                       batch: int = 200) -> int:
+                       batch: int = 200, clock: Any = None) -> int:
     """Give each default edition what its album already knows. Idempotent.
 
     The edition took its track count once, at creation, and its positions from
@@ -515,6 +520,8 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
              " WHERE t.album_id=e.release_group_id)")
     changed = 0
     pending = False
+    clock = clock or time.monotonic
+    pending_since = 0.0
     for index, (edition, album, fill, slot_facts) in enumerate(_editions_with_facts(cursor, scope, batch)):
         # read first: an UPDATE that changes nothing still takes the write
         # lock, and the start-up sweep of 71k editions kept it 15s+ (Nov 1 2026)
@@ -541,7 +548,15 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
                                                       album["title"], count), edition["id"]))
         edition_changed = bool(filled or (count, disc_count) != (edition["track_count"], edition["disc_count"]))
         changed += edition_changed
+        if edition_changed and not pending:
+            pending_since = clock()
         pending = pending or edition_changed
+        # held no longer than a second: from the first change the rest of a
+        # page of 200 (each edition read again with its subqueries) ran with
+        # the write lock held, 11-15 s after every restart on a big library
+        if pending and commit is not None and clock() - pending_since >= HOLD_SECONDS:
+            commit()
+            pending = False
         # a page done: saved before the next one is read
         if (index + 1) % batch == 0:
             if pending and commit is not None:

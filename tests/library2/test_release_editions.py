@@ -302,3 +302,22 @@ def test_a_whole_sweep_commits_in_batches_and_can_stop(imported_conn):
     assert asked == [1]  # stopped at the first check
     still_stale = [e for e in editions if _edition(conn, e) == (None, None)]
     assert still_stale  # the rest waits for the next run
+
+
+def test_changes_are_not_held_past_a_second_within_a_page(imported_conn):
+    """from the first change the rest of a page of 200 ran with the write lock
+    held (11-15 s after every restart): changes older than a second are
+    committed before the next edition"""
+    from core.library2.editions import HOLD_SECONDS, sync_edition_facts
+    conn = imported_conn
+    for _ in range(4):
+        _stale_edition(conn, positions=[(1, 1), (1, 2)], expected=2)
+    conn.commit()
+    now = [0.0]
+
+    def clock():
+        now[0] += HOLD_SECONDS   # every edition takes a second
+        return now[0]
+    commits = []
+    sync_edition_facts(conn.cursor(), commit=lambda: commits.append(1), batch=200, clock=clock)
+    assert len(commits) >= 3   # one page, yet committed along the way
