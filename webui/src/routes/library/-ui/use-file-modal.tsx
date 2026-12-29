@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 
@@ -22,15 +22,22 @@ import {
 import {
   browseFolders,
   checkUseFile,
+  dropOwnFile,
   fileQuality,
   fileSize,
+  isAudioFile,
   linkUseFile,
+  newUploadId,
   searchFolderFiles,
+  sendOwnFile,
 } from '../-library-v2.use-file';
 import { BodyPortal } from '../../artist-detail/-ui/portal';
+import { ComputerPane, type OwnFile } from './use-file-computer';
 import styles from './use-file-modal.module.css';
 
-type Source = 'library' | 'folders';
+type Source = 'library' | 'folders' | 'computer';
+
+const holdsFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files');
 
 /**
  * Use a file I have (was "Move a track here", #2193): a wanted or missing
@@ -39,8 +46,12 @@ type Source = 'library' | 'folders';
  * Your library: a track you have somewhere else is relinked, its file moves
  * here, nothing is copied. Your folders: a file under the library, music,
  * import or downloads folders goes through the normal import. A file in a
- * read-only folder is linked where it is. Every pick is fingerprinted first,
- * and one that sounds like another song needs "use it anyway".
+ * read-only folder is linked where it is. This computer: a file from here is
+ * sent to the server and imported the same way. Every pick is fingerprinted
+ * first, and one that sounds like another song needs "use it anyway".
+ *
+ * `replacing`: the track has a file, and a folder's or this computer's takes
+ * its place. The old one goes to the recycle bin.
  */
 export function UseFileModal({
   trackId,
@@ -49,6 +60,7 @@ export function UseFileModal({
   albumTitle,
   artistName,
   eyebrow,
+  replacing: opensReplacing = false,
   onLinked,
   onClose,
 }: {
@@ -58,11 +70,13 @@ export function UseFileModal({
   albumTitle: string;
   artistName: string;
   eyebrow?: string;
+  replacing?: boolean;
   onLinked: (result: UseFileResult) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [source, setSource] = useState<Source>('library');
+  const [replacing, setReplacing] = useState(opensReplacing);
+  const [source, setSource] = useState<Source>(opensReplacing ? 'computer' : 'library');
   const [query, setQuery] = useState(title);
   const [results, setResults] = useState<LibrarySong[] | null>(null);
   const [searchError, setSearchError] = useState('');
@@ -82,6 +96,21 @@ export function UseFileModal({
   const [checking, setChecking] = useState(false);
   const [keepOriginal, setKeepOriginal] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [own, setOwn] = useState<OwnFile | null>(null);
+  const [over, setOver] = useState(false);
+  const inside = useRef(0);
+  // what's on its way to the server or waiting there
+  const sending = useRef<{ upload: string; stop: AbortController } | null>(null);
+
+  const forgetOwn = () => {
+    const was = sending.current;
+    sending.current = null;
+    if (!was) return;
+    was.stop.abort();
+    dropOwnFile(was.upload);
+  };
+
+  useEffect(() => forgetOwn, []);
 
   const clearPick = () => {
     setPicked(null);
@@ -107,7 +136,7 @@ export function UseFileModal({
   };
 
   useEffect(() => {
-    void runSearch(query);
+    if (!opensReplacing) void runSearch(query);
     // searched once on open, prefilled with the wanted track's title
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -145,8 +174,46 @@ export function UseFileModal({
   const switchSource = (next: Source) => {
     if (busy || next === source) return;
     clearPick();
+    forgetOwn();
+    setOwn(null);
     setSource(next);
     if (next === 'folders' && listing === null) void openFolder(null);
+  };
+
+  const useOwn = async (file: File) => {
+    if (busy || checking) return;
+    clearPick();
+    forgetOwn();
+    setSource('computer');
+    if (!isAudioFile(file)) {
+      setOwn(null);
+      setCheckError(
+        t('library.useFileModal.notAudio', {
+          defaultValue: '"{{name}}" isn\'t an audio file.',
+          name: file.name,
+        }),
+      );
+      return;
+    }
+    const mine = { upload: newUploadId(), stop: new AbortController() };
+    sending.current = mine;
+    setOwn({ file, sent: 0, error: '' });
+    try {
+      await sendOwnFile(file, mine.upload, {
+        signal: mine.stop.signal,
+        onProgress: (sent) => {
+          if (sending.current === mine) setOwn({ file, sent, error: '' });
+        },
+      });
+    } catch (error) {
+      if (sending.current !== mine) return;
+      const message = (error as Error).message;
+      setOwn({ file, sent: 0, error: message });
+      setCheckError(message);
+      return;
+    }
+    if (sending.current === mine)
+      await pick(`upload:${mine.upload}`, file.name, { upload: mine.upload });
   };
 
   const pick = async (key: string, label: string, what: UseFilePick) => {
@@ -156,8 +223,20 @@ export function UseFileModal({
     setKeepOriginal(false);
     setChecking(true);
     try {
-      setCheck(await checkUseFile(trackId, what));
+      setCheck(await checkUseFile(trackId, what, replacing));
     } catch (error) {
+      // opened from a place that didn't know the track has a file by now
+      const taken = (error as { code?: string }).code === 'has_file';
+      if (taken && !replacing && !('sourceTrackId' in what)) {
+        try {
+          setCheck(await checkUseFile(trackId, what, true));
+          setReplacing(true);
+          return;
+        } catch (again) {
+          setCheckError((again as Error).message);
+          return;
+        }
+      }
       setCheckError((error as Error).message);
     } finally {
       setChecking(false);
@@ -180,20 +259,40 @@ export function UseFileModal({
         : t('library.useFileModal.anotherRecording', { defaultValue: 'another recording' });
       const ok = await window.showConfirmDialog?.({
         title: t('library.useFileModal.useAnywayTitle', { defaultValue: 'Use it anyway?' }),
-        message: t('library.useFileModal.useAnywayMessage', {
-          defaultValue:
-            'AcoustID heard {{heard}} in this file, not "{{title}}". Link it to "{{title}}" anyway?',
-          heard,
-          title: check.target.title,
-        }),
+        message: [
+          t('library.useFileModal.useAnywayMessage', {
+            defaultValue:
+              'AcoustID heard {{heard}} in this file, not "{{title}}". Link it to "{{title}}" anyway?',
+            heard,
+            title: check.target.title,
+          }),
+          check.replaces ? oldGoesMessage(check.replaces) : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
         confirmText: t('library.useFileModal.useAnyway', { defaultValue: 'Use it anyway' }),
         destructive: true,
+      });
+      if (!ok) return;
+    } else if (check.replaces) {
+      const ok = await window.showConfirmDialog?.({
+        title: t('library.useFileModal.replaceTitle', {
+          defaultValue: 'Replace the file you have?',
+        }),
+        message: oldGoesMessage(check.replaces),
+        confirmText: t('library.useFileModal.replaceIt', { defaultValue: 'Replace it' }),
       });
       if (!ok) return;
     }
     setBusy(true);
     try {
-      const result = await linkUseFile(trackId, picked.pick, { useAnyway, keepOriginal });
+      const result = await linkUseFile(trackId, picked.pick, {
+        useAnyway,
+        keepOriginal,
+        replace: Boolean(check.replaces),
+      });
+      // the server is done with it
+      if ('upload' in picked.pick) sending.current = null;
       window.showToast?.(doneMessage(result, picked.label, albumTitle, check), 'success');
       onLinked(result);
       onClose();
@@ -208,6 +307,9 @@ export function UseFileModal({
   };
 
   const locked = busy || checking;
+  const heading = replacing
+    ? t('library.useFileModal.titleReplace', { defaultValue: 'Use my own file instead' })
+    : t('library.useFileModal.title', { defaultValue: 'Use a file I have' });
 
   // BodyPortal is load-bearing (#2241): the ⋯ menu lives in the album table's
   // actions cell, and a dialog rendered there took the cell's right align and
@@ -225,18 +327,44 @@ export function UseFileModal({
           className={styles.dialog}
           role="dialog"
           aria-modal="true"
-          aria-label={t('library.useFileModal.title', { defaultValue: 'Use a file I have' })}
+          aria-label={heading}
+          onDragEnter={(event) => {
+            if (!holdsFiles(event)) return;
+            inside.current += 1;
+            setOver(true);
+          }}
+          onDragLeave={(event) => {
+            if (!holdsFiles(event)) return;
+            inside.current = Math.max(0, inside.current - 1);
+            if (inside.current === 0) setOver(false);
+          }}
+          onDragOver={(event) => {
+            if (!holdsFiles(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = locked ? 'none' : 'copy';
+          }}
+          onDrop={(event) => {
+            if (!holdsFiles(event)) return;
+            event.preventDefault();
+            inside.current = 0;
+            setOver(false);
+            const file = event.dataTransfer.files[0];
+            if (file) void useOwn(file);
+          }}
         >
           <div className={styles.header}>
             <div className={styles.heading}>
-              <h3 className={styles.title}>
-                {t('library.useFileModal.title', { defaultValue: 'Use a file I have' })}
-              </h3>
+              <h3 className={styles.title}>{heading}</h3>
               <div className={styles.subtitle}>
-                {t('library.useFileModal.subtitle', {
-                  defaultValue:
-                    "Link a file you already have instead of downloading it. It's checked first.",
-                })}
+                {replacing
+                  ? t('library.useFileModal.subtitleReplace', {
+                      defaultValue:
+                        "A file of yours takes the place of the one this track has. It's checked first.",
+                    })
+                  : t('library.useFileModal.subtitle', {
+                      defaultValue:
+                        "Link a file you already have instead of downloading it. It's checked first.",
+                    })}
               </div>
             </div>
             <button
@@ -252,18 +380,19 @@ export function UseFileModal({
           <div className={styles.body}>
             <div className={styles.slot}>
               <div className={styles.eyebrow}>
-                {eyebrow ??
-                  t('library.useFileModal.eyebrowMissing', {
-                    defaultValue: 'Missing album track',
-                  })}
+                {replacing
+                  ? t('library.useFileModal.eyebrowHas', { defaultValue: 'In your library' })
+                  : (eyebrow ??
+                    t('library.useFileModal.eyebrowMissing', {
+                      defaultValue: 'Missing album track',
+                    }))}
               </div>
               <div className={styles.slotTitle}>
                 {trackNumber != null ? `#${String(trackNumber)} ` : ''}
                 {title || t('library.useFileModal.unknownTrack', { defaultValue: 'Unknown Track' })}
               </div>
               <div className={styles.slotMeta}>
-                {artistName}
-                {albumTitle ? ` · ${albumTitle}` : ''}
+                {[artistName, albumTitle].filter(Boolean).join(' · ')}
               </div>
             </div>
             <div
@@ -283,20 +412,27 @@ export function UseFileModal({
                     'folders',
                     t('library.useFileModal.tabFolders', { defaultValue: 'Your folders' }),
                   ],
+                  [
+                    'computer',
+                    t('library.useFileModal.tabComputer', { defaultValue: 'This computer' }),
+                  ],
                 ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={source === key}
-                  className={clsx(styles.tab, source === key && styles.tabActive)}
-                  disabled={busy}
-                  onClick={() => switchSource(key)}
-                >
-                  {label}
-                </button>
-              ))}
+              )
+                // a library track keeps its file: only one with none moves
+                .filter(([key]) => !(replacing && key === 'library'))
+                .map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={source === key}
+                    className={clsx(styles.tab, source === key && styles.tabActive)}
+                    disabled={busy}
+                    onClick={() => switchSource(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
             </div>
             {source === 'library' ? (
               <>
@@ -384,6 +520,13 @@ export function UseFileModal({
                   )}
                 </div>
               </>
+            ) : source === 'computer' ? (
+              <ComputerPane
+                own={own}
+                over={over}
+                busy={locked}
+                onChoose={(file) => void useOwn(file)}
+              />
             ) : (
               <FolderPane
                 listing={listing}
@@ -419,6 +562,7 @@ export function UseFileModal({
             {check ? (
               <CheckPanel
                 check={check}
+                sentFromHere={Boolean(picked && 'upload' in picked.pick)}
                 keepOriginal={keepOriginal}
                 onKeepOriginal={setKeepOriginal}
                 busy={busy}
@@ -463,11 +607,22 @@ function actionLabel(check: UseFileCheck | null): string {
   if (!check) return i18nT('library.useFileModal.actionUseFile', { defaultValue: 'Use this file' });
   if (check.needs_override)
     return i18nT('library.useFileModal.actionUseAnyway', { defaultValue: 'Use it anyway…' });
+  if (check.replaces)
+    return i18nT('library.useFileModal.actionReplace', { defaultValue: 'Replace it…' });
   if (check.plan === 'import')
     return i18nT('library.useFileModal.actionImportHere', { defaultValue: 'Import here' });
   if (check.plan === 'link_in_place')
     return i18nT('library.useFileModal.actionLinkHere', { defaultValue: 'Link here' });
   return i18nT('library.useFileModal.actionMoveHere', { defaultValue: 'Move here' });
+}
+
+/** what becomes of the file the track has */
+function oldGoesMessage(had: NonNullable<UseFileCheck['replaces']>): string {
+  return i18nT('library.useFileModal.oldGoes', {
+    defaultValue:
+      'The one you have ({{quality}}) goes to the recycle bin, where you can restore it.',
+    quality: fileQuality(had) || had.name,
+  });
 }
 
 function workingLabel(check: UseFileCheck | null): string {
@@ -485,6 +640,11 @@ function doneMessage(
   check: UseFileCheck,
 ): string {
   const into = albumTitle || check.target.title;
+  if (result.replaced)
+    return i18nT('library.useFileModal.doneReplaced', {
+      defaultValue: '"{{title}}" has your file now. The old one is in the recycle bin.',
+      title: check.target.title,
+    });
   if (result.plan === 'link_in_place')
     return i18nT('library.useFileModal.doneLinked', {
       defaultValue: 'Linked "{{label}}" where it is.',
@@ -871,11 +1031,13 @@ function verdictDetail(check: UseFileCheck): string {
 
 function CheckPanel({
   check,
+  sentFromHere,
   keepOriginal,
   onKeepOriginal,
   busy,
 }: {
   check: UseFileCheck;
+  sentFromHere: boolean;
   keepOriginal: boolean;
   onKeepOriginal: (value: boolean) => void;
   busy: boolean;
@@ -883,7 +1045,8 @@ function CheckPanel({
   const { t } = useTranslation();
   const verdict = VERDICTS[check.verdict] ?? VERDICTS.unsure;
   const delta = check.duration;
-  const wantedLength = formatClock(check.target.duration_ms);
+  const had = check.replaces;
+  const wantedLength = formatClock(had?.duration_ms ?? check.target.duration_ms);
   const fileLength = formatClock(check.file.duration_ms);
   return (
     <section
@@ -915,7 +1078,11 @@ function CheckPanel({
                 {t('library.useFileModal.what', { defaultValue: 'What' })}
               </span>
             </th>
-            <th scope="col">{t('library.useFileModal.wanted', { defaultValue: 'Wanted' })}</th>
+            <th scope="col">
+              {had
+                ? t('library.useFileModal.youHave', { defaultValue: 'You have' })
+                : t('library.useFileModal.wanted', { defaultValue: 'Wanted' })}
+            </th>
             <th scope="col">{t('library.useFileModal.thisFile', { defaultValue: 'This file' })}</th>
           </tr>
         </thead>
@@ -946,9 +1113,16 @@ function CheckPanel({
           <tr>
             <th scope="row">{t('library.useFileModal.quality', { defaultValue: 'Quality' })}</th>
             <td>
-              {t('library.useFileModal.yourQualityProfile', {
-                defaultValue: 'Your quality profile',
-              })}
+              {had ? (
+                <>
+                  {fileQuality(had) || '—'}
+                  {had.size ? <span className={styles.muted}> · {fileSize(had.size)}</span> : null}
+                </>
+              ) : (
+                t('library.useFileModal.yourQualityProfile', {
+                  defaultValue: 'Your quality profile',
+                })
+              )}
             </td>
             <td>
               {fileQuality(check.file) || '—'}
@@ -983,29 +1157,45 @@ function CheckPanel({
                 "It's imported like a download: tagged for this track, named by your template and filed into the album folder. The wishlist entry goes and your media server is told.",
             })}
           </p>
-          <label className={styles.keep}>
-            <input
-              type="checkbox"
-              checked={keepOriginal}
-              disabled={busy}
-              onChange={(e) => onKeepOriginal(e.target.checked)}
-            />
-            <span className={styles.keepText}>
-              {t('library.useFileModal.keepOriginal', {
-                defaultValue: 'Keep the original where it is',
+          {had ? <p className={styles.planSentence}>{oldGoesMessage(had)}</p> : null}
+          {had?.better === false ? (
+            <p className={styles.planWarning}>
+              {t('library.useFileModal.notBetter', {
+                defaultValue: "Your quality profile doesn't rank this file above the one you have.",
               })}
-              <span className={styles.keepHint}>
-                {keepOriginal
-                  ? t('library.useFileModal.keepCopy', {
-                      defaultValue: 'A copy is imported, the file in your folder stays.',
-                    })
-                  : t('library.useFileModal.movesOut', {
-                      defaultValue: 'It moves out of {{folder}}.',
-                      folder: check.folder,
-                    })}
+            </p>
+          ) : null}
+          {sentFromHere ? (
+            <p className={styles.note}>
+              {t('library.useFileModal.staysHere', {
+                defaultValue: 'The file on this computer stays as it is.',
+              })}
+            </p>
+          ) : (
+            <label className={styles.keep}>
+              <input
+                type="checkbox"
+                checked={keepOriginal}
+                disabled={busy}
+                onChange={(e) => onKeepOriginal(e.target.checked)}
+              />
+              <span className={styles.keepText}>
+                {t('library.useFileModal.keepOriginal', {
+                  defaultValue: 'Keep the original where it is',
+                })}
+                <span className={styles.keepHint}>
+                  {keepOriginal
+                    ? t('library.useFileModal.keepCopy', {
+                        defaultValue: 'A copy is imported, the file in your folder stays.',
+                      })
+                    : t('library.useFileModal.movesOut', {
+                        defaultValue: 'It moves out of {{folder}}.',
+                        folder: check.folder,
+                      })}
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
         </div>
       ) : check.plan === 'link_in_place' ? (
         <div className={styles.plan}>

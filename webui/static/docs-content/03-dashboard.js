@@ -430,6 +430,18 @@ On the Stats page click **Import YouTube Music history**, then drop the zip (or 
 - Takeout doesn't record how long you listened, so every entry counts as a play.
 - It works like the Spotify import otherwise: its own source in your own history, plays ListenBrainz or Last.fm already have are linked not doubled, the same **Count these plays in Stats and Your Year** switch (each import keeps its own), and **Remove this import** takes it back out without touching the Spotify import.
 
+## Old plays from Jellyfin
+
+Jellyfin only remembers when you last played a song. With its **Playback Reporting** plugin installed (Jellyfin dashboard → Plugins → Catalog), every play is written down, and SoulSync reads them on its own the next time it looks for plays. There is nothing to turn on here.
+
+- Every play the plugin has comes in, also from before you had SoulSync, with the time it began and how long you listened. Plays under 30 seconds stay out.
+- Everyone's plays go to the profile linked to their Jellyfin user. People without a profile stay out.
+- A play your history already has, from Jellyfin, Last.fm, ListenBrainz or an import, isn't added twice.
+- Old plays are never sent on to Last.fm or ListenBrainz.
+- New plays come in an hour after they began, so a song you put on twice in a row counts twice.
+
+Emby's plugin of the same name answers the same way, but nobody has tried it yet.
+
 ## Listening tab
 
 Every section below follows the range picker:

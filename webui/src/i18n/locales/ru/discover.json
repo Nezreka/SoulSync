@@ -776,6 +776,7 @@
     "listenbrainz": {
       "byCreator": "от {{creator}}",
       "groupDailyJams": "Джемы дня",
+      "groupNeighbours": "Музыкальные соседи",
       "groupTopDiscoveries": "Лучшие находки",
       "groupTopMissedRecordings": "Главные пропущенные записи",
       "groupWeeklyExploration": "Еженедельное исследование",

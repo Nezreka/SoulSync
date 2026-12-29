@@ -12,7 +12,8 @@ const UseFileModal = lazy(() =>
 );
 
 /**
- * "Use a file I have" opened from outside an album page: a wishlist row.
+ * "Use a file I have" opened from outside an album page: a wishlist row, or a
+ * search that found nothing good.
  * The row names a library track (lib2TrackId) or the server finds or makes
  * one for it, the way a wishlist add does. Admins only: linking changes the
  * library and reads the server's folders.
@@ -23,6 +24,8 @@ interface UseFileTarget {
   title: string;
   artistName: string;
   albumTitle: string;
+  /** says where it was opened from; a wishlist row when it doesn't */
+  eyebrow?: string;
 }
 
 let current: (UseFileTarget & { key: number }) | null = null;
@@ -100,7 +103,9 @@ export function UseFileHost() {
         title={open.title}
         albumTitle={open.albumTitle}
         artistName={open.artistName}
-        eyebrow={t('library.useFileHost.eyebrow', { defaultValue: 'On your wishlist' })}
+        eyebrow={
+          open.eyebrow ?? t('library.useFileHost.eyebrow', { defaultValue: 'On your wishlist' })
+        }
         onLinked={() => {
           void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
           for (const listener of linkedListeners) listener();

@@ -23728,6 +23728,9 @@ def _get_lb_discover_playlists(playlist_type):
         lb_manager.update_all_playlists()
 
     playlists = lb_manager.get_cached_playlists(playlist_type)
+    if playlist_type == 'created_for':
+        from core.listenbrainz_neighbours import TYPE as neighbours
+        playlists = playlists + lb_manager.get_cached_playlists(neighbours)
 
     formatted_playlists = []
     for playlist in playlists:

@@ -73,7 +73,7 @@ export function OwnedTrackMoreMenu({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [dialog, setDialog] = useState<'reidentify' | 'have' | 'move' | null>(null);
+  const [dialog, setDialog] = useState<'reidentify' | 'have' | 'move' | 'replace' | null>(null);
   // the missing row's catalogue id; a slot only the tracklist knows gets one
   // when the move opens (the monitor toggle does the same)
   const [slotId, setSlotId] = useState<number | null>(track.id ?? null);
@@ -107,6 +107,17 @@ export function OwnedTrackMoreMenu({
         }),
         onSelect: () => setDialog('reidentify'),
       });
+    if (admin && track.id != null)
+      items.push({
+        key: 'replace',
+        label: t('library.artistTrackActions.replaceFile', {
+          defaultValue: 'Use my own file instead…',
+        }),
+        title: t('library.artistTrackActions.replaceFileHint', {
+          defaultValue: 'Put a file from this computer or your folders in place of this one',
+        }),
+        onSelect: () => setDialog('replace'),
+      });
     if (taste.offered)
       items.push({ key: 'left-out', label: taste.label, onSelect: () => void taste.toggle() });
   } else if (admin && albumId) {
@@ -115,7 +126,7 @@ export function OwnedTrackMoreMenu({
       label: t('library.artistTrackActions.useFile', { defaultValue: 'Use a file I have…' }),
       title: t('library.artistTrackActions.useFileHint', {
         defaultValue:
-          'Fill this slot from a file you already have, in your library or your folders, instead of downloading it',
+          'Fill this slot from a file you already have, in your library, your folders or on this computer, instead of downloading it',
       }),
       onSelect: () => void openMove(),
     });
@@ -217,9 +228,10 @@ export function OwnedTrackMoreMenu({
           onClose={() => setDialog(null)}
         />
       ) : null}
-      {dialog === 'move' && slotId != null ? (
+      {(dialog === 'move' || dialog === 'replace') && slotId != null ? (
         <UseFileModal
           trackId={slotId}
+          replacing={dialog === 'replace'}
           title={track.title ?? ''}
           trackNumber={track.track_number ?? null}
           albumTitle={albumTitle}

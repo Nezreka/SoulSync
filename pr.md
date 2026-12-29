@@ -53,6 +53,7 @@
 - **other editions** of an album are a pick on its page.
 - **playlist folders**, and folders in folders. drag a playlist in.
 - **several songs at once.** tick songs in any list, then play them, queue them or put them on a playlist.
+- **your playlists are in the player's sidebar.** drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
@@ -65,6 +66,7 @@
 
 - **somewhere else to go.** the music page has an explore tab: cities, record labels, producers, movements, years, and the artists around one you play. what's close to you comes first, then a step away, then new ground.
 - **every card plays.** it opens as a mix with your songs, and the best known ones by artists you don't have.
+- **from listeners like you.** with listenbrainz connected, a playlist of what people with your taste played most last month and you haven't heard. it says who they are, sits with the other listenbrainz playlists and in the player's discover, and can be synced.
 - **it's worked out at home.** a map of 73,000 artists, drawn from listenbrainz's public domain statistics, comes down once a month (5 mb). nothing about what you play is sent anywhere.
 - **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
 - **a page with no genres or label** shows what metasync knows, marked as such.
@@ -133,6 +135,7 @@
 - **"song 2" isn't "song".** artist and length can't make up for another title anymore, and "ultra slowed" isn't "slowed". a title in another alphabet or with "pt. 2" for "part two" is still taken.
 - **an album's files go to the right songs together (#3112).** every pair is weighed at once instead of the best one first, so a file no longer takes the place of the one that fits better, and a bonus track or another edition leaves the rest alone. in 780 made-up messy folders wrong files went from 1,366 to 1,087. soulseek's album picks work the same way.
 - **fake albums and holes (#3112).** a soulseek folder full of files that say they're flac and hold only silence is passed over, an album with short silent tracks isn't one. and a youtube upload by the artist's own topic channel is preferred.
+- **your own file for a song.** "use a file i have" takes one from the computer you're at now, dropped into the window or chosen, and you can listen to it first. a song that has a file can swap it for yours: both are shown side by side, it asks, and the old one waits in the recycle bin. the button is in a song's interactive search too.
 - **lidarr (#3097, thanks @savemosca).** it judged a manual import as one whole album, so a part of one was refused for good. it's settled song by song now, and a better copy, or your only one, is never given up.
 - **usenet (thanks @Randomname653, #3087, #3089).** sabnzbd's history is cleaned up after an import, a release that several indexers list is sent once, and only jobs soulsync sent itself are touched.
 - **a finished soulseek download says how it really ended (#3058)**, and a file slskd owns under another user is tagged as a copy instead of coming in without tags.
@@ -169,6 +172,7 @@
 - **7 days is seven whole days (#3065).** the oldest bar got shorter by the hour and looked like something had deleted your plays.
 - **recently played has its covers**, and a song by several people is found in your top songs.
 - **a song by several people counts for each of them (#3119).** listenbrainz sends "A, B, C" as one name, so one artist was four entries in your top list and most of them had no picture. "tyler, the creator" stays one name. a song heard through two sources is one song now, an album with a guest on it one album, and your year counts the same way.
+- **your old jellyfin plays.** jellyfin only remembers a song's last play. with its playback reporting plugin soulsync reads every one, also from before you had soulsync, for each linked user, and none of them twice.
 - **plays find their song.** a collab from listenbrainz, last.fm or spotify is looked up by its first name too, and once a day plays that came in before you had the song are tried again.
 
 ## plugins (#3138)
@@ -215,6 +219,7 @@
 - **the diagnostics file** hides where you live, your account names and open sign-in links. it gets posted in public.
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
 - **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, tools, automations and sample studio pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153). the job list on tools fits a phone now: names don't break or run under the switch.
+- **the chat shows everybody's face again.** the rebuilt page only knew somebody's picture while one of their messages was on screen. yours comes from your settings now, others keep theirs once seen, also in the member list, on their card and in the @ list.
 
 ## speed and memory
 
@@ -296,6 +301,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 **things that were never let go**
 
+- **listenbrainz is asked whose token it is once in ten minutes.** discover asked it 12 times to open. when it checks for a browser instead of answering, which listenbrainz and musicbrainz do now and then, soulsync leaves them alone for a while and you no longer look signed out.
 - **your browser's store** kept every script and cover soulsync ever showed. old ones go now, and a file that can't change isn't asked for again.
 - album groups, download locks, finished exports, beatport lookups, processed downloads and settled usenet jobs stayed in memory until a restart, thanks @Randomname653 (#3076 to #3080, #3087).
 - beatport saves each track once instead of twice, and you choose how long the discovery pool keeps a song. a shorter time makes backups smaller too, thanks @savemosca (#3068, #3069).

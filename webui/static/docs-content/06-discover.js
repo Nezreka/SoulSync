@@ -208,6 +208,8 @@ SoulSync makes one Ticketmaster search for the whole area (a point and a radius)
 ## ListenBrainz Playlists
 
 If ListenBrainz is configured, the Discover page also shows personalized playlists generated from your listening history: Created For You, Your Playlists, and Collaborative playlists.
+
+**From listeners like you** is among them. ListenBrainz knows which of its listeners share your taste. This playlist holds what those people played most last month, without the songs you've heard already, and says who they are. A song two of them play comes first, and no artist gets more than two places. It's made new with the other ListenBrainz playlists, is in the player's Discover too, and can be synced like any playlist. Only their public pages are read, and they aren't told.
 `
         },
         {

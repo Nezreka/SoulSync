@@ -211,6 +211,8 @@ def import_file_into_album_slot(
             f"The import stopped: {reason}" if reason
             else "Post-processing did not produce a final file", 500)
 
+    if target_track_id:
+        _register_like_a_download(database, context, target_track_id, final_path)
     ensure_tracks_disc_number_column(database)
     copy_album_identity_from_target_sibling(
         database,
@@ -241,6 +243,25 @@ def import_file_into_album_slot(
         "final_path": final_path,
         "artist_id": album_data.get("target_artist_id"),
     }
+
+
+def _register_like_a_download(database, context: dict, target_track_id: int, final_path: str) -> None:
+    """the pipeline leaves the catalogue to us here (it runs like a reorganize),
+    so the row gets what a download's row gets: the quality really in the file,
+    the lossy copy beside it, and the replaced file's row taken out"""
+    try:
+        from core.library2.autolink import link_download_into_library_v2
+        if link_download_into_library_v2(context, raise_on_error=True):
+            return
+    except Exception as exc:  # noqa: BLE001 - the plain row below still lists the file
+        logger.warning("could not register %s like a download: %s", final_path, exc)
+    replaced = context.get("_replaced_file_paths") or []
+    if replaced:
+        from core.library2.track_files import retire_replaced_files
+        with database._get_connection() as conn:
+            retire_replaced_files(conn, int(target_track_id), keep_path=final_path,
+                                  removed_paths=replaced)
+            conn.commit()
 
 
 def _discard_staged_copy(staging_path: str) -> None:

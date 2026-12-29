@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
@@ -622,5 +622,229 @@ describe('use a file I have: from your folders', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(await screen.findByText(loose.path)).toBeInTheDocument();
     expect(asked).toBe('punkrocker');
+  });
+});
+
+// a file from the computer you sit at: sent in pieces, checked, then imported.
+// and the same for a track that has a file, whose old one makes room
+describe('use a file I have: from this computer', () => {
+  const sentAs: Record<string, string>[] = [];
+  const posts: { url: string; body: unknown }[] = [];
+  const dropped: string[] = [];
+  let answers: (() => Response)[] = [];
+  const upCheck = (extra: Record<string, unknown> = {}) =>
+    checkOf(undefined, {
+      plan: 'import',
+      folder: 'This computer',
+      source_track_id: undefined,
+      file: { path: 'My Song.flac', name: 'song My Song.flac', format: 'FLAC', size: 10 },
+      ...extra,
+    });
+
+  beforeEach(() => {
+    sentAs.length = 0;
+    posts.length = 0;
+    dropped.length = 0;
+    answers = [];
+    window.SoulSyncWebShellBridge = createShellBridge();
+    window.showToast = vi.fn();
+    window.showConfirmDialog = vi.fn(async () => true);
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:mine', revokeObjectURL: vi.fn() }),
+    );
+    server.use(
+      http.get('/api/library/v2/songs', () => HttpResponse.json({ success: true, songs: [song] })),
+      http.post('/api/library/v2/use-file/upload', async ({ request }) => {
+        // read as text: newer nodes trip over jsdom's File in formData()
+        const form = await request.text();
+        sentAs.push(
+          Object.fromEntries(
+            ['upload', 'name', 'size', 'offset'].map((key) => [
+              key,
+              new RegExp(`name="${key}"\\r\\n\\r\\n(.*)\\r\\n`).exec(form)?.[1] ?? '',
+            ]),
+          ),
+        );
+        const answer = answers.shift();
+        return answer ? answer() : HttpResponse.json({ success: true, received: 10, done: true });
+      }),
+      http.delete('/api/library/v2/use-file/upload/:upload', ({ params }) => {
+        dropped.push(String(params.upload));
+        return HttpResponse.json({ success: true });
+      }),
+      http.post('/api/library/v2/tracks/90/use-file/check', async ({ request }) => {
+        posts.push({ url: 'check', body: await request.json() });
+        return HttpResponse.json(upCheck());
+      }),
+      http.post('/api/library/v2/tracks/90/use-file', async ({ request }) => {
+        posts.push({ url: 'link', body: await request.json() });
+        return HttpResponse.json({
+          success: true,
+          plan: 'import',
+          read_only: false,
+          track_id: 90,
+          kept_original: true,
+          replaced: false,
+        });
+      }),
+    );
+  });
+  afterEach(() => {
+    window.SoulSyncWebShellBridge = undefined;
+    vi.unstubAllGlobals();
+  });
+
+  const mine = (name = 'My Song.flac') => new File(['0123456789'], name, { type: '' });
+  const choose = (file: File) =>
+    fireEvent.change(screen.getByTestId('use-file-input'), { target: { files: [file] } });
+
+  function openReplace() {
+    const track = lib2Track({ id: 90, title: 'Punkrocker' });
+    wrap(
+      <OwnedTrackMoreMenu track={track} albumId={50} albumTitle="The Crabjoys" artistName="O" />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More for Punkrocker' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Use my own file instead…' }));
+  }
+
+  it('sends the file, checks it and imports it', async () => {
+    openMove();
+    fireEvent.click(screen.getByRole('tab', { name: 'This computer' }));
+    choose(mine());
+    const panel = await screen.findByTestId('use-file-check');
+    expect(panel).toHaveTextContent('The file on this computer stays as it is.');
+    expect(within(panel).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(sentAs).toEqual([
+      {
+        upload: expect.stringMatching(/^[0-9a-f]{24}$/),
+        name: 'My Song.flac',
+        size: '10',
+        offset: '0',
+      },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Import here' }));
+    await waitFor(() => expect(window.showToast).toHaveBeenCalled());
+    const { upload } = sentAs[0]!;
+    expect(posts).toEqual([
+      { url: 'check', body: { upload } },
+      { url: 'link', body: { upload, use_anyway: false, keep_original: false } },
+    ]);
+    expect(window.showConfirmDialog).not.toHaveBeenCalled();
+    // the server has let go of it by itself
+    expect(dropped).toEqual([]);
+  });
+
+  it('takes a file dropped anywhere in the window', async () => {
+    openMove();
+    const dialog = await screen.findByRole('dialog', { name: 'Use a file I have' });
+    const carry = { types: ['Files'], files: [mine('Dropped.mp3')], dropEffect: 'none' };
+    for (const kind of ['dragEnter', 'drop'] as const) {
+      const event = createEvent[kind](dialog);
+      Object.defineProperty(event, 'dataTransfer', { value: carry });
+      fireEvent(dialog, event);
+    }
+    expect(await screen.findByText('Dropped.mp3')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'This computer' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await screen.findByTestId('use-file-check');
+  });
+
+  it('sends smaller pieces when a proxy refuses the size', async () => {
+    const big = new File([new Uint8Array(2 * 1024 * 1024)], 'Big.flac');
+    answers = [() => new Response('too large', { status: 413 })];
+    openMove();
+    fireEvent.click(screen.getByRole('tab', { name: 'This computer' }));
+    choose(big);
+    await screen.findByTestId('use-file-check');
+    expect(sentAs.map((s) => Number(s.offset))).toEqual([0, 0, 900 * 1024, 1800 * 1024]);
+  });
+
+  it("says what the server refused, and doesn't send what isn't music", async () => {
+    openMove();
+    fireEvent.click(screen.getByRole('tab', { name: 'This computer' }));
+    choose(mine('holiday.jpg'));
+    expect(await screen.findByRole('alert')).toHaveTextContent("isn't an audio file");
+    expect(sentAs).toEqual([]);
+    answers = [
+      () => HttpResponse.json({ success: false, error: 'There is no room' }, { status: 507 }),
+    ];
+    choose(mine());
+    expect(await screen.findByText('There is no room')).toBeInTheDocument();
+    expect(screen.getByTestId('use-file-computer')).toHaveTextContent('Not sent');
+    expect(posts).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Use this file' })).toBeDisabled();
+  });
+
+  it('throws the sent file away when the window closes without using it', async () => {
+    openMove();
+    fireEvent.click(screen.getByRole('tab', { name: 'This computer' }));
+    choose(mine());
+    await screen.findByTestId('use-file-check');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(dropped).toEqual([sentAs[0]!.upload]));
+  });
+
+  it('plays the file from here before anything is decided', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    window.pauseLibraryPlayback = vi.fn();
+    openMove();
+    fireEvent.click(screen.getByRole('tab', { name: 'This computer' }));
+    choose(mine());
+    fireEvent.click(await screen.findByRole('button', { name: 'Listen to this file' }));
+    expect(play).toHaveBeenCalledOnce();
+    expect(window.pauseLibraryPlayback).toHaveBeenCalled();
+    play.mockRestore();
+    window.pauseLibraryPlayback = undefined;
+  });
+
+  it('asks before the file a track has is replaced, and says where it goes', async () => {
+    const had = { path: 'x', name: 'x.mp3', format: 'MP3', bitrate: 320, size: 5e6, better: false };
+    server.use(
+      http.post('/api/library/v2/tracks/90/use-file/check', async ({ request }) => {
+        posts.push({ url: 'check', body: await request.json() });
+        return HttpResponse.json(upCheck({ replaces: had }));
+      }),
+    );
+    openReplace();
+    expect(screen.queryByRole('tab', { name: 'Your library' })).not.toBeInTheDocument();
+    choose(mine());
+    const panel = await screen.findByTestId('use-file-check');
+    expect(panel).toHaveTextContent('You have');
+    expect(panel).toHaveTextContent('MP3 · 320 kbps');
+    expect(panel).toHaveTextContent("doesn't rank this file above");
+    vi.mocked(window.showConfirmDialog!).mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Replace it…' }));
+    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalledOnce());
+    expect(posts.map((p) => p.url)).toEqual(['check']);
+    fireEvent.click(screen.getByRole('button', { name: 'Replace it…' }));
+    await waitFor(() => expect(posts.map((p) => p.url)).toEqual(['check', 'link']));
+    expect(posts.every((p) => (p.body as { replace?: boolean }).replace === true)).toBe(true);
+    expect(vi.mocked(window.showConfirmDialog!).mock.calls[0]![0]!.message).toContain(
+      'recycle bin',
+    );
+  });
+
+  it('finds out by itself that the track has a file by now', async () => {
+    server.use(
+      http.post('/api/library/v2/tracks/90/use-file/check', async ({ request }) => {
+        const body = (await request.json()) as { replace?: boolean };
+        posts.push({ url: 'check', body });
+        if (!body.replace)
+          return HttpResponse.json(
+            { success: false, error: 'This track already has a file', code: 'has_file' },
+            { status: 409 },
+          );
+        return HttpResponse.json(upCheck({ replaces: { path: 'x', name: 'x', format: 'MP3' } }));
+      }),
+    );
+    openMove();
+    fireEvent.click(screen.getByRole('tab', { name: 'This computer' }));
+    choose(mine());
+    expect(await screen.findByRole('button', { name: 'Replace it…' })).toBeEnabled();
+    expect(screen.getByRole('dialog', { name: 'Use my own file instead' })).toBeInTheDocument();
+    expect(posts).toHaveLength(2);
   });
 });

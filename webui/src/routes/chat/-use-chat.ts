@@ -13,6 +13,7 @@ import {
   type ChatFileMeta,
 } from './-chat.logic';
 import { mergeProtocol } from './-chat.protocol';
+import { avatarId as savedAvatarId, cleanBadge } from './-chat.settings';
 import { addressedTo, offerFiles, type ShareOfferPayload } from './-chat.share';
 import { chatReducer, initialChatState, reactionKey } from './-chat.store';
 
@@ -263,6 +264,11 @@ export function useChat(opts: UseChatOptions = {}) {
         (
           globalThis as { ChatPage?: { setSelfName?: (n: string) => void } }
         ).ChatPage?.setSelfName?.(status.username ?? '');
+        // the server's copy of our face and flair wins. every line we send
+        // carries both, and only opening the settings used to fetch them
+        if (status.avatar !== undefined)
+          store.set('chat_avatar', String(savedAvatarId(status.avatar)));
+        if (status.badge !== undefined) store.set('chat_badge', cleanBadge(status.badge));
         dispatch({ type: 'status', status });
         try {
           const rooms = await api.rooms();
