@@ -8037,6 +8037,20 @@ class MusicDatabase:
                                             'lastfm', 'listenbrainz')
                 """)
 
+            # The play's own MusicBrainz recording id, when its source
+            # attested one (a ListenBrainz listen carries recording_mbid;
+            # Last.fm carries an mbid on some tracks) or the background
+            # matcher resolved one (core.listening_import.mbid_enrichment).
+            # Until this column the only id a play could borrow was its
+            # library track's, so an imported play of a song the install
+            # does not own was invisible to the MetaSync listen_track
+            # signal (MetaSync DESIGN-LISTEN-TRACK-SIGNALS.md §4). No
+            # backfill: history without an attested id stays keyless
+            # until the matcher resolves it — an id is never fabricated.
+            if 'musicbrainz_recording_id' not in lh_cols:
+                cursor.execute("ALTER TABLE listening_history ADD COLUMN musicbrainz_recording_id TEXT")
+                logger.info("Added musicbrainz_recording_id column to listening_history")
+
         except Exception as e:
             logger.error(f"Error creating listening_history table: {e}")
 
@@ -28311,6 +28325,80 @@ class MusicDatabase:
             return [dict(row) for row in cursor.fetchall()]
         except Exception as e:
             logger.error(f"API: Error reading listening activity: {e}")
+            return []
+
+    def api_listening_track_activity(self, since: str, until: str) -> List[Dict[str, Any]]:
+        """Per-track listening aggregates for one window, for the MetaSync node.
+
+        One row per MusicBrainz RECORDING id played in ``[since, until)``:
+        how many plays and on how many distinct days. Only IDs and counts
+        leave the box — no titles, no individual play times, no profile,
+        no media server. The track-level companion of
+        api_listening_activity (MetaSync DESIGN-LISTEN-TRACK-SIGNALS.md);
+        the node applies the 2-distinct-days threshold and the weekly
+        cap, this only counts.
+
+        A play's recording id comes from the play itself first
+        (``musicbrainz_recording_id``: attested by its source at import,
+        or resolved later by the background matcher), then from its
+        library track (``lib2_tracks.musicbrainz_id``, the same join the
+        album read walks). The stored id wins when both exist: it is the
+        play's own identity, the library row is only what the play was
+        filed under. A library-resolved play counts only while its track
+        is actually owned (a live file on disk, owned_sql) — the album
+        read's rule; a play carrying its own attested id needs no
+        library row at all, which is the point: an imported play of a
+        song the install does not own counts for the first time. (A
+        stored id the background matcher resolved is the matcher's
+        confidence-gated answer, not an ownership claim — the two id
+        sources are different promises, and only the borrowed one is
+        ownership-gated.)
+
+        Only the SHARED pile is read, exactly like the album read: a
+        profile with its own listening account keeps its pile out of
+        this too. Plays with no recording id from either source are
+        skipped.
+        """
+        from core.listening_scope import SHARED_OWNER
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            from core.library2.sql_util import owned_sql
+            # played_at is stored canonical, both bounds normalized to
+            # the same shape — see api_listening_activity.
+            cursor.execute(
+                f"""SELECT musicbrainz_recording_id,
+                           COUNT(*) AS plays,
+                           COUNT(DISTINCT substr(played_at, 1, 10)) AS distinct_days
+                    FROM (
+                        SELECT lh.musicbrainz_recording_id AS musicbrainz_recording_id,
+                               lh.played_at AS played_at
+                        FROM listening_history lh
+                        WHERE lh.played_at >= ? AND lh.played_at < ?
+                          AND lh.profile_id = ?
+                          AND lh.musicbrainz_recording_id IS NOT NULL
+                          AND lh.musicbrainz_recording_id != ''
+                        UNION ALL
+                        SELECT t.musicbrainz_id AS musicbrainz_recording_id,
+                               lh.played_at AS played_at
+                        FROM listening_history lh
+                        JOIN lib2_tracks t ON t.id = lh.lib2_track_id
+                        WHERE lh.played_at >= ? AND lh.played_at < ?
+                          AND lh.profile_id = ?
+                          AND (lh.musicbrainz_recording_id IS NULL
+                               OR lh.musicbrainz_recording_id = '')
+                          AND t.musicbrainz_id IS NOT NULL
+                          AND t.musicbrainz_id != ''
+                          AND {owned_sql('track', 't')}
+                    )
+                    GROUP BY musicbrainz_recording_id
+                    ORDER BY musicbrainz_recording_id""",
+                [self._normalize_since(since), self._normalize_since(until), SHARED_OWNER,
+                 self._normalize_since(since), self._normalize_since(until), SHARED_OWNER],
+            )
+            return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            logger.error(f"API: Error reading listening track activity: {e}")
             return []
 
     # ── MetaSync export ──────────────────────────────────────────────────

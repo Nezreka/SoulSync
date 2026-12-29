@@ -43,6 +43,9 @@ def test_normalizes_listenbrainz_listen_payload():
         "duration_ms": 449000,
         "server_source": "listenbrainz",
         "db_track_id": None,
+        # the listen's recording_mbid kept as an id in its own right (the
+        # msid fallback in the next test is NOT one and stays None there).
+        "musicbrainz_recording_id": "mbid-456",
         "scrobble_eligible": 1,
     }
 

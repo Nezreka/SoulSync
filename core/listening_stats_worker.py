@@ -76,6 +76,10 @@ class ListeningStatsWorker:
         # Outbound scrobbles flush on their own cadence, independent of the
         # stats poll interval (and of the stats toggle entirely).
         self.scrobble_interval = 5 * 60  # 5 minutes
+        # Recording-MBID enrichment of keyless plays runs on its own
+        # cadence too (core.listening_import.mbid_enrichment): background
+        # only, a bounded batch per pass, never in a request path.
+        self.enrich_interval = 20 * 60  # 20 minutes
 
         logger.info("Listening stats worker initialized")
 
@@ -158,6 +162,11 @@ class ListeningStatsWorker:
         # Both start due immediately so a fresh start polls + flushes once.
         next_poll_at = time.monotonic()
         next_scrobble_at = time.monotonic()
+        # Enrichment's first pass waits out the startup work (the stats
+        # cache rebuild above reads the whole library); its cadence is
+        # independent of both, and of the stats toggle — it is history
+        # hygiene, not stats collection.
+        next_enrich_at = time.monotonic() + 120
 
         while not self.should_stop:
             try:
@@ -196,9 +205,20 @@ class ListeningStatsWorker:
                     self.current_item = None
                     next_scrobble_at = now + self.scrobble_interval
 
+                # Recording-MBID enrichment of keyless plays, on its own
+                # cadence like the scrobble flush. Self-limiting: fresh
+                # ledger answers are pre-filtered in SQL and fresh
+                # resolutions are batch-capped, so a pass only does
+                # real work for tracks that need it.
+                if now >= next_enrich_at:
+                    self.current_item = "Resolving listening recording IDs..."
+                    self._enrich_listening_mbids()
+                    self.current_item = None
+                    next_enrich_at = now + self.enrich_interval
+
                 # Sleep until the next due time. interruptible_sleep wakes
                 # promptly on stop; the loop re-evaluates pause/due-times.
-                wake_in = next_scrobble_at - now
+                wake_in = min(next_scrobble_at, next_enrich_at) - now
                 if stats_enabled:
                     wake_in = min(wake_in, next_poll_at - now)
                 if rebuild_at is not None:
@@ -346,6 +366,22 @@ class ListeningStatsWorker:
             one_play_once(self.db)
         except Exception as e:
             logger.warning(f"Listening history repair failed, will retry next poll: {e}")
+
+    def _enrich_listening_mbids(self):
+        """One recording-MBID enrichment pass over keyless shared-pile
+        plays (core.listening_import.mbid_enrichment). A failure is a
+        skipped pass, never a dead loop — the next cadence retries."""
+        try:
+            from core.listening_import.mbid_enrichment import enrich_once
+            stats = enrich_once(self.db)
+            if stats["resolved"] or stats["missed"]:
+                logger.info(
+                    "Listening MBID enrichment: %s resolved, %s no-match, "
+                    "%s plays stamped (%s already cached)",
+                    stats["resolved"], stats["missed"], stats["stamped"],
+                    stats["cached"])
+        except Exception as e:
+            logger.warning(f"Listening MBID enrichment pass failed: {e}")
 
     def _poll(self):
         """Poll the active media server for play data."""
