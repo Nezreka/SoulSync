@@ -30,7 +30,7 @@ import json
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -56,6 +56,9 @@ _pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-catalogue
 # an app's artist page asks for every album of the artist at once. in a pool of
 # their own, a hundred tracklists don't hold up a search (#3129)
 _tracks_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-tracklists")
+# and which album a searched song is on (#3136): a page of them all at once
+_links_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-album-links")
+_MOST_WAITING = 60
 _track_jobs: Dict[Tuple[str, int], Future] = {}
 _search_cache: Dict[Tuple[str, str, int], Tuple[float, Any]] = {}
 _inflight: Dict[Tuple[str, str, int], Future] = {}
@@ -140,6 +143,19 @@ def _settle(key: Tuple[str, str, int], fut: Future) -> None:
         if len(_search_cache) >= _SEARCH_CACHE_MAX:
             _search_cache.pop(next(iter(_search_cache)))
         _search_cache[key] = (time.time(), fut.result())
+
+
+def _ask_ahead(key: Tuple[str, str, int], fn: Callable[[], Any]) -> None:
+    """start a call that's about to be needed, without waiting for it. somebody
+    typing a search leaves the last word's behind: with enough of them waiting,
+    no new ones"""
+    with _cache_lock:
+        hit = _search_cache.get(key)
+        if (hit and time.time() - hit[0] < (SEARCH_TTL_S if hit[1] else EMPTY_TTL_S)
+                or key in _inflight or len(_inflight) >= _MOST_WAITING):
+            return
+        fut = _inflight[key] = _links_pool.submit(_checked(fn))
+    fut.add_done_callback(lambda f: _settle(key, f))
 
 
 def _cached(key: Tuple[str, str, int], fn: Callable[[], Any], default: Any,
@@ -687,7 +703,27 @@ def only_artist_for(name: str) -> Optional[str]:
     return ids.pop() if len(ids) == 1 else ""
 
 
-def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+def _album_ask(artist: str, album: str, artists: Optional[List[str]] = None):
+    """(key, call) of the search for one release by its name, None without one"""
+    from core.musicbrainz_service import strip_featuring_credit
+    first = next((x for x in (str(a or "").strip() for a in artists or []) if x), artist)
+    a, t = _norm(first), _norm(album)
+    if not a or not t:
+        return None
+    bare = strip_featuring_credit(album) or album
+    return ("album-by-name", a + "\x00" + t, 1), lambda: _client().search_albums(f"{first} {bare}", limit=5)
+
+
+def look_ahead_for_albums(wanted: Iterable[Tuple[str, str, Optional[List[str]]]]) -> None:
+    """a page of (artist, album, artists) for ``find_album``, started together"""
+    for artist, album, artists in wanted:
+        ask = _album_ask(artist, album, artists)
+        if ask:
+            _ask_ahead(*ask)
+
+
+def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None,
+               budget: Optional[Budget] = None) -> Optional[Dict[str, Any]]:
     """the deezer album an artist's release name is, or None: a searched song
     by an artist the library doesn't have links to it (#2574). the title and
     the artist both have to match, so a near miss links nothing.
@@ -697,19 +733,17 @@ def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None)
     artist "BABYMETAL" (#2754): search by the first, accept any of them"""
     from core.musicbrainz_service import strip_featuring_credit
     credited = [str(x).strip() for x in (artists or []) if str(x or "").strip()] or [artist]
-    first = credited[0]
-    a, t = _norm(first), _norm(album)
-    if not a or not t:
+    ask = _album_ask(artist, album, artists)
+    if not ask:
         return None
     # either title can carry the song's credit where the other has none
     # ("from me to u (feat. Poppy)" / "from me to u", "DEMON'S SHOT" /
     # "DEMON'S SHOT (feat. DEMONDICE)"): compared without it too (#2883).
     # the artist still has to match, so another artist's same title doesn't
     bare = strip_featuring_credit(album) or album
-    titles = {t, _norm(bare)} - {""}
+    titles = {_norm(album), _norm(bare)} - {""}
     names = {_norm(x) for x in credited} | {_norm(artist)}
-    hits = _cached(("album-by-name", a + "\x00" + t, 1),
-                   lambda: _client().search_albums(f"{first} {bare}", limit=5), [])
+    hits = _cached(*ask, [], budget)
     for al in hits or []:
         facts = _album_facts(al)
         if not facts or _norm(facts.get("artist_name")) not in names:
