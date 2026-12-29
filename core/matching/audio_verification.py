@@ -220,8 +220,18 @@ def similarity(a: str, b: str) -> float:
     if ka and kb and best < 1.0:
         if ka == kb:
             return 1.0
-        best = max(best, ratio(ka, kb))
+        # no better than the titles in front of it: "Fly - Live at Wembley
+        # Stadium 1986" and "Cry (live at Wembley Stadium 1986)" are alike
+        # only in where they were sung
+        ta, tb = _before_annotation(a), _before_annotation(b)
+        if ta and tb:
+            best = max(best, min(ratio(ka, kb), ratio(ta, tb)))
     return best
+
+
+def _before_annotation(text: str) -> str:
+    """the title itself, up to its first bracket or spaced dash"""
+    return _finish_normalization(re.split(r'[(\[<{]|\s[-–—~〜]+\s', (text or "").lower(), maxsplit=1)[0])
 
 
 _match_engine = None

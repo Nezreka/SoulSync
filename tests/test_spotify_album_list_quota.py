@@ -207,3 +207,19 @@ def test_the_refill_asks_for_that_many_artists(monkeypatch):
         monkeypatch.setattr(WS.WatchlistScanner, name, lambda self, **kw: None)
     scanner.populate_discovery_pool(profile_id=1)
     assert database.get_top_similar_artists.call_args.kwargs["limit"] == 7
+
+
+def test_a_pause_saved_with_a_wrong_clock_does_not_last_for_years(client, spotify, monkeypatch):
+    from database.music_database import get_database
+
+    get_database().set_metadata(SC._ALBUM_LISTS_KEY, str(time.time() + 86400 * 400))
+    monkeypatch.setattr(SC, "_album_lists_paused_until", None)
+    assert _page(client) == ["official"]
+
+
+def test_a_wait_longer_than_a_day_is_a_day(client, spotify, monkeypatch):
+    now = time.time()
+    SC._album_list_quota_ran_out(spotipy.SpotifyException(
+        429, -1, "", reason="QUOTA_EXCEEDED", headers={"Retry-After": "9000000"}))
+    assert SC._album_lists_paused()
+    assert SC._album_lists_paused_until <= now + 86400 + 5

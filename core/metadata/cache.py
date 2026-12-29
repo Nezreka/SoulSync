@@ -289,6 +289,8 @@ class MetadataCache:
                 for table, rows in by_table.items():
                     for i in range(0, len(rows), TOUCH_FLUSH_CHUNK):
                         chunk = rows[i:i + TOUCH_FLUSH_CHUNK]
+                        if written:
+                            time.sleep(_REST_MIN_SECONDS)   # as between deletes: a waiting writer gets in
                         conn.executemany(
                             f"UPDATE {table} SET last_accessed_at = CURRENT_TIMESTAMP, "
                             "access_count = COALESCE(access_count, 0) + ? WHERE id = ?", chunk)

@@ -29,3 +29,14 @@ def test_dash_tail_and_brackets_are_one_title(a, b):
 ])
 def test_different_songs_stay_apart(a, b):
     assert similarity(a, b) < 0.7
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Fly - Live at Wembley Stadium 1986", "Cry (Live at Wembley Stadium 1986)"),
+    ("Dawn - Someone Else's Midnight Remodel", "Storm (Someone Else's Midnight Remodel)"),
+    ("(Interlude) A - The Whole Orchestra Take Two", "(Interlude) Z (The Whole Orchestra Take Two)"),
+])
+def test_the_same_long_annotation_does_not_make_two_songs_one(a, b):
+    # import verification reads this too: the wrong song would have passed
+    assert similarity(a, b) < 0.7
+    assert similarity(b, a) < 0.7

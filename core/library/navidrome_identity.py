@@ -527,6 +527,10 @@ def repair_if_needed(db, client):
     if not pairs:
         return 0
     ids = sorted({sid for group in pairs.values() for sid in group})
+    if len(ids) > _LOOKUP_LIMIT:
+        # an album in one file with a cue sheet shares its path too. too many
+        # to ask about: the whole list, or nothing on a library too large for it
+        return repair_rekeyed_tracks(db, read_inventory(client))
     songs, gone = read_songs(client, ids)
     if not gone:
         return 0

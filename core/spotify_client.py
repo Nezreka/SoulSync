@@ -249,6 +249,7 @@ def _restore_ban() -> None:
 # for an artist's albums is by far the smallest (about 100 calls). Running out
 # of it says nothing about the others, so it pauses only the album lists.
 _ALBUM_LISTS_KEY = 'spotify_album_lists_paused_until'
+_ALBUM_LISTS_LONGEST = 86400  # it's a daily quota
 _album_lists_paused_until: Optional[float] = None  # None = not read from the database yet
 
 
@@ -262,7 +263,8 @@ def _album_lists_paused() -> bool:
         except Exception as e:
             logger.debug("saved album list pause not readable: %s", e)
             _album_lists_paused_until = 0
-    return time.time() < _album_lists_paused_until
+    # one further away than a day was saved with a wrong clock
+    return 0 < _album_lists_paused_until - time.time() <= _ALBUM_LISTS_LONGEST
 
 
 # {'used', 'resets'}: today's album list calls, only counted when there's a limit
@@ -338,6 +340,7 @@ def _album_list_quota_ran_out(exception) -> bool:
         wait = int((getattr(exception, 'headers', None) or {}).get('Retry-After'))
     except (TypeError, ValueError):
         return False
+    wait = max(0, min(wait, _ALBUM_LISTS_LONGEST))
     _pause_album_lists(time.time() + wait)
     logger.warning("Spotify's daily quota for artist album lists is used up, pausing only those for %ds", wait)
     return True

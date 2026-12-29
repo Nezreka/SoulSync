@@ -255,3 +255,14 @@ def test_a_fresh_catalogue_object_gets_its_own_whole_walk(monkeypatch):
     second = _old_db()
     assert identity.pairs_to_check(second, now=1001.0) == {}
     assert len(walks) == 2
+
+
+def test_more_shared_ids_than_can_be_asked_about_use_the_whole_list(monkeypatch):
+    # an album in one file with a cue sheet shares its path a dozen times. a
+    # library full of those was repaired from the whole list, and still is
+    monkeypatch.setattr(identity, '_LOOKUP_LIMIT', 1)
+    db, conn = _pair_db()
+    client, calls = _client({'new': {'id': 'new', 'title': 'Song', 'path': '/song'}})
+    assert repair_if_needed(db, client) == 1
+    assert not any(c[0] == 'getSong' for c in calls)
+    assert _mapped(conn) == [(2, 'new')]

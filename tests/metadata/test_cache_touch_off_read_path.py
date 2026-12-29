@@ -162,7 +162,12 @@ def test_hits_are_written_a_chunk_per_transaction(monkeypatch):
     c = cache_mod.MetadataCache()
     monkeypatch.setattr(c, "_get_db", lambda: type("D", (), {"_get_connection": lambda self: Conn()})())
     c._touches = {("metadata_cache_entities", i): 1 for i in range(1, 451)}
+    rests = []
+    monkeypatch.setattr(cache_mod.time, "sleep", rests.append)
     c.flush_touches()
     assert len(commits) == 3            # 200 + 200 + 50
+    # a writer that waits looks every 100 ms: without a rest the next chunk
+    # had the lock again by then
+    assert len(rests) == 2 and min(rests) > 0.1
     assert conn.execute("SELECT SUM(access_count) FROM metadata_cache_entities").fetchone()[0] == 450
     assert c._touches == {}

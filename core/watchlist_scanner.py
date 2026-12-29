@@ -511,9 +511,10 @@ def _normalize_album_for_match(name: str) -> str:
     # or Japanese names, so a name never matched itself and the track was
     # wishlisted again on every scan); accents fold away on both sides
     import unicodedata
+    # the two marks that turn one kana into another aren't accents: ハハ, パパ
     folded = ''.join(ch for ch in unicodedata.normalize('NFKD', cleaned.lower())
-                     if not unicodedata.combining(ch))
-    cleaned = re.sub(r'[\W_]+', ' ', folded)
+                     if ch in '\u3099\u309a' or not unicodedata.combining(ch))
+    cleaned = re.sub(r'[\W_]+', ' ', unicodedata.normalize('NFC', folded))
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
     return cleaned
 
@@ -646,6 +647,9 @@ def _albums_likely_match(spotify_album: str, lib_album: str, threshold: float = 
         return False
     norm_a = _normalize_album_for_match(spotify_album)
     norm_b = _normalize_album_for_match(lib_album)
+    if not re.search(r'\w', spotify_album + lib_album):
+        # signs alone ("÷", "+", "( )"): only the very same name is the same
+        return spotify_album.split() == lib_album.split()
     if not norm_a or not norm_b:
         return False
     # Volume / part / disc markers must agree when both sides have one.

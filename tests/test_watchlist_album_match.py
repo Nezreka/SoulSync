@@ -350,3 +350,16 @@ def test_accents_fold_instead_of_dropping_the_letter():
     from core.watchlist_scanner import _normalize_album_for_match
     assert _normalize_album_for_match("Ánimo") == "animo"
     assert _normalize_album_for_match("Café Azul") == _normalize_album_for_match("Cafe Azul")
+
+
+@pytest.mark.parametrize("name", ["÷", "+", "( )", "!!!", "★"])
+def test_a_name_of_signs_alone_matches_itself(name):
+    # empty once cleaned up, so the single was wishlisted again on every scan
+    assert _albums_likely_match(name, name)
+    assert not _albums_likely_match(name, "?")
+    assert not _albums_likely_match(name, "Thriller")
+
+
+def test_the_marks_that_make_another_kana_are_no_accents():
+    assert not _albums_likely_match("ハハ", "パパ")
+    assert _albums_likely_match("ガラス", "ガラス")
