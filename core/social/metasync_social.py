@@ -248,9 +248,10 @@ _LOOK = ("template_id", "accent")
 
 def _knows_no_looks(answer: Dict[str, Any]) -> bool:
     """a metasync from before the page templates turns the whole profile down
-    over the two fields it doesn't know"""
+    over the two fields it doesn't know, and one from before the newest
+    template over a name"""
     return (answer.get("error") == "invalid_social_profile"
-            and bool(re.search(r"unknown field: (template_id|accent)", str(answer))))
+            and bool(re.search(r"unknown field: (template_id|accent)|\b(template_id|accent) must be one of", str(answer))))
 
 
 def _persist_sync(player_db, profile_id: int, answer: Dict[str, Any]) -> Dict[str, Any]:

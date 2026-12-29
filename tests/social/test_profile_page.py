@@ -111,13 +111,14 @@ def test_the_default_look_isnt_sent_at_all(rig, monkeypatch):  # noqa: F811
     assert (sent[-1]["template_id"], sent[-1]["accent"]) == ("paper", "blue")
 
 
-def test_an_older_metasync_still_gets_the_rest_of_the_profile(rig, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("words", ["unknown field: {}", "{} must be one of: midnight, paper"])
+def test_an_older_metasync_still_gets_the_rest_of_the_profile(rig, monkeypatch, words):  # noqa: F811
     # it turns a profile down over one field it doesn't know
     def old(payload):
         extra = [k for k in payload if k in ("template_id", "accent")]
         return {"error": "invalid_social_profile", "pools": [
             {"error": "SIN said 400: {'error': 'invalid_social_profile', "
-                      f"'details': ['unknown field: {extra[0]}']}}"}]} if extra else None
+                      f"'details': ['{words.format(extra[0])}']}}"}]} if extra else None
     me, sent, sync = _publisher(rig, monkeypatch, old)
     rig["player_db"].update_social_profile(me, template_id="mono", bio="hi")
     said = sync()
