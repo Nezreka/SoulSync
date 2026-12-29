@@ -33,6 +33,9 @@ public:
     static constexpr size_t kBytes = 8u << 20;
     static constexpr size_t kFrames = 3;
     static constexpr auto kMaxAge = std::chrono::milliseconds(50);
+    // each fresh keyframe is one big picture for the player too. a spectator
+    // whose link never keeps up may cost them one every two seconds, no more
+    static constexpr auto kAskEvery = std::chrono::seconds(2);
 
     ~ViewerQueue() { stop(); }
 
@@ -42,12 +45,13 @@ public:
         stop();
         {
             std::lock_guard<std::mutex> lock(mu_);
-            stopped_ = false;
+            stopped_ = asked_ = false;
         }
         try {
             worker_ = std::thread([this, send, refresh] {
                 for (;;) {
                     Item item;
+                    bool ask = false;
                     {
                         std::unique_lock<std::mutex> lock(mu_);
                         ready_.wait(lock, [this] { return stopped_ || !queue_.empty(); });
@@ -57,6 +61,7 @@ public:
                         if (std::chrono::steady_clock::now() - queue_.front()->queued > kMaxAge) {
                             clear();
                             waiting_ = true;
+                            ask = may_ask();
                         } else {
                             item = std::move(queue_.front());
                             queue_.pop_front();
@@ -64,7 +69,7 @@ public:
                         }
                     }
                     if (item) send(*item);
-                    else if (refresh) refresh();
+                    else if (ask && refresh) refresh();
                 }
             });
         } catch (const std::system_error &) {
@@ -91,13 +96,13 @@ public:
         if (frame->whole) {
             clear();
         } else if (waiting_) {
-            return false;
+            return may_ask();
         }
         if (queue_.size() >= kFrames || frame->data.size() > kBytes - bytes_ ||
             (!queue_.empty() && frame->queued - queue_.front()->queued > kMaxAge)) {
             clear();
             waiting_ = true;
-            return true;
+            return may_ask();
         }
         queue_.push_back(frame);
         bytes_ += frame->data.size();
@@ -106,6 +111,13 @@ public:
     }
 
 private:
+    bool may_ask() {
+        const auto now = std::chrono::steady_clock::now();
+        if (asked_ && now - asked_at_ < kAskEvery) return false;
+        asked_ = true;
+        asked_at_ = now;
+        return true;
+    }
     void clear() {
         queue_.clear();
         bytes_ = 0;
@@ -118,6 +130,8 @@ private:
     size_t bytes_ = 0;
     bool stopped_ = true;
     bool waiting_ = false;
+    bool asked_ = false;
+    std::chrono::steady_clock::time_point asked_at_{};
 };
 
 } // namespace soulsync_stream

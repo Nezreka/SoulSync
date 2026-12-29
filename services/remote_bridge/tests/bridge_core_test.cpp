@@ -363,6 +363,21 @@ static void console_frame_pacing() {
             CHECK(error >= -period && error <= period);
         }
     }
+    // half the pictures that were agreed on: each is still given its own time
+    for (int fps : {30, 40}) {
+        ConsolePictureClock clock;
+        clock.reset(60);
+        const int64_t gap = 90000 / fps;
+        uint32_t last = 0;
+        for (int i = 0; i < 600; ++i) {
+            const uint32_t at = clock.at(i * 1000000LL / fps, 0);
+            if (i > 60) {
+                CHECK(std::abs(static_cast<int64_t>(at - last) - gap) <= gap / 8);
+                CHECK(std::abs(static_cast<int64_t>(at) - i * gap) <= gap);
+            }
+            last = at;
+        }
+    }
     PictureClock pc;
     CHECK(pc.at(7500, 1000) == 7500);
     CHECK(pc.at(7500, 1017) == 9030);
@@ -514,7 +529,7 @@ static void slow_viewer_does_not_block_play() {
             CHECK(!push(4));
         }
         CHECK(push(5)); // frame, age or byte bound asks for one keyframe
-        CHECK(!push(6));
+        CHECK(!push(6)); // and not again at once: it's a big picture for the player too
         CHECK(!push(7, true));
         release.set_value();
         CHECK(resumed.get_future().wait_for(2s) == std::future_status::ready);

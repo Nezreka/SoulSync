@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -401,6 +403,8 @@ class ConsolePictureClock {
 public:
     void reset(int fps) {
         step_ = fps <= 45 ? 3000 : 1500;
+        gap_ = static_cast<double>(step_);
+        came_ = 0;
         origin_us_ = -1;
     }
 
@@ -411,19 +415,30 @@ public:
             return 0;
         }
         const int64_t elapsed = (now_us - origin_us_) * 9 / 100;
-        const int64_t next = pts_ + step_ * (1 + std::clamp(lost, 0, 60));
+        const int pictures = 1 + std::clamp(lost, 0, 60);
+        // what really comes, over the last quarter second or so. a console may
+        // send fewer pictures than were agreed on, and counting those at the
+        // agreed pace put them on a clock that ran slow and jumped
+        const double gap = static_cast<double>(elapsed - came_) / pictures;
+        came_ = elapsed;
+        gap_ += (std::clamp(gap, 0.0, 4.0 * static_cast<double>(step_)) - gap_) / 16;
+        const int64_t measured = std::llround(gap_);
+        const int64_t step = std::abs(measured - step_) <= step_ / 16 ? step_ : std::max(step_ / 2, measured);
+        const int64_t next = pts_ + step * pictures;
         const int64_t error = elapsed - next;
-        if (error > 2 * step_ || error < -2 * step_) {
+        if (error > 2 * step || error < -2 * step) {
             pts_ = std::max(pts_ + 1, elapsed);
         } else {
-            const auto band = step_ / 3;
+            const auto band = step / 3;
             const auto excess = error - std::clamp(error, -band, band);
-            pts_ = next + std::clamp(excess, -step_ / 16, step_ / 16);
+            pts_ = next + std::clamp(excess, -step / 16, step / 16);
         }
         return static_cast<uint32_t>(pts_);
     }
 private:
     int64_t origin_us_ = -1;
+    int64_t came_ = 0;
+    double gap_ = 1500.0;
     int64_t step_ = 1500;
     int64_t pts_ = 0;
 };
