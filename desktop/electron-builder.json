@@ -1,0 +1,26 @@
+{
+  "appId": "org.soulsync.desktop",
+  "productName": "SoulSync",
+  "directories": {
+    "output": "release"
+  },
+  "files": ["dist/**/*", "package.json"],
+  "win": {
+    "target": ["nsis", "portable"]
+  },
+  "mac": {
+    "category": "public.app-category.music",
+    "target": ["dmg", "zip"]
+  },
+  "linux": {
+    "category": "AudioVideo",
+    "target": ["AppImage", "deb"]
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "Nezreka",
+      "repo": "SoulSync"
+    }
+  ]
+}

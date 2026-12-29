@@ -27662,6 +27662,11 @@ app.register_blueprint(_bp_ra())
 from api.sides import create_blueprint as _bp_sides
 app.register_blueprint(_bp_sides())
 
+# zero-install demo guest-to-server collection import (api/guest_import.py)
+from api.guest_import import configure as _cfg_guest_import, create_blueprint as _bp_guest_import
+_cfg_guest_import(get_database=get_database)
+app.register_blueprint(_bp_guest_import())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic

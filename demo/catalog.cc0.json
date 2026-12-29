@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "license": "CC0-1.0",
+  "title": "SoulSync Zero-Install CC0 Demo Catalog",
+  "tracks": [
+    {
+      "id": "cc0-gymnopedie-1",
+      "title": "Gymnopédie No. 1",
+      "artist": "Erik Satie (Public Domain Recording)",
+      "album": "Three Gymnopédies",
+      "duration_ms": 205000,
+      "genres": ["classical", "piano", "ambient"]
+    },
+    {
+      "id": "cc0-clair-de-lune",
+      "title": "Clair de Lune",
+      "artist": "Claude Debussy (Public Domain Recording)",
+      "album": "Suite bergamasque",
+      "duration_ms": 302000,
+      "genres": ["classical", "piano", "focus"]
+    },
+    {
+      "id": "cc0-nocturne-op9-2",
+      "title": "Nocturne in E-flat major, Op. 9 No. 2",
+      "artist": "Frédéric Chopin (Public Domain Recording)",
+      "album": "Nocturnes, Op. 9",
+      "duration_ms": 271000,
+      "genres": ["classical", "piano", "late_night"]
+    },
+    {
+      "id": "cc0-cello-suite-1",
+      "title": "Cello Suite No. 1 in G major — Prélude",
+      "artist": "Johann Sebastian Bach (Public Domain Recording)",
+      "album": "Six Cello Suites",
+      "duration_ms": 158000,
+      "genres": ["classical", "chamber", "focus"]
+    }
+  ]
+}

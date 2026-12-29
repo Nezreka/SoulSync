@@ -1,0 +1,18 @@
+# Maintainer: Nezreka <https://github.com/Nezreka/SoulSync>
+pkgname=soulsync-bin
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="SoulSync Desktop — Dual-mode Electron music client and local server"
+arch=('x86_64')
+url="https://github.com/Nezreka/SoulSync"
+license=('GPL-3.0-or-later')
+depends=('alsa-lib' 'gtk3' 'libxss' 'nss')
+options=('!strip')
+source=("${pkgname}-${pkgver}.AppImage::https://github.com/Nezreka/SoulSync/releases/download/v${pkgver}/SoulSync-${pkgver}.AppImage")
+sha256sums=('SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/${pkgname}-${pkgver}.AppImage" "${pkgdir}/opt/soulsync/SoulSync.AppImage"
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -s "/opt/soulsync/SoulSync.AppImage" "${pkgdir}/usr/bin/soulsync"
+}
