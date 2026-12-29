@@ -77,6 +77,10 @@ class Unfit(ValueError):
     """Why a collection is left alone. Always a sentence for a person."""
 
 
+class Refused(Unfit):
+    """The list is there, but its own site won't hand it out."""
+
+
 def set_convert_progress_emitter(fn) -> None:
     _channel.set_emitter(fn)
 
@@ -124,6 +128,24 @@ def clean_definition(kind: str, body: Any, media_type: str) -> dict:
     except (TypeError, ValueError) as e:
         raise e if isinstance(e, Unfit) else Unfit("part of it can't be read") from None
     return out
+
+
+# the universes kometa takes from imdb, from tmdb's franchises instead
+_UNIVERSES = {
+    "marvel cinematic universe": ("Marvel Cinematic Universe on TMDB",
+                                  {"keywords": ["marvel cinematic universe"]}),
+    "star wars universe": ("Star Wars films on TMDB", {"collections": [10, 1797552]}),
+    "star trek": ("Star Trek films on TMDB", {"collections": [151, 115570, 115575]}),
+    "x-men universe": ("X-Men films on TMDB", {"collections": [748, 453993, 448150], "include": [340102]}),
+    "alien / predator": ("Alien and Predator films on TMDB", {"collections": [8091, 135416, 1434946, 399, 115762]}),
+    "fast & furious": ("Fast & Furious films on TMDB", {"collections": [9485]}),
+}
+
+
+def _universe(media_type: str, name: str) -> Optional[dict]:
+    found = _UNIVERSES.get(" ".join(str(name or "").split()).casefold()) if media_type == "movie" else None
+    return found and {"kind": "list", "label": found[0],
+                      "definition": {"source": "tmdb_union", "limit": 200, **found[1]}}
 
 
 def _plain(name: str) -> str:
@@ -243,6 +265,8 @@ def _resolved(db, source, look: dict, kind: str, body: dict, fetcher, known: dic
         raise Unfit(f"it follows a list that needs your {key}. Add it in Settings first")
     res = resolve_collection(db, {"media_type": look["media_type"], "kind": kind, "definition": body},
                              list_fetcher=fetcher)
+    if res.refused:
+        raise Refused(res.error)
     if not res.ok:
         raise Unfit("its list is empty, or can't be read right now"
                     if res.error.endswith("returned no titles") else res.error)
@@ -267,14 +291,26 @@ def plan_one(db, source, item: dict, *, fetcher=None, known: Optional[dict] = No
         if _follows(db, look["now"]):
             raise Unfit(_ALREADY)
         rows = db.items_by_server_ids(look["members"], server_source=source.server_name)
-        kind, body, label = item.get("kind"), item.get("definition"), None
+        kind, body, label, instead = item.get("kind"), item.get("definition"), None, None
         if not body:
             found = suggest(db, look["media_type"], rows, look["name"])
             if not found:
                 raise Unfit("nothing to follow was found for it")
             kind, body, label = found["kind"], found["definition"], found["label"]
         body = clean_definition(kind, body, look["media_type"])
-        _stored, here, res = _resolved(db, source, look, kind, body, fetcher, {} if known is None else known)
+        known = {} if known is None else known
+        try:
+            _stored, here, res = _resolved(db, source, look, kind, body, fetcher, known)
+        except Refused as e:
+            # its own list can't be had: something else that makes the same
+            # collection, for somebody to look at
+            found = (_universe(look["media_type"], look["name"])
+                     or suggest(db, look["media_type"], rows, look["name"]))
+            if not found:
+                raise
+            kind, label, instead = found["kind"], found["label"], str(e)
+            body = clean_definition(kind, found["definition"], look["media_type"])
+            _stored, here, res = _resolved(db, source, look, kind, body, fetcher, known)
     except Unfit as e:
         return {"ok": False, "skipped": True, "server_id": server_id, "name": name, "error": str(e)}
     held = set(look["members"])
@@ -283,7 +319,7 @@ def plan_one(db, source, item: dict, *, fetcher=None, known: Optional[dict] = No
     extra = [sid for sid in look["members"] if sid in told and sid not in here]
     return {"ok": True, "server_id": server_id, "name": name, "section": look.get("section"),
             "media_type": look["media_type"], "definition_id": (look["now"] or {}).get("id"),
-            "kind": kind, "definition": body, "label": label,
+            "kind": kind, "definition": body, "label": label, "instead": instead,
             "held": len(held), "add": len(add), "extra": len(extra), "missing": len(res.missing),
             "unknown": sum(1 for sid in held if sid not in told and sid not in here),
             "add_titles": [m.get("title") for m in add[:_SHOWN]],

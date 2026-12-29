@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional
 
+from core.video.collections.list_sources import ListRefused
 from core.video.collections.smart_filter import SmartFilterError
 
 # fetcher(source, ref) -> list of {tmdb_id, title?, year?, poster_url?}
@@ -30,6 +31,7 @@ class ResolvedCollection:
     owned: List[Dict[str, Any]] = field(default_factory=list)     # rows with server_id
     missing: List[Dict[str, Any]] = field(default_factory=list)   # unowned list members
     error: Optional[str] = None                                   # set when unresolvable
+    refused: bool = False                                         # the list's own site said no
 
     @property
     def server_ids(self) -> List[str]:
@@ -232,6 +234,8 @@ def _resolve_list(db, media_type: str, body: Dict[str, Any],
                                       error=f"list source {source!r}: no reference")
     try:
         full = list_fetcher(source, ref)
+    except ListRefused as e:
+        return ResolvedCollection(media_type=media_type, error=str(e), refused=True)
     except Exception as e:   # noqa: BLE001
         return ResolvedCollection(media_type=media_type, error=f"list fetch failed: {e}")
     # the fetchers swallow tmdb/imdb errors and hand back [], same as a real empty

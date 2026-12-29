@@ -178,15 +178,35 @@ _IMDB_CHARTS = {
     "toptv":   "TOP_RATED_TV_SHOWS",      # Top 250 TV
     "tvmeter": "MOST_POPULAR_TV_SHOWS",   # Most Popular TV
 }
+_IMDB_NO = "IMDb doesn't let SoulSync read its lists right now"
 _TITLE_FIELDS = "id titleText { text } releaseYear { year }"
 
 
+class ListRefused(RuntimeError):
+    """The site won't hand its list out. Said as it is, "empty" would send
+    somebody looking for a mistake in their list (#2966)."""
+
+
+# a site that says no isn't asked again for every collection, every night
+_IMDB_REST = 3600.0
+_imdb_said_no: List[float] = []
+
+
 def _imdb_graphql(query: str) -> dict:
+    import time
+
     import requests
+    if _imdb_said_no and time.monotonic() - _imdb_said_no[0] < _IMDB_REST:
+        raise ListRefused(_IMDB_NO)
     r = requests.post(_IMDB_GQL, json={"query": query},
                       headers={"Content-Type": "application/json",
                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
                       timeout=30)
+    if r.status_code in (401, 403):
+        _imdb_said_no[:] = [time.monotonic()]
+        logger.warning("IMDb refuses to hand out its lists (HTTP %s)", r.status_code)
+        raise ListRefused(_IMDB_NO)
+    _imdb_said_no.clear()
     r.raise_for_status()
     return r.json() or {}
 
@@ -471,6 +491,8 @@ def build_list_fetcher(db=None, *, engine_factory: Optional[Callable] = None) ->
                 return _fetch_list(eng, ref)
             if source in ("imdb_chart", "imdb_list"):
                 return _fetch_imdb(eng, ref)
+        except ListRefused:
+            raise                    # the resolver says it, and nothing is changed
         except Exception:   # noqa: BLE001 - membership is best-effort; owned still syncs
             logger.debug("list fetch failed for %s %r", source, ref, exc_info=True)
             return []
@@ -480,4 +502,4 @@ def build_list_fetcher(db=None, *, engine_factory: Optional[Callable] = None) ->
     return fetch
 
 
-__all__ = ["build_list_fetcher", "chart_keys"]
+__all__ = ["ListRefused", "build_list_fetcher", "chart_keys"]

@@ -1129,7 +1129,8 @@
             '<button type="button" class="vce-btn vce-btn--primary" data-act="save">Save</button>' +
             '<button type="button" class="vce-btn" data-act="syncnow"' + (ed.id ? '' : ' disabled title="Save first"') + '>' + I.sync + 'Sync now</button>' +
             (ed.id ? '<button type="button" class="vce-btn" data-act="dup">' + I.copy + 'Duplicate</button>' : '') +
-            (ed.id ? '<button type="button" class="vce-btn vce-btn--danger" data-act="del">' + I.trash + 'Delete</button>' : ''));
+            (ed.id ? '<button type="button" class="vce-btn vce-btn--danger" data-act="del">' + I.trash + 'Delete</button>' : '') +
+            '<span class="vce-said" role="status" data-said></span>');
         page.appendChild(acts);
 
         // field bindings
@@ -1930,19 +1931,32 @@
             }, 700);
         }).catch(function () { done('Could not read the server', true); });
     }
+    // what one sync did, in a line (#2966)
+    function syncWords(d) {
+        if (d.skipped === 'out_of_season') return 'Out of season, so it isn’t on the server right now';
+        var some = function (n, one) { return n + ' ' + one + (n === 1 ? '' : 's'); };
+        var did = [d.added ? d.added + ' added' : '', d.removed ? d.removed + ' taken out' : ''].filter(Boolean).join(', ');
+        return [(did ? 'Synced: ' + did : 'Synced, nothing to change'),
+                d.total != null ? some(d.total, 'title') + (d.acquire_only ? ' in your library' : ' in it') : '',
+                d.missing && d.missing.length ? some(d.missing.length, 'title') + ' on the list not in your library' : '',
+                d.wishlisted ? d.wishlisted + ' put on the wishlist' : ''].filter(Boolean).join(' · ');
+    }
     function syncOne(id, btn, done) {
         var lbl = btn ? btn.innerHTML : null;
+        // it can take a while, and a note that comes and goes is easily missed: it stays by the button
+        var said = btn && btn.parentNode && btn.parentNode.querySelector('[data-said]');
+        var say = function (msg, bad) {
+            if (said) { said.textContent = msg; said.classList.toggle('vce-said--err', !!bad); }
+            if (!said || !document.body.contains(said)) toast(msg, bad);
+        };
         if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
+        if (said) say('This can take a moment…');
         api('/' + id + '/sync', { method: 'POST' }).then(function (d) {
             if (d && d.ok) {
-                var msg = d.skipped ? 'Already up to date'
-                    : ('Synced' + (d.added ? ' +' + d.added : '') + (d.removed ? ' −' + d.removed : '') +
-                       (d.total != null ? ' · ' + d.total + ' items' : '') +
-                       (d.wishlisted ? ' · ' + d.wishlisted + ' wishlisted' : ''));
-                toast(msg);
+                say(syncWords(d));
                 if (done) done();
-            } else { toast((d && d.error) || 'Sync failed', true); }
-        }).catch(function () { toast('Sync failed', true); })
+            } else { say((d && d.error) || 'Sync failed', true); }
+        }).catch(function () { say('Sync failed', true); })
           .finally(function () { if (btn) { btn.disabled = false; if (lbl != null) btn.innerHTML = lbl; } });
     }
     function delCollection(id, name, backToGallery) {
