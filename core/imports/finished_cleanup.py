@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from core.library2.artist_lookup import artist_ids_named
 from core.library2.sql_util import owner_clause
+from core.matching.recording_length import same_length
 from core.text.normalize import normalize_for_comparison
 from utils.logging_config import get_logger
 
@@ -38,10 +39,6 @@ LENGTH = "length"                # not the same length as the library's file
 BETTER = "better"                # better than the file the library has
 FAILED = "failed"                # it should have gone and couldn't be deleted
 NOT_PICKED = "not_picked"        # left out by whoever cleaned up
-
-# two rips of one recording differ by the silence around it. a cut off file
-# or a live take differs by more
-LENGTH_SLACK_MS = 3000
 
 _COPIES = (
     "SELECT t.id, t.title, t.track_number, al.title AS album_title, f.path"
@@ -226,7 +223,8 @@ def judge(db: Any, path: str, record: Dict[str, Any], match: Optional[Dict[str, 
     said["library"]["quality"] = _quality(theirs)
     if theirs is None or not length:
         return stays(BROKEN)
-    if abs(length - tags["duration_ms"]) > LENGTH_SLACK_MS:
+    # a cut off file or a live take. not known to be the same is not the same
+    if not same_length(length, tags["duration_ms"]):
         return stays(LENGTH)
     if not _opens(where):
         return stays(BROKEN)
