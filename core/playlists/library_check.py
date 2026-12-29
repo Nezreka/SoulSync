@@ -10,11 +10,13 @@ manual match, then the library) and stamps the same three fields the sync
 does. read-only toward everything else: nothing is queued, wishlisted or
 pushed, and the next sync overwrites the stamp with its own verdict.
 
-a "missing" this check wrote is asked again once it's RECHECK_MISSING_AFTER
-old: a song downloaded since shows up as owned without a sync, and a lookup
-that failed quietly (the library search logs and answers "not found") can't
-leave a wrong "not downloaded" behind for good. a sync's own stamp is the
-sync's to refresh.
+a "missing" is asked again when a file of that name or by that artist came into
+the library after it was written. a sync looks before the downloads it starts
+are done, so its "missing" stood there until the next sync while the songs
+played (#3155). one this check wrote is also asked again once it's
+RECHECK_MISSING_AFTER old: a lookup that failed quietly (the library search logs
+and answers "not found") can't leave a wrong "not downloaded" behind for good.
+what a person said by hand is never asked again.
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ from typing import Any, Dict, List, Optional
 
 from core.discovery.wing_it import is_stub_id
 from core.playlists.track_status import parse_extra
+from core.text.normalize import normalize_for_comparison
+from core.text.title_match import bare_name
 from utils.logging_config import get_logger
 
 logger = get_logger("playlists.library_check")
@@ -36,8 +40,11 @@ TIME_BUDGET_SECONDS = 15.0
 MAX_PER_CALL = 500
 # a "missing" this check wrote is checked again after this long
 RECHECK_MISSING_AFTER = 6 * 3600
+# the newest files whose names are compared. more than that since a stamp (a
+# first scan, a moved library): then every missing song is worth asking about
+NEWEST_FILES = 2000
 
-# marks a stamp this check wrote, so it's the only kind it re-asks
+# who wrote a stamp
 _VIA = "library_checked_via"
 
 
@@ -94,24 +101,85 @@ def _query_track(row: Dict[str, Any], extra: Dict[str, Any], db: Any = None) -> 
     }
 
 
-def _due(extra: Dict[str, Any], now: float) -> bool:
+def _title(text: Any) -> tuple:
+    """loose on purpose: a name too many costs one lookup"""
+    return "title", normalize_for_comparison(bare_name(str(text or "")))
+
+
+def _artist(text: Any) -> tuple:
+    return "artist", normalize_for_comparison(str(text or ""))
+
+
+class _Arrived:
+    """what came into the library lately and when, by its title and its artist
+    (a title may be written another way there). read once, and only when a
+    missing song asks"""
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+        self._names: Optional[Dict[tuple, float]] = None
+        self._back_to = 0.0     # what came before this isn't known
+
+    def _read(self) -> Dict[tuple, float]:
+        names: Dict[tuple, float] = {}
+        try:
+            with self._db._get_connection() as conn:
+                rows = conn.execute(
+                    """SELECT t.title, t.track_artist, a.name, CAST(strftime('%s', f.added_at) AS INTEGER)
+                         FROM (SELECT id, track_id, added_at FROM lib2_track_files
+                                ORDER BY id DESC LIMIT ?) f
+                         JOIN lib2_tracks t ON t.id = f.track_id
+                         LEFT JOIN lib2_albums al ON al.id = t.album_id
+                         LEFT JOIN lib2_artists a ON a.id = al.primary_artist_id""", (NEWEST_FILES,)).fetchall()
+        except Exception as e:  # noqa: BLE001 - then only the age counts
+            logger.debug("newest files unavailable: %s", e)
+            return names
+        for title, credit, artist, at in rows:
+            if at is not None:
+                for name in (_title(title), _artist(credit), _artist(artist)):
+                    names[name] = max(names.get(name, 0.0), float(at))
+        if len(rows) >= NEWEST_FILES:
+            self._back_to = min((float(row[3]) for row in rows if row[3] is not None), default=0.0)
+        return names
+
+    def since(self, names: List[tuple], checked_at: float) -> bool:
+        if self._names is None:
+            self._names = self._read()
+        return checked_at < self._back_to or any(self._names.get(n, -1.0) >= checked_at for n in names if n[1])
+
+
+def _due(row: Dict[str, Any], now: float, arrived: Optional[_Arrived]) -> bool:
+    extra = parse_extra(row.get("extra_data"))
     if extra.get("in_library") is True:
         return False
     checked_at = extra.get("library_checked_at")
     if not checked_at:
         return True
-    if extra.get(_VIA) != "check":
+    if extra.get(_VIA) == "manual":
         return False
     try:
-        return now - float(checked_at) >= RECHECK_MISSING_AFTER
+        checked_at = float(checked_at)
     except (TypeError, ValueError):
+        return extra.get(_VIA) == "check"
+    if extra.get(_VIA) == "check" and now - checked_at >= RECHECK_MISSING_AFTER:
         return True
+    if arrived is None:
+        return False
+    md = extra.get("matched_data")
+    md = md if isinstance(md, dict) else {}
+    artists = md.get("artists") or []
+    artists = artists if isinstance(artists, list) else [artists]
+    return arrived.since([_title(row.get("track_name")), _title(md.get("name")), _artist(row.get("artist_name")),
+                          *(_artist(a.get("name") if isinstance(a, dict) else a) for a in artists)], checked_at)
 
 
-def unchecked_rows(tracks: List[Dict[str, Any]], now: Optional[float] = None) -> List[Dict[str, Any]]:
-    """the rows nothing has looked at yet, plus this check's own stale misses."""
+def unchecked_rows(tracks: List[Dict[str, Any]], now: Optional[float] = None,
+                   db: Any = None) -> List[Dict[str, Any]]:
+    """the rows nothing has looked at yet, plus this check's own stale misses
+    and those a new file may have answered (that needs ``db``)."""
     now = time.time() if now is None else now
-    return [row for row in tracks if _due(parse_extra(row.get("extra_data")), now)]
+    arrived = _Arrived(db) if db is not None else None
+    return [row for row in tracks if _due(row, now, arrived)]
 
 
 def check_mirror_tracks(db: Any, tracks: List[Dict[str, Any]], *, profile_id: int,
@@ -125,7 +193,7 @@ def check_mirror_tracks(db: Any, tracks: List[Dict[str, Any]], *, profile_id: in
     from core.sync.owned_placement import refused
     from core.wishlist.soundcloud_exact import exact_id_of, is_exact_id, upload_acquired
 
-    pending = unchecked_rows(tracks)
+    pending = unchecked_rows(tracks, db=db)
     batch = pending[:max(0, int(limit))]
     alias_cache = {}
     try:

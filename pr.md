@@ -140,6 +140,8 @@
 - **an album name in another script is recognised (#3150, thanks @rogerr90).** with duplicates allowed, a watched single called "東京" or "÷" was wishlisted and downloaded again on every scan.
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
+- **"not downloaded" goes away when the song arrives (#3155).** a sync looks before its downloads are done, so a playlist kept saying it until the next sync while the player played the songs.
+- **lyric timing is saved beside its own song (#3154, thanks @alex00010).** for "01. Song.flac" it went to "01.lrc", so nothing found it, and a second song with a 01 wrote over it.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
 - **"delete all in your library"** in quarantine opens its dialog right away and counts in it, with a way to cancel, instead of a minute of nothing on a small machine (#3104). the covers line up, and the attempts hang under their song (#3105). thanks @lozog.
 - **a slash in a podcast's or audiobook's title** no longer makes folders, thanks @DaniilPak (#3004), and audiobook folders can carry the language with `$lang` and `$language` (#3098).
@@ -195,7 +197,7 @@
 - **fix all safe counts what it takes (#3085).**
 - **the diagnostics file** hides where you live, your account names and open sign-in links. it gets posted in public.
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
-- **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, tools and sample studio pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135). the job list on tools fits a phone now: names don't break or run under the switch.
+- **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, tools, automations and sample studio pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153). the job list on tools fits a phone now: names don't break or run under the switch.
 
 ## speed and memory
 

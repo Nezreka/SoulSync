@@ -108,6 +108,7 @@ export const RELEASES: Release[] = [
       "An album's files are matched to its songs all at once, so a bonus track or another edition no longer moves the others, and a Soulseek folder of silent fake files is passed over (#3112).",
       "Lidarr imports are settled song by song and never give up a better copy or your only one, thanks to @savemosca (#3097). SABnzbd's history is cleaned up and a shared release is sent once, thanks to @Randomname653 (#3087, #3089).",
       'A song you own goes on the playlist whatever found it, the right song can be picked from its own row, and a refresh keeps your pick.',
+      'Not downloaded goes away on a playlist as soon as the song arrives (#3155), and lyric timing is saved beside its own song, thanks to @alex00010 (#3154).',
       'Delete in Review only ever takes its own file, thanks to @Aarpit688 (#3030), approving a song you have by now asks which copy stays (#3040), and hearting an album puts its songs on the Wishlist right away.',
       'Delete all in Quarantine opens its dialog right away and counts in it (#3104), and the attempts at a song hang under it with their covers in line (#3105), thanks to @lozog.',
       'Tags: guests and names with brackets or a dot between them are read right, thanks to @dchaudhari7177 (#3033, #3038, #3041, #3042), right MusicBrainz IDs stay, thanks to @lucifer-135 (#3032), the BPM is the real one, thanks to @zuromu (#3034), and an album from a scan has its year, thanks to @ds1s1s1 (#3099).',
@@ -143,7 +144,7 @@ export const RELEASES: Release[] = [
       'Less memory: thirteen checks held 6 GB for days on 312,000 songs and read a few thousand at a time now, the Plex poll no longer takes 2 GB every half hour, and song analysis holds 135 MB between songs instead of up to 440 (#2936).',
       'Less memory: a recap search takes half, the guide keeps eight days a channel, Discover is held to 32 MB, and lists that grew until a restart are let go, thanks to @Randomname653 (#3072, #3076 to #3080, #3094).',
       'Quieter background work: backups run in the background with their progress, and backups, scans and Discover make room for whoever is playing something (#3091, #3094, #3102).',
-      'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
+      'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
     ],
     items: [
       {
