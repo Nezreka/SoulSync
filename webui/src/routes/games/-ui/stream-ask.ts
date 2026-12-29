@@ -5,6 +5,8 @@
  */
 
 import { padKindNow } from './pad-kind';
+import { decoderLimit } from './stream-stats';
+
 export interface StreamAsk {
   /** the lines this screen has */
   screen_height?: number;
@@ -78,7 +80,8 @@ function speakers(): 2 | 6 | 8 {
 /** [hevc]: whether the server's bridge sends it. a console has two channels of sound and no more */
 export function streamAsk({ hevc, pc }: { hevc: boolean; pc: boolean }): StreamAsk {
   const plays = hevcHere();
-  const lines = screenLines();
+  const cap = decoderLimit(hevc && plays.plays ? 'video/h265' : 'video/h264', performance.now());
+  const lines = Math.min(screenLines(), cap ?? Infinity);
   const channels = pc ? speakers() : 2;
   const pad = pc ? padKindNow() : 0;
   return {

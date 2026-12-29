@@ -137,6 +137,7 @@ extern "C" {
 #include "cuda_gl_interop.hpp"
 #include "hw_vulkan.hpp"
 #include "opus_red.hpp"
+#include "viewer_queue.hpp"
 #include "pixel_scale.hpp"
 #include "save_files.hpp"
 #include "stream_control.hpp"
@@ -422,6 +423,14 @@ public:
         key_handler_ = std::move(fn);
     }
     // a receiver's PLI / FIR, or a new viewer: the encoder's next frame a keyframe
+    void request_viewer_refresh() {
+        std::function<void()> fn;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            fn = keyframe_handler_;
+        }
+        if (fn) fn();
+    }
     void set_keyframe_handler(std::function<void()> fn) {
         std::lock_guard<std::mutex> lk(mu_);
         keyframe_handler_ = std::move(fn);
@@ -1169,6 +1178,7 @@ class GamePeers : public WebRtcBridge {
         WebRtcBridge bridge;
         std::string id;
         std::atomic<int64_t> until{0};
+        soulsync_stream::ViewerQueue video;
     };
     std::array<Viewer, 8> viewers_;
     // The original bridge stays with the host. P1's guest and P2-P4
@@ -1242,6 +1252,7 @@ public:
         for (auto &v : viewers_) {
             if (v.until.load() <= now()) {
                 if (!v.id.empty()) {
+                    v.video.stop();
                     v.bridge.close();
                     v.id.clear();
                 }
@@ -1257,6 +1268,7 @@ public:
                 }
                 if (action != "close" && action != "offer") return {{"ok", false}};
                 v.until = 0;
+                v.video.stop();
                 v.bridge.close();
                 v.id.clear();
                 if (action == "close") return {{"ok", true}};
@@ -1268,6 +1280,12 @@ public:
                                                 req.value("ice_servers", json::array()), true, false,
                                                 port_range_of(req));
         if (result.value("ok", false)) {
+            if (!free->video.start([free](const soulsync_stream::Frame &f) {
+                    free->bridge.send_h264(f.data.data(), f.data.size(), f.pts, f.hevc);
+                })) {
+                free->bridge.close();
+                return {{"ok", false}};
+            }
             free->id = id;
             free->until = now() + 30;
         } else free->bridge.close();
@@ -1315,13 +1333,21 @@ public:
         }
         return any;
     }
-    void send_h264(const uint8_t *data, size_t size, uint32_t pts, bool is_hevc = false) {
+    void send_h264(const uint8_t *data, size_t size, uint32_t pts, bool is_hevc, bool whole) {
         WebRtcBridge::send_h264(data, size, pts, is_hevc);
         for (size_t i = 0; i < players_.size(); ++i)
             if (owners_[i].load()) players_[i].send_h264(data, size, pts, is_hevc);
         const auto t = now();
-        for (auto &v : viewers_)
-            if (v.until.load() > t) v.bridge.send_h264(data, size, pts, is_hevc);
+        // A single shared copy, only while somebody watches.
+        soulsync_stream::ViewerQueue::Item frame;
+        bool refresh = false;
+        for (auto &v : viewers_) {
+            if (v.until.load() <= t) continue;
+            if (!frame) frame = std::make_shared<soulsync_stream::Frame>(
+                soulsync_stream::Frame{0, pts, is_hevc, whole, {data, data + size}});
+            if (v.video.push(frame)) refresh = true;
+        }
+        if (refresh) request_viewer_refresh();
     }
     void send_opus(const uint8_t *data, size_t size, uint32_t pts) {
         WebRtcBridge::send_opus(data, size, pts);
@@ -1334,6 +1360,7 @@ public:
         for (auto &p : players_) p.close();
         for (auto &v : viewers_) {
             v.until = 0;
+            v.video.stop();
             v.bridge.close();
         }
         WebRtcBridge::close();
@@ -1982,7 +2009,7 @@ private:
             note_frame_size(vpkt_->size, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0);
             // Consumer 1: WebRTC RTP video track (Annex-B H.264 or H.265)
             webrtc_.send_h264(vpkt_->data, static_cast<size_t>(vpkt_->size),
-                              static_cast<uint32_t>(pts_90k), using_hevc_);
+                              static_cast<uint32_t>(pts_90k), using_hevc_, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0);
             if (enqueued_at.time_since_epoch().count() > 0) {
                 double pms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - enqueued_at).count();
                 emu_to_send_ms_.store(emu_to_send_ms_.load() * 0.95 + pms * 0.05);

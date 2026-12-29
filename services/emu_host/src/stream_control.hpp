@@ -574,7 +574,7 @@ public:
     explicit PeerRatePool(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
 
     void set_ceiling(int ceiling_kbps) {
-        ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
+        last_requested_ = ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
         for (size_t i = 0; i < kMaxPeers; ++i) {
             peers_[i].set_ceiling(ceiling_);
             seen_at_[i] = -1e9;
@@ -601,18 +601,23 @@ public:
         peers_[idx].start_at(std::min(ceiling_, kWanStartKbps));
         seen_at_[idx] = now_s;
         loss_[idx] = 0.0;
-        return effective_target(now_s);
+        last_requested_ = effective_target(now_s);
+        return last_requested_;
     }
 
     int on_report(size_t idx, double loss_pct, double rtt_ms, double now_s,
                   double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0) {
         if (idx >= kMaxPeers) return 0;
-        const int prev_eff = effective_target(now_s);
         const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms);
         seen_at_[idx] = now_s;
         loss_[idx] = std::clamp(loss_pct, 0.0, 100.0);
         const int next_eff = effective_target(now_s);
-        if (next_eff != prev_eff || step > 0) return next_eff;
+        // A peer can leave or time out between reports. Compare against the
+        // encoder request, since both snapshots taken now would omit that peer.
+        if (next_eff != last_requested_ || step > 0) {
+            last_requested_ = next_eff;
+            return next_eff;
+        }
         return 0;
     }
 
@@ -665,6 +670,7 @@ public:
 
 private:
     int ceiling_ = 8000;
+    int last_requested_ = 8000;
     std::array<RateController, kMaxPeers> peers_{};
     std::array<double, kMaxPeers> seen_at_{-1e9, -1e9, -1e9, -1e9, -1e9};
     std::array<double, kMaxPeers> loss_{};

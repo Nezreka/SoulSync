@@ -54,7 +54,16 @@ import { type InputMessage, pressLog, pressSender } from './pc-mouse-keyboard';
 import { buildTouchpadClickMessage } from './ps5-touchpad';
 import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
 import { setStereoOffer } from './stream-offer';
-import { type EasedStream, type LinkQuality, LinkQualityMeter, StreamStats } from './stream-stats';
+import {
+  AudioBufferTarget,
+  DecodePressure,
+  deferSnapshot,
+  PresentationGaps,
+  type EasedStream,
+  type LinkQuality,
+  LinkQualityMeter,
+  StreamStats,
+} from './stream-stats';
 import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'reconnecting' | 'simulator' | 'error';
@@ -77,6 +86,11 @@ export interface LiveTelemetry {
   inputLatencyP90Ms?: number | null;
   /** frame arrival -> displayed time (ms) from requestVideoFrameCallback */
   frameDisplayLatencyMs?: number | null;
+  bridgeFrameMs?: number | null;
+  frameGapP95Ms?: number | null;
+  route?: string | null;
+  newDrops?: number;
+  audioTargetMs?: number;
   /** how long the sound and the picture wait in the receiver's buffers (ms) */
   audioBufferMs?: number | null;
   videoBufferMs?: number | null;
@@ -379,8 +393,7 @@ export function useGamesWebRtc({
     const isRemote = isRemoteGameSession(sessionId);
     let triggersPull = isRemote; // the host reads how far, not just whether
     let manyPlayers = true;
-    const latency = new InputLatencyMeter();
-    const frameDisplay = new FrameDisplayLatencyMeter();
+    let latency = new InputLatencyMeter();
 
     const others = new ExtraPads(
       async (taken) => (manyPlayers ? ((await seatsRef.current.takeSeat?.(taken)) ?? null) : null),
@@ -515,6 +528,12 @@ export function useGamesWebRtc({
       const now = performance.now();
       const last = said.get(slot);
       // a controller that's gone lets go as what it was
+      if (
+        !dc ||
+        dc.readyState !== 'open' ||
+        deferSnapshot(dc.bufferedAmount, input.mask, last?.mask)
+      )
+        return;
       const kind = kindNow ?? last?.kind ?? 0;
       const key = `${input.mask},${input.axes.join(',')},${input.l2},${input.r2},${kind}`;
       if (key !== last?.key) {
@@ -704,6 +723,13 @@ export function useGamesWebRtc({
           return;
         }
 
+        latency = new InputLatencyMeter();
+        const frameDisplay = new FrameDisplayLatencyMeter();
+        const gaps = new PresentationGaps();
+        const decode = new DecodePressure();
+        const sound = new AudioBufferTarget();
+        let audioRx: ChromiumReceiver | undefined;
+        let audioTargetMs = 0;
         const link = new RTCPeerConnection({ iceServers: cfg.ice_servers });
         pc = link;
 
@@ -768,6 +794,7 @@ export function useGamesWebRtc({
             if (stale() || watching !== video) return;
             picture.presented();
             frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
+            gaps.frame(meta.expectedDisplayTime);
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
             }
@@ -776,6 +803,7 @@ export function useGamesWebRtc({
           frameId = video.requestVideoFrameCallback(onFrame);
         };
         link.ontrack = (ev) => {
+          if (ev.track.kind === 'audio') audioRx = ev.receiver as ChromiumReceiver;
           lowLatency(ev.receiver as ChromiumReceiver);
           remoteStream.addTrack(ev.track);
           if (ev.track.kind !== 'video' || stale()) return;
@@ -807,6 +835,7 @@ export function useGamesWebRtc({
           ordered: false,
           maxRetransmits: 0,
         });
+        said.clear();
         dc = channel;
         dcRef.current = channel;
         channel.onclose = () => {
@@ -859,7 +888,7 @@ export function useGamesWebRtc({
               setEased({ was: parsed.was ?? 0, height: parsed.height ?? 0 });
               window.clearTimeout(easedTimer);
               easedTimer = window.setTimeout(() => setEased(null), EASED_SHOWN_MS);
-            } else if (parsed.type === 'frame') {
+            } else if (parsed.type === (isRemote ? 'bridge_frame' : 'frame')) {
               if (parsed.slot === slotRef.current && parsed.seq != null && parsed.rtp != null) {
                 latency.noteAck(parsed.seq, parsed.rtp);
               }
@@ -931,12 +960,27 @@ export function useGamesWebRtc({
 
         // 1 Hz WebRTC getStats() loop for the F9 Telemetry HUD (§6)
         const stats = new StreamStats();
+        let reading = false;
+        let posting = false;
         statsTimer = window.setInterval(() => {
+          if (reading || stale()) return;
+          reading = true;
           void link
             .getStats()
             .then((report) => {
               if (stale()) return;
-              const { bytesReceived, framesDecoded, newFreezes, ...now } = stats.read(report);
+              const sample = stats.read(report);
+              if (isRemote && !document.hidden) decode.note(sample, performance.now());
+              const { bytesReceived, framesDecoded, newFreezes, ...now } = sample;
+              const target = sound.note(now.audioConcealedPct);
+              if (audioRx && target != null && 'jitterBufferTarget' in audioRx) {
+                try {
+                  audioRx.jitterBufferTarget = target;
+                  audioTargetMs = target;
+                } catch {
+                  /* optional receiver hint */
+                }
+              }
               picture.stats(bytesReceived, framesDecoded);
               // the host sets its bitrate by these: loss this second, round trip, and jitter trend
               sayTo(channel, {
@@ -944,20 +988,27 @@ export function useGamesWebRtc({
                 loss_pct: now.packetLossPct,
                 rtt_ms: now.rttMs,
                 recv_kbps: now.bitrateKbps,
+                video_buffer_ms: now.videoBufferMs ?? 0,
                 jitter_ms: now.jitterMs,
               });
               if (everLive && link.iceConnectionState !== 'disconnected')
                 setLinkQuality(quality.note({ ...now, newFreezes }));
-              const inputLatencyMs = latency.percentile(0.5);
-              const inputLatencyP90Ms = latency.percentile(0.9);
+              const inputLatencyMs = isRemote ? null : latency.percentile(0.5);
+              const inputLatencyP90Ms = isRemote ? null : latency.percentile(0.9);
               const browser = {
                 ...now,
                 inputLatencyMs,
                 inputLatencyP90Ms,
                 frameDisplayLatencyMs: frameDisplay.medianMs(),
+                bridgeFrameMs: isRemote ? latency.percentile(0.5) : null,
+                frameGapP95Ms: gaps.read(),
+                route: now.route,
+                audioTargetMs,
               };
               setLiveTelemetry((prev) => ({ ...browser, host: prev?.host ?? null }));
               // the answer carries the host's own numbers: both sides in the HUD
+              if (posting) return;
+              posting = true;
               void postGameTelemetry(sessionId, {
                 rtt_ms: now.rttMs,
                 decode_ms: now.decodeMs,
@@ -980,11 +1031,20 @@ export function useGamesWebRtc({
                   : {}),
               })
                 .then((res) => {
-                  if (!stale()) setLiveTelemetry({ ...browser, host: res.telemetry.host ?? null });
+                  if (!stale())
+                    setLiveTelemetry(
+                      (prev) => prev && { ...prev, host: res.telemetry.host ?? null },
+                    );
                 })
-                .catch(() => {});
+                .catch(() => {})
+                .finally(() => {
+                  posting = false;
+                });
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+              reading = false;
+            });
         }, 1000);
       } catch (err) {
         if (stale()) return;

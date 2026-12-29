@@ -154,6 +154,7 @@ class RemoteBridgeSession:
     _server_cert_pem: str | None = field(default=None, repr=False)
     # who watches (a device or browser, "": not known)
     viewer: str = field(default="", repr=False)
+    client_is_lan: bool = field(default=True, repr=False)
     # asks the PC for the same app again, (lines, kbps) -> what the bridge
     # needs to go on with. None: this stream can't come back smaller
     _resume: Callable[[int, int], dict[str, Any]] | None = field(default=None, repr=False)
@@ -421,7 +422,7 @@ class RemoteHostManager:
         self._ended: dict[str, float] = {}
         # how much got through to each viewer from each PC, where a stream was
         # too much, and since when that's known (see _ease)
-        self._carries: dict[tuple[str, str], tuple[int, float]] = {}
+        self._carries: dict[tuple[str, str, bool], tuple[int, float]] = {}
         # what each host last said of itself, and a PC's app list and art
         self._states: dict[str, tuple[float, dict[str, str]]] = {}
         self._apps: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -1237,15 +1238,25 @@ class RemoteHostManager:
     # not for longer, because it may have been a bad moment only
     CARRIES_FOR_S = 2 * 3600.0
 
-    def _carried(self, host_id: str, viewer: str) -> int | None:
+    def _carried(self, host_id: str, viewer: str, client_is_lan: bool) -> int | None:
         with self._lock:
-            kbps, since = self._carries.get((str(host_id), viewer), (0, 0.0))
+            kbps, since = self._carries.get((str(host_id), viewer, client_is_lan), (0, 0.0))
         return kbps if kbps and time.monotonic() - since < self.CARRIES_FOR_S else None
 
     def _said(self, session_id: str, said: dict[str, Any]) -> None:
         """something the bridge says by itself. from its reading thread, which
         has the next answers to read: what takes time gets one of its own"""
-        if said.get("event") == "too_much":
+        if said.get("event") == "stable":
+            # Probe one step higher on the next launch. Restarting a clean
+            # stream now would freeze the picture and could prompt for a PIN.
+            with self._lock:
+                sess = self._sessions.get(session_id)
+                if sess and sess.viewer:
+                    key = (str(sess.host_id), sess.viewer, sess.client_is_lan)
+                    kbps, since = self._carries.get(key, (0, 0.0))
+                    if kbps and kbps <= sess.bitrate_kbps:
+                        self._carries[key] = (kbps + kbps // 4, since)
+        elif said.get("event") == "too_much":
             threading.Thread(
                 target=self._ease, args=(session_id, int(said.get("got_kbps") or 0), int(said.get("sent_kbps") or 0)),
                 name="remote-play-ease", daemon=True,
@@ -1256,7 +1267,7 @@ class RemoteHostManager:
         or falls apart. the PC is asked for a smaller one. the player stays
         connected and sees the last picture for a moment"""
         sess = self.get_session(session_id)
-        if sess is None or not sess.running or sess._resume is None:
+        if sess is None or not sess.running or (sess._resume is None and sess.kind != "chiaki"):
             return
         to = easier_remote_play(sess.height, sess.bitrate_kbps, got_kbps=got_kbps, sent_kbps=sent_kbps, fps=sess.fps)
         if to is None:
@@ -1270,7 +1281,14 @@ class RemoteHostManager:
             began = time.monotonic()
             if sess.viewer:
                 with self._lock:
-                    self._carries[(str(sess.host_id), sess.viewer)] = (kbps, began)
+                    if self._sessions.get(session_id) is not sess:
+                        return
+                    key = (str(sess.host_id), sess.viewer, sess.client_is_lan)
+                    self._carries[key] = (kbps, began)
+            if sess.kind == "chiaki":
+                # Chiaki negotiates the video profile at connect. Its own
+                # congestion controller handles the console leg live.
+                return
             why = self._again(sess, lines, kbps)
             if why is None:
                 logger.info("remote play %s: %d of %d kbps got through, going on as %dp at %d kbps after %.1f s",
@@ -1408,15 +1426,19 @@ class RemoteHostManager:
         if height or fresh:
             carried = None
             with self._lock:
-                self._carries.pop((str(host_id), viewer), None)
+                self._carries.pop((str(host_id), viewer, client_is_lan), None)
         else:
             # what got through to this screen the last time it was too much
-            carried = self._carried(host_id, viewer)
+            carried = self._carried(host_id, viewer, client_is_lan)
             max_kbps = min(max_kbps or carried, carried) if carried else max_kbps
         if bitrate_kbps is not None:
             out_br = max(1000, min(150_000, int(bitrate_kbps)))
-            if not client_is_lan and remote_cap is not None and remote_cap > 0:
-                out_br = min(out_br, remote_cap)
+            if max_kbps:
+                out_br = min(out_br, max(5000, int(max_kbps)))
+            if not client_is_lan:
+                from core.games.settings import DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS
+
+                out_br = min(out_br, remote_cap if remote_cap and remote_cap > 0 else DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS)
         else:
             from core.games.settings import resolve_remote_play_bitrate_kbps
 
@@ -1591,6 +1613,7 @@ class RemoteHostManager:
             _pinned_cert_sha256=creds.get("server_cert_sha256") if kind == "moonlight" else None,
             _server_cert_pem=creds.get("server_cert_pem") if kind == "moonlight" else None,
             viewer=viewer,
+            client_is_lan=client_is_lan,
             _resume=again,
             on_event=lambda said: self._said(sid, said),
         )
