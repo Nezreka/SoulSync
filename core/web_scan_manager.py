@@ -359,6 +359,9 @@ class WebScanManager:
     # a server that says it is still scanning is waited for up to this long;
     # the 30 minute cap only stands for servers that can't say
     EXACT_SCAN_CAP_SECONDS = 6 * 3600
+    # and one that said so can miss this many reads in a row: it's busy, one
+    # late answer doesn't mean it's done
+    SCAN_READS_MISSED = 10
 
     @staticmethod
     def scan_finished(baseline, state, seen_scanning) -> bool:
@@ -432,7 +435,11 @@ class WebScanManager:
             state = client.get_scan_state()
         except Exception as e:
             logger.debug(f"Web scan: scan state unreadable ({e})")
-            return None
+            state = None
+        if state is None and self._seen_scanning:
+            self._reads_missed = getattr(self, '_reads_missed', 0) + 1
+            return 'scanning' if self._reads_missed <= self.SCAN_READS_MISSED else None
+        self._reads_missed = 0
         if state and state.get("scanning"):
             self._seen_scanning = True
             return 'scanning'
@@ -701,6 +708,7 @@ class WebScanManager:
             self._scan_baseline = None
             self._seen_scanning = False
             self._long_scan_noted = False
+            self._reads_missed = 0
             # Don't clear callbacks - they might be reused
 
     def shutdown(self):

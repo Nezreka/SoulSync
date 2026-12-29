@@ -174,6 +174,7 @@
 ## settings and signing in
 
 - **turn a side off for everyone (#3051)**: movies & tv, games, audiobooks, podcasts, and music too. one switch each at the top of customize. a side that's off runs nothing and shows nowhere, and it's all as it was when you turn it on again. one side always stays on.
+- **a navidrome scan that takes hours is waited for (#3146, thanks @rogerr90).** at 30 minutes soulsync took it for done and went to work on a server that was still scanning.
 - **a spotify ban outlives a restart (#3144, thanks @rafaelcga).** soulsync asked right away again after a restart, while spotify was still counting, and that made the ban longer.
 - **spotify signs in again (#3060, #992).** after you made a new app at spotify, the old token was sent with the new keys and every sign in failed. a refused one says which key is wrong now.
 - **a last.fm key without pro (#3054)** keeps scrobbling, and the rest is asked elsewhere.

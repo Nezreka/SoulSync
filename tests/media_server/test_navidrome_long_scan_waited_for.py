@@ -107,3 +107,25 @@ def test_an_unreadable_state_keeps_the_30_minute_cap(clock):
     mgr, fired = _run(Mute(), clock)
     _until(clock, 1800 + 120)
     assert fired and fired[0] <= 1800 + 120
+
+
+def test_a_busy_server_that_misses_a_few_reads_is_not_done(clock):
+    class Busy(_Server):
+        silent = False
+
+        def get_scan_state(self):
+            if self.silent:
+                raise TimeoutError("busy")
+            return super().get_scan_state()
+    server = Busy()
+    mgr, fired = _run(server, clock)
+    _until(clock, 3600)
+    server.silent = True
+    _until(clock, 5 * 60)
+    assert fired == [] and mgr._scan_in_progress
+    server.silent = False
+    _until(clock, 3600)
+    assert fired == [] and mgr._scan_in_progress
+    server.silent = True                    # it's gone: not waited for all day
+    _until(clock, 15 * 60)
+    assert len(fired) == 1
