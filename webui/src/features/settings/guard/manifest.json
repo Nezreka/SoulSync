@@ -505,6 +505,63 @@
       "asked": "guard-secret",
       "click": ["Save"]
     },
+    "#hear-compute": {
+      "sel": "#hear-compute",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/metasync/hear",
+            "body": "{\"compute_enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/metasync/hear"
+    },
+    "#hear-network-ask": {
+      "sel": "#hear-network-ask",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/metasync/hear",
+            "body": "{\"network_ask_enabled\":true}"
+          }
+        ]
+      },
+      "asked": true,
+      "showsEndpoint": "/api/metasync/hear"
+    },
+    "#hear-answering": {
+      "sel": "#hear-answering",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/metasync/hear",
+            "body": "{\"answering_enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/metasync/hear"
+    },
     "#dlchain-album-own": {
       "sel": "#dlchain-album-own",
       "kind": "checkbox",
@@ -15079,7 +15136,7 @@
     "#stg-view-connections-metasync \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-connections-metasync",
-      "count": 7,
+      "count": 10,
       "sides": ["music", "video"],
       "scenario": "music"
     },

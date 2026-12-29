@@ -256,6 +256,19 @@ const WRITES: Write[] = [
     },
   },
   {
+    // Hear: the three switches come back in the hear view itself
+    on: /^PUT \/api\/metasync\/hear$/,
+    lay: ({ body, get, put }) => {
+      const answer = get('/api/metasync/hear');
+      if (!plain(answer)) return;
+      const next: Dict = { ...answer };
+      for (const key of ['compute_enabled', 'network_ask_enabled', 'answering_enabled'])
+        if (key in body) next[key] = body[key];
+      put('/api/metasync/hear', next);
+    },
+    answer: ({ get }) => get('/api/metasync/hear') as Dict,
+  },
+  {
     // Processync: the master switch and the per-type switches come
     // back in the workers list
     on: /^PATCH \/api\/workers\/settings$/,

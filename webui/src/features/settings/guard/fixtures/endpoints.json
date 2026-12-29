@@ -434,6 +434,22 @@
     "pool_url": "https://pool",
     "success": true
   },
+  "/api/metasync/hear": {
+    "success": true,
+    "compute_enabled": true,
+    "network_ask_enabled": false,
+    "node_configured": true,
+    "answering_enabled": true,
+    "estimated_bytes": 204800000,
+    "library_tracks": 1000,
+    "node_status": {
+      "tracks": 10,
+      "landmarks": 1000,
+      "bytes_used": 2048000,
+      "data_dir": "/data",
+      "answering_enabled": true
+    }
+  },
   "/api/metasync/status": {
     "status": {
       "dry_run": true,
