@@ -44,6 +44,17 @@ describe('press to screen', () => {
     expect(m.percentile(0.5)).toBe(600);
   });
 
+  it('uses the same tail ranks as a 100-trial camera run', () => {
+    const meter = new InputLatencyMeter(100);
+    for (let i = 1; i <= 100; i++) {
+      meter.noteSent(i, 0);
+      meter.noteAck(i, i);
+      meter.notePresented(i, i);
+    }
+    expect(meter.percentile(0.95)).toBe(95);
+    expect(meter.percentile(0.99)).toBe(99);
+  });
+
   it('keeps the recent window', () => {
     const m = new InputLatencyMeter(3);
     for (let i = 1; i <= 5; i++) {

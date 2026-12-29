@@ -94,6 +94,8 @@ export function GameHudLines({
       {telemetry?.bridgeFrameMs != null ? (
         <span data-hud="bridge-frame">
           Input to next displayed bridge frame {ms(telemetry.bridgeFrameMs)}
+          {telemetry.bridgeFrameP95Ms != null && ` · p95 ${ms(telemetry.bridgeFrameP95Ms)}`}
+          {telemetry.bridgeFrameP99Ms != null && ` · p99 ${ms(telemetry.bridgeFrameP99Ms)}`}
         </span>
       ) : null}
       {telemetry?.frameGapP95Ms != null ? (
@@ -116,6 +118,7 @@ export function GameHudLines({
       {telemetry?.frameDisplayLatencyMs != null ? (
         <span data-hud="frame-display">
           Arrival to display {ms(telemetry.frameDisplayLatencyMs)}
+          {telemetry.frameDisplayP95Ms != null && ` · p95 ${ms(telemetry.frameDisplayP95Ms)}`}
         </span>
       ) : null}
       {telemetry?.audioBufferMs != null || telemetry?.videoBufferMs != null ? (
