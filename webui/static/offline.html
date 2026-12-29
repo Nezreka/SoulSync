@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<!-- shown by sw.js in place of a page when nobody answers at this address. it
+     can't ask the server for anything, so all it needs is in here or was kept
+     beside it, and %BASE% is filled in by sw.js -->
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>SoulSync</title>
+    <link rel="icon" href="%BASE%/static/pwa-icon-192.png">
+    <link rel="stylesheet" href="%BASE%/static/tokens.css">
+    <script>
+        (function () {
+            try {
+                var theme = localStorage.getItem('soulsync-theme') || 'dark';
+                if (theme === 'system') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+                document.documentElement.dataset.theme = theme;
+                var accent = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(localStorage.getItem('soulsync-accent') || '');
+                if (accent) {
+                    var rgb = accent.slice(1).map(function (part) { return parseInt(part, 16); });
+                    var light = rgb.map(function (c) {
+                        c /= 255;
+                        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+                    });
+                    var root = document.documentElement.style;
+                    root.setProperty('--accent-rgb', rgb.join(', '));
+                    // white on a dark accent, as accentInk in init.js
+                    if (0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2] < 0.179)
+                        root.setProperty('--on-accent-rgb', '255, 255, 255');
+                }
+            } catch (e) { /* storage blocked: the usual colours */ }
+        })();
+    </script>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            min-height: 100vh;
+            min-height: 100dvh;
+            margin: 0;
+            padding: 24px;
+            display: grid;
+            place-items: center;
+            background: var(--bg-primary);
+            color: var(--text-1);
+            font-family: var(--font-sans);
+        }
+
+        main {
+            width: min(420px, 100%);
+            text-align: center;
+        }
+
+        img {
+            width: 72px;
+            height: 72px;
+            border-radius: var(--radius-lg);
+        }
+
+        h1 {
+            margin: 24px 0 8px;
+            font-size: 1.5rem;
+            line-height: 1.25;
+            text-wrap: balance;
+        }
+
+        p {
+            margin: 0;
+            color: var(--text-2);
+            line-height: 1.5;
+            text-wrap: pretty;
+        }
+
+        button {
+            margin-top: 24px;
+            min-height: 44px;
+            padding: 0 24px;
+            border: 0;
+            border-radius: var(--radius-pill);
+            background: rgb(var(--accent-rgb));
+            color: rgb(var(--on-accent-rgb));
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:focus-visible {
+            outline: 2px solid var(--text-1);
+            outline-offset: 3px;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: default;
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <img src="%BASE%/static/pwa-icon-192.png" alt="">
+        <h1 id="title" role="status"></h1>
+        <p id="why"></p>
+        <button id="again" type="button"></button>
+    </main>
+    <script>
+        (function () {
+            var words = {
+                en: {
+                    away: "SoulSync isn't answering",
+                    awayWhy: "The server may be restarting or turned off. This page opens by itself as soon as it's back.",
+                    offline: "You're offline",
+                    offlineWhy: "This page opens by itself as soon as you're connected again.",
+                    again: 'Try again',
+                    trying: 'Trying…'
+                },
+                ru: {
+                    away: 'SoulSync не отвечает',
+                    awayWhy: 'Возможно, сервер перезапускается или выключен. Страница откроется сама, как только он вернётся.',
+                    offline: 'Нет подключения к сети',
+                    offlineWhy: 'Страница откроется сама, как только связь появится.',
+                    again: 'Повторить',
+                    trying: 'Проверяем…'
+                }
+            };
+            var lang = /^ru/i.test(navigator.language || '') ? 'ru' : 'en';
+            var say = words[lang];
+            var title = document.getElementById('title');
+            var why = document.getElementById('why');
+            var again = document.getElementById('again');
+            document.documentElement.lang = lang;
+
+            // the same answers sw.js takes for "nobody home"
+            var gone = [502, 504, 521, 522, 523, 530];
+            var timer = 0;
+            var asking = false;
+            var wait = 3000;
+
+            function show() {
+                var off = navigator.onLine === false;
+                title.textContent = off ? say.offline : say.away;
+                why.textContent = off ? say.offlineWhy : say.awayWhy;
+                again.textContent = asking ? say.trying : say.again;
+                again.disabled = asking;
+            }
+
+            function next() {
+                clearTimeout(timer);
+                // nobody is looking: the page asks once it's looked at again
+                if (document.hidden) return;
+                timer = setTimeout(function () { ask(false); }, wait);
+                wait = Math.min(wait * 1.5, 30000);
+            }
+
+            function ask(pressed) {
+                if (asking) return;
+                asking = pressed;
+                clearTimeout(timer);
+                show();
+                var stop = new AbortController();
+                var late = setTimeout(function () { stop.abort(); }, 8000);
+                fetch('%BASE%/sw.js', { method: 'HEAD', cache: 'no-store', signal: stop.signal }).then(function (answer) {
+                    return gone.indexOf(answer.status) < 0;
+                }, function () {
+                    return false;
+                }).then(function (back) {
+                    clearTimeout(late);
+                    if (back) return location.reload();
+                    asking = false;
+                    show();
+                    next();
+                });
+            }
+
+            again.addEventListener('click', function () { wait = 3000; ask(true); });
+            window.addEventListener('online', function () { wait = 3000; ask(false); });
+            window.addEventListener('offline', show);
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) clearTimeout(timer);
+                else { wait = 3000; ask(false); }
+            });
+            show();
+            next();
+        })();
+    </script>
+</body>
+
+</html>

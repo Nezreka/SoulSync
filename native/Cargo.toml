@@ -11,7 +11,7 @@ name = "soulsync_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.27.2", features = ["abi3-py311", "generate-import-lib"] }
+pyo3 = { version = "0.29.3", features = ["abi3-py311", "generate-import-lib"] }
 
 [profile.release]
 strip = "symbols"

@@ -9,28 +9,53 @@
  *     heaviest asset on Library and Discover; this is the single
  *     biggest perceived-performance win.
  *
- *   - **Static assets** (/static/*.js, /static/*.css, /static/*.png):
- *     stale-while-revalidate. Serve from cache instantly, refresh in
- *     the background. Combined with the existing ?v=static_v cache
- *     bust, deploys still ship live — a new query string means a
- *     different cache entry, the old one ages out naturally.
+ *   - **Built files** (/static/dist/assets/*): cache-first and never asked
+ *     for again. their name has a hash of what's in them, so the same name
+ *     is always the same file.
  *
- *   - **Everything else** (HTML, /api/*, etc.): no caching. Pass
- *     through to the network. We deliberately do NOT cache HTML or
- *     API responses — both are user-specific or change frequently
- *     enough that staleness would hurt more than it helps.
+ *   - **Static assets** (/static/*.js, /static/*.css): stale-while-
+ *     revalidate. Serve from cache instantly, refresh in the background.
+ *     a deploy still ships live: it has a new ?v=, and the copy with the
+ *     old one goes when the new one comes in.
+ *
+ *   - **Pages**: always from the server. they have who is signed in and
+ *     what they may see in them, so none is ever kept. only when nobody
+ *     answers does static/offline.html show, which waits for the server and
+ *     then opens the page that was asked for.
+ *
+ *   - **Everything else** (/api/*, downloads, etc.): not touched.
+ *
+ * nothing in CacheStorage goes away by itself, so every cache here has a
+ * most it may hold and drops its oldest past that.
  *
  * Cache versioning: bump CACHE_VERSION when changing strategies or
  * cache shapes. The activate handler clears any cache whose name
  * doesn't match the current version, so old entries don't accumulate.
  */
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const URL_BASE = new URL(self.registration.scope).pathname.replace(/\/$/, '');
 const CACHE_NAMESPACE = `soulsync-${encodeURIComponent(URL_BASE || 'root')}-`;
 const IMAGE_CACHE = `${CACHE_NAMESPACE}images-${CACHE_VERSION}`;
 const STATIC_CACHE = `${CACHE_NAMESPACE}static-${CACHE_VERSION}`;
-const VALID_CACHES = new Set([IMAGE_CACHE, STATIC_CACHE]);
+const BUILT_CACHE = `${CACHE_NAMESPACE}built-${CACHE_VERSION}`;
+const OFFLINE_CACHE = `${CACHE_NAMESPACE}offline-${CACHE_VERSION}`;
+const VALID_CACHES = new Set([IMAGE_CACHE, STATIC_CACHE, BUILT_CACHE, OFFLINE_CACHE]);
+
+// the most each may hold. a whole build is ~200 files
+const MOST = { [IMAGE_CACHE]: 1500, [STATIC_CACHE]: 300, [BUILT_CACHE]: 500 };
+
+// what the page for "nobody answers" is made of
+const OFFLINE_PAGE = `${URL_BASE}/static/offline.html`;
+const OFFLINE_FILES = [OFFLINE_PAGE, `${URL_BASE}/static/tokens.css`, `${URL_BASE}/static/pwa-icon-192.png`];
+
+// addresses that are not pages: a download or a sign-in opened in a tab is
+// none of our business (core/webui/spa.py has the same list)
+const NOT_PAGES = ['/api/', '/auth', '/callback', '/deezer/', '/rest/', '/socket.io', '/static/', '/status', '/stream', '/tidal/'];
+
+// a proxy or tunnel in front answers these when the server behind it is gone.
+// soulsync itself never does
+const NOBODY_HOME = new Set([502, 504, 521, 522, 523, 530]);
 
 // Image hosts we cache. Local /api/image-proxy is treated as an image
 // (see _isImageRequest below) so the proxy endpoint piggybacks on the
@@ -64,11 +89,25 @@ function _isImageRequest(request) {
     return false;
 }
 
-function _isStaticAsset(request) {
-    if (request.method !== 'GET') return false;
+function _ownPath(request) {
+    if (request.method !== 'GET') return null;
     const url = new URL(request.url);
-    if (url.origin !== self.location.origin) return false;
-    return url.pathname.startsWith(URL_BASE + '/static/');
+    if (url.origin !== self.location.origin || !url.pathname.startsWith(URL_BASE + '/')) return null;
+    return url.pathname.slice(URL_BASE.length);
+}
+
+function _isStaticAsset(request) {
+    return _ownPath(request)?.startsWith('/static/') ?? false;
+}
+
+function _isBuiltFile(request) {
+    return _ownPath(request)?.startsWith('/static/dist/assets/') ?? false;
+}
+
+function _isPage(request) {
+    if (request.mode !== 'navigate') return false;
+    const path = _ownPath(request);
+    return path !== null && !NOT_PAGES.some((start) => path.startsWith(start));
 }
 
 self.addEventListener('install', (event) => {
@@ -76,6 +115,7 @@ self.addEventListener('install', (event) => {
     // navigation instead of needing all tabs to close first. Combined
     // with clients.claim() in activate, deploys propagate quickly.
     self.skipWaiting();
+    event.waitUntil(_keepOfflinePage());
 });
 
 self.addEventListener('activate', (event) => {
@@ -86,7 +126,11 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then((names) => Promise.all(
             names.map((name) => name.startsWith(CACHE_NAMESPACE) && !VALID_CACHES.has(name) ? caches.delete(name) : null)
-        )).then(() => self.clients.claim())
+        ))
+            // the browser asks for the page while this worker is still
+            // starting, so having one costs a page no time
+            .then(() => self.registration.navigationPreload?.enable().catch(() => {}))
+            .then(() => self.clients.claim())
     );
 });
 
@@ -98,16 +142,52 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    if (_isBuiltFile(request)) {
+        event.respondWith(_keptForGood(request));
+        return;
+    }
+
     if (_isStaticAsset(request)) {
         event.respondWith(_staleWhileRevalidate(request, STATIC_CACHE));
         return;
     }
 
-    // HTML / API / everything else: pass through, no caching.
+    if (_isPage(request)) {
+        event.respondWith(_page(event));
+        return;
+    }
+
+    // API / downloads / everything else: pass through, no caching.
     // Do NOT call event.respondWith() — let the browser handle it
-    // normally. This is intentional: HTML and API responses are
-    // user-specific or change too often for SW caching to help.
+    // normally. This is intentional: API responses are user-specific
+    // or change too often for SW caching to help.
 });
+
+
+// ── keeping ────────────────────────────────────────────────────────────
+
+/** worth keeping? a proxy's sign-in page answers 200 for a script too, and
+ *  kept under the script's name it would break the app until someone clears
+ *  the browser */
+function _goodFile(response) {
+    return !!response && response.ok && !response.redirected
+        && !(response.headers.get('Content-Type') || '').includes('text/html');
+}
+
+const _sinceTrim = {};
+
+/** put it in, and every so often drop the oldest past the most this cache may
+ *  hold. a file still in use that goes this way just comes in again */
+async function _keep(cache, cacheName, request, response) {
+    try {
+        await cache.put(request, response);
+        _sinceTrim[cacheName] = (_sinceTrim[cacheName] ?? 24) + 1;
+        if (_sinceTrim[cacheName] < 25) return;
+        _sinceTrim[cacheName] = 0;
+        const held = await cache.keys();
+        await Promise.all(held.slice(0, Math.max(0, held.length - MOST[cacheName])).map((old) => cache.delete(old)));
+    } catch (err) { /* quota / disk full */ }
+}
 
 
 // ── image fetch throttle ───────────────────────────────────────────────
@@ -174,7 +254,7 @@ async function _cacheFirst(request, cacheName) {
         // cache version.
         if (cache && response && (response.ok || response.type === 'opaque')) {
             // Clone before .put — body is consumed otherwise.
-            cache.put(request, response.clone()).catch(() => { /* quota / disk full */ });
+            void _keep(cache, cacheName, request, response.clone());
         }
         return response;
     } catch (err) {
@@ -183,6 +263,8 @@ async function _cacheFirst(request, cacheName) {
         // from a SW surfaces as NS_ERROR_INTERCEPTION_FAILED in Firefox, which
         // hard-fails the <img>. A plain 504 just yields a broken image that
         // recovers on the next navigation once the cache is warm.
+        const kept = await _fromOfflineFiles(request);
+        if (kept) return kept;
         return new Response('', { status: 504, statusText: 'Image fetch failed' });
     } finally {
         _releaseImageSlot();
@@ -197,9 +279,12 @@ async function _staleWhileRevalidate(request, cacheName) {
         // Kick off a background refresh regardless of cache hit so the
         // next load picks up any deploy. Failure here is silent — we
         // already have a cached copy to serve (or are about to fetch).
-        const networkPromise = fetch(request).then((response) => {
-            if (response && response.ok) {
-                cache.put(request, response.clone()).catch(() => {});
+        const networkPromise = fetch(request).then(async (response) => {
+            if (_goodFile(response)) {
+                const copy = response.clone();
+                // the same file with an older ?v= is of no use to anybody
+                if (!hit) await cache.delete(request, { ignoreSearch: true }).catch(() => {});
+                void _keep(cache, cacheName, request, copy);
             }
             return response;
         }).catch(() => null);
@@ -211,8 +296,77 @@ async function _staleWhileRevalidate(request, cacheName) {
         // the fetch rejects, which throws TypeError in the browser.
         if (hit) return hit;
         const networkResponse = await networkPromise;
-        return networkResponse || Response.error();
+        return networkResponse || (await _fromOfflineFiles(request)) || Response.error();
     } catch (err) {
         return Response.error();
     }
+}
+
+/** a file whose name says what's in it: kept once, never asked for again */
+async function _keptForGood(request) {
+    let cache = null;
+    try {
+        cache = await caches.open(BUILT_CACHE);
+        const hit = await cache.match(request);
+        if (hit) return hit;
+    } catch (err) {
+        cache = null;
+    }
+    try {
+        const response = await fetch(request);
+        if (cache && _goodFile(response)) void _keep(cache, BUILT_CACHE, request, response.clone());
+        return response;
+    } catch (err) {
+        return Response.error();
+    }
+}
+
+
+// ── pages ──────────────────────────────────────────────────────────────
+
+let _offlineAsked = false;
+
+/** the page for when nobody answers, and what it's drawn with */
+async function _keepOfflinePage() {
+    _offlineAsked = true;
+    try {
+        const cache = await caches.open(OFFLINE_CACHE);
+        await Promise.all(OFFLINE_FILES.map(async (path) => {
+            const response = await fetch(path, { cache: 'no-cache' });
+            if (response.ok && !response.redirected) await cache.put(path, response);
+        }));
+    } catch (err) { /* no server, or no room: the browser's own page then */ }
+}
+
+async function _fromOfflineFiles(request) {
+    try {
+        const cache = await caches.open(OFFLINE_CACHE);
+        return (await cache.match(request, { ignoreSearch: true })) || null;
+    } catch (err) {
+        return null;
+    }
+}
+
+async function _offlinePage() {
+    const kept = await _fromOfflineFiles(OFFLINE_PAGE);
+    if (!kept) return null;
+    // it shows at any address, so its own files need the whole path
+    const html = (await kept.text()).replaceAll('%BASE%', URL_BASE);
+    return new Response(html, {
+        status: 503,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+}
+
+async function _page(event) {
+    let answer = null;
+    try {
+        answer = (await event.preloadResponse) || await fetch(event.request);
+    } catch (err) { /* nobody there */ }
+    if (answer && !NOBODY_HOME.has(answer.status)) {
+        // once per start of this worker, so the kept copy follows updates
+        if (!_offlineAsked) event.waitUntil(_keepOfflinePage());
+        return answer;
+    }
+    return (await _offlinePage()) || answer || Response.error();
 }

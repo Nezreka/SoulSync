@@ -431,6 +431,18 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 `
         },
         {
+            id: 'player-install',
+            title: 'On Your Home Screen',
+            lede: 'The player or the manager with an icon of its own, straight from the browser.',
+            body: `
+Open the player in the browser and use the browser's own **Install** (Chrome and Edge: the icon in the address bar, or the menu) or **Add to Home Screen** (Safari: the share button). It gets a window without the browser around it, and its icon opens the player. Do the same on a page of the manager and that icon opens the manager; you can have both.
+
+Chrome and Edge only offer this on a secure address: \`https://\`, or \`localhost\` on the computer SoulSync runs on.
+
+On such an address there's one more thing: when the server doesn't answer, because it restarts or you have no connection, you get a page that says so instead of the browser's error, and it opens what you wanted as soon as the server is back. Pages themselves are never kept on the device, because they have who is signed in and what they may see in them.
+`
+        },
+        {
             id: 'player-desktop',
             title: 'Desktop App',
             lede: 'SoulSync as a program on Windows, Mac and Linux: open the server you have, or run one on the computer.',

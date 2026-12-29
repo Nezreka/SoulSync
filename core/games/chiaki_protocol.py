@@ -22,7 +22,8 @@ import struct
 import time
 from typing import Any
 
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.decrepit.ciphers.modes import CFB
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
 
 from utils.logging_config import get_logger
 
@@ -205,7 +206,7 @@ def regist_iv(is_ps5: bool, ambassador: bytes, counter: int = 0) -> bytes:
 
 def regist_crypt(bright: bytes, iv: bytes, data: bytes, *, encrypt: bool) -> bytes:
     """chiaki_rpcrypt_crypt: AES-128-CFB128, no padding."""
-    cipher = Cipher(algorithms.AES(bright), modes.CFB(iv))
+    cipher = Cipher(algorithms.AES(bright), CFB(iv))
     ctx = cipher.encryptor() if encrypt else cipher.decryptor()
     return ctx.update(data) + ctx.finalize()
 
