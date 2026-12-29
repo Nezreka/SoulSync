@@ -383,6 +383,9 @@ class Album:
     # the album artist's deezer id, when the answer names one (a search does,
     # an artist's own album list doesn't): music apps link the album to them
     artist_id: Optional[str] = None
+    # deezer's number for the album's main genre: every list and search says it,
+    # the names are only on the album's own page (#3162)
+    genre_id: Optional[int] = None
 
     @classmethod
     def from_deezer_album(cls, album_data: Dict[str, Any]) -> 'Album':
@@ -423,6 +426,7 @@ class Album:
             barcode=upc_str,
             artist_id=(str(artist_data['id']) if isinstance(artist_data, dict) and artist_data.get('id')
                        else None),
+            genre_id=album_data.get('genre_id') if isinstance(album_data.get('genre_id'), int) else None,
         )
 
 
@@ -2016,6 +2020,8 @@ class DeezerClient:
                 # 800 is "no data": an answer, and an everyday one for an isrc
                 nothing = isinstance(data['error'], dict) and data['error'].get('code') == 800
                 (logger.debug if nothing else logger.error)(f"Deezer API error getting track {track_id}: {data['error']}")
+                if not nothing:
+                    _note_failure(f"track/{track_id}", str(data['error']))
                 return None
 
             # Cache the full track (includes BPM, ISRC, etc.)
@@ -2029,6 +2035,7 @@ class DeezerClient:
 
         except Exception as e:
             logger.error(f"Error getting track {track_id}: {e}")
+            _note_failure(f"track/{track_id}", str(e))
             return None
 
     def get_track_preview_url(self, track_id) -> Optional[str]:

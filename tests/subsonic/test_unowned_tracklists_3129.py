@@ -70,7 +70,7 @@ def test_a_hundred_tracklists_dont_hold_up_a_search(page):
     mdb, _deezer, album = page
     for n in range(8):
         C.tracklist(mdb, album(n))
-    assert C._call(lambda: "found", None) == "found"
+    assert C._cached(("t", "beside", 0), lambda: "found", None) == "found"
 
 
 def test_a_failed_answer_is_not_an_album_without_songs(page, monkeypatch):
