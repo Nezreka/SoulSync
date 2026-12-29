@@ -538,6 +538,7 @@ public:
     bool will_resize_scaler(unsigned, unsigned) const { return false; }
     bool blit_to_scale_texture(unsigned, unsigned, unsigned, unsigned, unsigned *) { return false; }
     static retro_proc_address_t proc(const char *) { return nullptr; }
+    void answer_windows() {}
     void make_current() {}
     void destroy() {}
 

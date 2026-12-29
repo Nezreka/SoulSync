@@ -51,6 +51,7 @@ describe('press to screen', () => {
       meter.noteAck(i, i);
       meter.notePresented(i, i);
     }
+    expect(meter.percentile(0, 60)).toBe(41);
     expect(meter.percentile(0.95)).toBe(95);
     expect(meter.percentile(0.99)).toBe(99);
   });

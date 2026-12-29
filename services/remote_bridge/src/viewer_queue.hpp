@@ -2,6 +2,7 @@
 // Kept identical in both standalone host build contexts (checked in CI).
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -22,33 +23,50 @@ struct Frame {
     bool whole;
     std::vector<uint8_t> data;
     std::chrono::steady_clock::time_point queued = std::chrono::steady_clock::now();
+    std::array<uint64_t, 4> seqs{};
 };
 
-// Only a viewer has this queue. Never drop a reference picture and continue
-// sending dependent frames. Resume at the next IDR. The upstream keyframe
-// gate coalesces requests from multiple viewers.
+// One budget per spectator offer, shared by RTCP loss reports and queue
+// overruns. The upstream keyframe gate still coalesces across spectators.
+class RefreshGate {
+    using Clock = std::chrono::steady_clock;
+    std::mutex mu_;
+    Clock::time_point next_{};
+    const std::chrono::milliseconds interval_;
+public:
+    explicit RefreshGate(std::chrono::milliseconds interval = std::chrono::seconds(2))
+        : interval_(interval) {}
+    bool allow(Clock::time_point now = Clock::now()) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (now < next_) return false;
+        next_ = now + interval_;
+        return true;
+    }
+};
+
+// Co-op and spectator queues never continue a broken reference chain.
+// Discard dependent pictures until a fresh IDR.
 class ViewerQueue {
 public:
     using Item = std::shared_ptr<const Frame>;
     static constexpr size_t kBytes = 8u << 20;
     static constexpr size_t kFrames = 3;
     static constexpr auto kMaxAge = std::chrono::milliseconds(50);
-    // each fresh keyframe is one big picture for the player too. a spectator
-    // whose link never keeps up may cost them one every two seconds, no more
-    static constexpr auto kAskEvery = std::chrono::seconds(2);
 
     ~ViewerQueue() { stop(); }
 
-    // start/stop run on the control thread. One worker per active spectator.
+    // start/stop run on the control thread. One worker per active secondary peer.
     template <typename Send>
-    bool start(Send send, std::function<void()> refresh = {}) {
+    bool start(Send send, std::function<void()> refresh = {},
+               std::shared_ptr<RefreshGate> gate = std::make_shared<RefreshGate>()) {
         stop();
         {
             std::lock_guard<std::mutex> lock(mu_);
-            stopped_ = asked_ = false;
+            stopped_ = false;
+            gate_ = std::move(gate);
         }
         try {
-            worker_ = std::thread([this, send, refresh] {
+            worker_ = std::thread([this, send, refresh]() mutable {
                 for (;;) {
                     Item item;
                     bool ask = false;
@@ -111,13 +129,7 @@ public:
     }
 
 private:
-    bool may_ask() {
-        const auto now = std::chrono::steady_clock::now();
-        if (asked_ && now - asked_at_ < kAskEvery) return false;
-        asked_ = true;
-        asked_at_ = now;
-        return true;
-    }
+    bool may_ask() { return gate_->allow(); }
     void clear() {
         queue_.clear();
         bytes_ = 0;
@@ -130,8 +142,7 @@ private:
     size_t bytes_ = 0;
     bool stopped_ = true;
     bool waiting_ = false;
-    bool asked_ = false;
-    std::chrono::steady_clock::time_point asked_at_{};
+    std::shared_ptr<RefreshGate> gate_;
 };
 
 

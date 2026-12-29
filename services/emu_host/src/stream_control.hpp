@@ -30,6 +30,74 @@
 
 namespace soulsync {
 
+// No B frames. Keep a bounded history of submitted frames because
+// an asynchronous encoder can output a previous input (or several).
+struct FrameTiming {
+    int64_t pts = 0;
+    std::chrono::steady_clock::time_point queued{};
+    std::array<uint64_t, 4> seqs{};
+};
+
+class FrameTimeline {
+    static constexpr size_t capacity = 32;
+    std::array<FrameTiming, capacity> frames_{};
+    size_t head_ = 0, count_ = 0;
+public:
+    void clear() { count_ = 0; }
+    void submit(const FrameTiming &frame) {
+        if (count_ == capacity) pop();
+        frames_[(head_ + count_++) % capacity] = frame;
+    }
+    FrameTiming output(int64_t pts, bool stamped) {
+        // A packet without timestamps takes the oldest outstanding frame.
+        // Never label an unmatched packet with a later frame's controls.
+        if (!stamped && count_) return pop();
+        while (count_ && frames_[head_].pts < pts) pop();
+        if (count_ && frames_[head_].pts == pts) return pop();
+        return FrameTiming{pts};
+    }
+private:
+    FrameTiming pop() {
+        const auto frame = frames_[head_];
+        head_ = (head_ + 1) % capacity;
+        --count_;
+        return frame;
+    }
+};
+
+// Stereo interleaved PCM. Feed full packets directly out of the resampler
+// and keep only the incomplete tail across calls.
+template<size_t Samples>
+class StereoPackets {
+    std::array<int16_t, Samples * 2> tail_{};
+    size_t used_ = 0;
+public:
+    void clear() { used_ = 0; }
+    bool empty() const { return used_ == 0; }
+
+    template<class Encode>
+    void push(const int16_t *src, size_t frames, Encode encode) {
+        size_t n = frames * 2;
+        if (used_) {
+            const auto take = std::min(tail_.size() - used_, n);
+            std::copy_n(src, take, tail_.data() + used_);
+            used_ += take;
+            src += take;
+            n -= take;
+            if (used_ != tail_.size()) return;
+            encode(tail_.data());
+            used_ = 0;
+        }
+        while (n >= tail_.size()) {
+            encode(src);
+            src += tail_.size();
+            n -= tail_.size();
+        }
+        if (n) std::copy_n(src, n, tail_.data());
+        used_ = n;
+    }
+};
+
 // One counter per sending track, one sampling window per data channel. The
 // encoder setting is only a ceiling. A quiet scene can be far below it.
 struct Delivery {
