@@ -80,6 +80,7 @@ SERVICES: Dict[str, BreakerConfig] = {
     'setlistfm': BreakerConfig('setlist.fm'),
     # archive.org says "slow down" with a 503 too
     'coverartarchive': BreakerConfig('Cover Art Archive', ignore_status=frozenset({503})),
+    'critiquebrainz': BreakerConfig('CritiqueBrainz'),
     'fanart': BreakerConfig('fanart.tv'),
     # the amazon worker used to back off 30s, 60s, ... up to 30 min on its
     # own (#759). same schedule, now a breaker

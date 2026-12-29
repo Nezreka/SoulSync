@@ -26,6 +26,7 @@ import { AddByLink, FollowedPlaylists } from '../-ui/music/followed-playlists';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
+import { PlaylistFoldersBar } from '../-ui/music/playlist-folders';
 import { usePlaylistOrder } from '../-ui/music/playlist-order';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
@@ -179,6 +180,7 @@ function PlaylistsPage() {
   const [making, setMaking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [find, setFind] = useState('');
+  const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   // until one is picked, a list opens in your order if you made one
   const [picked, setSort] = useState<Sort | null>(null);
   const order = usePlaylistOrder();
@@ -348,6 +350,10 @@ function PlaylistsPage() {
             </div>
           ) : null}
 
+          <PlaylistFoldersBar
+            selectedFolderId={selectedFolderId}
+            onSelectFolder={setSelectedFolderId}
+          />
           <div
             className={kind === 'all' ? s.chips : `${s.chips} ${m.plKinds}`}
             role="tablist"

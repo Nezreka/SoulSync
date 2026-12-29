@@ -27662,6 +27662,11 @@ app.register_blueprint(_bp_ra())
 from api.sides import create_blueprint as _bp_sides
 app.register_blueprint(_bp_sides())
 
+# Phase 2 music UX & integrations (CritiqueBrainz, Picard, Liner Notes, Road Trip, Folders, Bookmarks)
+from api.music_extras import configure as _cfg_music_extras, create_blueprint as _bp_music_extras
+_cfg_music_extras(get_database=get_database)
+app.register_blueprint(_bp_music_extras())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
