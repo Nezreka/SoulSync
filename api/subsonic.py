@@ -713,12 +713,16 @@ def _catalogue_album_songs(ctx, row: Dict[str, Any], album: Dict[str, Any]) -> L
     return songs
 
 
-def _catalogue_album(ctx, n: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """(row, album dict without songs) for xal-<n>, or not found"""
+def _catalogue_album(ctx, n: int, *, opened: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """(row, album dict without songs) for xal-<n>, or not found. ``opened``:
+    it's this album's own page, worth one question for a missing date. a
+    list of songs isn't, that would be one per song (#3122)"""
     from core.subsonic import catalogue as C
     row = C.get(ctx.db, "album", n) if _catalogue_on(ctx) else None
     if not row:
         raise R.not_found("Album")
+    if opened:
+        row = C.with_date(ctx.db, row)
     artist_id = None
     if row.get("artist_provider_id"):
         # read, filed only the first time: an answer listing songs
@@ -753,7 +757,8 @@ def _missing_album_songs(ctx, album_id: int, album: Dict[str, Any]) -> List[Dict
     for r in missing_album_tracks(ctx.conn, album_id):
         credits = [n for (n,) in ctx.conn.execute(
             "SELECT ar.name FROM lib2_track_artists ta JOIN lib2_artists ar ON ar.id = ta.artist_id "
-            " WHERE ta.track_id = ? AND ta.role = 'primary' ORDER BY ta.position", (r["id"],)) if n]
+            " WHERE ta.track_id = ? AND ta.role IN ('primary', 'featured') "
+            " ORDER BY ta.role = 'featured', ta.position", (r["id"],)) if n]   # guests too (#3118)
         artist = ", ".join(credits) or (r.get("track_artist") or "").strip() or album.get("artist") or ""
         otf = OTF.register_track(
             ctx.db, title=r["title"], artist=artist, album=album.get("name") or "",
@@ -781,7 +786,7 @@ def get_album(ctx):
     kind, aid = L.parse_id(_required("id"), L.ALBUM, C.XALBUM)
     if kind == C.XALBUM:
         # #2564: an album you don't own, its full tracklist on the fly
-        row, album = _catalogue_album(ctx, aid)
+        row, album = _catalogue_album(ctx, aid, opened=True)
         songs = _catalogue_album_songs(ctx, row, album)
         album.update(C.album_id3(row, album.get("artistId"), songs=songs))
         album["song"] = songs
@@ -1025,6 +1030,9 @@ def _unowned_skip(ctx, kind: str, offset: int, on_page: int) -> int:
     return max(0, offset - len(found[("artist", "album", "song").index(kind)]))
 
 
+_LINKED_A_PAGE = 100
+
+
 def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     from core.subsonic import on_the_fly as OTF
     owned = ctx.lib.songs(songs)
@@ -1040,10 +1048,12 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     extra = OTF.search_unowned(
         ctx.conn, ctx.db, q, limit=skip + song_count - len(owned),
         owned_pairs=owned_pairs, external_search=_hooks.get("otf_search"),
-        profile_id=ctx.profile_id,
-    )[skip:]
+        profile_id=ctx.profile_id, skip=skip,
+    )
     if _catalogue_on(ctx):
-        extra = [_link_catalogue_album(ctx, song) for song in extra]
+        # a page. an app that asks for 500 only counts them (#3124): the rest
+        # get their album when their page is asked for
+        extra = [_link_catalogue_album(ctx, song) for song in extra[:_LINKED_A_PAGE]] + extra[_LINKED_A_PAGE:]
     return owned + extra
 
 
@@ -1738,6 +1748,8 @@ def scrobble(ctx):
         track = {"title": row.get("title") or "", "artist": row.get("track_artist") or row.get("artist_name") or "",
                  "album": row.get("album_title") or "", "lib2_track_id": tid}
         if submission:
+            # a finished song you own proves the app scrobbles just as well (#3115)
+            _mark_scrobbler(ctx)
             record_play(ctx.db, ctx.profile_id, track, played_at=_played_at(times[i] if i < len(times) else None),
                         duration_ms=int(row.get("duration") or 0), eligible=True,
                         flush=_hooks.get("flush_scrobbles"))
@@ -2792,8 +2804,12 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
         owned_pairs=owned_pairs,
     )
     if not unowned and catalogue_artist:
-        # nothing similar stored for them yet: their own popular songs
-        unowned = _catalogue_top_songs(ctx, catalogue_artist, "", count, set())
+        # nothing similar stored for them yet: deezer's radio for them, then
+        # their own popular songs. it was those alone (#3125)
+        from core.library2.song_search import fold
+        unowned = _catalogue_top_songs(ctx, catalogue_artist, "", count, set(), radio=True)
+        unowned += _catalogue_top_songs(ctx, catalogue_artist, "", count - len(unowned),
+                                        {fold(s.get("title") or "") for s in unowned})
     return _interleave_radio(owned, unowned, count)
 
 
@@ -2891,9 +2907,11 @@ def get_top_songs(ctx):
     return {"topSongs": {"song": songs}}
 
 
-def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set) -> List[Dict[str, Any]]:
+def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, *,
+                         radio: bool = False) -> List[Dict[str, Any]]:
     """an artist's popular songs from the catalogue, on the fly, linked to
-    their album (#2564). ``skip``: folded titles already listed"""
+    their album (#2564). ``skip``: folded titles already listed. ``radio``:
+    their radio instead, songs by artists like them too (#3125)"""
     from core.library2.song_search import fold
     from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
@@ -2910,7 +2928,7 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set) 
         return []
     page_artist_id = artist_id if kind else "%s-%s" % (C.XARTIST, row["id"])
     out = []
-    for t in C.top_tracks(row, count + len(skip)):
+    for t in C.radio_tracks(row) if radio else C.top_tracks(row, count + len(skip)):
         if fold(t["title"]) in skip:
             continue
         main = (t.get("artists") or [t["artist"]])[0]
@@ -3077,9 +3095,38 @@ def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
             _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
     fake_row = {
         "duration": int(updated.get("duration_ms") or 0),
-        "bitrate": int(updated.get("bitrate") or 192),
+        "bitrate": int(updated.get("bitrate") or OTF.LIKELY_KBPS),
     }
     return fake_row, local
+
+
+# the link a listen of an unowned song began on, per app. the copy saved
+# meanwhile holds the same song in other bytes, and a player that gets the rest
+# from it after a pause stops (#3116). youtube's links live six hours
+_LISTEN_LINK_S = 5 * 3600.0
+_listen_links: Dict[Tuple[str, int], Tuple[float, Any]] = {}
+_listen_lock = threading.Lock()
+
+
+def _listen_link(ctx, otf_id: int):
+    """the link this app's running listen came from, None for a new listen"""
+    m = re.match(r"\s*bytes=(\d+)-", request.headers.get("Range") or "")
+    if not m or int(m.group(1)) == 0:
+        return None
+    with _listen_lock:
+        at, link = _listen_links.get((_client_key(ctx), otf_id), (0.0, None))
+    return link if link is not None and time.monotonic() - at < _LISTEN_LINK_S else None
+
+
+def _keep_listen_link(ctx, otf_id: int, link) -> None:
+    """remember it, or forget it (None)"""
+    key, now = (_client_key(ctx), otf_id), time.monotonic()
+    with _listen_lock:
+        _listen_links.pop(key, None)
+        for old in [k for k, (at, _l) in _listen_links.items() if now - at >= _LISTEN_LINK_S]:
+            del _listen_links[old]
+        if link is not None:
+            _listen_links[key] = (now, link)
 
 
 def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
@@ -3100,10 +3147,14 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
     otf_row = OTF.get_track(ctx.db, otf_id)
     if not otf_row:
         raise R.not_found("Song")
-    # Already cached on disk? Instant local playback/transcoding wins.
-    if otf_row.get("file_path") and os.path.isfile(str(otf_row["file_path"])):
+    # Already cached on disk? Instant local playback/transcoding wins, for a new
+    # listen: one that began on the link stays on it (#3116)
+    began_on = _listen_link(ctx, otf_id)
+    if began_on is None and otf_row.get("file_path") and os.path.isfile(str(otf_row["file_path"])):
+        if _is_initial_play_request():
+            _keep_listen_link(ctx, otf_id, None)
         return None
-    resolved = OTF.resolve_stream(ctx.db, otf_row)
+    resolved = began_on or OTF.resolve_stream(ctx.db, otf_row)
     if resolved is None:
         return None
     # If the client explicitly asked for a lower bitrate or different format,
@@ -3118,14 +3169,16 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
     )
     if not plan.raw:
         return None
-    resp = _proxy_with_headers(
-        resolved.url,
-        resolved.headers,
-        on_error=lambda: OTF.clear_stream_cache(otf_id),
-    )
-    if not isinstance(resp, Response) or resp.status_code >= 400:
+    def broken():
         OTF.clear_stream_cache(otf_id)
+        _keep_listen_link(ctx, otf_id, None)
+
+    resp = _proxy_with_headers(resolved.url, resolved.headers, on_error=broken)
+    if not isinstance(resp, Response) or resp.status_code >= 400:
+        broken()
         return None
+    if _is_initial_play_request():
+        _keep_listen_link(ctx, otf_id, resolved)
     # Fill the local cache in parallel for replays & wishlist promotion.
     OTF.start_background_cache(ctx.db, otf_row)
     if _is_initial_play_request() and _counts_at_stream_start(ctx):

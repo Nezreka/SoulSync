@@ -107,12 +107,16 @@
 - **a play counts once.** plex scrobbles on its own and so do we, so everything came back twice.
 - **7 days is seven whole days (#3065).** the oldest bar got shorter by the hour and looked like something had deleted your plays.
 - **recently played has its covers**, and a song by several people is found in your top songs.
+- **a song by several people counts for each of them (#3119).** listenbrainz sends "A, B, C" as one name, so one artist was four entries in your top list and most of them had no picture. "tyler, the creator" stays one name. a song heard through two sources is one song now, an album with a guest on it one album, and your year counts the same way.
+- **plays find their song.** a collab from listenbrainz, last.fm or spotify is looked up by its first name too, and once a day plays that came in before you had the song are tried again.
 
 ## ai and apps
 
 - **an ai client can look after your library over mcp (#3086, thanks @nick2000713).** find out what went wrong, run a check on one album, take a change back, search for a file and pick the hit, or change a setting. it needs an admin key, says what it would do before it does it, never sees a password or a key, and can't delete a file unless you switch that on.
 - **your own key for your own lists (#3064).** a member's api key shows and changes their own wishlist and watchlist, so an app doesn't need an admin's.
 - **another computer can do the heavy work (#3093, #3108).** song analysis, loudness, intros and credits, and preview thumbnails. run [processync](https://github.com/Nezreka/processync) on it and pair it in settings > devices > workers. it works while nobody uses that computer, and every kind of work has its own switch.
+
+- **music apps and songs you don't own (thanks @PfannkuchenWolf).** starting a song in feishin no longer counts as hearing it, so nothing lands on the wishlist by itself (#3115). a song goes on after a pause instead of stopping (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118). a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), artist radio on somebody you don't own brings in artists like them (#3125), and a song nobody played yet says m4a instead of mp3 (#3123).
 
 ## settings and signing in
 

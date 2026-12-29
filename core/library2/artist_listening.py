@@ -58,9 +58,14 @@ def _counts_asc(database, conn, owner: int, scope: str) -> List[int]:
         hit = _rank_cache.get(key)
         if hit and hit[0] > now:
             return hit[1]
-    counts = sorted(int(r[0]) for r in conn.execute(
-        f"SELECT COUNT(*) FROM listening_history WHERE {scope} "
-        f"AND artist IS NOT NULL AND artist != '' GROUP BY LOWER(artist)").fetchall())
+    from core.stats.people import Tally, people_of
+    rows = conn.execute(
+        f"SELECT artist, COUNT(*) FROM listening_history WHERE {scope} "
+        f"AND artist IS NOT NULL AND artist != '' GROUP BY artist").fetchall()
+    tally = Tally(people_of(database, conn, (r[0] for r in rows)))
+    for line, plays in rows:
+        tally.add(line, int(plays))
+    counts = sorted(tally.plays.values())
     with _rank_lock:
         _rank_cache[key] = (now + _RANK_TTL, counts)
     return counts

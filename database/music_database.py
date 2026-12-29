@@ -8374,18 +8374,24 @@ class MusicDatabase:
                 SELECT
                     COUNT(*) as total_plays,
                     {total_play_ms_sql('plays')} as total_time_ms,
-                    COUNT(DISTINCT artist) as unique_artists,
                     COUNT(DISTINCT album) as unique_albums,
                     COUNT(DISTINCT title || '|||' || COALESCE(artist, '')) as unique_tracks
                 FROM plays
             """)
             row = cursor.fetchone()
+            from core.stats.people import Tally, people_of
+            lines = [r[0] for r in cursor.execute(
+                f"SELECT DISTINCT artist FROM listening_history {where} "
+                "AND artist IS NOT NULL AND artist != ''").fetchall()]
+            artists = Tally(people_of(self, conn, lines))
+            for line in lines:
+                artists.add(line, 1)
             return {
                 'total_plays': row[0] or 0,
                 'total_time_ms': row[1] or 0,
-                'unique_artists': row[2] or 0,
-                'unique_albums': row[3] or 0,
-                'unique_tracks': row[4] or 0,
+                'unique_artists': len(artists.plays),
+                'unique_albums': row[2] or 0,
+                'unique_tracks': row[3] or 0,
             }
         except Exception as e:
             logger.error(f"Error getting listening stats: {e}")
@@ -8578,7 +8584,8 @@ class MusicDatabase:
         return 'profile' if self._listening_owner(pid) == pid else 'shared'
 
     def get_top_artists(self, time_range='all', limit=10, profile_id=None, taste=False):
-        """Get top artists by play count, from the pile profile_id reads.
+        """Get top artists by play count, from the pile profile_id reads. a song
+        by several people counts for each of them (#3119).
         ``taste``: to recommend from, so without what the profile left out."""
         conn = None
         try:
@@ -8594,11 +8601,14 @@ class MusicDatabase:
                 FROM {plays}
                 {where}
                 AND artist IS NOT NULL AND artist != ''
-                GROUP BY LOWER(artist)
-                ORDER BY play_count DESC
-                LIMIT ?
-            """, (limit,))
-            return [{'name': row[0], 'play_count': row[1]} for row in cursor.fetchall()]
+                GROUP BY artist
+            """)
+            from core.stats.people import Tally, people_of
+            rows = cursor.fetchall()
+            tally = Tally(people_of(self, conn, (r[0] for r in rows)))
+            for line, plays_of_line in rows:
+                tally.add(line, plays_of_line)
+            return [{'name': name, 'play_count': plays} for _key, name, plays in tally.top(limit)]
         except Exception as e:
             logger.error(f"Error getting top artists: {e}")
             return []
@@ -8619,11 +8629,12 @@ class MusicDatabase:
                 FROM listening_history
                 {where}
                 AND album IS NOT NULL AND album != ''
-                GROUP BY LOWER(album), LOWER(artist)
-                ORDER BY play_count DESC
-                LIMIT ?
-            """, (limit,))
-            return [{'name': row[0], 'artist': row[1], 'play_count': row[2]} for row in cursor.fetchall()]
+                GROUP BY album, artist
+            """)
+            from core.stats.people import fold_albums, people_of
+            rows = cursor.fetchall()
+            return [{'name': a['name'], 'artist': a['artist'], 'play_count': a['plays']}
+                    for a in fold_albums(rows, people_of(self, conn, (r[1] for r in rows)), limit)]
         except Exception as e:
             logger.error(f"Error getting top albums: {e}")
             return []
@@ -8640,21 +8651,29 @@ class MusicDatabase:
             cursor = conn.cursor()
 
             cursor.execute(f"""
-                SELECT title, artist, album, COUNT(*) as play_count
+                SELECT title, artist, album, COUNT(*) as play_count, lib2_track_id
                 FROM listening_history
                 {where}
                 AND title IS NOT NULL AND title != ''
-                GROUP BY LOWER(title), LOWER(artist)
-                ORDER BY play_count DESC
-                LIMIT ?
-            """, (limit,))
-            return [{'name': row[0], 'artist': row[1], 'album': row[2], 'play_count': row[3]} for row in cursor.fetchall()]
+                GROUP BY title, artist, lib2_track_id
+            """)
+            return [{'name': s['title'], 'artist': s['artist'], 'album': s['album'], 'play_count': s['plays']}
+                    for s in self._songs_once(conn, cursor.fetchall(), limit)]
         except Exception as e:
             logger.error(f"Error getting top tracks: {e}")
             return []
         finally:
             if conn:
                 conn.close()
+
+    _SONG_FIELDS = ('title', 'artist', 'album', 'plays', 'lib2_track_id',
+                    'first_played', 'last_played', 'duration_ms')
+
+    def _songs_once(self, conn, rows, limit):
+        """play counts per song: (title, artist, album, plays, lib2_track_id, ...)"""
+        from core.stats.people import fold_songs, people_of
+        songs = [dict(zip(self._SONG_FIELDS, r, strict=False)) for r in map(tuple, rows)]
+        return fold_songs(songs, people_of(self, conn, (s['artist'] for s in songs)), limit)
 
     # library artist columns the watchlist ids land on. the library table drops
     # the _artist_id suffix for deezer/discogs/musicbrainz.
@@ -9237,13 +9256,12 @@ class MusicDatabase:
             cursor.execute(f"""
                 SELECT COUNT(*),
                        COALESCE(SUM({play_duration_sql()}), 0),
-                       COUNT(DISTINCT LOWER(artist)),
                        COUNT(DISTINCT LOWER(album)),
                        COUNT(DISTINCT LOWER(title) || '|||' || LOWER(COALESCE(artist, ''))),
                        COUNT(DISTINCT date(played_at, 'localtime'))
                 FROM listening_history {window}
             """, span)
-            row = cursor.fetchone() or (0, 0, 0, 0, 0, 0)
+            row = cursor.fetchone() or (0, 0, 0, 0, 0)
             plays = row[0] or 0
             if not plays:
                 return empty
@@ -9253,10 +9271,10 @@ class MusicDatabase:
                 # Whole minutes. The page turns this into "that's N days", and
                 # a fractional minute would only ever be noise there.
                 'minutes': int((row[1] or 0) // 60000),
-                'artists': row[2] or 0,
-                'albums': row[3] or 0,
-                'tracks': row[4] or 0,
-                'active_days': row[5] or 0,
+                'artists': 0,       # below, once the credit lines are taken apart
+                'albums': row[2] or 0,
+                'tracks': row[3] or 0,
+                'active_days': row[4] or 0,
             }
 
             # Per-month plays + minutes, folded onto the dense strip.
@@ -9278,9 +9296,19 @@ class MusicDatabase:
                 SELECT strftime('%Y-%m', played_at, 'localtime') AS ym, artist, COUNT(*) AS plays
                 FROM listening_history {window}
                   AND artist IS NOT NULL AND artist != ''
-                GROUP BY ym, LOWER(artist)
+                GROUP BY ym, artist
             """, span)
-            month_artist_rows = cursor.fetchall()
+            # a song by several people counts for each of them (#3119)
+            from core.stats.people import Tally, fold_albums, people_of
+            month_lines = cursor.fetchall()
+            people = people_of(self, conn, (r[1] for r in month_lines))
+            year_artists, by_month_artists = Tally(people), {}
+            for ym, line, a_plays in month_lines:
+                year_artists.add(line, a_plays)
+                by_month_artists.setdefault(ym, Tally(people)).add(line, a_plays)
+            totals['artists'] = len(year_artists.plays)
+            month_artist_rows = [(ym, year_artists.name(key), a_plays) for ym, tally in by_month_artists.items()
+                                 for key, a_plays in tally.plays.items()]
             month_leader = self._pick_month_leaders(month_artist_rows)
 
             month_rows = []
@@ -9294,17 +9322,8 @@ class MusicDatabase:
                     'top_artist': month_leader.get(key),
                 })
 
-            def _top(sql, mapper, limit=5):
-                cursor.execute(sql, (*span, limit))
-                return [mapper(r) for r in cursor.fetchall()]
-
-            top_artists = _top(f"""
-                SELECT artist, COUNT(*) AS plays
-                FROM listening_history {window}
-                  AND artist IS NOT NULL AND artist != ''
-                GROUP BY LOWER(artist)
-                ORDER BY plays DESC LIMIT ?
-            """, lambda r: {'name': r[0], 'plays': r[1]})
+            leaders = year_artists.top(5)
+            top_artists = [{'name': name, 'plays': a_plays} for _key, name, a_plays in leaders]
 
             # How many of the twelve months each finalist actually led. This is
             # the fact that separates "played a lot once" from "your year".
@@ -9340,40 +9359,28 @@ class MusicDatabase:
                 artist_sprint.append({'month': key, 'label': label, 'entries': entries})
 
             # Each top artist's single most-played song by this listener (for 3D Trading Cards)
-            if top_artist_keys:
-                placeholders = ','.join('?' for _ in top_artist_keys)
-                cursor.execute(f"""
-                    SELECT LOWER(artist) AS ak, title, COUNT(*) AS plays
-                    FROM listening_history {window}
-                      AND LOWER(artist) IN ({placeholders})
-                      AND title IS NOT NULL AND title != ''
-                    GROUP BY ak, LOWER(title)
-                    ORDER BY plays DESC, LOWER(title) ASC
-                """, (*span, *top_artist_keys))
-                best_song_by_artist = {}
-                for ak, title_val, _p in cursor.fetchall():
-                    if ak not in best_song_by_artist:
-                        best_song_by_artist[ak] = title_val
-                for entry in top_artists:
-                    entry['top_track'] = best_song_by_artist.get(str(entry['name']).lower())
-
-            top_albums = _top(f"""
-                SELECT album, artist, COUNT(*) AS plays
-                FROM listening_history {window}
-                  AND album IS NOT NULL AND album != ''
-                GROUP BY LOWER(album), LOWER(artist)
-                ORDER BY plays DESC LIMIT ?
-            """, lambda r: {'name': r[0], 'artist': r[1], 'plays': r[2]})
-
-            top_tracks = _top(f"""
-                SELECT title, artist, album, COUNT(*) AS plays,
+            songs = self._songs_once(conn, cursor.execute(f"""
+                SELECT title, artist, album, COUNT(*) AS plays, lib2_track_id,
                        MIN(played_at), MAX(played_at)
                 FROM listening_history {window}
                   AND title IS NOT NULL AND title != ''
-                GROUP BY LOWER(title), LOWER(artist)
-                ORDER BY plays DESC LIMIT ?
-            """, lambda r: {'name': r[0], 'artist': r[1], 'album': r[2],
-                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]}, limit=10)
+                GROUP BY title, artist, lib2_track_id
+            """, span).fetchall(), None)
+            for entry, (key, _name, _plays) in zip(top_artists, leaders, strict=True):
+                lines = year_artists.lines[key]
+                entry['top_track'] = next((s['title'] for s in songs if s['artist'] in lines), None)
+
+            albums = cursor.execute(f"""
+                SELECT album, artist, COUNT(*) AS plays
+                FROM listening_history {window}
+                  AND album IS NOT NULL AND album != ''
+                GROUP BY album, artist
+            """, span).fetchall()
+            top_albums = fold_albums(albums, people, 5)
+
+            top_tracks = [{'name': s['title'], 'artist': s['artist'], 'album': s['album'], 'plays': s['plays'],
+                           'first_played': s['first_played'], 'last_played': s['last_played']}
+                          for s in songs[:10]]
 
             # Discoveries: artists whose FIRST EVER play falls inside the
             # window. The comparison is against ALL of history, not against the
@@ -9381,20 +9388,18 @@ class MusicDatabase:
             # year is a rediscovery, not a discovery, and calling it one would
             # be the single most obviously wrong number on the page.
             cursor.execute(f"""
-                SELECT artist, first_play, plays FROM (
-                    SELECT artist,
-                           MIN(date(played_at, 'localtime')) AS first_play,
-                           COUNT(*) AS plays
-                    FROM listening_history
-                    WHERE artist IS NOT NULL AND artist != '' AND {scope}
-                    GROUP BY LOWER(artist)
-                )
-                WHERE first_play >= ? AND first_play <= ?
-                ORDER BY plays DESC
-                LIMIT 12
-            """, span)
-            discoveries = [{'name': r[0], 'first_played': r[1], 'plays': r[2]}
-                           for r in cursor.fetchall()]
+                SELECT artist, MIN(date(played_at, 'localtime')) AS first_play, COUNT(*) AS plays
+                FROM listening_history
+                WHERE artist IS NOT NULL AND artist != '' AND {scope}
+                GROUP BY artist
+            """)
+            ever = cursor.fetchall()
+            met = Tally(people_of(self, conn, (r[0] for r in ever)))
+            for line, first_play, a_plays in ever:
+                met.add(line, a_plays, first_play)
+            discoveries = [{'name': name, 'first_played': met.first[key], 'plays': a_plays}
+                           for key, name, a_plays in met.top()
+                           if start_date <= met.first.get(key, '') <= end_date][:12]
 
             cursor.execute(f"""
                 SELECT date(played_at, 'localtime') AS d, COUNT(*) AS plays
@@ -9444,12 +9449,15 @@ class MusicDatabase:
                     SELECT artist, COUNT(*) AS plays FROM listening_history
                     WHERE date(played_at, 'localtime') = ? AND {scope}
                       AND artist IS NOT NULL AND artist != ''
-                    GROUP BY LOWER(artist) ORDER BY plays DESC, LOWER(artist) LIMIT 1
+                    GROUP BY artist
                 """, (peak[0],))
-                leader = cursor.fetchone()
+                that_day = Tally(people)
+                for line, a_plays in cursor.fetchall():
+                    that_day.add(line, a_plays)
+                leader = next(iter(that_day.top(1)), None)
                 peak_day = {'date': peak[0], 'plays': peak[1],
                             'minutes': next((d['minutes'] for d in days if d['date'] == peak[0]), 0),
-                            'top_artist': leader[0] if leader else None}
+                            'top_artist': leader[1] if leader else None}
 
             # genres come from the library's artists, so only plays of tracks
             # the library knows count; the share is of those plays
@@ -9572,17 +9580,17 @@ class MusicDatabase:
         try:
             conn = self._get_connection()
             rows = conn.execute(f"""
-                SELECT title, artist, album, COUNT(*) AS plays, MAX(lib2_track_id),
-                       MAX(duration_ms)
+                SELECT title, artist, album, COUNT(*) AS plays, lib2_track_id,
+                       NULL, NULL, MAX(duration_ms)
                 FROM listening_history
                 WHERE date(played_at, 'localtime') >= ? AND date(played_at, 'localtime') <= ?
                   AND {scope} AND title IS NOT NULL AND title != ''
                   AND artist IS NOT NULL AND artist != ''
-                GROUP BY LOWER(title), LOWER(artist)
-                ORDER BY plays DESC, LOWER(artist), LOWER(title) LIMIT ?
-            """, (*span, int(limit))).fetchall()
-            return [{'title': r[0], 'artist': r[1], 'album': r[2], 'plays': r[3],
-                     'lib2_track_id': r[4], 'duration_ms': r[5] or 0} for r in rows]
+                GROUP BY title, artist, lib2_track_id
+            """, span).fetchall()
+            return [{'title': s['title'], 'artist': s['artist'], 'album': s['album'], 'plays': s['plays'],
+                     'lib2_track_id': s['lib2_track_id'], 'duration_ms': s['duration_ms'] or 0}
+                    for s in self._songs_once(conn, rows, int(limit))]
         except Exception as e:
             logger.error(f"Error reading the year's top tracks: {e}")
             return []

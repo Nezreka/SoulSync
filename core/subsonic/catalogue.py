@@ -243,9 +243,11 @@ def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
             f" artist_name=COALESCE(CASE WHEN excluded.artist_name IN ({_NO_NAMES_SQL}) THEN NULL "
             "  ELSE excluded.artist_name END, subsonic_catalogue.artist_name), "
             " artist_provider_id=COALESCE(excluded.artist_provider_id, subsonic_catalogue.artist_provider_id), "
-            " image_url=COALESCE(excluded.image_url, subsonic_catalogue.image_url), "
-            " release_date=COALESCE(excluded.release_date, subsonic_catalogue.release_date), "
-            " release_type=COALESCE(excluded.release_type, subsonic_catalogue.release_type), "
+            # a search says "" where it doesn't know: that never wipes what
+            # the artist's page stored (#3122)
+            " image_url=COALESCE(NULLIF(excluded.image_url, ''), subsonic_catalogue.image_url), "
+            " release_date=COALESCE(NULLIF(excluded.release_date, ''), subsonic_catalogue.release_date), "
+            " release_type=COALESCE(NULLIF(excluded.release_type, ''), subsonic_catalogue.release_type), "
             " track_count=COALESCE(excluded.track_count, subsonic_catalogue.track_count), "
             # a search's count stands in until the artist's page counts them
             " album_count=COALESCE(subsonic_catalogue.album_count, excluded.album_count)",
@@ -564,6 +566,18 @@ def top_tracks(artist_row: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
     too (#2754). a raw deezer dict (artist{}, cover_*, duration) still reads"""
     raw = _cached(("top", str(artist_row["provider_id"]), limit),
                   lambda: _client().get_artist_top_tracks(str(artist_row["provider_id"]), limit=limit), [])
+    return _songs(artist_row, raw)
+
+
+def radio_tracks(artist_row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """deezer's radio for an artist, theirs and songs by artists like them, in
+    top_tracks' shape (#3125)"""
+    pid = str(artist_row["provider_id"])
+    raw = _cached(("radio", pid, 0), lambda: _client().get_artist_radio(pid), [])
+    return _songs(artist_row, raw)
+
+
+def _songs(artist_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]]:
     out = []
     for t in raw or []:
         if not isinstance(t, dict):
@@ -752,6 +766,19 @@ def artist_by_album_id(db, album_provider_id: Any, budget: Optional[Budget] = No
     artist = (raw or {}).get("artist") if isinstance(raw, dict) else None
     facts = _artist_facts(artist) if isinstance(artist, dict) else None
     return _remember(db, "artist", facts["provider_id"], **facts) if facts else None
+
+
+def with_date(db, row: Dict[str, Any], budget: Optional[Budget] = None) -> Dict[str, Any]:
+    """an album row with its release date: one a search found has none, the
+    album's own page does (#3122). asked once, then the row has it"""
+    if row.get("release_date"):
+        return row
+    pid = str(row["provider_id"])
+    raw = _cached(("album-raw", pid, 0), lambda: _client().get_album_raw(pid), None, budget)
+    facts = _album_facts(raw) if isinstance(raw, dict) else None
+    if not facts or not facts.get("release_date") or str(facts["provider_id"]) != pid:
+        return row
+    return _remember(db, "album", pid, **facts)
 
 
 def _names_close(a: str, b: str) -> bool:
