@@ -235,6 +235,47 @@ People without an account can come too. As the host, open the party and press **
 `
         },
         {
+            id: 'player-collection',
+            title: 'Albums, Artists & Playlists',
+            lede: 'Credits, reviews, favorites, folders, and playlists from a setlist or a drive.',
+            body: `
+## Who made it
+
+Open an album in the player and scroll down: **Credits** names the players, writers, producers and engineers MusicBrainz knows, and what its songs sample or were sampled in. Click a name to see everything that person worked on, the songs and albums you have first. An album MusicBrainz doesn't know yet has no credits.
+
+**Reviews** come from CritiqueBrainz, on albums and artists, with a link to write your own there.
+
+## Favorites
+
+The star on an album or an artist keeps it under **Music › Favorites**, also when it isn't in your library. Each profile has its own. It's the same star a music app like Symfonium or Feishin sets, so either place shows it. A favorite is only a mark: nothing gets downloaded for it.
+
+## Coming soon and other editions
+
+- An artist's page shows what's announced but not out yet, with the days to go. **Get it when it's out** puts it on your wishlist, or asks an admin if your profile has to
+- An album that also exists as a deluxe, an anniversary or another edition shows them as a pick on its page, each saying whether it's in your library
+
+## Playlist folders
+
+**New folder** on the player's Playlists page makes one. Drag a playlist onto it, or use **Move to a folder** in its menu. Folders go in folders, and everyone has their own. Deleting a folder keeps the playlists in it.
+
+## A setlist as a playlist
+
+Copy the address of a show on [setlist.fm](https://www.setlist.fm) and paste it into **Playlists › Add by link**, or into the search field. You see the songs first, and **Make the playlist** makes it, in the order they were played. The address of an artist gives you every song of the tour they're on now, and it's read again whenever your playlists refresh.
+
+An admin adds a free setlist.fm key once, in **Settings › Connections › Concerts**.
+
+## A playlist for a drive
+
+In Google Maps, set up driving directions, press **Share** and copy the link. Paste it the same way. You get music by artists who come from the towns along the road, about where you pass them, and it lasts as long as the drive.
+
+It needs no key. The route is worked out by OpenStreetMap's services, so they see where you start and end. SoulSync doesn't keep the link or an address, and the playlist's name has the towns only.
+
+## Open in Picard
+
+For admins: the menu of an album or a song has **Open in Picard**. With MusicBrainz Picard running on the server's computer it opens there right away. For a Picard on another computer you get links it understands.
+`
+        },
+        {
             id: 'player-levelling',
             title: 'Volume Levelling',
             lede: 'Every song at the same loudness, without flattening albums.',
