@@ -282,6 +282,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Watch an endless song**: the **Endless ring** draws the song as a circle, with an arc for every place it can jump to. It lights up as it plays, you see the next jump coming, and a tap on the ring goes there. Pick it with the other visuals while Endless song is on.
 - **Who made it**: an album's page names its performers, writers, producers and engineers from MusicBrainz, what its songs sample and who sampled them. Click a name to see everything they worked on, your own songs and albums first.
 - **What people wrote**: reviews of an album or artist from CritiqueBrainz on their pages, with a link to write your own.
+- **Explore**: cities, record labels, producers, years and the artists around one you play, closest to your taste first. Every card opens as a mix. What's close is worked out on your own server.
 - **Favorites**: a star on any album or artist, in your library or not, and a **Favorites** tab on the Music page. It's the same star your music apps set, and it's yours alone.
 - **Coming soon**: an artist's page counts down to releases that are announced but not out, and one click has SoulSync get them on release day. The release calendar can do that for them too.
 - **Other editions** of an album are a pick on its page: the standard one, the deluxe, the anniversary reissue, each saying whether you have it.

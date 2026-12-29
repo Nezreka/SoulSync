@@ -56,6 +56,14 @@
 - **watch an endless song.** a ring shows every place it can jump to, and lights up as it goes round.
 - **open in picard** from an album or a song, for admins.
 
+## explore (#3120)
+
+- **somewhere else to go.** the music page has an explore tab: cities, record labels, producers, movements, years, and the artists around one you play. what's close to you comes first, then a step away, then new ground.
+- **every card plays.** it opens as a mix with your songs, and the best known ones by artists you don't have.
+- **it's worked out at home.** a map of 73,000 artists, drawn from listenbrainz's public domain statistics, comes down once a month (5 mb). nothing about what you play is sent anywhere.
+- **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
+- **a page with no genres or label** shows what metasync knows, marked as such.
+
 ## films and shows start in your language
 
 - **english, until you pick another one** (settings > you > languages). the player took the first track in the file, so a film with a dub in front of the english one started dubbed. commentary tracks are passed over.
@@ -169,6 +177,8 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
+- **hidden gems** no longer keep the first visitor after a restart waiting. on 1.2 million files that was 35 to 48 seconds, thanks @SeadogsBooty (#2816).
+- **the release calendar** reads one list a day instead of asking musicbrainz artist by artist. for 5,800 artists that's 1 request, not 146 or more (#3120).
 - **playlists on the web** only redraw the row that changed (#3102), and a cover that several devices ask for at once is made once.
 
 **the guide and music channels**

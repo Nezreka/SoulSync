@@ -712,9 +712,10 @@ def lead_artist(credit: Any) -> str:
     """the first name of a credit, however it's joined: your library writes
     "A; B", a source "A, B", "A & B" or "A feat. B" (#3117, #3137). only for
     comparing two credits, both cut the same way: "Earth, Wind & Fire" is
-    "Earth" on both sides and still finds itself"""
+    "Earth" on both sides and still finds itself. an & with no space on a side
+    is part of the name: "AT&T" is nobody called "AT" (#3139)"""
     from core.matching.artist_credit import tokens
-    return next(iter(tokens(credit)[0]), "")
+    return next(iter(tokens(re.sub(r"(?<=\S)&|&(?=\S)", "\ue000", str(credit or "")))[0]), "")
 
 
 class _Seen:

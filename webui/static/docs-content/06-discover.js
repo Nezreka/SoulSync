@@ -172,7 +172,7 @@ The Blocked Artists window (the Blocked artists button at the top of Discover) a
 
 Each release says where it stands: **Owned**, **Wanted** (it's monitored, so the wishlist gets it, on release day for one that isn't out yet), **Upcoming** or **Missing** (out, and you don't have it). Open one for its cover, date and artist; **Get it when it's out** (or **Want it** for one already out) wants it from there, and **Don't want it** takes that back.
 
-The releases come from your library's catalogue (every library artist's discography) and from MusicBrainz, which is asked once a day about your artists for anything announced or just out, 90 days either way. Opening the calendar starts that day's check when the last one is a day old, and **Check now** asks straight away. Only your artists' MusicBrainz ids are sent. A release only MusicBrainz knows so far links to MusicBrainz; your library adds it when the artist's discography refreshes, and it can be wanted from there.
+The releases come from your library's catalogue (every library artist's discography) and from ListenBrainz's list of everything announced or just out, 90 days either way. That list is read once a day in one go, so nothing about your artists is sent for it. Once a week MusicBrainz is asked about your artists too, for the few the list leaves out; only their MusicBrainz ids are sent. Opening the calendar starts that day's check when the last one is a day old, and **Check now** asks straight away. A release your library doesn't list yet links to MusicBrainz; your library adds it when the artist's discography refreshes, and it can be wanted from there.
 
 ## Genre Explorer
 

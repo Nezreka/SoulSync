@@ -336,7 +336,7 @@ def test_every_player_route_declares_its_access():
            or "/eq-curves" in r.rule or r.rule.endswith("/headphones")
            or "/player/skins" in r.rule]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
-    discover = [r for r in rules if "/discover-playlists" in r.rule]
+    discover = [r for r in rules if "/discover-playlists" in r.rule or "/player/explore" in r.rule]
     playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track") or "/music/favorites" in r.rule
                                                                   or r.rule.endswith("/more"))]
     year = [r for r in rules if "/player/year" in r.rule]
@@ -349,7 +349,7 @@ def test_every_player_route_declares_its_access():
     # playlists includes folders (3) and the favorites of the music side (3, #3114)
     assert len(own) == 89 and len(library) == 17 and len(music) == 2 and len(playlists) == 16
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
-    assert len(discover) == 3
+    assert len(discover) == 5       # and explore's two (#3120)
     for rule in discover:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.discover"), rule.rule
     for rule in music:
