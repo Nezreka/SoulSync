@@ -60,6 +60,9 @@ SAMPLE_SECONDS = 2.0
 # under which it may resume once it has stayed there RESUME_AFTER seconds
 PAUSE_AT = {HEAVY: 55.0, MEDIUM: 80.0}
 RESUME_UNDER = {HEAVY: 35.0, MEDIUM: 60.0}
+# Linux cgroup CPU PSI (some avg10 %) thresholds: complements coarse CPU%
+CPU_PSI_PAUSE_AT = {HEAVY: 25.0, MEDIUM: 50.0}
+CPU_PSI_RESUME_UNDER = {HEAVY: 12.0, MEDIUM: 30.0}
 RESUME_AFTER = 20.0
 STALL_HOLD = 120.0        # a reported stall keeps heavy work off this long
 MIN_FREE_MEMORY = 0.08    # share of ram that must stay free for heavy work
@@ -87,6 +90,7 @@ class Pressure:
     stalled_at: float = 0.0       # last stall a player reported
     stall_kind: str = "player"    # who reported it: "player" or "game"
     games: int = 0                # game sessions streaming from this server
+    cpu_psi_some_avg10: float = 0.0  # Linux cgroup CPU PSI some avg10 (%)
     holders: List[str] = field(default_factory=list)  # scans / syncs holding the db
 
     @property
@@ -96,6 +100,7 @@ class Pressure:
     def as_dict(self) -> Dict[str, Any]:
         return {"cpu": round(self.cpu, 1), "background_cpu": round(self.background_cpu, 1),
                 "foreground_cpu": round(self.foreground_cpu, 1),
+                "cpu_psi_some_avg10": round(self.cpu_psi_some_avg10, 2),
                 "free_memory": round(self.free_memory, 3), "playing": self.playing,
                 "transcodes": self.transcodes, "cpu_transcodes": self.cpu_transcodes,
                 "stalled_ago": (round(self.at - self.stalled_at) if self.stalled_at else None),
@@ -127,6 +132,13 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
         p.background_cpu = min(p.cpu, used / cores)
     except Exception as exc:  # noqa: BLE001 - no psutil: streams and holds still count
         logger.debug("machine sample failed: %s", exc)
+    try:
+        from core.background_work.cpu_psi import read_cpu_psi
+        psi = read_cpu_psi()
+        if psi is not None:
+            p.cpu_psi_some_avg10 = psi.some_avg10
+    except Exception as exc:  # noqa: BLE001 - non-Linux or unavailable PSI
+        logger.debug("cpu psi read failed: %s", exc)
     try:
         from core.player import presence
         p.playing = sum(1 for s in presence.everyone() if getattr(s, "playing", True))
@@ -348,7 +360,7 @@ class Governor:
                 return "a stream is being converted on the CPU"
             if p.free_memory < MIN_FREE_MEMORY:
                 return LOW_MEMORY
-        if p.foreground_cpu >= PAUSE_AT[cost]:
+        if p.foreground_cpu >= PAUSE_AT[cost] or p.cpu_psi_some_avg10 >= CPU_PSI_PAUSE_AT[cost]:
             return "the server is busy" if not p.playing else "streams need the CPU"
         return None
 
@@ -379,7 +391,8 @@ class Governor:
                     # frozen for hours on a server that never got quiet (#2630)
                     cpu_pause = was in _CPU_REASONS
                     limit = RESUME_UNDER[cost] if cpu_pause else PAUSE_AT[cost]
-                    if p.foreground_cpu < limit:
+                    psi_limit = CPU_PSI_RESUME_UNDER[cost] if cpu_pause else CPU_PSI_PAUSE_AT[cost]
+                    if p.foreground_cpu < limit and p.cpu_psi_some_avg10 < psi_limit:
                         self._room_since[cost] = self._room_since[cost] or now
                         if now - self._room_since[cost] >= RESUME_AFTER:
                             self._paused[cost] = None
