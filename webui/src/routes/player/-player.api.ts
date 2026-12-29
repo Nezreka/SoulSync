@@ -350,6 +350,8 @@ export interface PlaylistSummary {
   shared_by?: string | null;
   /** why its service won't hand it over any more */
   source_problem?: SourceProblem | null;
+  /** its songs stay out of the library until one is added */
+  kept_apart?: boolean;
   /** you pinned it: it leads your lists */
   pinned?: boolean;
   /** its place among the pinned ones, or in the order you dragged; null: none yet */
@@ -377,6 +379,8 @@ export interface PlaylistSong {
   unplayable?: 'explicit' | 'missing' | null;
   /** it isn't here and plays from this friend (core/friends/merged.py) */
   friend?: { id: number; name: string; song: number; album_id: number };
+  /** it plays from this server and is kept out of the library (core/playlists/apart.py) */
+  apart?: number;
 }
 
 export interface PlaylistDetail extends PlaylistSummary {

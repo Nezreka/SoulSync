@@ -46,6 +46,7 @@ database/*.db
 database/*.db-shm
 database/*.db-wal
 database/plugins/
+database/_flows/
 config/config.json
 !config/config.example.json
 downloads/*

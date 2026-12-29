@@ -209,6 +209,7 @@ describe('the mix card', () => {
       'download',
       'recipe-refresh:7',
       'recipe-follow:7',
+      'recipe-try:7',
       'recipe-keep:7',
       'recipe-edit:7',
     ]);
@@ -248,6 +249,7 @@ describe('the mix card', () => {
     expect(recipeVerb('recipe-edit:12')).toEqual(['recipe-edit', 12]);
     expect(recipeVerb('recipe-open:31')).toEqual(['recipe-open', 31]);
     expect(recipeVerb('recipe-follow:7')).toEqual(['recipe-follow', 7]);
+    expect(recipeVerb('recipe-try:7')).toEqual(['recipe-try', 7]);
     expect(recipeVerb('recipe-unfollow:7')).toEqual(['recipe-unfollow', 7]);
     expect(recipeVerb('recipe-drop:7')).toBeNull();
     expect(recipeVerb('sync')).toBeNull();

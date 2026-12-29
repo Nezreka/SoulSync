@@ -880,6 +880,7 @@
       "noTracksAvailable": "No tracks available yet",
       "noTracksForDecade": "No tracks available for this decade",
       "nowAPlaylist": "{{title}} is a playlist now, and renews with the mix",
+      "nowAPlaylistApart": "{{title}} is a playlist now. Its songs stay out of your library",
       "onYourWatchlist": "On your watchlist",
       "openReleaseKind": "Open {{kind}}",
       "pickedFromLibrary": "Picked from your library",
@@ -1028,6 +1029,8 @@
     "recipes": {
       "actionDownload": "Download",
       "actionFollow": "Keep as a playlist",
+      "actionTry": "Playlist outside the library",
+      "actionTryTitle": "A playlist that renews with the mix. Its downloads stay out of your library until you like or add a song",
       "actionKeep": "Save just these songs",
       "actionNewTracks": "New tracks",
       "actionOpenPlaylist": "Open its playlist",

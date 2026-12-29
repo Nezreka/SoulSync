@@ -578,15 +578,15 @@ def _candidates(conn, friends: List[Mapping[str, Any]], songs: List[Mapping[str,
 
 
 def _fitting(rows: Iterable[Any], friends: List[Mapping[str, Any]], song: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    from core.library2.same_songs import NEAR_MS
+    from core.library2.same_songs import NEAR_MS, credits
     from core.text.title_match import another_version
     title = str(song.get("title") or "")
-    artist = _names(str(song.get("artist") or ""))
+    artist = credits(str(song.get("artist") or ""))
     wanted, album = int(song.get("duration_ms") or 0), title_key(song.get("album"))
     names = {int(f["id"]): f for f in friends}
     fits = []
     for r in rows:
-        if another_version(title, r[2]) or not artist & _names(r[3], r[4]):
+        if another_version(title, r[2]) or not artist & credits(r[3], r[4]):
             continue
         same_album = bool(album) and album == title_key(r[5])
         off = abs(wanted - int(r[8] or 0)) if wanted and r[8] else None
@@ -601,13 +601,6 @@ def _fitting(rows: Iterable[Any], friends: List[Mapping[str, Any]], song: Mappin
 
 def find(conn, friends: List[Mapping[str, Any]], song: Mapping[str, Any], *, clean: bool = False) -> Optional[Dict[str, Any]]:
     return next(iter(candidates(conn, friends, song, clean=clean)), None)
-
-
-def _names(*credits: str) -> set:
-    """who is named, the whole credit and each of its artists"""
-    from core.matching.artist_credit import sure_parts
-    from core.text.normalize import credit_name_key
-    return {credit_name_key(n) for c in credits if c for n in (c, *sure_parts(c))} - {""}
 
 
 def drop(db, friend_id: int, song_id: int) -> None:

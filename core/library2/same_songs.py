@@ -8,7 +8,7 @@ the same length. ids aren't asked for: half of a library doesn't have any.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Mapping, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Set, Tuple
 
 from core.text.normalize import artist_name_key
 from core.text.title_match import another_version
@@ -21,6 +21,28 @@ _ANYONE = frozenset({"", "various artists", "various", "va", "unknown artist", "
 def title_key(title: Any) -> str:
     from core.friends.shelf import title_key as key
     return key(title)
+
+
+def credits(*names: str) -> Set[str]:
+    """who is named: the whole credit and each of its artists"""
+    from core.matching.artist_credit import sure_parts
+    from core.text.normalize import credit_name_key
+    return {credit_name_key(n) for c in names if c for n in (c, *sure_parts(c))} - {""}
+
+
+def alike(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """two songs by their names ({title, artist, album, duration_ms}): no other
+    version, an artist in common, and about as long"""
+    if title_key(a.get("title")) != title_key(b.get("title")) or not title_key(a.get("title")):
+        return False
+    if another_version(str(a.get("title") or ""), str(b.get("title") or "")):
+        return False
+    if not credits(str(a.get("artist") or "")) & credits(str(b.get("artist") or "")):
+        return False
+    album = title_key(a.get("album"))
+    long, wide = int(a.get("duration_ms") or 0), int(b.get("duration_ms") or 0)
+    allowed = 15_000 if album and album == title_key(b.get("album")) else NEAR_MS * 2
+    return not (long and wide) or abs(long - wide) <= allowed
 
 
 def same_song(title: Any, album_key: str, ms: Any, theirs: Mapping[str, Any]) -> bool:
@@ -64,4 +86,4 @@ def owned_among(conn, songs: Iterable[Mapping[str, Any]]) -> Dict[int, int]:
     return found
 
 
-__all__ = ["owned_among", "same_song", "NEAR_MS"]
+__all__ = ["owned_among", "same_song", "alike", "credits", "NEAR_MS"]

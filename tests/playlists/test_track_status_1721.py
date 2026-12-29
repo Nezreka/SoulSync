@@ -89,4 +89,4 @@ def test_garbage_extra_data_is_unchecked_not_a_crash():
 def test_counts_cover_every_status():
     counts = ts.status_counts([ts.IN_LIBRARY, ts.IN_LIBRARY, ts.NEEDS_MATCH, "bogus"])
     assert counts == {ts.IN_LIBRARY: 2, ts.WISHLISTED: 0, ts.NEEDS_MATCH: 1,
-                      ts.MISSING: 0, ts.UNCHECKED: 0}
+                      ts.MISSING: 0, ts.UNCHECKED: 0, ts.APART: 0}

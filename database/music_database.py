@@ -2154,6 +2154,7 @@ class MusicDatabase:
             self._add_mirrored_playlist_quality_profile_column(cursor)
             self._add_mirrored_playlist_rotating_column(cursor)
             self._add_plugin_tables(cursor)
+            self._add_apart_songs(cursor)
             self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
             self._add_mirrored_playlist_source_skipped_column(cursor)
@@ -3690,6 +3691,14 @@ class MusicDatabase:
         """installed plugins and their settings (core/plugins/store.py)"""
         from core.plugins.store import ensure_tables
         ensure_tables(cursor)
+
+    def _add_apart_songs(self, cursor):
+        """a playlist kept out of the library until a song is saved (#3121)"""
+        try:
+            from core.playlists import apart
+            apart.ensure_tables(cursor)
+        except Exception as e:
+            logger.error(f"Error adding the songs kept out of the library: {e}")
 
     def _add_mirrored_playlist_rotating_column(self, cursor):
         """Rotating playlists (#2039). a rotating playlist's downloads are
@@ -18192,6 +18201,17 @@ class MusicDatabase:
                     logger.info("Skipping wishlist add for profile %s: %s", profile_id, _refused)
                     return self._wishlist_outcome("rejected", spotify_track_data.get('id'), reason=_refused)
 
+            # for a playlist that is kept out of the library: the wish says so,
+            # and a song it has already is no wish (core/playlists/apart.py)
+            from core.playlists import apart as _apart
+            source_info = _apart.without_mark(source_info) if _apart.is_apart(source_info) else source_info
+            _apart_for = _apart.of_a_wish(self, profile_id, source_info)
+            if _apart_for is not None:
+                if _apart.kept(self, profile_id, spotify_track_data):
+                    return self._wishlist_outcome("satisfied", spotify_track_data.get('id'),
+                                                  reason="kept out of the library")
+                source_info = {**_apart.without_mark(source_info), _apart.ON: _apart_for}
+
             with self._get_connection() as conn:
                 cursor = conn.cursor()
 
@@ -18361,6 +18381,19 @@ class MusicDatabase:
                     conn.execute('RELEASE wl_intent')
                     conn.commit()
                     notify_changes()
+                    _apart.wished(self, profile_id, spotify_track_data, source_info)
+
+                def keep_the_other(row_id):
+                    # the same song wished for twice: the wish for the library is
+                    # the one that counts, whichever came first
+                    stored = cursor.execute("SELECT source_info FROM wishlist_tracks WHERE id=?", (row_id,)).fetchone()
+                    before = _apart.is_apart(stored[0] if stored else None)
+                    if _apart_for is not None and not before:
+                        return True
+                    if _apart_for is None and before:
+                        cursor.execute("UPDATE wishlist_tracks SET source_info=?, source_type=? WHERE id=?",
+                                       (source_json, source_type, row_id))
+                    return False
 
                 if not allow_duplicates:
                     cursor.execute("""
@@ -18396,6 +18429,9 @@ class MusicDatabase:
                             # Case-insensitive comparison of track name and primary artist
                             if (existing_name.lower() == track_name.lower() and
                                 existing_artist.lower() == artist_name.lower()):
+                                if keep_the_other(existing['id']):
+                                    return self._wishlist_outcome(
+                                        "skipped", existing['spotify_track_id'], reason="duplicate")
                                 # A caller carrying an explicit Quality Profile
                                 # is authoritative. Refresh the row rather than
                                 # dropping the request as a duplicate.
@@ -18506,6 +18542,8 @@ class MusicDatabase:
                             "WHERE spotify_track_id=? AND profile_id=?", (merged_key, profile_id)).fetchone()
                         insert_track_id, spotify_json = merged_key, existing['spotify_data']
 
+                if existing is not None and keep_the_other(existing['id']):
+                    return self._wishlist_outcome("skipped", insert_track_id, reason="duplicate")
                 if existing is not None:
                     previous_context = cursor.execute("SELECT source_info FROM wishlist_tracks WHERE id=?", (existing['id'],)).fetchone()
                     try:
@@ -29203,6 +29241,7 @@ class MusicDatabase:
         pl = dict(row)
         pl['organize_by_playlist'] = bool(pl.get('organize_by_playlist', 0))
         pl['rotating'] = bool(pl.get('rotating', 0))
+        pl['kept_apart'] = bool(pl.get('kept_apart', 0))
         pl['keep_server_edits'] = bool(pl.get('keep_server_edits', 0))
         pl['allow_uncatalogued'] = bool(pl.get('allow_uncatalogued', 0))
         pl['is_request_list'] = bool(pl.get('is_request_list', 0))
@@ -29553,6 +29592,7 @@ class MusicDatabase:
         keep_removed: Optional[bool] = None,
         keep_server_edits: Optional[bool] = None,
         auto_sync: Optional[bool] = None,
+        kept_apart: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -29622,6 +29662,9 @@ class MusicDatabase:
                 if auto_sync is not None:
                     assignments.append("auto_sync=?")
                     params.append(1 if auto_sync else 0)
+                if kept_apart is not None:
+                    assignments.append("kept_apart=?")
+                    params.append(1 if kept_apart else 0)
 
                 if not assignments:
                     return 'ok'

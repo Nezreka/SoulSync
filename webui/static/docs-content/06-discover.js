@@ -244,9 +244,10 @@ A recipe built from recent listening or the charts alone needs no seeds.
 
 Every renewal is a new mix. Songs from the last four rest, and the artists of the last one wait until the others have had a turn. An artist you haven't played comes in with one of their best known songs, and a live take or a remix only when there's nothing else.
 
-On a mix card: **New tracks** builds it again now, **Edit mix** reopens the recipe, and there are two ways to keep it:
+On a mix card: **New tracks** builds it again now, **Edit mix** reopens the recipe, and there are three ways to keep it:
 
 - **Keep as a playlist**: one playlist that always has the mix's current songs, so it syncs to your server, downloads what's missing and plays in every app. **Stop renewing the playlist** leaves it with the songs it has.
+- **Playlist outside the library**: the same, but what it downloads stays out of your library until you like a song or press **Add to library** on it. A song the mix dropped is deleted a day later.
 - **Save just these songs**: a copy of today's songs that never changes.
 
 > [!TIP]
