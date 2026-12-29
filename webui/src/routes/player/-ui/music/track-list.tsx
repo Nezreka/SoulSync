@@ -30,6 +30,7 @@ import {
   PeopleIcon,
   PlayIcon,
   PlusIcon,
+  TrashIcon,
 } from '../icons';
 import { PlayerLink } from '../kit';
 import { longPress } from '../long-press';
@@ -503,12 +504,19 @@ export function TrackList({
       onRequest: !playable || row.missing ? (row.onMissingAction ?? row.onRequest) : undefined,
       requestLabel: row.requestLabel,
       extraActions: [
-        { label: 'Select', onSelect: () => ticks.toggle(row.key) },
+        { label: 'Select', icon: <CheckIcon />, onSelect: () => ticks.toggle(row.key) },
         ...(onAnotherCopy && id
           ? [{ label: 'Get another copy', onSelect: () => onAnotherCopy(index) }]
           : []),
         ...(onRemove
-          ? [{ label: 'Remove from playlist', onSelect: () => onRemove(index), danger: true }]
+          ? [
+              {
+                label: 'Remove from playlist',
+                icon: <TrashIcon />,
+                onSelect: () => onRemove(index),
+                danger: true,
+              },
+            ]
           : []),
       ],
     };

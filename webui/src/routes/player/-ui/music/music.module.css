@@ -339,6 +339,11 @@
   transform: translateY(-50%);
 }
 
+/* an album's songs lie on a card: the margin is its edge, so in front of the number */
+.albumTrackCard .trackCheck {
+  left: calc(var(--u) * 0.35);
+}
+
 .track:hover .trackCheck,
 .trackCheck:focus-visible,
 .tracks[data-picking='true'] .trackCheck {
