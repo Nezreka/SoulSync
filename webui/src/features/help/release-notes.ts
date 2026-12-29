@@ -119,6 +119,7 @@ export const RELEASES: Release[] = [
       'Tags: guests and names with brackets or a dot between them are read right, thanks to @dchaudhari7177 (#3033, #3038, #3041, #3042), right MusicBrainz IDs stay, thanks to @lucifer-135 (#3032), the BPM is the real one, thanks to @zuromu (#3034), and an album from a scan has its year, thanks to @ds1s1s1 (#3099).',
       'Artist pictures come from the source you put first (#3027, #3062), and audiobook folders can carry the language with $lang and $language (#3098). A slash in a title no longer makes folders, thanks to @DaniilPak (#3004).',
       "Charts for the whole world or one style of music (#3044), and a decade's card says how many songs its mix opens with (#3061).",
+      "The chat shows everybody's face again, yours too: in the messages, the member list, on their card and in the @ list.",
       'Stats: a play counts once, also when Plex scrobbles it too, 7 days is seven whole days (#3065), and Recently Played has its covers.',
       'Stats: a song by several people counts for each of them, a song heard through two sources is one song, and plays from before you had a song are linked to it later (#3119).',
       "Music apps: starting a song you don't own no longer puts it on the Wishlist (#3115), it goes on after a pause (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118).",

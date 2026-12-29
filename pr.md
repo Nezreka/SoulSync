@@ -217,6 +217,7 @@
 - **the diagnostics file** hides where you live, your account names and open sign-in links. it gets posted in public.
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
 - **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, tools, automations and sample studio pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153). the job list on tools fits a phone now: names don't break or run under the switch.
+- **the chat shows everybody's face again.** the rebuilt page only knew somebody's picture while one of their messages was on screen. yours comes from your settings now, others keep theirs once seen, also in the member list, on their card and in the @ list.
 
 ## speed and memory
 

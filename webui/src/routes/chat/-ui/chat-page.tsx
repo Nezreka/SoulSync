@@ -38,6 +38,8 @@ import { offerFiles, offerFrom, offerPayload, type ShareOffer } from '../-chat.s
 import {
   avatarsFrom,
   CHAN_MUTED_KEY,
+  FACES_KEY,
+  facesToKeep,
   HIDDEN_DMS_KEY,
   quietUnread,
   visibleConvos,
@@ -318,16 +320,26 @@ export function ChatView(props: {
     }),
     [listsVersion],
   );
-  // faces for the social lists: chat.js's cache of who wore what, then this room
+  // everybody's face, for the lines, the member list and the social lists
+  const [pickedFace, setPickedFace] = useState<number | null>(null);
+  const myFace = pickedFace ?? state.status?.avatar;
   const avatars = useMemo(() => {
     let cached: Record<string, unknown> = {};
     try {
-      cached = JSON.parse(store.get('chat_avatar_cache') ?? '{}') as Record<string, unknown>;
+      cached = JSON.parse(store.get(FACES_KEY) ?? '{}') as Record<string, unknown>;
     } catch {
       /* a bad cache is no faces, not a broken page */
     }
-    return avatarsFrom(state.msgs, cached && typeof cached === 'object' ? cached : {});
-  }, [state.msgs]);
+    return avatarsFrom(
+      [...state.msgs, ...state.pmMsgs],
+      cached && typeof cached === 'object' ? cached : {},
+      { events: state.protocol, self: selfName, mine: myFace },
+    );
+  }, [state.msgs, state.pmMsgs, state.protocol, selfName, myFace]);
+  useEffect(() => {
+    const keep = facesToKeep(avatars);
+    if (keep !== store.get(FACES_KEY)) store.set(FACES_KEY, keep);
+  }, [avatars]);
 
   const fold = useMemo(() => applyEdits(list), [list]);
   const view = useMemo(
@@ -910,6 +922,7 @@ export function ChatView(props: {
       {cardUser ? (
         <ChatUserCard
           name={cardUser}
+          avatar={avatars[cardUser]}
           selfName={selfName}
           api={props.options?.api}
           onClose={() => setCardUser(null)}
@@ -976,7 +989,10 @@ export function ChatView(props: {
           api={props.options?.api}
           onClose={closeSettings}
           onSaved={(home) => void actions.afterSettings(home)}
-          onAvatar={(id) => void actions.sendProtocol(id ? { k: 'hello', av: id } : { k: 'hello' })}
+          onAvatar={(id) => {
+            setPickedFace(id);
+            void actions.sendProtocol(id ? { k: 'hello', av: id } : { k: 'hello' });
+          }}
           onNowPlayingOff={() => void actions.sendProtocol({ k: 'np.set' })}
         />
       ) : null}
@@ -1711,6 +1727,7 @@ export function ChatView(props: {
                       : 'Sends in SoulSync format'
                 }
                 users={state.users}
+                avatars={avatars}
                 selfName={selfName}
                 replyTo={state.replyTo}
                 editing={state.editing}

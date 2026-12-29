@@ -1693,6 +1693,10 @@ def create_blueprint() -> Blueprint:
             "is_admin": bool(getattr(g, "is_admin", True)),   # shows the settings cog
             # our slskd account name — the page needs it for @mention highlights
             "username": _self_username(client) if client is not None else "",
+            # our own face and flair: the page draws and sends both, also in a
+            # browser where nobody ever opened the settings
+            "avatar": int(_config_get("soulseek.chat_avatar", 0) or 0) if _config_get else 0,
+            "badge": str(_config_get("soulseek.chat_badge", "") or "") if _config_get else "",
         })
 
     @bp.route("/api/chat/room", methods=["GET"])
