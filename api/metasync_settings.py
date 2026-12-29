@@ -461,6 +461,89 @@ def get_metasync_status():
     return jsonify({"success": True, "connected": True, "status": payload})
 
 
+# ---------------------------------------------------------------------------
+# Hear (song identification): SoulSync's switches, and the node's
+# answering switch read and set through the node. Compute and the
+# network ask are this server's own settings (hear.*); answering lives
+# on the node, because the node is what answers, so it is read from
+# /local/hear/status and written through /local/hear/config. Storage:
+# the estimate is this library's track count at the planning figure
+# (~200 KB a track, blob + index, from the fp v1 battery); the actual
+# usage is the node's own count from its status.
+# ---------------------------------------------------------------------------
+
+HEAR_EST_BYTES_PER_TRACK = 200 * 1024
+
+
+def _hear_view():
+    from core.hear import client as hear_client
+    cfg = _cfg()
+    compute = cfg.get("hear.compute_enabled", None)
+    if compute is None:
+        compute = hear_client.configured(cfg)
+    network_ask = cfg.get("hear.network_ask_enabled", False)
+    view = {
+        "success": True,
+        "compute_enabled": str(compute).lower() not in ("0", "false", "off", "no", "")
+        if isinstance(compute, str) else bool(compute),
+        "network_ask_enabled": str(network_ask).lower() not in ("0", "false", "off", "no", "")
+        if isinstance(network_ask, str) else bool(network_ask),
+        "node_configured": hear_client.configured(cfg),
+        "answering_enabled": None,
+        "node_status": None,
+        "estimated_bytes": None,
+    }
+    return view
+
+
+def _hear_library_count():
+    try:
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM lib2_track_files WHERE COALESCE(is_primary, 1) = 1 "
+                "AND COALESCE(import_status, 'imported') = 'imported' "
+                "AND COALESCE(file_state, 'active') NOT IN ('deleted', 'missing_confirmed', 'missing_suspected')"
+            ).fetchone()[0])
+    except Exception:  # noqa: BLE001 - the estimate is a nicety
+        return None
+
+
+@bp.route("/api/metasync/hear", methods=["GET"])
+@admin_only
+def get_hear_settings():
+    from core.hear import client as hear_client
+    view = _hear_view()
+    count = _hear_library_count()
+    if count is not None:
+        view["estimated_bytes"] = count * HEAR_EST_BYTES_PER_TRACK
+        view["library_tracks"] = count
+    if view["node_configured"]:
+        ok, answer = hear_client.node_status(_cfg())
+        if ok:
+            view["node_status"] = answer
+            view["answering_enabled"] = answer.get("answering_enabled")
+    return jsonify(view)
+
+
+@bp.route("/api/metasync/hear", methods=["PUT"])
+@admin_only
+def put_hear_settings():
+    from core.hear import client as hear_client
+    body = request.get_json(silent=True) or {}
+    cfg = _cfg()
+    if "compute_enabled" in body:
+        cfg.set("hear.compute_enabled", bool(body["compute_enabled"]))
+    if "network_ask_enabled" in body:
+        cfg.set("hear.network_ask_enabled", bool(body["network_ask_enabled"]))
+    if "answering_enabled" in body:
+        ok, answer = hear_client.node_config(cfg, answering_enabled=bool(body["answering_enabled"]))
+        if not ok:
+            return jsonify({"success": False,
+                            "error": answer.get("error") or "MetaSync did not take the change."}), 200
+    return get_hear_settings()
+
+
 @bp.route("/api/metasync/disconnect", methods=["POST"])
 @admin_only
 def post_disconnect():

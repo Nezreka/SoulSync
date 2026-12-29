@@ -465,6 +465,10 @@ OPTED_IN = {
     "hls_vod_api.hls_start": A.PLAYBACK,
     "hls_vod_api.hls_serve_file": A.PLAYBACK,
     "hls_vod_api.hls_stop": A.PLAYBACK,
+    # Hear: the app streams a capture to its own server to be identified
+    "hear_routes.start_session": A.PLAYBACK,
+    "hear_routes.add_chunk": A.PLAYBACK,
+    "hear_routes.get_session": A.PLAYBACK,
     "media_analysis_api.get_track_analysis": A.PLAYBACK,
     "media_analysis_api.get_similar_tracks": A.PLAYBACK,
     "media_analysis_api.get_sonic_adventure": A.PLAYBACK,

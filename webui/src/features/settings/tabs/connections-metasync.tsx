@@ -16,7 +16,18 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { SettingsTabProps } from '../host';
 
-import { Btn, Card, DangerRow, FieldNote, More, Note, Row, StatusWords, TextField } from '../ui';
+import {
+  Btn,
+  Card,
+  DangerRow,
+  FieldNote,
+  More,
+  Note,
+  Row,
+  StatusWords,
+  Switch,
+  TextField,
+} from '../ui';
 import s from '../ui/settings.module.css';
 import { text } from './source-panels';
 
@@ -125,6 +136,26 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
   return lines;
 }
 
+interface HearView {
+  compute_enabled: boolean;
+  network_ask_enabled: boolean;
+  answering_enabled: boolean | null;
+  node_configured: boolean;
+  estimated_bytes: number | null;
+  library_tracks: number | null;
+  node_status: {
+    tracks?: number;
+    landmarks?: number;
+    bytes_used?: number;
+    data_dir?: string;
+  } | null;
+}
+
+const hearSize = (bytes: number) =>
+  bytes >= 1024 * 1024 * 1024
+    ? `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+    : `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+
 /** _msAutoDetectTried: one auto-detect a page load, not one a Settings visit
  *  (the page unmounts when it is left; SETTINGS_PORT.md step V4c) */
 export const detectTried = { done: false };
@@ -137,6 +168,7 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
   const [poolKeySet, setPoolKeySet] = useState(false);
   const [connected, setConnected] = useState('Not connected');
   const [pair, setPair] = useState<{ code: string; fingerprint: string } | null>(null);
+  const [hear, setHear] = useState<HearView | null>(null);
   const [status, setStatus] = useState('Loading...');
   const [statusTone, setStatusTone] = useState<'idle' | 'ok' | 'warn'>('idle');
   const [detail, setDetail] = useState<ReactNode[]>([]);
@@ -222,8 +254,36 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     }
   }
 
+  async function loadHear() {
+    try {
+      const data = await msApi('GET', '/hear');
+      if (data?.success) setHear(data as unknown as HearView);
+    } catch {
+      // Hear settings are a card of their own; the rest of the page stands
+    }
+  }
+
+  async function saveHear(body: Record<string, unknown>) {
+    try {
+      const data = await msApi('PUT', '/hear', body);
+      if (data?.success) {
+        setHear(data as unknown as HearView);
+        toast('Hear settings saved', 'success');
+      } else {
+        toast(text(data?.error) || 'Could not save Hear settings', 'error');
+        void loadHear();
+      }
+    } catch (error) {
+      toast(`Could not save Hear settings: ${errText(error)}`, 'error');
+      void loadHear();
+    }
+  }
+
   useEffect(() => {
-    if (opened > 0) void load();
+    if (opened > 0) {
+      void load();
+      void loadHear();
+    }
   }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save() {
@@ -512,6 +572,62 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
                   {line}
                 </Fragment>
               ))}
+            </FieldNote>
+          </Row>
+        </Card>
+
+        <Card
+          title="Hear: song identification"
+          hint="The app listens for a few seconds and your own server works out what is playing"
+        >
+          <Row
+            label="Fingerprint my library"
+            htmlFor="hear-compute"
+            help="SoulSync works out a small fingerprint for every song in the background and keeps it on MetaSync, so a capture can be matched against your own library first. The fingerprints are derived data: turn this off and nothing else changes."
+          >
+            <Switch
+              id="hear-compute"
+              checked={!!hear?.compute_enabled}
+              disabled={!hear}
+              onChange={(event) => void saveHear({ compute_enabled: event.target.checked })}
+            />
+          </Row>
+          <Row
+            label="Ask the network"
+            htmlFor="hear-network-ask"
+            help="When your own library has no strong match, a Hear tap may ask the other SoulSyncs on the network what the song is. They learn that someone is hearing that song right now, so this stays off until you turn it on. Only the fingerprint travels, never the audio."
+          >
+            <Switch
+              id="hear-network-ask"
+              checked={!!hear?.network_ask_enabled}
+              disabled={!hear}
+              onChange={(event) => void saveHear({ network_ask_enabled: event.target.checked })}
+            />
+          </Row>
+          <Row
+            label="Answer other people's asks"
+            htmlFor="hear-answering"
+            help="MetaSync can answer identification asks from the network for songs in your library. Answering says your library holds that recording, the same thing answering a metadata ask already says."
+          >
+            <Switch
+              id="hear-answering"
+              checked={!!hear?.answering_enabled}
+              disabled={!hear || hear.answering_enabled === null}
+              onChange={(event) => void saveHear({ answering_enabled: event.target.checked })}
+            />
+          </Row>
+          <Row label="Storage" stack>
+            <FieldNote>
+              {hear?.node_status
+                ? `${hear.node_status.tracks ?? 0} songs fingerprinted on MetaSync, using ${
+                    hear.node_status.bytes_used != null
+                      ? hearSize(hear.node_status.bytes_used)
+                      : 'an unknown amount'
+                  }${hear.node_status.data_dir ? ` in ${hear.node_status.data_dir}` : ''}.`
+                : 'MetaSync has not reported its fingerprint storage yet.'}{' '}
+              {hear?.estimated_bytes != null && hear?.library_tracks != null
+                ? `Your library's ${hear.library_tracks.toLocaleString()} songs would take about ${hearSize(hear.estimated_bytes)} all in.`
+                : ''}
             </FieldNote>
           </Row>
         </Card>
