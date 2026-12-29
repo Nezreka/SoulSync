@@ -537,3 +537,31 @@ def test_one_cut_short_halfway_goes_on_at_the_next_start(tmp_path, monkeypatch, 
         assert not fixed() and not done()
         S.run_library_v2_backfills(conn, commit=True)
         assert fixed() and done()
+
+
+# --- several ids in one ---
+
+ONE, TWO = "e2eb21ec-e275-40d3-87a5-c975beb363b0", "5f95889e-44d6-4258-921a-b1671a8a025f"
+
+
+@pytest.mark.parametrize("joined", [f"{ONE}, {TWO}", f"{ONE};{TWO}", f"{ONE}/{TWO}"])
+def test_the_ids_of_everybody_on_a_song_are_nobodys(conn, joined):
+    pools = artist(conn, "Hotel Pools", musicbrainz_id=joined, ids={"deezer": "49392262"})
+    fine = artist(conn, "Brothertiger", musicbrainz_id=TWO)
+    attempt(conn, pools)
+    attempt(conn, fine)
+    assert R.take_joined_ids_off(conn)["ids"] == 1
+    left = conn.execute("SELECT musicbrainz_id, external_ids FROM lib2_artists WHERE id=?", (pools,)).fetchone()
+    assert left[0] is None and json.loads(left[1]) == {"deezer": "49392262"}
+    assert conn.execute("SELECT musicbrainz_id FROM lib2_artists WHERE id=?", (fine,)).fetchone()[0] == TWO
+    # asked for again by name, and only this one
+    from core.library2.provider_attempts import due_entities
+    due = due_entities(conn, entity_type="artist", service="musicbrainz")
+    assert pools in due and fine not in due
+    assert R.take_joined_ids_off(conn)["ids"] == 0
+
+
+def test_an_old_library_doesnt_bring_them_back(conn):
+    from core.library2.importer import _ArtistResolver
+    assert _ArtistResolver._clean_ids({"musicbrainz": f"{ONE}, {TWO}", "spotify": "5bQ1"}) == {"spotify": "5bQ1"}
+    assert _ArtistResolver._clean_ids({"musicbrainz": ONE}) == {"musicbrainz": ONE}

@@ -2090,7 +2090,8 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
         # release repair looks at those again. v2: the first ones passed over
         # every row somebody else wrote beside, 161 artists on one library
         from core.library2 import artist_identity_repair as identity_repair, match_repair
-        for name, repair in (("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
+        for name, repair in (("joined_musicbrainz_ids_v1", identity_repair.take_joined_ids_off),
+                             ("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
                              ("cut_acts_together_v2", identity_repair.put_acts_together),
                              ("strangers_releases_v2", match_repair.hand_back_releases),
                              ("isrcs_from_files_v2", match_repair.take_isrcs_from_files)):
