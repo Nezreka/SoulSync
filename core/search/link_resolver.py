@@ -70,6 +70,10 @@ KNOWN_LINK_HOSTS = frozenset({
     "album.link",
     "artist.link",
     "odesli.co",
+    "setlist.fm",
+    "www.setlist.fm",
+    "maps.app.goo.gl",
+    "maps.google.com",
 })
 
 FALLBACK_CATALOGS = ("deezer", "itunes", "musicbrainz")
@@ -189,6 +193,31 @@ def parse_any_music_link(raw: Any) -> Optional[ParsedLink]:
             item_id="/".join(segs) or bare_host,
             canonical_url=f"https://{bare_host}/{'/'.join(segs)}" if segs else f"https://{bare_host}",
         )
+
+    # 4b. setlist.fm (single show or artist current tour)
+    if bare_host == "setlist.fm":
+        from core.concerts_client import parse_setlistfm_url
+        sl_parsed = parse_setlistfm_url(full_url)
+        if sl_parsed:
+            ident = sl_parsed.get("setlist_id") or sl_parsed.get("artist_code") or "setlist"
+            return ParsedLink(
+                service="setlistfm",
+                kind="playlist",
+                item_id=ident,
+                canonical_url=sl_parsed["url"],
+            )
+        return None
+
+    # 4c. Google Maps directions -> Road Trip playlist
+    if bare_host in ("maps.app.goo.gl", "maps.google.com", "google.com") or bare_host.endswith(".google.com"):
+        from core.playlists.road_trip import is_google_maps_directions_url
+        if is_google_maps_directions_url(full_url):
+            return ParsedLink(
+                service="road_trip",
+                kind="playlist",
+                item_id=full_url,
+                canonical_url=full_url,
+            )
 
     # 5. Spotify
     if bare_host in ("open.spotify.com", "play.spotify.com"):
