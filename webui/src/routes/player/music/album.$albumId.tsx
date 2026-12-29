@@ -22,7 +22,7 @@ import { DownloadIcon, LinkIcon, PlusIcon } from '../-ui/icons';
 import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
-import { AlbumExtras } from '../-ui/music/album-extras';
+import { LinerNotes, OutsideReviews } from '../-ui/music/credits';
 import m from '../-ui/music/music.module.css';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
@@ -451,7 +451,8 @@ function AlbumPage() {
         />
       ) : null}
 
-      <AlbumExtras albumId={id} />
+      <LinerNotes albumId={id} title={a.title} songCount={a.tracks.length} />
+      <OutsideReviews kind="album" id={id} />
 
       <ServerReviews
         kind="album"

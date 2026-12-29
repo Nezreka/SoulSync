@@ -107,6 +107,7 @@ import { Route as PlayerMusicPlaylistPlaylistIdRouteImport } from './routes/play
 import { Route as PlayerMusicLabelNameRouteImport } from './routes/player/music/label.$name'
 import { Route as PlayerMusicGenreNameRouteImport } from './routes/player/music/genre.$name'
 import { Route as PlayerMusicDiscoverKeyRouteImport } from './routes/player/music/discover.$key'
+import { Route as PlayerMusicCreditMbidRouteImport } from './routes/player/music/credit.$mbid'
 import { Route as PlayerMusicArtistArtistIdRouteImport } from './routes/player/music/artist.$artistId'
 import { Route as PlayerMusicAlbumAlbumIdRouteImport } from './routes/player/music/album.$albumId'
 import { Route as PlayerMoviesStudioNameRouteImport } from './routes/player/movies/studio.$name'
@@ -609,6 +610,11 @@ const PlayerMusicDiscoverKeyRoute = PlayerMusicDiscoverKeyRouteImport.update({
   path: '/music/discover/$key',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerMusicCreditMbidRoute = PlayerMusicCreditMbidRouteImport.update({
+  id: '/music/credit/$mbid',
+  path: '/music/credit/$mbid',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerMusicArtistArtistIdRoute =
   PlayerMusicArtistArtistIdRouteImport.update({
     id: '/music/artist/$artistId',
@@ -754,6 +760,7 @@ export interface FileRoutesByFullPath {
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
   '/player/music/artist/$artistId': typeof PlayerMusicArtistArtistIdRoute
+  '/player/music/credit/$mbid': typeof PlayerMusicCreditMbidRoute
   '/player/music/discover/$key': typeof PlayerMusicDiscoverKeyRoute
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
@@ -857,6 +864,7 @@ export interface FileRoutesByTo {
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
   '/player/music/artist/$artistId': typeof PlayerMusicArtistArtistIdRoute
+  '/player/music/credit/$mbid': typeof PlayerMusicCreditMbidRoute
   '/player/music/discover/$key': typeof PlayerMusicDiscoverKeyRoute
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
@@ -966,6 +974,7 @@ export interface FileRoutesById {
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
   '/player/music/artist/$artistId': typeof PlayerMusicArtistArtistIdRoute
+  '/player/music/credit/$mbid': typeof PlayerMusicCreditMbidRoute
   '/player/music/discover/$key': typeof PlayerMusicDiscoverKeyRoute
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
@@ -1076,6 +1085,7 @@ export interface FileRouteTypes {
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
     | '/player/music/artist/$artistId'
+    | '/player/music/credit/$mbid'
     | '/player/music/discover/$key'
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
@@ -1179,6 +1189,7 @@ export interface FileRouteTypes {
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
     | '/player/music/artist/$artistId'
+    | '/player/music/credit/$mbid'
     | '/player/music/discover/$key'
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
@@ -1287,6 +1298,7 @@ export interface FileRouteTypes {
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
     | '/player/music/artist/$artistId'
+    | '/player/music/credit/$mbid'
     | '/player/music/discover/$key'
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
@@ -2020,6 +2032,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMusicDiscoverKeyRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/music/credit/$mbid': {
+      id: '/player/music/credit/$mbid'
+      path: '/music/credit/$mbid'
+      fullPath: '/player/music/credit/$mbid'
+      preLoaderRoute: typeof PlayerMusicCreditMbidRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/music/artist/$artistId': {
       id: '/player/music/artist/$artistId'
       path: '/music/artist/$artistId'
@@ -2202,6 +2221,7 @@ interface PlayerRouteRouteChildren {
   PlayerMoviesStudioNameRoute: typeof PlayerMoviesStudioNameRoute
   PlayerMusicAlbumAlbumIdRoute: typeof PlayerMusicAlbumAlbumIdRoute
   PlayerMusicArtistArtistIdRoute: typeof PlayerMusicArtistArtistIdRoute
+  PlayerMusicCreditMbidRoute: typeof PlayerMusicCreditMbidRoute
   PlayerMusicDiscoverKeyRoute: typeof PlayerMusicDiscoverKeyRoute
   PlayerMusicGenreNameRoute: typeof PlayerMusicGenreNameRoute
   PlayerMusicLabelNameRoute: typeof PlayerMusicLabelNameRoute
@@ -2250,6 +2270,7 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerMoviesStudioNameRoute: PlayerMoviesStudioNameRoute,
   PlayerMusicAlbumAlbumIdRoute: PlayerMusicAlbumAlbumIdRoute,
   PlayerMusicArtistArtistIdRoute: PlayerMusicArtistArtistIdRoute,
+  PlayerMusicCreditMbidRoute: PlayerMusicCreditMbidRoute,
   PlayerMusicDiscoverKeyRoute: PlayerMusicDiscoverKeyRoute,
   PlayerMusicGenreNameRoute: PlayerMusicGenreNameRoute,
   PlayerMusicLabelNameRoute: PlayerMusicLabelNameRoute,

@@ -42,6 +42,7 @@ import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } fr
 import { ItemInfoHost } from './item-info';
 import { ManagerLink } from './manager-link';
 import { AddToPlaylistHost } from './music/add-to-playlist';
+import { PicardHost } from './music/picard-sheet';
 import { AdventureHost } from './music/sonic-adventure';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
@@ -644,6 +645,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <ListenTogetherHost />
       <OtherBrowserHost />
       <ShareLinkHost />
+      <PicardHost />
       <RatePromptHost />
       <RateSheetHost />
       <ContextMenuHost />

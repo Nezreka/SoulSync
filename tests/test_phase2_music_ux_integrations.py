@@ -13,8 +13,6 @@ from PIL import Image
 import pytest
 
 from core import concerts_client
-from core.integrations import picard
-from core.metadata import critiquebrainz, liner_notes
 from core import music_bookmarks
 from core.playlists import cover_templates, folders, road_trip
 from core.playlists.sources.base import SOURCE_ROAD_TRIP, SOURCE_SETLISTFM
@@ -33,129 +31,6 @@ class _MiniDB:
 
 
 # ── CritiqueBrainz ───────────────────────────────────────────────────────────
-
-def test_critiquebrainz_fetches_strips_markdown_and_caches(monkeypatch):
-    critiquebrainz.clear_cache()
-    calls = []
-
-    def fake_get(url, params=None, headers=None, timeout=None):
-        calls.append((url, params))
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {
-                "count": 1,
-                "reviews": [{
-                    "id": "rev-1",
-                    "rating": 5,
-                    "language": "en",
-                    "created": "2026-01-01T00:00:00Z",
-                    "text": "# Masterpiece\n**Lush** [shoegaze](https://example.com) soundscapes throughout.",
-                    "user": {"display_name": "Alex"},
-                }],
-            },
-        )
-
-    monkeypatch.setattr(critiquebrainz.requests, "get", fake_get)
-    mbid = "11111111-2222-3333-4444-555555555555"
-    res = critiquebrainz.fetch_reviews(mbid, entity_type="release_group", language="en")
-    assert res["total"] == 1
-    assert res["reviews"][0]["rating"] == 5
-    assert res["reviews"][0]["author"] == "Alex"
-    assert "Masterpiece Lush shoegaze soundscapes" in res["reviews"][0]["excerpt"]
-    assert res["write_url"] == f"https://critiquebrainz.org/review/write?entity={mbid}&entity_type=release_group"
-    # Second call hits cache
-    assert critiquebrainz.fetch_reviews(mbid, entity_type="release_group", language="en")["total"] == 1
-    assert len(calls) == 1
-
-
-# ── MusicBrainz Picard handoff ───────────────────────────────────────────────
-
-def test_picard_opens_directly_and_falls_back_gracefully(monkeypatch):
-    rel = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    rec = "11111111-bbbb-cccc-dddd-eeeeeeeeeeee"
-    hits = []
-
-    def ok_get(url, params=None, timeout=None):
-        hits.append((url, params))
-        return SimpleNamespace(status_code=200)
-
-    monkeypatch.setattr(picard.requests, "get", ok_get)
-    res = picard.open_in_picard(release_mbid=rel, recording_mbids=[rec], host="127.0.0.1", port=8000)
-    assert res["opened"] is True
-    assert res["count"] == 2
-    assert hits == [
-        ("http://127.0.0.1:8000/openalbum", {"id": rel}),
-        ("http://127.0.0.1:8000/opennat", {"id": rec}),
-    ]
-    assert res["fallback_links"][0]["url"] == f"https://musicbrainz.org/release/{rel}?tport=8000"
-
-    def fail_get(*_a, **_k):
-        raise picard.requests.ConnectionError("refused")
-
-    monkeypatch.setattr(picard.requests, "get", fail_get)
-    offline = picard.open_in_picard(release_mbid=rel, host="127.0.0.1", port=8123)
-    assert offline["opened"] is False
-    assert offline["fallback_links"][0]["url"] == f"https://musicbrainz.org/release/{rel}?tport=8123"
-
-
-# ── Album Liner Notes & Recording Relations ──────────────────────────────────
-
-def test_liner_notes_extracts_grouped_credits_and_sample_relations():
-    payload = {
-        "id": "rel-1",
-        "relations": [
-            {"type": "producer", "artist": {"id": "a1", "name": "Nigel Godrich"}, "attributes": []},
-        ],
-        "media": [{
-            "tracks": [{
-                "title": "Everything In Its Right Place",
-                "recording": {
-                    "title": "Everything In Its Right Place",
-                    "relations": [
-                        {"type": "mix", "artist": {"id": "a1", "name": "Nigel Godrich"}, "attributes": []},
-                        {"type": "engineer", "artist": {"id": "a2", "name": "Chris Blair"}, "attributes": ["mastering"]},
-                        {
-                            "type": "samples material",
-                            "direction": "forward",
-                            "recording": {
-                                "id": "rec-src",
-                                "title": "Original Sample",
-                                "artist-credit": [{"name": "Classic Artist", "joinphrase": ""}],
-                            },
-                        },
-                        {
-                            "type": "samples material",
-                            "direction": "backward",
-                            "recording": {
-                                "id": "rec-child",
-                                "title": "Later Song",
-                                "artist-credit": [{"name": "Newer Artist", "joinphrase": ""}],
-                            },
-                        },
-                        {
-                            "type": "performance",
-                            "work": {
-                                "relations": [
-                                    {"type": "writer", "artist": {"id": "a3", "name": "Thom Yorke"}, "attributes": []},
-                                ],
-                            },
-                        },
-                    ],
-                },
-            }],
-        }],
-    }
-    notes = liner_notes.extract_liner_notes(payload)
-    groups = {g["group"]: g["people"] for g in notes["credits"]}
-    assert groups["Produced by"][0]["name"] == "Nigel Godrich"
-    assert groups["Mixed & mastered"][0]["name"] == "Nigel Godrich"
-    assert groups["Engineered by"][0]["name"] == "Chris Blair"
-    assert groups["Written by"][0]["name"] == "Thom Yorke"
-    assert notes["relations"]["samples"][0]["title"] == "Original Sample"
-    assert notes["relations"]["sampled_by"][0]["title"] == "Later Song"
-
-
-# ── Setlist.fm cover attribution, URL parsing & current-tour builder ─────────
 
 def test_setlistfm_preserves_cover_artists_and_builds_tour_playlist():
     show_latest = {

@@ -202,6 +202,13 @@ export const InfoIcon = () => (
   </Icon>
 );
 
+export const TagIcon = () => (
+  <Icon>
+    <path d="M12.6 3.5H20a.5.5 0 0 1 .5.5v7.4L12 20 4 12z" />
+    <path d="M16 8v.01" />
+  </Icon>
+);
+
 export const PlusIcon = () => (
   <Icon strokeWidth={2.2}>
     <path d="M12 5v14M5 12h14" />

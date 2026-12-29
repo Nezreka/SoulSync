@@ -16,6 +16,7 @@ import { artistPageQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
+import { OutsideReviews } from '../-ui/music/credits';
 import m from '../-ui/music/music.module.css';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
@@ -353,6 +354,7 @@ function ArtistPage() {
           ) : null}
         </section>
       ) : null}
+      <OutsideReviews kind="artist" id={id} />
     </>
   );
 }

@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
-import { usePermOn } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
@@ -56,12 +56,14 @@ import {
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TagIcon,
   TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
+import { openInPicard } from './music/picard-sheet';
 import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { fetchAlbumQueue } from './playback/album-queue';
 import { StartOverIcon } from './playback/icons';
@@ -459,6 +461,7 @@ export function ContextMenuHost() {
   // your own taste: not in a friend's place
   const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
+  const { isAdmin } = useMyPermissions();
   const playsMissing = usePlaysMissing();
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
@@ -758,6 +761,7 @@ export function ContextMenuHost() {
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
+  const musicId = target.kind === 'album' || target.kind === 'track' ? Number(target.id) || 0 : 0;
 
   const canPlayDirect =
     !target.page &&
@@ -1053,6 +1057,18 @@ export function ContextMenuHost() {
       label: taste.label,
       icon: <TasteIcon />,
       run: () => void taste.toggle(),
+    });
+  }
+  if (isAdmin && isOwned && !currentPlace() && musicId) {
+    items.push({
+      key: 'picard',
+      label: 'Open in Picard',
+      icon: <TagIcon />,
+      run: () =>
+        openInPicard({
+          title: target.title,
+          ...(target.kind === 'album' ? { album_id: musicId } : { track_ids: [musicId] }),
+        }),
     });
   }
   if (report) {
