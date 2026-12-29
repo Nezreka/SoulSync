@@ -72,9 +72,10 @@ def _decrypt_chunk(chunk: bytes, key: bytes) -> bytes:
         return cipher.decrypt(chunk)
     except ImportError:
         try:
-            from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+            from cryptography.hazmat.decrepit.ciphers.algorithms import Blowfish
+            from cryptography.hazmat.primitives.ciphers import Cipher, modes
             iv = b'\x00\x01\x02\x03\x04\x05\x06\x07'
-            cipher = Cipher(algorithms.Blowfish(key), modes.CBC(iv))
+            cipher = Cipher(Blowfish(key), modes.CBC(iv))
             decryptor = cipher.decryptor()
             return decryptor.update(chunk) + decryptor.finalize()
         except ImportError as exc:

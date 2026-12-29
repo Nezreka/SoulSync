@@ -1,0 +1,14 @@
+# the build steps are pinned to exact versions (tests/test_builds_are_pinned.py),
+# so something has to say when there's a newer one: one pull request a month,
+# into dev. the libraries are looked through by security.yml instead
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      build-steps:
+        patterns: ['*']
