@@ -671,14 +671,20 @@ def _owned_song_by_name(ctx, title: str, artist: str, duration_ms: int = 0) -> O
     on the title's index, then the artist checked here"""
     from core.library2.song_search import fold
     from core.matching.recording_length import durations_compatible
+    from core.musicbrainz_service import strip_featuring_credit
     want = fold(artist)
     if not title or not want:
         return None
+    # the source may write the guest into the title, your copy only in its
+    # credits: "side by side (feat. FUWAMOCO)" is "side by side". the version
+    # stays ("... (Instrumental)" is "side by side (Instrumental)")
+    titles = list(dict.fromkeys((title, strip_featuring_credit(title))))
     rows = ctx.conn.execute(
         "SELECT t.id, COALESCE(NULLIF(t.track_artist, ''), ar.name), t.duration FROM lib2_tracks t "
         "JOIN lib2_albums al ON al.id = t.album_id LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-        f"WHERE LOWER(t.title) = LOWER(?) AND {L.owned_track_sql('t')}{ctx.lib._hidden('t', 'al')} LIMIT 25",
-        (title,)).fetchall()
+        f"WHERE LOWER(t.title) IN ({', '.join('LOWER(?)' for _ in titles)}) "
+        f"AND {L.owned_track_sql('t')}{ctx.lib._hidden('t', 'al')} LIMIT 25",
+        titles).fetchall()
     for tid, name, length in rows:
         # same title, a different song (an Intro on another album, #2574): the
         # length has to agree too
@@ -2902,8 +2908,9 @@ def get_top_songs(ctx):
     songs = ctx.lib.songs(ordered)[:count]
     if _catalogue_on(ctx) and len(songs) < count:
         # #2564: the hits you don't have, after yours
+        from core.musicbrainz_service import strip_featuring_credit
         songs += _catalogue_top_songs(ctx, L.sid(L.ARTIST, aid), name, count - len(songs),
-                                      {fold(t) for t in by_title})
+                                      set(by_title) | {fold(strip_featuring_credit(t or "")) for _i, t, _m in rows})
     return {"topSongs": {"song": songs}}
 
 
@@ -2913,6 +2920,7 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, 
     their album (#2564). ``skip``: folded titles already listed. ``radio``:
     their radio instead, songs by artists like them too (#3125)"""
     from core.library2.song_search import fold
+    from core.musicbrainz_service import strip_featuring_credit
     from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
     if not _catalogue_on(ctx) or count <= 0:
@@ -2929,7 +2937,9 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, 
     page_artist_id = artist_id if kind else "%s-%s" % (C.XARTIST, row["id"])
     out = []
     for t in C.radio_tracks(row) if radio else C.top_tracks(row, count + len(skip)):
-        if fold(t["title"]) in skip:
+        # the guest written into the title or not, it's the same song
+        titles = {fold(t["title"]), fold(strip_featuring_credit(t["title"]))}
+        if titles & skip:
             continue
         main = (t.get("artists") or [t["artist"]])[0]
         owned = _owned_song_by_name(ctx, t["title"], main, t.get("duration_ms") or 0)
@@ -2973,7 +2983,7 @@ def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set, 
                     arow = C.artist_for_provider_id(ctx.db, t["album_artist_provider_id"], main)
                     song["artistId"] = "%s-%s" % (C.XARTIST, arow["id"])
             out.append(song)
-        skip.add(fold(t["title"]))
+        skip |= titles
         if len(out) >= count:
             break
     return out

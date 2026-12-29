@@ -720,11 +720,15 @@ class _Seen:
 
     def add(self, artist: Any, title: Any) -> bool:
         """True when it's new"""
+        from core.musicbrainz_service import strip_featuring_credit
         keys = {(str(artist or "").lower(), str(title or "").lower())}
         # cut at a comma on both sides, so "Earth, Wind & Fire" still finds itself
         lead = _fold(re.split(r"[;,]", str(artist or ""), maxsplit=1)[0])
         if lead and _fold(title):
             keys.add(("lead", lead, _fold(title)))
+            # and the title without a guest written into it: "side by side
+            # (feat. FUWAMOCO)" is the "side by side" you own. versions stay
+            keys.add(("lead", lead, _fold(strip_featuring_credit(str(title)))))
         new = not keys & self._pairs
         self._pairs |= keys
         return new
