@@ -215,6 +215,8 @@ Under a quality profile with `upgrade_whole_albums` on, Automatic Search and Enh
 An admin session or an admin-scope API key can make and read mirrored playlists for any profile. A member always gets their own, whatever they send.
 
 - `POST /api/mirror-playlist` takes `{source, source_playlist_id, name, tracks, description?, owner?, image_url?, quality_profile_id?, profile_id?}`. `profile_id` (or the `X-Profile-Id` header) says whose mirror it is; left out, it is the caller's (profile 1 for a key). The mirror then syncs with that profile's media-server login.
+- `POST /api/import/playlist-files` (multipart, `file` once or up to 500 times: csv, tsv, txt, m3u, m3u8 or a zip of them) reads them and saves nothing: `{playlists: [{id, file, name, track_count, tracks}], unreadable: [{file, error}]}`. Hand each playlist to `POST /api/mirror-playlist` with `source: "file"` and its `id` as `source_playlist_id`. `newpipe: true` means the one zip is a NewPipe backup, for `POST /api/import/newpipe`.
+- `GET /api/import/playlist-folder` (admins) is the watched folder for such files: `{on, path, folder, problem, waiting, done, failed: [{file, error, at}], now, last}`. `POST` `{on, path}` sets it, an empty `path` is SoulSync's own folder, and `POST /api/import/playlist-folder/look` looks into it right away.
 - `GET /api/mirrored-playlists` and `GET /api/mirrored-playlists/list` take `?profile_id=` or `X-Profile-Id` the same way.
 
 A `profile_id` that isn't a whole number, the guest, or a turned-off profile answers `400`; a profile that doesn't exist answers `404`. A read key can't call these routes. An admin key counts as an admin even with Require login on.

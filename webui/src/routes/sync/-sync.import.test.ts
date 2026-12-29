@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ImportColumnRole, MirrorSourceTrack } from './-sync.import';
 
+import fileCases from '../../../../tests/fixtures/playlist_files.json';
 import { extractFunction } from '../../test/vanilla-extract';
 import {
   IMPORT_FILE_EXTENSIONS,
@@ -12,7 +13,9 @@ import {
   importFileDetectDelimiter,
   importFileParseCsv,
   importFileParseM3u,
+  importCsvPlaylists,
   importFileTypeForExtension,
+  importTextIsTable,
   importTracksFromCsv,
   importTracksFromText,
 } from './-sync.import';
@@ -21,6 +24,36 @@ import {
 function track(track_name: string, artist_name = '', duration_ms = 0) {
   return { track_name, artist_name, album_name: '', duration_ms };
 }
+
+// many files at once and the watched folder are read on the server
+// (core/playlists/file_lists.py): the same files, the same songs
+describe('reads what the server reads', () => {
+  it.each(fileCases)('$name', ({ file, text, tracks }) => {
+    const type = importFileTypeForExtension(file.split('.').pop()!);
+    let got;
+    if (type === 'm3u') got = importFileParseM3u(text).tracks;
+    else if (type === 'csv' || importTextIsTable(text)) {
+      const first = text.split(/[\r\n]/)[0];
+      const { headers, rows } = importFileParseCsv(text, importFileDetectDelimiter(first));
+      got = importTracksFromCsv(rows, importFileAutoMapColumns(headers), headers);
+    } else {
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      got = importTracksFromText(lines, 'artist-title', ' - ');
+    }
+    expect(got).toEqual(tracks);
+  });
+
+  it('knows a table that holds more than one playlist', () => {
+    const headers = ['Track name', 'Artist name', 'Playlist name'];
+    expect(
+      importCsvPlaylists(headers, [
+        ['a', 'b', 'Drive'],
+        ['a', 'b', 'Gym'],
+      ]),
+    ).toHaveLength(2);
+    expect(importCsvPlaylists(headers.slice(0, 2), [['a', 'b']])).toEqual([]);
+  });
+});
 
 describe('importFileTypeForExtension', () => {
   it('buckets every supported extension and rejects the rest', () => {

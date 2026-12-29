@@ -13,6 +13,8 @@ export interface ImportTrack {
   artist_name: string;
   album_name: string;
   duration_ms: number;
+  /** the song's own id when the file names one: 'spotify:track:…' or 'isrc:…' */
+  source_track_id?: string;
 }
 
 export const IMPORT_FILE_EXTENSIONS: readonly string[] = ['csv', 'tsv', 'txt', 'm3u', 'm3u8'];
@@ -45,7 +47,8 @@ export function importFileParseCsv(
   text: string,
   delimiter: string,
 ): { headers: string[]; rows: string[][] } {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  // old mac programs, and iTunes there, end a line with \r alone
+  const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim());
   if (lines.length < 2) return { headers: [], rows: [] };
 
   function parseLine(line: string): string[] {
@@ -154,7 +157,7 @@ export function importFileParseM3u(
   playlistName: string;
   order: M3uOrder;
 } {
-  const lines = (text || '').split(/\r?\n/);
+  const lines = (text || '').split(/\r\n|\r|\n/);
   let playlistName = '';
   interface Entry {
     duration_ms: number;
@@ -230,13 +233,72 @@ export function importFileParseM3u(
 
 export type ImportColumnRole = 'track_name' | 'artist_name' | 'album_name' | 'duration';
 
+/** A column's name as we compare it: Exportify writes "Artist Name(s)" and
+ * "Track Duration (ms)". core/playlists/file_lists.py knows the same names. */
+function importHeading(header: string): string {
+  return header
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\s*\((?:s|ms)\)$/, '');
+}
+
+const PLAYLIST_COLUMNS = ['playlist name', 'playlist_name', 'playlist', 'playlist title'];
+const ISRC_COLUMNS = ['isrc', 'track isrc', 'isrc code'];
+const SPOTIFY_COLUMNS = [
+  'track uri',
+  'spotify uri',
+  'spotify - id',
+  'spotify id',
+  'spotify_id',
+  'spotify_track_id',
+  'spotify track id',
+  'uri',
+];
+
+function columnNamed(headers: readonly string[], names: readonly string[]): number {
+  const headings = headers.map(importHeading);
+  for (const name of names) {
+    const at = headings.indexOf(name);
+    if (at !== -1) return at;
+  }
+  return -1;
+}
+
+/** The song's own id, kept so it's fetched and not searched for. '' for none. */
+function importSongRef(spotify: string, isrc: string): string {
+  const id =
+    /(?:spotify:track:|open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/)?([A-Za-z0-9]{22})(?:\?.*)?$/.exec(
+      spotify.trim(),
+    );
+  if (id) return `spotify:track:${id[1]}`;
+  const code = isrc.replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? `isrc:${code}` : '';
+}
+
+/** Which playlists a table holds. TuneMyMusic puts all of them into one file,
+ * with a column that says which. */
+export function importCsvPlaylists(headers: string[], rows: string[][]): string[] {
+  const at = columnNamed(headers, PLAYLIST_COLUMNS);
+  if (at === -1) return [];
+  return [...new Set(rows.map((row) => row[at] || ''))];
+}
+
+/** iTunes exports a playlist as a .txt that is a table with tabs. */
+export function importTextIsTable(text: string): boolean {
+  const first = text.split(/\r\n|\r|\n/).find((l) => l.trim()) ?? '';
+  if (!first.includes('\t')) return false;
+  const roles = Object.values(importFileAutoMapColumns(first.split('\t')));
+  return roles.includes('track_name') && roles.includes('artist_name');
+}
+
 /**
  * Header auto-mapping by pattern lists (stats-automations.js 167-197). First
  * pattern hit wins per role; a column already claimed is skipped.
  */
 export function importFileAutoMapColumns(headers: string[]): Record<number, ImportColumnRole> {
   const map: Record<number, ImportColumnRole> = {};
-  const lowerHeaders = headers.map((h) => h.toLowerCase().trim());
+  const lowerHeaders = headers.map(importHeading);
 
   const trackPatterns = [
     'track_name',
@@ -247,10 +309,27 @@ export function importFileAutoMapColumns(headers: string[]): Record<number, Impo
     'song_name',
     'song name',
     'name',
+    'track title',
+    'song title',
   ];
-  const artistPatterns = ['artist_name', 'artist name', 'artist', 'artists', 'performer'];
-  const albumPatterns = ['album_name', 'album name', 'album'];
-  const durationPatterns = ['duration', 'duration_ms', 'length', 'time'];
+  const artistPatterns = [
+    'artist_name',
+    'artist name',
+    'artist',
+    'artists',
+    'performer',
+    'track artist',
+    'artist names',
+  ];
+  const albumPatterns = ['album_name', 'album name', 'album', 'album title', 'release'];
+  const durationPatterns = [
+    'duration',
+    'duration_ms',
+    'track duration',
+    'length',
+    'time',
+    'duration ms',
+  ];
 
   function findMatch(patterns: string[]): number {
     for (const p of patterns) {
@@ -309,17 +388,23 @@ export function importTracksFromText(
 export function importTracksFromCsv(
   rows: string[][],
   columnMap: Record<number, ImportColumnRole>,
+  headers: readonly string[] = [],
 ): ImportTrack[] {
   const keys = Object.keys(columnMap) as unknown as (keyof typeof columnMap)[];
   const trackCol = keys.find((k) => columnMap[k] === 'track_name');
   const artistCol = keys.find((k) => columnMap[k] === 'artist_name');
   const albumCol = keys.find((k) => columnMap[k] === 'album_name');
   const durCol = keys.find((k) => columnMap[k] === 'duration');
+  const saysMs =
+    durCol !== undefined && /[ _(]ms\)?$/i.test((headers[Number(durCol)] ?? '').trim());
+  const spotifyCol = columnNamed(headers, SPOTIFY_COLUMNS);
+  const isrcCol = columnNamed(headers, ISRC_COLUMNS);
 
   const out: ImportTrack[] = [];
   for (const row of rows) {
     const track = trackCol !== undefined ? row[trackCol] || '' : '';
-    const artist = artistCol !== undefined ? row[artistCol] || '' : '';
+    // Exportify puts a ; between the artists
+    const artist = artistCol !== undefined ? (row[artistCol] || '').replace(/\s*;\s*/g, ', ') : '';
     const album = albumCol !== undefined ? row[albumCol] || '' : '';
     let dur = durCol !== undefined ? row[durCol] || '' : '';
 
@@ -327,20 +412,24 @@ export function importTracksFromCsv(
     if (dur) {
       dur = dur.trim();
       if (dur.includes(':')) {
-        const parts = dur.split(':');
-        durationMs = (parseInt(parts[0]) * 60 + parseInt(parts[1] || '0')) * 1000;
+        durationMs = dur.split(':').reduce((s, part) => s * 60 + parseInt(part || '0'), 0) * 1000;
       } else {
         const num = parseFloat(dur);
-        durationMs = num > 10000 ? num : num * 1000;
+        durationMs = saysMs || num > 10000 ? num : num * 1000;
       }
       if (isNaN(durationMs)) durationMs = 0;
     }
 
+    const ref = importSongRef(
+      spotifyCol === -1 ? '' : row[spotifyCol] || '',
+      isrcCol === -1 ? '' : row[isrcCol] || '',
+    );
     out.push({
       track_name: track,
       artist_name: artist,
       album_name: album,
       duration_ms: durationMs,
+      ...(ref ? { source_track_id: ref } : {}),
     });
   }
   return out;
