@@ -41,6 +41,20 @@
 - **browse by folder**, for the players and apps.
 - **the sleep timer fades out**, and pause stops a song that's fading out.
 
+## albums, artists and playlists in the player (#3114)
+
+- **who made it.** an album's page names its players, writers, producers and engineers, and shows what its songs sample and who sampled them. click a name and you see everything they worked on, yours first.
+- **reviews** of albums and artists from critiquebrainz, with a link to write one.
+- **favorites.** a star on any album or artist, yours or not, and a favorites tab. it's the same star your music apps set.
+- **coming soon.** an artist's page counts down to what's announced, and one click gets it on release day.
+- **other editions** of an album are a pick on its page.
+- **playlist folders**, and folders in folders. drag a playlist in.
+- **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
+- **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
+- **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
+- **watch an endless song.** a ring shows every place it can jump to, and lights up as it goes round.
+- **open in picard** from an album or a song, for admins.
+
 ## films and shows start in your language
 
 - **english, until you pick another one** (settings > you > languages). the player took the first track in the file, so a film with a dub in front of the english one started dubbed. commentary tracks are passed over.
