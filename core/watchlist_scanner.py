@@ -507,7 +507,14 @@ def _normalize_album_for_match(name: str) -> str:
     # Trailing dash-clause, but ONLY when it's entirely edition/format qualifiers — a real
     # subtitle is preserved (see _TRAILING_DASH_QUALIFIER_RE).
     cleaned = _TRAILING_DASH_QUALIFIER_RE.sub(' ', cleaned)
-    cleaned = re.sub(r'[^a-z0-9 ]+', ' ', cleaned.lower())
+    # letters of any script stay (an ASCII-only class emptied Cyrillic, Greek
+    # or Japanese names, so a name never matched itself and the track was
+    # wishlisted again on every scan); accents fold away on both sides
+    import unicodedata
+    # the two marks that turn one kana into another aren't accents: ハハ, パパ
+    folded = ''.join(ch for ch in unicodedata.normalize('NFKD', cleaned.lower())
+                     if ch in '\u3099\u309a' or not unicodedata.combining(ch))
+    cleaned = re.sub(r'[\W_]+', ' ', unicodedata.normalize('NFC', folded))
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
     return cleaned
 
@@ -640,6 +647,9 @@ def _albums_likely_match(spotify_album: str, lib_album: str, threshold: float = 
         return False
     norm_a = _normalize_album_for_match(spotify_album)
     norm_b = _normalize_album_for_match(lib_album)
+    if not re.search(r'\w', spotify_album + lib_album):
+        # signs alone ("÷", "+", "( )"): only the very same name is the same
+        return spotify_album.split() == lib_album.split()
     if not norm_a or not norm_b:
         return False
     # Volume / part / disc markers must agree when both sides have one.
@@ -853,6 +863,14 @@ class WatchlistDiscographyResult:
     artist_id: str
     albums: List[Any]
     image_url: Optional[str] = None
+
+def _pool_size(key: str, default: int) -> int:
+    try:
+        from core.settings import config_manager
+        return max(1, int(config_manager.get(key, default) or default))
+    except (TypeError, ValueError):
+        return default
+
 
 class WatchlistScanner:
     """Service for scanning watched artists for new releases"""
@@ -3872,7 +3890,7 @@ class WatchlistScanner:
         except Exception as e:
             logger.debug("deezer pool genre backfill skipped: %s", e)
 
-    def populate_discovery_pool(self, top_artists_limit: int = 50, albums_per_artist: int = 10, profile_id: int = 1, progress_callback=None):
+    def populate_discovery_pool(self, top_artists_limit: Optional[int] = None, albums_per_artist: Optional[int] = None, profile_id: int = 1, progress_callback=None):
         """
         Populate discovery pool with tracks from top similar artists.
         Called after watchlist scan completes.
@@ -3882,10 +3900,16 @@ class WatchlistScanner:
         - Includes albums, singles, and EPs for comprehensive coverage
         - Appends to existing pool instead of replacing it
         - Cleans up tracks older than 365 days (maintains 1 year rolling window)
+
+        How many artists and albums it asks for comes from discovery.pool_artists
+        (50) and discovery.pool_albums_per_artist (10) unless the caller says.
         """
         try:
             from datetime import datetime, timedelta
             import random
+
+            top_artists_limit = top_artists_limit or _pool_size('discovery.pool_artists', 50)
+            albums_per_artist = albums_per_artist or _pool_size('discovery.pool_albums_per_artist', 10)
 
             # Check if we should run discovery pool population (prevents over-polling)
             skip_pool_population = not self.database.should_populate_discovery_pool(hours_threshold=24, profile_id=profile_id)

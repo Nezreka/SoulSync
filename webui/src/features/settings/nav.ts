@@ -166,7 +166,7 @@ export const TABS: TabDef[] = [
   {
     key: 'plugins',
     label: 'Plugins',
-    icon: 'plug',
+    icon: 'puzzle',
     title: 'Plugins',
     sub: 'Small programs people make that add to SoulSync',
     views: ONE,

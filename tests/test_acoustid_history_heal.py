@@ -93,3 +93,26 @@ def test_does_not_heal_wrong_song_with_same_filename(db):
     assert '/other/01 - Song.flac' in paths and NEW in paths
     other = next(r for r in rows if r['file_path'] == '/other/01 - Song.flac')
     assert other['verification_status'] == 'verified'   # not corrupted
+
+
+def test_the_history_lookup_reads_before_anything_is_written(db):
+    """the filename LIKE reads the whole history table: it must not run with
+    the write lock held, i.e. after the transaction's first write"""
+    db.add_library_history_entry('download', 'Song', file_path=OLD,
+                                 download_source='soulseek', verification_status='unverified')
+    statements = []
+    real = db._get_connection
+
+    def traced():
+        conn = real()
+        raw = getattr(conn, '_conn', None) or getattr(conn, 'connection', None) or conn
+        raw.set_trace_callback(statements.append)
+        return conn
+    db._get_connection = traced
+    _scanner()._persist_status(
+        types.SimpleNamespace(db=db, report_change=None), track_id='t1', fpath=NEW, db_path=NEW,
+        status='verified', write_tag=False, expected={'title': 'Song', 'lib2_file_id': 7})
+    words = [s.lstrip().split(None, 1)[0].upper() for s in statements if s.strip()]
+    first_write = next(i for i, w in enumerate(words) if w in ('UPDATE', 'INSERT', 'DELETE'))
+    lookups = [i for i, s in enumerate(statements) if 'FROM library_history' in s and s.lstrip().upper().startswith('SELECT')]
+    assert lookups and max(lookups) < first_write

@@ -24,7 +24,7 @@ import {
   MusicIcon,
   PeopleIcon,
   PlaylistIcon,
-  PlugIcon,
+  PuzzleIcon,
   PodcastIcon,
   TvIcon,
   StarIcon,
@@ -272,7 +272,7 @@ export const NAV: NavEntry[] = [
     to: '/player/plugins',
     label: 'Plugins',
     group: 'play',
-    icon: <PlugIcon />,
+    icon: <PuzzleIcon />,
     visible: (a) => a.plugins ?? false,
   },
   {

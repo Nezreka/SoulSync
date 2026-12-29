@@ -112,14 +112,16 @@
 - **a source can't turn a song into its remix.** the scheduled re-tag gave songs the title and length of the artist's own remix or live take. the recording on your disk decides now, a source may spell a title another way but never give it another name, and an album's year doesn't move to a later one.
 - **metadata check** finds what went wrong that way before and puts it right.
 - **one rule for "is this the same recording"**: three seconds, everywhere. there were a dozen, up to thirty seconds.
+- **deezer lists some albums twice over (#3145, thanks @rafaelcga).** the second half ended up on discs that don't exist and stayed wanted. each song is there once now.
 - **which page is this artist's** is decided by their releases, not by the name. deezer alone has a dozen artists with the same one.
 
 ## playing games
 
 - **a game keeps its own speed (#3128).** whatever else the server was asked for used to push an emulated game a frame ahead: in a test with busy menus a 60 fps game ran at 180. now it's 60. a quick tap between two frames counts, and a dualsense on bluetooth sends its buttons the moment they're pressed.
 - **weak networks (#3127).** a pc's stream steps down when the delay grows, not only once pictures get lost, and a game's picture comes back up as soon as a slow guest has left. what a network carries is remembered for each screen, home and away apart, and a clean minute earns a try a quarter higher the next time.
+- **a longer way isn't a slow line (#3143).** when the network takes another route the picture keeps its quality, and a line that really is slower is noticed after four seconds. on a bad connection the last two presses travel along with every new one, so a lost tap still counts. a picture that froze while the stream runs on is asked for again, and the stream is made again when that doesn't help.
 - **playstation (#3127, #3128).** the console hears about lost packets again, and its pictures arrive evenly spaced.
-- **somebody watching on a slow line** no longer holds the game up for the player (#3127).
+- **somebody watching on a slow line** no longer holds the game up for the player (#3127), and has the picture up to two seconds sooner (#3143).
 - **f9** also says whether the stream runs direct or over a relay, how even the pictures come, and how many were dropped (#3127).
 
 ## downloads, imports and tags
@@ -135,6 +137,7 @@
 - **compacting the database (#3140)** writes its big temp copy next to the database now. it went to the system's temp folder before, so a 12 gb library could fill up another drive, or the small disk of a docker container. it runs in a process of its own, gives its memory back, and says beforehand how much room it needs.
 - **a container with a cpu limit (#3140)** steps aside for your streams in time. SoulSync looked at the whole machine, so with 2 of 16 cores both full it still read 12%.
 - **one dead network share (#3140)** can't stop the watch over your other music folders anymore.
+- **an album name in another script is recognised (#3150, thanks @rogerr90).** with duplicates allowed, a watched single called "東京" or "÷" was wishlisted and downloaded again on every scan.
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
@@ -189,6 +192,9 @@
 ## settings and signing in
 
 - **turn a side off for everyone (#3051)**: movies & tv, games, audiobooks, podcasts, and music too. one switch each at the top of customize. a side that's off runs nothing and shows nowhere, and it's all as it was when you turn it on again. one side always stays on.
+- **navidrome only scans the folders that changed (#3147, thanks @rogerr90)**, as plex and jellyfin did already. on 1.2 million files every download asked for a scan of 45 minutes to 3 hours, now it's a couple of folders. new tags go in with the next scan too, the list survives a restart, and you can set a least time between scans. navidrome 0.58 or newer.
+- **a navidrome scan that takes hours is waited for (#3146, thanks @rogerr90).** at 30 minutes soulsync took it for done and went to work on a server that was still scanning.
+- **a spotify ban outlives a restart (#3144, thanks @rafaelcga).** soulsync asked right away again after a restart, while spotify was still counting, and that made the ban longer. and most day long bans weren't one: spotify allows a small number of artist album lists a day, and running out of those pauses only those now. search, playlists and albums go on.
 - **spotify signs in again (#3060, #992).** after you made a new app at spotify, the old token was sent with the new keys and every sign in failed. a refused one says which key is wrong now.
 - **a last.fm key without pro (#3054)** keeps scrobbling, and the rest is asked elsewhere.
 - **live updates behind an https proxy work (#3025)** with the newest engineio.
@@ -269,6 +275,10 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **thirteen checks** held every song's details until they were done, 6 gb for days on 312,000 songs. they read a few thousand at a time now (real, #2936).
 - **backups run in the background**, with their progress, and make room for whoever is playing something (#3091). they're quicker when nobody is, and moving a file to another drive takes half the memory (#3094).
 - **scans and discover's preparing** wait for somebody who's playing something (#3094, #3102).
+- **older music backups can be compressed (#3148, thanks @rogerr90).** a switch in settings > system > backups, off by default. each one is read back before the plain copy goes, and the newest stays as it is. three backups of a 29 gb database went from 87 gb to about 37.
+- **nobody waits minutes for the database (#3149, thanks @rogerr90).** seven places held it while they were still reading, one of them for 26 minutes on 1.2 million files, and everything else that wanted to save something failed.
+- **the check after a navidrome update (#3151, thanks @rogerr90)** read the whole song list and never got through it on a very large library, so songs that were gone stayed listed. it only asks about the few it isn't sure of now.
+- **an acoustid scan takes turns (#3152, thanks @rogerr90).** the first one over a big library takes weeks, and the hourly jobs get in between now. a title written with a dash in one place and with brackets in the other isn't reported as the wrong song anymore.
 - **long jobs keep moving** when musicbrainz doesn't answer, and short ones don't wait for hours behind them, thanks @rogerr90 (#3011, #3012).
 
 **things that were never let go**

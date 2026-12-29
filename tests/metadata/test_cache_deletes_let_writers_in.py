@@ -45,15 +45,15 @@ def _run(conn, ids, seconds_per_row):
 
 def test_every_chunk_is_followed_by_a_rest_a_waiting_writer_can_use():
     removed, rests, sizes = _run(_table(1200), list(range(1200)), 0.0)
-    assert removed == 1200 and sizes == [500, 500, 200]
-    assert len(rests) == 2 and all(r >= 0.15 for r in rests)  # none after the last
+    assert removed == 1200 and sizes == [25, 50, 100, 200, 200, 200, 200, 200, 25]
+    assert len(rests) == 8 and all(r >= 0.15 for r in rests)  # none after the last
 
 
 def test_slow_chunks_shrink_and_rest_as_long_as_they_took():
-    removed, rests, sizes = _run(_table(2000), list(range(2000)), 0.01)  # 5 s per 500
+    removed, rests, sizes = _run(_table(2000), list(range(2000)), 0.1)  # 2.5 s per 25
     assert removed == 2000
-    assert sizes[:4] == [500, 250, 125, 62] and max(sizes[4:]) <= 62
-    assert rests[0] == 5.0 and abs(rests[1] - 2.5) < 1e-6
+    assert sizes[:4] == [25, 12, 6, 5] and max(sizes[3:]) <= 5
+    assert abs(rests[0] - 2.5) < 1e-6 and abs(rests[1] - 1.2) < 1e-6
 
 
 def test_the_rest_and_the_chunk_have_limits():
@@ -70,3 +70,11 @@ def test_very_slow_chunks_go_down_to_a_handful_of_rows():
     """on a loaded disk one chunk of 25 rows held the lock 30 s+: the
     smallest chunk (reached by the shrinking above) is a few rows"""
     assert cache_module._CHUNK_MIN_ROWS <= 5
+
+
+def test_the_first_chunk_is_small_whatever_came_before():
+    """the first chunk of a delete held the lock 17 s on a loaded disk when it
+    was 500 rows: every delete starts small and grows only while quick"""
+    _removed, _rests, sizes = _run(_table(3000), list(range(3000)), 0.0)
+    assert sizes[0] == cache_module._CHUNK_START_ROWS <= 25
+    assert max(sizes) == cache_module._MAINTENANCE_CHUNK      # quick chunks still grow to the cap

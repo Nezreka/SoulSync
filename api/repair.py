@@ -199,6 +199,27 @@ def repair_job_settings(job_id):
         logger.error(f"Error updating repair job settings {job_id}: {e}")
         return jsonify({'error': str(e)}), 500
 
+_MAX_SCOPED_TRACKS = 50000
+
+
+def _track_file_paths(db, track_ids):
+    """The live file paths of the given catalogue tracks, sorted."""
+    import json
+    ids = sorted({int(t) for t in track_ids})
+    if not ids:
+        return []
+    conn = db._get_connection()
+    try:
+        return [row[0] for row in conn.execute(
+            "SELECT DISTINCT path FROM lib2_track_files"
+            " WHERE track_id IN (SELECT value FROM json_each(?))"
+            " AND path IS NOT NULL AND TRIM(path)<>''"
+            " AND COALESCE(file_state,'active')='active' ORDER BY path",
+            (json.dumps(ids),))]
+    finally:
+        conn.close()
+
+
 @bp.route('/api/repair/jobs/<job_id>/run', methods=['POST'])
 @admin_only
 def repair_job_run(job_id):
@@ -232,7 +253,23 @@ def repair_job_run(job_id):
         artist_id = body.get('artist_id')
         scope, title = None, None
         release = next((kind for kind in ('track', 'album') if body.get(f'{kind}_id') is not None), None)
-        if release:
+        track_ids = body.get('track_ids')
+        if track_ids is not None:
+            # a hand-picked list of catalogue tracks (e.g. the suspects of a
+            # check): their live files become the run's exact file scope.
+            # Only for jobs that honour a file scope (run_job_now refuses
+            # the others), never widened to the library
+            if not isinstance(track_ids, list) or len(track_ids) > _MAX_SCOPED_TRACKS:
+                return jsonify({'error': f'track_ids must be a list of at most '
+                                         f'{_MAX_SCOPED_TRACKS} ids'}), 400
+            paths = _track_file_paths(_repair_worker().db, track_ids)
+            if not paths:
+                # nothing to scope to: some jobs read an empty allowlist as
+                # "no scope", so it is refused here, never queued
+                return jsonify({'error': 'none of these tracks has a live file'}), 400
+            scope = {'file_paths': paths}
+            title = f"{len(paths)} listed files"
+        elif release:
             from core.repair_jobs.base import build_release_file_scope
             title, scope = build_release_file_scope(_repair_worker().db, release, body[f'{release}_id'])
         elif artist_id is not None:

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 
-import { BackupFolder, KeepBackups } from './backups-view';
+import { BackupFolder, CompressBackups, KeepBackups } from './backups-view';
 
 /** #2587: one number of backups kept, for manual and scheduled backups alike */
 describe('KeepBackups', () => {
@@ -12,6 +12,9 @@ describe('KeepBackups', () => {
     server.use(
       http.get('/api/database/backups/keep', () =>
         HttpResponse.json({ success: true, keep: 5, min: 1, max: 50 }),
+      ),
+      http.get('/api/database/backups/compress', () =>
+        HttpResponse.json({ success: true, compress: false }),
       ),
       http.post('/api/database/backups/keep', async ({ request }) => {
         const body = (await request.json()) as { keep: number };
@@ -34,6 +37,9 @@ describe('KeepBackups', () => {
     server.use(
       http.get('/api/database/backups/keep', () =>
         HttpResponse.json({ success: true, keep: 5, min: 1, max: 50 }),
+      ),
+      http.get('/api/database/backups/compress', () =>
+        HttpResponse.json({ success: true, compress: false }),
       ),
       http.post('/api/database/backups/keep', () =>
         HttpResponse.json({ success: false, error: 'Keep between 1 and 50.' }, { status: 400 }),
@@ -76,6 +82,30 @@ describe('BackupFolder', () => {
     fireEvent.change(field, { target: { value: '/backups' } });
     fireEvent.blur(field);
     await waitFor(() => expect(posted).toEqual([{ folder: '/nope' }, { folder: '/backups' }]));
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+  });
+});
+
+/** compress the older backups: off unless asked, saved when switched */
+describe('CompressBackups', () => {
+  it('shows the setting and saves it when switched on', async () => {
+    const posted: unknown[] = [];
+    server.use(
+      http.get('/api/database/backups/compress', () =>
+        HttpResponse.json({ success: true, compress: false }),
+      ),
+      http.post('/api/database/backups/compress', async ({ request }) => {
+        const body = (await request.json()) as { compress: boolean };
+        posted.push(body);
+        return HttpResponse.json({ success: true, compress: body.compress });
+      }),
+    );
+    render(<CompressBackups shown />);
+    const toggle = await screen.findByLabelText('Compress older music backups');
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posted).toEqual([{ compress: true }]));
+    await waitFor(() => expect(toggle).toBeChecked());
     expect(await screen.findByText('Saved')).toBeInTheDocument();
   });
 });

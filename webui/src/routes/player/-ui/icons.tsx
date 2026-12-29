@@ -215,9 +215,9 @@ export const TagIcon = () => (
   </Icon>
 );
 
-export const PlugIcon = () => (
+export const PuzzleIcon = () => (
   <Icon>
-    <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" />
+    <path d="M4.3 6.7h4.2a2.3 2.3 0 1 1 4.6 0h4.2v4.2a2.3 2.3 0 1 1 0 4.6v4.2h-13v-4.2a2.3 2.3 0 1 0 0-4.6z" />
   </Icon>
 );
 

@@ -117,7 +117,10 @@ public:
 
     /* ── what a player sends (any thread) ── */
     void open() {
-        if (wanted()) used_.store(true);
+        if (!wanted()) return;
+        std::lock_guard<std::mutex> lk(mu_);
+        closing_ = false;
+        used_.store(true);
     }
     void key(int vk, bool down, int mods) {
         const GameKey k = game_key(vk);
@@ -125,6 +128,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (down && queue_.size() >= kQueue) return;  // never a release: a key would stay down
         if (queue_.size() >= kQueue * 2) return;
+        closing_ = false;
         used_.store(true);
         const uint16_t m = static_cast<uint16_t>(mods & (RETROKMOD_SHIFT | RETROKMOD_CTRL | RETROKMOD_ALT | RETROKMOD_META));
         const char c = (m & RETROKMOD_SHIFT) ? k.shifted : k.plain;
@@ -135,6 +139,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         queue_.clear();
         let_go_ = true;
+        closing_ = true;
     }
     // the machine's own state was replaced: what's plugged in too
     void unplugged() { port_ = -1; }
@@ -156,11 +161,23 @@ public:
                 break;
             }
         }
-        std::lock_guard<std::mutex> lk(mu_);
+        std::unique_lock<std::mutex> lk(mu_);
         if (let_go_) {
             let_go_ = false;
             for (unsigned code = 0; code < keys_.size(); ++code)
                 if (keys_[code].load()) set(code, false, 0, 0);
+            // Re-enable run-ahead after the last release. A reopen or
+            // fresh input before this frame cancels the unplug.
+            if (closing_) {
+                used_.store(false);
+                if (port_ >= 0) {
+                    const auto old = static_cast<unsigned>(port_);
+                    port_ = -1;
+                    lk.unlock();
+                    plug(old, RETRO_DEVICE_JOYPAD);
+                }
+                return;
+            }
         }
         // in the order they were typed: one that has to wait holds up the rest
         while (!queue_.empty()) {
@@ -199,6 +216,7 @@ private:
     std::mutex mu_;
     std::deque<Event> queue_;
     bool let_go_ = false;
+    bool closing_ = false;
 };
 
 }  // namespace soulsync

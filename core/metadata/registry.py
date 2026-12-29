@@ -362,7 +362,7 @@ def get_spotify_client_for_profile(profile_id: Optional[int] = None):
             return client
 
     try:
-        from core.spotify_client import SpotifyClient, normalize_spotify_oauth_config, SPOTIFY_OAUTH_SCOPE
+        from core.spotify_client import SPOTIFY_OAUTH_SCOPE, SPOTIPY_KEEP_ANSWERS, SpotifyClient, normalize_spotify_oauth_config
         from spotipy.oauth2 import SpotifyOAuth
         import spotipy
 
@@ -381,7 +381,8 @@ def get_spotify_client_for_profile(profile_id: Optional[int] = None):
         )
 
         profile_client = SpotifyClient()
-        profile_client.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15)
+        profile_client.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15,
+                                            status_forcelist=SPOTIPY_KEEP_ANSWERS)
         from core.outage import guard_session
         guard_session(getattr(profile_client.sp, '_session', None), 'spotify')
         profile_client.user_id = None

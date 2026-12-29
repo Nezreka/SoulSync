@@ -18,7 +18,7 @@ local-60-usb,emulator,soulsync,240,10,22
 local-60-usb,emulator,direct,240,10,19
 ```
 
-Run `python -m scripts.benchmark_game_latency trials.csv`. Use the camera's actual capture rate even if slow-motion playback uses a different rate. Give each setup its own identifier. The tool groups by setup, source and camera fps, rejects unmatched groups, and reports median and p95 in milliseconds. Positive differences mean SoulSync took longer. Differences within one camera frame need higher-speed capture or repeated trials to interpret. Results with fewer than 30 observations on either side are flagged. Use a direct display of the same core for the emulator baseline.
+Run `python -m scripts.benchmark_game_latency trials.csv`. Use the camera's actual capture rate even if slow-motion playback uses a different rate. Give each setup its own identifier. The tool groups by setup, source and camera fps, rejects unmatched groups, and reports median, p95 and p99 in milliseconds. Collect at least 100 trials per client for p99. The report flags smaller samples separately because their p99 is the single slowest observation. Positive differences mean SoulSync took longer. Differences within one camera frame need higher-speed capture or repeated trials to interpret. Results with fewer than 30 observations on either side are flagged. Use a direct display of the same core for the emulator baseline.
 
 ## Emulator clock under load
 

@@ -256,9 +256,16 @@ class JoinBuffer {
 public:
     static constexpr size_t kMaxBytes = 12u << 20;
 
-    void keep_for(int64_t ms) {
+    // Start a new source. Keep picture numbers monotonic across a
+    // quality restart so existing tracks cannot mistake it for a replay.
+    void keep_for(int64_t ms, int kbps = 0, int replay_ms = 0) {
         std::lock_guard<std::mutex> lk(mu_);
+        kept_.clear();
+        open_ = false;
+        bytes_ = 0;
         keep_ms_ = ms;
+        source_kbps_ = kbps > 0 ? kbps : 15000;
+        replay_ms_ = replay_ms;
     }
 
     // the number of this picture (from 1)
@@ -273,7 +280,7 @@ public:
         }
         if (!open_) return number_;
         bytes_ += size;
-        if (now_ms - since_ms_ > keep_ms_ || bytes_ > kMaxBytes) {
+        if (now_ms - since_ms_ > keep_ms_ || bytes_ > budget(source_kbps_)) {
             kept_.clear();
             open_ = false;
             return number_;
@@ -287,13 +294,24 @@ public:
     }
 
     // from the whole picture on, oldest first; empty when that's too long ago
-    std::vector<std::shared_ptr<const Picture>> since_whole(int64_t now_ms) const {
+    std::vector<std::shared_ptr<const Picture>> since_whole(int64_t now_ms, int recent_kbps = 0) const {
         std::lock_guard<std::mutex> lk(mu_);
         if (!open_ || now_ms - since_ms_ > keep_ms_) return {};
+        if (recent_kbps > 0 && bytes_ > budget(recent_kbps)) return {};
         return kept_;
     }
 
 private:
+    // Bound the burst of dependent frames in wire time. Always allow
+    // one keyframe within the hard cap: asking again costs one anyway.
+    size_t budget(int kbps) const {
+        if (replay_ms_ <= 0) return kMaxBytes;
+        const size_t burst = static_cast<size_t>(kbps) * replay_ms_ / 8;
+        const size_t first = kept_.empty() ? bytes_ : kept_.front()->data.size();
+        return std::min(kMaxBytes, std::max(first, burst));
+    }
+    int source_kbps_ = 15000;
+    int replay_ms_ = 0;
     mutable std::mutex mu_;
     int64_t keep_ms_ = 1200;
     int64_t since_ms_ = 0;
@@ -611,6 +629,24 @@ struct InputOrder {
         return true;
     }
 };
+
+// A v4 player may append two previous v2 button transitions, oldest
+// first. Admit each transition just once even if release arrives first.
+template<class Send>
+bool recover_buttons(InputOrder &order, const uint8_t *data, size_t size, Send send) {
+    const auto seq = binary_input_seq(data, size);
+    if (seq && data[1] == 2 && (size == 52 || size == 78)) {
+        for (size_t i = 26; i < size; i += 26) {
+            const auto *old = data + i;
+            const auto n = binary_input_seq(old, 26);
+            if (old[0] != 0x53 || old[1] != 2 || old[2] != data[2] ||
+                !std::equal(old + 20, old + 24, data + 20) ||
+                !n || static_cast<int32_t>(seq - n) <= 0 || !order.fresh(n)) continue;
+            send(old);
+        }
+    }
+    return order.fresh(seq);
+}
 
 // The controllers a PC has from us, and what it takes each of them for. It asks
 // that only when one is plugged in, so one that turns out to be something else

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { appURL } from '@/platform/url-base';
 
 import { joinGameWatch, leaveGameWatch, signalGameWatcher } from '../-games.api';
-import { setStereoOffer } from './stream-offer';
+import { lowLatency, setStereoOffer } from './stream-offer';
+import { candidateSender } from './stream-recovery';
 
 // The muxer publishes complete two-second segments. Keep one segment of
 // runway for the next download, including on browsers using native HLS.
@@ -51,6 +52,8 @@ export function GameStream({
     let deadline: number | undefined;
     let keepAlive: number | undefined;
     let fallback = false;
+    const started = () => clearTimeout(deadline);
+    video.addEventListener('playing', started);
     let joining: Promise<unknown> = Promise.resolve();
     const join = (rtc?: boolean) => {
       const asked = joinGameWatch(sessionId, 'desktop', rtc);
@@ -59,7 +62,7 @@ export function GameStream({
     };
     const close = () => {
       clearTimeout(deadline);
-      clearInterval(keepAlive);
+      clearTimeout(keepAlive);
       if (!pc) return;
       pc.close();
       pc = undefined;
@@ -102,64 +105,67 @@ export function GameStream({
         stream.addTrack(track);
         track.onended = () => void useHls();
         if (track.kind !== 'video') return;
-        track.onunmute = () => clearTimeout(deadline);
+        // The track may unmute before it has a decodable picture.
         video.srcObject = stream;
         setLive(true);
         void video.play().catch((err) => {
           if (!active || fallback) return;
-          if (err?.name === 'NotAllowedError') setBlocked(true);
-          else void useHls();
+          if (err?.name === 'NotAllowedError') {
+            clearTimeout(deadline);
+            setBlocked(true);
+          } else void useHls();
         });
       };
-      // No data channel. Gather initial candidates into the offer and trickle
-      // any late relay/srflx candidates to /watch/rtc so WAN/TURN peers connect
-      // reliably instead of falling back to HLS prematurely.
-      let offerSnapshotted = false;
-      let offerAccepted = false;
-      const pendingIce: Array<{ candidate: string; sdpMid?: string | null }> = [];
-      const sendIce = (ice: { candidate: string; sdpMid?: string | null }) => {
-        if (!active || fallback) return;
-        void signalGameWatcher(sessionId, token, 'ice', undefined, ice).catch(() => undefined);
+      // No data channel. Snapshot the candidates already gathered, then
+      // trickle the rest to the viewer slot once the offer creates it.
+      let snapshotted = false;
+      const ice = candidateSender(
+        (candidate, sdpMid) =>
+          signalGameWatcher(sessionId, token, 'ice', undefined, { candidate, sdpMid }),
+        () => !active || fallback,
+        true,
+      );
+      peer.onicecandidate = ({ candidate }) => {
+        if (snapshotted && candidate?.candidate)
+          ice.submit(candidate.candidate, candidate.sdpMid ?? '');
       };
-      peer.onicecandidate = (event) => {
-        if (!active || fallback || !event.candidate?.candidate || !offerSnapshotted) return;
-        const entry = { candidate: event.candidate.candidate, sdpMid: event.candidate.sdpMid };
-        if (offerAccepted) sendIce(entry);
-        else pendingIce.push(entry);
-      };
-      for (const kind of ['video', 'audio']) peer.addTransceiver(kind, { direction: 'recvonly' });
-      await setStereoOffer(peer);
-      if (peer.iceGatheringState !== 'complete') {
-        await new Promise<void>((resolve) => {
-          const timer = window.setTimeout(resolve, 1800);
-          peer.onicegatheringstatechange = () => {
-            if (peer.iceGatheringState === 'complete') {
-              clearTimeout(timer);
-              resolve();
-            }
-          };
-        });
+      for (const kind of ['video', 'audio']) {
+        const transceiver = peer.addTransceiver(kind, { direction: 'recvonly' });
+        if (transceiver?.receiver) lowLatency(transceiver.receiver);
       }
+      const offer = await setStereoOffer(peer);
       if (!active || fallback) return;
-      offerSnapshotted = true;
-      const answer = await signalGameWatcher(sessionId, token, 'offer', peer.localDescription?.sdp);
+      snapshotted = true;
+      const answer = await signalGameWatcher(
+        sessionId,
+        token,
+        'offer',
+        peer.localDescription?.sdp ?? offer,
+      );
       if (!active || fallback) return;
       if (!answer.ok || !answer.sdp) return useHls(answer.error);
+      ice.accepted();
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (!active || fallback) return;
-      offerAccepted = true;
-      for (const entry of pendingIce.splice(0)) sendIce(entry);
-      keepAlive = window.setInterval(async () => {
+      // A lease lasts 30 seconds. Retry one transient transport failure
+      // inside that window. A revoked lease is final.
+      const renew = async (retry = false) => {
+        if (!active || fallback) return;
         try {
-          if (!(await signalGameWatcher(sessionId, token, 'renew')).ok) await useHls();
+          if (!(await signalGameWatcher(sessionId, token, 'renew')).ok) return useHls();
         } catch {
-          await useHls();
+          if (retry) return useHls();
+          if (active && !fallback) keepAlive = window.setTimeout(() => void renew(true), 1500);
+          return;
         }
-      }, 10000);
+        if (active && !fallback) keepAlive = window.setTimeout(() => void renew(), 10000);
+      };
+      keepAlive = window.setTimeout(() => void renew(), 10000);
     };
     void start().catch(useHls);
     return () => {
       active = false;
+      video.removeEventListener('playing', started);
       close();
       // after the join, or the server has a viewer who left before they came
       void joining.then(() => leaveGameWatch(sessionId)).catch(() => undefined);

@@ -707,7 +707,93 @@ static void transfer_cost_probe() {
     }
 }
 
+static void rate_tracks_the_payload() {
+    VideoRate rate;
+    CHECK(rate.sample(500, 1) == 0);
+    CHECK(rate.sample(1500500, 2) == 12000);
+    CHECK(rate.sample(1500501, 2.1) == 0);
+    CHECK(rate.sample(1500502, 10) == 0);
+    CHECK(rate.sample(1, 11) == 0);
+    auto route = [](double sent, double got, double buffer) {
+        RateController r(15000);
+        for (int t = 1; t <= 9; ++t)
+            r.on_report(0, t <= 5 ? 20 : 160, t, got, 15000, 2, {sent, buffer});
+        return r.target();
+    };
+    CHECK(route(12000, 12000, 5) == 15000);
+    CHECK(route(6000, 6000, 5) == 15000);
+    CHECK(route(15000, 12000, 5) == 10200);
+    CHECK(route(15000, 6000, 5) < 15000);
+    // A large frame crosses a sampling boundary during a route change.
+    RateController moving(15000);
+    moving.on_report(0, 20, 1);
+    for (int t = 2; t <= 5; ++t)
+        moving.on_report(0, 160 + t % 2, t, t % 2 ? 13000 : 11000, 15000, 2, {12000, 5});
+    CHECK(moving.target() == 15000);
+    CHECK(route(12000, 12000, 70) < 15000);
+
+    // The longer way comes while the rate still climbs back from a loss.
+    auto climbing = [](double scene, double link, double way_ms) {
+        RateController r(15000);
+        int low = 15000;
+        for (int t = 1; t <= 40; ++t) {
+            const double sent = std::min<double>(r.target(), scene);
+            const double rtt = t < 10 ? 20 : 20 + way_ms + (sent > link ? 140 : 0);
+            r.on_report(t == 6 || t == 7 ? 20 : 0, rtt, t, t < 10 ? sent : std::min(sent, link), r.target(), 2, {sent, 5});
+            if (t > 14) low = std::min(low, r.target());
+        }
+        return std::array<int, 2>{low, r.target()};
+    };
+    // a quiet scene says nothing about the link: no cut at all
+    CHECK(climbing(2000, 1e6, 140)[0] > 11000);
+    CHECK(climbing(7000, 1e6, 140)[0] > 11000);
+    // a busy one may cost one cut, that didn't help, so none after it
+    CHECK(climbing(15000, 1e6, 140)[0] > 10000);
+    CHECK(climbing(15000, 1e6, 140)[1] == 15000);
+    // a full line lets less through, so it's never taken for a longer way
+    CHECK(climbing(15000, 9000, 0)[1] < 11000);
+    CHECK(climbing(15000, 5000, 140)[1] < 6500);
+}
+
+static void recover_a_missing_tap() {
+    PadHistory history;
+    std::array<uint8_t, 52> p{};
+    p[0] = p[26] = 0x53;
+    p[1] = p[27] = 2;
+    p[2] = p[28] = 1;
+    p[16] = 3; p[42] = 2; p[30] = 1;
+    int downs = 0;
+    auto receive = [&](BinaryInputPacket pkt) { if (pkt.buttons) ++downs; };
+    history.receive(p.data(), p.size(), receive);
+    history.receive(p.data(), p.size(), receive);
+    CHECK(downs == 1);
+    p[16] = 5; p[42] = 4; p[46] = 1; // old epoch
+    history.receive(p.data(), p.size(), receive);
+    CHECK(downs == 1);
+}
+
+static void a_failed_checkpoint_stops_run_ahead() {
+    for (int extra : {1, 2, 4}) {
+        for (int fault : {0, 1, 2}) {
+            int runs = 0, shown = 0, restores = 0;
+            bool suppressed = false;
+            const bool ok = run_ahead_tick(extra, suppressed,
+                [&] { ++runs; if (!suppressed) ++shown; },
+                [&] { CHECK(runs == 1); return fault != 1; },
+                [&] { ++restores; return fault != 2; });
+            CHECK(ok == (fault == 0));
+            CHECK(!suppressed);
+            CHECK(runs == (fault == 1 ? 1 : extra + 1));
+            CHECK(shown == (fault == 1 ? 0 : 1));
+            CHECK(restores == shown);
+        }
+    }
+}
+
 int main() {
+    a_failed_checkpoint_stops_run_ahead();
+    recover_a_missing_tap();
+    rate_tracks_the_payload();
     transfer_cost_probe();
     recover_encoder_after_guest();
     opus_pacing();

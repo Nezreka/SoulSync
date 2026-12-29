@@ -1361,7 +1361,8 @@ def stop_database_update():
         else:
             return jsonify({"success": False, "error": "No update is currently running."}), 404
 
-_BACKUP_FILENAME_RE = re.compile(r'^music_library\.db\.backup_\d{8}_\d{6}$')
+# a plain backup, or one compressed (database.backups_compress)
+_BACKUP_FILENAME_RE = re.compile(r'^music_library\.db\.backup_\d{8}_\d{6}(\.gz)?$')
 
 @bp.route('/api/database/backups/keep', methods=['GET', 'POST'])
 @admin_only
@@ -1380,6 +1381,26 @@ def backups_keep_endpoint():
             return jsonify({"success": False, "error": f"Keep between {low} and {high}."}), 400
         config_manager.set(BACKUPS_KEEP_KEY, keep)
     return jsonify({"success": True, "keep": backups_to_keep(), "min": low, "max": high})
+
+
+@bp.route('/api/database/backups/compress', methods=['GET', 'POST'])
+@admin_only
+def backups_compress_endpoint():
+    """compress the older backups: read, or set {"compress": true|false}.
+    on: every music backup but the newest is packed once it has passed its
+    check, starting now. off: new backups stay plain; packed ones stay
+    packed and can still be restored"""
+    from core.db_integrity import (BACKUPS_COMPRESS_KEY, backups_compressed,
+                                   compress_older_backups_soon)
+    from core.settings import config_manager
+    if request.method == 'POST':
+        want = (request.get_json(silent=True) or {}).get('compress')
+        if not isinstance(want, bool):
+            return jsonify({"success": False, "error": "Say true or false."}), 400
+        config_manager.set(BACKUPS_COMPRESS_KEY, want)
+        if want:
+            compress_older_backups_soon(os.environ.get('DATABASE_PATH', 'database/music_library.db'))
+    return jsonify({"success": True, "compress": backups_compressed()})
 
 
 @bp.route('/api/database/backups/folder', methods=['GET', 'POST'])
@@ -1483,6 +1504,9 @@ def _backup_music_now(db_path, max_backups, progress=None):
     if progress:
         progress("companions")
     also = backup_companions(timestamp, max_backups)
+    # older backups compressed when asked, once this request lets go of the lock
+    from core.db_integrity import compress_older_backups_soon
+    compress_older_backups_soon(db_path)
     return {"success": True, "backup_path": backup_path, "size_mb": size_mb,
             "version": SOULSYNC_VERSION, "also": also}, 200
 
@@ -1505,6 +1529,11 @@ def list_backups_endpoint():
                 'size_mb': round(stat.st_size / (1024 * 1024), 2),
                 'created': datetime.utcfromtimestamp(stat.st_mtime).isoformat()
             }
+            from core.db_integrity import is_compressed, unpacked_size
+            if is_compressed(fp):
+                # restoring it unpacks it beside the database first
+                entry['compressed'] = True
+                entry['unpacked_mb'] = round(unpacked_size(fp) / (1024 * 1024), 2)
             # Read version from sidecar metadata if available
             meta_path = fp + '.meta.json'
             if os.path.exists(meta_path):
