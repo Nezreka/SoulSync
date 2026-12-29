@@ -327,3 +327,26 @@ def test_extid_owned_when_no_album_to_compare():
     # missing album on either side -> conservative: treat as owned (don't change prior behaviour)
     assert _extid_match_is_owned("", "Some Album", allow_duplicates=True) is True
     assert _extid_match_is_owned("Some Album", "", allow_duplicates=True) is True
+
+
+# ── names in any script ────────────────────────────────────────────────────
+# the normalizer kept only [a-z0-9]: a Cyrillic, Greek or Japanese album name
+# came out empty and never matched itself, so a watchlisted single already in
+# the library was wishlisted, downloaded and thrown away on every scan
+
+@pytest.mark.parametrize("name", ["Новый альбом", "Ελλάδα", "東京", "서울"])
+def test_a_non_latin_album_matches_itself(name):
+    from core.watchlist_scanner import _albums_likely_match, _extid_match_is_owned
+    assert _albums_likely_match(name, name)
+    assert _extid_match_is_owned(name, name, allow_duplicates=True)
+
+
+def test_non_latin_albums_still_tell_apart():
+    from core.watchlist_scanner import _albums_likely_match
+    assert not _albums_likely_match("Новый альбом", "Старая песня")
+
+
+def test_accents_fold_instead_of_dropping_the_letter():
+    from core.watchlist_scanner import _normalize_album_for_match
+    assert _normalize_album_for_match("Ánimo") == "animo"
+    assert _normalize_album_for_match("Café Azul") == _normalize_album_for_match("Cafe Azul")
