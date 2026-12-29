@@ -12,6 +12,7 @@ import { mountVideoLibraryTabHost } from '@/features/video-library/host';
 import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
 import { milkdrop } from '@/lib/milkdrop';
 import { installDockOutput } from '@/platform/audio-output';
+import { desktop } from '@/platform/desktop';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
@@ -86,6 +87,9 @@ export async function bootstrapApp() {
   });
   createRoot(container).render(<AppRouterProvider router={router} queryClient={queryClient} />);
   fetchOtherPages(router);
+  // the desktop app's mini player asks this window to play
+  if (desktop())
+    void import('@/features/desktop/host').then((host) => host.installDesktop(queryClient));
 
   return { queryClient, router };
 }

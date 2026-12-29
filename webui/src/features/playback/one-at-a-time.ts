@@ -30,6 +30,14 @@ const setLast = (side: Side) => {
   tell();
 };
 
+/** the same outside of react: now, and whenever it changes */
+export function onSides(hear: (side: Side | null) => void): () => void {
+  const say = () => hear(last);
+  listeners.add(say);
+  if (last) say();
+  return () => void listeners.delete(say);
+}
+
 /** who started last: null until something plays */
 export const useLastSide = (): Side | null =>
   useSyncExternalStore(

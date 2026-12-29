@@ -11,15 +11,15 @@ import type { ChunkingContext } from 'rolldown';
  * as it was: tried with the small parts of the manager's pages joined too, and
  * every page got bigger.
  *
- * the shared link's page and the apps' screensaver are builds of their own. a
- * file they load may only hold what they reach themselves, or main.tsx comes
+ * the shared link's page, the apps' screensaver and the desktop app's mini
+ * player are builds of their own. a file they load may only hold what they reach themselves, or main.tsx comes
  * along and starts the whole app there (bundle-budget.mjs looks).
  */
 const PAGE = /\?tsr-split=component$/;
 const PLAYER_PAGE = /\/src\/routes\/player\/.+\?tsr-split=component$/;
 const PLAYER_FRAME = /\/src\/routes\/player\/route\.tsx\?tsr-split=component$/;
 
-export function sharedFiles(entries: { main: string; share: string; embed: string }) {
+export function sharedFiles(entries: Record<'main' | 'share' | 'embed' | 'mini', string>) {
   // every entry of the build (the pages are dynamic imports) and all it brings
   let reached: Map<string, Set<string>> | null = null;
 
@@ -45,12 +45,11 @@ export function sharedFiles(entries: { main: string; share: string; embed: strin
   const fileOf = (id: string, ctx: ChunkingContext): string | null => {
     reached ??= walk(ctx);
     const by = [...reached].filter(([, ids]) => ids.has(id)).map(([entry]) => entry);
-    const share = by.includes(entries.share);
-    const embed = by.includes(entries.embed);
-    if (by.includes(entries.main)) return share || embed ? 'base' : 'app';
+    const alone = (['embed', 'share', 'mini'] as const).find((name) => by.includes(entries[name]));
+    if (by.includes(entries.main)) return alone ? 'base' : 'app';
     if (!by.some((entry) => PLAYER_FRAME.test(entry))) return null;
     const borrowed = by.some((entry) => PAGE.test(entry) && !PLAYER_PAGE.test(entry));
-    return `player${borrowed ? '-parts' : ''}${embed ? '-embed' : share ? '-share' : ''}`;
+    return `player${borrowed ? '-parts' : ''}${alone ? `-${alone}` : ''}`;
   };
 
   // a group takes along whatever its modules import, so the widest used comes
@@ -60,9 +59,11 @@ export function sharedFiles(entries: { main: string; share: string; embed: strin
     'app',
     'player-parts-embed',
     'player-parts-share',
+    'player-parts-mini',
     'player-parts',
     'player-embed',
     'player-share',
+    'player-mini',
     'player',
   ];
   return files.map((name, i) => ({

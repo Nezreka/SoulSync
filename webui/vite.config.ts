@@ -12,6 +12,8 @@ const entries = {
   embed: at('src/screensaver-embed/main.tsx'),
   // a one-time share link's page: the player alone (/share/<token>)
   share: at('src/share/main.tsx'),
+  // the desktop app's mini player beside the clock (/player/mini)
+  mini: at('src/mini/main.tsx'),
 };
 
 export default defineConfig(({ command }) => ({
@@ -47,7 +49,7 @@ export default defineConfig(({ command }) => ({
     emptyOutDir: true,
     manifest: true,
     rolldownOptions: {
-      input: [entries.main, entries.embed, entries.share],
+      input: Object.values(entries),
       output: { codeSplitting: { groups: sharedFiles(entries) } },
     },
   },

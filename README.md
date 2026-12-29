@@ -1167,6 +1167,12 @@ To leave, **Disconnect** in the same section revokes the key SoulSync gave the n
 
 # Installation
 
+### On your computer (Windows, Mac, Linux)
+
+Get the desktop app from the [newest release](https://github.com/Nezreka/SoulSync/releases/latest): `SoulSync-…-win-x64.exe`, `-mac-arm64.dmg`, `-linux-x86_64.AppImage` or `.deb`. It opens the SoulSync you already have, at home and away, or runs a whole one right there, without Docker or Python. It plays on beside the clock with a small player of its own, and your song shows up on Discord.
+
+It isn't signed by Microsoft or Apple, so the first start asks: **More info → Run anyway** on Windows, **System Settings → Privacy & Security → Open Anyway** on a Mac. How it's built is in [desktop/README.md](desktop/README.md).
+
 ### Docker (recommended)
 
 ```bash

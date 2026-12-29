@@ -1119,6 +1119,10 @@
   color-scheme: dark;
 }
 
+.fieldWide {
+  flex: 1 1 calc(var(--u) * 14);
+}
+
 .field::placeholder {
   color: var(--pl-text-3);
 }

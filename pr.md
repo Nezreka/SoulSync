@@ -52,6 +52,8 @@
 - **coming soon.** an artist's page counts down to what's announced, and one click gets it on release day.
 - **other editions** of an album are a pick on its page.
 - **playlist folders**, and folders in folders. drag a playlist in.
+- **several songs at once.** tick songs in any list, then play them, queue them or put them on a playlist.
+- **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
 - **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
@@ -173,6 +175,14 @@
 - **it is still a program on your server** and can do what a program there can do, so only put in ones from people you trust. your profile needs a pin or a password before it can add any. children and guests start without them.
 - **writing one** is two small files, [the guide](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md) has the first to copy. an ai client can write and try them with a key that lasts a day. what it writes stays off until you switch it on.
 
+## the desktop app (#3141)
+
+- **soulsync as a program for windows, mac and linux.** it opens the server you have, at home and away, and knows it by its own key. or it runs a whole soulsync right there: no docker, no python, one click.
+- **it plays on beside the clock.** a click on the icon opens a small player with the song, what comes next and a search that plays right away. windows has the buttons in the taskbar.
+- **discord without a file to run.** the app shows your song on your profile by itself.
+- **settings > this computer** in the player: change server, start with the computer, open it to your phones and tvs, updates.
+- windows and macs ask on the first start, the app isn't signed.
+
 ## ai and apps
 
 - **an ai client can look after your library over mcp (#3086, thanks @nick2000713).** find out what went wrong, run a check on one album, take a change back, search for a file and pick the hit, or change a setting. it needs an admin key, says what it would do before it does it, never sees a password or a key, and can't delete a file unless you switch that on.
@@ -209,7 +219,8 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
 - **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
-- **the first page** loads 384 kb less. the guides come when you open help.
+- **the first page** is a third of its size, 1.6 mb instead of 4.8. every page is a file of its own now, and settings, help and the big windows come when you open them.
+- **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 0.9 seconds, it was 2.7.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.

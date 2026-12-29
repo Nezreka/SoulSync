@@ -60,7 +60,7 @@ if (!entry) {
 
 // the shared link's page and the apps' screensaver are not the app: a shared
 // chunk that holds a bit of main.tsx's own would start all of it there (chunks.ts)
-for (const alone of ['src/share/main.tsx', 'src/screensaver-embed/main.tsx']) {
+for (const alone of ['src/share/main.tsx', 'src/screensaver-embed/main.tsx', 'src/mini/main.tsx']) {
   if (manifest[alone] && !entryFiles(alone).includes(entry.file)) continue;
   console.error(`bundle-budget: ${alone} brings the whole app along. see webui/chunks.ts.`);
   process.exit(1);

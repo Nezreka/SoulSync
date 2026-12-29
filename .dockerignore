@@ -118,3 +118,6 @@ Support/
 native/target/
 native/wheels/
 scrap/
+
+# the desktop app starts a server, it isn't part of one
+desktop/
