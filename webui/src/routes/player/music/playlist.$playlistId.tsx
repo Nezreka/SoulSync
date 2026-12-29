@@ -55,6 +55,8 @@ import {
 } from '../-ui/icons';
 import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
+import { CoverSheet } from '../-ui/music/cover-sheet';
+import c from '../-ui/music/cover-sheet.module.css';
 import { getSong } from '../-ui/music/get-song';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
@@ -75,7 +77,7 @@ export const Route = createFileRoute('/player/music/playlist/$playlistId')({
   component: PlaylistPage,
 });
 
-type Dialog = 'edit' | 'delete' | 'copy' | null;
+type Dialog = 'edit' | 'cover' | 'delete' | 'copy' | null;
 
 /** what the order by sound went by, in the main app's words */
 function flowLine(flow: FlowOrder | undefined): string {
@@ -430,7 +432,23 @@ function PlaylistPage() {
         <div className={m.plBackdrop} aria-hidden="true">
           <PlaylistCover playlist={p} size="hero" />
         </div>
-        <PlaylistCover playlist={p} size="hero" />
+        {(owned || !yours) && !p.liked && !visiting ? (
+          <button
+            type="button"
+            className={c.change}
+            aria-label={`Change the cover of ${p.name}`}
+            onClick={() => setDialog('cover')}
+            data-nav
+          >
+            <PlaylistCover playlist={p} size="hero" />
+            <span className={c.changeHint} aria-hidden="true">
+              <PencilIcon />
+              Change cover
+            </span>
+          </button>
+        ) : (
+          <PlaylistCover playlist={p} size="hero" />
+        )}
         <div className={m.plText}>
           <span className={m.plKicker}>
             {owned
@@ -795,6 +813,16 @@ function PlaylistPage() {
         />
       ) : null}
       {dialog === 'edit' ? <EditPlaylist playlist={p} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'cover' ? (
+        <CoverSheet
+          playlist={p}
+          onClose={() => setDialog(null)}
+          onChanged={() => {
+            void refresh();
+            notify('Cover changed');
+          }}
+        />
+      ) : null}
       {dialog === 'delete' ? (
         <DeletePlaylist
           playlist={p}

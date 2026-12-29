@@ -5,12 +5,10 @@ Exposes:
 - MusicBrainz Picard live Browser Integration handoff
 - Album Liner Notes & Music Person Credits (MusicBrainz relationships)
 - Road Trip playlist generation from Google Maps directions URLs
-- Deterministic local typographic playlist cover templates
 """
 
 from __future__ import annotations
 
-import base64
 from flask import Blueprint, jsonify, request
 
 from core.integrations.picard import MAX_TRACKS_PER_CALL, open_in_picard
@@ -18,7 +16,6 @@ from core.library2 import credited_songs
 from core.metadata import liner_notes
 from core.metadata.critiquebrainz import fetch_reviews
 from core.permissions import requires
-from core.playlists.cover_templates import STYLES, generate_template_cover
 from core.player.playlists import _facts as song_facts
 from core.playlists.road_trip import build_road_trip_playlist
 from core.profile_context import admin_only, get_current_profile_id
@@ -179,21 +176,3 @@ def post_road_trip():
         logger.warning("Road Trip generation failed: %s", exc)
         return jsonify({"error": "Could not build a Road Trip playlist for that route"}), 502
     return jsonify(payload)
-
-
-# ── Deterministic Local Typographic Cover Templates ──────────────────────────
-
-@bp.route("/api/player/music/playlists/cover-template", methods=["POST"])
-@requires("music.access")
-def post_cover_template():
-    body = request.get_json(silent=True) or {}
-    title = str(body.get("title") or "").strip()
-    if not title:
-        return jsonify({"error": "title is required"}), 400
-    subtitle = str(body.get("subtitle") or "").strip()
-    style = str(body.get("style") or "editorial").strip().lower()
-    if style not in STYLES:
-        return jsonify({"error": f"Unknown style; choose one of {', '.join(STYLES)}"}), 400
-    raw = generate_template_cover(title, subtitle=subtitle, style=style, size=512, output_format="WEBP")
-    data_url = "data:image/webp;base64," + base64.b64encode(raw).decode("ascii")
-    return jsonify({"style": style, "styles": list(STYLES), "data_url": data_url})

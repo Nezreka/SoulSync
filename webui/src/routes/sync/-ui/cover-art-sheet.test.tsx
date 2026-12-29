@@ -7,7 +7,8 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { vibeLine } from '../../../features/playlists/cover-art';
-import { CoverArtSheet, withoutRetryHint } from './cover-art-sheet';
+import { withoutRetryHint } from '../../../features/playlists/use-cover-art';
+import { CoverArtSheet } from './cover-art-sheet';
 import { MirroredDetailModal } from './mirrored-detail-modal';
 
 type Reply = { status: number; body: Record<string, unknown> };
@@ -46,6 +47,9 @@ const GEN = 'POST /api/mirrored-playlists/3/cover-art';
 const APPLY = 'POST /api/mirrored-playlists/3/cover-art/apply';
 const NAME = 'POST /api/mirrored-playlists/3/cover-art/name';
 
+const made = (calls: { url: string; method: string; body?: string }[]) =>
+  calls.filter((c) => `${c.method} ${c.url}` === GEN);
+
 function renderSheet() {
   const onClose = vi.fn();
   const onApplied = vi.fn();
@@ -82,6 +86,7 @@ describe('CoverArtSheet', () => {
       attempt: 0,
       show_name: true,
       style: 'local',
+      design: 'collage',
     });
   });
 
@@ -154,10 +159,7 @@ describe('CoverArtSheet', () => {
     mockFetch({ [GEN]: [{ ...PREVIEW, body: { ...PREVIEW.body, style: 'local' } }] });
     renderSheet();
     await screen.findByAltText('Generated cover preview');
-    expect(screen.getByRole('button', { name: 'From the album art' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(screen.getByRole('button', { name: 'Collage' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Try another' })).toBeEnabled();
     expect(screen.queryByText(/Free images carry a small Pollinations mark/)).toBeNull();
   });
@@ -216,6 +218,33 @@ describe('CoverArtSheet', () => {
     expect(gens.map((c) => JSON.parse(c.body ?? '{}').attempt)).toEqual([0, 1]);
   });
 
+  it('another look is made at once, from its first picture', async () => {
+    const calls = mockFetch({ [GEN]: [PREVIEW, PREVIEW, PREVIEW] });
+    renderSheet();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try another' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Try another' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Poster' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Poster' }));
+    await waitFor(() => expect(made(calls)).toHaveLength(3));
+    expect(JSON.parse(made(calls)[2].body ?? '{}')).toEqual({
+      attempt: 0,
+      show_name: true,
+      style: 'local',
+      design: 'poster',
+    });
+  });
+
+  it('a cover that is only its name keeps it', async () => {
+    const calls = mockFetch({ [GEN]: [PREVIEW, PREVIEW] });
+    renderSheet();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Big type' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Big type' }));
+    await waitFor(() => expect(made(calls)).toHaveLength(2));
+    const name = screen.getByRole('switch', { name: 'Show name on cover' });
+    expect(name).toBeChecked();
+    expect(name).toBeDisabled();
+  });
+
   it('show name is on by default and goes with the generate', async () => {
     const calls = mockFetch({ [GEN]: [PREVIEW] });
     renderSheet();
@@ -225,6 +254,7 @@ describe('CoverArtSheet', () => {
       attempt: 0,
       show_name: true,
       style: 'local',
+      design: 'collage',
     });
   });
 
@@ -254,7 +284,10 @@ describe('CoverArtSheet', () => {
     expect(screen.getByRole('switch', { name: 'Show name on cover' })).not.toBeChecked();
     expect(calls.filter((c) => `${c.method} ${c.url}` === GEN)).toHaveLength(1);
     const name = calls.find((c) => `${c.method} ${c.url}` === NAME);
-    expect(JSON.parse(name?.body ?? '{}')).toEqual({ show_name: false });
+    expect(JSON.parse(name?.body ?? '{}')).toEqual({
+      show_name: false,
+      design: 'collage',
+    });
   });
 
   it('try another keeps the show name choice', async () => {
@@ -273,6 +306,7 @@ describe('CoverArtSheet', () => {
       attempt: 1,
       show_name: false,
       style: 'local',
+      design: 'collage',
     });
   });
 

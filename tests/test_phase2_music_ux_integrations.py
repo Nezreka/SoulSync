@@ -4,15 +4,13 @@ and Catalog Favorites / Release Waits."""
 
 from __future__ import annotations
 
-import io
 import sqlite3
 from types import SimpleNamespace
 
-from PIL import Image
 import pytest
 
 from core import concerts_client
-from core.playlists import cover_templates, folders, road_trip
+from core.playlists import folders, road_trip
 from core.playlists.sources.base import SOURCE_ROAD_TRIP, SOURCE_SETLISTFM
 from core.playlists.sources.bootstrap import build_playlist_source_registry
 from core.search.link_resolver import parse_any_music_link as parse_link
@@ -110,20 +108,3 @@ def test_road_trip_parses_waypoints_and_schedules_to_drive_duration():
     assert 1080.0 <= total_s <= 1320.0
     # Route progress generally increases along the drive
     assert plan[0].route_fraction < plan[-1].route_fraction
-
-
-# ── Local Typographic Cover Templates ────────────────────────────────────────
-
-@pytest.mark.parametrize("style", cover_templates.STYLES)
-def test_cover_templates_render_valid_images_deterministically(style):
-    sample = io.BytesIO()
-    Image.new("RGB", (128, 128), (120, 40, 180)).save(sample, format="PNG")
-    raw_a = cover_templates.generate_template_cover(
-        "Late Night Drive", subtitle="24 tracks", style=style, images=[sample.getvalue()], size=256,
-    )
-    raw_b = cover_templates.generate_template_cover(
-        "Late Night Drive", subtitle="24 tracks", style=style, images=[sample.getvalue()], size=256,
-    )
-    assert raw_a == raw_b
-    with Image.open(io.BytesIO(raw_a)) as img:
-        assert img.size == (256, 256)
