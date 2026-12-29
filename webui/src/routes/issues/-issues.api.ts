@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   CreateIssuePayload,
@@ -31,7 +32,10 @@ const base = (side: IssuesSide) => (side === 'games' ? 'games/issues' : 'issues'
 export async function fetchIssueCounts(side: IssuesSide = 'music'): Promise<IssueCounts> {
   const payload = await readJson<IssueCountsResponse>(apiClient.get(`${base(side)}/counts`));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load issue counts');
+    throw new Error(
+      payload.error ||
+        i18nT('issues.api.loadCountsFailed', { defaultValue: 'Failed to load issue counts' }),
+    );
   }
   return payload.counts;
 }
@@ -60,7 +64,10 @@ export async function fetchIssueList(
     apiClient.get(base(side), { searchParams: params }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load issues');
+    throw new Error(
+      payload.error ||
+        i18nT('issues.api.loadIssuesFailed', { defaultValue: 'Failed to load issues' }),
+    );
   }
   return payload;
 }
@@ -71,7 +78,9 @@ export async function fetchIssue(
 ): Promise<IssueRecord> {
   const payload = await readJson<IssueDetailResponse>(apiClient.get(`${base(side)}/${issueId}`));
   if (!payload.success || !payload.issue) {
-    throw new Error(payload.error || 'Issue not found');
+    throw new Error(
+      payload.error || i18nT('issues.api.notFound', { defaultValue: 'Issue not found' }),
+    );
   }
   return payload.issue;
 }
@@ -85,7 +94,9 @@ export async function updateIssue(
     apiClient.put(`${base(side)}/${issueId}`, { json: updates }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to update issue');
+    throw new Error(
+      payload.error || i18nT('issues.api.updateFailed', { defaultValue: 'Failed to update issue' }),
+    );
   }
 }
 
@@ -98,7 +109,10 @@ export async function addIssueComment(
     apiClient.post(`${base(side)}/${issueId}/comments`, { json: { body } }),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to send the reply');
+    throw new Error(
+      payload.error ||
+        i18nT('issues.api.replyFailed', { defaultValue: 'Failed to send the reply' }),
+    );
   }
   return payload.id ?? null;
 }
@@ -131,7 +145,10 @@ export async function createIssue(
     error?: string;
   }>(apiClient.post(base(side), { json }));
   if (!response.success) {
-    throw new Error(response.error || 'Failed to submit issue');
+    throw new Error(
+      response.error ||
+        i18nT('issues.api.submitFailed', { defaultValue: 'Failed to submit issue' }),
+    );
   }
   return {
     id: response.id ?? null,
@@ -145,15 +162,25 @@ export function createIssueToast(result: CreateIssueResult): {
   type: 'success' | 'info';
 } {
   if (result.already) {
-    return { message: "You already reported this. It's still open.", type: 'info' };
-  }
-  if (result.merged) {
     return {
-      message: "Someone already reported this. You'll hear when it's fixed.",
+      message: i18nT('issues.api.alreadyReported', {
+        defaultValue: "You already reported this. It's still open.",
+      }),
       type: 'info',
     };
   }
-  return { message: 'Issue reported', type: 'success' };
+  if (result.merged) {
+    return {
+      message: i18nT('issues.api.merged', {
+        defaultValue: "Someone already reported this. You'll hear when it's fixed.",
+      }),
+      type: 'info',
+    };
+  }
+  return {
+    message: i18nT('issues.api.reported', { defaultValue: 'Issue reported' }),
+    type: 'success',
+  };
 }
 
 /** admin triage of many at once: one status, one priority, or delete them */
@@ -179,7 +206,10 @@ export async function bulkUpdateIssues(
     error?: string;
   }>(apiClient.post(`${base(side)}/bulk`, { json: { ids, ...change } }));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to update the issues');
+    throw new Error(
+      payload.error ||
+        i18nT('issues.api.bulkFailed', { defaultValue: 'Failed to update the issues' }),
+    );
   }
   return { done: payload.done ?? 0, failed: payload.failed ?? 0 };
 }
@@ -189,16 +219,57 @@ export function bulkResultToast(
   change: IssueBulkChange,
   result: IssueBulkResult,
 ): { message: string; type: 'success' | 'warning' } {
-  let verb: string;
-  if ('delete' in change) verb = 'Deleted';
-  else if ('priority' in change) verb = `Set ${change.priority} priority on`;
-  else if (change.status === 'resolved') verb = 'Resolved';
-  else if (change.status === 'dismissed') verb = 'Closed';
-  else if (change.status === 'in_progress') verb = 'Started';
-  else verb = 'Reopened';
-  const head = `${verb} ${result.done}`;
+  let head: string;
+  if ('delete' in change) {
+    head = i18nT('issues.bulk.result.deleted', {
+      defaultValue: 'Deleted {{count}}',
+      count: result.done,
+    });
+  } else if ('priority' in change) {
+    head =
+      change.priority === 'high'
+        ? i18nT('issues.bulk.result.setPriorityHigh', {
+            defaultValue: 'Set high priority on {{count}}',
+            count: result.done,
+          })
+        : change.priority === 'low'
+          ? i18nT('issues.bulk.result.setPriorityLow', {
+              defaultValue: 'Set low priority on {{count}}',
+              count: result.done,
+            })
+          : i18nT('issues.bulk.result.setPriorityNormal', {
+              defaultValue: 'Set normal priority on {{count}}',
+              count: result.done,
+            });
+  } else if (change.status === 'resolved') {
+    head = i18nT('issues.bulk.result.resolved', {
+      defaultValue: 'Resolved {{count}}',
+      count: result.done,
+    });
+  } else if (change.status === 'dismissed') {
+    head = i18nT('issues.bulk.result.dismissed', {
+      defaultValue: 'Closed {{count}}',
+      count: result.done,
+    });
+  } else if (change.status === 'in_progress') {
+    head = i18nT('issues.bulk.result.started', {
+      defaultValue: 'Started {{count}}',
+      count: result.done,
+    });
+  } else {
+    head = i18nT('issues.bulk.result.reopened', {
+      defaultValue: 'Reopened {{count}}',
+      count: result.done,
+    });
+  }
   if (!result.failed) return { message: head, type: 'success' };
-  return { message: `${head}, ${result.failed} didn't change`, type: 'warning' };
+  return {
+    message: `${head}${i18nT('issues.bulk.result.failedTail', {
+      defaultValue: ", {{count}} didn't change",
+      count: result.failed,
+    })}`,
+    type: 'warning',
+  };
 }
 
 export async function deleteIssue(issueId: number, side: IssuesSide = 'music'): Promise<void> {
@@ -206,7 +277,9 @@ export async function deleteIssue(issueId: number, side: IssuesSide = 'music'): 
     apiClient.delete(`${base(side)}/${issueId}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to delete issue');
+    throw new Error(
+      payload.error || i18nT('issues.api.deleteFailed', { defaultValue: 'Failed to delete issue' }),
+    );
   }
 }
 

@@ -16,6 +16,7 @@ import {
   TextInput,
 } from '@/components/form';
 import { Show } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { IssueReportPayload } from '../-issues.types';
 
@@ -23,7 +24,7 @@ import { createIssue, createIssueToast } from '../-issues.api';
 import {
   createDefaultIssueTitle,
   getIssueCategoriesForEntity,
-  getEntityLabel,
+  ISSUE_PRIORITY_META,
 } from '../-issues.helpers';
 import { ISSUE_CATEGORY_VALUES, ISSUE_PRIORITY_VALUES } from '../-issues.types';
 import styles from './issue-detail-modal.module.css';
@@ -41,6 +42,7 @@ export function ReportIssueModal({
   payload: IssueReportPayload;
   profileId: number;
 }) {
+  const { t } = useTranslation();
   const categories = useMemo(
     () => getIssueCategoriesForEntity(payload.entityType),
     [payload.entityType],
@@ -83,7 +85,9 @@ export function ReportIssueModal({
         await createMutation.mutateAsync(normalizedValues);
       } catch (mutationError) {
         const message =
-          mutationError instanceof Error ? mutationError.message : 'Failed to submit issue';
+          mutationError instanceof Error
+            ? mutationError.message
+            : t('issues.api.submitFailed', { defaultValue: 'Failed to submit issue' });
         formApi.setErrorMap({ onSubmit: message });
         notify(message, 'error');
         throw mutationError;
@@ -102,8 +106,8 @@ export function ReportIssueModal({
       className={styles.reportIssueDialog}
     >
       <DialogHeader
-        title={`Report a problem with this ${getEntityLabel(payload.entityType).toLowerCase()}`}
-        closeLabel="Close report issue modal"
+        title={reportIssueTitle(payload.entityType)}
+        closeLabel={t('issues.report.close', { defaultValue: 'Close report issue modal' })}
       />
       <DialogBody>
         <form
@@ -127,8 +131,10 @@ export function ReportIssueModal({
           </div>
 
           <FormField
-            label="What's the problem?"
-            helperText="Pick the closest match for the report."
+            label={t('issues.report.categoryLabel', { defaultValue: "What's the problem?" })}
+            helperText={t('issues.report.categoryHelp', {
+              defaultValue: 'Pick the closest match for the report.',
+            })}
           >
             <form.Field name="category">
               {(field) => (
@@ -166,9 +172,11 @@ export function ReportIssueModal({
                   <form.Field name="title">
                     {(field) => (
                       <FormField
-                        helperText="A short summary that makes the problem obvious."
+                        helperText={t('issues.report.titleHelp', {
+                          defaultValue: 'A short summary that makes the problem obvious.',
+                        })}
                         htmlFor="report-issue-title-input"
-                        label="Title"
+                        label={t('issues.report.titleLabel', { defaultValue: 'Title' })}
                       >
                         <TextInput
                           id="report-issue-title-input"
@@ -179,7 +187,9 @@ export function ReportIssueModal({
                             createMutation.reset();
                             form.setErrorMap({ onSubmit: undefined });
                           }}
-                          placeholder="Brief summary of the issue..."
+                          placeholder={t('issues.report.titlePlaceholder', {
+                            defaultValue: 'Brief summary of the issue...',
+                          })}
                           value={field.state.value}
                         />
                       </FormField>
@@ -189,16 +199,20 @@ export function ReportIssueModal({
                   <form.Field name="description">
                     {(field) => (
                       <FormField
-                        helperText="Include any details that will help triage the issue."
+                        helperText={t('issues.report.detailsHelp', {
+                          defaultValue: 'Include any details that will help triage the issue.',
+                        })}
                         htmlFor="report-issue-desc-input"
-                        label="Details"
+                        label={t('issues.report.detailsLabel', { defaultValue: 'Details' })}
                       >
                         <TextArea
                           id="report-issue-desc-input"
                           maxLength={2000}
                           onBlur={field.handleBlur}
                           onChange={(event) => field.handleChange(event.target.value)}
-                          placeholder="Provide more details about what's wrong..."
+                          placeholder={t('issues.report.detailsPlaceholder', {
+                            defaultValue: "Provide more details about what's wrong...",
+                          })}
                           rows={4}
                           value={field.state.value}
                         />
@@ -210,8 +224,10 @@ export function ReportIssueModal({
                     <form.Field name="priority">
                       {(field) => (
                         <FormField
-                          helperText="Set the urgency if this needs faster attention."
-                          label="Priority"
+                          helperText={t('issues.report.priorityHelp', {
+                            defaultValue: 'Set the urgency if this needs faster attention.',
+                          })}
+                          label={t('issues.common.priority', { defaultValue: 'Priority' })}
                         >
                           <OptionButtonGroup>
                             {ISSUE_PRIORITY_VALUES.map((priority) => (
@@ -220,8 +236,7 @@ export function ReportIssueModal({
                                 onClick={() => field.handleChange(priority)}
                                 selected={field.state.value === priority}
                               >
-                                {priority[0].toUpperCase()}
-                                {priority.slice(1)}
+                                {ISSUE_PRIORITY_META[priority].label}
                               </OptionButton>
                             ))}
                           </OptionButtonGroup>
@@ -243,7 +258,7 @@ export function ReportIssueModal({
 
           <DialogFooter>
             <Button className={styles.modalButtonSecondary} type="button" onClick={onClose}>
-              Cancel
+              {t('issues.common.cancel', { defaultValue: 'Cancel' })}
             </Button>
             <form.Subscribe
               selector={(state) => ({
@@ -260,7 +275,9 @@ export function ReportIssueModal({
                     type="submit"
                     disabled={!state.category || !state.title.trim() || isSubmitting}
                   >
-                    {isSubmitting ? 'Submitting...' : 'Submit Issue'}
+                    {isSubmitting
+                      ? t('issues.report.submitting', { defaultValue: 'Submitting...' })
+                      : t('issues.report.submit', { defaultValue: 'Submit Issue' })}
                   </Button>
                 );
               }}
@@ -279,18 +296,55 @@ const DEFAULT_REPORT_ISSUE_VALUES: ReportIssueFormValues = {
   title: '',
 };
 
-const reportIssueFormSchema = z.object({
-  category: z
-    .string()
-    .trim()
-    .pipe(z.enum(ISSUE_CATEGORY_VALUES, { error: 'Please select an issue category' })),
-  description: z.string().trim(),
-  priority: z.enum(ISSUE_PRIORITY_VALUES),
-  title: z.string().trim().min(1, 'Please provide a title for the issue'),
-});
+/** built per check: a message reads in the language the page was opened in */
+function reportIssueFormSchema() {
+  return z.object({
+    category: z
+      .string()
+      .trim()
+      .pipe(
+        z.enum(ISSUE_CATEGORY_VALUES, {
+          error: i18nT('issues.report.errors.category', {
+            defaultValue: 'Please select an issue category',
+          }),
+        }),
+      ),
+    description: z.string().trim(),
+    priority: z.enum(ISSUE_PRIORITY_VALUES),
+    title: z
+      .string()
+      .trim()
+      .min(
+        1,
+        i18nT('issues.report.errors.title', {
+          defaultValue: 'Please provide a title for the issue',
+        }),
+      ),
+  });
+}
 
-type ReportIssueFormValues = z.input<typeof reportIssueFormSchema>;
-type NormalizedReportIssueFormValues = z.output<typeof reportIssueFormSchema>;
+type ReportIssueFormValues = z.input<ReturnType<typeof reportIssueFormSchema>>;
+type NormalizedReportIssueFormValues = z.output<ReturnType<typeof reportIssueFormSchema>>;
+
+/** the dialog's title names the kind of thing being reported */
+function reportIssueTitle(entityType: IssueReportPayload['entityType']): string {
+  if (entityType === 'game') {
+    return i18nT('issues.report.titleGame', { defaultValue: 'Report a problem with this game' });
+  }
+  if (entityType === 'track') {
+    return i18nT('issues.report.titleTrack', {
+      defaultValue: 'Report a problem with this track',
+    });
+  }
+  if (entityType === 'album') {
+    return i18nT('issues.report.titleAlbum', {
+      defaultValue: 'Report a problem with this album',
+    });
+  }
+  return i18nT('issues.report.titleArtist', {
+    defaultValue: 'Report a problem with this artist',
+  });
+}
 
 function notify(message: string, type: 'success' | 'error' | 'warning' | 'info' = 'info') {
   window.showToast?.(message, type);
@@ -299,17 +353,24 @@ function notify(message: string, type: 'success' | 'error' | 'warning' | 'info' 
 function normalizeReportIssueFormValues(
   values: ReportIssueFormValues,
 ): NormalizedReportIssueFormValues {
-  return reportIssueFormSchema.parse(values);
+  return reportIssueFormSchema().parse(values);
 }
 
 function validateReportIssueForm(
   profileId: number,
   values: ReportIssueFormValues,
 ): string | undefined {
-  if (!profileId) return 'Profile is still loading';
-  const result = reportIssueFormSchema.safeParse(values);
+  if (!profileId) {
+    return i18nT('issues.report.errors.profileLoading', {
+      defaultValue: 'Profile is still loading',
+    });
+  }
+  const result = reportIssueFormSchema().safeParse(values);
   if (result.success) return undefined;
-  return result.error.issues[0]?.message || 'Unable to submit this issue';
+  return (
+    result.error.issues[0]?.message ||
+    i18nT('issues.report.errors.unable', { defaultValue: 'Unable to submit this issue' })
+  );
 }
 
 function getReportIssueFormError(errors: Array<unknown>): string {
@@ -320,5 +381,5 @@ function getReportIssueFormError(errors: Array<unknown>): string {
   if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint') {
     return String(error);
   }
-  return 'Unable to submit this issue';
+  return i18nT('issues.report.errors.unable', { defaultValue: 'Unable to submit this issue' });
 }

@@ -11,6 +11,7 @@ from flask import Blueprint, jsonify, request
 
 from core.issues import service as issue_service
 from core.issues.activity import fix_action
+from core.issues.messages import text as _message
 from core.issues.lifecycle import visible_to
 from core.metadata import normalize_image_url as fix_artist_image_url
 from core.profile_context import get_current_profile_id, is_admin_request
@@ -66,6 +67,11 @@ def _actor_name():
         return getattr(g, 'profile_name', None) or ''
     except RuntimeError:
         return ''
+
+
+def _err(key, fallback, **params):
+    """An API error in the request's language."""
+    return _message("issues.server.errors." + key, fallback, **params)
 
 
 def _notify(profile_id, message, kind='info'):
@@ -143,7 +149,7 @@ def create_issue():
         database = get_database()
         data = request.get_json(silent=True)
         if not data:
-            return jsonify({"success": False, "error": "No data provided"}), 400
+            return jsonify({"success": False, "error": _err("noData", "No data provided")}), 400
 
         profile_id, is_admin = _caller()
         if profile_id is None:
@@ -153,19 +159,19 @@ def create_issue():
         category = data.get('category')
 
         if not entity_type or not entity_id or not category:
-            return jsonify({"success": False, "error": "entity_type, entity_id, category, and title are required"}), 400
+            return jsonify({"success": False, "error": _err("requiredFields", "entity_type, entity_id, category, and title are required")}), 400
 
         if entity_type not in ENTITY_TYPES:
-            return jsonify({"success": False, "error": f"entity_type must be one of: {', '.join(ENTITY_TYPES)}"}), 400
+            return jsonify({"success": False, "error": _err("badEntityType", f"entity_type must be one of: {', '.join(ENTITY_TYPES)}", types=", ".join(ENTITY_TYPES))}), 400
         if category not in CATEGORIES:
-            return jsonify({"success": False, "error": f"Invalid category: {category}"}), 400
+            return jsonify({"success": False, "error": _err("invalidCategory", f"Invalid category: {category}", category=category)}), 400
 
         payload, code = issue_service.report(
             _side(), actor=profile_id, actor_name=_actor_name(), is_admin=is_admin,
             entity_type=entity_type, entity_id=str(entity_id), category=category, body=data,
             snapshot=lambda: _build_issue_snapshot(database, entity_type, str(entity_id)))
         if code == 400:
-            payload['error'] = "entity_type, entity_id, category, and title are required"
+            payload['error'] = _err("requiredFields", "entity_type, entity_id, category, and title are required")
         return jsonify(payload), code
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -193,7 +199,7 @@ def update_issue(issue_id):
     try:
         data = request.get_json(silent=True)
         if not data:
-            return jsonify({"success": False, "error": "No data provided"}), 400
+            return jsonify({"success": False, "error": _err("noData", "No data provided")}), 400
 
         profile_id, is_admin = _caller()
         payload, code = issue_service.triage(_side(), actor=profile_id, actor_name=_actor_name(),
