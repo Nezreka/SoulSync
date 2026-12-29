@@ -154,7 +154,7 @@ export const RELEASES: Release[] = [
       'Less memory: thirteen checks held 6 GB for days on 312,000 songs and read a few thousand at a time now, the Plex poll no longer takes 2 GB every half hour, and song analysis holds 135 MB between songs instead of up to 440 (#2936).',
       'Less memory: a recap search takes half, the guide keeps eight days a channel, Discover is held to 32 MB, and lists that grew until a restart are let go, thanks to @Randomname653 (#3072, #3076 to #3080, #3094).',
       'Quieter background work: backups run in the background with their progress, and backups, scans and Discover make room for whoever is playing something (#3091, #3094, #3102).',
-      'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
+      'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
     ],
     items: [
       {
