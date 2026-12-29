@@ -6,6 +6,7 @@ changes."""
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import os
 import sqlite3
@@ -111,7 +112,8 @@ def test_a_packed_backup_is_unpacked_beside_the_database_to_be_read(env):
     with dbi.readable_copy(old + ".gz", db) as readable:
         assert readable != old + ".gz" and os.path.dirname(readable) == os.path.dirname(db)
         assert dbi.is_healthy(readable)
-        assert sqlite3.connect(readable).execute("SELECT COUNT(*) FROM t").fetchone()[0] == 2000
+        with contextlib.closing(sqlite3.connect(readable)) as c:
+            assert c.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 2000
     assert not os.path.exists(readable)
 
 
@@ -266,3 +268,53 @@ def test_an_unpack_stops_past_the_size_it_was_given(env, tmp_path):
         f.write(b"\0" * (3 * 1024 * 1024))
     with pytest.raises(OSError, match="more than expected"):
         dbi.decompress_backup(str(big), str(tmp_path / "out"), max_bytes=1024 * 1024)
+
+
+def test_one_cut_short_before_its_record_is_packed_again(env):
+    cfg, db = env
+    old, _new = _backups(db, ["20261201_000000", "20261202_000000"])
+    original = open(old, "rb").read()
+    cfg.values[dbi.BACKUPS_COMPRESS_KEY] = True
+    with open(old + ".gz", "wb") as f:
+        f.write(b"half a file")
+    os.utime(old + ".gz", (1_000_000, 1_000_000))
+    assert dbi.compress_older_backups(db) == [old + ".gz"]
+    assert gzip.open(old + ".gz").read() == original and not os.path.exists(old)
+
+
+def test_a_packed_backup_never_looks_newer_than_it_is(env, monkeypatch):
+    # cut off right after the swap it was the newest, and the real one got packed
+    cfg, db = env
+    old, _new = _backups(db, ["20261201_000000", "20261202_000000"])
+    swap, dates = os.replace, []
+    monkeypatch.setattr(dbi.os, "replace", lambda a, b: (
+        dates.append(os.path.getmtime(a)) if a.endswith(dbi._PARTIAL) else None, swap(a, b)))
+    dbi.compress_backup(old, gentle=False)
+    assert dates == [1_000_000]
+
+
+def test_a_restore_gets_its_turn_between_two_backups(env, monkeypatch):
+    # they take tens of minutes each on a large library
+    cfg, db = env
+    _backups(db, ["20261201_000000", "20261202_000000", "20261203_000000"])
+    cfg.values[dbi.BACKUPS_COMPRESS_KEY] = True
+    free = []
+    monkeypatch.setattr(dbi.time, "sleep", lambda seconds: free.append(
+        dbi.backup_lock.locked()) if seconds == dbi._PACK_REST_SECONDS else None)
+    dbi.compress_older_backups_soon(db).join(30)
+    assert [n.endswith(".gz") for n in _names(db)] == [True, True, False]
+    assert free and not any(free)
+
+
+def test_a_backup_without_its_record_still_unpacks_when_it_packed_well(env):
+    # moved to another folder by hand, a database of mostly free pages: more
+    # than ten times its packed size
+    cfg, db = env
+    big = f"{db}.backup_20261201_000000"
+    with open(big, "wb") as f:
+        f.write(b"0" * 3_000_000)
+    dbi.compress_backup(big, gentle=False)
+    os.remove(big + ".gz" + dbi._VERIFIED)
+    assert os.path.getsize(big + ".gz") * 10 < 3_000_000
+    with dbi.readable_copy(big + ".gz", db) as copy:
+        assert os.path.getsize(copy) == 3_000_000
