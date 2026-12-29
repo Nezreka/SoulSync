@@ -1,0 +1,44 @@
+name: Build CC0 Static Discovery Packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to publish CC0 packs under"
+        required: false
+        default: "cc0-packs-latest"
+  schedule:
+    # Daily at 04:15 UTC for fresh-releases + monthly taste-map refresh
+    - cron: "15 4 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  build-cc0-packs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build CC0 static discovery packs
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'cc0-packs-latest' }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p dist/cc0-packs
+          python scripts/build_cc0_taste_map.py \
+            --output-dir dist/cc0-packs \
+            --base-url "https://github.com/${REPO}/releases/download/${RELEASE_TAG}"
+
+      - name: Upload CC0 pack artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cc0-discovery-packs
+          path: dist/cc0-packs/
+          retention-days: 14

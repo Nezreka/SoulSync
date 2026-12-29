@@ -27647,6 +27647,14 @@ app.register_blueprint(_bp_ra())
 from api.sides import create_blueprint as _bp_sides
 app.register_blueprint(_bp_sides())
 
+# multi-archetype editorial explore, CC0 taste-map & fresh-releases pack (api/discovery_explore.py)
+from api.discovery_explore import (
+    configure as _cfg_discovery_explore,
+    create_blueprint as _bp_discovery_explore,
+)
+_cfg_discovery_explore(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_discovery_explore())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
