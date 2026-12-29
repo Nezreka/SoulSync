@@ -19,7 +19,7 @@
 import type { TrackAnalysis, TransitionPlan } from './automix';
 import type { Blend } from './blend';
 import type { BlendAsk } from './blend-browser';
-import type { EndlessSound } from './endless';
+import type { EndlessNow, EndlessSound } from './endless';
 import type { LevelPrefs, Loudness, VideoLoudness } from './loudness';
 import type { Queue, SongSource } from './queue';
 import type { Tracks, TrackPrefs } from './tracks';
@@ -707,6 +707,14 @@ export class PlayerEngine {
   private get fromMemory(): EndlessSound | null {
     const sound = this.endless?.sound;
     return sound?.playing ? sound : null;
+  }
+
+  /** how the endless song is going; null while it isn't one. a paused one
+   *  comes from the element, so it stands where that stands */
+  endlessNow(): EndlessNow | null {
+    const sound = this.endless?.sound;
+    if (!sound) return null;
+    return sound.playing ? sound.now() : { ...sound.now(), at: this.active()?.currentTime ?? 0 };
   }
 
   private wantsEndless() {

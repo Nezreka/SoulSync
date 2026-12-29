@@ -66,6 +66,8 @@ import {
 import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
+import { Orbit, useOrbit } from './orbit';
+import o from './orbit.module.css';
 import { OutputMenu } from './output-menu';
 import { PlayOnMenu } from './play-on-menu';
 import { QueueActions, QueueList } from './queue-list';
@@ -317,6 +319,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   /** the second a hand on the skin holds the song at */
   const [held, setHeld] = useState<number | null>(null);
   const stage = look && on.stage !== 'cover' ? on.stage : null;
+  // an endless song shows itself where its cover stands
+  const ring = useOrbit() && state.endless === 'on';
   const whole = look && WHOLE.has(on.stage) ? look : null;
   const Whole =
     on.stage === 'pocket' ? PocketPlayer : on.stage === 'rack' ? RackPlayer : DesktopPlayer;
@@ -376,7 +380,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
             <SkinsIcon />
           </button>
         ) : null}
-        {music ? <VisualsMenu /> : null}
+        {music ? <VisualsMenu ring={state.endless === 'on'} /> : null}
         <button
           type="button"
           className={s.round}
@@ -443,6 +447,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
               <div
                 className={s.art}
                 data-playing={playing ? 'true' : undefined}
+                data-orbit={ring ? 'true' : undefined}
                 style={
                   look
                     ? {
@@ -451,7 +456,16 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                     : undefined
                 }
               >
-                {item.animatedArtwork && !reducedMotion ? (
+                {ring ? (
+                  <>
+                    {art ? (
+                      <span className={o.round}>
+                        <RetryImg src={art} alt="" />
+                      </span>
+                    ) : null}
+                    <Orbit wave={wave} still={reducedMotion} />
+                  </>
+                ) : item.animatedArtwork && !reducedMotion ? (
                   <video
                     className={s.artVideo}
                     src={item.animatedArtwork}

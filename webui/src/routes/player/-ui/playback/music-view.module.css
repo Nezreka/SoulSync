@@ -208,6 +208,13 @@ a.fromName:hover {
   transform: none;
 }
 
+/* the ring is all edge: nothing behind it but the background */
+.art[data-orbit] {
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+}
+
 .art img {
   display: block;
   width: 100%;

@@ -1,0 +1,23 @@
+/* the two inks it draws with: its text colour and, unused by a canvas, the caret's */
+.orbit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--pl-text);
+  caret-color: var(--accent);
+}
+
+.round {
+  position: absolute;
+  inset: 37%;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+.round img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
