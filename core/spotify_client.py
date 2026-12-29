@@ -262,6 +262,58 @@ def _album_lists_paused() -> bool:
     return time.time() < _album_lists_paused_until
 
 
+# {'used', 'resets'}: today's album list calls, only counted when there's a limit
+_ALBUM_LISTS_USED_KEY = 'spotify_album_lists_used'
+_album_lists_used_lock = threading.Lock()
+
+
+def _background_album_list_limit() -> int:
+    """spotify.background_album_lists: how many album lists a day background
+    work may ask for, so some are left for the pages people open. 0 = no limit."""
+    try:
+        return max(0, int(config_manager.get('spotify.background_album_lists', 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _album_list_calls_today(add: int = 0) -> int:
+    try:
+        from database.music_database import get_database
+
+        db = get_database()
+        with _album_lists_used_lock:
+            today = {}
+            try:
+                today = json.loads(db.get_metadata(_ALBUM_LISTS_USED_KEY) or '{}')
+                expired = time.time() >= float(today.get('resets') or 0)
+            except (AttributeError, TypeError, ValueError):
+                expired = True
+            if expired:
+                today = {'used': 0, 'resets': time.time() + 86400}
+            if add:
+                today['used'] = int(today.get('used') or 0) + add
+                db.set_metadata(_ALBUM_LISTS_USED_KEY, json.dumps(today))
+            return int(today.get('used') or 0)
+    except Exception as e:
+        logger.debug("album list calls not counted: %s", e)
+        return 0
+
+
+def _album_lists_kept_for_pages() -> bool:
+    """Whether background work has had its share of today's album lists."""
+    limit = _background_album_list_limit()
+    if not limit:
+        return False
+    from flask import has_request_context
+
+    return not has_request_context() and _album_list_calls_today() >= limit
+
+
+def _count_album_list_call() -> None:
+    if _background_album_list_limit():
+        _album_list_calls_today(add=1)
+
+
 def _pause_album_lists(until: float) -> None:
     global _album_lists_paused_until
     _album_lists_paused_until = until
@@ -2444,13 +2496,14 @@ class SpotifyClient:
                 except Exception as e:
                     logger.debug("artist albums cache reuse: %s", e)
 
-        lists_paused = _album_lists_paused()
+        lists_paused = _album_lists_paused() or _album_lists_kept_for_pages()
         if self.is_spotify_authenticated() and not self._free_active() and not lists_paused:
             try:
                 albums = []
                 raw_items = []
                 truncated = False  # did we stop while more pages existed?
                 # Spotify caps artist_albums at 10 per page
+                _count_album_list_call()
                 results = self.sp.artist_albums(artist_id, album_type=album_type, limit=min(limit, 10))
                 pages_fetched = 1
 
@@ -2476,6 +2529,7 @@ class SpotifyClient:
                             globals()['_last_api_call_time'] = time.time()
                         from core.api_call_tracker import api_call_tracker
                         api_call_tracker.record_call('spotify', endpoint='get_artist_albums_page')
+                        _count_album_list_call()
                         results = self.sp.next(results)
                         pages_fetched += 1
                     else:

@@ -142,3 +142,68 @@ def test_both_clients_keep_spotifys_answers():
     for module in (SC, registry):
         source = inspect.getsource(module)
         assert source.count("spotipy.Spotify(") == source.count("status_forcelist=SPOTIPY_KEEP_ANSWERS")
+
+
+# ── spotify.background_album_lists ──
+
+@pytest.fixture
+def limit(monkeypatch):
+    from database.music_database import get_database
+    get_database().delete_metadata(SC._ALBUM_LISTS_USED_KEY)
+    get = SC.config_manager.get
+
+    def of(value):
+        monkeypatch.setattr(SC.config_manager, "get", lambda key, default=None: (
+            value if key == "spotify.background_album_lists" else get(key, default)))
+    yield of
+    get_database().delete_metadata(SC._ALBUM_LISTS_USED_KEY)
+
+
+def test_background_work_leaves_some_for_the_pages(client, spotify, limit):
+    limit(2)
+    assert [_background(client) for _ in range(3)] == [["official"], ["official"], []]
+    assert spotify["asked"] == 2
+    assert _page(client) == ["official"]
+
+
+def test_what_pages_ask_for_counts_too(client, limit):
+    limit(2)
+    _page(client)
+    _page(client)
+    assert _background(client) == []
+
+
+def test_the_count_starts_over_after_a_day(client, limit):
+    from database.music_database import get_database
+    limit(1)
+    assert [_background(client) for _ in range(2)] == [["official"], []]
+    get_database().set_metadata(SC._ALBUM_LISTS_USED_KEY, json.dumps({"used": 1, "resets": time.time() - 1}))
+    assert _background(client) == ["official"]
+
+
+@pytest.mark.parametrize("value", [0, None, "", "many"])
+def test_there_is_no_limit_by_default(client, limit, value):
+    limit(value)
+    assert [_background(client) for _ in range(3)] == [["official"]] * 3
+
+
+# ── discovery.pool_artists, discovery.pool_albums_per_artist ──
+
+@pytest.mark.parametrize("value, size", [(None, 50), (10, 10), ("10", 10), ("x", 50), (0, 50), (-3, 1)])
+def test_the_discovery_pools_size_is_a_setting(monkeypatch, value, size):
+    from core import watchlist_scanner as WS
+    monkeypatch.setattr(SC.config_manager, "get", lambda key, default=None: default if value is None else value)
+    assert WS._pool_size("discovery.pool_artists", 50) == size
+
+
+def test_the_refill_asks_for_that_many_artists(monkeypatch):
+    from core import watchlist_scanner as WS
+    monkeypatch.setattr(WS, "_pool_size", lambda key, default: 7)
+    scanner = WS.WatchlistScanner.__new__(WS.WatchlistScanner)
+    scanner._database = database = MagicMock()
+    database.get_top_similar_artists.return_value = []
+    monkeypatch.setattr(WS.WatchlistScanner, "_discovery_source_priority", lambda self: ["spotify"])
+    for name in ("cache_discovery_recent_albums", "_backfill_deezer_pool_genres", "curate_discovery_playlists"):
+        monkeypatch.setattr(WS.WatchlistScanner, name, lambda self, **kw: None)
+    scanner.populate_discovery_pool(profile_id=1)
+    assert database.get_top_similar_artists.call_args.kwargs["limit"] == 7
