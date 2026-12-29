@@ -65,6 +65,7 @@ import { usePlaylistOrder } from '../-ui/music/playlist-order';
 import { PlaylistSuggestions } from '../-ui/music/playlist-suggestions';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
+import { useKeepApart } from '../-ui/music/use-keep-apart';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
 import { QueueIcon } from '../-ui/playback/icons';
@@ -241,6 +242,7 @@ function PlaylistPage() {
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
 
   const p = detail.data;
+  const { asked, keep } = useKeepApart(p);
   const songs = useMemo(() => {
     if (!p) return [];
     if (!order || order.length !== p.songs.length) return p.songs;
@@ -291,14 +293,28 @@ function PlaylistPage() {
           art: albumArtwork(x.album_id) ?? remoteImage(x.image_url),
           duration: x.duration_ms ? x.duration_ms / 1000 : null,
           end: addedLabel(x.added_at) || undefined,
-          why: x.unplayable === 'explicit' ? 'Explicit, hidden for this profile' : undefined,
+          why:
+            x.unplayable === 'explicit'
+              ? 'Explicit, hidden for this profile'
+              : x.apart
+                ? 'Kept out of your library'
+                : undefined,
           from: x.friend?.name,
           song: songFromRow(x),
           missing,
-          ...(missing && mayGet ? { onRequest: () => void getSong(missing) } : {}),
+          ...(x.apart && mayGet
+            ? {
+                onMissingAction: () => void keep([x.apart!], x.title),
+                missingActionLabel: asked.has(x.apart) ? 'Adding…' : 'Add to library',
+                missingActionBusy: asked.has(x.apart),
+                requestLabel: 'Add to library',
+              }
+            : missing && mayGet
+              ? { onRequest: () => void getSong(missing) }
+              : {}),
         };
       }),
-    [shown, ids, sort, needle, p, plays, mayGet],
+    [shown, ids, sort, needle, p, plays, mayGet, asked, keep],
   );
   const selection = useSongSelection(
     useMemo(() => rows.map((r) => r.key), [rows]),
@@ -331,7 +347,8 @@ function PlaylistPage() {
   // on a friend's server nothing here is yours to change or keep
   const visiting = currentPlace() !== null;
   const canEdit = yours && role !== 'viewer' && !visiting;
-  const missing = p.songs.length - p.playable_count - hidden;
+  const apart = p.songs.flatMap((x) => (x.apart ? [x.apart] : []));
+  const missing = p.songs.length - p.playable_count - hidden - apart.length;
   const from = sourceName(p.source);
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['player', 'playlist', id] });
@@ -471,6 +488,13 @@ function PlaylistPage() {
             <span>{songCount(p.songs.length)}</span>
             {p.duration_ms ? <span>{runtime(p.duration_ms / 1000)}</span> : null}
             {missing ? <span>{missing.toLocaleString()} not in your library</span> : null}
+            {p.kept_apart || apart.length ? (
+              <span title="What this playlist downloads stays out of your library until you add it or like it. A song that leaves the playlist is deleted a day later.">
+                {apart.length
+                  ? `${apart.length.toLocaleString()} kept out of your library`
+                  : 'Kept out of your library'}
+              </span>
+            ) : null}
             {hidden ? (
               <span title="This profile hides explicit music. An admin can change that in its permissions.">
                 {hidden.toLocaleString()} explicit, hidden for this profile
@@ -577,6 +601,19 @@ function PlaylistPage() {
                       : 'None of these songs are in your library yet, so there is nothing to download.'
                 }
               />
+            ) : null}
+            {apart.length && mayGet ? (
+              <button
+                type="button"
+                className={k.btn}
+                disabled={apart.every((n) => asked.has(n))}
+                onClick={() => void keep(apart)}
+                title="Bring the songs this playlist keeps apart into your library"
+                data-nav
+              >
+                <PlusIcon />
+                Add all to library
+              </button>
             ) : null}
             {p.playable_count ? (
               <button

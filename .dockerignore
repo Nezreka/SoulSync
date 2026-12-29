@@ -45,6 +45,7 @@ logs/*
 database/*.db
 database/*.db-shm
 database/*.db-wal
+database/_flows/
 config/config.json
 !config/config.example.json
 downloads/*

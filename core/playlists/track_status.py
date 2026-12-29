@@ -4,6 +4,7 @@ a playlist of 157 synced as 103 and nothing said what happened to the other
 54. every answer was already stored on the track rows, nobody showed it:
 
 - in_library: the sync matcher found the file (extra_data.in_library)
+- apart: downloaded and kept out of the library (core/playlists/apart, #3121)
 - wishlisted: it's queued to download
 - needs_match: identification only got a wing it guess, or nothing at all,
   so nothing will download it until someone picks the right song
@@ -22,12 +23,13 @@ from typing import Any, Dict, Iterable, List, Set
 from core.discovery.wing_it import is_stub_id
 
 IN_LIBRARY = "in_library"
+APART = "apart"
 WISHLISTED = "wishlisted"
 NEEDS_MATCH = "needs_match"
 MISSING = "missing"
 UNCHECKED = "unchecked"
 
-STATUSES = (IN_LIBRARY, WISHLISTED, NEEDS_MATCH, MISSING, UNCHECKED)
+STATUSES = (IN_LIBRARY, APART, WISHLISTED, NEEDS_MATCH, MISSING, UNCHECKED)
 
 
 def parse_extra(raw: Any) -> Dict[str, Any]:
@@ -69,12 +71,15 @@ def wishlist_ids(track: Dict[str, Any], extra: Dict[str, Any] = None) -> List[st
     return ids
 
 
-def track_status(track: Dict[str, Any], wishlisted: Set[str]) -> str:
+def track_status(track: Dict[str, Any], wishlisted: Set[str], apart: bool = False) -> str:
     """one status for one mirrored track row. ``wishlisted`` is the set of ids
-    the wishlist holds, out of everything wishlist_ids asked about."""
+    the wishlist holds, out of everything wishlist_ids asked about. ``apart``:
+    there is a file, kept out of the library."""
     extra = parse_extra(track.get("extra_data"))
     if extra.get("in_library") is True:
         return IN_LIBRARY
+    if apart:
+        return APART
     if any(i in wishlisted for i in wishlist_ids(track, extra)):
         return WISHLISTED
     if needs_match(extra):
@@ -115,6 +120,7 @@ def status_counts(statuses: Iterable[str]) -> Dict[str, int]:
 
 
 __all__ = [
+    "APART",
     "IN_LIBRARY",
     "MISSING",
     "NEEDS_MATCH",

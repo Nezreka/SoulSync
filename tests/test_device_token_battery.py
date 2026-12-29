@@ -198,6 +198,8 @@ OPTED_IN = {
     # songs of a queue that aren't in the library (api/player_missing.py)
     "player_missing.find_missing_song": A.PLAYBACK,
     "player_missing.missing_song_audio": A.PLAYBACK,
+    # one a playlist keeps out of the library goes into it, by its own profile
+    "player.player_keep_apart": A.PLAYBACK,
     # don't learn my taste from this: the profile's own list
     "discover_routes.list_left_out": A.PLAYBACK,
     "discover_routes.add_left_out": A.PLAYBACK,

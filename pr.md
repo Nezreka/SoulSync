@@ -55,6 +55,7 @@
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
 - **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
+- **a playlist can stay out of your library (#3121).** turn on keep out of the library in its settings, or keep a mix from discover that way. what it downloads plays from the playlist, in the player and in music apps, and stands in no artist, album or song list. like a song or press add to library and it comes in like any download. one that left the playlist is deleted a day later. plex, jellyfin and navidrome don't see them.
 - **watch an endless song.** a ring shows every place it can jump to, and lights up as it goes round.
 - **open in picard** from an album or a song, for admins.
 

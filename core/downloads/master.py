@@ -986,6 +986,11 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                 logger.warning(f"[Wishlist Batch] Library check unavailable for {batch_id}: {_oc_err}")
                 owned_checker = None
 
+        # a playlist that is kept out of the library (core/playlists/apart.py)
+        from core.playlists import apart as _apart
+        apart_batch = _apart.for_batch(db, batch_profile_id, ref=batch_source_playlist_ref,
+                                       name=batch_playlist_name, source=batch_source)
+
         for i, track_data in enumerate(tracks_json):
             # Use original table index if provided (for partial track selection),
             # otherwise fall back to enumeration index
@@ -1047,6 +1052,17 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                         'match_reason': 'playlist_folder_file',
                     })
                     continue
+
+            _kept = apart_batch.here(track_data) if apart_batch and not ignore_manual_matches and not _exact else None
+            if _kept:
+                analysis_results.append({
+                    'track_index': track_index,
+                    'track': track_data,
+                    'found': True,
+                    'confidence': 1.0,
+                    'match_reason': 'kept_apart',
+                })
+                continue
 
             _defer = getattr(owned_checker, 'should_defer', None)
             if owned_checker is not None and not _exact and _defer is not None and _defer(track_data):
@@ -2028,6 +2044,9 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                         f"[Debug] Task Creation - playlist folder mode NOT enabled for: "
                         f"{track_info.get('name')}"
                     )
+
+                if apart_batch:
+                    apart_batch.mark(track_info)
 
                 # Download-origin provenance: stamp what TRIGGERED this download
                 # so the history chokepoint can record it (origin-history modal).

@@ -71,6 +71,8 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         "shared_by": p.get("shared_by") or None,
         # why its service won't hand it over any more, None when it reads fine
         "source_problem": source_state.shown(p),
+        # its songs stay out of the library until one is saved (core/playlists/apart.py)
+        "kept_apart": bool(p.get("kept_apart")),
     }
 
 

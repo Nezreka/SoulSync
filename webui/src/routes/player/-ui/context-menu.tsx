@@ -129,6 +129,8 @@ export interface ContextMenuTarget {
   owned?: boolean;
   /** Optional request action for missing/unowned items */
   onRequest?: () => void;
+  /** what that is called, when it isn't a request */
+  requestLabel?: string;
   /** Extra card-specific actions (e.g. Remove from Continue Watching) */
   extraActions?: ContextMenuExtraAction[];
   /** what the Info sheet asks about, when it isn't the kind and id above */
@@ -998,7 +1000,7 @@ export function ContextMenuHost() {
     const fn = target.onRequest;
     items.push({
       key: 'request',
-      label: `Request ${KIND_LABELS[target.kind].toLowerCase()}`,
+      label: target.requestLabel ?? `Request ${KIND_LABELS[target.kind].toLowerCase()}`,
       icon: <PlusIcon />,
       tone: 'accent',
       run: fn,

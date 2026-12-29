@@ -22,6 +22,7 @@ describe('status helpers', () => {
     expect(trackStatusChip(undefined)).toBeNull();
     expect(trackStatusChip('needs_match')).toBe('Needs a match');
     expect(trackStatusChip('wishlisted')).toBe('Wishlisted');
+    expect(trackStatusChip('apart')).toBe('Kept out of the library');
     expect(trackStatusChip('missing')).toBe('Not downloaded');
   });
 

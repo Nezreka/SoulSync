@@ -74,6 +74,16 @@ def test_it_has_the_mix_and_gets_every_new_one(db):
     assert P.followed(db, 1) == {rid: pid}
 
 
+def test_one_kept_out_of_the_library_stays_that_way_through_a_new_one(db):
+    """what it downloads goes apart (#3121, core/playlists/apart.py)"""
+    rid = _make(db)
+    pid = P.follow(db, 1, rid, kept_apart=True)
+    assert db.get_mirrored_playlist(pid)['kept_apart'] is True
+    R.get_or_build(db, 1, rid, force=True)
+    assert db.get_mirrored_playlist(pid)['kept_apart'] is True
+    assert db.get_mirrored_playlist(P.follow(db, 1, _make(db, name='Other')))['kept_apart'] is False
+
+
 def test_a_song_you_own_says_which_one_it_is_and_one_you_dont_says_whose_id(db):
     rid = _make(db, genres=['krautrock', 'zouk'], mix={'library': 0.9, 'discovery': 0.1, 'trending': 0})
     pid = P.follow(db, 1, rid)

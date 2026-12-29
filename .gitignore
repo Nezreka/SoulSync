@@ -84,6 +84,7 @@ database/games_saves.zip.backup_*
 database/avatars/
 database/external_cache/
 database/playlist_covers/
+database/_flows/
 database/screensaver-roku-mp3/
 storage/*.migrated/
 

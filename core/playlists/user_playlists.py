@@ -611,6 +611,9 @@ def like(db: Any, profile_id: int, raw_tracks: Iterable[Any], *, exact: bool = F
     """heart these songs. one already liked stays where it is. ``exact``:
     already liked means this very song (_same_song), not a likely one"""
     playlist = liked_playlist(db, profile_id, create=True)
+    raw_tracks = list(raw_tracks)
+    from core.playlists import apart
+    apart.liked(db, profile_id, raw_tracks)
     result = add_tracks(db, playlist, raw_tracks, prepend=True, actor=profile_id, exact=exact)
     return {'id': int(playlist['id']), 'added': result['added'], 'track_count': result['track_count']}
 

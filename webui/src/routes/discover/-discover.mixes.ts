@@ -50,6 +50,8 @@ export interface MixAction {
   closeFirst?: boolean;
   primary?: boolean;
   isSync?: boolean;
+  /** a word more than the label has room for */
+  title?: string;
   onclick: string;
 }
 

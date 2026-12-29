@@ -20,9 +20,16 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('./sections', () => ({ useSections: () => ({ music: true }) }));
 // may search: what lets a song that isn't in the library be found
+const music = vi.hoisted(() => ({ mode: 'request' }));
 vi.mock('@/platform/shell/my-permissions', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   usePermOn: (id: string) => id === 'music.search',
+  usePermMode: () => music.mode,
+}));
+const keep = vi.hoisted(() => vi.fn(async () => 1));
+vi.mock('../-lib/apart-songs', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  keepApartSongs: keep,
 }));
 
 const engine = vi.hoisted(() => ({
@@ -102,6 +109,9 @@ function mount() {
 
 beforeEach(() => {
   mine.on = false;
+  music.mode = 'request';
+  PLAYLIST.kept_apart = false;
+  PLAYLIST.playable_count = 2;
   vi.mocked(playItems).mockClear();
   PLAYLIST.songs = [song(1, 11), song(2, null), song(3, 13)];
   engine.playing = false;
@@ -125,6 +135,53 @@ describe('queueing a whole playlist', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add to queue/ }));
     await waitFor(() => expect(engine.append).toHaveBeenCalledTimes(1));
     expect(engine.append.mock.calls[0][0].map((i: { id: string }) => i.id)).toEqual(['11', '13']);
+  });
+});
+
+describe('songs the playlist keeps out of the library', () => {
+  beforeEach(() => {
+    keep.mockClear();
+    music.mode = 'request';
+    PLAYLIST.kept_apart = true;
+    PLAYLIST.songs = [
+      song(1, 11),
+      { ...song(2, null, 'missing'), apart: 7 },
+      { ...song(3, null, 'missing'), apart: 8 },
+      song(4, null, 'missing'),
+    ];
+    PLAYLIST.playable_count = 1;
+  });
+
+  it('play with the online ones switched off, and the page counts them apart', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play Song 2' }));
+    const [items, at] = vi.mocked(playItems).mock.calls[0];
+    expect(items.map((i) => i.id)).toEqual(['11', 'apart:7', 'apart:8']);
+    expect(at).toBe(1);
+    expect(screen.getByText('2 kept out of your library')).toBeTruthy();
+    expect(screen.getByText('1 not in your library')).toBeTruthy();
+  });
+
+  it('one press adds one, or all of them', async () => {
+    mount();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Add to library' }))[0]);
+    expect(keep).toHaveBeenCalledWith({ songs: [7] });
+    expect(await screen.findByRole('button', { name: 'Adding…' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: /Add all to library/ }));
+    expect(keep).toHaveBeenLastCalledWith({ songs: [7, 8] });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Add all to library/ })).toHaveProperty(
+        'disabled',
+        true,
+      ),
+    );
+  });
+
+  it('a profile that may not get music only plays them', async () => {
+    music.mode = 'none';
+    mount();
+    await screen.findByRole('button', { name: 'Play Song 2' });
+    expect(screen.queryByRole('button', { name: /to library/ })).toBeNull();
   });
 });
 

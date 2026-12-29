@@ -15,6 +15,7 @@ import { useTranslation } from '@/i18n';
 
 import type { MirroredPlaylistRow } from '../-sync.mirrored';
 
+import { apartLine, type ApartState, fetchApart } from '../-sync.apart';
 import {
   fetchRotationPreview,
   rotationStatus,
@@ -46,6 +47,8 @@ export interface PlaylistSettingsSheetProps {
   onToggleOrganize: (enabled: boolean) => void;
   /** rotating (#2039); absent hides the row */
   onToggleRotating?: (enabled: boolean) => void;
+  /** kept out of the library (#3121); absent hides the row */
+  onToggleApart?: (enabled: boolean) => void;
   /** curated (#2506), a mirror only; absent hides the rows */
   onToggleCurated?: (enabled: boolean) => void;
   onToggleKeepRemoved?: (enabled: boolean) => void;
@@ -119,6 +122,7 @@ export function PlaylistSettingsSheet({
   onRename,
   onToggleOrganize,
   onToggleRotating,
+  onToggleApart,
   onToggleCurated,
   onToggleKeepRemoved,
   onTogglePrivatePlays,
@@ -198,6 +202,28 @@ export function PlaylistSettingsSheet({
     };
   }, [canRotate, rowId, rowRotating]);
   const rotationLine = rotationSummary(rotation);
+
+  // the same two can't be kept out of the library either
+  const canApart =
+    Boolean(onToggleApart) &&
+    !row.is_request_list &&
+    !(own && row.source_playlist_id === LIKED_SOURCE_ID);
+  const [apart, setApart] = useState<ApartState | null>(null);
+  const { kept_apart: rowApart } = row;
+  useEffect(() => {
+    if (!canApart || !rowApart) {
+      setApart(null);
+      return;
+    }
+    let live = true;
+    void fetchApart(rowId).then((state) => {
+      if (live) setApart(state);
+    });
+    return () => {
+      live = false;
+    };
+  }, [canApart, rowId, rowApart]);
+  const apartNote = apartLine(apart);
 
   // what this playlist's syncs put on the wishlist, and a way to take it all
   // back off (a Favorite Tracks of 5000 had no way back but one at a time)
@@ -631,6 +657,7 @@ export function PlaylistSettingsSheet({
                   defaultValue: 'Organize by playlist',
                 })}
                 checked={Boolean(row.organize_by_playlist)}
+                disabled={Boolean(rowApart) && !row.organize_by_playlist}
                 onChange={(e) => onToggleOrganize(e.target.checked)}
               />
               <span />
@@ -668,6 +695,43 @@ export function PlaylistSettingsSheet({
                   aria-label={t('sync.playlist.rotating', { defaultValue: 'Rotating' })}
                   checked={Boolean(row.rotating)}
                   onChange={(e) => onToggleRotating?.(e.target.checked)}
+                />
+                <span />
+              </label>
+            </div>
+          ) : null}
+          {canApart ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.apart', { defaultValue: 'Keep out of the library' })}
+                </div>
+                <div className={styles.rowDesc}>
+                  {t('sync.playlist.apartDesc', {
+                    defaultValue:
+                      'New downloads play from this playlist only, in the player and in music apps. A song comes into the library when you like it or add it, and is deleted a day after it leaves the playlist',
+                  })}
+                </div>
+                {apartNote ? (
+                  <div className={styles.rowNote} data-testid="apart-holds">
+                    {apartNote}
+                  </div>
+                ) : null}
+                {row.organize_by_playlist && !rowApart ? (
+                  <div className={styles.rowNote}>
+                    {t('sync.playlist.apartNotOrganized', {
+                      defaultValue: 'Turn off “Organize by playlist” first',
+                    })}
+                  </div>
+                ) : null}
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label={t('sync.playlist.apart', { defaultValue: 'Keep out of the library' })}
+                  checked={Boolean(rowApart)}
+                  disabled={Boolean(row.organize_by_playlist) && !rowApart}
+                  onChange={(e) => onToggleApart?.(e.target.checked)}
                 />
                 <span />
               </label>

@@ -394,6 +394,16 @@ function MirroredCardMenu({
   );
 }
 
+/** what a playlist kept out of the library takes along when it's deleted (#3121) */
+function apartGoes(rows: readonly MirroredPlaylistRow[]): string {
+  return rows.some((r) => r.kept_apart)
+    ? `\n\n${i18nT('sync.mirrored.apartGoesToo', {
+        defaultValue:
+          "Songs kept out of the library that you didn't add to it are deleted too, a day later.",
+      })}`
+    : '';
+}
+
 /** the card's meta tail: when it changed, and who it's shared with or by */
 export function cardWhen(row: MirroredPlaylistRow, userScope: boolean, now = Date.now()): string {
   const did = isMadeHere(row)
@@ -764,7 +774,7 @@ export function MirroredTab({
         title: t('sync.mirrored.deletePlaylistTitle', { defaultValue: 'Delete Playlist' }),
         // a mirror can be mirrored again; a user playlist is gone for good
         message:
-          isUserPlaylist(row) || isMadeHere(row)
+          (isUserPlaylist(row) || isMadeHere(row)
             ? t('sync.mirrored.deleteUserConfirm', {
                 defaultValue: 'Delete "{{name}}"? This can\'t be undone.',
                 name,
@@ -772,7 +782,7 @@ export function MirroredTab({
             : t('sync.mirrored.deleteMirrorConfirm', {
                 defaultValue: 'Delete mirrored playlist "{{name}}"?',
                 name,
-              }),
+              })) + apartGoes([row]),
       });
       if (!answer) return;
       try {
@@ -834,12 +844,13 @@ export function MirroredTab({
           defaultValue_one: 'Delete {{count}} Playlist',
           defaultValue_other: 'Delete {{count}} Playlists',
         }),
-        message: t('sync.mirrored.deleteCountMessage', {
-          count: targets.length,
-          defaultValue_one: 'Delete {{count}} mirrored playlist?\n\n{{list}}',
-          defaultValue_other: 'Delete {{count}} mirrored playlists?\n\n{{list}}',
-          list,
-        }),
+        message:
+          t('sync.mirrored.deleteCountMessage', {
+            count: targets.length,
+            defaultValue_one: 'Delete {{count}} mirrored playlist?\n\n{{list}}',
+            defaultValue_other: 'Delete {{count}} mirrored playlists?\n\n{{list}}',
+            list,
+          }) + apartGoes(targets),
       });
       if (!answer) return;
       try {
@@ -1243,6 +1254,70 @@ export function MirroredTab({
                 defaultValue: '"{{name}}" keeps its downloads',
                 name,
               }),
+          'success',
+        );
+        await load();
+      } catch (err) {
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
+      }
+    },
+    [load, t],
+  );
+
+  /** kept out of the library (#3121): new downloads go apart, or all of them come in */
+  const setApart = useCallback(
+    async (row: MirroredPlaylistRow, enabled: boolean) => {
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
+      try {
+        if (enabled) {
+          const ok = await window.showConfirmDialog?.({
+            title: t('sync.mirrored.apartTitle', {
+              defaultValue: 'Keep this playlist out of the library',
+            }),
+            message: t('sync.mirrored.apartMessage', {
+              defaultValue:
+                'New downloads for "{{name}}" go into a folder of their own. They play in the SoulSync player and in music apps, but Plex, Jellyfin and Navidrome won’t have them. Songs that are in the library already stay there.',
+              name,
+            }),
+            confirmText: t('sync.mirrored.apartConfirm', { defaultValue: 'Keep out' }),
+          });
+          if (!ok) return;
+        }
+        const res = await patchMirroredPreferences(row.id, { kept_apart: enabled });
+        const data = (await res.json()) as { error?: string; coming_in?: number };
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              t('sync.mirrored.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
+        }
+        window.showToast?.(
+          enabled
+            ? t('sync.mirrored.apartOn', {
+                defaultValue: '"{{name}}" stays out of the library',
+                name,
+              })
+            : data.coming_in
+              ? t('sync.mirrored.apartComing', {
+                  defaultValue: 'Songs from "{{name}}" coming into the library: {{count}}',
+                  name,
+                  count: data.coming_in,
+                })
+              : t('sync.mirrored.apartOff', {
+                  defaultValue: '"{{name}}" downloads into the library',
+                  name,
+                }),
           'success',
         );
         await load();
@@ -2670,6 +2745,7 @@ export function MirroredTab({
           onRename={(value) => void renameTo(settingsRow, value)}
           onToggleOrganize={(enabled) => void setOrganize(settingsRow, enabled)}
           onToggleRotating={(enabled) => void setRotating(settingsRow, enabled)}
+          onToggleApart={(enabled) => void setApart(settingsRow, enabled)}
           onToggleCurated={
             isUserPlaylist(settingsRow)
               ? undefined
