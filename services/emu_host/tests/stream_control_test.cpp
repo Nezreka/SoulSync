@@ -731,6 +731,28 @@ static void rate_tracks_the_payload() {
         moving.on_report(0, 160 + t % 2, t, t % 2 ? 13000 : 11000, 15000, 2, {12000, 5});
     CHECK(moving.target() == 15000);
     CHECK(route(12000, 12000, 70) < 15000);
+
+    // The longer way comes while the rate still climbs back from a loss.
+    auto climbing = [](double scene, double link, double way_ms) {
+        RateController r(15000);
+        int low = 15000;
+        for (int t = 1; t <= 40; ++t) {
+            const double sent = std::min<double>(r.target(), scene);
+            const double rtt = t < 10 ? 20 : 20 + way_ms + (sent > link ? 140 : 0);
+            r.on_report(t == 6 || t == 7 ? 20 : 0, rtt, t, t < 10 ? sent : std::min(sent, link), r.target(), 2, {sent, 5});
+            if (t > 14) low = std::min(low, r.target());
+        }
+        return std::array<int, 2>{low, r.target()};
+    };
+    // a quiet scene says nothing about the link: no cut at all
+    CHECK(climbing(2000, 1e6, 140)[0] > 11000);
+    CHECK(climbing(7000, 1e6, 140)[0] > 11000);
+    // a busy one may cost one cut, that didn't help, so none after it
+    CHECK(climbing(15000, 1e6, 140)[0] > 10000);
+    CHECK(climbing(15000, 1e6, 140)[1] == 15000);
+    // a full line lets less through, so it's never taken for a longer way
+    CHECK(climbing(15000, 9000, 0)[1] < 11000);
+    CHECK(climbing(15000, 5000, 140)[1] < 6500);
 }
 
 static void recover_a_missing_tap() {

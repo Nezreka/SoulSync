@@ -286,7 +286,9 @@ private:
  *          running (a queue standing full: a link sent exactly what it
  *          carries): to 0.85x of what the receiver got (its received kbps:
  *          the link's real size), at most 0.85x the target. Rebase on a
- *          stable higher RTT with clean delivery. Only fall back to the old
+ *          stable higher RTT with clean delivery: at the ceiling, when the
+ *          game sends far less than it may, or when a cut didn't shorten the
+ *          trip (a queue would be shorter). Only fall back to the old
  *          quiet-scene heuristic when no sender sample is available.
  *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
  *          rate before this episode's first cut), +8% a second to last_good,
@@ -373,8 +375,13 @@ public:
             // The sender and receiver do not sample on the same frame.
             // Compare across the whole high-RTT window, so moving a large
             // IDR across one sample boundary cannot cause a bitrate cut.
-            const bool clean = high && target_ == ceiling_ && loss_pct == 0 && jitter_ms < 10 &&
+            // Below the ceiling a rate just above the link's gets through a
+            // full queue too, so only when the game sends far less than it
+            // may, or when the last cut didn't move the round trip at all.
+            const bool telling = target_ == ceiling_ || (measured && sent < applied_kbps * 0.7) || cut_rtt_ > 0;
+            const bool clean = high && telling && loss_pct == 0 && jitter_ms < 10 &&
                                delivery.buffer_ms < 45 && recv_kbps > 0;
+            if (!high) cut_rtt_ = 0;
             if (!clean || high_run_ == 1) delivered_run_ = 0;
             if (clean) {
                 if (!delivered_run_) window_sent_ = window_received_ = 0;
@@ -387,11 +394,14 @@ public:
                 const auto range = std::minmax_element(rtts_.end() - 4, rtts_.end());
                 delivered = *range.second - *range.first <= 3.0 &&
                             window_received_ >= window_sent_ * 0.98;
+                if (delivered && cut_rtt_ > 0 && target_ != ceiling_)
+                    delivered = std::abs(rtt_ms - cut_rtt_) <= 3.0;
             }
             if (standing && !rising && recv_kbps > 0 && ((!measured && recv_kbps < applied_kbps * 0.7) || delivered)) {
                 // A route change can arrive during ramp-up or at full rate.
                 // Keep the standing-queue response for partial delivery.
                 rtts_.assign(1, rtt_ms);
+                cut_rtt_ = 0;
                 high_run_ = 0;
                 high = false;
                 standing = false;
@@ -432,6 +442,8 @@ public:
             // target in steps, and a target it never reached worked for nobody
             const int sent = std::max(floor_, std::min(target_, static_cast<int>(applied_kbps)));
             if (rtt_trigger) high_run_ = 0;
+            // a queue is shorter four reports after this, a longer way isn't
+            if (standing_ && rtt_ms > 0) cut_rtt_ = rtt_ms;
             if (jitter_trigger) high_jitter_run_ = 0;
             if (in_episode_ && raised_in_episode_) {
                 // climbed back and failed again: the rate that just failed is
@@ -513,6 +525,7 @@ private:
     int high_run_ = 0;
     double window_sent_ = 0;
     double window_received_ = 0;
+    double cut_rtt_ = 0;
     int delivered_run_ = 0;
     int high_jitter_run_ = 0;
     bool standing_ = false;
