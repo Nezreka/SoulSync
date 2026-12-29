@@ -74,7 +74,7 @@ async function connect(page, rpc, id, slot, profile) {
     hosts.push(host);
     await host.rpc();
     assert.equal((await host.rpc({ cmd: 'stats' })).keyboard, true);
-    assert.equal((await connect(page, host.rpc, 'player', 0)).input_version, 3);
+    assert.ok((await connect(page, host.rpc, 'player', 0)).input_version >= 3);
 
     await send('player', { type: 'keyboard', open: true }, ...type(0x48, 1), ...type(0x49), ...type(0x49), ...type(0x31, 1));
     for (let i = 0; i < 50 && host.keys.length < 8; i++) await sleep(100);

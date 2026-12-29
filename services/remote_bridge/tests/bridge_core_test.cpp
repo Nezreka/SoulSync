@@ -561,7 +561,45 @@ static void stale_viewer_frame_is_discarded_without_another_push() {
     CHECK((seen == std::vector<uint64_t>{3}));
 }
 
+static void pad_loss_and_reordering() {
+    InputOrder order;
+    std::array<uint8_t, 78> p{};
+    p[0] = p[26] = p[52] = 0x53;
+    p[1] = p[27] = p[53] = 2;
+    p[2] = p[28] = p[54] = 1;
+    p[16] = 4; p[42] = 2; p[68] = 3;
+    std::vector<int> got;
+    auto save = [&](const uint8_t *old) { got.push_back(old[16]); };
+    CHECK(recover_buttons(order, p.data(), 78, save));
+    CHECK(!recover_buttons(order, p.data(), 78, save));
+    CHECK(!order.fresh(2));
+    CHECK(got.size() == 2 && got[0] == 2 && got[1] == 3);
+    p[16] = 8; p[42] = 5; p[68] = 6;
+    p[28] = 2; p[72] = 1; // another seat and another handoff
+    CHECK(recover_buttons(order, p.data(), 78, save));
+    CHECK(got.size() == 2);
+}
+
+static void a_join_never_replays_a_long_burst() {
+    JoinBuffer j;
+    std::vector<uint8_t> pic(31250); // 15 Mbps at 60 fps
+    for (int ms : {120, 300}) {
+        j.keep_for(1500, 15000, ms);
+        CHECK(j.since_whole(0).empty());
+        for (int i = 0; i < 90; ++i) {
+            j.add(pic.data(), pic.size(), i * 1500, i == 0, i * 1000 / 60);
+            const auto count = j.since_whole(i * 1000 / 60).size();
+            CHECK(count == (i < ms * 60 / 1000 ? static_cast<size_t>(i + 1) : 0));
+            if (i == 2) CHECK(j.since_whole(34, 2000).empty());
+        }
+        j.add(pic.data(), pic.size(), 0, true, 1600);
+        CHECK(j.since_whole(1600, 100).size() == 1);
+    }
+}
+
 int main() {
+    a_join_never_replays_a_long_burst();
+    pad_loss_and_reordering();
     stale_viewer_frame_is_discarded_without_another_push();
     slow_viewer_does_not_block_play();
     sound_knows_what_time_it_is();

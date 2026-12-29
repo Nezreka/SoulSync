@@ -328,7 +328,18 @@ public:
                     slot = binary_input_slot(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
                     kind = binary_input_kind(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
                     seq = binary_input_seq(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
-                    if (!(*order)[static_cast<size_t>(slot - 1)].fresh(seq)) {
+                    const auto recover = [&](const uint8_t *old) {
+                        uint32_t mask = 0;
+                        std::array<int16_t, 4> prior{};
+                        uint8_t left = 0, right = 0;
+                        if (cbs->input && parse_binary_input(old, 26, mask, prior, left, right))
+                            held->with([&](HeldInput &h) {
+                                h.pad(slot, mask, prior, left, right);
+                                cbs->input(slot, mask, prior, left, right, kind);
+                            });
+                    };
+                    if (!recover_buttons((*order)[static_cast<size_t>(slot - 1)],
+                                         reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), recover)) {
                         stats_.stale_inputs++;
                         return;
                     }
@@ -336,6 +347,10 @@ public:
                     try {
                         json msg = json::parse(std::get<std::string>(data));
                         const std::string mtype = msg.value("type", "");
+                        if (mtype == "video_refresh") {
+                            request_viewer_refresh();
+                            return;
+                        }
                         if (mtype == "net") {
                             // the player's last second: what got lost, and what got through
                             if (cbs->net) {
@@ -345,6 +360,12 @@ public:
                                 sample.rtt_ms = std::clamp(msg.value("rtt_ms", 0.0), 0.0, 10000.0);
                                 sample.jitter_ms = std::clamp(msg.value("jitter_ms", 0.0), 0.0, 10000.0);
                                 sample.queue_ms = std::clamp(msg.value("video_buffer_ms", 0.0), 0.0, 10000.0);
+                                // A quick reconnect can reuse a recent delivery
+                                // estimate. Never borrow another viewer's rate.
+                                if (sample.got_kbps > 0) {
+                                    recent_kbps_.store(sample.got_kbps);
+                                    recent_at_.store(now_ms());
+                                }
                                 cbs->net(sample);
                             }
                             return;
@@ -585,8 +606,8 @@ public:
             {"hdr", negotiated_hevc_.load() && kind.ten_bit},
             {"audio_channels", mixed_.load() ? 2 : kind.sound.channels},
             // the newest input this build reads (2: how far each trigger is
-            // pulled, 3: presses with a number)
-            {"input_version", 3},
+            // pulled, 3: numbered presses, 4: pad history)
+            {"input_version", 4},
         };
 #endif
     }
@@ -740,11 +761,12 @@ private:
         }
         joined_ = true;
         if (!track || !cfg) return false;
-        const auto missed = join_.since_whole(now_ms());
+        const auto now = now_ms();
+        const auto missed = join_.since_whole(now, now - recent_at_.load() < 5000 ? recent_kbps_.load() : 0);
         for (const auto &p : missed) {
             if (p->number <= sent_) continue;
             sent_ = p->number;
-            send_picture(*track, *cfg, p->data.data(), p->data.size(), p->pts);
+            if (!send_picture(*track, *cfg, p->data.data(), p->data.size(), p->pts)) return false;
         }
         return !missed.empty();
     }
@@ -823,6 +845,8 @@ private:
     std::atomic<bool> mixed_{false};
 #ifdef SOULSYNC_WITH_WEBRTC
     std::mutex video_send_mu_;
+    std::atomic<int64_t> recent_at_{0};
+    std::atomic<int> recent_kbps_{0};
     bool joined_ = false;    // both under video_send_mu_
     uint64_t sent_ = 0;
     std::mutex audio_send_mu_;
@@ -888,7 +912,7 @@ public:
         return kind_;
     }
     // for how long after a whole picture one who joins starts with that one
-    void join_within(int64_t ms) { join_.keep_for(ms); }
+    void join_within(int64_t ms, int kbps, int burst_ms) { join_.keep_for(ms, kbps, burst_ms); }
     // the next picture is the first of a new stream. nothing may be sent just now
     void start_over() { clock_.start_over(); }
 
@@ -1145,7 +1169,7 @@ public:
         last_frame_ = 0;
         // a PC sends a whole picture as soon as it's asked: the start is only
         // worth sending again while it's a short one
-        out_.join_within(400);
+        out_.join_within(400, opt.bitrate_kbps, 120);
         {
             std::lock_guard<std::mutex> slk(chiaki_state_mu_);
             quit_reason_.clear();
@@ -1495,7 +1519,7 @@ public:
         hdr_on_.store(use_hdr);
         out_.set_sound(SoundLayout{});
         // the console takes a second for another whole picture
-        out_.join_within(1500);
+        out_.join_within(1500, opt.bitrate_kbps, 300);
 
         chiaki_log_init(&chiaki_log_,
                         CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO,

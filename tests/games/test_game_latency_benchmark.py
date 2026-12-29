@@ -17,10 +17,19 @@ def test_matching_setup(source, client):
     samples = row.format("soulsync", 22) * 28 + row.format("soulsync", 34) * 2
     samples += row.format(client, 19) * 30
     result, = trials(samples)
-    assert result["soulsync"] == {"trials": 30, "median_ms": 50.0, "p95_ms": 100.0}
+    assert result["soulsync"] == {"trials": 30, "median_ms": 50.0, "p95_ms": 100.0, "p99_ms": 100.0}
     assert result["median_difference_ms"] == 12.5
     assert result["p95_difference_ms"] == 62.5
     assert result["small_sample"] is False
+    assert result["p99_small_sample"] is True
+
+
+def test_tail_latency_uses_nearest_rank():
+    rows = "lan,pc,soulsync,1000,0,12\n" * 98 + "lan,pc,soulsync,1000,0,55\nlan,pc,soulsync,1000,0,90\n"
+    result, = trials(rows + "lan,pc,moonlight,1000,0,10\n" * 100)
+    assert result["p99_small_sample"] is False
+    assert result["p95_difference_ms"] == 2
+    assert result["p99_difference_ms"] == 45
 
 
 def test_small_sample_and_negative_difference():

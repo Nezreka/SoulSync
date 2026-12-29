@@ -403,7 +403,7 @@ class WebRtcBridge {
 public:
     using InputHandler = std::function<void(int slot, const PadInput &pad, uint64_t seq, uint64_t epoch)>;
     // a receiver report off the data channel ({"type":"net",...})
-    using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms)>;
+    using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms, Delivery delivery)>;
     // a key ({"type":"key","vk":..,"down":..,"mods":..}), or vk 0: the player
     // opened a keyboard, or closed it ({"type":"keyboard","open":..})
     using KeyHandler = std::function<void(int vk, bool down, int mods)>;
@@ -576,15 +576,17 @@ public:
                 input_live_.store(mine);
             }
             auto last_press = std::make_shared<uint64_t>(0);
-            dc->onMessage([this, mine, input, keys, net, last_press](auto data) {
+            auto history = std::make_shared<PadHistory>();
+            auto rate = std::make_shared<VideoRate>();
+            dc->onMessage([this, mine, input, keys, net, last_press, rate, history](auto data) {
                 // a channel that was replaced, or whose peer is closed, has no say
                 if (input_live_.load(std::memory_order_acquire) != mine) return;
                 // Fast path: the compact binary input snapshot (no JSON parsing)
                 if (std::holds_alternative<rtc::binary>(data)) {
                     const auto &bin = std::get<rtc::binary>(data);
-                    BinaryInputPacket pkt{};
-                    if (parse_binary_input_packet(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), pkt))
+                    history->receive(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), [&](const BinaryInputPacket &pkt) {
                         input(pkt.slot, PadInput{pkt.buttons, pkt.axes, pkt.l2, pkt.r2}, pkt.seq, pkt.epoch);
+                    });
                     return;
                 }
                 if (!std::holds_alternative<std::string>(data)) return;
@@ -592,10 +594,19 @@ public:
                 try {
                     json parsed = json::parse(msg);
                     const std::string kind = parsed.value("type", "");
+                    if (kind == "video_refresh") {
+                        request_viewer_refresh();
+                        return;
+                    }
                     if (kind == "net") {
-                        if (net)
+                        if (net) {
+                            const double now = std::chrono::duration<double>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+                            const auto sent = rate->sample(video_payload_bytes_.load(std::memory_order_relaxed), now);
                             net(parsed.value("loss_pct", 0.0), parsed.value("rtt_ms", 0.0),
-                                parsed.value("recv_kbps", 0.0), parsed.value("jitter_ms", 0.0));
+                                parsed.value("recv_kbps", 0.0), parsed.value("jitter_ms", 0.0),
+                                {sent, parsed.value("video_buffer_ms", 0.0)});
+                        }
                         return;
                     }
                     const auto press = [&](const json &p) {
@@ -826,9 +837,9 @@ public:
             {"sdp", local.generateSdp()},
             {"type", local.typeString()},
             // the newest input this host reads (2: how far each trigger is
-            // pulled, 3: presses with a number). a player's page sends the
+            // pulled, 3: numbered presses, 4: pad history). a player's page sends the
             // first kind without it
-            {"input_version", 3},
+            {"input_version", 4},
         };
 #endif
     }
@@ -894,6 +905,7 @@ public:
         lk.unlock();
         try {
             track->send(reinterpret_cast<const std::byte *>(data), size);
+            video_payload_bytes_.fetch_add(size, std::memory_order_relaxed);
             rtp_video_packets_++;
         } catch (...) {
             // closed while it was being sent
@@ -1127,6 +1139,7 @@ private:
     NetHandler net_handler_;
     std::function<void()> keyframe_handler_;
     std::function<void()> open_handler_;
+    std::atomic<uint64_t> video_payload_bytes_{0};
     std::atomic<uint64_t> rtp_video_packets_{0};
     std::atomic<uint64_t> rtp_audio_packets_{0};
     std::atomic<uint64_t> sender_reports_{0};
@@ -2991,8 +3004,8 @@ public:
                 if (slot == seat) apply_input(slot, pad, seq, epoch, seat);
             });
             webrtc_.set_player_key_handler(seat, [this, seat](int vk, bool down, int mods) { apply_key(vk, down, mods, seat); });
-            webrtc_.set_player_net_handler(seat, [this, seat](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms) {
-                on_net_report(loss_pct, rtt_ms, recv_kbps, static_cast<size_t>(seat), jitter_ms);
+            webrtc_.set_player_net_handler(seat, [this, seat](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms, Delivery delivery) {
+                on_net_report(loss_pct, rtt_ms, recv_kbps, static_cast<size_t>(seat), jitter_ms, delivery);
             });
             webrtc_.set_player_open_handler(seat, [this, seat]() {
                 new_player(seat);
@@ -3001,8 +3014,8 @@ public:
             });
         }
         webrtc_.set_keyframe_handler([this]() { media_.request_keyframe(); });
-        webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms) {
-            on_net_report(loss_pct, rtt_ms, recv_kbps, 0, jitter_ms);
+        webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms, Delivery delivery) {
+            on_net_report(loss_pct, rtt_ms, recv_kbps, 0, jitter_ms, delivery);
         });
         webrtc_.set_open_handler([this]() {
             new_player(0);
@@ -3018,7 +3031,7 @@ public:
     // the client's once-a-second report: the bitrate follows the conservative
     // minimum across active peers (host + remote drivers/co-op), under ceiling
     void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0, size_t peer_idx = 0,
-                       double jitter_ms = 0.0) {
+                       double jitter_ms = 0.0, Delivery delivery = {}) {
         // a client's numbers: anything not a finite number is unknown (0)
         auto finite_or_0 = [](double v) { return std::isfinite(v) ? v : 0.0; };
         loss_pct = std::clamp(finite_or_0(loss_pct), 0.0, 100.0);
@@ -3036,7 +3049,7 @@ public:
         }
         net_loss_pct_ = loss_pct;
         net_rtt_ms_ = rtt_ms;
-        int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps(), jitter_ms);
+        int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps(), jitter_ms, delivery);
         if (next > 0) media_.set_target_bitrate(next);
         media_.let_link_drain(rate_.drain_ms(peer_idx, now));
         media_.set_audio_loss_pct(rate_.opus_fec_loss_pct(now));

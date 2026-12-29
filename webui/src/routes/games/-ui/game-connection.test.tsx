@@ -152,6 +152,48 @@ async function playing(id?: string) {
   expect(says()).toBe('live|');
 }
 
+it.each([
+  ['one', 4, 52],
+  ['remote-pc', 4, 52],
+  ['remote-ps5', 4, 52],
+  ['one', 3, 26],
+] as const)('negotiates tap recovery for %s with host version %i', async (id, version, size) => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: version });
+  await playing(id);
+  await pass(10);
+  const sent = last().channel.sent;
+  fireEvent.keyDown(window, { code: 'KeyZ' });
+  fireEvent.keyUp(window, { code: 'KeyZ' });
+  const release = new DataView(sent.at(-1)!);
+  expect(release.getUint32(4, true)).toBe(0);
+  expect(release.byteLength).toBe(size);
+  if (version === 4) {
+    expect(release.getUint32(30, true)).toBe(1);
+    expect(release.getUint32(42, true)).toBe(release.getUint32(16, true) - 1);
+  }
+});
+
+it('requests one refresh and then reconnects for a persistent live decoder stall', async () => {
+  await playing('remote-pc');
+  const peer = last();
+  const video = document.querySelector('video')!;
+  Object.defineProperty(video, 'paused', { configurable: true, value: false });
+  let bytes = 100;
+  peer.getStats = async () =>
+    new Map([
+      [
+        'video',
+        { type: 'inbound-rtp', kind: 'video', bytesReceived: (bytes += 100), framesDecoded: 1 },
+      ],
+    ]);
+  await pass(3200);
+  expect(peer.channel.said.filter((m) => m.type === 'video_refresh')).toHaveLength(1);
+  expect(peer.closed).toBe(false);
+  await pass(3000);
+  expect(peer.closed).toBe(true);
+  expect(Peer.all).toHaveLength(2);
+});
+
 it('makes a lost connection again by itself, with the last picture up', async () => {
   await playing();
   const video = document.querySelector('video')!;
@@ -339,7 +381,7 @@ it.each([
   }
   await pass(200);
   const sent = last().channel.sent as ArrayBuffer[];
-  expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort()).toEqual(slots);
+  expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort((a, b) => a - b)).toEqual(slots);
 });
 
 it('tells a PC what each controller is, and one that left lets go as what it was', async () => {

@@ -30,6 +30,27 @@
 
 namespace soulsync {
 
+// One counter per sending track, one sampling window per data channel. The
+// encoder setting is only a ceiling. A quiet scene can be far below it.
+struct Delivery {
+    double sent_kbps = 0;
+    double buffer_ms = 0;
+};
+
+class VideoRate {
+    uint64_t bytes_ = 0;
+    double at_ = -1;
+public:
+    double sample(uint64_t bytes, double now) {
+        const double span = now - at_;
+        const double rate = at_ >= 0 && span >= 0.5 && span <= 3 && bytes >= bytes_
+            ? (bytes - bytes_) * 0.008 / span : 0;
+        at_ = now;
+        bytes_ = bytes;
+        return rate;
+    }
+};
+
 // In auto mode compare render-thread cost at the same output size. Use the
 // ordinary readback for the first frames, then the CUDA pool. Exclude initial
 // allocations, require a measurable win, and decide only once per session.
@@ -264,10 +285,9 @@ private:
  *          running and still rising (a queue building): 0.85x; or four
  *          running (a queue standing full: a link sent exactly what it
  *          carries): to 0.85x of what the receiver got (its received kbps:
- *          the link's real size), at most 0.85x the target. a standing queue only cuts
- *          when the receiver got 70% of what was sent: high for four reports
- *          with far less arriving is a new path (wifi to LTE), and the round
- *          trip's base starts again there instead of sliding to the floor
+ *          the link's real size), at most 0.85x the target. Rebase on a
+ *          stable higher RTT with clean delivery. Only fall back to the old
+ *          quiet-scene heuristic when no sender sample is available.
  *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
  *          rate before this episode's first cut), +8% a second to last_good,
  *          then +8% per 2 s probing past it to the ceiling; never more than
@@ -283,7 +303,8 @@ class RateController {
 public:
     static constexpr int kFloorKbps = 300;
 
-    explicit RateController(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
+    RateController() : RateController(8000) {}
+    explicit RateController(int ceiling_kbps) { set_ceiling(ceiling_kbps); }
 
     void set_ceiling(int ceiling_kbps) {
         ceiling_ = std::max(kFloorKbps, ceiling_kbps);
@@ -326,7 +347,7 @@ public:
     // 0 unknown). Reacts early to rising delay / jitter gradient before packet
     // loss occurs. returns the new target, or 0 if unchanged
     int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0,
-                  double applied_kbps = 0.0, double jitter_ms = 0.0) {
+                  double applied_kbps = 0.0, double jitter_ms = 0.0, Delivery delivery = {}) {
         if (applied_kbps <= 0) applied_kbps = target_;
         drain_ms_ = 0.0;
         bool high = false, rtt_trigger = false, jitter_trigger = false;
@@ -345,15 +366,29 @@ public:
             bool standing = high_run_ >= 4;
             // Never rebase during a recovery probe. A rate just above the
             // real limit can get nearly all its packets through a full queue.
-            const bool full = high && target_ == ceiling_ && loss_pct == 0 && jitter_ms < 10 &&
-                              recv_kbps >= applied_kbps * 0.98;
-            delivered_run_ = full ? delivered_run_ + 1 : 0;
+            // Compare against encoded payload, allowing packetization and
+            // sampling skew. Require four clean seconds and a flat RTT.
+            const bool measured = delivery.sent_kbps > 0;
+            const double sent = measured ? delivery.sent_kbps : applied_kbps;
+            // The sender and receiver do not sample on the same frame.
+            // Compare across the whole high-RTT window, so moving a large
+            // IDR across one sample boundary cannot cause a bitrate cut.
+            const bool clean = high && target_ == ceiling_ && loss_pct == 0 && jitter_ms < 10 &&
+                               delivery.buffer_ms < 45 && recv_kbps > 0;
+            if (!clean || high_run_ == 1) delivered_run_ = 0;
+            if (clean) {
+                if (!delivered_run_) window_sent_ = window_received_ = 0;
+                window_sent_ += sent;
+                window_received_ += recv_kbps;
+                ++delivered_run_;
+            }
             bool delivered = false;
             if (standing && delivered_run_ >= 4 && rtts_.size() >= 4) {
                 const auto range = std::minmax_element(rtts_.end() - 4, rtts_.end());
-                delivered = *range.second - *range.first <= 3.0;
+                delivered = *range.second - *range.first <= 3.0 &&
+                            window_received_ >= window_sent_ * 0.98;
             }
-            if (standing && !rising && recv_kbps > 0 && (recv_kbps < applied_kbps * 0.7 || delivered)) {
+            if (standing && !rising && recv_kbps > 0 && ((!measured && recv_kbps < applied_kbps * 0.7) || delivered)) {
                 // A route change can arrive during ramp-up or at full rate.
                 // Keep the standing-queue response for partial delivery.
                 rtts_.assign(1, rtt_ms);
@@ -476,6 +511,8 @@ private:
     double prev_loss_ = 0.0;
     bool prev_high_ = false;
     int high_run_ = 0;
+    double window_sent_ = 0;
+    double window_received_ = 0;
     int delivered_run_ = 0;
     int high_jitter_run_ = 0;
     bool standing_ = false;
@@ -677,9 +714,9 @@ public:
     }
 
     int on_report(size_t idx, double loss_pct, double rtt_ms, double now_s,
-                  double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0) {
+                  double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0, Delivery delivery = {}) {
         if (idx >= kMaxPeers) return 0;
-        const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms);
+        const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms, delivery);
         seen_at_[idx] = now_s;
         loss_[idx] = std::clamp(loss_pct, 0.0, 100.0);
         const int next_eff = effective_target(now_s);
@@ -792,6 +829,32 @@ inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryIn
     out.r2 = pulls ? data[25] : uint8_t{0};
     return true;
 }
+
+// A v4-capable peer accepts a v2 snapshot with at most two earlier
+// button transitions appended, oldest first. Only recover gaps in this
+// seat and handoff. The session still checks ownership, epoch and order.
+class PadHistory {
+    std::array<uint64_t, 4> last_{};
+public:
+    template<class Send>
+    void receive(const uint8_t *data, size_t size, Send send) {
+        BinaryInputPacket now{};
+        if (!parse_binary_input_packet(data, size, now)) return;
+        auto &last = last_[now.slot - 1];
+        if (data[1] == 2 && (size == 52 || size == 78)) {
+            for (size_t i = 26; i < size; i += 26) {
+                BinaryInputPacket old{};
+                if (data[i + 1] != 2 || !parse_binary_input_packet(data + i, 26, old) ||
+                    old.slot != now.slot || old.epoch != now.epoch ||
+                    old.seq <= last || old.seq >= now.seq) continue;
+                send(old);
+                last = old.seq;
+            }
+        }
+        send(now);
+        last = std::max(last, now.seq);
+    }
+};
 
 // a trigger as a core reads it (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff):
 // how far it's pulled, or all the way for one that's only a button
