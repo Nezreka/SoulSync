@@ -523,9 +523,9 @@ def _stamp_track_statuses(database, playlist, viewer=None):
         except Exception:  # noqa: BLE001 - the label falls back to "your server"
             playlist['server_type'] = None
         # how many the detail's library check should look at (#1910): the
-        # unchecked ones plus its own stale misses
+        # unchecked ones, and the misses a download may have answered (#3155)
         from core.playlists.library_check import unchecked_rows
-        playlist['library_check_due'] = len(unchecked_rows(tracks))
+        playlist['library_check_due'] = len(unchecked_rows(tracks, db=database))
     except Exception as e:
         logger.debug(f"track statuses unavailable for mirror {playlist.get('id')}: {e}")
 

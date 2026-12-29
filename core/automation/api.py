@@ -18,6 +18,7 @@ import logging
 from typing import Any, Optional
 
 from core.automation.migrate_repair_jobs import mirror_automation_toggle
+from core.automation.reason_i18n import localize_reason, localize_result
 from core.notify import vault
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,10 @@ def _hydrate_automation(auto: dict) -> dict:
             'type': auto['notify_type'],
             'config': auto.get('notify_config', {}),
         }]
+    # a skipped run's reason is read by the page; the DB keeps the English and
+    # the payload speaks the request's language (core/automation/reason_i18n.py)
+    if isinstance(auto.get('last_result'), dict):
+        auto['last_result'] = localize_result(auto['last_result'])
     # webhook urls, tokens and header values leave the server masked. saving
     # the mask back keeps what was there (_secure_steps)
     auto['then_actions'] = vault.mask_steps(auto['then_actions'])
@@ -511,6 +516,12 @@ def get_history(database, automation_id: int, *, limit: int, offset: int) -> dic
                 entry['result_json'] = json.loads(entry['result_json'])
             except (json.JSONDecodeError, TypeError):
                 pass
+        if isinstance(entry.get('result_json'), dict):
+            entry['result_json'] = localize_result(entry['result_json'])
+        # the row's summary is the same words for a skipped run (the last log
+        # line falls back to the reason); the stored text stays English
+        if entry.get('status') == 'skipped' and isinstance(entry.get('summary'), str):
+            entry['summary'] = localize_reason(entry['summary'])
     data['automation_id'] = automation_id
     return data
 

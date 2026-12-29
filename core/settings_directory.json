@@ -1122,7 +1122,7 @@
   },
   "media_server.min_scan_interval_minutes": {
     "label": "Least time between scans",
-    "help": "After downloads finish, the media server scans again only once this many minutes have passed since its last scan, and every download in…",
+    "help": "With 60, an hour of downloads goes into one scan.",
     "min": 0,
     "max": 1440,
     "type": "number"

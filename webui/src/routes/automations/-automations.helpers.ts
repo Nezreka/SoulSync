@@ -1,4 +1,7 @@
-import { isTimerTrigger, parseServerTime } from './-automations.format';
+import { automationGroupName } from '@/features/automations/names';
+import { t as i18nT } from '@/i18n';
+
+import { displayName, isTimerTrigger, parseServerTime } from './-automations.format';
 import {
   type Automation,
   type AutomationActivityRow,
@@ -143,68 +146,104 @@ export interface CollectionDef {
   description: string;
 }
 
-const SMART_COLLECTIONS: CollectionDef[] = [
-  {
-    key: 'all',
-    kind: 'all',
-    label: 'All automations',
-    description: 'Everything on this side, in one place',
-  },
-  {
-    key: 'attention',
-    kind: 'attention',
-    label: 'Needs attention',
-    description: 'Failing runs and automations that never fired',
-  },
-  {
-    key: 'scheduled',
-    kind: 'scheduled',
-    label: 'Scheduled',
-    description: 'Timer-driven automations and their cadences',
-  },
-  {
-    key: 'events',
-    kind: 'events',
-    label: 'Event-driven',
-    description: 'Automations that listen for things happening',
-  },
-  {
-    key: 'off',
-    kind: 'off',
-    label: 'Switched off',
-    description: 'Disabled automations, kept around but idle',
-  },
-  {
-    key: 'operations',
-    kind: 'operations',
-    label: 'Operations',
-    description: 'Core pipeline automations (Wishlist, Watchlist, Scans, Syncs)',
-  },
-  {
-    key: 'maintenance',
-    kind: 'maintenance',
-    label: 'Maintenance',
-    description: 'Tools, cleanups, repair jobs, and backups',
-  },
-  {
-    key: 'system',
-    kind: 'system',
-    label: 'System',
-    description: 'Built-in automations that keep SoulSync healthy',
-  },
-  {
-    key: 'ungrouped',
-    kind: 'ungrouped',
-    label: 'My Automations',
-    description: 'Your automations, not filed into a group yet',
-  },
-  {
-    key: 'guides',
-    kind: 'guides',
-    label: 'Guides & reference',
-    description: 'Pipelines, recipes and block reference',
-  },
-];
+function smartCollections(): CollectionDef[] {
+  return [
+    {
+      key: 'all',
+      kind: 'all',
+      label: i18nT('automations.helpers.collections.allLabel', { defaultValue: 'All automations' }),
+      description: i18nT('automations.helpers.collections.allDesc', {
+        defaultValue: 'Everything on this side, in one place',
+      }),
+    },
+    {
+      key: 'attention',
+      kind: 'attention',
+      label: i18nT('automations.helpers.collections.attentionLabel', {
+        defaultValue: 'Needs attention',
+      }),
+      description: i18nT('automations.helpers.collections.attentionDesc', {
+        defaultValue: 'Failing runs and automations that never fired',
+      }),
+    },
+    {
+      key: 'scheduled',
+      kind: 'scheduled',
+      label: i18nT('automations.helpers.collections.scheduledLabel', { defaultValue: 'Scheduled' }),
+      description: i18nT('automations.helpers.collections.scheduledDesc', {
+        defaultValue: 'Timer-driven automations and their cadences',
+      }),
+    },
+    {
+      key: 'events',
+      kind: 'events',
+      label: i18nT('automations.helpers.collections.eventsLabel', {
+        defaultValue: 'Event-driven',
+      }),
+      description: i18nT('automations.helpers.collections.eventsDesc', {
+        defaultValue: 'Automations that listen for things happening',
+      }),
+    },
+    {
+      key: 'off',
+      kind: 'off',
+      label: i18nT('automations.helpers.collections.offLabel', {
+        defaultValue: 'Switched off',
+      }),
+      description: i18nT('automations.helpers.collections.offDesc', {
+        defaultValue: 'Disabled automations, kept around but idle',
+      }),
+    },
+    {
+      key: 'operations',
+      kind: 'operations',
+      label: i18nT('automations.helpers.collections.operationsLabel', {
+        defaultValue: 'Operations',
+      }),
+      description: i18nT('automations.helpers.collections.operationsDesc', {
+        defaultValue: 'Core pipeline automations (Wishlist, Watchlist, Scans, Syncs)',
+      }),
+    },
+    {
+      key: 'maintenance',
+      kind: 'maintenance',
+      label: i18nT('automations.helpers.collections.maintenanceLabel', {
+        defaultValue: 'Maintenance',
+      }),
+      description: i18nT('automations.helpers.collections.maintenanceDesc', {
+        defaultValue: 'Tools, cleanups, repair jobs, and backups',
+      }),
+    },
+    {
+      key: 'system',
+      kind: 'system',
+      label: i18nT('automations.helpers.collections.systemLabel', { defaultValue: 'System' }),
+      description: i18nT('automations.helpers.collections.systemDesc', {
+        defaultValue: 'Built-in automations that keep SoulSync healthy',
+      }),
+    },
+    {
+      key: 'ungrouped',
+      kind: 'ungrouped',
+      label: i18nT('automations.helpers.collections.ungroupedLabel', {
+        defaultValue: 'My Automations',
+      }),
+      description: i18nT('automations.helpers.collections.ungroupedDesc', {
+        defaultValue: 'Your automations, not filed into a group yet',
+      }),
+    },
+    {
+      key: 'guides',
+      kind: 'guides',
+      label: i18nT('automations.helpers.collections.guidesLabel', {
+        defaultValue: 'Guides & reference',
+      }),
+      description: i18nT('automations.helpers.collections.guidesDesc', {
+        defaultValue: 'Pipelines, recipes and block reference',
+      }),
+    },
+  ];
+}
 
 function groupKey(name: string): string {
   return `group:${name}`;
@@ -232,33 +271,48 @@ export function buildCollections(automations: Automation[]): CollectionDef[] {
   ];
   names.sort();
   return [
-    ...SMART_COLLECTIONS.filter(
+    ...smartCollections().filter(
       (c) => !['system', 'operations', 'maintenance', 'ungrouped'].includes(c.key),
     ),
     {
       key: 'operations',
       kind: 'operations',
-      label: 'Operations',
-      description: 'Core pipeline automations (Wishlist, Watchlist, Scans, Syncs)',
+      label: i18nT('automations.helpers.collections.operationsLabel', {
+        defaultValue: 'Operations',
+      }),
+      description: i18nT('automations.helpers.collections.operationsDesc', {
+        defaultValue: 'Core pipeline automations (Wishlist, Watchlist, Scans, Syncs)',
+      }),
     },
     {
       key: 'maintenance',
       kind: 'maintenance',
-      label: 'Maintenance',
-      description: 'Tools, cleanups, repair jobs, and backups',
+      label: i18nT('automations.helpers.collections.maintenanceLabel', {
+        defaultValue: 'Maintenance',
+      }),
+      description: i18nT('automations.helpers.collections.maintenanceDesc', {
+        defaultValue: 'Tools, cleanups, repair jobs, and backups',
+      }),
     },
     ...names.map((name) => ({
       key: groupKey(name),
       kind: 'group' as const,
       groupName: name,
-      label: name,
-      description: `Automations filed under ${name}`,
+      label: automationGroupName(name),
+      description: i18nT('automations.helpers.collections.groupDesc', {
+        defaultValue: 'Automations filed under {{name}}',
+        name,
+      }),
     })),
     {
       key: 'ungrouped',
       kind: 'ungrouped',
-      label: 'My Automations',
-      description: 'Your automations, not filed into a group yet',
+      label: i18nT('automations.helpers.collections.ungroupedLabel', {
+        defaultValue: 'My Automations',
+      }),
+      description: i18nT('automations.helpers.collections.ungroupedDesc', {
+        defaultValue: 'Your automations, not filed into a group yet',
+      }),
     },
   ];
 }
@@ -421,6 +475,7 @@ export function filterAutomations(
     const matchesQuery =
       !q ||
       (a.name ?? '').toLowerCase().includes(q) ||
+      displayName(a).toLowerCase().includes(q) ||
       labels.trigger.toLowerCase().includes(q) ||
       labels.action.toLowerCase().includes(q);
     return (
@@ -505,15 +560,22 @@ export function scheduleLanes(
   const own = armed.filter((a) => !truthy(a.is_system));
   const ownGroups = [...new Set(own.map((a) => a.group_name || ''))];
   const lanes: { key: string; label: string; members: Automation[] }[] = [
-    { key: 'operations', label: 'Operations', members: armed.filter(isOperationAutomation) },
+    {
+      key: 'operations',
+      label: i18nT('automations.helpers.lanes.operations', { defaultValue: 'Operations' }),
+      members: armed.filter(isOperationAutomation),
+    },
     {
       key: 'own',
-      label: ownGroups.length === 1 && ownGroups[0] ? ownGroups[0] : 'Yours',
+      label:
+        ownGroups.length === 1 && ownGroups[0]
+          ? ownGroups[0]
+          : i18nT('automations.helpers.lanes.yours', { defaultValue: 'Yours' }),
       members: own,
     },
     {
       key: 'maintenance',
-      label: 'Maintenance',
+      label: i18nT('automations.helpers.lanes.maintenance', { defaultValue: 'Maintenance' }),
       members: armed.filter((a) => truthy(a.is_system) && isMaintenanceAutomation(a)),
     },
   ];
@@ -572,13 +634,23 @@ export function attentionItems(
     const row = lately.get(a.id);
     const tally =
       row && row.failed > 0
-        ? `Failed ${row.failed} of its last ${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`
+        ? i18nT('automations.helpers.attention.tally', {
+            count: row.runs,
+            failed: row.failed,
+            defaultValue_one: 'Failed {{failed}} of its last {{count}} run',
+            defaultValue_other: 'Failed {{failed}} of its last {{count}} runs',
+          })
         : '';
     if (a.last_error) {
       failed.push({
         automation: a,
         kind: 'failed',
-        text: tally ? `${tally}. ${a.last_error}` : `Failed: ${a.last_error}`,
+        text: tally
+          ? `${tally}. ${a.last_error}`
+          : i18nT('automations.helpers.attention.failed', {
+              defaultValue: 'Failed: {{error}}',
+              error: a.last_error,
+            }),
       });
     } else if (row && row.failed > 0) {
       flaky.push({
@@ -588,7 +660,13 @@ export function attentionItems(
         count: row.failed,
       });
     } else if (truthy(a.enabled) && !a.last_run) {
-      idle.push({ automation: a, kind: 'idle', text: 'On, and never ran' });
+      idle.push({
+        automation: a,
+        kind: 'idle',
+        text: i18nT('automations.helpers.attention.neverRan', {
+          defaultValue: 'On, and never ran',
+        }),
+      });
     }
   }
   flaky.sort((x, y) => y.count - x.count);
