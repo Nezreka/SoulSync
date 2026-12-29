@@ -2033,11 +2033,18 @@ def _log_slow_request(response):
             # the fix is somewhere else entirely
             cpu_start = getattr(g, 'request_start_cpu', None)
             cpu_ms = (time.thread_time() - cpu_start) * 1000 if cpu_start is not None else -1
+            if path.startswith('/rest/'):
+                # a music app may send its parameters as a form, and then the
+                # address alone doesn't say which album was slow (#3161)
+                from core.subsonic import asked
+                what = asked.for_log(path, request.values)
+            else:
+                what = _path_for_log(request.full_path.rstrip('?'))
             logger.warning(
                 "Slow warmup: %s %s -> %s in %.1fms (cpu %.0fms)" if session.get("internal_warmup")
                 else "Slow request: %s %s -> %s in %.1fms (cpu %.0fms)",
                 request.method,
-                _path_for_log(request.full_path.rstrip('?')),
+                what,
                 response.status_code,
                 elapsed_ms,
                 cpu_ms,

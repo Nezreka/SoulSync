@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -118,17 +119,48 @@ def _timeout(budget: Optional[Budget]) -> float:
     return TIMEOUT_S if budget is None else min(TIMEOUT_S, budget.left())
 
 
-def _call(fn: Callable[[], Any], default: Any, budget: Optional[Budget] = None) -> Any:
-    """one provider call, bounded. a slow or failing one answers ``default``"""
-    try:
-        return _pool.submit(_checked(fn)).result(timeout=_timeout(budget))
-    except FutureTimeout:
-        logger.debug("catalogue call timed out")
-    except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
-        logger.debug("catalogue call failed: %s", e)
-    if budget is not None:
-        budget.failed = True
-    return default
+# answers that went out without deezer's part, by what was asked: nothing at the
+# usual log level said so, and finding #3136 took a profiler on the running
+# server (#3161). one line a minute, however many there were
+_TELL_AFTER_S = 60.0
+_WHAT = {"artists": "artist search", "artist-by-name": "artist search", "albums": "album search",
+         "album-by-name": "album search", "album-title": "album search", "releases": "artist albums",
+         "album-raw": "album details", "top": "top songs", "radio": "artist radio"}
+_without: Counter = Counter()
+_last_error = ""
+_without_lock = threading.Lock()
+
+
+def _went_without(what: str, error: Any = None) -> None:
+    """an app got its answer without this lookup: too slow, or it failed"""
+    global _last_error
+    with _without_lock:
+        first = not _without
+        _without[("failed" if error is not None else "timed out", _WHAT.get(what, what))] += 1
+        if error is not None:
+            _last_error = " ".join(str(error).split())[:160]
+    if first:
+        later = threading.Timer(_TELL_AFTER_S, _tell_without)
+        later.daemon = True
+        later.start()
+
+
+def _tell_without() -> None:
+    global _last_error
+    with _without_lock:
+        counted, error = Counter(_without), _last_error
+        _without.clear()
+        _last_error = ""
+    said = []
+    for how in ("timed out", "failed"):
+        by = Counter({what: n for (h, what), n in counted.items() if h == how})
+        if by:
+            said.append("%d Deezer lookup%s %s (%s)" % (
+                by.total(), "" if by.total() == 1 else "s", how,
+                ", ".join(f"{what} {n}" for what, n in by.most_common())))
+    if said:
+        logger.info("music apps: %s in the last minute%s", " and ".join(said),
+                    f". the last one that failed: {error}" if error else "")
 
 
 def _settle(key: Tuple[str, str, int], fut: Future) -> None:
@@ -183,9 +215,9 @@ def _cached(key: Tuple[str, str, int], fn: Callable[[], Any], default: Any,
     try:
         return fut.result(timeout=timeout)
     except FutureTimeout:
-        logger.debug("catalogue call timed out")
+        _went_without(key[0])
     except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
-        logger.debug("catalogue call failed: %s", e)
+        _went_without(key[0], e)
     if budget is not None:
         budget.failed = True
     return default
@@ -538,9 +570,9 @@ def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
     try:
         return _tracks_job(db, album_row).result(timeout=TIMEOUT_S)
     except FutureTimeout:
-        logger.debug("a tracklist is still on its way")
+        _went_without("album tracks")           # still on its way, for the next one who asks
     except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
-        logger.debug("tracklist failed: %s", e)
+        _went_without("album tracks", e)
     try:
         return json.loads(album_row.get("data_json") or "[]")
     except (TypeError, ValueError):
