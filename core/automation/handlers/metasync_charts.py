@@ -31,6 +31,14 @@ def auto_refresh_metasync_charts(config: Dict[str, Any], deps: AutomationDeps) -
         playlist_catalog.refresh_published(deps.get_database(), deps.config_manager)
     except Exception as e:  # noqa: BLE001 - best effort by design
         logger.debug(f"catalog refresh skipped: {e}")
+    # enabled social profiles rebuild + re-sync their stats snapshots on
+    # the same daily pass, in its own guard for the same reason
+    try:
+        from core.social import snapshots as social_snapshots
+        social_snapshots.rebuild_all_enabled(
+            music_db=deps.get_database(), config=deps.config_manager)
+    except Exception as e:  # noqa: BLE001 - best effort by design
+        logger.debug(f"social snapshot rebuild skipped: {e}")
     # A successful pull proves the node is reachable — that IS
     # SoulSync's reconnect moment (there is no persistent connection),
     # so the metadata depot reconciles against the node's live view

@@ -3007,6 +3007,11 @@ def presence_beat():
         return _bad(e)
     if presence.newly_heard(screen):
         _tell_scrobble_accounts(pid, screen)
+    if screen is not None:
+        # metasync social now playing: strictly gated in core/social, and
+        # it sends nothing at all for a profile that hasn't opted in
+        from core.social import presence as social_presence
+        social_presence.on_beat(pid, screen)
     driven = browsers.beat(pid, body) if screen is not None and screen.device_id is None else None
     return jsonify({"success": True, "shared": shared, **({"remote": driven} if driven else {}),
                     **presence.orders(pid, str((body or {}).get("session") or ""))})
@@ -3022,6 +3027,8 @@ def presence_stop():
         return _signed_out()
     presence.stop(pid, request.args.get("session") or "")
     browsers.gone(pid, request.args.get("session") or "")
+    from core.social import presence as social_presence
+    social_presence.on_stop(pid)
     return jsonify({"success": True})
 
 
