@@ -44,8 +44,9 @@ NODE_GOOD_FOR_S = 600        # how long "MetaSync is there" is believed
 SWEEP_EVERY_S = 24 * 3600
 SWEEP_BATCH = 200
 
-# about 200 KB a song on MetaSync's machine, the fingerprint and its index
-BYTES_PER_SONG = 200 * 1024
+# about 140 KB a song on MetaSync's machine: the v2 packed store's
+# measured cost (the fingerprint, compressed, plus its packed index)
+BYTES_PER_SONG = 140 * 1024
 ON_BY_ITSELF = 50_000        # songs: 10 GB
 SIZE_GOOD_FOR_S = 1800
 
