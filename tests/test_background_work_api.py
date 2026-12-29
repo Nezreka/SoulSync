@@ -117,14 +117,16 @@ def test_no_video_lane_while_that_side_is_off(client, monkeypatch):
 
 def test_pause_and_resume_reach_every_job_in_the_lane(client, monkeypatch):
     import core.analysis.worker as aw
+    import core.hear.worker as hw
     import core.library2.loudness_worker as lw
-    a, b = FakeJob({}), FakeJob({})
+    a, b, c = FakeJob({}), FakeJob({}), FakeJob({})
     monkeypatch.setattr(aw, "get_worker", lambda: a)
     monkeypatch.setattr(lw, "get_worker", lambda: b)
-    assert client.post("/api/background-work/music/pause").get_json()["jobs"] == 2
-    assert a.calls == ["pause"] and b.calls == ["pause"]
+    monkeypatch.setattr(hw, "get_worker", lambda: c)
+    assert client.post("/api/background-work/music/pause").get_json()["jobs"] == 3
+    assert a.calls == ["pause"] and b.calls == ["pause"] and c.calls == ["pause"]
     client.post("/api/background-work/music/resume")
-    assert a.calls == ["pause", "resume"]
+    assert a.calls == ["pause", "resume"] and c.calls == ["pause", "resume"]
     assert client.post("/api/background-work/enrichment/pause").status_code == 404
     assert client.post("/api/background-work/music/explode").status_code == 404
 

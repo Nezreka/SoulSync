@@ -25583,6 +25583,15 @@ try:
 except Exception as e:
     logger.error(f"Music analysis worker initialization failed: {e}")
 
+# Hear: fp v1 fingerprints for every song, handed to the paired MetaSync
+# node, in the background under the same governor (core/hear/worker.py)
+try:
+    from database.music_database import MusicDatabase
+    from core.hear.worker import start_worker as _start_hear_worker
+    _start_hear_worker(MusicDatabase(), config_manager)
+except Exception as e:
+    logger.error(f"Hear fingerprint worker initialization failed: {e}")
+
 # Deezer sign-in events ('Deezer Sign-in Failed' / 'Restored' triggers): the
 # download client sends them itself once it knows where to.
 if automation_engine is not None and download_orchestrator is not None:
@@ -26950,6 +26959,15 @@ _configure_listen_api(get_database=get_database,
                       media_server_engine=lambda: media_server_engine,
                       config_manager=config_manager)
 app.register_blueprint(_create_listen_blueprint())
+
+# Hear (song identification against the user's own library and, when the
+# setting allows, the MetaSync network): device-token gated sessions the
+# app streams capture chunks into. Separate from the Shazam listen
+# feature above, which stays untouched.
+from api.hear_routes import configure as _configure_hear_api, create_blueprint as _create_hear_blueprint
+_configure_hear_api(get_database=get_database,
+                    config_manager=config_manager)
+app.register_blueprint(_create_hear_blueprint())
 
 # AcoustID account linking for the settings card (#2318)
 from api.acoustid_routes import configure as _configure_acoustid_api, create_blueprint as _create_acoustid_blueprint

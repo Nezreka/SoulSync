@@ -584,6 +584,17 @@ class ConfigManager:
         default_audiobook_path = "/app/audiobooks" if is_docker else "./audiobooks"
         return {
             "active_media_server": "plex",
+            "hear": {
+                # fingerprint computing for Hear (song identification):
+                # absent/None means the default, on when a MetaSync node
+                # is configured (core/hear/worker.py). an explicit value
+                # here is the user's word and wins.
+                "compute_enabled": None,
+                # may an identify session ask the network when the local
+                # library has no strong hit? explicit, off until the user
+                # turns it on (design-hear section 7)
+                "network_ask_enabled": False
+            },
             "spotify": {
                 "client_id": "",
                 "client_secret": "",
