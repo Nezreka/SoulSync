@@ -374,7 +374,11 @@ export function CompressBackups({ shown }: { shown: boolean }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ compress: want }),
       });
-      const data = (await response.json()) as { success?: boolean; compress?: boolean; error?: string };
+      const data = (await response.json()) as {
+        success?: boolean;
+        compress?: boolean;
+        error?: string;
+      };
       if (!data.success || typeof data.compress !== 'boolean') {
         toast(data.error || 'Not saved', 'error');
         return;

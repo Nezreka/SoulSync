@@ -907,9 +907,7 @@ export function ServerConnections({
   const jfTimeout = useLoadedDraft(store, jfSaved, (raw) =>
     store.set('jellyfin', 'api_timeout', parseInt(raw, 10) || 30),
   );
-  const gapSaved = text(
-    ((settings.media_server || {}) as Section_).min_scan_interval_minutes ?? 0,
-  );
+  const gapSaved = text(((settings.media_server || {}) as Section_).min_scan_interval_minutes ?? 0);
   const scanGap = useLoadedDraft(store, gapSaved, (raw) =>
     store.set(
       'media_server',
