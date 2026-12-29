@@ -27612,6 +27612,11 @@ app.register_blueprint(_bp_dev())
 from api.friend_servers import configure as _cfg_friends, create_blueprint as _bp_friends
 _cfg_friends(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_friends())
+
+# metasync social (api/social.py): profiles, friends, presence, blends
+from api.social import configure as _cfg_social, create_blueprint as _bp_social
+_cfg_social(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_social())
 # a friend's place, for the people here (api/friend_place.py)
 from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
 _cfg_place(get_database=get_database, config_manager=config_manager)
