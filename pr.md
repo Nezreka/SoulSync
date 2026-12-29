@@ -125,6 +125,7 @@
 - **lidarr (#3097, thanks @savemosca).** it judged a manual import as one whole album, so a part of one was refused for good. it's settled song by song now, and a better copy, or your only one, is never given up.
 - **usenet (thanks @Randomname653, #3087, #3089).** sabnzbd's history is cleaned up after an import, a release that several indexers list is sent once, and only jobs soulsync sent itself are touched.
 - **a finished soulseek download says how it really ended (#3058)**, and a file slskd owns under another user is tagged as a copy instead of coming in without tags.
+- **a power cut in the middle of an album upgrade (#3142)** can't mix the old album with the new one anymore. with flac for flac, the restart took the half done swap for a finished one and put songs of the old album into the deleted files. it also cleans up the copies a killed import leaves next to your music, and a song that was just being put in place no longer shows as missing.
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
@@ -154,6 +155,7 @@
 ## ai and apps
 
 - **an ai client can look after your library over mcp (#3086, thanks @nick2000713).** find out what went wrong, run a check on one album, take a change back, search for a file and pick the hit, or change a setting. it needs an admin key, says what it would do before it does it, never sees a password or a key, and can't delete a file unless you switch that on.
+- **an app can ask what your server can do (#3142)**, by name, instead of guessing it from the version.
 - **your own key for your own lists (#3064).** a member's api key shows and changes their own wishlist and watchlist, so an app doesn't need an admin's.
 - **another computer can do the heavy work (#3093, #3108).** song analysis, loudness, intros and credits, and preview thumbnails. run [processync](https://github.com/Nezreka/processync) on it and pair it in settings > devices > workers. it works while nobody uses that computer, and every kind of work has its own switch.
 

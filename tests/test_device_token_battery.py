@@ -51,6 +51,8 @@ OPTED_IN = {
     # the player's playback (core/player/playable.py): a music app plays
     # tracks through these, as its profile
     "player_stream.playable": A.PLAYBACK,
+    # what this server can do, by name (api/bootstrap.py)
+    "bootstrap_contract.get_health_bootstrap": A.PLAYBACK,
     # the tv home's hero preview: which clip a resting card plays
     "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
     "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,

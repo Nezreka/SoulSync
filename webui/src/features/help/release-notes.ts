@@ -233,7 +233,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Spotify signs in again (#3060), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3110).',
+        desc: 'Spotify signs in again (#3060), a power cut can no longer mix an old album with its upgrade (#3142), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3142).',
         page: 'tools',
       },
     ],

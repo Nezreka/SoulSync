@@ -27688,9 +27688,9 @@ from api.music_extras import configure as _cfg_music_extras, create_blueprint as
 _cfg_music_extras(get_database=get_database, automation_engine=automation_engine)
 app.register_blueprint(_bp_music_extras())
 
-# formal capability-flagged bootstrap contract (api/bootstrap.py)
+# what this server can do, by name, for the apps (api/bootstrap.py)
 from api.bootstrap import configure as _cfg_bootstrap, create_blueprint as _bp_bootstrap
-_cfg_bootstrap(config_manager=config_manager, version=SOULSYNC_VERSION.split('+')[0])
+_cfg_bootstrap(version=SOULSYNC_VERSION.split('+')[0])
 app.register_blueprint(_bp_bootstrap())
 
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,

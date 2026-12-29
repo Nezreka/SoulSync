@@ -302,6 +302,10 @@ A cold page load asks for the shell's small status calls (sidebar badges, auth p
 - `GET /api/batch?u=<url>&u=<url>...`: **admin only**. Answers `application/x-ndjson`, one line per url as soon as that url is ready: `{url, status, headers, body}`, where `body` is the url's own answer as text and `headers` its `content-type`, `cache-control`, `etag`, `last-modified` and `vary`. Each url runs as its own GET with your session, so it gets exactly the answer or refusal it would get on its own.
 - Only the shell's own urls run, exactly as the page writes them, query included (`SHELL_URLS` in `api/early_batch.py`), each once; any other url gets no line. A url that can't get one of the 6 shared worker threads, or isn't done after 3 s, is answered `{url, status: 0, skipped: true}`: ask for it directly.
 
+### What this server can do (web UI route)
+
+- `GET /api/health/bootstrap`: for a paired device and anybody signed in, `{ok, api: {version: 1, features: ["music.explore", "music.hear", ...]}, server: {version, sides: {music: true, games: false, ...}}}`. An app checks a name in `features` instead of the server's version. A name is only listed when its route is on this server, and names are never renamed or taken away (`core/api_contract.py`).
+
 ### Library songs (web UI route)
 
 - `GET /api/library/v2/songs?search=&page=&limit=&sort=&letter=&dupes=1&quality=lossless|upgradable`: the caller's songs with a live file, `{songs, pagination}`. Every song has `file_path`, `copies` and `wishlisted`.

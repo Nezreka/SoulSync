@@ -1,9 +1,6 @@
-"""Property / oracle tests for core.matching.assignment (Phase 8.3).
-
-Compares ``linear_sum_assignment`` against an exact brute-force branch-and-bound
-reference oracle across randomized rectangular, sparse, tied, and bonus-track
-bipartite graphs.
-"""
+"""the album assignment (core/matching/assignment.py) against trying every
+possible pairing: 150 small made up albums with gaps, ties and bonus tracks
+(#3142)."""
 
 from __future__ import annotations
 
