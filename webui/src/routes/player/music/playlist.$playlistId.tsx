@@ -70,6 +70,7 @@ import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
 import { QueueIcon } from '../-ui/playback/icons';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
+import { PluginButton, PluginRows } from '../-ui/plugins/sections';
 import { useSections } from '../-ui/sections';
 import { openShareLink } from '../-ui/share-link';
 import { ConfirmSheet, Sheet } from '../-ui/sheet';
@@ -527,6 +528,7 @@ function PlaylistPage() {
             {p.playable_count ? (
               <RadioButton from={{ kind: 'playlist', id: String(p.id) }} title={p.name} />
             ) : null}
+            <PluginButton kind="playlist" id={p.id} title={p.name} />
             <button
               type="button"
               className={k.btn}
@@ -796,6 +798,7 @@ function PlaylistPage() {
       )}
 
       {canEdit && !needle ? <PlaylistSuggestions playlistId={p.id} /> : null}
+      {needle ? null : <PluginRows place="playlist" id={p.id} />}
 
       {selection.picking ? (
         <div className={m.plSelecting}>

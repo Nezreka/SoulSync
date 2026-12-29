@@ -1004,9 +1004,12 @@ def _run_batch_completion_side_effects(batch_id: str, batch: dict, deps: Lifecyc
     # lookups, so it lives out here and not under tasks_lock
     if outcome.get('successful_downloads', 0) > 0:
         try:
+            from core.playlists.library_check import check_after_downloads
             from core.sync.post_download_sync import register_completed_playlist_batch
             from database.music_database import MusicDatabase
-            register_completed_playlist_batch(batch, tasks_snapshot=tasks_snapshot, database=MusicDatabase())
+            _db = MusicDatabase()
+            check_after_downloads(_db, register_completed_playlist_batch(
+                batch, tasks_snapshot=tasks_snapshot, database=_db))
         except Exception as reg_err:  # noqa: BLE001 - best-effort, batch is already complete
             logger.debug("register_completed_playlist_batch failed: %s", reg_err)
 

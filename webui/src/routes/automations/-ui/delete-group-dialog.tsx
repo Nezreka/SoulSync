@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 export type DeleteGroupChoice = 'ungroup' | 'delete_all';
 
 interface Props {
@@ -18,6 +20,7 @@ interface Props {
  * the safe option or make the destructive one the default.
  */
 export function DeleteGroupDialog({ groupName, count, onChoose, onCancel }: Props) {
+  const { t } = useTranslation();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
@@ -25,8 +28,6 @@ export function DeleteGroupDialog({ groupName, count, onChoose, onCancel }: Prop
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onCancel]);
-
-  const plural = count !== 1 ? 's' : '';
 
   return (
     <div
@@ -39,9 +40,20 @@ export function DeleteGroupDialog({ groupName, count, onChoose, onCancel }: Prop
     >
       <div className="delete-group-dialog" role="dialog" aria-modal="true">
         <div className="delete-group-icon">🗑️</div>
-        <h3 className="delete-group-title">Delete Group &quot;{groupName}&quot;</h3>
+        <h3 className="delete-group-title">
+          {t('automations.dialog.title', {
+            defaultValue: 'Delete Group "{{name}}"',
+            name: groupName,
+          })}
+        </h3>
         <p className="delete-group-message">
-          This group contains {count} automation{plural}. What would you like to do?
+          {t('automations.dialog.message', {
+            count,
+            defaultValue_one:
+              'This group contains {{count}} automation. What would you like to do?',
+            defaultValue_other:
+              'This group contains {{count}} automations. What would you like to do?',
+          })}
         </p>
         <div className="delete-group-actions">
           <button
@@ -49,17 +61,23 @@ export function DeleteGroupDialog({ groupName, count, onChoose, onCancel }: Prop
             className="delete-group-btn delete-group-keep"
             onClick={() => onChoose('ungroup')}
           >
-            Keep Automations — move to My Automations
+            {t('automations.dialog.keep', {
+              defaultValue: 'Keep Automations — move to My Automations',
+            })}
           </button>
           <button
             type="button"
             className="delete-group-btn delete-group-remove"
             onClick={() => onChoose('delete_all')}
           >
-            Delete Everything — remove group and all {count} automation{plural}
+            {t('automations.dialog.deleteAll', {
+              count,
+              defaultValue_one: 'Delete Everything — remove group and all {{count}} automation',
+              defaultValue_other: 'Delete Everything — remove group and all {{count}} automations',
+            })}
           </button>
           <button type="button" className="delete-group-btn delete-group-cancel" onClick={onCancel}>
-            Cancel
+            {t('automations.dialog.cancel', { defaultValue: 'Cancel' })}
           </button>
         </div>
       </div>

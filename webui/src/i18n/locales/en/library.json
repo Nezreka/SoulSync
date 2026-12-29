@@ -2722,6 +2722,7 @@
       "sourceFailedMany": "{{sources}} could not be searched — these results are from the other sources only.",
       "sourceFailedOne": "{{source}} could not be searched ({{message}}) — these results are from the other sources only.",
       "sourceFriend": "Friend's server",
+      "sourcePlugin": "Plugin",
       "sourceTimedOut": "timed out",
       "sourcesExtraHint": "Sources that work without being part of your download setup",
       "targetCurrentSource": "Current source",

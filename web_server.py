@@ -4860,7 +4860,7 @@ def get_status():
             # don't depend on slskd being reachable — when one of these is the
             # active source, surface "connected" without probing slskd so the
             # dashboard / sidebar indicator stays green.
-            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
+            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin')
             is_serverless = (download_mode in serverless_sources or
                              (download_mode == 'hybrid' and
                               hybrid_order and any(s in serverless_sources for s in hybrid_order)))
@@ -9465,7 +9465,7 @@ def start_download():
                 bind_correlated_grab_transfer(_acq_markers, download_id)
                 # Register download for post-processing (simple transfer to /Transfer)
                 context_key = _make_context_key(username, filename)
-                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
+                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin')
                 # Per-download check overrides (Library v2 interactive search passes
                 # these): skip AcoustID and/or quality-quarantine checks on request.
                 _skip_checks = []
@@ -10133,7 +10133,7 @@ def _sweep_completed_downloads():
         _streaming_listed = True
 
         for download in all_streaming_downloads:
-            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
+            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin'):
                 source_label = download.username.title()
                 # Convert DownloadStatus to transfer format that frontend expects
                 streaming_transfer = {
@@ -10296,7 +10296,7 @@ _DOWNLOAD_SWEEP_SECONDS = 5
 # which client listings the last sweep could read: a download is only called
 # vanished when its own client was read and didn't list it
 _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
-_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin')
 # release-level sources: a grab is a whole release, which only batch-task
 # post-processing (release import) can map to tracks. this single-file sweep
 # can't import one, so their contexts never keep it awake. a torrent or usenet
@@ -10532,9 +10532,11 @@ def _list_available_download_sources() -> tuple:
             sources.append(_make_entry(download_mode))
 
     # a searched friend is a source without being placed in the order
-    friends = download_orchestrator.client('friend')
-    if friends and friends.is_configured() and all(s['id'] != 'friend' for s in sources):
-        sources.append(_make_entry('friend'))
+    # (and so is a plugin that downloads)
+    for by_itself in ('friend', 'plugin'):
+        client = download_orchestrator.client(by_itself)
+        if client and client.is_configured() and all(s['id'] != by_itself for s in sources):
+            sources.append(_make_entry(by_itself))
 
     return download_mode, sources
 
@@ -18537,7 +18539,7 @@ def _try_source_reuse(task_id, batch_id, track):
     if not source_tracks or not last_source:
         _sr.info("Skipped — no source_tracks or no last_source")
         return False
-    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
+    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin'):
         _sr.info(f"Skipped — {last_source.get('username')} source (no folder-based reuse)")
         return False
 
@@ -18639,7 +18641,7 @@ def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
-    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'torrent', 'usenet'):
+    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin', 'torrent', 'usenet'):
         _sr.info(f"Skipped — no batch_id or streaming source ({username})")
         return
 
@@ -27701,6 +27703,11 @@ from api.bootstrap import configure as _cfg_bootstrap, create_blueprint as _bp_b
 _cfg_bootstrap(version=SOULSYNC_VERSION.split('+')[0])
 app.register_blueprint(_bp_bootstrap())
 
+# plugins (core/plugins): programs people made that add to SoulSync
+from api.plugins import configure as _cfg_plugins, create_blueprint as _bp_plugins
+_cfg_plugins(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_plugins())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
@@ -29192,6 +29199,13 @@ def start_runtime_services():
             _start_apart_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
+
+        # plugins that hear events or run on a schedule
+        try:
+            from core.plugins.background import start as _start_plugins
+            _start_plugins()
+        except Exception as _plugin_err:
+            logger.warning(f"could not start the plugins: {_plugin_err}")
 
         # One-time repair: purge artist album-list cache entries poisoned by
         # partial watchlist probes (limit=5/max_pages=1 results stored in the

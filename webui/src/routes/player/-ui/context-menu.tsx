@@ -23,6 +23,7 @@ import { addSongs, listeningRoom, playsElsewhere } from '../-lib/listening';
 import { usePlaysMissing } from '../-lib/missing-songs';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { pressedOn, useMyPlugins } from '../-lib/plugins';
 import { radioSetOf } from '../-lib/radio';
 import { backdropUrl } from '../-lib/rails';
 import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
@@ -52,6 +53,7 @@ import {
   MoreIcon,
   PeopleIcon,
   PlayIcon,
+  PuzzleIcon,
   PlusIcon,
   SendIcon,
   ShuffleIcon,
@@ -69,6 +71,7 @@ import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventur
 import { fetchAlbumQueue } from './playback/album-queue';
 import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playInto, playItems } from './playback/use-player';
+import { pressPlugin } from './plugins/action-sheet';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
 import { openShareLink } from './share-link';
@@ -336,15 +339,16 @@ export function inferContextTargetFromCard(
   ) {
     kind = 'show';
     id = id ?? String(card.preview?.id ?? href.match(/\/player\/tv\/(\d+)/)?.[1] ?? '');
-  } else if (card.play?.kind === 'album' || /\/player\/music\/album\/(\d+)/.test(href)) {
-    kind = 'album';
-    id = String(card.play?.id ?? href.match(/\/player\/music\/album\/(\d+)/)?.[1] ?? id ?? '');
   } else if (card.source?.itemType === 'track') {
+    // before its album: a song's card links there
     kind = 'track';
     if (id) {
       downloadType = 'track';
       downloadId = id;
     }
+  } else if (card.play?.kind === 'album' || /\/player\/music\/album\/(\d+)/.test(href)) {
+    kind = 'album';
+    id = String(card.play?.id ?? href.match(/\/player\/music\/album\/(\d+)/)?.[1] ?? id ?? '');
   } else if (
     card.source?.itemType === 'audiobook' ||
     /\/player\/audiobooks\/([^/?#]+)/.test(href)
@@ -468,6 +472,7 @@ export function ContextMenuHost() {
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
   const copying = useCopying();
+  const plugins = useMyPlugins();
   // your own taste: not in a friend's place
   const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
@@ -1110,6 +1115,18 @@ export function ContextMenuHost() {
       run: () => void navigate({ to: to as '/player' }),
     });
   }
+  // what plugins add for one of these
+  const on = plugins.length ? pressedOn(target) : null;
+  for (const plugin of on ? plugins : [])
+    for (const action of plugin.actions) {
+      if (!on || !action.on.includes(on.kind)) continue;
+      items.push({
+        key: `plugin:${plugin.id}:${action.name}`,
+        label: action.label,
+        icon: <PuzzleIcon />,
+        run: () => pressPlugin(plugin.id, { ...action, action: action.name }, on),
+      });
+    }
   for (const act of target.extraActions ?? []) {
     items.push({
       key: `extra:${act.label}`,

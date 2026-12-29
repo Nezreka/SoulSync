@@ -62,6 +62,9 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
         except Exception as exc:  # noqa: BLE001 - the artist's own songs still answer
             logger.warning("radio pick failed: %s", exc)
     kind = "sonic" if sounds else "artist"
+    if seed:
+        picked = _with_plugins(conn, music_db, seed, picked, allow, profile_id=profile_id,
+                               skip={seed_id, *(int(x) for x in exclude), *(int(x) for x in recent)})
     if len(picked) < MIN_SONIC:
         artist_id = (facts.get(seed_id) or {}).get("artist_id")
         extra: List[int] = []
@@ -72,6 +75,36 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
             rng.shuffle(extra)
         picked, kind = picked + extra, "artist"
     return _answer(conn, kind, seed_id, seed, picked, count)
+
+
+def _with_plugins(conn, music_db: Any, seed: Dict[str, Any], picked: List[int], allow, *, profile_id: int,
+                  skip: set) -> List[int]:
+    """every third song is one a plugin would play, for as long as it has some"""
+    try:
+        from core.library_scope import current_library_scope
+        from core.plugins import places
+        from core.subsonic.library import Library
+        library = Library(conn, db_key="plugins", scope=current_library_scope(), hide_explicit=False)
+        theirs = places.radio(music_db, profile_id, [
+            {k: seed[k] for k in ("title", "artist", "album", "duration_ms")}], library.find_tracks)
+    except Exception as exc:  # noqa: BLE001 - a radio without them is still one
+        logger.warning("plugins had nothing for the radio: %s", exc)
+        return picked
+    if not theirs:
+        return picked
+    from core.discovery.blocked import BlockedArtists
+    from core.player.playlists import _facts
+    may, about = allow(theirs), _facts(conn, theirs)
+    blocked = BlockedArtists.load(music_db, profile_id).library_artist_ids()
+    more = [i for i in theirs if i in may and i not in skip and about.get(i, {}).get("artist_id") not in blocked]
+    out: List[int] = []
+    rest = [i for i in picked if i not in set(more)]
+    while rest or more:
+        out += rest[:2]
+        rest = rest[2:]
+        if more:
+            out.append(more.pop(0))
+    return out
 
 
 def set_songs(conn, music_db: Any, kind: str, ref: int, *, scope: Any, hide_explicit: bool,

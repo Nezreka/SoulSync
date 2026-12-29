@@ -215,6 +215,12 @@ export const TagIcon = () => (
   </Icon>
 );
 
+export const PuzzleIcon = () => (
+  <Icon>
+    <path d="M4.3 6.7h4.2a2.3 2.3 0 1 1 4.6 0h4.2v4.2a2.3 2.3 0 1 1 0 4.6v4.2h-13v-4.2a2.3 2.3 0 1 0 0-4.6z" />
+  </Icon>
+);
+
 export const PlusIcon = () => (
   <Icon strokeWidth={2.2}>
     <path d="M12 5v14M5 12h14" />

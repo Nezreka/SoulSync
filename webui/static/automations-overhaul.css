@@ -911,7 +911,11 @@
 }
 .automx .automx-row-when {
   text-align: right;
-  white-space: nowrap;
+  /* a translated caption can be longer than the 104px column (ru "запускалась
+     6 дн. назад"): wrap inside it rather than letting it run over the row */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .automx .automx-next {
   font: 500 13px var(--font-mono);

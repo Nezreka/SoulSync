@@ -185,6 +185,7 @@ Movies and TV shows are separate, so a profile can have just one. A TV-only prof
 - **Music side**
 - **Use music apps**: listen from music apps paired in Settings > Devices. On for admins and members, off on the Kids template (see [Devices](#docs/devices))
 - **Friends on other servers**: a profile other SoulSync servers can see, and friends there. On for admins and members, off on the Kids template and for a profile that hides explicit music (see [Friends on Other Servers](#docs/player-social))
+- **Use plugins**: what the plugins of this server add. On for admins and members, off on the Kids template and for guests (see [Plugins](#docs/set-plugins))
 - **Music requests**: **Auto-approve**, **Require approval** or **Requests off**. With Require approval, what they add becomes a request (see [Requests](#docs/prof-requests)).
 - **Hide explicit music**: albums and tracks marked explicit are left out
 - **Allowed quality profiles** and **Default quality profile**: the music quality profiles they can pick

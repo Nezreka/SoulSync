@@ -88,6 +88,8 @@ export const SOURCE_LOOK: Record<string, SourceLook> = {
   // asked after every other source by itself, once a friend is searched
   // (Settings > Devices); in the order only to come sooner
   friend: { name: 'Friend servers', icon: 'link', brand: '120, 200, 160', group: 'Linked servers' },
+  // the same for plugins that download (Settings > Plugins)
+  plugin: { name: 'Plugins', icon: 'plug', brand: '170, 170, 190', group: 'Plugins' },
   prowlarr: { name: 'Prowlarr', icon: 'search', brand: '255, 176, 32', group: 'Indexers' },
 };
 

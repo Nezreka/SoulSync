@@ -16,7 +16,7 @@ import {
 beforeEach(() => nav.reset());
 
 describe('the tabs', () => {
-  it('are nine, in setup order (Devices after People)', () => {
+  it('are ten, in setup order (Devices after People)', () => {
     expect(TABS.map((tab) => tab.label)).toEqual([
       'Connections',
       'Downloads',
@@ -25,6 +25,7 @@ describe('the tabs', () => {
       'Discovery',
       'People',
       'Devices',
+      'Plugins',
       'Appearance',
       'System',
     ]);

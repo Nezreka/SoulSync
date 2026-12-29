@@ -289,6 +289,7 @@ const SOURCE_LABELS: Record<string, string> = {
   amazon: 'Amazon',
   lidarr: 'Lidarr',
   friend: "Friend's server",
+  plugin: 'Plugin',
 };
 
 /** The download source (Soulseek / Usenet / HiFi / …) for the Source column. */
@@ -296,6 +297,9 @@ function sourceLabel(r: SourceSearchResult): string {
   const source = (r.source ?? r.username ?? '').toLowerCase();
   if (source === 'friend') {
     return i18nT('library.search.sourceFriend', { defaultValue: "Friend's server" });
+  }
+  if (source === 'plugin') {
+    return i18nT('library.search.sourcePlugin', { defaultValue: 'Plugin' });
   }
   return SOURCE_LABELS[source] ?? 'Soulseek';
 }

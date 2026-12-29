@@ -28,6 +28,7 @@ export type SettingsTab =
   | 'discovery'
   | 'people'
   | 'devices'
+  | 'plugins'
   | 'appearance'
   | 'advanced';
 
@@ -1671,6 +1672,24 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'devices/server-fingerprint.tsx',
     hint: "this server's own ID, shown in paired apps",
     keywords: 'fingerprint server identity lookup id key server_key',
+  },
+
+  // ── Plugins (plugins/plugins-tab.tsx) ──
+  {
+    label: 'Add a plugin',
+    tab: 'plugins',
+    anchor: id('plugins-source'),
+    file: 'plugins/plugins-tab.tsx',
+    hint: 'from GitHub or a zip file',
+    keywords: 'plugin plugins extension addon add-on install github zip custom sdk',
+  },
+  {
+    label: 'Safe mode',
+    tab: 'plugins',
+    anchor: id('plugins-safe-mode'),
+    file: 'plugins/plugins-tab.tsx',
+    hint: 'turns every plugin off at once',
+    keywords: 'plugin plugins off broken disable all safe mode',
   },
 
   // ── Logs ──

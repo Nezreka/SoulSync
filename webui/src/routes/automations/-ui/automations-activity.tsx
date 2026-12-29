@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   Automation,
   AutomationActivity,
@@ -27,16 +29,27 @@ interface Props {
 const BAR_PX = 116;
 
 function took(value: number): string {
-  if (!Number.isFinite(value) || value < 1) return '<1s';
-  if (value < 90) return `${Math.round(value)}s`;
-  return `${Math.round(value / 60)}m`;
+  if (!Number.isFinite(value) || value < 1)
+    return i18nT('automations.activity.took.underSecond', { defaultValue: '<1s' });
+  if (value < 90)
+    return i18nT('automations.activity.took.seconds', {
+      n: Math.round(value),
+      defaultValue: '{{n}}s',
+    });
+  return i18nT('automations.activity.took.minutes', {
+    n: Math.round(value / 60),
+    defaultValue: '{{n}}m',
+  });
 }
 
 function dayLabel(day: string): string {
   // a local calendar day, so it is built from its parts, never parsed as utc
   const [y, m, d] = day.split('-').map(Number);
   if (!y || !m || !d) return day;
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+  return new Date(y, m - 1, d).toLocaleDateString(dateLocale(), {
+    weekday: 'short',
+    day: 'numeric',
+  });
 }
 
 function what(row: AutomationActivityRow): string {
@@ -44,11 +57,21 @@ function what(row: AutomationActivityRow): string {
   const done = row.runs - row.failed - row.skipped;
   // a clean row has nothing to add to its chip
   if (!row.failed && !row.skipped) return '';
-  if (done > 0) return `${done} completed`;
-  return row.skipped ? 'Nothing to do each time' : '';
+  if (done > 0)
+    return i18nT('automations.activity.what.done', {
+      count: done,
+      defaultValue_one: '{{count}} completed',
+      defaultValue_other: '{{count}} completed',
+    });
+  return row.skipped
+    ? i18nT('automations.activity.what.nothingToDo', {
+        defaultValue: 'Nothing to do each time',
+      })
+    : '';
 }
 
 function DayBars({ days }: { days: AutomationActivityDay[] }) {
+  const { t } = useTranslation();
   const peak = Math.max(1, ...days.map((d) => d.completed + d.failed + d.skipped));
   const px = (n: number) => `${Math.round((n / peak) * BAR_PX)}px`;
   return (
@@ -59,7 +82,14 @@ function DayBars({ days }: { days: AutomationActivityDay[] }) {
             className="automx-bar-day"
             key={d.day}
             style={{ '--automx-i': i } as React.CSSProperties}
-            title={`${dayLabel(d.day)}: ${d.completed} completed, ${d.failed} failed, ${d.skipped} skipped`}
+            title={t('automations.activity.dayBars.title', {
+              day: dayLabel(d.day),
+              completed: d.completed,
+              failed: d.failed,
+              skipped: d.skipped,
+              defaultValue:
+                '{{day}}: {{completed}} completed, {{failed}} failed, {{skipped}} skipped',
+            })}
           >
             <i className="automx-bar-ok" style={{ height: px(d.completed) }} />
             {d.failed ? <i className="automx-bar-bad" style={{ height: px(d.failed) }} /> : null}
@@ -75,15 +105,15 @@ function DayBars({ days }: { days: AutomationActivityDay[] }) {
       <div className="automx-legend">
         <span>
           <i className="automx-bar-ok" />
-          Completed
+          {t('automations.activity.dayBars.completed', { defaultValue: 'Completed' })}
         </span>
         <span>
           <i className="automx-bar-bad" />
-          Failed
+          {t('automations.activity.dayBars.failed', { defaultValue: 'Failed' })}
         </span>
         <span>
           <i className="automx-bar-skip" />
-          Skipped
+          {t('automations.activity.dayBars.skipped', { defaultValue: 'Skipped' })}
         </span>
       </div>
     </>
@@ -96,14 +126,38 @@ function noteFrom(note: OutboxNote, byId: Map<number, Automation>): string {
     const a = byId.get(Number(note.source_id));
     if (a) return displayName(a);
   }
-  if (note.source === 'video') return `${note.source_name || 'Connection'} (connection)`;
-  return note.source_name || 'A note';
+  if (note.source === 'video')
+    return i18nT('automations.activity.note.fromConnection', {
+      name:
+        note.source_name ||
+        i18nT('automations.activity.note.connection', { defaultValue: 'Connection' }),
+      defaultValue: '{{name}} (connection)',
+    });
+  return (
+    note.source_name || i18nT('automations.activity.note.anonymous', { defaultValue: 'A note' })
+  );
 }
 
 function noteState(note: OutboxNote, now: number): string {
-  if (note.status === 'dead') return `Gave up after ${note.attempts} tries`;
+  if (note.status === 'dead')
+    return i18nT('automations.activity.note.gaveUp', {
+      count: note.attempts,
+      defaultValue_one: 'Gave up after {{count}} try',
+      defaultValue_other: 'Gave up after {{count}} tries',
+    });
   const next = note.next_attempt_at ? timeUntil(note.next_attempt_at, now) : '';
-  return `Try ${note.attempts} of ${note.max_attempts} failed${next ? `, next ${next}` : ''}`;
+  if (!next)
+    return i18nT('automations.activity.note.try', {
+      attempt: note.attempts,
+      max: note.max_attempts,
+      defaultValue: 'Try {{attempt}} of {{max}} failed',
+    });
+  return i18nT('automations.activity.note.tryNext', {
+    attempt: note.attempts,
+    max: note.max_attempts,
+    next,
+    defaultValue: 'Try {{attempt}} of {{max}} failed, next {{next}}',
+  });
 }
 
 /**
@@ -127,27 +181,55 @@ export function OutboxSection({
 }) {
   const notes = outbox.notes ?? [];
   const sent = outbox.sent_24h ?? 0;
+  const { t } = useTranslation();
   return (
-    <section className="automx-card" aria-label="Notes that didn't go out">
+    <section
+      className="automx-card"
+      aria-label={t('automations.activity.outbox.aria', {
+        defaultValue: "Notes that didn't go out",
+      })}
+    >
       <div className="automx-card-head">
-        <h2>Notes that didn’t go out</h2>
+        <h2>
+          {t('automations.activity.outbox.title', { defaultValue: 'Notes that didn’t go out' })}
+        </h2>
         <span>
-          {sent.toLocaleString()} sent in the last 24 hours. A failed note tries again a few times,
-          then waits here.
+          {t('automations.activity.outbox.subtitle', {
+            sent: sent.toLocaleString(),
+            defaultValue:
+              '{{sent}} sent in the last 24 hours. A failed note tries again a few times, then waits here.',
+          })}
         </span>
       </div>
       {notes.length === 0 ? (
-        <div className="automx-none">Every note went out.</div>
+        <div className="automx-none">
+          {t('automations.activity.outbox.none', { defaultValue: 'Every note went out.' })}
+        </div>
       ) : (
         <div className="automx-table-scroll">
           <div className="automx-table automx-notes" role="table">
             <div className="automx-tr automx-th" role="row">
-              <span role="columnheader">From</span>
-              <span role="columnheader">Sends to</span>
-              <span role="columnheader">State</span>
-              <span role="columnheader">Why</span>
-              <span role="columnheader">When</span>
-              <span role="columnheader" aria-label="Replay" />
+              <span role="columnheader">
+                {t('automations.activity.outbox.columns.from', { defaultValue: 'From' })}
+              </span>
+              <span role="columnheader">
+                {t('automations.activity.outbox.columns.sendsTo', { defaultValue: 'Sends to' })}
+              </span>
+              <span role="columnheader">
+                {t('automations.activity.outbox.columns.state', { defaultValue: 'State' })}
+              </span>
+              <span role="columnheader">
+                {t('automations.activity.outbox.columns.why', { defaultValue: 'Why' })}
+              </span>
+              <span role="columnheader">
+                {t('automations.activity.outbox.columns.when', { defaultValue: 'When' })}
+              </span>
+              <span
+                role="columnheader"
+                aria-label={t('automations.activity.outbox.columns.replay', {
+                  defaultValue: 'Replay',
+                })}
+              />
             </div>
             {notes.map((note) => (
               <div key={note.id} role="row" className="automx-tr" data-note={note.id}>
@@ -173,9 +255,14 @@ export function OutboxSection({
                       className="automx-replay"
                       disabled={replaying === note.id}
                       onClick={() => onReplay(note.id)}
-                      aria-label={`Send the ${note.channel_label} note again`}
+                      aria-label={t('automations.activity.outbox.replayAria', {
+                        channel: note.channel_label,
+                        defaultValue: 'Send the {{channel}} note again',
+                      })}
                     >
-                      {replaying === note.id ? 'Sending…' : 'Replay'}
+                      {replaying === note.id
+                        ? t('automations.activity.outbox.sending', { defaultValue: 'Sending…' })
+                        : t('automations.activity.outbox.replay', { defaultValue: 'Replay' })}
                     </button>
                   ) : null}
                 </span>
@@ -212,50 +299,112 @@ export function AutomationsActivity({
   const totals = activity?.totals ?? { runs: 0, failed: 0, skipped: 0 };
   const byId = new Map(automations.map((a) => [a.id, a]));
   const now = Date.now();
+  const { t } = useTranslation();
 
-  if (loading && !activity) return <div className="automx-none">Loading activity…</div>;
+  if (loading && !activity)
+    return (
+      <div className="automx-none">
+        {t('automations.activity.loading', { defaultValue: 'Loading activity…' })}
+      </div>
+    );
 
   return (
     <div className="automx-activity">
-      <section className="automx-card" aria-label="Totals">
+      <section
+        className="automx-card"
+        aria-label={t('automations.activity.totals.aria', { defaultValue: 'Totals' })}
+      >
         <div className="automx-totals">
           <div>
             <b>{totals.runs.toLocaleString()}</b>
-            <span>runs in the last 24 hours</span>
+            <span>
+              {t('automations.activity.totals.runs', {
+                count: totals.runs,
+                defaultValue_one: 'runs in the last 24 hours',
+                defaultValue_other: 'runs in the last 24 hours',
+              })}
+            </span>
           </div>
           <div>
             <b className={totals.failed ? 'bad' : ''}>{totals.failed.toLocaleString()}</b>
-            <span>failed</span>
+            <span>
+              {t('automations.activity.totals.failed', {
+                count: totals.failed,
+                defaultValue_one: 'failed',
+                defaultValue_other: 'failed',
+              })}
+            </span>
           </div>
           <div>
             <b>{totals.skipped.toLocaleString()}</b>
-            <span>skipped, nothing to do</span>
+            <span>
+              {t('automations.activity.totals.skipped', { defaultValue: 'skipped, nothing to do' })}
+            </span>
           </div>
           <div>
             <b>{rows.length.toLocaleString()}</b>
-            <span>automations ran</span>
+            <span>
+              {t('automations.activity.totals.automationsRan', {
+                count: rows.length,
+                defaultValue_one: 'automations ran',
+                defaultValue_other: 'automations ran',
+              })}
+            </span>
           </div>
         </div>
         {days.length > 1 ? <DayBars days={days} /> : null}
       </section>
 
-      <section className="automx-card" aria-label="The last 24 hours, by automation">
+      <section
+        className="automx-card"
+        aria-label={t('automations.activity.recent.aria', {
+          defaultValue: 'The last 24 hours, by automation',
+        })}
+      >
         <div className="automx-card-head">
-          <h2>The last 24 hours, by automation</h2>
-          <span>Trouble first. A row opens that automation’s run history.</span>
+          <h2>
+            {t('automations.activity.recent.aria', {
+              defaultValue: 'The last 24 hours, by automation',
+            })}
+          </h2>
+          <span>
+            {t('automations.activity.recent.subtitle', {
+              defaultValue: 'Trouble first. A row opens that automation’s run history.',
+            })}
+          </span>
         </div>
         {rows.length === 0 ? (
-          <div className="automx-none">Nothing ran in the last 24 hours.</div>
+          <div className="automx-none">
+            {t('automations.activity.recent.none', {
+              defaultValue: 'Nothing ran in the last 24 hours.',
+            })}
+          </div>
         ) : (
           <div className="automx-table-scroll">
             <div className="automx-table" role="table">
               <div className="automx-tr automx-th" role="row">
-                <span role="columnheader">Automation</span>
-                <span role="columnheader">Runs</span>
-                <span role="columnheader">Result</span>
-                <span role="columnheader">What happened</span>
-                <span role="columnheader">Avg</span>
-                <span role="columnheader">Last</span>
+                <span role="columnheader">
+                  {t('automations.activity.recent.columns.automation', {
+                    defaultValue: 'Automation',
+                  })}
+                </span>
+                <span role="columnheader">
+                  {t('automations.activity.recent.columns.runs', { defaultValue: 'Runs' })}
+                </span>
+                <span role="columnheader">
+                  {t('automations.activity.recent.columns.result', { defaultValue: 'Result' })}
+                </span>
+                <span role="columnheader">
+                  {t('automations.activity.recent.columns.whatHappened', {
+                    defaultValue: 'What happened',
+                  })}
+                </span>
+                <span role="columnheader">
+                  {t('automations.activity.recent.columns.avg', { defaultValue: 'Avg' })}
+                </span>
+                <span role="columnheader">
+                  {t('automations.activity.recent.columns.last', { defaultValue: 'Last' })}
+                </span>
               </div>
               {rows.map((row) => {
                 const automation = byId.get(row.automation_id);
@@ -269,20 +418,34 @@ export function AutomationsActivity({
                     onClick={() => automation && onShowHistory(automation)}
                   >
                     <span role="cell" className="automx-td-name">
-                      {automation ? displayName(automation) : row.name}
+                      {automation ? displayName(automation) : displayName({ name: row.name })}
                     </span>
                     <span role="cell" className="automx-td-num">
                       {row.runs}
                     </span>
                     <span role="cell" className="automx-td-chips">
                       {row.failed ? (
-                        <span className="automx-chip bad">{row.failed} failed</span>
+                        <span className="automx-chip bad">
+                          {t('automations.activity.recent.row.failed', {
+                            failed: row.failed,
+                            defaultValue: '{{failed}} failed',
+                          })}
+                        </span>
                       ) : null}
                       {row.skipped ? (
-                        <span className="automx-chip">{row.skipped} skipped</span>
+                        <span className="automx-chip">
+                          {t('automations.activity.recent.row.skipped', {
+                            skipped: row.skipped,
+                            defaultValue: '{{skipped}} skipped',
+                          })}
+                        </span>
                       ) : null}
                       {!row.failed && !row.skipped ? (
-                        <span className="automx-chip ok">All completed</span>
+                        <span className="automx-chip ok">
+                          {t('automations.activity.recent.row.allCompleted', {
+                            defaultValue: 'All completed',
+                          })}
+                        </span>
                       ) : null}
                     </span>
                     <span role="cell" className="automx-td-what" title={what(row)}>

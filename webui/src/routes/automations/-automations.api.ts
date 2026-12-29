@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   OutboxProblems,
@@ -122,7 +123,7 @@ export async function toggleAutomation(id: number, enabled: boolean): Promise<vo
     await readJson<MutationResponse>(
       apiClient.post(`automations/${id}/toggle`, { json: { enabled } }),
     ),
-    'Could not toggle the automation',
+    i18nT('automations.api.couldNotToggle', { defaultValue: 'Could not toggle the automation' }),
   );
 }
 
@@ -130,28 +131,30 @@ export async function toggleAutomation(id: number, enabled: boolean): Promise<vo
 export async function replayNote(id: number): Promise<void> {
   assertOk(
     await readJson<MutationResponse>(apiClient.post(`automations/outbox/${id}/replay`)),
-    'Could not replay the note',
+    i18nT('automations.api.couldNotReplay', { defaultValue: 'Could not replay the note' }),
   );
 }
 
 export async function runAutomation(id: number): Promise<void> {
   assertOk(
     await readJson<MutationResponse>(apiClient.post(`automations/${id}/run`)),
-    'Could not start the automation',
+    i18nT('automations.api.couldNotStart', { defaultValue: 'Could not start the automation' }),
   );
 }
 
 export async function duplicateAutomation(id: number): Promise<void> {
   assertOk(
     await readJson<MutationResponse>(apiClient.post(`automations/${id}/duplicate`)),
-    'Could not duplicate the automation',
+    i18nT('automations.api.couldNotDuplicate', {
+      defaultValue: 'Could not duplicate the automation',
+    }),
   );
 }
 
 export async function deleteAutomation(id: number): Promise<void> {
   assertOk(
     await readJson<MutationResponse>(apiClient.delete(`automations/${id}`)),
-    'Could not delete the automation',
+    i18nT('automations.api.couldNotDelete', { defaultValue: 'Could not delete the automation' }),
   );
 }
 
@@ -161,7 +164,9 @@ export async function bulkToggleAutomations(ids: number[], enabled: boolean): Pr
     await readJson<MutationResponse>(
       apiClient.post('automations/bulk-toggle', { json: { automation_ids: ids, enabled } }),
     ),
-    'Could not update those automations',
+    i18nT('automations.api.couldNotUpdateThose', {
+      defaultValue: 'Could not update those automations',
+    }),
   );
   return payload.updated ?? 0;
 }
@@ -175,7 +180,9 @@ export async function setAutomationsMaster(side: AutomationsSide, enabled: boole
     await readJson<MutationResponse>(
       apiClient.post('automations/master', { json: { side, enabled } }),
     ),
-    'Could not update the master switch',
+    i18nT('automations.api.couldNotUpdateMaster', {
+      defaultValue: 'Could not update the master switch',
+    }),
   );
 }
 
@@ -191,7 +198,7 @@ export async function assignAutomationGroup(id: number, groupName: string | null
     await readJson<MutationResponse>(
       apiClient.put(`automations/${id}`, { json: { group_name: groupName || null } }),
     ),
-    'Could not move the automation',
+    i18nT('automations.api.couldNotMove', { defaultValue: 'Could not move the automation' }),
   );
 }
 
@@ -218,7 +225,9 @@ export async function updateAutomationTrigger(
   }
   assertOk(
     await readJson<MutationResponse>(apiClient.put(`automations/${id}`, { json: payload })),
-    'Could not change the schedule',
+    i18nT('automations.api.couldNotChangeSchedule', {
+      defaultValue: 'Could not change the schedule',
+    }),
   );
 }
 
@@ -233,7 +242,7 @@ export async function regroupAutomations(ids: number[], groupName: string | null
         json: { automation_ids: ids, group_name: groupName },
       }),
     ),
-    'Could not update the group',
+    i18nT('automations.api.couldNotUpdateGroup', { defaultValue: 'Could not update the group' }),
   );
   return payload.updated ?? 0;
 }

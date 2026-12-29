@@ -276,6 +276,22 @@ def enforce_read_key_scope():
     return api_error("INSUFFICIENT_SCOPE", _READ_KEY_REFUSAL, 403)
 
 
+def is_plugin_key_request() -> bool:
+    """the day long key for writing a plugin (core/mcp/plugin_dev.py): it opens
+    the MCP address and no other call"""
+    try:
+        if request.method != "POST" or request.path != READ_KEY_MCP_PATH:
+            return False
+        from core.mcp.plugin_dev import PREFIX, is_good
+        raw = _request_api_key()
+        if not raw or not raw.startswith(PREFIX):
+            return False
+        from database.music_database import get_database
+        return is_good(get_database(), raw)
+    except Exception:  # noqa: BLE001 - can't tell: no
+        return False
+
+
 def request_has_valid_api_key() -> bool:
     """True when the current request carries a valid API key.
 
@@ -296,7 +312,7 @@ def request_has_valid_api_key() -> bool:
             return True
     except RuntimeError:
         pass
-    return matched_api_key() is not None
+    return matched_api_key() is not None or is_plugin_key_request()
 
 
 def apply_api_key_request_context() -> bool:
@@ -321,6 +337,10 @@ def apply_api_key_request_context() -> bool:
         pass
     record = matched_api_key()
     if record is None:
+        if is_plugin_key_request():
+            # its tools answer by themselves (api/mcp.py), none of them calls the api
+            _stamp_admin_context(scope=SCOPE_READ)
+            return True
         return False
     _stamp_admin_context(scope=key_scope(record))
     return True

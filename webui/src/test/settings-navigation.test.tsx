@@ -23,7 +23,7 @@ afterEach(() => {
 const open = () =>
   document.querySelector('.stg-tab[aria-current="page"]')?.getAttribute('data-tab');
 
-it('uses one category bar of nine tabs', () => {
+it('uses one category bar of ten tabs', () => {
   expect(document.querySelectorAll('.stg-tabbar')).toHaveLength(1);
   // ten became eight: Sources went into Downloads, Logs into System
   expect(
@@ -36,12 +36,14 @@ it('uses one category bar of nine tabs', () => {
     'discovery',
     'people',
     'devices',
+    'plugins',
     'appearance',
     'advanced',
   ]);
-  // #2166: People is for admins only, and so is Devices (listen anywhere)
+  // #2166: People is for admins only, and so is Devices (listen anywhere).
+  // plugins too: one can do anything on the computer
   expect(document.querySelectorAll('.stg-tab:not([hidden])')).toHaveLength(7);
-  for (const tab of ['people', 'devices'])
+  for (const tab of ['people', 'devices', 'plugins'])
     expect(document.querySelector<HTMLButtonElement>(`.stg-tab[data-tab="${tab}"]`)!.hidden).toBe(
       true,
     );

@@ -36,6 +36,7 @@ export const DLCHAIN_GROUPS = [
   { label: 'Torrent & Usenet', ids: ['torrent', 'usenet', 'extto'] },
   { label: 'Library manager', ids: ['lidarr'] },
   { label: 'Friend servers', ids: ['friend'] },
+  { label: 'Plugins', ids: ['plugin'] },
 ];
 
 export const HYBRID_SOURCES: SourceMeta[] = [
@@ -50,6 +51,7 @@ export const HYBRID_SOURCES: SourceMeta[] = [
   { id: 'torrent', name: 'Torrent', icon: null, emoji: '🧲' },
   { id: 'usenet', name: 'Usenet', icon: null, emoji: '📰' },
   { id: 'friend', name: 'Friend servers', icon: null, emoji: '🤝' },
+  { id: 'plugin', name: 'Plugins', icon: null, emoji: '🧩' },
 ];
 
 /** Prowlarr is not a link in a chain (torrent and usenet search through it),

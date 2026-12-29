@@ -50,6 +50,23 @@
       "asked": "Jellyfin",
       "shows": ["active_media_server"]
     },
+    "#media-server-scan-gap": {
+      "sel": "#media-server-scan-gap",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "media_server": {
+            "min_scan_interval_minutes": 1
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["media_server.min_scan_interval_minutes"]
+    },
     "#metadata-fallback-source": {
       "sel": "#metadata-fallback-source",
       "kind": "select",
@@ -12513,6 +12530,46 @@
       "asked": false,
       "showsEndpoint": "/api/workers"
     },
+    "#plugins-source": {
+      "sel": "#plugins-source",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": null,
+      "asked": "guard-probe",
+      "noSave": "Add a plugin: the GitHub repo, read only when Look is pressed; nothing is saved before Install is"
+    },
+    "[data-card=\"Add a plugin\"] input[type=\"file\"]": {
+      "sel": "[data-card=\"Add a plugin\"] input[type=\"file\"]",
+      "weak": "context",
+      "kind": "file",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "noSave": "Add a plugin: the picker sends the file to /api/plugins/look, it writes no /api/settings key"
+    },
+    "#plugins-safe-mode": {
+      "sel": "#plugins-safe-mode",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/plugins/safe-mode",
+            "body": "{\"on\":true}"
+          }
+        ]
+      },
+      "asked": true
+    },
     "#video-server-pick": {
       "sel": "#video-server-pick",
       "kind": "radiogroup",
@@ -14662,6 +14719,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "\"Plugins\"": {
+      "label": "Plugins",
+      "anchor": "",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "\"Appearance\"": {
       "label": "Appearance",
       "anchor": "",
@@ -14752,6 +14816,13 @@
     },
     "#soulsync-toggle": {
       "id": "soulsync-toggle",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-server-card \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-server-card",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -15389,6 +15460,13 @@
       "anchor": "dlchain-panel",
       "count": 1,
       "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#dlchain-panel \"Use Plugins\"": {
+      "label": "Use Plugins",
+      "anchor": "dlchain-panel",
+      "count": 1,
+      "sides": ["music"],
       "scenario": "music"
     },
     "#stg-view-downloads-sources \"More about this setting\"": {
@@ -19134,6 +19212,48 @@
     "#stg-view-devices-workers \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-devices-workers",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-plugins-all \"Look at it\"": {
+      "label": "Look at it",
+      "anchor": "stg-view-plugins-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-plugins-all \"From a file\"": {
+      "label": "From a file",
+      "anchor": "stg-view-plugins-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-plugins-all \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-plugins-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-plugins-all \"Make a key for an AI assistant\"": {
+      "label": "Make a key for an AI assistant",
+      "anchor": "stg-view-plugins-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "\"Close\"": {
+      "label": "Close",
+      "anchor": "",
+      "count": 2,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "\"Add it\"": {
+      "label": "Add it",
+      "anchor": "",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

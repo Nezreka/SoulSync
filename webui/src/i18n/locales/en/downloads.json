@@ -734,6 +734,7 @@
       "reasonUnconfirmedLabel": "ACOUSTID UNCONFIRMED",
       "reasonUnconfirmedTitle": "AcoustID could not hard-confirm this file (ambiguous / cross-script / no fingerprint match)",
       "sourceFriend": "Friend's server",
+      "sourcePlugin": "Plugin",
       "sourceRelease": "Release",
       "stateDownloading": "downloading release",
       "stateFailed": "release failed",

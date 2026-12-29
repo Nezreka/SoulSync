@@ -31,7 +31,7 @@ GUEST_OFF = {
     "chat.use": False, "automations.personal": False, "account.connect": False,
     "account.own_library": False, "share.links": False, "share.files": False, "music.playlist_sync": False, "music.import": False,
     "music.watchlist": False, "music.wishlist": False, "music.downloads": False,
-    "music.sample_studio": False, "video.watchlist": False, "video.wishlist": False,
+    "music.sample_studio": False, "music.plugins": False, "video.watchlist": False, "video.wishlist": False,
     "video.downloads": False,
 }
 

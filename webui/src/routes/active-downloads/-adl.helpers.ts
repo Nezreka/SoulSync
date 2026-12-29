@@ -245,6 +245,9 @@ export function sourceLabel(source: unknown, t: TFunction = i18nT): string {
   if (key === 'friend') {
     return t('downloads.helpers.sourceFriend', { defaultValue: "Friend's server" });
   }
+  if (key === 'plugin') {
+    return t('downloads.helpers.sourcePlugin', { defaultValue: 'Plugin' });
+  }
   return (
     SOURCE_LABELS[key] ||
     (source ? String(source) : t('downloads.helpers.sourceRelease', { defaultValue: 'Release' }))
@@ -516,6 +519,7 @@ const STREAMING_SOURCES = [
   'torrent',
   'usenet',
   'friend',
+  'plugin',
 ];
 
 export function quarantineSourceLabel(entry: AdlQuarantineEntry, t: TFunction = i18nT): string {

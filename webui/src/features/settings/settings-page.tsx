@@ -58,6 +58,9 @@ type ShellWindow = Window & {
   initializeSettings?: () => void;
   loadSettingsData?: () => Promise<void>;
 };
+/** for admins only: the server refuses everybody else */
+const ADMIN_TABS = new Set<string>(['people', 'devices', 'plugins']);
+
 const shell = () => window as ShellWindow;
 const saveSettings = (quiet: boolean) => shell().saveSettings?.(quiet);
 
@@ -136,8 +139,7 @@ function TabStrip({
               aria-current={on ? 'page' : undefined}
               // and one whose every pill is for a side that's off
               hidden={
-                ((tab.key === 'people' || tab.key === 'devices') && !admin) ||
-                (!on && !shownViews(tab, side, off).length)
+                (ADMIN_TABS.has(tab.key) && !admin) || (!on && !shownViews(tab, side, off).length)
               }
               onClick={() => nav.go(tab.key)}
             >
@@ -353,8 +355,8 @@ export function SettingsPage({
               {def.sub}
             </p>
           </div>
-          {/* People and Devices save each thing with its own button */}
-          <SaveStatus hidden={state.tab === 'people' || state.tab === 'devices'} />
+          {/* these save each thing with its own button */}
+          <SaveStatus hidden={ADMIN_TABS.has(state.tab)} />
         </div>
 
         {pills.length > 1 ? (
@@ -389,6 +391,7 @@ export function SettingsPage({
         </div>
         {slot('people')}
         {slot('devices', 'page')}
+        {slot('plugins', 'page')}
       </div>
     </div>
   );

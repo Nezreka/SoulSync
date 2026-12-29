@@ -1,5 +1,5 @@
 """a playlist made from a pasted link that isn't a playlist anywhere else: a
-show or a tour on setlist.fm, a drive on google maps.
+show or a tour on setlist.fm, a drive on google maps, whatever a plugin reads.
 
 both take a while (a tour is ten pages, a drive asks about every town on it),
 so looking is a job of its own: ``start`` it, ask ``state`` how it's going, and
@@ -51,6 +51,36 @@ def kind_of(url: Any) -> Optional[str]:
     return "trip" if road_trip.is_directions_link(url) else None
 
 
+def _plugin_for(profile_id: int, url: str) -> Optional[Dict[str, Any]]:
+    from core.plugins import places
+    from database.music_database import get_database
+    return places.for_link(get_database(), profile_id, url)
+
+
+def _from_plugin(profile_id: int, plugin: Dict[str, Any]):
+    """a reader like the ones below, for this plugin and this person"""
+    def read(url: str, step) -> PlaylistDetail:
+        from core.plugins import host, places
+        from database.music_database import get_database
+        name = plugin["manifest"]["name"]
+        step(f"Asking {name}")
+        try:
+            found = places.songs_of_link(get_database(), profile_id, plugin, url)
+        except host.Stopped as exc:
+            raise LinkError(f"{name}: {exc}") from None
+        except host.Broken:
+            raise LinkError(f"{name} has a problem with that link.") from None
+        if not found["songs"]:
+            raise LinkError(f"{name} found no songs behind that link.")
+        return PlaylistDetail(tracks=[
+            NormalizedTrack(position=at, track_name=s["track_name"], artist_name=s["artist_name"],
+                            album_name=s["album_name"], duration_ms=s["duration_ms"], source_track_id="", extra={})
+            for at, s in enumerate(found["songs"], start=1)],
+            meta=PlaylistMeta(source="plugin", source_playlist_id=url, name=found["name"],
+                              track_count=len(found["songs"]), description=found["about"], extra={}))
+    return read
+
+
 def _setlist(url: str, step) -> PlaylistDetail:
     from core.playlists.sources.setlistfm import SetlistFMPlaylistSource
     step("Reading setlist.fm")
@@ -94,13 +124,16 @@ def _forget_old() -> None:
 def start(profile_id: int, url: Any) -> Dict[str, Any]:
     """look at a link. the answer is a state (see ``state``) to ask about again"""
     url = str(url or "").strip()
-    kind = kind_of(url)
+    kind, reader = kind_of(url), None
+    if kind is None and (plugin := _plugin_for(int(profile_id), url)):
+        kind, reader = "plugin", _from_plugin(int(profile_id), plugin)
     if kind is None:
         raise LinkError(NOT_THIS)
     if kind == "setlist" and not setlistfm_configured():
         raise LinkError(NEEDS_KEY)
     look = {"id": uuid.uuid4().hex, "profile": int(profile_id), "kind": kind, "at": time.time(),
-            "state": "working", "step": "Opening the link", "error": None, "found": None}
+            "state": "working", "step": "Opening the link", "error": None, "found": None,
+            "reader": reader or _READERS[kind]}
     with _lock:
         _forget_old()
         # one at a time each: a new link replaces the one before it
@@ -118,7 +151,7 @@ def _run(look: Dict[str, Any], url: str) -> None:
         look["step"] = said
     try:
         with _turns:
-            look["found"] = _READERS[look["kind"]](url, step)
+            look["found"] = look["reader"](url, step)
         look["state"] = "ready"
     except (LinkError, road_trip.TripError) as exc:
         look.update(state="failed", error=str(exc))
@@ -134,7 +167,7 @@ def _view(look: Dict[str, Any]) -> Dict[str, Any]:
     if found:
         out["found"] = {
             "name": found.meta.name, "count": len(found.tracks),
-            "about": found.meta.description if look["kind"] == "trip" else None,
+            "about": found.meta.description if look["kind"] != "setlist" else None,
             "refreshes": look["kind"] == "setlist",
             "duration_ms": sum(t.duration_ms for t in found.tracks) or None,
             "songs": [{"title": t.track_name, "artist": t.artist_name, "why": (t.extra or {}).get("why") or None}
@@ -163,6 +196,15 @@ def make(db, profile_id: int, look_id: str) -> Optional[Dict[str, Any]]:
         return None
     from core.playlists.auto_identify import request_if_unmatched
     meta = found.meta
+    if look["kind"] == "plugin":
+        # an ordinary playlist of theirs: nobody keeps it in step with anything
+        from core.playlists import user_playlists as U
+        playlist_id = U.create_playlist(db, int(profile_id), meta.name)
+        U.add_tracks(db, db.get_mirrored_playlist(playlist_id, profile_id=int(profile_id)), [
+            {"track_name": t.track_name, "artist_name": t.artist_name, "album_name": t.album_name,
+             "duration_ms": t.duration_ms} for t in found.tracks], actor=int(profile_id))
+        request_if_unmatched(playlist_id, db.get_mirrored_playlist_tracks(playlist_id, profile_id=int(profile_id)))
+        return {"playlist_id": playlist_id, "name": meta.name, "source": "user", "count": len(found.tracks)}
     playlist_id = db.mirror_playlist(
         source=meta.source, source_playlist_id=meta.source_playlist_id, name=meta.name, profile_id=int(profile_id),
         tracks=[to_mirror_track_dict(t) for t in found.tracks], description=meta.description, owner=meta.owner or "")

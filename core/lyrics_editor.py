@@ -14,6 +14,7 @@ translations when lyric text changes.
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -21,6 +22,7 @@ from typing import Any, Callable, Dict, Optional
 from core import lyrics_enhanced as LE
 from core import lyrics_local as LL
 from core import lyrics_translate as LT
+from core.imports.file_ops import _apply_publish_mode
 from utils.logging_config import get_logger
 
 logger = get_logger("lyrics_editor")
@@ -28,19 +30,61 @@ logger = get_logger("lyrics_editor")
 ResolveFn = Callable[[str], Optional[str]]
 
 
-def _write_text_atomic(target: Path, content: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+def _write_texts_atomic(texts: Dict[str, str]) -> None:
+    """Write each ``{path: text}``, or none of them: one sidecar shifted and the
+    other not would be shifted again by a retry."""
+    temps, staged, replaced = [], [], []
+    backups: Dict[str, str] = {}
+
+    def temp_beside(target: str):
+        # not named after the song: a long title plus our own suffix can pass the name limit
+        fd, name = tempfile.mkstemp(prefix=".lyrics.", suffix=".tmp", dir=os.path.dirname(target))
+        temps.append(name)
+        return fd, name
+
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(content.rstrip("\n") + "\n")
-        os.replace(tmp_name, str(target))
+        for target, content in texts.items():
+            fd, tmp_name = temp_beside(target)
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content.rstrip("\n") + "\n")
+            # mkstemp makes it 0600, which a media server running as another user can't read
+            if os.path.exists(target):
+                try:
+                    shutil.copymode(target, tmp_name)
+                except OSError as exc:
+                    logger.debug("could not keep the permissions of %s: %s", target, exc)
+            _apply_publish_mode(Path(tmp_name), Path(tmp_name).parent)
+            staged.append((tmp_name, target))
+        # a later replace can still fail (a file held open, or not ours to replace)
+        for _tmp_name, target in staged[:-1]:
+            if os.path.exists(target):
+                fd, backup = temp_beside(target)
+                os.close(fd)
+                shutil.copyfile(target, backup)
+                try:
+                    shutil.copystat(target, backup)
+                except OSError as exc:
+                    logger.debug("could not keep the permissions of %s: %s", target, exc)
+                backups[target] = backup
+        for tmp_name, target in staged:
+            os.replace(tmp_name, target)
+            replaced.append(target)
     except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
+        for target in replaced:
+            try:
+                if target in backups:
+                    os.replace(backups[target], target)
+                else:
+                    os.unlink(target)
+            except OSError as exc:
+                logger.error("could not put %s back: %s", target, exc)
         raise
+    finally:
+        for name in temps:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
 
 
 def _write_lyrics_to_file(
@@ -52,19 +96,19 @@ def _write_lyrics_to_file(
 ) -> None:
     from core.lyrics_client import lyrics_client
 
-    stem = Path(audio_path).with_suffix("")
-    lrc_path = stem.with_suffix(".lrc")
-    elrc_path = stem.with_suffix(".elrc")
-    txt_path = stem.with_suffix(".txt")
-
+    # only the audio extension comes off: "01. Song.flac" keeps its lyrics in "01. Song.lrc"
+    stem = os.path.splitext(audio_path)[0]
+    sidecars: Dict[str, str] = {}
+    embed = None
     if enhanced and LE.is_enhanced_lrc(enhanced):
-        _write_text_atomic(elrc_path, enhanced)
+        sidecars[stem + ".elrc"] = enhanced
     if synced and LE.is_synced_lrc(synced):
-        _write_text_atomic(lrc_path, synced)
-        lyrics_client._embed_lyrics(audio_path, synced)
+        sidecars[stem + ".lrc"] = embed = synced
     elif plain:
-        _write_text_atomic(txt_path, plain)
-        lyrics_client._embed_lyrics(audio_path, plain)
+        sidecars[stem + ".txt"] = embed = plain
+    _write_texts_atomic(sidecars)
+    if embed:
+        lyrics_client._embed_lyrics(audio_path, embed)
 
 
 def save_track_lyrics(
@@ -142,7 +186,8 @@ def save_track_lyrics(
         _write_lyrics_to_file(primary_path, synced=norm_syn, enhanced=norm_enh, plain=norm_pln)
     except OSError as exc:
         logger.error("Failed writing lyrics for track %s: %s", track_id, exc)
-        return {"success": False, "error": "Could not write lyrics file"}
+        reason = f": {exc.strerror}" if exc.strerror else ""
+        return {"success": False, "error": f"Could not write lyrics file{reason}"}
 
     try:
         read_and_persist_tag_cache(conn, primary_row["id"], primary_path)
@@ -185,6 +230,25 @@ def save_track_lyrics(
     }
 
 
+def _unreadable_sidecar(audio_path: str) -> Optional[str]:
+    """Why a synced sidecar can't be shifted. The reader skips one it can't open
+    and reads a non-UTF-8 one with characters missing: saving that over the file
+    would lose its lyrics."""
+    stem = os.path.splitext(audio_path)[0]
+    for path in (stem + ".elrc", stem + ".lrc"):
+        if not os.path.isfile(path):
+            continue
+        name = os.path.basename(path)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                fh.read()
+        except UnicodeDecodeError:
+            return f"{name} is not UTF-8 text. Save it as UTF-8 to change its timing"
+        except OSError as exc:
+            return f"Could not read {name}: {exc.strerror or exc}"
+    return None
+
+
 def shift_track_lyrics_offset(
     conn: Any,
     track_id: int,
@@ -213,6 +277,10 @@ def shift_track_lyrics_offset(
     primary_path = resolve(file_rows[0]["path"]) if file_rows[0]["path"] else None
     if not primary_path or not os.path.isfile(primary_path):
         return {"success": False, "not_found": True, "error": "File not found on disk"}
+
+    unreadable = _unreadable_sidecar(primary_path)
+    if unreadable:
+        return {"success": False, "error": unreadable}
 
     local = LL.read_local_rich(primary_path)
     synced = local["synced"] or fallback_synced

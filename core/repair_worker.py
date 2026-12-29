@@ -5998,7 +5998,9 @@ class RepairWorker:
                     "UPDATE repair_findings SET status='resolved', user_action='obsolete', "
                     "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP "
                     f"WHERE entity_type=? AND entity_id IN ({','.join('?' * len(ids))}) "
-                    "AND finding_type=? AND status='pending'", (kind, *ids, other))
+                    # unary plus: stay on idx_rf_entity (see
+                    # _retire_stale_retag_findings), not every pending finding
+                    "AND +finding_type=? AND +status='pending'", (kind, *ids, other))
                 settled += cur.rowcount or 0
             conn.commit()
             if settled:

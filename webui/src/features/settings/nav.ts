@@ -26,6 +26,7 @@ export type TabKey =
   | 'discovery'
   | 'people'
   | 'devices'
+  | 'plugins'
   | 'appearance'
   | 'advanced';
 
@@ -161,6 +162,14 @@ export const TABS: TabDef[] = [
       { key: 'friends', label: 'Friend servers' },
       { key: 'workers', label: 'Workers' },
     ],
+  },
+  {
+    key: 'plugins',
+    label: 'Plugins',
+    icon: 'puzzle',
+    title: 'Plugins',
+    sub: 'Small programs people make that add to SoulSync',
+    views: ONE,
   },
   {
     key: 'appearance',

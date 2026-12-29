@@ -6,9 +6,11 @@ import type { ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook as render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { HttpResponse, http } from 'msw';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { setPlace } from '@/platform/place';
+import { server } from '@/test/msw';
 
 import { sharedHereQuery } from '../-player.api';
 import { useSections } from './sections';
@@ -28,6 +30,11 @@ function sidesOff(off: string[] | undefined) {
     isOn: () => true,
   } as unknown as typeof window.SoulSyncFeatures;
 }
+
+// the friends and the plugins are asked for beside the sections
+beforeEach(() => {
+  server.use(http.get('*/api/player/*', () => HttpResponse.json({ success: true, plugins: [] })));
+});
 
 afterEach(() => {
   window.SoulSyncFeatures = saved;

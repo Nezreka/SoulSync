@@ -127,6 +127,7 @@ describe('the order, read back', () => {
       'usenet',
       'lidarr',
       'friend',
+      'plugin',
     ]);
     // no on/off switch per source: a source is on by being in the order
     expect(widget().querySelector('input[type="checkbox"]')).toBeNull();

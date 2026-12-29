@@ -13,6 +13,7 @@ import { useSidesOff } from '@/platform/features';
 import { currentPlace } from '@/platform/place';
 import { useHasAccess, useMyPermissions, usePermNotOff } from '@/platform/shell/my-permissions';
 
+import { useMyPlugins } from '../-lib/plugins';
 import { sharedHereQuery } from '../-player.api';
 import {
   BookIcon,
@@ -23,6 +24,7 @@ import {
   MusicIcon,
   PeopleIcon,
   PlaylistIcon,
+  PuzzleIcon,
   PodcastIcon,
   TvIcon,
   StarIcon,
@@ -42,6 +44,8 @@ export interface SectionAccess {
   isAdmin: boolean;
   /** a profile other servers can see (music.social, off for children) */
   friends?: boolean;
+  /** a plugin has a page of its own */
+  plugins?: boolean;
   /** at a friend's place: only what they share, and nothing about you */
   visiting: boolean;
 }
@@ -64,6 +68,7 @@ export function useSections(): SectionAccess {
   const games = useHasAccess('games') && !off.includes('games');
   const { isAdmin } = useMyPermissions();
   const friends = usePermNotOff('music.social') && music;
+  const plugins = useMyPlugins().some((p) => p.page);
   const visiting = currentPlace() !== null;
   // what the friend shares, already held to what this profile may see
   const shared = useQuery({ ...sharedHereQuery(), enabled: visiting }).data;
@@ -84,7 +89,19 @@ export function useSections(): SectionAccess {
     };
   }
   const video = movies || tv;
-  return { visiting, music, movies, tv, video, podcasts, audiobooks, games, isAdmin, friends };
+  return {
+    visiting,
+    music,
+    movies,
+    tv,
+    video,
+    podcasts,
+    audiobooks,
+    games,
+    isAdmin,
+    friends,
+    plugins,
+  };
 }
 
 // 'foot': drawn at the bottom of the sidebar with Users & Downloads and
@@ -250,6 +267,13 @@ export const NAV: NavEntry[] = [
     short: 'Books',
     icon: <BookIcon />,
     visible: (a) => a.audiobooks,
+  },
+  {
+    to: '/player/plugins',
+    label: 'Plugins',
+    group: 'play',
+    icon: <PuzzleIcon />,
+    visible: (a) => a.plugins ?? false,
   },
   {
     to: '/player/games',

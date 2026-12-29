@@ -275,6 +275,14 @@
     {
       "match": "aria-label=\"Media server\"",
       "why": "the media server row as a whole (a radiogroup): each server in it is a button, pinned by the activeServer composite and the buttons"
+    },
+    {
+      "match": "^#plugins-source$",
+      "why": "Add a plugin: the GitHub repo, read only when Look is pressed; nothing is saved before Install is"
+    },
+    {
+      "match": "^\\[data-card=\"Add a plugin\"\\] input\\[type=\"file\"\\]$",
+      "why": "Add a plugin: the picker sends the file to /api/plugins/look, it writes no /api/settings key"
     }
   ],
   "unshownKeys": {

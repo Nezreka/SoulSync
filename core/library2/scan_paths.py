@@ -28,6 +28,9 @@ logger = get_logger("library2.scan_paths")
 MAX_FOLDERS = 25
 # a learned root needs this many files agreeing before it is trusted
 MIN_VOTES = 3
+# rows older than the cutoff in a row before the newest-first walk of the
+# file rows stops looking for added ones (see changed_folders)
+OLDER_RUN_STOP = 2000
 
 _SPLIT = re.compile(r"[\\/]+")
 
@@ -107,26 +110,51 @@ def location_for(server_folder: str, locations: Iterable[str]) -> Optional[str]:
     return best
 
 
-def changed_folders(conn, since_utc: str, limit: int = MAX_FOLDERS + 1) -> List[str]:
+def changed_folders(conn, since_utc: str, limit: int = MAX_FOLDERS + 1,
+                    added_only: bool = False) -> List[str]:
     """Album folders with a file added or replaced since ``since_utc``
     ('YYYY-MM-DD HH:MM:SS', the catalogue's own clock). At most ``limit``,
-    so a caller can tell "too many" apart from "exactly the cap"."""
+    so a caller can tell "too many" apart from "exactly the cap".
+    ``added_only``: new records only, for a caller that hears of replaced
+    files another way (updated_at moves with background work too)."""
     folders: List[str] = []
     seen = set()
-    for (path,) in conn.execute(
-            "SELECT path FROM lib2_track_files"
-            " WHERE (added_at >= ? OR updated_at >= ?) AND path IS NOT NULL AND TRIM(path) <> ''"
-            "   AND COALESCE(file_state, 'active') = 'active'",
-            (since_utc, since_utc)):
-        text = str(path)
+
+    def take(path) -> bool:
+        """add the file's folder; True once the limit is reached"""
+        text = str(path or "")
+        if not text.strip():
+            return False
         folder = text[:max(text.rfind("/"), text.rfind("\\"))]
         key = _fold(_parts(folder))
-        if not folder or key in seen:
+        if folder and key not in seen:
+            seen.add(key)
+            folders.append(folder)
+        return len(folders) >= limit
+
+    # added_at has no index: "added_at >= ?" read every file row (42 s on a
+    # library of 1.2M files, before each scan). A row's added_at is its
+    # insert time and ids only grow, so the new rows are the newest ids: walk
+    # back from the newest and stop after a long run of older rows (a long
+    # run, not the first one, since a row can be inserted with an older date)
+    older = 0
+    for path, added, state in conn.execute(
+            "SELECT path, added_at, COALESCE(file_state, 'active') FROM lib2_track_files"
+            " ORDER BY rowid DESC"):
+        if added is None or str(added) < since_utc:
+            older += 1
+            if older >= OLDER_RUN_STOP:
+                break
             continue
-        seen.add(key)
-        folders.append(folder)
-        if len(folders) >= limit:
-            break
+        older = 0
+        if state == "active" and take(path):
+            return folders
+    if not added_only:
+        for (path,) in conn.execute(
+                "SELECT path FROM lib2_track_files WHERE updated_at >= ?"
+                " AND COALESCE(file_state, 'active') = 'active'", (since_utc,)):
+            if take(path):
+                break
     return folders
 
 
@@ -154,16 +182,34 @@ def _still_there(folder: str) -> str:
 
 def plan_folder_scan(conn, server_source: str, since_utc: str,
                      locations: Sequence[str], roots=None,
-                     also: Iterable[str] = ()) -> Optional[List[str]]:
+                     also: Iterable[str] = (), max_folders: Optional[int] = None,
+                     written: Optional[Iterable[str]] = None,
+                     added_only: bool = False, empty_ok: bool = False) -> Optional[List[str]]:
     """The server folders to scan for what changed since ``since_utc``, or None
     when a whole-library scan is the safe answer: nothing changed, too much
     changed, a folder no learned root covers, or one outside every library
     folder the server has. Never a partial list: a folder left out would be a
     new album that never shows up. ``also`` are changed folders the catalogue
-    doesn't name any more, like the one a file moved away from."""
-    folders = changed_folders(conn, since_utc)
-    folders += [folder for folder in dict.fromkeys(_still_there(f) for f in also) if folder not in folders]
-    if not folders or len(folders) > MAX_FOLDERS:
+    doesn't name any more, like the one a file moved away from. ``max_folders``:
+    a server whose whole-library scan costs hours takes far more folders.
+    ``written``: the folders finished downloads put files into, on top of what
+    the catalogue names (with ``added_only`` it can't name a replaced file)"""
+    if max_folders is None:
+        max_folders = MAX_FOLDERS
+    also = set(also)
+    # one a file moved away from may be gone: ``also`` looks for what's left of it
+    folders = [folder for folder in dict.fromkeys(written or ()) if folder not in also]
+    if since_utc and len(folders) <= max_folders:
+        folders += [folder for folder in
+                    changed_folders(conn, since_utc, limit=max_folders + 1, added_only=added_only)
+                    if folder not in folders]
+    folders += [folder for folder in dict.fromkeys(_still_there(f) for f in sorted(also))
+                if folder not in folders]
+    if not folders:
+        # ``empty_ok``: a caller that hears of every written file takes
+        # "nothing changed" as nothing to scan, not as a whole-library scan
+        return [] if empty_ok else None
+    if len(folders) > max_folders:
         return None
     # nothing learned (a new install, or the server sees SoulSync's own paths):
     # the folders are tried as they are, and only pass when the server's own
@@ -183,5 +229,26 @@ def plan_folder_scan(conn, server_source: str, since_utc: str,
     return [folder for folder in out if not location_for(folder, out)]
 
 
+def tagged_folders(folders: Iterable[str], locations: Sequence[str], roots,
+                   room: int, planned: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
+    """``folders`` with new tags as the server sees them, at most ``room``, and
+    the ones left for the next scan. New tags can wait a scan, a new album
+    can't: so these fill what the plan leaves free and never make it a
+    whole-library scan. One outside the library (a download being tagged before
+    it moves in) or gone by now is dropped."""
+    out: List[str] = []
+    waiting = list(dict.fromkeys(folders))
+    for at, folder in enumerate(waiting):
+        if len(out) >= room:
+            return out, waiting[at:]
+        there = to_server_folder(folder, roots) if roots else folder
+        if (not there or not location_for(there, locations) or location_for(there, planned)
+                or there in out or not os.path.isdir(folder)):
+            continue
+        out.append(there)
+    return out, []
+
+
 __all__ = ["MAX_FOLDERS", "learn_roots", "to_server_folder", "location_for",
-           "changed_folders", "server_pairs", "plan_folder_scan"]
+           "changed_folders", "server_pairs", "plan_folder_scan",
+           "tagged_folders"]

@@ -26,16 +26,19 @@ def _fresh(monkeypatch):
 def _run(names):
     """start the waiters while the slot is closed; the order they got it in"""
     order = []
-    mb._rate_state("")["cooldown_until"] = time.monotonic() + 0.3
 
     def wait():
         mb._wait_for_musicbrainz_slot(INTERVAL)
         order.append((threading.current_thread().name, time.monotonic()))
 
     threads = [threading.Thread(target=wait, name=name) for name in names]
-    for t in threads:
-        t.start()
-        time.sleep(0.005)
+    # nobody gets to the slot before all have started: on a busy machine
+    # that alone took longer than the slot stays closed
+    with mb._api_call_lock:
+        for t in threads:
+            t.start()
+            time.sleep(0.005)
+        mb._rate_state("")["cooldown_until"] = time.monotonic() + 0.3
     for t in threads:
         t.join(10)
     assert len(order) == len(names)

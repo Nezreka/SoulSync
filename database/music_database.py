@@ -1956,6 +1956,7 @@ class MusicDatabase:
             # "Use music apps" starts off on the Kids template (listen anywhere)
             self._off_for_kids(cursor, "music.apps", "perm_music_apps_v1")
             self._off_for_kids(cursor, "music.social", "perm_music_social_v1")
+            self._off_for_kids(cursor, "music.plugins", "perm_music_plugins_v1")
             # paired devices and invite codes (core/connect)
             self._add_connect_tables(cursor)
             # per-profile api keys, the proxy username link (core/security)
@@ -2152,6 +2153,7 @@ class MusicDatabase:
             self._add_mirrored_playlist_sync_mode_column(cursor)
             self._add_mirrored_playlist_quality_profile_column(cursor)
             self._add_mirrored_playlist_rotating_column(cursor)
+            self._add_plugin_tables(cursor)
             self._add_apart_songs(cursor)
             self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
@@ -3684,6 +3686,11 @@ class MusicDatabase:
                 cursor.execute("ALTER TABLE mirrored_playlist_tracks ADD COLUMN origin TEXT DEFAULT NULL")
         except Exception as e:
             logger.error(f"Error adding curated mirror columns: {e}")
+
+    def _add_plugin_tables(self, cursor):
+        """installed plugins and their settings (core/plugins/store.py)"""
+        from core.plugins.store import ensure_tables
+        ensure_tables(cursor)
 
     def _add_apart_songs(self, cursor):
         """a playlist kept out of the library until a song is saved (#3121)"""
@@ -11900,7 +11907,24 @@ class MusicDatabase:
         whether there is a library at all, without counting all of it"""
         from core.library2.sql_util import on_server_sql
         on_sql, on_params = on_server_sql('track', 't', server_source)
+        most = int(most)
         with self._get_connection() as conn:
+            # the two indexed ways onto the server first. the one statement
+            # walked lib2_tracks in index order, where the ~300k rows with no
+            # server stamp come first and each asks the mappings table: 80-280 s
+            # per incremental update with a cold disk, background work paused.
+            # enough found here is the answer; fewer, and the exact count below
+            seen = {row[0] for row in conn.execute(
+                f"SELECT t.id FROM lib2_tracks t WHERE t.server_source=? AND {_owned_track()} LIMIT ?",
+                (server_source, most))}
+            if len(seen) < most:
+                seen.update(row[0] for row in conn.execute(
+                    "SELECT t.id FROM lib2_media_server_mappings m"
+                    " JOIN lib2_tracks t ON t.id=m.entity_id"
+                    f" WHERE m.entity_type='track' AND m.server_source=? AND {_owned_track()} LIMIT ?",
+                    (server_source, most)))
+            if len(seen) >= most:
+                return most
             return int(conn.execute(
                 f"SELECT COUNT(*) FROM (SELECT 1 FROM lib2_tracks t "
                 f"WHERE {on_sql} AND {_owned_track()} LIMIT ?)",

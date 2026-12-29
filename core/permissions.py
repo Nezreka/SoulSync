@@ -519,6 +519,10 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        "A profile other SoulSync servers can see, with friends and taste matches.", default=True,
        needs=("music.access",),
        enforced_at=("api/social.py", "core/social/access.py: what is sent on its own")),
+    _p("music.plugins", BOOL, "music", "Use plugins",
+       "What installed plugins add to the player: rows, pages, menu entries.", default=True,
+       needs=("music.access",),
+       enforced_at=("core/plugins/places.py",)),
     _p("music.get", MODE, "music", "Music requests",
        "Auto-approve, Require approval or Requests off.", default="download", values=MODES,
        needs=("music.access",), legacy="can_download",
@@ -1201,6 +1205,8 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
     perms["music.apps"] = not perms["music.hide_explicit"]
     # strangers can write to it: not a child's either
     perms["music.social"] = not perms["music.hide_explicit"]
+    # nobody here looks at what a plugin shows
+    perms["music.plugins"] = not perms["music.hide_explicit"]
     rating = _norm_rating(profile.get("max_rating"))
     if rating is None:
         reasons.append("max_rating %r has no catalogue rating" % (profile.get("max_rating"),))

@@ -179,12 +179,32 @@ def normalize(text: str, *, strip_version_tail: bool = True) -> str:
     return canonical
 
 
+def _annotations_kept(text: str) -> str:
+    """``text`` with its brackets and spaced dashes read as plain words.
+
+    "Night Train - Live Studio Ver. 2" and "Night Train (live studio ver. 2)" are
+    one title written two ways (a store's dash tail, MusicBrainz's brackets),
+    but the canonical reading strips only the bracketed one when the dash tail
+    is not a known version qualifier: 41%, and a library scan reported the file
+    as a wrong download. Compared only against the same reading of the other
+    side, so it can lift two spellings of one title, never a bare title to a
+    longer one."""
+    if not text:
+        return ""
+    s = text.lower()
+    s = re.sub(r'[()\[\]<>{}]', ' ', s)
+    s = re.sub(r'\s+[-–—~〜]+\s+', ' ', s)
+    return _finish_normalization(s)
+
+
 def similarity(a: str, b: str) -> float:
     """Similarity (0.0–1.0) between two strings after normalization.
 
     Scored across both readings of each side (see :func:`_normalized_readings`),
     best pairing wins. Only a stripped dash tail produces a second reading, so
-    the common path is the single comparison it has always been.
+    the common path is the single comparison it has always been. The readings
+    with the annotations kept (:func:`_annotations_kept`) are compared with
+    each other as well.
     """
     va = [v for v in _normalized_readings(a) if v]
     vb = [v for v in _normalized_readings(b) if v]
@@ -196,7 +216,22 @@ def similarity(a: str, b: str) -> float:
             if na == nb:
                 return 1.0
             best = max(best, ratio(na, nb))
+    ka, kb = _annotations_kept(a), _annotations_kept(b)
+    if ka and kb and best < 1.0:
+        if ka == kb:
+            return 1.0
+        # no better than the titles in front of it: "Fly - Live at Wembley
+        # Stadium 1986" and "Cry (live at Wembley Stadium 1986)" are alike
+        # only in where they were sung
+        ta, tb = _before_annotation(a), _before_annotation(b)
+        if ta and tb:
+            best = max(best, min(ratio(ka, kb), ratio(ta, tb)))
     return best
+
+
+def _before_annotation(text: str) -> str:
+    """the title itself, up to its first bracket or spaced dash"""
+    return _finish_normalization(re.split(r'[(\[<{]|\s[-–—~〜]+\s', (text or "").lower(), maxsplit=1)[0])
 
 
 _match_engine = None

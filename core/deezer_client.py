@@ -497,6 +497,22 @@ def _deezer_id_is_usable(endpoint: str) -> bool:
     return ident.isdigit() or ident.lower().startswith(('isrc:', 'upc:'))
 
 
+def _without_repeats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """deezer lists some albums twice over (280987: 9 tracks, 18 returned), the
+    second time with other track ids. the same recording at the same position
+    is one track; without an isrc there's no telling, so those all stay."""
+    seen = set()
+    kept = []
+    for track in tracks:
+        isrc = track.get('isrc')
+        key = (track.get('disk_number') or 1, track.get('track_position'), isrc)
+        if isrc and key in seen:
+            continue
+        seen.add(key)
+        kept.append(track)
+    return kept
+
+
 class DeezerClient:
     """
     Deezer API client for music metadata and playlist access.
@@ -1193,7 +1209,7 @@ class DeezerClient:
                     album_images.append({'url': album_info[size_key], 'height': height, 'width': height})
 
         tracks = []
-        for item in data['data']:
+        for item in _without_repeats(data['data']):
             artist_data = item.get('artist', {})
             artist_name = artist_data.get('name', 'Unknown Artist') if isinstance(artist_data, dict) else 'Unknown Artist'
 

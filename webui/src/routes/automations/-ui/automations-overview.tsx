@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { Automation, AutomationActivityRow } from '../-automations.types';
 
 import {
@@ -39,9 +41,16 @@ const LANE_HOURS = 24;
 const LANE_TICKS = [0, 6, 12, 18, 24];
 
 function laneMinute(minute: number): string {
-  if (minute < 1) return 'now';
-  if (minute < 60) return `in ${Math.ceil(minute)}m`;
-  return `in ${Math.round(minute / 60)}h`;
+  if (minute < 1) return i18nT('automations.overview.now', { defaultValue: 'now' });
+  if (minute < 60)
+    return i18nT('automations.overview.inMinutes', {
+      defaultValue: 'in {{minutes}}m',
+      minutes: Math.ceil(minute),
+    });
+  return i18nT('automations.overview.inHours', {
+    defaultValue: 'in {{hours}}h',
+    hours: Math.round(minute / 60),
+  });
 }
 
 /**
@@ -67,6 +76,7 @@ export function AutomationsOverview({
 }: Props) {
   // One shared tick for every countdown on the overview.
   useSecondTick();
+  const { t } = useTranslation();
   const now = Date.now();
   const [tip, setTip] = useState<LaneDot | null>(null);
 
@@ -96,26 +106,43 @@ export function AutomationsOverview({
       {paused ? (
         <div className="automx-paused">
           <div>
-            <b>Automations are paused</b>
+            <b>
+              {t('automations.overview.pausedTitle', { defaultValue: 'Automations are paused' })}
+            </b>
             <span>
-              Nothing runs on a schedule or an event. Each switch kept its state, and Run now still
-              works.
+              {t('automations.overview.pausedBody', {
+                defaultValue:
+                  'Nothing runs on a schedule or an event. Each switch kept its state, and Run now still works.',
+              })}
             </span>
           </div>
           <button type="button" className="automx-cap automx-cap-primary" onClick={onResume}>
-            Resume automations
+            {t('automations.overview.resumeAutomations', { defaultValue: 'Resume automations' })}
           </button>
         </div>
       ) : null}
 
-      <section className="automx-card" aria-label="The next 24 hours">
+      <section
+        className="automx-card"
+        aria-label={t('automations.overview.next24Hours', { defaultValue: 'The next 24 hours' })}
+      >
         <div className="automx-card-head">
-          <h2>The next 24 hours</h2>
-          <span>Each dot is a run. The dashed line is what runs every hour or so.</span>
+          <h2>{t('automations.overview.next24Hours', { defaultValue: 'The next 24 hours' })}</h2>
+          <span>
+            {t('automations.overview.eachDotHint', {
+              defaultValue: 'Each dot is a run. The dashed line is what runs every hour or so.',
+            })}
+          </span>
         </div>
         {lanes.length === 0 ? (
           <div className="automx-none">
-            {paused ? 'Resume automations to see what is coming up.' : 'Nothing is scheduled.'}
+            {paused
+              ? t('automations.overview.resumeToSee', {
+                  defaultValue: 'Resume automations to see what is coming up.',
+                })
+              : t('automations.overview.nothingIsScheduled', {
+                  defaultValue: 'Nothing is scheduled.',
+                })}
           </div>
         ) : (
           <div className="automx-lanes-scroll">
@@ -128,7 +155,14 @@ export function AutomationsOverview({
                     style={{ left: `${(h / LANE_HOURS) * 100}%` }}
                   >
                     <i />
-                    <b>{h === 0 ? 'now' : `+${h}h`}</b>
+                    <b>
+                      {h === 0
+                        ? t('automations.overview.now', { defaultValue: 'now' })
+                        : t('automations.overview.plusHours', {
+                            defaultValue: '+{{hours}}h',
+                            hours: h,
+                          })}
+                    </b>
                   </span>
                 ))}
                 <span className="automx-nowline" />
@@ -137,13 +171,22 @@ export function AutomationsOverview({
                 <div className="automx-lane" key={lane.key}>
                   <div className="automx-lane-name">
                     {lane.label}
-                    <small>{lane.count} on a timer</small>
+                    <small>
+                      {t('automations.overview.onTimer', {
+                        defaultValue: '{{n}} on a timer',
+                        n: lane.count,
+                      })}
+                    </small>
                   </div>
                   <div className="automx-lane-track">
                     {lane.frequent ? (
                       <span
                         className="automx-lane-band"
-                        title={`${lane.frequent} run every hour or so`}
+                        title={t('automations.overview.frequentBand', {
+                          count: lane.frequent,
+                          defaultValue_one: '{{count}} run every hour or so',
+                          defaultValue_other: '{{count}} run every hour or so',
+                        })}
                       />
                     ) : null}
                     {lane.dots.map((dot, i) => (
@@ -191,14 +234,23 @@ export function AutomationsOverview({
       </section>
 
       <div className="automx-two">
-        <section className="automx-card" aria-label="Up next">
+        <section
+          className="automx-card"
+          aria-label={t('automations.overview.upNext', { defaultValue: 'Up next' })}
+        >
           <div className="automx-card-head">
-            <h2>Up next</h2>
-            <span>Soonest first</span>
+            <h2>{t('automations.overview.upNext', { defaultValue: 'Up next' })}</h2>
+            <span>{t('automations.overview.soonestFirst', { defaultValue: 'Soonest first' })}</span>
           </div>
           {upcoming.length === 0 ? (
             <div className="automx-none">
-              {paused ? 'Resume automations to see what is coming up.' : 'Nothing scheduled.'}
+              {paused
+                ? t('automations.overview.resumeToSee', {
+                    defaultValue: 'Resume automations to see what is coming up.',
+                  })
+                : t('automations.overview.nothingScheduled', {
+                    defaultValue: 'Nothing scheduled.',
+                  })}
             </div>
           ) : (
             <ol className="automx-list">
@@ -207,8 +259,11 @@ export function AutomationsOverview({
                   <button
                     type="button"
                     className="automx-line"
-                    title={`${a.name}: find in the list`}
-                    onClick={() => onFind(a.name)}
+                    title={t('automations.overview.findInList', {
+                      defaultValue: '{{name}}: find in the list',
+                      name: displayName(a),
+                    })}
+                    onClick={() => onFind(displayName(a))}
                   >
                     <span className="automx-tile">
                       <AutomationArt automation={a} />
@@ -229,19 +284,28 @@ export function AutomationsOverview({
           )}
         </section>
 
-        <section className="automx-card" aria-label="Needs attention">
+        <section
+          className="automx-card"
+          aria-label={t('automations.overview.needsAttention', { defaultValue: 'Needs attention' })}
+        >
           <div className="automx-card-head">
-            <h2>Needs attention</h2>
+            <h2>{t('automations.overview.needsAttention', { defaultValue: 'Needs attention' })}</h2>
             {attention.length > 4 ? (
               <button type="button" className="automx-cap" onClick={onReviewAttention}>
-                View all {attention.length}
+                {t('automations.overview.viewAll', {
+                  defaultValue: 'View all {{count}}',
+                  count: attention.length,
+                })}
               </button>
             ) : null}
           </div>
           {attention.length === 0 ? (
             <div className="automx-none automx-none-good">
-              <b>Nothing is stuck</b>
-              Every automation that is on ran as configured, and none failed in the last day.
+              <b>{t('automations.overview.nothingStuck', { defaultValue: 'Nothing is stuck' })}</b>
+              {t('automations.overview.nothingStuckBody', {
+                defaultValue:
+                  'Every automation that is on ran as configured, and none failed in the last day.',
+              })}
             </div>
           ) : (
             <ul className="automx-list">
@@ -250,8 +314,11 @@ export function AutomationsOverview({
                   <button
                     type="button"
                     className="automx-line"
-                    title={`${a.name}: find in the list`}
-                    onClick={() => onFind(a.name)}
+                    title={t('automations.overview.findInList', {
+                      defaultValue: '{{name}}: find in the list',
+                      name: displayName(a),
+                    })}
+                    onClick={() => onFind(displayName(a))}
                   >
                     <span className="automx-tile automx-tile-alert">
                       <Glyph name={kind === 'idle' ? 'clock' : 'bolt'} />
@@ -263,14 +330,14 @@ export function AutomationsOverview({
                   </button>
                   <span className="automx-attn-acts">
                     <button type="button" className="automx-cap" onClick={() => onRun(a)}>
-                      Run now
+                      {t('automations.overview.runNow', { defaultValue: 'Run now' })}
                     </button>
                     <button
                       type="button"
                       className="automx-cap automx-cap-quiet"
                       onClick={() => onEdit(a)}
                     >
-                      Edit
+                      {t('automations.overview.edit', { defaultValue: 'Edit' })}
                     </button>
                   </span>
                 </li>
@@ -281,12 +348,25 @@ export function AutomationsOverview({
       </div>
 
       {playlists.length > 0 ? (
-        <section className="automx-card" aria-label="Playlists on a schedule">
+        <section
+          className="automx-card"
+          aria-label={t('automations.overview.playlistsOnSchedule', {
+            defaultValue: 'Playlists on a schedule',
+          })}
+        >
           <div className="automx-card-head">
-            <h2>Playlists on a schedule</h2>
+            <h2>
+              {t('automations.overview.playlistsOnSchedule', {
+                defaultValue: 'Playlists on a schedule',
+              })}
+            </h2>
             <span>
-              {playlists.length} {playlists.length === 1 ? 'playlist syncs' : 'playlists sync'} on a
-              timer. The tag is the next sync.
+              {t('automations.overview.playlistSyncs', {
+                count: playlists.length,
+                defaultValue_one: '{{count}} playlist syncs on a timer. The tag is the next sync.',
+                defaultValue_other:
+                  '{{count}} playlists sync on a timer. The tag is the next sync.',
+              })}
             </span>
           </div>
           <div className={`automx-shelf${withCover === 0 ? ' plain' : ''}`}>
@@ -295,15 +375,24 @@ export function AutomationsOverview({
                 key={a.id}
                 type="button"
                 className="automx-pl"
-                title={`${a.name}: find in the list`}
-                onClick={() => onFind(a.name)}
+                title={t('automations.overview.findInList', {
+                  defaultValue: '{{name}}: find in the list',
+                  name: displayName(a),
+                })}
+                onClick={() => onFind(displayName(a))}
               >
                 <span
                   className="automx-pl-art"
                   style={{ '--automx-hue': (a.id * 47) % 360 } as React.CSSProperties}
                 >
                   <AutomationArt automation={a} named={displayName(a)} />
-                  <em>{paused ? 'paused' : a.next_run ? timeUntil(a.next_run, now) : ''}</em>
+                  <em>
+                    {paused
+                      ? t('automations.overview.pausedSmall', { defaultValue: 'paused' })
+                      : a.next_run
+                        ? timeUntil(a.next_run, now)
+                        : ''}
+                  </em>
                 </span>
                 <span className="automx-line-text">
                   <span className="automx-line-name">{a.playlist?.name || displayName(a)}</span>
@@ -317,27 +406,41 @@ export function AutomationsOverview({
         </section>
       ) : null}
 
-      <section className="automx-card" aria-label="Recently ran">
+      <section
+        className="automx-card"
+        aria-label={t('automations.overview.recentlyRan', { defaultValue: 'Recently ran' })}
+      >
         <div className="automx-card-head">
-          <h2>Recently ran</h2>
-          <span>What each one did</span>
+          <h2>{t('automations.overview.recentlyRan', { defaultValue: 'Recently ran' })}</h2>
+          <span>
+            {t('automations.overview.whatEachDid', { defaultValue: 'What each one did' })}
+          </span>
         </div>
         {ran.length === 0 ? (
-          <div className="automx-none">No runs yet.</div>
+          <div className="automx-none">
+            {t('automations.overview.noRunsYet', { defaultValue: 'No runs yet.' })}
+          </div>
         ) : (
           <ul className="automx-list">
             {ran.map((a) => {
               const meta = automationMeta(a, now, paused);
               const said = meta.error
-                ? `Failed: ${meta.error}`
-                : (meta.result?.text ?? 'Completed');
+                ? t('automations.overview.failedWith', {
+                    defaultValue: 'Failed: {{error}}',
+                    error: meta.error,
+                  })
+                : (meta.result?.text ??
+                  t('automations.overview.completed', { defaultValue: 'Completed' }));
               return (
                 <li key={a.id}>
                   <button
                     type="button"
                     className="automx-line"
-                    title={`${a.name}: find in the list`}
-                    onClick={() => onFind(a.name)}
+                    title={t('automations.overview.findInList', {
+                      defaultValue: '{{name}}: find in the list',
+                      name: displayName(a),
+                    })}
+                    onClick={() => onFind(displayName(a))}
                   >
                     <span className="automx-tile">
                       <AutomationArt automation={a} />

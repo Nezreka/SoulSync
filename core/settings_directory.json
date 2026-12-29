@@ -1120,6 +1120,13 @@
     "help": "Lets Claude and other AI apps search, download and look after your library through SoulSync.",
     "type": "boolean"
   },
+  "media_server.min_scan_interval_minutes": {
+    "label": "Least time between scans",
+    "help": "With 60, an hour of downloads goes into one scan.",
+    "min": 0,
+    "max": 1440,
+    "type": "number"
+  },
   "metadata.fallback_source": {
     "label": "Primary metadata source",
     "help": "Spotify and Discogs need their account connected below before they can be picked.",

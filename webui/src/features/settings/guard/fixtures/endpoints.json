@@ -107,6 +107,14 @@
     "friends": [],
     "codes": []
   },
+  "/api/plugins": {
+    "success": true,
+    "safe_mode": false,
+    "needs_pin": false,
+    "safe_mode_forced": false,
+    "dev_key_until": 0,
+    "plugins": []
+  },
   "/api/workers": {
     "success": true,
     "enabled": true,

@@ -70,6 +70,10 @@ One **Jellyfin Server URL** field and an **API Key**. After connecting, pick the
 
 **Navidrome Server URL**, username, and password. Navidrome auto-detects changes, so manual scans are rarely needed — the connection is still required for in-app playback and track scrobbling.
 
+After downloads, Navidrome 0.58 or newer only scans the album folders that changed. That needs an admin account here; without one, or on an older version, it scans the whole library. Folders with new tags go in with the next of those scans.
+
+**Least time between scans** (under the server picker, for every media server): on a very large library even that can be often. With 60 minutes, everything downloaded in an hour goes in one scan. A manual or scheduled scan never waits.
+
 To see every edition of an album as one album in Navidrome, put \`PID.Album = "musicbrainz_releasegroupid|albumartistid,album"\` in its config file. SoulSync writes that id into the files of every album MusicBrainz knows. Navidrome then scans the whole library again; stars, ratings and play counts of the songs stay.
 
 ## Standalone
@@ -304,6 +308,37 @@ The guard covers everything SoulSync runs, not a list of places that remember to
 `
         },
         {
+            id: 'set-plugins',
+            title: 'Plugins',
+            lede: 'Small programs that add something to SoulSync.',
+            body: `
+A plugin can add rows to the player's pages, a page of its own, entries in menus, results in search, playlists out of links, songs for a radio, or a source to download from. **Settings > Plugins** is for admins only.
+
+> [!WARNING]
+> **A plugin is a program that runs on your server**, and it can do what any program there can do. Asking what it wants and keeping it in a process of its own protects against mistakes, not against bad intentions. Only install plugins from people you trust.
+
+## Adding one
+
+Under **Add a plugin**, type a GitHub address or pick a zip file. You see its name, who made it and everything it wants to do, each with a switch. Only what you leave on is allowed. Your profile needs a PIN or a password first, because without one anybody in your network could install some.
+
+SoulSync looks once a day whether there is a newer version and says so on the plugin. It never updates by itself, and what a new version wants for the first time starts switched off.
+
+## When one makes trouble
+
+- A plugin that breaks three times in a row is switched off. Its page says why, and **Log** shows what it wrote.
+- **Safe mode** at the top switches all of them off at once. If you can't reach the page, start SoulSync with \`SOULSYNC_SAFE_MODE=1\`.
+- **Take it out**, at the end of its page, deletes its files, its settings and what it kept.
+
+## Who can use them
+
+**Plugins** is a permission in **Settings > People**. Children's profiles and guests start without it. A plugin only gets to know what the person using it may see, and what somebody asks a plugin to download becomes a request where their profile needs approval.
+
+## Writing one
+
+The guide is in [Support/PLUGINS.md](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md). **Make your own** has a key for a day, for an AI app that speaks MCP: it can read the guide, write a plugin and try it, and nothing else. What it writes stays off until you switch it on.
+`
+        },
+        {
             id: 'set-db-maintenance',
             title: 'Database Maintenance',
             lede: 'Backups, vacuuming, and cache management to keep SoulSync healthy.',
@@ -316,7 +351,7 @@ Backups live under **Settings > System > Backups**: every database (music, video
 
 With the games side on, a backup also takes every profile's in-game saves: \`games_saves.zip.backup_<date>\`, in the backup folder or beside the games database. Save states stay out, they're large, and so does the original Xbox's hard disk. To put saves back, stop SoulSync and unzip it into the saves folder (\`games_saves\` in the data folder, unless you picked another in the games settings).
 
-**Keeping backups** sets how many backups of each database are kept (five unless changed; manual and scheduled backups keep the same number) and the **Backup folder**: leave it empty to keep backups beside each database, or give a folder on another drive or a NAS (in Docker, mount it into the container first). Backups made before a folder was picked stay listed and can still be restored. A folder SoulSync can't write to is refused, and a backup never falls back to the database's own drive. A backup bound for another drive is made and checked beside the database first, then copied over in one pass and read back before it counts, so a backup on a NAS doesn't wait on the network for its check (this needs room for one more copy of the database beside it; without it, the backup is made straight in the folder). Restoring a backup from a NAS works from a local copy the same way. **Download everything** can be cancelled while it is being prepared: it stops at its next step (a database check that is already running finishes first), removes its own copies and leaves the databases and backups as they were.
+**Keeping backups** sets how many backups of each database are kept (five unless changed; manual and scheduled backups keep the same number) and the **Backup folder**: leave it empty to keep backups beside each database, or give a folder on another drive or a NAS (in Docker, mount it into the container first). Backups made before a folder was picked stay listed and can still be restored. A folder SoulSync can't write to is refused, and a backup never falls back to the database's own drive. A backup bound for another drive is made and checked beside the database first, then copied over in one pass and read back before it counts, so a backup on a NAS doesn't wait on the network for its check (this needs room for one more copy of the database beside it; without it, the backup is made straight in the folder). Restoring a backup from a NAS works from a local copy the same way. **Compress older music backups** packs every music backup but the newest to about a sixth of its size, in the background and once it has passed its check; the packed file is read back before the plain one goes. Restoring one unpacks it beside the database first, so that needs room for a whole copy. Backups you kept on purpose stay as they are. **Download everything** can be cancelled while it is being prepared: it stops at its next step (a database check that is already running finishes first), removes its own copies and leaves the databases and backups as they were.
 
 ### Everything in one file
 

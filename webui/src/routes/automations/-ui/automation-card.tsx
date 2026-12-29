@@ -1,6 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { automationGroupName } from '@/features/automations/names';
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AutomationSchedule } from '../-automations.format';
 import type { Automation } from '../-automations.types';
 
@@ -115,7 +118,7 @@ function ProgressPanel({ state }: { state: AutomationRunState }) {
 function ScheduleLabel({ schedule }: { schedule: AutomationSchedule }) {
   return (
     <span className={`automx-next ${schedule.state}`}>
-      {schedule.state === 'waiting' ? schedule.label.replace(/^Next /, '') : schedule.label}
+      {schedule.state === 'waiting' ? (schedule.countdown ?? schedule.label) : schedule.label}
     </span>
   );
 }
@@ -162,6 +165,7 @@ function TriggerCadence({
 }) {
   const config = (a.trigger_config ?? {}) as Record<string, unknown>;
   const daily = a.trigger_type === 'daily_time';
+  const { t } = useTranslation();
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -192,30 +196,46 @@ function TriggerCadence({
         ? { ...config, time }
         : { ...config, interval: Math.max(1, interval), unit };
       await updateAutomationTrigger(a.id, next);
+      // "Every 6 hours" reads mid-sentence, so its first letter goes down.
+      const every = formatInterval(interval, unit);
+      const when = every.charAt(0).toLowerCase() + every.slice(1);
       window.showToast?.(
         daily
-          ? `${a.name} now runs daily at ${time}`
-          : `${a.name} now runs ${formatInterval(interval, unit).replace(/^Every/, 'every')}`,
+          ? t('automations.card.toast.daily', {
+              name: displayName(a),
+              time,
+              defaultValue: '{{name}} now runs daily at {{time}}',
+            })
+          : t('automations.card.toast.interval', {
+              name: displayName(a),
+              when,
+              defaultValue: '{{name}} now runs {{when}}',
+            }),
         'success',
       );
       setEditing(false);
       onSaved?.();
     } catch {
-      window.showToast?.('Could not change the schedule', 'error');
+      window.showToast?.(
+        t('automations.card.toast.scheduleFailed', {
+          defaultValue: 'Could not change the schedule',
+        }),
+        'error',
+      );
     } finally {
       setSaving(false);
     }
-  }, [a.id, a.name, config, daily, interval, onSaved, time, unit]);
+  }, [a.id, a.name, config, daily, interval, onSaved, t, time, unit]);
 
   if (!editing) {
     return (
       <button
         type="button"
         className="automx-block automx-block-edit"
-        title="Change when this runs"
+        title={t('automations.card.changeWhenTitle', { defaultValue: 'Change when this runs' })}
         onClick={() => setEditing(true)}
       >
-        <small>When</small>
+        <small>{t('automations.card.when', { defaultValue: 'When' })}</small>
         <b>{label}</b>
       </button>
     );
@@ -232,12 +252,12 @@ function TriggerCadence({
         event.stopPropagation();
       }}
     >
-      <small>When</small>
+      <small>{t('automations.card.when', { defaultValue: 'When' })}</small>
       <span className="automx-cadence-fields">
         {daily ? (
           <input
             type="time"
-            aria-label="Time of day"
+            aria-label={t('automations.card.timeOfDay', { defaultValue: 'Time of day' })}
             value={time}
             onChange={(event) => setTime(event.target.value)}
           />
@@ -247,20 +267,24 @@ function TriggerCadence({
               type="number"
               min="1"
               step="1"
-              aria-label="Interval"
+              aria-label={t('automations.card.interval', { defaultValue: 'Interval' })}
               value={String(interval)}
               onChange={(event) =>
                 setInterval(Math.max(1, Number.parseInt(event.target.value, 10) || 1))
               }
             />
             <select
-              aria-label="Interval unit"
+              aria-label={t('automations.card.intervalUnit', { defaultValue: 'Interval unit' })}
               value={unit}
               onChange={(event) => setUnit(event.target.value as IntervalUnit)}
             >
               {UNITS.map((u) => (
                 <option value={u} key={u}>
-                  {u}
+                  {u === 'minutes'
+                    ? t('automations.card.units.minutes', { defaultValue: 'minutes' })
+                    : u === 'hours'
+                      ? t('automations.card.units.hours', { defaultValue: 'hours' })
+                      : t('automations.card.units.days', { defaultValue: 'days' })}
                 </option>
               ))}
             </select>
@@ -272,43 +296,64 @@ function TriggerCadence({
           disabled={saving}
           onClick={() => void save()}
         >
-          {saving ? '…' : 'Save'}
+          {saving ? '…' : t('automations.card.save', { defaultValue: 'Save' })}
         </button>
         <button type="button" className="automx-cap" onClick={() => setEditing(false)}>
-          Cancel
+          {t('automations.card.cancel', { defaultValue: 'Cancel' })}
         </button>
       </span>
     </span>
   );
 }
 
-const RUN_WORDS: Record<string, string> = {
-  completed: 'Completed',
-  complete: 'Completed',
-  error: 'Failed',
-  skipped: 'Skipped',
-};
+/** The word for a stored run status; an unknown one stays as the server sent it. */
+function runWord(status: string): string | undefined {
+  switch (status) {
+    case 'completed':
+    case 'complete':
+      return i18nT('automations.card.runWords.completed', { defaultValue: 'Completed' });
+    case 'error':
+      return i18nT('automations.card.runWords.error', { defaultValue: 'Failed' });
+    case 'skipped':
+      return i18nT('automations.card.runWords.skipped', { defaultValue: 'Skipped' });
+    default:
+      return undefined;
+  }
+}
 
 function seconds(value: number | null | undefined): string {
   const n = Number(value ?? 0);
-  if (!Number.isFinite(n) || n < 1) return '<1s';
-  if (n < 90) return `${Math.round(n)}s`;
-  return `${Math.round(n / 60)}m`;
+  if (!Number.isFinite(n) || n < 1)
+    return i18nT('automations.card.duration.underSecond', { defaultValue: '<1s' });
+  if (n < 90)
+    return i18nT('automations.card.duration.seconds', {
+      n: Math.round(n),
+      defaultValue: '{{n}}s',
+    });
+  return i18nT('automations.card.duration.minutes', {
+    n: Math.round(n / 60),
+    defaultValue: '{{n}}m',
+  });
 }
 
 /** The last few stored runs. Fetched when the row opens, not before. */
 function LastRuns({ automation: a, now }: { automation: Automation; now: number }) {
   const runs = useQuery(automationRunsQueryOptions(a.id));
   const list = runs.data?.history ?? [];
+  const { t } = useTranslation();
   return (
     <div className="automx-runs">
-      <h4>Last runs</h4>
+      <h4>{t('automations.card.lastRuns', { defaultValue: 'Last runs' })}</h4>
       {list.length === 0 ? (
-        <p className="automx-runs-none">{runs.isPending ? 'Loading…' : 'No runs kept yet.'}</p>
+        <p className="automx-runs-none">
+          {runs.isPending
+            ? t('automations.card.loading', { defaultValue: 'Loading…' })
+            : t('automations.card.noRunsKept', { defaultValue: 'No runs kept yet.' })}
+        </p>
       ) : (
         list.map((run) => {
           const status = String(run.status ?? '');
-          const words = RUN_WORDS[status] ?? status;
+          const words = runWord(status) ?? status;
           const said = run.summary && run.summary !== status ? run.summary : words;
           return (
             <div className="automx-run" key={run.id}>
@@ -353,6 +398,7 @@ export function AutomationCard({
   ...on
 }: Props) {
   const [openLocal, setOpenLocal] = useState(false);
+  const { t } = useTranslation();
   const open = openProp ?? openLocal;
   const setOpen = (next: boolean) => {
     setOpenLocal(next);
@@ -376,7 +422,7 @@ export function AutomationCard({
   const name = displayName(a);
   const triggerLabel = formatTrigger(a.trigger_type, a.trigger_config, blockLabel);
   const actionLabel = a.playlist?.name
-    ? `Sync ${a.playlist.name}`
+    ? t('automations.card.syncPlaylist', { name: a.playlist.name, defaultValue: 'Sync {{name}}' })
     : formatAction(a.action_type, blockLabel);
   // 2% so a run that has just started still shows an edge rather than nothing.
   const rawPercent = Number(progress?.progress);
@@ -385,9 +431,18 @@ export function AutomationCard({
     : 0;
 
   const last = running
-    ? { text: progress?.phase || 'Running', tone: 'run' }
+    ? {
+        text: progress?.phase || t('automations.card.running', { defaultValue: 'Running' }),
+        tone: 'run',
+      }
     : meta.error
-      ? { text: `Failed: ${meta.error}`, tone: 'bad' }
+      ? {
+          text: t('automations.card.failedPrefix', {
+            error: meta.error,
+            defaultValue: 'Failed: {{error}}',
+          }),
+          tone: 'bad',
+        }
       : meta.result
         ? { text: meta.result.text, tone: meta.result.kind === 'skipped' ? 'quiet' : '' }
         : null;
@@ -422,13 +477,16 @@ export function AutomationCard({
           <AutomationArt automation={a} />
         </span>
         <div className="automx-row-text">
-          <div className="automx-row-name" title={a.name}>
+          <div className="automx-row-name" title={name}>
             {name}
           </div>
           <div className="automx-row-flow">
             {triggerLabel}
-            {delay ? ` → wait ${delay}m` : ''} → {actionLabel}
-            {thenItems.map((t) => ` → ${formatNotify(t.type)}`).join('')}
+            {delay
+              ? t('automations.card.flowWait', { delay, defaultValue: ' → wait {{delay}}m' })
+              : ''}{' '}
+            → {actionLabel}
+            {thenItems.map((next) => ` → ${formatNotify(next.type)}`).join('')}
           </div>
         </div>
         <div className={`automx-row-last ${last?.tone ?? ''}`} title={last?.text}>
@@ -440,7 +498,11 @@ export function AutomationCard({
           ) : (
             <ScheduleLabel schedule={schedule} />
           )}
-          {meta.lastRun ? <small>ran {meta.lastRun}</small> : null}
+          {meta.lastRun ? (
+            <small>
+              {t('automations.card.ran', { when: meta.lastRun, defaultValue: 'ran {{when}}' })}
+            </small>
+          ) : null}
         </div>
         <div className="automx-row-acts">
           {/* eslint-disable-next-line jsx-a11y/label-has-associated-control, jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions --
@@ -449,7 +511,17 @@ export function AutomationCard({
             <input
               type="checkbox"
               checked={enabled}
-              aria-label={`${enabled ? 'Disable' : 'Enable'} ${a.name}`}
+              aria-label={
+                enabled
+                  ? t('automations.card.disableNamed', {
+                      name: displayName(a),
+                      defaultValue: 'Disable {{name}}',
+                    })
+                  : t('automations.card.enableNamed', {
+                      name: displayName(a),
+                      defaultValue: 'Enable {{name}}',
+                    })
+              }
               onChange={() => on.onToggle?.(a)}
             />
             <span aria-hidden="true" />
@@ -458,8 +530,11 @@ export function AutomationCard({
             <button
               type="button"
               className="automx-icon-btn"
-              title="Run now"
-              aria-label={`Run ${a.name} now`}
+              title={t('automations.card.runNow', { defaultValue: 'Run now' })}
+              aria-label={t('automations.card.runNamed', {
+                name: displayName(a),
+                defaultValue: 'Run {{name}} now',
+              })}
               onClick={(event) => {
                 stop(event);
                 on.onRun?.(a);
@@ -474,7 +549,17 @@ export function AutomationCard({
             type="button"
             className="automx-icon-btn automx-chevron"
             aria-expanded={open}
-            aria-label={`${open ? 'Hide' : 'Show'} details for ${a.name}`}
+            aria-label={
+              open
+                ? t('automations.card.hideDetails', {
+                    name: displayName(a),
+                    defaultValue: 'Hide details for {{name}}',
+                  })
+                : t('automations.card.showDetails', {
+                    name: displayName(a),
+                    defaultValue: 'Show details for {{name}}',
+                  })
+            }
             onClick={(event) => {
               stop(event);
               setOpen(!open);
@@ -495,7 +580,7 @@ export function AutomationCard({
                 <TriggerCadence automation={a} label={triggerLabel} onSaved={on.onRefresh} />
               ) : (
                 <span className="automx-block">
-                  <small>When</small>
+                  <small>{t('automations.card.when', { defaultValue: 'When' })}</small>
                   <b>{triggerLabel}</b>
                 </span>
               )}
@@ -503,28 +588,41 @@ export function AutomationCard({
                 <>
                   <span className="automx-arrow">→</span>
                   <span className="automx-block">
-                    <small>Wait</small>
-                    <b>{delay} minutes</b>
+                    <small>{t('automations.card.wait', { defaultValue: 'Wait' })}</small>
+                    <b>
+                      {t('automations.card.waitMinutes', {
+                        count: delay,
+                        defaultValue_one: '{{count}} minutes',
+                        defaultValue_other: '{{count}} minutes',
+                      })}
+                    </b>
                   </span>
                 </>
               ) : null}
               <span className="automx-arrow">→</span>
               <span className="automx-block">
-                <small>Do</small>
+                <small>{t('automations.card.do', { defaultValue: 'Do' })}</small>
                 <b>{actionLabel}</b>
               </span>
-              {thenItems.map((t, i) => (
-                <span className="automx-then" key={`${t.type}-${i}`}>
+              {thenItems.map((then, i) => (
+                <span className="automx-then" key={`${then.type}-${i}`}>
                   <span className="automx-arrow">→</span>
                   <span className="automx-block">
-                    <small>Then</small>
-                    <b>{formatNotify(t.type)}</b>
+                    <small>{t('automations.card.then', { defaultValue: 'Then' })}</small>
+                    <b>{formatNotify(then.type)}</b>
                   </span>
                 </span>
               ))}
             </div>
 
-            {meta.error ? <p className="automx-detail-error">Failed: {meta.error}</p> : null}
+            {meta.error ? (
+              <p className="automx-detail-error">
+                {t('automations.card.failedPrefix', {
+                  error: meta.error,
+                  defaultValue: 'Failed: {{error}}',
+                })}
+              </p>
+            ) : null}
 
             <div className="automx-figures">
               {figures.map((f) => (
@@ -535,7 +633,13 @@ export function AutomationCard({
               ))}
               <div>
                 <b>{(a.run_count ?? 0).toLocaleString()}</b>
-                <span>{a.run_count === 1 ? 'run so far' : 'runs so far'}</span>
+                <span>
+                  {t('automations.card.runsSoFar', {
+                    count: a.run_count ?? 0,
+                    defaultValue_one: 'run so far',
+                    defaultValue_other: 'runs so far',
+                  })}
+                </span>
               </div>
             </div>
 
@@ -546,14 +650,14 @@ export function AutomationCard({
                   className="automx-cap automx-cap-primary"
                   onClick={() => on.onRun?.(a)}
                 >
-                  Run now
+                  {t('automations.card.runNow', { defaultValue: 'Run now' })}
                 </button>
               )}
               <button type="button" className="automx-cap" onClick={() => on.onEdit?.(a)}>
-                Edit
+                {t('automations.card.edit', { defaultValue: 'Edit' })}
               </button>
               <button type="button" className="automx-cap" onClick={() => on.onShowHistory?.(a)}>
-                Run history
+                {t('automations.card.runHistory', { defaultValue: 'Run history' })}
               </button>
               {/* which template each movie, show, season and episode gets is
                   what this automation applies: the same editor the Overlay
@@ -563,10 +667,14 @@ export function AutomationCard({
                 <button
                   type="button"
                   className="automx-cap"
-                  title="Which template each movie, show, season and episode gets"
+                  title={t('automations.card.configureOverlaysTitle', {
+                    defaultValue: 'Which template each movie, show, season and episode gets',
+                  })}
                   onClick={() => window.VideoOverlayEditor?.openSettings?.()}
                 >
-                  Configure overlays
+                  {t('automations.card.configureOverlays', {
+                    defaultValue: 'Configure overlays',
+                  })}
                 </button>
               ) : null}
               {/* System automations are seeded and undeletable, so they have
@@ -574,22 +682,29 @@ export function AutomationCard({
               {isSystem ? null : (
                 <>
                   <button type="button" className="automx-cap" onClick={() => on.onDuplicate?.(a)}>
-                    Duplicate
+                    {t('automations.card.duplicate', { defaultValue: 'Duplicate' })}
                   </button>
                   <button
                     type="button"
                     className="automx-cap"
-                    title={a.group_name ? `Group: ${a.group_name}` : 'Assign group'}
+                    title={
+                      a.group_name
+                        ? t('automations.card.groupTitle', {
+                            name: automationGroupName(a.group_name),
+                            defaultValue: 'Group: {{name}}',
+                          })
+                        : t('automations.card.assignGroup', { defaultValue: 'Assign group' })
+                    }
                     onClick={(event) => on.onAssignGroup?.(a, event)}
                   >
-                    Move to group
+                    {t('automations.card.moveToGroup', { defaultValue: 'Move to group' })}
                   </button>
                   <button
                     type="button"
                     className="automx-cap automx-cap-danger"
                     onClick={() => on.onDelete?.(a)}
                   >
-                    Delete
+                    {t('automations.card.delete', { defaultValue: 'Delete' })}
                   </button>
                 </>
               )}
