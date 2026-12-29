@@ -17447,6 +17447,8 @@ def _update_check_payload():
         'severity': rel.get('severity'),
         'release_url': rel.get('release_url'),
         'is_docker': os.path.exists('/.dockerenv'),
+        # the desktop app runs this server and brings the next one with it
+        'is_desktop': bool(os.environ.get('SOULSYNC_STOP_WITH_PARENT')),
     }
 
 

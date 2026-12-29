@@ -33,6 +33,8 @@ export const RELEASES_URL = 'https://github.com/Nezreka/SoulSync/releases';
 export interface ReleaseModalUpdate {
   update_available?: boolean;
   is_docker?: boolean;
+  /** the desktop app runs this server */
+  is_desktop?: boolean;
   severity?: string | null;
   current_version?: string | null;
   latest_version?: string | null;
@@ -316,6 +318,8 @@ function UpdateBanner({ update }: { update: ReleaseModalUpdate }) {
   if (update.latest_version) {
     detail = `You're on v${update.current_version || '?'} and v${update.latest_version} is out.`;
     if (update.is_docker) detail += ' The Docker image updates shortly after each release.';
+    if (update.is_desktop)
+      detail += " The desktop app brings it: the player's Settings, This computer.";
   } else if (update.is_docker) {
     detail = 'A new update is in the repo. The Docker image follows soon, nothing to do yet.';
   } else {

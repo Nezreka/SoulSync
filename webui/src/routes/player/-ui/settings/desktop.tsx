@@ -158,7 +158,7 @@ function Addresses({ server, onSaved }: { server: DesktopServer; onSaved: () => 
   const same = name === server.name && home === server.home && away === server.away;
   const field = (label: string, value: string, set: (v: string) => void, hint: string) => (
     <input
-      className={p.field}
+      className={`${p.field} ${p.fieldWide}`}
       aria-label={label}
       placeholder={hint}
       autoComplete="off"
