@@ -2288,13 +2288,22 @@ class SoulseekClient(DownloadSourcePlugin):
         artist_name: str,
         quality_profile_id=None,
         expected_tracks=None,
+        require_full_coverage: bool = False,
     ) -> List[AlbumResult]:
         """Folders that could be this release, best first; empty if none qualifies."""
-        from core.downloads.soulseek_identity import assign_album_tracks
+        from core.downloads.size_limit import is_silence_fraud_folder
+        from core.downloads.soulseek_identity import assign_album_tracks, is_exact_release_match
 
+        min_coverage = 1.0 if require_full_coverage else 0.8
         scored = []
         for album in albums:
             album_tracks = list(getattr(album, 'tracks', []) or [])
+            if is_silence_fraud_folder(album_tracks):
+                logger.info(
+                    "[Soulseek album] Condemning folder %r: multiple silence-fraud tracks",
+                    getattr(album, 'album_path', '') or getattr(album, 'album_title', '?'),
+                )
+                continue
             if quality_profile_id is None:
                 tracks = self.filter_results_by_quality_preference(album_tracks)
             else:
@@ -2306,8 +2315,11 @@ class SoulseekClient(DownloadSourcePlugin):
                 continue
             coverage = 0.0
             if expected_tracks:
-                coverage = assign_album_tracks(expected_tracks, tracks, album=album_name).coverage
-                if coverage < 0.8:
+                assignment = assign_album_tracks(expected_tracks, tracks, album=album_name)
+                coverage = assignment.coverage
+                if require_full_coverage and not is_exact_release_match(assignment):
+                    continue
+                if coverage < min_coverage:
                     continue
             album_score = max(
                 self._bundle_similarity(album_name, getattr(album, 'album_title', '')),

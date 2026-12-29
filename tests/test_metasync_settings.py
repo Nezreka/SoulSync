@@ -524,6 +524,7 @@ def test_claim_mints_a_read_key_that_reaches_everything_the_node_calls(
                  "/api/v1/library/albums",
                  "/api/v1/library/download-activity",
                  "/api/v1/library/listening-activity",
+                 "/api/v1/library/listening-track-activity",
                  "/api/v1/metasync/export"):
         assert read_key_may_access("GET", path), path
 

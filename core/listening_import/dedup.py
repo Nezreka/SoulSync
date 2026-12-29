@@ -1,4 +1,5 @@
 """Atomic event ingestion with durable, one-to-one source provenance."""
+import re
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Optional
@@ -59,6 +60,25 @@ def ensure_import_events_table(conn):
 
 def _text(value):
     return str(value or "").strip().casefold()
+
+
+_RECORDING_MBID_SHAPE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+
+
+def _recording_mbid(event):
+    """The event's attested MusicBrainz recording id, or None.
+
+    Only a well-formed UUID is kept: the id keys a privacy-sensitive
+    signal downstream, and a source's free-text "mbid" field is not
+    trusted to be one (Last.fm has shipped junk there). A malformed
+    value is dropped, never stored — the play stays keyless until the
+    library join or the background matcher resolves it."""
+    value = str(event.get("musicbrainz_recording_id") or "").strip()
+    # lowercased: MBIDs are case-insensitive, and the track endpoint
+    # groups by the stored string, so mixed case would split one
+    # recording into two rows.
+    return value.lower() if _RECORDING_MBID_SHAPE.match(value) else None
 
 
 # a stored play time: utc, "YYYY-MM-DD HH:MM:SS". one clock and one shape, so
@@ -170,6 +190,9 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
         # the account column comes with a migration; a table without it just
         # doesn't record who played
         has_account = "server_account_id" in history_columns
+        # same story for the play's own recording id: a table from before
+        # the column just doesn't record it
+        has_recording_mbid = "musicbrainz_recording_id" in history_columns
         tolerance = max(0, int(tolerance_seconds))
         around = max(tolerance, ONE_PLAY_SECONDS)
         low = min(key[2] for key in incoming) - around
@@ -242,6 +265,9 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
                 if has_account:
                     cols += ", server_account_id"
                     values.append(event.get("server_account_id"))
+                if has_recording_mbid:
+                    cols += ", musicbrainz_recording_id"
+                    values.append(_recording_mbid(event))
                 cursor = conn.execute(
                     f"INSERT OR IGNORE INTO listening_history ({cols}) VALUES ({', '.join('?' * len(values))})",
                     values)
@@ -277,6 +303,14 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
             if has_lib2_link and event.get("lib2_track_id") is not None:
                 conn.execute("UPDATE listening_history SET lib2_track_id = COALESCE(lib2_track_id, ?) WHERE id = ?",
                              (event["lib2_track_id"], history_id))
+            # The play's own recording id fills the same way: a ListenBrainz
+            # copy of a play first heard from a media server attests the id
+            # the server never knew. First attested id wins (COALESCE) — a
+            # later source does not rewrite a play's identity.
+            if has_recording_mbid and _recording_mbid(event) is not None:
+                conn.execute("UPDATE listening_history SET musicbrainz_recording_id = "
+                             "COALESCE(musicbrainz_recording_id, ?) WHERE id = ?",
+                             (_recording_mbid(event), history_id))
             # An attested play (server/import) matched onto a row that isn't
             # scrobble-eligible yet (e.g. a web-player 10s log the user's own
             # Last.fm client also scrobbled): the attestation upgrades it.

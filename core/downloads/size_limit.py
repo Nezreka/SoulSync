@@ -40,9 +40,21 @@ def exceeds_size_limit(size_bytes, duration_ms, limit):
 # (core/quality/release_format.py); one quiet track (solo piano, mono) can
 # dip toward that, so a lone file only gets the floor nothing real goes under.
 LOSSLESS_TRACK_FLOOR_KBPS = 128.0
+# lossy silence-fraud floor: fake Soulseek peers serving generated silence
+# compress to a few kbit/s even in MP3/AAC/Opus/Vorbis.
+LOSSY_TRACK_FLOOR_KBPS = 12.0
+# tracks shorter than 5 seconds can legitimately compress very tightly.
+MIN_FLOOR_DURATION_MS = 5_000.0
+# if this many files in a single peer album folder trip the silence-fraud
+# floor, condemn the entire folder rather than cherry-picking survivors.
+FOLDER_SILENCE_FRAUD_THRESHOLD = 2
+# only files as long as a song speak against their folder. real albums hide a
+# last song behind dozens of silent seconds-long tracks (Korn, Nine Inch Nails)
+FOLDER_SILENCE_MIN_MS = 45_000.0
 
 _SILENCE = re.compile(r'\bsilence\b', re.IGNORECASE)
 _LOSSLESS = frozenset({'flac', 'alac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsd', 'dsf'})
+_LOSSY = frozenset({'mp3', 'm4a', 'aac', 'ogg', 'opus', 'wma', 'mp2', 'mpc'})
 # sources whose size is a release's or an estimate, never one peer's file
 _NOT_A_PEER_FILE = frozenset({'torrent', 'usenet', 'lidarr'})
 
@@ -53,32 +65,69 @@ def _is_peer_file(candidate) -> bool:
     return bool(name) and name not in STREAMING_SOURCE_NAMES and name not in _NOT_A_PEER_FILE
 
 
-def too_small_for_lossless(candidate, expected_duration_ms=None):
-    """kbit/s when a soulseek file claims lossless but carries less than real
-    lossless audio can, else None. no size, no length or not lossless: no
-    opinion (fail open). the listing's own length wins over the song's."""
+def _candidate_format(candidate) -> str:
+    fmt = str(getattr(candidate, 'quality', '') or '').strip().lower()
+    if fmt:
+        return fmt
+    filename = str(getattr(candidate, 'filename', '') or '')
+    if '.' in filename:
+        return filename.rsplit('.', 1)[-1].strip().lower()
+    return ''
+
+
+def too_small_for_audio(candidate, expected_duration_ms=None):
+    """kbit/s when a Soulseek peer file is too small to be real audio in its
+    claimed container (lossless < 128 kbit/s, lossy < 12 kbit/s), else None.
+    Fails open when size, duration, or format is unknown; exempts ``[silence]``
+    tracks and clips shorter than 5 seconds."""
     if not _is_peer_file(candidate):
         return None
-    # a real "[silence]" track (a hidden-track gap) compresses to almost
-    # nothing: small is what it is
     if _SILENCE.search(str(getattr(candidate, 'filename', '') or '').replace('\\', '/').rsplit('/', 1)[-1]):
         return None
-    fmt = str(getattr(candidate, 'quality', '') or '').strip().lower()
-    if fmt not in _LOSSLESS:
+    fmt = _candidate_format(candidate)
+    if fmt in _LOSSLESS:
+        floor = LOSSLESS_TRACK_FLOOR_KBPS
+    elif fmt in _LOSSY:
+        floor = LOSSY_TRACK_FLOOR_KBPS
+    else:
         return None
     size = positive_number(getattr(candidate, 'size', None))
     duration = positive_number(getattr(candidate, 'duration', None)) or positive_number(expected_duration_ms)
-    if size is None or duration is None:
+    if size is None or duration is None or duration < MIN_FLOOR_DURATION_MS:
         return None
     kbps = size * 8 / 1000 / (duration / 1000)
-    return kbps if kbps < LOSSLESS_TRACK_FLOOR_KBPS else None
+    return kbps if kbps < floor else None
+
+
+def too_small_for_lossless(candidate, expected_duration_ms=None):
+    """kbit/s when a soulseek file claims lossless but carries less than real
+    lossless audio can, else None. Preserved for existing callers."""
+    if _candidate_format(candidate) not in _LOSSLESS:
+        return None
+    return too_small_for_audio(candidate, expected_duration_ms=expected_duration_ms)
+
+
+def is_silence_fraud_folder(candidates, *, threshold: int = FOLDER_SILENCE_FRAUD_THRESHOLD) -> bool:
+    """Return True when a peer album folder contains enough silence-fraud files
+    (>= ``threshold``) to condemn the entire folder."""
+    if not candidates or threshold <= 0:
+        return False
+    hits = 0
+    for candidate in candidates:
+        if (positive_number(getattr(candidate, 'duration', None)) or 0) < FOLDER_SILENCE_MIN_MS:
+            continue
+        if too_small_for_audio(candidate) is not None:
+            hits += 1
+            if hits >= threshold:
+                return True
+    return False
 
 
 def size_reject_reason(candidate, *, expected_duration_ms=None, cap=None):
     """'too_large', 'too_small' or None for one candidate."""
     if getattr(candidate, 'username', '') in _NOT_A_PEER_FILE:
         return None  # whole-release sizes require an album duration
-    if too_small_for_lossless(candidate, expected_duration_ms) is not None:
+    if too_small_for_audio(candidate, expected_duration_ms) is not None:
         return 'too_small'
     if cap:
         duration = positive_number(getattr(candidate, 'duration', None)) or expected_duration_ms
@@ -91,7 +140,7 @@ def filter_music_candidates(candidates, *, expected_duration_ms=None):
     """Preserve candidate order; never compare an album's size to one song.
 
     Drops files over the MB/min cap (when one is set) and soulseek files too
-    small to be the lossless audio they claim (always)."""
+    small to be real audio in their claimed format (always)."""
     cap = configured_limit()
     kept = []
     for candidate in candidates:
@@ -100,9 +149,10 @@ def filter_music_candidates(candidates, *, expected_duration_ms=None):
             logger.info("Skipping %s: advertised size exceeds %g MB/min",
                         getattr(candidate, 'filename', '?'), cap)
         elif why == 'too_small':
-            logger.info("Skipping %s: claims lossless but its size is only %.0f kbit/s",
+            logger.info("Skipping %s: advertised size is only %.1f kbit/s for %s",
                         getattr(candidate, 'filename', '?'),
-                        too_small_for_lossless(candidate, expected_duration_ms))
+                        too_small_for_audio(candidate, expected_duration_ms) or 0.0,
+                        _candidate_format(candidate) or 'audio')
         else:
             kept.append(candidate)
     # nothing dropped: the caller's own list back, as before

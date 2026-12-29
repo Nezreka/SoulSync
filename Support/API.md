@@ -2257,6 +2257,28 @@ Only the **shared** listening history is read — the plays the admin's own stat
 }
 ```
 
+#### `GET /api/v1/library/listening-track-activity`
+
+The same for songs: one row per MusicBrainz recording ID played in `[since, until)`, with the number of plays and of distinct (UTC) days. A play counts by its own recording ID (ListenBrainz and Last.fm send one, SoulSync looks up the missing ones on MusicBrainz in the background), otherwise by the ID of the library song it belongs to. A song you don't own counts too when its play has its own ID. Only IDs and counts are returned.
+
+The lookups only run while SoulSync is connected to MetaSync, or once something has asked this endpoint. Only the **shared** listening history is read, as above.
+
+**Parameters:** `since` and `until`, both required, as above.
+
+```json
+{
+  "data": {
+    "tracks": [
+      {
+        "musicbrainz_recording_id": "8f3471b5-7e6a-48da-86a9-c1c07a0f47ae",
+        "plays": 6,
+        "distinct_days": 3
+      }
+    ]
+  }
+}
+```
+
 ---
 
 ### Search
