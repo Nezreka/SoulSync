@@ -93,6 +93,7 @@ export const RELEASES: Release[] = [
       'Friends on other servers: make a profile in the player, see your page the way they do, swap friend codes, see what they are playing and make a playlist from both of you. Off until you make one, and it opens with the next MetaSync (#3133).',
       'Paste a setlist.fm show or tour and it becomes a playlist. Paste driving directions from Google Maps and get music by artists from the towns on the way, as long as the drive (#3114).',
       'The Endless ring draws a song that never ends as a circle, with every place it can jump to (#3114).',
+      'MetaSync starts with one command from our Docker compose file (docker compose --profile metasync up -d), and the dashboard then offers to connect it.',
       'Hear is getting ready: hold your phone up to a song and your own library says what it is. It opens with the next app and the next MetaSync (#3126).',
       "The manager and the player share one sound: a film in the player stops the manager's music, and going back to SoulSync doesn't.",
       'On an iPhone music goes on with the screen locked, with previous and next on the lock screen, thanks to @edy80 (#3071).',

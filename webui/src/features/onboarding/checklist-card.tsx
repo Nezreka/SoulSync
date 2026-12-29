@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { apiClient, readJson } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
+import { metasyncIsNear } from './api';
 import c from './checklist.module.css';
 
 interface ChecklistItem {
@@ -34,12 +35,14 @@ type ShellWindow = Window & {
   openInviteCreator?: () => void;
 };
 
+const DOCKER_SIDE = ['host.docker.internal', '172.17.0.1', 'localhost', '127.0.0.1', 'metasync'];
+
 /** a docker-side address means nothing to the browser, swap in this host */
 export function browserHref(href: string): string {
   try {
     const url = new URL(href);
-    if (['host.docker.internal', '172.17.0.1', 'localhost', '127.0.0.1'].includes(url.hostname))
-      url.hostname = window.location.hostname;
+    if (!DOCKER_SIDE.includes(url.hostname)) return href;
+    url.hostname = window.location.hostname;
     return url.toString();
   } catch {
     return href;
@@ -60,6 +63,9 @@ export function runAction(item: Pick<ChecklistItem, 'id' | 'href'>) {
     case 'video':
       window.location.assign(appURL('/video-settings'));
       return;
+    case 'metasync':
+      window.location.assign(appURL('/settings?tab=connections&view=metasync'));
+      return;
     case 'games':
       window.location.assign(appURL('/settings?media=games&tab=connections&view=games'));
       return;
@@ -72,6 +78,18 @@ export function runAction(item: Pick<ChecklistItem, 'id' | 'href'>) {
   }
 }
 
+const LOOKED = 'soulsync-metasync-looked';
+
+function timeToLook(): boolean {
+  try {
+    if (Date.now() - Number(window.localStorage.getItem(LOOKED) || 0) < 3_600_000) return false;
+    window.localStorage.setItem(LOOKED, String(Date.now()));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function FinishSetupCard() {
   const [data, setData] = useState<Checklist | null>(null);
 
@@ -81,12 +99,21 @@ export function FinishSetupCard() {
     let live = true;
     const load = () =>
       readJson<Checklist>(apiClient.get('onboarding/checklist'))
-        .then((d) => live && setData(d))
+        .then((d) => {
+          if (live) setData(d);
+          return d;
+        })
         .catch(() => undefined);
     const onVisible = () => {
       if (document.visibilityState === 'visible') void load();
     };
-    void load();
+    void load().then((d) => {
+      // looked for once an hour, after the card is up: it can take a second or two
+      if (!d || d.dismissed || d.items.some((i) => i.id === 'metasync') || !timeToLook()) return;
+      metasyncIsNear()
+        .then((near) => (near && live ? load() : undefined))
+        .catch(() => undefined);
+    });
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       live = false;

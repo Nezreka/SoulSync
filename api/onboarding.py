@@ -80,6 +80,9 @@ def onboarding_discover():
     except Exception as exc:  # noqa: BLE001 - discovery is a nicety, setup works without it
         logger.debug("onboarding discovery failed: %s", exc)
         found = {}
+    # the dashboard's card asks this way, the setup (and its preview) doesn't
+    if _body().get('remember') is True and found.get('metasync'):
+        config_manager.set('setup.metasync_seen', True)
     return jsonify({"found": found})
 
 

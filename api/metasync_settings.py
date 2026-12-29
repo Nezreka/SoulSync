@@ -220,8 +220,8 @@ def _detect_candidates():
     """Where the node might live, best guess first, deduplicated.
 
     SSRF posture: this list is fixed by construction — the stored URL, the
-    host of this very request, two loopback aliases and the Docker host
-    alias, all on the node's one fixed port. Nothing user-supplied reaches
+    host of this very request, two loopback aliases, the Docker host alias
+    and the compose service's name, all on the node's one fixed port. Nothing user-supplied reaches
     it: the detect endpoint takes no URL or host input in its body.
     """
     candidates = []
@@ -241,6 +241,8 @@ def _detect_candidates():
         _add(f"http://{host}:{_NODE_PORT}")
     _add(f"http://localhost:{_NODE_PORT}")
     _add(f"http://127.0.0.1:{_NODE_PORT}")
+    # both in our docker-compose.yml: containers know each other by name
+    _add(f"http://metasync:{_NODE_PORT}")
     # SoulSync in Docker, MetaSync on the host machine.
     _add(f"http://host.docker.internal:{_NODE_PORT}")
     return candidates

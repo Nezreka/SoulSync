@@ -350,6 +350,17 @@ def test_plex_fingerprint_needs_the_identity_payload():
     assert discovery.discover(["plex"], docker=False, local_ip=None, resolves=lambda n: False, get=get) == {}
 
 
+def test_metasync_is_found_by_its_compose_name_and_nothing_else_on_its_port():
+    get = _fake_get({
+        "http://metasync:8790/health": _Resp(200, text='{"service": "metasync-node", "version": "0.4"}'),
+        "http://localhost:8790/health": _Resp(200, text="<title>something else</title>"),
+    })
+    assert discovery.discover(["metasync"], docker=True, local_ip="192.168.1.5",
+                              resolves=lambda n: n == "metasync", get=get) == {"metasync": "http://metasync:8790"}
+    assert discovery.discover(["metasync"], docker=False, local_ip=None,
+                              resolves=lambda n: False, get=get) == {}
+
+
 def test_unknown_services_are_ignored():
     assert discovery.discover(["nope"], docker=False, local_ip=None, resolves=lambda n: False,
                               get=_fake_get({})) == {}
@@ -366,6 +377,39 @@ def test_checklist_only_lists_what_applies():
     ids = [i["id"] for i in data["items"]]
     assert "slskd_shares" not in ids and "video" not in ids
     assert {"torrent", "spotify", "extension", "invite"} <= set(ids)
+
+
+def test_metasync_is_only_offered_where_it_runs():
+    def row(**values):
+        items = checklist.build(_getter({k.replace("__", "."): v for k, v in values.items()}), profile_count=1)["items"]
+        return next((i["done"] for i in items if i["id"] == "metasync"), None)
+    assert row() is None
+    assert row(setup__metasync_seen=True) is False
+    assert row(metasync__node_url="http://nas:8790") is False
+    assert row(metasync__node_url="http://nas:8790", metasync__local_api_key="k") is True
+
+
+def test_the_card_remembers_metasync_and_the_setup_preview_saves_nothing(monkeypatch):
+    client, cfg = _client(monkeypatch)
+    found = {"metasync": "http://metasync:8790"}
+    monkeypatch.setattr("core.onboarding.discovery.discover", lambda *a, **k: dict(found))
+    ask = {"services": ["metasync"]}
+    assert client.post("/api/onboarding/discover", json=ask).get_json() == {"found": found}
+    assert cfg.values == {}
+    client.post("/api/onboarding/discover", json={**ask, "remember": True})
+    assert cfg.values == {"setup.metasync_seen": True}
+    assert "metasync" in [i["id"] for i in client.get("/api/onboarding/checklist").get_json()["items"]]
+
+
+def test_compose_starts_metasync_only_when_asked():
+    from pathlib import Path
+    made = (Path(__file__).parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+    services, _, volumes = made.partition("\nvolumes:\n")
+    node = services.split("\n  metasync:\n")[1]
+    assert '\n    profiles: ["metasync"]\n' in node
+    # by its service name, and in a volume that exists
+    assert "\n  soulsync:\n" in services and "SOULSYNC_URL=http://soulsync:8008\n" in node
+    assert "- metasync_data:/data\n" in node and "\n  metasync_data:\n" in "\n" + volumes
 
 
 def test_checklist_detects_done_items_from_config():

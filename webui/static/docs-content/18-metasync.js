@@ -56,7 +56,7 @@ Pulls the charts from your node, matches them, and offers them as playlists. It 
             body: `
 ## Before you start
 
-You need a running SoulSync and somewhere to run MetaSync: the same machine, or another one on your network. MetaSync is a separate install. See the MetaSync repository for its Docker compose example.
+You need a running SoulSync and somewhere to run MetaSync: the same machine, or another one on your network. With our docker-compose.yml it's one command: \`docker compose --profile metasync up -d\`. The dashboard's Finish setting up card then offers to connect it.
 
 ![Step 1 of the MetaSync connection in Settings: the Connect button, not-connected state and the MetaSync URL field](ms-setup.jpg)
 
@@ -64,7 +64,7 @@ You need a running SoulSync and somewhere to run MetaSync: the same machine, or 
 
 ::: steps
 1. **Get a pool key.** Sign in at metasync.ssync.net and create a key. It is shown **once**, so copy it somewhere safe. The portal only stores a hash of it.
-2. **Run MetaSync.** Start the node (Docker, or \`python3 run.py\` on bare metal), open http://localhost:8790, and set an admin password on first run.
+2. **Run MetaSync.** Start the node (\`docker compose --profile metasync up -d\`, or \`python3 run.py\` on bare metal), open http://localhost:8790, and set an admin password on first run.
 3. **Connect it to SoulSync.** In SoulSync go to **Settings → Connections → MetaSync → Connect**. SoulSync looks for the node and shows a pairing code. Approve the code on the MetaSync dashboard and the two programs swap keys automatically. Pasting the keys by hand works too.
 4. **Join the pool.** Paste your pool key into the same MetaSync settings. SoulSync hands it to your node; SoulSync never contacts the pool itself. You can also add the pool on the node's Pools page.
 5. **Approve your node.** The first time your node uses the key, it shows **waiting for approval**. Go back to the portal and approve it, and check that the fingerprint matches the one on your node's dashboard. Only a node you approved can ever use your key.
