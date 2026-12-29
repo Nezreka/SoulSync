@@ -1362,7 +1362,7 @@ class YouTubeClient(DownloadSourcePlugin):
                         if duration < 30 or duration > 900:
                             continue
 
-                        raw_channel = entry.get('uploader', entry.get('channel', '')) or ''
+                        raw_channel = entry.get('uploader') or entry.get('channel') or ''
                         is_topic = bool(re.search(r'\s*-\s*Topic\s*$', raw_channel, re.IGNORECASE))
                         channel = re.sub(r'\s*-\s*Topic\s*$', '', raw_channel, flags=re.IGNORECASE).strip() if is_topic else raw_channel
                         is_official_audio = is_topic or 'vevo' in raw_channel.lower() or 'official' in raw_channel.lower()

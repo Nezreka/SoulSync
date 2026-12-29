@@ -1,6 +1,6 @@
 """Maximum-weight bipartite assignment (Kuhn-Munkres / Hungarian algorithm).
 
-Provides an authoritative, pure-Python O(n^3) solver with optional delegation
+Provides an authoritative, pure-Python solver with optional delegation
 to the Rust ``soulsync_native.linear_sum_assignment`` accelerator when present.
 Used by both auto-import album matching and Soulseek album track assignment so
 global 1-to-1 track-to-file pairings are optimal regardless of track order.
@@ -17,7 +17,7 @@ def _hungarian_python(
     num_cols: int,
     edges: Sequence[tuple[int, int, float]],
 ) -> list[tuple[int, int]]:
-    """Pure-Python O(n^3) Kuhn-Munkres maximum-weight partial assignment.
+    """Pure-Python Kuhn-Munkres maximum-weight partial assignment.
 
     Only edges with strictly positive finite weight are eligible; absent edges
     have weight 0 so rows/columns may remain unmatched rather than being forced
@@ -42,30 +42,36 @@ def _hungarian_python(
     if not valid:
         return []
 
-    n = max(num_rows, num_cols)
-    cost = [[max_w] * n for _ in range(n)]
+    # the short side goes first: 12 songs against a folder of 1000 files is
+    # 12 rounds, a square of 1000 took minutes
+    turned = num_rows > num_cols
+    n, m = (num_cols, num_rows) if turned else (num_rows, num_cols)
+    cost = [[max_w] * m for _ in range(n)]
     for (row, col), weight in valid.items():
-        cost[row][col] = max_w - weight
+        if turned:
+            cost[col][row] = max_w - weight
+        else:
+            cost[row][col] = max_w - weight
 
     # 1-indexed potentials u (rows), v (cols), p[j] = row assigned to col j
     u = [0.0] * (n + 1)
-    v = [0.0] * (n + 1)
-    p = [0] * (n + 1)
-    way = [0] * (n + 1)
+    v = [0.0] * (m + 1)
+    p = [0] * (m + 1)
+    way = [0] * (m + 1)
     inf = float("inf")
 
     for i in range(1, n + 1):
         p[0] = i
         j0 = 0
-        minv = [inf] * (n + 1)
-        used = [False] * (n + 1)
+        minv = [inf] * (m + 1)
+        used = [False] * (m + 1)
         while True:
             used[j0] = True
             i0 = p[j0]
             delta = inf
             j1 = 0
             row_cost = cost[i0 - 1]
-            for j in range(1, n + 1):
+            for j in range(1, m + 1):
                 if not used[j]:
                     cur = row_cost[j - 1] - u[i0] - v[j]
                     if cur < minv[j]:
@@ -74,7 +80,7 @@ def _hungarian_python(
                     if minv[j] < delta:
                         delta = minv[j]
                         j1 = j
-            for j in range(n + 1):
+            for j in range(m + 1):
                 if used[j]:
                     u[p[j]] += delta
                     v[j] -= delta
@@ -91,11 +97,10 @@ def _hungarian_python(
                 break
 
     pairs: list[tuple[int, int]] = []
-    for j in range(1, n + 1):
-        row = p[j] - 1
-        col = j - 1
-        if 0 <= row < num_rows and 0 <= col < num_cols and (row, col) in valid:
-            pairs.append((row, col))
+    for j in range(1, m + 1):
+        pair = (j - 1, p[j] - 1) if turned else (p[j] - 1, j - 1)
+        if pair in valid:
+            pairs.append(pair)
     pairs.sort()
     return pairs
 
@@ -131,8 +136,15 @@ def max_weight_assignment(
     if not clean_edges:
         return []
 
+    # a file that fits no song, and a song without a file, have no say
+    rows = sorted({r for r, _, _ in clean_edges})
+    cols = sorted({c for _, c, _ in clean_edges})
+    row_at = {r: i for i, r in enumerate(rows)}
+    col_at = {c: i for i, c in enumerate(cols)}
+    clean_edges = [(row_at[r], col_at[c], w) for r, c, w in clean_edges]
+
     if maximize_cardinality:
-        n = min(num_rows, num_cols)
+        n = min(len(rows), len(cols))
         spread = max(0.0, max_w - min_w)
         bonus = (n + 1) * spread + max_w + 1.0
         solve_edges = [(r, c, w + bonus) for r, c, w in clean_edges]
@@ -141,7 +153,7 @@ def max_weight_assignment(
 
     from core import acceleration as acc
 
-    native_pairs = acc.linear_sum_assignment(num_rows, num_cols, solve_edges)
-    if native_pairs is not None:
-        return native_pairs
-    return _hungarian_python(num_rows, num_cols, solve_edges)
+    pairs = acc.linear_sum_assignment(len(rows), len(cols), solve_edges)
+    if pairs is None:
+        pairs = _hungarian_python(len(rows), len(cols), solve_edges)
+    return sorted((rows[r], cols[c]) for r, c in pairs)

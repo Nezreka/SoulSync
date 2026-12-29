@@ -48,6 +48,9 @@ MIN_FLOOR_DURATION_MS = 5_000.0
 # if this many files in a single peer album folder trip the silence-fraud
 # floor, condemn the entire folder rather than cherry-picking survivors.
 FOLDER_SILENCE_FRAUD_THRESHOLD = 2
+# only files as long as a song speak against their folder. real albums hide a
+# last song behind dozens of silent seconds-long tracks (Korn, Nine Inch Nails)
+FOLDER_SILENCE_MIN_MS = 45_000.0
 
 _SILENCE = re.compile(r'\bsilence\b', re.IGNORECASE)
 _LOSSLESS = frozenset({'flac', 'alac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsd', 'dsf'})
@@ -111,6 +114,8 @@ def is_silence_fraud_folder(candidates, *, threshold: int = FOLDER_SILENCE_FRAUD
         return False
     hits = 0
     for candidate in candidates:
+        if (positive_number(getattr(candidate, 'duration', None)) or 0) < FOLDER_SILENCE_MIN_MS:
+            continue
         if too_small_for_audio(candidate) is not None:
             hits += 1
             if hits >= threshold:

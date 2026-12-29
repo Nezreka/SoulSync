@@ -38,7 +38,10 @@ _MANY_PACKETS = 20
 #: tracks at least this long can be decoded as two parallel overlapping halves
 _SPLIT_THRESHOLD_S = 90.0
 _SPLIT_OVERLAP_S = 2.0
-#: bounded (path, size, mtime_ns, tolerance) cache so repeated checks are O(1)
+#: and only where a hole shows up in one of the halves. ogg and opus aren't here:
+#: ffmpeg closes a gap in their times, and a missing half minute looked fine
+_SPLITS_WELL = (".flac", ".mp3", ".m4a", ".wav", ".aif", ".aiff")
+#: good files already looked at, by path, size, mtime_ns and tolerance
 _CACHE_MAX = 4096
 _CACHE_LOCK = threading.Lock()
 _RESULT_CACHE: OrderedDict[tuple[str, int, int, float], Optional[str]] = OrderedDict()
@@ -127,9 +130,11 @@ def _build_decode_command(
         cmd.extend(["-err_detect", "crccheck"])
     if seek_s is not None and seek_s > 0:
         cmd.extend(["-ss", f"{seek_s:.3f}"])
-    cmd.extend(["-i", file_path])
     if duration_s is not None and duration_s > 0:
+        # before -i it stops at that time in the file. behind it, it counts what
+        # came out: a hole was filled up with sound from the second half
         cmd.extend(["-t", f"{duration_s:.3f}"])
+    cmd.extend(["-i", file_path])
     cmd.extend([
         "-map", "0:a:0",
         # the clock counts the samples that came out: a lost frame is
@@ -218,10 +223,8 @@ def decode_fault(file_path: str, *, tolerance_s: Optional[float] = None) -> Opti
                 return _RESULT_CACHE[key]
 
     verdict: Optional[str]
-    ran_authoritatively = False
-    if counted_s >= _SPLIT_THRESHOLD_S and _try_parallel_split_clean(ffmpeg, file_path, counted_s, tolerance_s):
+    if name.endswith(_SPLITS_WELL) and counted_s >= _SPLIT_THRESHOLD_S and _try_parallel_split_clean(ffmpeg, file_path, counted_s, tolerance_s):
         verdict = None
-        ran_authoritatively = True
     else:
         command = _build_decode_command(ffmpeg, file_path)
         result = _run_ffmpeg_decode(command)
@@ -229,9 +232,10 @@ def decode_fault(file_path: str, *, tolerance_s: Optional[float] = None) -> Opti
             return None
         errors, played_s = result
         verdict = judge(errors, played_s, counted_s, tolerance_s)
-        ran_authoritatively = True
 
-    if key is not None and ran_authoritatively:
+    # only a good file is remembered. a drive that hiccuped made one look damaged,
+    # and trying again has to look again
+    if key is not None and verdict is None:
         with _CACHE_LOCK:
             _RESULT_CACHE[key] = verdict
             _RESULT_CACHE.move_to_end(key)

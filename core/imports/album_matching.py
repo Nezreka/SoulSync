@@ -568,6 +568,13 @@ def _track_duration_ms(track: Dict[str, Any]) -> int:
     return value
 
 
+def _pair_weight(score: float) -> float:
+    """How much a pair counts when files are shared out. Artist, album and
+    number alone give half a score to a file with a wrong title, so only what's
+    above half says anything; below it a pair only fills a gap."""
+    return max(max(score - 0.5, 0.0) ** 2, score * 1e-6)
+
+
 def match_files_to_tracks(
     audio_files: List[str],
     file_tags: Dict[str, Dict[str, Any]],
@@ -626,9 +633,10 @@ def match_files_to_tracks(
         remaining_files, file_tags, quality_rank=quality_rank, similarity=similarity)
 
     # Phase 3 — fuzzy scoring on remaining tracks using exact Kuhn-Munkres
-    # maximum-weight bipartite assignment. Globally maximizes total match
-    # confidence across all (track, file) pairs, avoiding both track-order
-    # bias (#1289) and greedy suboptimal pairings in adversarial matrices.
+    # maximum-weight bipartite assignment, avoiding both track-order bias
+    # (#1289) and greedy suboptimal pairings in adversarial matrices.
+    # a good pair counts for much more than two so-so ones (_pair_weight): with
+    # the plain scores a bonus track in the folder moved songs to wrong files
     duration_rejected = 0     # diagnostics for the "no matches" case
     sample_rejection_logged = False
     remaining_tracks = [i for i in range(len(tracks)) if i not in used_track_indices]
@@ -678,7 +686,7 @@ def match_files_to_tracks(
                 similarity=similarity,
             )
             if score >= MATCH_THRESHOLD:
-                edges.append((row_idx, col_idx, score))
+                edges.append((row_idx, col_idx, _pair_weight(score)))
                 score_lookup[(row_idx, col_idx)] = score
             else:
                 below_threshold_tracks.add(i)

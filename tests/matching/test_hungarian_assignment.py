@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import itertools
 import random
+import shutil
+import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -131,6 +134,29 @@ def test_album_matching_uses_hungarian_globally_optimal_pairing():
     assert by_track == {"Signal": "/staging/b.flac", "Signal Reprise": "/staging/a.flac"}
 
 
+def test_a_bonus_track_does_not_move_the_right_songs():
+    """the perfect file for a song was given away because two so-so pairs added up to
+    more: both songs ended up with the wrong sound"""
+    tracks = [{"name": "Silver Road", "track_number": 1, "disc_number": 1, "artists": [{"name": "Band"}]},
+              {"name": "Ghost Summer", "track_number": 2, "disc_number": 1, "artists": [{"name": "Band"}]}]
+    base = {"artist": "Band", "albumartist": "Band", "album": "Album", "disc_number": 1}
+    # the folder has no Ghost Summer, but a bonus track, and it's numbered another way
+    file_tags = {"/s/right.flac": {**base, "title": "Silver Road", "track_number": 2},
+                 "/s/bonus.flac": {**base, "title": "Mirror", "track_number": 1}}
+    result = match_files_to_tracks(list(file_tags), file_tags, tracks, target_album="Album",
+                                   quality_rank=default_quality_rank)
+    assert {m["track"]["name"]: m["file"] for m in result["matches"]}["Silver Road"] == "/s/right.flac"
+
+
+@pytest.mark.parametrize("songs, files", [(12, 3000), (3000, 12)])
+def test_a_huge_folder_is_quick(monkeypatch, songs, files):
+    monkeypatch.setattr("core.acceleration.linear_sum_assignment", lambda *a: None)
+    edges = [(r, c, 1.0 + ((r * 7 + c * 13) % 11) / 10) for r in range(songs) for c in range(files)]
+    began = time.monotonic()
+    pairs = max_weight_assignment(songs, files, edges, maximize_cardinality=True)
+    assert len(pairs) == 12 and time.monotonic() - began < 5
+
+
 def test_soulseek_assignment_optimizes_duration_globally():
     expected = [
         {"name": "Intro", "artists": ["Band"], "track_number": 1, "duration_ms": 180_000},
@@ -203,6 +229,15 @@ def test_soulseek_folder_condemned_on_two_silence_fraud_tracks():
         [fraud_folder, good_folder], "Album", "Band", expected_tracks=expected,
     )
     assert ranked == [good_folder]
+
+
+def test_an_album_full_of_silent_seconds_is_no_fraud():
+    """Korn's Follow the Leader starts with twelve silent tracks of five seconds"""
+    def files(length_ms, size):
+        return [SimpleNamespace(username="peer", filename=f"Album/{n:02d} - Track {n}.flac", quality="flac",
+                                size=size, duration=length_ms) for n in range(1, 13)]
+    assert not size_limit.is_silence_fraud_folder(files(5_000, 9_000))
+    assert size_limit.is_silence_fraud_folder(files(200_000, 400_000))
 
 
 def test_require_full_coverage_rejects_partial_folder():
@@ -284,6 +319,37 @@ def test_decode_check_uses_parallel_split_for_long_clean_tracks_and_caches(tmp_p
     audio_file.write_bytes(b"fLaC" + b"\x01" * 128)
     assert dc.decode_fault(str(audio_file)) is None
     assert len(calls) == 4
+
+
+def test_a_damaged_file_is_looked_at_again(tmp_path, monkeypatch):
+    """a drive that hiccuped must not mark a good file for as long as the server runs"""
+    dc.clear_decode_cache()
+    audio_file = tmp_path / "song.flac"
+    audio_file.write_bytes(b"audio")
+    monkeypatch.setattr(dc, "_SPLITS_WELL", ())
+    monkeypatch.setattr(file_integrity, "_find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("mutagen.File", lambda path: None)
+    monkeypatch.setattr(dc, "counted_length", lambda audio: 100.0)
+    answers = [("read error", 40.0), ("", 100.0)]
+    monkeypatch.setattr(dc, "_run_ffmpeg_decode", lambda command: answers.pop(0))
+    assert dc.decode_fault(str(audio_file)) == "only 0:40 of its 1:40 plays"
+    assert dc.decode_fault(str(audio_file)) is None
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("ext, codec", [("opus", "libopus"), ("ogg", "libvorbis"), ("flac", "flac"), ("mp3", "libmp3lame")])
+def test_a_hole_in_the_first_half_is_heard(tmp_path, ext, codec):
+    """the first half was filled up with sound from behind the hole and passed"""
+    dc.clear_decode_cache()
+    song = tmp_path / f"song.{ext}"
+    made = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=r=48000:a=0.3:d=120:s=1",
+                           "-ac", "2", "-c:a", codec, str(song)], capture_output=True)
+    if made.returncode:
+        pytest.skip(f"this ffmpeg has no {codec}")
+    assert dc.decode_fault(str(song)) is None
+    data = song.read_bytes()
+    song.write_bytes(data[:len(data) // 5] + data[len(data) * 7 // 20:])
+    assert dc.decode_fault(str(song))
 
 
 def test_decode_check_split_falls_back_to_single_pass_on_half_error(tmp_path, monkeypatch):

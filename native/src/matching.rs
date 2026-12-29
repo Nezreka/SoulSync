@@ -90,7 +90,7 @@ pub fn ratios(py: Python<'_>, query: &str, names: Vec<String>) -> Vec<Option<f64
     py.detach(|| names.iter().map(|name| ratio(query, name)).collect())
 }
 
-/// Kuhn-Munkres O(n^3) maximum-weight partial bipartite assignment.
+/// Kuhn-Munkres maximum-weight partial bipartite assignment.
 /// Eligible edges must have strictly positive finite weight; missing edges are
 /// treated as 0 so rows/columns may stay unmatched.
 fn solve_assignment(
@@ -101,7 +101,11 @@ fn solve_assignment(
     if num_rows == 0 || num_cols == 0 || edges.is_empty() {
         return Vec::new();
     }
-    let n = num_rows.max(num_cols);
+    // the short side goes first: 12 songs against a folder of 1000 files is
+    // 12 rounds, not 1000
+    let turned = num_rows > num_cols;
+    let n = num_rows.min(num_cols);
+    let m = num_rows.max(num_cols);
     let mut best = vec![0.0_f64; num_rows * num_cols];
     let mut present = vec![false; num_rows * num_cols];
     let mut max_w = 0.0_f64;
@@ -124,33 +128,34 @@ fn solve_assignment(
         return Vec::new();
     }
 
-    let mut cost = vec![max_w; n * n];
+    let mut cost = vec![max_w; n * m];
     for r in 0..num_rows {
         for c in 0..num_cols {
             let idx = r * num_cols + c;
             if present[idx] {
-                cost[r * n + c] = max_w - best[idx];
+                let at = if turned { c * m + r } else { r * m + c };
+                cost[at] = max_w - best[idx];
             }
         }
     }
 
     let mut u = vec![0.0_f64; n + 1];
-    let mut v = vec![0.0_f64; n + 1];
-    let mut p = vec![0_usize; n + 1];
-    let mut way = vec![0_usize; n + 1];
+    let mut v = vec![0.0_f64; m + 1];
+    let mut p = vec![0_usize; m + 1];
+    let mut way = vec![0_usize; m + 1];
 
     for i in 1..=n {
         p[0] = i;
         let mut j0 = 0_usize;
-        let mut minv = vec![f64::INFINITY; n + 1];
-        let mut used = vec![false; n + 1];
+        let mut minv = vec![f64::INFINITY; m + 1];
+        let mut used = vec![false; m + 1];
         loop {
             used[j0] = true;
             let i0 = p[j0];
             let mut delta = f64::INFINITY;
             let mut j1 = 0_usize;
-            let row_offset = (i0 - 1) * n;
-            for j in 1..=n {
+            let row_offset = (i0 - 1) * m;
+            for j in 1..=m {
                 if !used[j] {
                     let cur = cost[row_offset + (j - 1)] - u[i0] - v[j];
                     if cur < minv[j] {
@@ -163,7 +168,7 @@ fn solve_assignment(
                     }
                 }
             }
-            for j in 0..=n {
+            for j in 0..=m {
                 if used[j] {
                     u[p[j]] += delta;
                     v[j] -= delta;
@@ -187,10 +192,16 @@ fn solve_assignment(
     }
 
     let mut pairs = Vec::new();
-    for j in 1..=n {
-        let row = p[j] - 1;
-        let col = j - 1;
-        if row < num_rows && col < num_cols && present[row * num_cols + col] {
+    for j in 1..=m {
+        if p[j] == 0 {
+            continue;
+        }
+        let (row, col) = if turned {
+            (j - 1, p[j] - 1)
+        } else {
+            (p[j] - 1, j - 1)
+        };
+        if present[row * num_cols + col] {
             pairs.push((row, col));
         }
     }
@@ -231,6 +242,12 @@ mod tests {
         // Optimal picks (0, 1) + (1, 0) = 0.70 + 0.75 = 1.45.
         let edges = vec![(0, 0, 0.85), (0, 1, 0.70), (1, 0, 0.75)];
         assert_eq!(solve_assignment(2, 2, &edges), vec![(0, 1), (1, 0)]);
+    }
+
+    #[test]
+    fn hungarian_with_more_songs_than_files() {
+        let edges = vec![(0, 0, 0.5), (1, 0, 0.9), (3, 1, 0.6)];
+        assert_eq!(solve_assignment(4, 2, &edges), vec![(1, 0), (3, 1)]);
     }
 
     #[test]
