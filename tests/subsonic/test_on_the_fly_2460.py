@@ -93,7 +93,7 @@ def test_preloaded_song_played_and_scrobbled_once_is_not_wished_2460(tmp_path, m
 
 
 def test_non_scrobbling_app_still_promotes_on_real_replay_2460(tmp_path, monkeypatch):
-    """An app that never scrobbles still counts a second stream after the short dedup window."""
+    """An app that never scrobbles still counts a second stream once the song could have ended."""
     mdb, auth, c = _setup_client(tmp_path, monkeypatch, "DumbPlayer")
     a = OTF.register_track(mdb, title="Song A", artist="Someone", duration_ms=110000)
 
@@ -104,7 +104,7 @@ def test_non_scrobbling_app_still_promotes_on_real_replay_2460(tmp_path, monkeyp
     with mdb._get_connection() as conn:
         conn.execute(
             "UPDATE subsonic_otf_tracks SET last_played_at = ? WHERE id = ?",
-            (time.time() - 60, a["id"]),
+            (time.time() - 120, a["id"]),
         )
         conn.commit()
     c.get("/rest/stream", query_string={**auth, "id": f"otf-{a['id']}"})

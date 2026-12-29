@@ -400,17 +400,16 @@ class LastFMListeningImportWorker:
         query as ``listening_stats_worker._resolve_db_track_ids_batch``, which
         fills the identical column for the media-server importer.
         """
-        from core.library2.title_match import resolve_title_artist_pairs, title_fold
+        from core.library2.title_match import link_plays, title_fold
 
-        pairs = {(ev.get("title"), _name_key(ev.get("artist")))
-                 for ev in events if ev.get("title")}
-        if not pairs:
+        plays = {(ev.get("title"), ev.get("artist")) for ev in events if ev.get("title")}
+        if not plays:
             return
         conn = self.db._get_connection()
         try:
             # review 5 R5-H-5: sqlite's LOWER() folds only A-Z, so a title
             # like 'WÖRLDENDER' never matched a python-lowered key
-            found = resolve_title_artist_pairs(conn.cursor(), pairs)
+            found = link_plays(conn.cursor(), plays)
             for ev in events:
                 # INT-01: this resolves against `lib2_tracks`, so the id is a
                 # CATALOGUE id and belongs in `lib2_track_id` — the column every

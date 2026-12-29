@@ -211,6 +211,9 @@ class ListeningStatsWorker:
                 # resolutions are batch-capped, so a pass only does
                 # real work for tracks that need it.
                 if now >= next_enrich_at:
+                    self.current_item = "Linking plays to the library..."
+                    self._link_old_plays()
+                    self.current_item = None
                     if self._listening_ids_wanted():
                         self.current_item = "Resolving listening recording IDs..."
                         self._enrich_listening_mbids()
@@ -290,6 +293,35 @@ class ListeningStatsWorker:
             logger.info(f"Tagged {tagged} earlier {server} plays with the account that played them")
         except Exception as e:
             logger.warning(f"Tagging earlier {server} plays by account failed, will retry: {e}")
+
+    _RELINKED_KEY = 'listening_plays_relinked_at'
+    _RELINK_EVERY_SECONDS = 86400
+
+    def _link_old_plays(self):
+        """a play is linked to its song while it's imported, so one imported
+        before the song was in the library had no cover, length or genre for
+        good. once a day the plays without a song are tried again (#3119)"""
+        try:
+            now = time.time()
+            if now - float(self.db.get_metadata(self._RELINKED_KEY) or 0) < self._RELINK_EVERY_SECONDS:
+                return
+            from core.library2.title_match import link_plays, title_fold
+            with closing(self.db._get_connection()) as conn:
+                rows = conn.execute(
+                    "SELECT id, title, artist FROM listening_history WHERE lib2_track_id IS NULL "
+                    "AND title IS NOT NULL AND title != '' AND artist IS NOT NULL AND artist != ''").fetchall()
+                found = link_plays(conn.cursor(), {(r[1], r[2]) for r in rows})
+                links = [(found[key], r[0]) for r in rows
+                         if (key := (title_fold(r[1]), _name_key(r[2]))) in found]
+                for i in range(0, len(links), 500):     # short writes, others wait on the lock
+                    with conn:
+                        conn.executemany("UPDATE listening_history SET lib2_track_id = ? "
+                                         "WHERE id = ? AND lib2_track_id IS NULL", links[i:i + 500])
+            self.db.set_metadata(self._RELINKED_KEY, str(now))
+            if links:
+                logger.info(f"Linked {len(links)} earlier plays to songs in the library")
+        except Exception as e:
+            logger.warning(f"Linking earlier plays to the library failed, will retry: {e}")
 
     def _backfill_last_played_once(self):
         """the dates the play count poll cleared, back from the history (once)"""
@@ -876,11 +908,11 @@ class ListeningStatsWorker:
             return None
         conn = None
         try:
-            from core.library2.title_match import resolve_title_artist_pairs, title_fold
+            from core.library2.title_match import link_plays, title_fold
             conn = self.db._get_connection()
             # same fold as the batch resolver (review 5 R5-A-1)
             key = _name_key(artist)
-            found = resolve_title_artist_pairs(conn.cursor(), [(title, key)])
+            found = link_plays(conn.cursor(), [(title, artist)])
             return found.get((title_fold(title), key))
         except Exception:
             return None
@@ -895,17 +927,17 @@ class ListeningStatsWorker:
         can look up without another DB round-trip. Replaces the former N+1
         pattern of one SELECT per event (500 events = 500 queries).
 
-        Uses row-value IN with chunking (500 pairs = 1000 variables, well
+        Uses row-value IN with chunking (400 pairs = 800 variables, well
         under SQLite's default limit). Case-insensitive matching is preserved.
         """
-        from core.library2.title_match import resolve_title_artist_pairs
+        from core.library2.title_match import link_plays
 
         pairs = set()
         for ev in events:
             title = (ev.get('title') or '').strip()
             artist = (ev.get('artist') or '').strip()
             if title:
-                pairs.add((title, _name_key(artist)))
+                pairs.add((title, artist))
 
         result = {}
         if not pairs:
@@ -918,7 +950,7 @@ class ListeningStatsWorker:
             # ascii-only LOWER(), so a title like 'LO QUE LE PASÓ A HAWAii'
             # never linked. one shared resolver folds both sides the same way;
             # the artist half stays on the indexed name_key (iss29-D13)
-            result = resolve_title_artist_pairs(conn.cursor(), pairs, chunk_size=500)
+            result = link_plays(conn.cursor(), pairs)
         except Exception as e:
             logger.error(f"Error batch-resolving track IDs: {e}")
         finally:
