@@ -18,8 +18,10 @@ artist changed wait for a findings-only Re-tag and Reorganize.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import sqlite3
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.library2 import musicbrainz_identity as identity
@@ -238,6 +240,43 @@ def take_strangers_off(conn: Any, *, should_stop: Optional[Callable[[], bool]] =
     if healed:
         from core.imports.library_names import clear_cache
         clear_cache()
+    return stats
+
+
+def take_joined_ids_off(conn: Any, *, should_stop: Optional[Callable[[], bool]] = None,
+                        commit: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
+    """Take "id, id" off an artist: the ids of everybody on one song, stored
+    as if they were theirs (129 artists on one library). MusicBrainz knows
+    nobody by that, and MetaSync turned a whole profile down over it. Which of
+    them is theirs isn't written anywhere, so they go back to the queue and
+    are asked for by name."""
+    from core.library2.match_status import set_library_v2_match
+    from core.library2.provider_ids import one_mbid
+
+    stopped = should_stop or (lambda: False)
+    stats: Dict[str, Any] = {"ids": 0, "stopped": False, "albums": []}
+    rows = [row for row in conn.execute(
+        "SELECT id, musicbrainz_id FROM lib2_artists WHERE musicbrainz_id LIKE '%,%' "
+        "OR musicbrainz_id LIKE '%;%' OR musicbrainz_id LIKE '%/%'").fetchall()
+        if not one_mbid(row[1])]
+    for done, (artist_id, _joined) in enumerate(rows):
+        if stopped():
+            stats["stopped"] = True
+            break
+        cleared = _each(conn, f"artist #{artist_id}", lambda a=artist_id: set_library_v2_match(
+            conn, "artist", a, "musicbrainz", None, actor="artist identity repair", ask_again=True) or True)
+        stats["ids"] += bool(cleared)
+        if commit is not None and done % BATCH == BATCH - 1:
+            commit()
+    if not stats["stopped"]:
+        # the watchlist keeps a copy, the next sync fills it in again
+        with contextlib.suppress(sqlite3.OperationalError):     # a library without one
+            conn.execute("UPDATE watchlist_artists SET musicbrainz_artist_id = NULL "
+                         "WHERE musicbrainz_artist_id LIKE '%,%'")
+    if commit is not None:
+        commit()
+    if stats["ids"]:
+        logger.info("[Artist Id] took several musicbrainz ids in one off %d artists", stats["ids"])
     return stats
 
 

@@ -34,6 +34,7 @@ logger = get_logger("social.metasync")
 ERROR_WORDS = {
     **CAT.ERROR_WORDS,
     "no_social": "Social takes a newer MetaSync than this one",
+    "invalid_social_profile": "MetaSync didn't accept part of it",
     "handle_taken": "that @handle is taken",
     "handle_held": "that @handle was used recently and is being held for its owner",
     "reserved_handle": "that @handle is reserved",
@@ -75,8 +76,20 @@ _RECLAIM_CODES = {"not_found", "profile_not_found", "owner_key_mismatch",
                   "owner_key_in_use", "owner_proof_required"}
 
 
+def _what_exactly(answer: Dict[str, Any]) -> str:
+    """the field metasync named, '' when it named none. it comes along as
+    text, cut short, in the line about the pool that refused"""
+    for pool in answer.get("pools") or []:
+        said = re.search(r"'details': \[['\"](.+?)(?:['\"](?:, |\])|$)", str((pool or {}).get("error") or ""))
+        if said:
+            return said.group(1)
+    return ""
+
+
 def _words(answer: Dict[str, Any]) -> str:
     code = str(answer.get("error") or "node_unreachable")
+    if code == "invalid_social_profile" and _what_exactly(answer):
+        return f"{ERROR_WORDS[code]} ({_what_exactly(answer)})"
     if code.startswith("http_"):
         return f"the node refused it ({code[5:]})"
     return ERROR_WORDS.get(code, code[:200])
@@ -258,6 +271,7 @@ def sync_profile(player_db, music_db, config: Any, profile_id: int,
     if ok:
         saved = _persist_sync(player_db, profile_id, answer)
         return {"ok": True, "profile": local_view(saved), **({"reclaimed": True} if reclaimed else {})}
+    logger.warning("metasync didn't take profile %s: %s", profile_id, _words(answer))
     player_db.update_social_profile(profile_id, last_error=_words(answer))
     return _fail(answer)
 

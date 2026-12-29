@@ -34,6 +34,7 @@ from core.various_artists_ids import is_various_artists_id
 from utils.logging_config import get_logger
 
 from .profile_lookup import default_quality_profile_id
+from .provider_ids import one_mbid
 from .schema import ensure_library_v2_schema
 
 logger = get_logger("library2.importer")
@@ -661,6 +662,8 @@ class _ArtistResolver:
         for source, value in (ids or {}).items():
             src = str(source).strip().lower()
             val = str(value).strip() if value not in (None, "") else ""
+            if src == "musicbrainz":
+                val = one_mbid(val)
             # "Various Artists" is a credit, never an artist's id (#2229)
             if src and val and not is_various_artists_id(val, src):
                 out[src] = val
