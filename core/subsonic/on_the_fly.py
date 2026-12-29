@@ -37,6 +37,13 @@ MIN_TTL_DAYS = 1
 MAX_TTL_DAYS = 90
 _PRUNE_INTERVAL_S = 3600.0
 _MIN_EXTERNAL_QUERY_LEN = 2
+# what a song nobody played yet will most likely be: _default_downloader asks
+# for m4a first. it said mp3 at 192 (#3123)
+LIKELY_SUFFIX = "m4a"
+LIKELY_KBPS = 128
+# songs one search can find, and how many deezer hands out at once (#3124)
+_SEARCH_MOST = 300
+_SEARCH_PAGE = 100
 _DEFAULT_SEARCH_TIMEOUT_S = 4.0
 _STREAM_CACHE_TTL_S = 20 * 60.0
 _MISS_CACHE_TTL_S = 5 * 60.0
@@ -573,7 +580,10 @@ def to_subsonic_song(
     """format a virtual track row in the standard Subsonic song shape."""
     from core.subsonic import library as L
 
-    suffix = (row.get("suffix") or "mp3").lower().lstrip(".")
+    # a new row says mp3 from the column's default: only its first play or its
+    # copy knows, and both store a size or a bitrate with it (#3123)
+    known = row.get("file_size") or row.get("bitrate") or row.get("file_path")
+    suffix = ((row.get("suffix") if known else None) or LIKELY_SUFFIX).lower().lstrip(".")
     mime = L.AUDIO_MIME.get(suffix, _EXT_TO_MIME.get(suffix, "audio/mpeg"))
     duration_s = max(0, int(round(int(row.get("duration_ms") or 0) / 1000.0)))
     cover_art = L.sid(L.OTF, row["id"]) if row.get("cover_url") else None
@@ -589,7 +599,7 @@ def to_subsonic_song(
         "type": "music",
         "isVideo": False,
         "size": int(row.get("file_size") or 0),
-        "bitRate": int(row.get("bitrate") or 192),
+        "bitRate": int(row.get("bitrate") or LIKELY_KBPS),
         "coverArt": cover_art,
     }
     if library_ids:
@@ -1325,12 +1335,18 @@ def default_otf_search(
     Uses the configured primary metadata source (with automatic fallback to
     Deezer/iTunes so it works without Spotify Premium) and runs under a strict
     timeout so music-app search never stalls.
+
+    A source answers one page of 50. A longer list goes on with Deezer, which
+    needs no key and pages (#3124): the first 50 stay where they were, so an
+    app's next page carries on from its last.
     """
     q = str(query or "").strip()
     if len(q) < _MIN_EXTERNAL_QUERY_LEN or limit <= 0:
         return []
 
-    def _run_search() -> List[Dict[str, Any]]:
+    found: List[Dict[str, Any]] = []        # what there is when the time runs out
+
+    def _run_search() -> None:
         from core.metadata.registry import get_client_for_source, get_primary_source
         from core.search.sources import search_kind
 
@@ -1351,63 +1367,73 @@ def default_otf_search(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("otf catalogue search failed on %s: %s", src, exc)
                 continue
-            if not items:
-                continue
-            out: List[Dict[str, Any]] = []
             # all of them: search_unowned drops duplicates and stops at its
             # limit. cut here first, a duplicate left the page short
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                title = str(item.get("name") or item.get("title") or "").strip()
-                if not title:
-                    continue
-                artist = str(item.get("artist") or "").strip()
-                if not artist:
-                    artists = item.get("artists") or []
-                    if isinstance(artists, list) and artists:
-                        first = artists[0]
-                        artist = str(first.get("name") if isinstance(first, dict) else first).strip()
-                item_src = str(item.get("source") or src).strip().lower()
-                item_id = str(item.get("id") or "").strip() or None
-                album_val = item.get("album")
-                album = (
-                    str(album_val.get("name") or "")
-                    if isinstance(album_val, dict)
-                    else str(album_val or "")
-                )
-                cover_url = item.get("image_url") or item.get("cover_url") or item.get("album_cover_url")
-                if not cover_url and isinstance(album_val, dict):
-                    imgs = album_val.get("images") or []
-                    if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
-                        cover_url = imgs[0].get("url")
-                out.append(
-                    {
-                        "title": title,
-                        "artist": artist,
-                        "artists": artist_names(item.get("artists")),
-                        "album": album,
-                        "duration_ms": int(item.get("duration_ms") or 0),
-                        "provider": item_src,
-                        "provider_id": item_id,
-                        "spotify_id": item_id if item_src == "spotify" else None,
-                        "cover_url": cover_url or None,
-                        "release_year": _parse_year(item.get("release_date")),
-                    }
-                )
-            if out:
-                return out
-        return []
+            found.extend(_search_hits(items, src))
+            if found:
+                break
+        if not found or limit + 10 <= 50 or done.is_set():
+            return
+        deezer = get_client_for_source("deezer")
+        more = getattr(deezer, "search_tracks_from", None)
+        for start in range(0, _SEARCH_MOST, _SEARCH_PAGE):
+            if more is None or done.is_set() or len(found) >= min(_SEARCH_MOST, limit + 10):
+                return
+            page = more(q, start, _SEARCH_PAGE)
+            found.extend(_search_hits(
+                [{**vars(t), "artist": ", ".join(t.artists or [])} for t in page], "deezer"))
+            if len(page) < _SEARCH_PAGE:
+                return
 
+    done = threading.Event()
     fut = _search_pool.submit(_run_search)
     try:
-        return fut.result(timeout=max(0.5, float(timeout_s)))
+        fut.result(timeout=max(0.5, float(timeout_s)))
     except FuturesTimeoutError:
         logger.debug("otf catalogue search timed out after %.1fs for %r", timeout_s, q)
-        return []
     except Exception as exc:  # noqa: BLE001
         logger.debug("otf catalogue search error for %r: %s", q, exc)
-        return []
+    done.set()
+    return list(found)
+
+
+def _search_hits(items: Iterable[Any], src: str) -> List[Dict[str, Any]]:
+    """a source's search answer as the songs search_unowned files"""
+    out: List[Dict[str, Any]] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("name") or item.get("title") or "").strip()
+        if not title:
+            continue
+        artist = str(item.get("artist") or "").strip()
+        if not artist:
+            artists = item.get("artists") or []
+            if isinstance(artists, list) and artists:
+                first = artists[0]
+                artist = str(first.get("name") if isinstance(first, dict) else first).strip()
+        item_src = str(item.get("source") or src).strip().lower()
+        item_id = str(item.get("id") or "").strip() or None
+        album_val = item.get("album")
+        album = str(album_val.get("name") or "") if isinstance(album_val, dict) else str(album_val or "")
+        cover_url = item.get("image_url") or item.get("cover_url") or item.get("album_cover_url")
+        if not cover_url and isinstance(album_val, dict):
+            imgs = album_val.get("images") or []
+            if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+                cover_url = imgs[0].get("url")
+        out.append({
+            "title": title,
+            "artist": artist,
+            "artists": artist_names(item.get("artists")),
+            "album": album,
+            "duration_ms": int(item.get("duration_ms") or 0),
+            "provider": item_src,
+            "provider_id": item_id,
+            "spotify_id": item_id if item_src == "spotify" else None,
+            "cover_url": cover_url or None,
+            "release_year": _parse_year(item.get("release_date")),
+        })
+    return out
 
 
 def search_unowned(
@@ -1419,14 +1445,19 @@ def search_unowned(
     owned_pairs: Optional[Set[tuple]] = None,
     external_search: Optional[Callable[[str, int], List[Dict[str, Any]]]] = None,
     profile_id: Optional[int] = None,
+    skip: int = 0,
 ) -> List[Dict[str, Any]]:
     """find unowned tracks from mirrored playlists (and optional external search)
-    matching ``query``, register them as virtual tracks, and return Subsonic song dicts."""
+    matching ``query``, register them as virtual tracks, and return Subsonic song dicts.
+
+    ``limit`` counts from the first hit, ``skip`` leaves out the ones an
+    earlier page showed: they're counted, not filed again (#3124)"""
     q = str(query or "").strip()
     if not q or limit <= 0:
         return []
     seen = _Seen(owned_pairs or ())
     results: List[Dict[str, Any]] = []
+    skipped = 0
     like = f"%{q}%"
 
     # 1. unowned rows sitting in mirrored/discover playlists (profile-scoped when available)
@@ -1482,6 +1513,9 @@ def search_unowned(
         artist = (rd.get("artist_name") or "").strip()
         if not title or not seen.add(artist, title):
             continue
+        if skipped < skip:
+            skipped += 1
+            continue
         prov = str(rd.get("provider") or "").strip().lower() or None
         src_id = rd.get("source_track_id")
         otf = register_track(
@@ -1498,13 +1532,13 @@ def search_unowned(
         )
         lib_ids = lookup_library_ids(conn, artist, rd.get("album_name") or "")
         results.append(to_subsonic_song(otf, library_ids=lib_ids))
-        if len(results) >= limit:
+        if skipped + len(results) >= limit:
             return results
 
     # 2. optional external catalogue search hook
-    if external_search and len(q) >= _MIN_EXTERNAL_QUERY_LEN and len(results) < limit:
+    if external_search and len(q) >= _MIN_EXTERNAL_QUERY_LEN:
         try:
-            ext = external_search(q, limit - len(results)) or []
+            ext = external_search(q, limit - skipped - len(results)) or []
         except Exception as exc:  # noqa: BLE001
             logger.debug("external otf search failed: %s", exc)
             ext = []
@@ -1512,6 +1546,9 @@ def search_unowned(
             title = str(item.get("title") or item.get("name") or "").strip()
             artist = str(item.get("artist") or "").strip()
             if not title or not seen.add(artist, title):
+                continue
+            if skipped < skip:
+                skipped += 1
                 continue
             album = str(item.get("album") or "")
             prov = item.get("provider") or item.get("source")
@@ -1532,7 +1569,7 @@ def search_unowned(
             )
             lib_ids = lookup_library_ids(conn, artist, album)
             results.append(to_subsonic_song(otf, library_ids=lib_ids))
-            if len(results) >= limit:
+            if skipped + len(results) >= limit:
                 break
 
     return results

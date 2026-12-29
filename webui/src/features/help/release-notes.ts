@@ -106,6 +106,7 @@ export const RELEASES: Release[] = [
       'Stats: a play counts once, also when Plex scrobbles it too, 7 days is seven whole days (#3065), and Recently Played has its covers.',
       'Stats: a song by several people counts for each of them, a song heard through two sources is one song, and plays from before you had a song are linked to it later (#3119).',
       "Music apps: starting a song you don't own no longer puts it on the Wishlist (#3115), it goes on after a pause (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118).",
+      "Music apps: a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), and Artist Radio on somebody you don't own plays artists like them too (#3125).",
       'An AI client can look after your library over MCP with an admin key: it says what it would do first, never sees a password, and only deletes a file if you allow it, thanks to @nick2000713 (#3086).',
       "A member's API key manages their own Wishlist and Watchlist (#3064).",
       'Turn a whole side off for everyone, Music included, with one switch at the top of Customize (#3051).',
