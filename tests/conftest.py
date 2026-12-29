@@ -1212,7 +1212,8 @@ def _repair_routes_get_their_worker_back():
     it there, and the next file in the process asked that one for its jobs"""
     mod = sys.modules.get("api.repair")
     names = ("_worker_getter", "fix_artist_image_url", "get_metadata_cache")
-    was = {n: getattr(mod, n) for n in names} if mod else {}
+    # a thread of the last test may still be loading it: it has nothing to keep then
+    was = {n: getattr(mod, n) for n in names if hasattr(mod, n)} if mod else {}
     yield
     for name, value in was.items():
         setattr(mod, name, value)

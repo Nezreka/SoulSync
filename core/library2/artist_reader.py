@@ -11,6 +11,7 @@ import time
 from contextlib import closing
 from typing import Any, Dict, List, Tuple
 
+from core import id_lists
 from utils.logging_config import get_logger
 from .sql_util import intent_profile_id, monitored_sql, owner_clause, scope_visibility_sql
 from .track_files import primary_order
@@ -513,20 +514,18 @@ def read_artist_page(conn, *, search: str = "", sort: str = "name", monitored: s
         # library's wider membership (every credit you own or want) less the
         # release artists the page lists by default
         from core.library2.sql_util import library_artist_ids_sql
-        index_ids = member_ids if member_ids is not None else [
-            int(r[0]) for r in conn.execute(member_sql) if r[0] is not None]
+        index_ids = member_ids if member_ids is not None else id_lists.read(conn, member_sql)
         wide_sql = library_artist_ids_sql()
         wide_ids = cached_member_ids(conn, wide_sql)
         if wide_ids is None:
-            wide_ids = [int(r[0]) for r in conn.execute(wide_sql) if r[0] is not None]
+            wide_ids = id_lists.read(conn, wide_sql)
         index_set = set(index_ids)
         featured = [i for i in wide_ids if i not in index_set]
         member_ids = featured if credit == "featured" else list(index_set | set(featured))
     if member_ids is None:
         conn.execute(f"INSERT OR IGNORE INTO temp.lib2_artist_page_members {member_sql}")
     else:
-        conn.executemany("INSERT OR IGNORE INTO temp.lib2_artist_page_members (id) VALUES (?)",
-                         ((i,) for i in member_ids))
+        id_lists.fill(conn, "temp.lib2_artist_page_members", member_ids)
     clauses, params = ["a.canonical_artist_id IS NULL",
                        "a.id IN (SELECT id FROM temp.lib2_artist_page_members)"], {}
     # ...and, once directories exist, only the ones this library may see: a

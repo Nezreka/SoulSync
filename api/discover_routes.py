@@ -107,16 +107,26 @@ def _remember_shelf(key, answer):
         cache[key] = (now + _DISCOVER_SHELF_TTL_S, answer)
 
 
-def _store_shelf(key, resp, warmed):
+#: a visit that waited longer than this keeps its answer for a restart too
+_SLOW_SHELF_S = 3.0
+_VISIT_KEPT_S = 2 * 3600.0
+
+
+def _store_shelf(key, resp, warmed, took=0.0):
     if resp.status_code != 200:
         return
     answer = (resp.get_data(), resp.status_code, resp.content_type)
     _remember_shelf(key, answer)
-    if warmed:
-        # only what the warmer asks for: it asks again, so a kept answer is
-        # replaced soon after it is served
-        shelf_store.save(_shelf_database(), f"shelf_{key[0]}", key,
-                         [answer[0].decode("utf-8"), answer[1], answer[2]])
+    # only what the warmer asks for: it asks again, so a kept answer is
+    # replaced soon after it is served. a slow visit doesn't wait for the
+    # sweep to get there (#2816), but its answer isn't good for days
+    kept = [answer[0].decode("utf-8"), answer[1], answer[2]] if warmed else None
+    if not warmed and took > _SLOW_SHELF_S:
+        from core.discovery.warm_scope import renews
+        if renews(key[1]):
+            kept = [answer[0].decode("utf-8"), answer[1], answer[2], time.time() + _VISIT_KEPT_S]
+    if kept:
+        shelf_store.save(_shelf_database(), f"shelf_{key[0]}", key, kept)
 
 
 def shelf_key(name, path, profile_id, extra, language):
@@ -127,7 +137,7 @@ def shelf_key(name, path, profile_id, extra, language):
 def _kept_shelf(key, *, remember=True):
     """The warmer's last answer, from before a restart or a late sweep."""
     kept = shelf_store.load(_shelf_database(), f"shelf_{key[0]}", key)
-    if not kept:
+    if not kept or (len(kept) > 3 and time.time() > kept[3]):
         return None
     answer = (kept[0].encode("utf-8"), kept[1], kept[2])
     if remember:
@@ -182,8 +192,9 @@ def _discover_shelf_cache(key_extra=None):
                         found = found or _kept_shelf(key)
                         if found:
                             return reply(found)
+                    began = time.monotonic()
                     resp = make_response(fn(*args, **kwargs))
-                    _store_shelf(key, resp, warmed=warm)
+                    _store_shelf(key, resp, warmed=warm, took=time.monotonic() - began)
                     return resp
             finally:
                 with _discover_shelf_guard:

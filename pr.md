@@ -221,7 +221,8 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
-- **hidden gems** no longer keep the first visitor after a restart waiting. on 1.2 million files that was 35 to 48 seconds, thanks @SeadogsBooty (#2816).
+- **every page while the server is busy.** each row a page read could wait its turn behind background work. next to two busy jobs 300 rows took 4 seconds on linux and up to 16 on windows, now it's about half a second. pc installs and the desktop app get the most out of it.
+- **hidden gems** no longer keep the first visitor after a restart waiting. on 1.2 million files that was 27 to 48 seconds, thanks @SeadogsBooty (#2816).
 - **the release calendar** reads one list a day instead of asking musicbrainz artist by artist. for 5,800 artists that's 1 request, not 146 or more (#3120).
 - **playlists on the web** only redraw the row that changed (#3102), and a cover that several devices ask for at once is made once.
 

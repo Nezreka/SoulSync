@@ -26,6 +26,7 @@ from contextlib import closing
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
+from core import id_lists
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.member_version")
@@ -175,7 +176,7 @@ _cold: Dict[Tuple[str, str], threading.Lock] = {}
 
 
 def _select_ids(conn: Any, member_sql: str) -> List[int]:
-    return [int(row[0]) for row in conn.execute(member_sql) if row[0] is not None]
+    return id_lists.read(conn, member_sql)
 
 
 def _store(conn: Any) -> Any:

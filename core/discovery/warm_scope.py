@@ -32,6 +32,19 @@ BUSY_POLL_SECONDS = 0.5
 #: stream or a long poll stays open for minutes and must not hold the warmer
 BUSY_REQUEST_SECONDS = 30.0
 
+_asked: set = set()
+
+
+def asks_for(paths: Iterable[str]) -> None:
+    """the shelves the warmer builds again on every sweep"""
+    _asked.update(p if '?' in p else f"{p}?" for p in paths)
+
+
+def renews(full_path: str) -> bool:
+    """does the warmer ask for this one too (flask's request.full_path)"""
+    return full_path in _asked
+
+
 _lock = threading.Lock()
 _seen: Dict[int, float] = {}
 _in_flight: Dict[int, float] = {}
