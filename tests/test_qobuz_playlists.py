@@ -59,6 +59,11 @@ def qobuz_client_module():
         import core.qobuz_client as qobuz_client_module
         yield qobuz_client_module, config_state
     finally:
+        # "from core import qobuz_client" reads the package, not sys.modules
+        if original_modules['core.qobuz_client'] is not None:
+            sys.modules['core'].qobuz_client = original_modules['core.qobuz_client']
+        else:
+            vars(sys.modules['core']).pop('qobuz_client', None)
         for name, original in original_modules.items():
             if original is None:
                 sys.modules.pop(name, None)

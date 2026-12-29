@@ -349,6 +349,17 @@
   line-height: 1.45;
 }
 
+.stale {
+  margin: 0 6px 12px;
+  padding: 9px 12px;
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-md);
+  background: rgba(var(--warning-rgb), 0.1);
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .to {
   display: inline-flex;
   flex: 0 0 auto;

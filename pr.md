@@ -203,6 +203,7 @@
 - **a navidrome scan that takes hours is waited for (#3146, thanks @rogerr90).** at 30 minutes soulsync took it for done and went to work on a server that was still scanning.
 - **a spotify ban outlives a restart (#3144, thanks @rafaelcga).** soulsync asked right away again after a restart, while spotify was still counting, and that made the ban longer. and most day long bans weren't one: spotify allows a small number of artist album lists a day, and running out of those pauses only those now. search, playlists and albums go on.
 - **spotify signs in again (#3060, #992).** after you made a new app at spotify, the old token was sent with the new keys and every sign in failed. a refused one says which key is wrong now.
+- **your playlists stay on the page when spotify doesn't answer (#3157, #3158).** a request that was turned down looked like an account without playlists: only "Liked Songs" was left, on tidal nothing at all. it's asked again now, and if that doesn't help you see the last list that did come, from when it is and what spotify, tidal, qobuz or deezer said. and one check that timed out no longer reads as signed out for 15 minutes.
 - **a last.fm key without pro (#3054)** keeps scrobbling, and the rest is asked elsewhere.
 - **live updates behind an https proxy work (#3025)** with the newest engineio.
 - **the library upgrade (#2542).** a finished one stays finished, one unreadable file doesn't fail it, and it says what it's doing at the end.

@@ -22284,90 +22284,55 @@ def get_spotify_playlists():
     _blocked = refusal_for_request("spotify", own_connected=client is not get_spotify_client())
     if _blocked:
         return jsonify(_blocked), 401
-    if not client or not client.is_authenticated():
+    if not client:
         return jsonify({"error": "Spotify not authenticated."}), 401
+    from core.playlists import account_lists
+    from core.spotify_client import LIKED_SONGS_PLAYLIST_ID
+
+    def _row(p):
+        return {
+            "id": p.id, "name": p.name, "owner": p.owner,
+            "track_count": p.total_tracks,
+            "image_url": getattr(p, 'image_url', None),
+            "snapshot_id": getattr(p, 'snapshot_id', ''),
+        }
+
+    def _liked():
+        # just the count, no full fetch
+        total = client.saved_tracks_total()
+        if total is None:
+            return None
+        if not total:
+            return []
+        user_info = client.get_user_info()
+        return [{
+            "id": LIKED_SONGS_PLAYLIST_ID,
+            "name": "Liked Songs",
+            "owner": user_info.get('display_name', 'You') if user_info else 'You',
+            "track_count": total,
+            "image_url": None,  # Spotify doesn't provide image for Liked Songs
+            "snapshot_id": "",  # nor a snapshot
+        }]
+
     try:
-        playlists = client.get_user_playlists_metadata_only()
+        rows, stale = account_lists.fetch_or_last(
+            get_database(), "spotify", client.account_mark(),
+            client.get_user_playlists_metadata_only, _row, _liked)
         sync_statuses = _load_sync_status_file()
-
-        playlist_data = []
-
-        # Add regular playlists first
-        for p in playlists:
-            status_info = _resolve_spotify_playlist_sync_status(p.id, sync_statuses)
-            # Handle snapshot_id safely - may not exist in core Playlist class
-            playlist_snapshot = getattr(p, 'snapshot_id', '')
-            sync_status = _format_playlist_sync_status(status_info, playlist_snapshot)
-
-            if 'last_synced' in status_info:
-                stored_snapshot = status_info.get('snapshot_id')
-                if stored_snapshot and playlist_snapshot and playlist_snapshot != stored_snapshot:
-                    logger.info(
-                        "Playlist sync status: name=%s id=%s snapshot=%r stored_snapshot=%r result=Needs Sync display=%s",
-                        p.name,
-                        p.id,
-                        playlist_snapshot,
-                        stored_snapshot,
-                        sync_status,
-                    )
-                else:
-                    logger.info(
-                        "Playlist sync status: name=%s id=%s snapshot=%r stored_snapshot=%r result=Synced display=%s",
-                        p.name,
-                        p.id,
-                        playlist_snapshot,
-                        stored_snapshot,
-                        sync_status,
-                    )
+        synced = 0
+        for row in rows:
+            if row["id"] == LIKED_SONGS_PLAYLIST_ID:
+                status_info = sync_statuses.get(row["id"], {})
             else:
-                logger.warning(
-                    "Playlist sync status: name=%s id=%s snapshot=%r result=Never Synced display=%s",
-                    p.name,
-                    p.id,
-                    playlist_snapshot,
-                    sync_status,
-                )
-
-            playlist_data.append({
-                "id": p.id, "name": p.name, "owner": p.owner,
-                "track_count": p.total_tracks,
-                "image_url": getattr(p, 'image_url', None),
-                "sync_status": sync_status,
-                "snapshot_id": playlist_snapshot
-            })
-
-        # Add virtual "Liked Songs" playlist at the END (just count, no full fetch)
-        try:
-            liked_songs_count = client.get_saved_tracks_count()
-            if liked_songs_count > 0:
-                liked_songs_id = "spotify:liked-songs"
-                status_info = sync_statuses.get(liked_songs_id, {})
-                sync_status = "Never Synced"
-
-                if 'last_synced' in status_info:
-                    last_sync_time = datetime.fromisoformat(status_info['last_synced']).strftime('%b %d, %H:%M')
-                    sync_status = f"Synced: {last_sync_time}"
-
-                # Get user info for owner name
-                user_info = client.get_user_info()
-                owner_name = user_info.get('display_name', 'You') if user_info else 'You'
-
-                # Add Liked Songs as LAST playlist
-                playlist_data.append({
-                    "id": liked_songs_id,
-                    "name": "Liked Songs",
-                    "owner": owner_name,
-                    "track_count": liked_songs_count,
-                    "image_url": None,  # Spotify doesn't provide image for Liked Songs
-                    "sync_status": sync_status,
-                    "snapshot_id": ""  # Liked Songs doesn't have a snapshot_id
-                })
-                logger.info(f"Added virtual 'Liked Songs' playlist with {liked_songs_count} tracks (count only)")
-        except Exception as liked_error:
-            logger.error(f"Failed to add Liked Songs playlist: {liked_error}")
-            # Don't fail the entire request if Liked Songs fails
-
-        return jsonify(playlist_data)
+                status_info = _resolve_spotify_playlist_sync_status(row["id"], sync_statuses)
+            row["sync_status"] = _format_playlist_sync_status(status_info, row["snapshot_id"])
+            synced += 'last_synced' in status_info
+        logger.info("Spotify playlists: %d, %d synced before%s", len(rows), synced,
+                    f", not new: {stale['reason']}" if stale else "")
+        return jsonify(account_lists.body(rows, stale))
+    except account_lists.ListUnavailable as e:
+        answer, code = account_lists.refused(e)
+        return jsonify(answer), code
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

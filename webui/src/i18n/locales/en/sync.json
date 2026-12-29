@@ -2284,6 +2284,8 @@
       "ssdNotBuiltMeta": "Not built yet · {{what}}",
       "ssdTrackMeta_one": "{{count}} track · {{what}}",
       "ssdTrackMeta_other": "{{count}} tracks · {{what}}",
+      "staleFrom": "These are your playlists as of {{when}}.",
+      "stalePart": "Only a part of your playlists came through.",
       "trackCount_one": "{{count}} track",
       "trackCount_other": "{{count}} tracks",
       "unknownError": "unknown error",
