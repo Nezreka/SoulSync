@@ -424,9 +424,11 @@ describe('library v2 album track table', () => {
   it.each([[false], [true]])(
     'edits a track through the pencil or the title (edit_via_title=%s)',
     async (viaTitle) => {
+      // a song with a file and an artist: a row with every button there is
+      const by = { artists: [{ id: 7, name: 'Somebody', role: 'primary' }] };
       server.use(
         http.get('/api/library/v2/albums/42', () =>
-          HttpResponse.json({ success: true, album: album([track()]) }),
+          HttpResponse.json({ success: true, album: album([track({ file: trackFile(), ...by })]) }),
         ),
         http.get('/api/library/v2/albums/42/match-status', () =>
           HttpResponse.json({ success: true, album: [], tracks: {} }),
@@ -460,7 +462,7 @@ describe('library v2 album track table', () => {
       // in the DOM and nobody sees it. the pencil went that way, then the menu
       const cols = container.querySelectorAll('colgroup col');
       const buttons = container.querySelectorAll('tbody tr:first-child td:last-child button');
-      expect(buttons.length).toBeGreaterThanOrEqual(4);
+      expect(buttons).toHaveLength(viaTitle ? 4 : 5);
       expect(parseInt((cols[cols.length - 1] as HTMLElement).style.width, 10)).toBe(
         buttons.length * 26 + 2,
       );
