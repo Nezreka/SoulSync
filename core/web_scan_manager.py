@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import json
 import threading
 import time
 from typing import Optional
@@ -63,6 +64,11 @@ class WebScanManager:
         # ones the scan running now was planned from
         self._written_folders = set()
         self._scan_written = frozenset()
+        # folders SoulSync wrote new tags into, oldest first (note_tagged)
+        self._tagged_folders = {}
+        self._scan_tagged = ()
+        # the folders above are kept across a restart; not read back yet
+        self._folders_read = False
         # catalogue clock (utc) of the last scan's trigger. None until this
         # process has scanned once: downloads from before a restart may never
         # have been scanned, so the first scan is always the whole library
@@ -110,6 +116,10 @@ class WebScanManager:
         """
         logger.info(f"Web scan requested - reason: {reason}")
 
+        if folders:
+            with self._lock:
+                self._left_folders.update(folders)
+            self._keep_folders()
         with self._lock:
             if self._shutting_down:
                 logger.debug("Web scan request ignored during shutdown")
@@ -123,7 +133,6 @@ class WebScanManager:
             if callback and callback not in self._scan_completion_callbacks:
                 self._scan_completion_callbacks.append(callback)
 
-            self._left_folders.update(folders)
             downloads_only = scope == "downloads"
             if self._scan_in_progress:
                 # Server is currently scanning - mark that we need another scan later
@@ -232,6 +241,7 @@ class WebScanManager:
 
     def _execute_scan(self):
         """Execute the actual media library scan"""
+        self._read_folders()
         with self._lock:
             if self._shutting_down:
                 logger.debug("Web scan execution skipped during shutdown")
@@ -247,6 +257,7 @@ class WebScanManager:
             left_folders, self._left_folders = self._left_folders, set()
             # a whole-library scan covers them too
             self._scan_written, self._written_folders = frozenset(self._written_folders), set()
+            self._scan_tagged = ()
             since = self._last_trigger_utc or self._saved_trigger_utc()
             self._timer = None
             self._timer_due = None
@@ -297,8 +308,9 @@ class WebScanManager:
             if not since and isinstance(self._scan_baseline, dict):
                 # nothing kept yet: the server's own last scan says from when
                 since = self._catalogue_time(self._scan_baseline.get("last_scan"))
+            # nobody knows since when: the whole library once, from then on it's kept
             folders = (self._folder_scan_plan(media_client, server_type, since, left_folders)
-                       if downloads_only and (since or self._scan_written) else None)
+                       if downloads_only and since else None)
             if folders == []:
                 # downloads finished, but none wrote a file (already in the
                 # library, or refused) and nothing new was added: a scan would
@@ -308,7 +320,14 @@ class WebScanManager:
                 with self._lock:
                     self._last_scan_result = {"status": "skipped", "outcome": "nothing_new",
                                               "server_type": server_type}
-                self._reset_scan_state()
+                    more, only_downloads = self._downloads_during_scan, self._queued_downloads_only
+                    self._queued_downloads_only = True
+                self._reset_scan_state(scanned=False)
+                self._keep_folders()
+                if more:
+                    # asked for while this one was being planned
+                    self.request_scan("Asked for while the last one was planned",
+                                      scope="downloads" if only_downloads else "full")
                 return
             self._last_trigger_utc = self._utc_now(margin_seconds=120)
             self._save_trigger_utc(self._last_trigger_utc)
@@ -325,11 +344,15 @@ class WebScanManager:
             if success:
                 logger.info(f"{server_type.upper()} library scan initiated successfully via web")
                 with self._lock:
+                    if self.last_scan_kind == "full" or not hasattr(media_client, "folder_scan_limit"):
+                        # everything gets looked at, or updated_at names them
+                        self._tagged_folders = {}
                     self._scan_progress = {
                         "status": "active",
                         "message": f"{server_type.upper()} is scanning library"
                     }
 
+                self._keep_folders()
                 # Start periodic completion checking
                 self._start_periodic_completion_check()
             else:
@@ -358,8 +381,11 @@ class WebScanManager:
             self._left_folders |= left_folders
             self._written_folders |= self._scan_written
             self._scan_written = frozenset()
+            self._tagged_folders = {**dict.fromkeys(self._scan_tagged), **self._tagged_folders}
+            self._scan_tagged = ()
         self._save_trigger_utc(since)
-        self._reset_scan_state()
+        self._keep_folders()
+        self._reset_scan_state(scanned=False)
 
     # when the last scan was triggered, kept across restarts: without it the
     # first scan after every restart covered the whole library (hours on a
@@ -418,6 +444,69 @@ class WebScanManager:
         so a file written while the scan was being triggered is caught next time"""
         return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - margin_seconds))
 
+    # more folders than any server takes in one go: the next scan is the whole
+    # library then, and more names change nothing
+    MANY_FOLDERS = 1000
+    MANY_TAGGED = 20_000
+    FOLDERS_KEY = "web_scan_folders"
+
+    def _keep_folders(self) -> None:
+        """the folders the next scan is for, kept across a restart: a replaced
+        file can't be told from the catalogue afterwards"""
+        with self._lock:
+            waiting = {"written": sorted(self._written_folders), "left": sorted(self._left_folders),
+                       "tagged": list(self._tagged_folders)}
+        self._save_folders(json.dumps(waiting))
+
+    def _saved_folders(self) -> Optional[str]:
+        from database.music_database import get_database
+        return get_database().get_metadata(self.FOLDERS_KEY)
+
+    def _save_folders(self, value: str) -> None:
+        try:
+            from database.music_database import get_database
+            get_database().set_metadata(self.FOLDERS_KEY, value)
+        except Exception as e:  # noqa: BLE001 - only a restart before the next scan loses them
+            logger.debug(f"Web scan: could not keep the folders to scan ({e})")
+
+    def _read_folders(self) -> None:
+        with self._lock:
+            if self._folders_read:
+                return
+            self._folders_read = True
+        try:
+            kept = json.loads(self._saved_folders() or "{}")
+            written, left, tagged = (
+                [str(folder) for folder in kept.get(name) or ()] for name in ("written", "left", "tagged"))
+        except Exception as e:  # noqa: BLE001 - nothing kept
+            logger.debug(f"Web scan: no kept folders ({e})")
+            return
+        with self._lock:
+            self._written_folders.update(written)
+            self._left_folders.update(left)
+            self._tagged_folders = {**dict.fromkeys(tagged), **self._tagged_folders}
+
+    def note_tagged(self, path) -> None:
+        """SoulSync wrote new tags into ``path``. A server that is only told
+        about new files would never read them; its folder goes in with the next
+        downloads scan while that has room"""
+        text = str(path or "")
+        folder = text[:max(text.rfind("/"), text.rfind("\\"))]
+        with self._lock:
+            if folder and folder not in self._tagged_folders and len(self._tagged_folders) < self.MANY_TAGGED:
+                self._tagged_folders[folder] = None
+
+    def note_left(self, path) -> None:
+        """a finished download took the place of the file at ``path``, which is
+        gone: the server only sees that when it looks at its folder"""
+        text = str(path or "")
+        folder = text[:max(text.rfind("/"), text.rfind("\\"))]
+        with self._lock:
+            if not folder or folder in self._left_folders or len(self._left_folders) > self.MANY_FOLDERS:
+                return
+            self._left_folders.add(folder)
+        self._keep_folders()
+
     def note_written(self, path) -> None:
         """a finished download put a file at ``path``: its folder goes in the
         next downloads scan. The catalogue's updated_at can't say this alone:
@@ -426,9 +515,11 @@ class WebScanManager:
         folder limit, so downloads got whole-library scans"""
         text = str(path or "")
         folder = text[:max(text.rfind("/"), text.rfind("\\"))]
-        if folder:
-            with self._lock:
-                self._written_folders.add(folder)
+        with self._lock:
+            if not folder or folder in self._written_folders or len(self._written_folders) > self.MANY_FOLDERS:
+                return
+            self._written_folders.add(folder)
+        self._keep_folders()
 
     def _folder_scan_plan(self, media_client, server_type, since, left_folders=()):
         """the folders, as the server sees them, that changed since the last
@@ -459,11 +550,21 @@ class WebScanManager:
                 # note_written, new records through added_at, and a downloads
                 # scan with neither has nothing to scan
                 costly = hasattr(media_client, "folder_scan_limit")
-                return scan_paths.plan_folder_scan(conn, server_type, since, locations,
+                plan = scan_paths.plan_folder_scan(conn, server_type, since, locations,
                                                    roots=cached[1] or None, also=left_folders,
                                                    max_folders=limit,
                                                    written=self._scan_written or None,
                                                    added_only=costly, empty_ok=costly)
+                if costly and plan is not None and self._tagged_folders:
+                    with self._lock:
+                        waiting, self._tagged_folders = list(self._tagged_folders), {}
+                    tagged, later = scan_paths.tagged_folders(
+                        waiting, locations, cached[1] or None, limit - len(plan), planned=plan)
+                    with self._lock:
+                        self._tagged_folders = {**dict.fromkeys(later), **self._tagged_folders}
+                    self._scan_tagged = tuple(waiting[:len(waiting) - len(later)])
+                    plan = plan + tagged
+                return plan
         except Exception as e:  # noqa: BLE001 - any doubt scans the whole library
             logger.debug(f"folder scan plan failed, scanning everything: {e}")
             return None
@@ -816,8 +917,9 @@ class WebScanManager:
         elif outcome == "already_running":
             self.request_scan("Follow-up scan, the server was already scanning", scope="full")
 
-    def _reset_scan_state(self):
-        """Reset internal scan state"""
+    def _reset_scan_state(self, scanned=True):
+        """Reset internal scan state. ``scanned``: the server really scanned, so
+        the least time between scans counts from now"""
         with self._lock:
             self._scan_in_progress = False
             self._current_server_type = None
@@ -827,11 +929,14 @@ class WebScanManager:
             self._seen_scanning = False
             self._long_scan_noted = False
             self._reads_missed = 0
-            self._last_scan_end = time.time()
+            if scanned:
+                self._last_scan_end = time.time()
             # Don't clear callbacks - they might be reused
 
     def shutdown(self):
         """Cancel any pending timers and stop scheduling new work."""
+        self._read_folders()
+        self._keep_folders()
         with self._lock:
             self._shutting_down = True
             self._scan_in_progress = False

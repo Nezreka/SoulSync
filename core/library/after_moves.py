@@ -21,7 +21,7 @@ import os
 import sys
 import threading
 import time
-from typing import Any, Optional, Set
+from typing import Any, Iterable, Optional, Set
 
 from utils.logging_config import get_logger
 
@@ -30,8 +30,9 @@ logger = get_logger("library.after_moves")
 #: seconds without a move. the scan manager waits another minute after that,
 #: and starts it over when more is asked for
 QUIET = 20.0
-#: with more folders than this the whole library is scanned anyway
-_ENOUGH = 100
+#: with more folders than this the whole library is scanned anyway, whichever
+#: the server is (navidrome takes 500 in one go)
+_ENOUGH = 1000
 
 
 def _of_the_server(name: str) -> Any:
@@ -113,4 +114,30 @@ def moved(src: Any, dst: Any) -> None:
         logger.warning("a move wasn't noted for the media server: %s", exc)
 
 
-__all__ = ["QUIET", "moved"]
+def imported(path: Any, replaced: Iterable[Any] = (), manager: Any = None) -> None:
+    """a finished download is at ``path``, in place of the ``replaced`` files:
+    the next scan after downloads covers their folders. The catalogue can't say
+    this alone: a song that got better keeps its record. Never raises."""
+    try:
+        manager = manager or _of_the_server("web_scan_manager")
+        for name, paths in (("note_written", [path]), ("note_left", replaced)):
+            note = getattr(manager, name, None)
+            for one in paths if callable(note) else ():
+                if one:
+                    note(one)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("a finished download wasn't noted for the media server: %s", exc)
+
+
+def tagged(path: Any) -> None:
+    """SoulSync wrote new tags into ``path``: its folder goes in with the next
+    scan after downloads. Never raises."""
+    try:
+        note = getattr(_of_the_server("web_scan_manager"), "note_tagged", None)
+        if path and callable(note):
+            note(path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("new tags weren't noted for the media server: %s", exc)
+
+
+__all__ = ["QUIET", "imported", "moved", "tagged"]

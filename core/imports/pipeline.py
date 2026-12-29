@@ -57,6 +57,7 @@ from core.imports.quarantine import (
     list_quarantine_entries,
 )
 from core.imports.version_mismatch_fallback import try_accept_version_mismatch_fallback
+from core.library import after_moves
 from core.imports.side_effects import (
     emit_track_downloaded,
     record_download_provenance,
@@ -2427,8 +2428,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 ).start()
 
             context['_final_path'] = str(destination)
-            if web_scan_manager and callable(getattr(web_scan_manager, "note_written", None)):
-                web_scan_manager.note_written(destination)
+            after_moves.imported(destination, manager=web_scan_manager)
             _persist_verification_status(context, destination)
             _attach_manual_skip_path(context_key, destination)
             record_download_provenance(context, True)
@@ -3325,6 +3325,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         cleanup_empty_directories(downloads_path, file_path)
 
         logger.info(f"Post-processing complete for: {context.get('_final_processed_path', final_path)}")
+        after_moves.imported(context.get('_final_processed_path', final_path),
+                             context.get('_replaced_file_paths') or (), web_scan_manager)
 
         # Genuine downloads run both catalogue writers before the registration
         # gate. Reorganize is excluded: the runner updates the one existing

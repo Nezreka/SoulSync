@@ -191,17 +191,20 @@ def plan_folder_scan(conn, server_source: str, since_utc: str,
     folder the server has. Never a partial list: a folder left out would be a
     new album that never shows up. ``also`` are changed folders the catalogue
     doesn't name any more, like the one a file moved away from. ``max_folders``:
-    a server whose whole-library scan costs hours takes far more folders."""
+    a server whose whole-library scan costs hours takes far more folders.
+    ``written``: the folders finished downloads put files into, on top of what
+    the catalogue names (with ``added_only`` it can't name a replaced file)"""
     if max_folders is None:
         max_folders = MAX_FOLDERS
-    # ``written``: the folders finished downloads put files into, when the
-    # caller knows them. Then they are the plan, and the catalogue's
-    # updated_at (touched by background work too) isn't asked
-    written = list(dict.fromkeys(written or ()))
-    folders = (written[:max_folders + 1] if written
-               else changed_folders(conn, since_utc, limit=max_folders + 1, added_only=added_only)
-               if since_utc else [])
-    folders += [folder for folder in dict.fromkeys(_still_there(f) for f in also) if folder not in folders]
+    also = set(also)
+    # one a file moved away from may be gone: ``also`` looks for what's left of it
+    folders = [folder for folder in dict.fromkeys(written or ()) if folder not in also]
+    if since_utc and len(folders) <= max_folders:
+        folders += [folder for folder in
+                    changed_folders(conn, since_utc, limit=max_folders + 1, added_only=added_only)
+                    if folder not in folders]
+    folders += [folder for folder in dict.fromkeys(_still_there(f) for f in sorted(also))
+                if folder not in folders]
     if not folders:
         # ``empty_ok``: a caller that hears of every written file takes
         # "nothing changed" as nothing to scan, not as a whole-library scan
@@ -226,5 +229,26 @@ def plan_folder_scan(conn, server_source: str, since_utc: str,
     return [folder for folder in out if not location_for(folder, out)]
 
 
+def tagged_folders(folders: Iterable[str], locations: Sequence[str], roots,
+                   room: int, planned: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
+    """``folders`` with new tags as the server sees them, at most ``room``, and
+    the ones left for the next scan. New tags can wait a scan, a new album
+    can't: so these fill what the plan leaves free and never make it a
+    whole-library scan. One outside the library (a download being tagged before
+    it moves in) or gone by now is dropped."""
+    out: List[str] = []
+    waiting = list(dict.fromkeys(folders))
+    for at, folder in enumerate(waiting):
+        if len(out) >= room:
+            return out, waiting[at:]
+        there = to_server_folder(folder, roots) if roots else folder
+        if (not there or not location_for(there, locations) or location_for(there, planned)
+                or there in out or not os.path.isdir(folder)):
+            continue
+        out.append(there)
+    return out, []
+
+
 __all__ = ["MAX_FOLDERS", "learn_roots", "to_server_folder", "location_for",
-           "changed_folders", "server_pairs", "plan_folder_scan"]
+           "changed_folders", "server_pairs", "plan_folder_scan",
+           "tagged_folders"]

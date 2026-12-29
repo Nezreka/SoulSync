@@ -275,6 +275,8 @@ def _quietly(call: Callable[..., Any], *args: Any, **how: Any) -> Any:
 
 def tagged(path: Any) -> None:
     _quietly(_look.tagged, path)
+    from core.library import after_moves
+    after_moves.tagged(path)
 
 
 def moved(path: Any, src: Any = None) -> None:
