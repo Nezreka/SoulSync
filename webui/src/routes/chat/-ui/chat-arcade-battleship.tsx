@@ -5,6 +5,8 @@
  */
 import { useState, type KeyboardEvent } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ArcGame } from '../-chat.arcade';
 
 import { chatGames, seatOf } from '../-chat.arcade';
@@ -43,9 +45,15 @@ export function BattleshipBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
 }
 
 function Battleship({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<Draft>(NEW_DRAFT);
   const st = readFen(game.fen);
-  if (!st) return <div className="chat-empty">This board could not be read.</div>;
+  if (!st)
+    return (
+      <div className="chat-empty">
+        {t('chat.arcade.boardUnreadable', { defaultValue: 'This board could not be read.' })}
+      </div>
+    );
   const seat = seatOf(game, c.self);
   const foe = seat === 'w' ? 'b' : 'w';
   const secret = readSecret(game.id);
@@ -71,11 +79,13 @@ function Battleship({ c, game }: { c: ArcCtx; game: ArcGame }) {
     };
     return (
       <div className="chat-arc-board-wrap">
-        <div className="chat-bs-title">Lay out your fleet</div>
+        <div className="chat-bs-title">
+          {t('chat.arcade.bsLayTitle', { defaultValue: 'Lay out your fleet' })}
+        </div>
         <div
           className="chat-bs-grid chat-bs-grid--own"
           role="grid"
-          aria-label="Your fleet, being laid out"
+          aria-label={t('chat.arcade.bsLayAria', { defaultValue: 'Your fleet, being laid out' })}
         >
           {Array.from({ length: BS_W * BS_H }, (_, i) => (
             <div
@@ -84,7 +94,14 @@ function Battleship({ c, game }: { c: ArcCtx; game: ArcGame }) {
               role="button"
               tabIndex={0}
               title={cellName(i)}
-              aria-label={`${cellName(i)}${draft.board[i] !== '.' ? ', ship: pick it up' : ''}`}
+              aria-label={
+                draft.board[i] !== '.'
+                  ? t('chat.arcade.bsCellShipAria', {
+                      defaultValue: '{{cell}}, ship: pick it up',
+                      cell: cellName(i),
+                    })
+                  : cellName(i)
+              }
               onClick={() => place(i)}
               onKeyDown={keyed(() => place(i))}
             />
@@ -109,38 +126,54 @@ function Battleship({ c, game }: { c: ArcCtx; game: ArcGame }) {
             className="chat-arc-btn"
             onClick={() => setDraft({ ...draft, board: randomBoard(), next: BS_FLEET.length })}
           >
-            🎲 Random
+            {t('chat.arcade.bsRandom', { defaultValue: '🎲 Random' })}
           </button>
           <button
             type="button"
             className="chat-arc-btn"
-            title="Which way the next ship lies"
+            title={t('chat.arcade.bsRotateHint', { defaultValue: 'Which way the next ship lies' })}
             onClick={() => setDraft({ ...draft, horiz: !draft.horiz })}
           >
-            ↻ Rotate: laying {draft.horiz ? '↔ across' : '↕ down'}
+            {draft.horiz
+              ? t('chat.arcade.bsRotateAcross', { defaultValue: '↻ Rotate: laying ↔ across' })
+              : t('chat.arcade.bsRotateDown', { defaultValue: '↻ Rotate: laying ↕ down' })}
           </button>
           <button
             type="button"
             className="chat-arc-btn"
             onClick={() => setDraft({ ...draft, board: EMPTY_BOARD, next: 0 })}
           >
-            Clear
+            {t('chat.arcade.bsClear', { defaultValue: 'Clear' })}
           </button>
           {placed === BS_FLEET.length ? (
             <button type="button" className="chat-arc-btn chat-arc-btn--go" onClick={commit}>
-              Commit fleet
+              {t('chat.arcade.bsCommit', { defaultValue: 'Commit fleet' })}
             </button>
           ) : null}
         </div>
         <TableActions c={c} game={game} draw={false} />
         <div className="chat-arc-note">
-          Your layout stays on this machine. Only a fingerprint of it goes to the room now: the
-          fleet itself is revealed at the end, and every answer you gave is checked against it.
+          {t('chat.arcade.bsLayoutNote', {
+            defaultValue:
+              'Your layout stays on this machine. Only a fingerprint of it goes to the room now: the fleet itself is revealed at the end, and every answer you gave is checked against it.',
+          })}
         </div>
         <div className="chat-arc-status" role="status">
           {nextShip && placed < BS_FLEET.length
-            ? `Place your ${nextShip.name} (${nextShip.len} cells, lying ${draft.horiz ? 'across' : 'down'}): click where it starts. Click a placed ship to pick it up again.`
-            : 'Fleet ready: commit when you are.'}
+            ? draft.horiz
+              ? t('chat.arcade.bsPlacePromptAcross', {
+                  defaultValue:
+                    'Place your {{ship}} ({{len}} cells, lying across): click where it starts. Click a placed ship to pick it up again.',
+                  ship: nextShip.name,
+                  len: nextShip.len,
+                })
+              : t('chat.arcade.bsPlacePromptDown', {
+                  defaultValue:
+                    'Place your {{ship}} ({{len}} cells, lying down): click where it starts. Click a placed ship to pick it up again.',
+                  ship: nextShip.name,
+                  len: nextShip.len,
+                })
+            : t('chat.arcade.bsFleetReady', { defaultValue: 'Fleet ready: commit when you are.' })}
         </div>
         <Reveal c={c} game={game} />
       </div>
@@ -166,51 +199,99 @@ function Battleship({ c, game }: { c: ArcCtx; game: ArcGame }) {
   if (game.status === 'over') {
     status =
       game.reason === 'cheating'
-        ? `${game.winner} wins: the other fleet did not match what was committed`
-        : `${game.winner} wins: fleet sunk`;
-  } else if (!bothIn) status = 'Waiting for the other fleet to be laid out.';
-  else if (st.sunkAll) status = 'All ships down. Both fleets are being revealed and checked.';
-  else if (st.pending) status = st.pending === seat ? 'Answering…' : 'Waiting for their answer.';
-  else if (seat && st.turn === seat) status = 'Your shot: pick a square in their waters.';
-  else status = `Waiting on ${chatGames()?.toMove(game) || 'them'}.`;
+        ? t('chat.arcade.bsWinCheat', {
+            defaultValue: '{{name}} wins: the other fleet did not match what was committed',
+            name: game.winner,
+          })
+        : t('chat.arcade.bsWinSunk', {
+            defaultValue: '{{name}} wins: fleet sunk',
+            name: game.winner,
+          });
+  } else if (!bothIn)
+    status = t('chat.arcade.bsWaitingLayout', {
+      defaultValue: 'Waiting for the other fleet to be laid out.',
+    });
+  else if (st.sunkAll)
+    status = t('chat.arcade.bsAllDown', {
+      defaultValue: 'All ships down. Both fleets are being revealed and checked.',
+    });
+  else if (st.pending)
+    status =
+      st.pending === seat
+        ? t('chat.arcade.bsAnswering', { defaultValue: 'Answering…' })
+        : t('chat.arcade.bsWaitingAnswer', { defaultValue: 'Waiting for their answer.' });
+  else if (seat && st.turn === seat)
+    status = t('chat.arcade.bsYourShot', {
+      defaultValue: 'Your shot: pick a square in their waters.',
+    });
+  else
+    status = t('chat.arcade.statusWaiting', {
+      defaultValue: 'Waiting on {{who}}.',
+      who: chatGames()?.toMove(game) || t('chat.arcade.them', { defaultValue: 'them' }),
+    });
+  const markLabel = (mark: string) =>
+    mark === 'miss'
+      ? t('chat.arcade.bsMarkMiss', { defaultValue: 'miss' })
+      : mark === 'hit'
+        ? t('chat.arcade.bsMarkHit', { defaultValue: 'hit' })
+        : mark === 'sunk'
+          ? t('chat.arcade.bsMarkSunk', { defaultValue: 'sunk' })
+          : mark;
 
   return (
     <div className="chat-arc-board-wrap">
-      <div className="chat-bs-title">Their waters</div>
-      <div className="chat-bs-grid chat-bs-grid--foe" role="grid" aria-label="Their waters">
-        {Array.from({ length: BS_W * BS_H }, (_, t) => {
-          const at = myShots.indexOf(t);
+      <div className="chat-bs-title">
+        {t('chat.arcade.bsTheirWaters', { defaultValue: 'Their waters' })}
+      </div>
+      <div
+        className="chat-bs-grid chat-bs-grid--foe"
+        role="grid"
+        aria-label={t('chat.arcade.bsTheirWaters', { defaultValue: 'Their waters' })}
+      >
+        {Array.from({ length: BS_W * BS_H }, (_, sq) => {
+          const at = myShots.indexOf(sq);
           const mark = at >= 0 ? (myResults[at] ?? '') : '';
           const live = canFire && at < 0;
-          const fire = () => c.arc.move(game.id, `s:${cellName(t)}`);
+          const fire = () => c.arc.move(game.id, `s:${cellName(sq)}`);
           return (
             <div
-              key={t}
+              key={sq}
               className={`chat-bs-cell${mark === 'miss' ? ' chat-bs-cell--miss' : mark === 'hit' || mark === 'sunk' ? ' chat-bs-cell--hit' : ''}${live ? ' chat-bs-cell--fire' : ''}`}
-              title={cellName(t)}
+              title={cellName(sq)}
               {...(live
                 ? {
                     role: 'button',
                     tabIndex: 0,
-                    'aria-label': `Fire at ${cellName(t)}`,
+                    'aria-label': t('chat.arcade.bsFireAt', {
+                      defaultValue: 'Fire at {{cell}}',
+                      cell: cellName(sq),
+                    }),
                     onClick: fire,
                     onKeyDown: keyed(fire),
                   }
-                : { 'aria-label': `${cellName(t)}${mark ? `: ${mark}` : ''}` })}
+                : {
+                    'aria-label': mark ? `${cellName(sq)}: ${markLabel(mark)}` : cellName(sq),
+                  })}
             />
           );
         })}
       </div>
       <div className="chat-bs-title">
-        Your fleet
+        {t('chat.arcade.bsYourFleet', { defaultValue: 'Your fleet' })}
         {secret ? null : (
           <span className="chat-bs-lost">
             {' '}
-            (this browser no longer has your layout: it was stored locally)
+            {t('chat.arcade.bsLostLayout', {
+              defaultValue: '(this browser no longer has your layout: it was stored locally)',
+            })}
           </span>
         )}
       </div>
-      <div className="chat-bs-grid chat-bs-grid--own" role="grid" aria-label="Your fleet">
+      <div
+        className="chat-bs-grid chat-bs-grid--own"
+        role="grid"
+        aria-label={t('chat.arcade.bsYourFleet', { defaultValue: 'Your fleet' })}
+      >
         {Array.from({ length: BS_W * BS_H }, (_, o) => {
           const ship = ourBoard[o] !== '.';
           const shot = theirShots.includes(o);

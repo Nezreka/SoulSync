@@ -263,7 +263,8 @@ class TestSlashCommands:
     def test_wiring(self):
         slash = _react("-chat.slash.ts")
         for cmd in ("/play", "/skip", "/tune", "/topic", "/poll", "/pin", "/gif", "/shrug"):
-            assert "{ c: '" + cmd + "'" in slash, cmd
+            assert "c: '" + cmd + "'" in slash, cmd
+            assert "chat.slash." + cmd[1:] in slash, cmd
         # unknown commands are sent as text, not swallowed
         run = _PAGE_TSX[_PAGE_TSX.index("const runSlash = "):]
         assert "if (!slashNames.has(cmd)) return false;" in run[:200]

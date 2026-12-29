@@ -357,6 +357,7 @@ it('checklist links to a docker-side address point at this host instead', () => 
     `http://${window.location.hostname}:5030/shares`,
   );
   expect(browserHref('http://slskd.lan:5030/shares')).toBe('http://slskd.lan:5030/shares');
+  expect(browserHref('http://metasync:8790')).toBe(`http://${window.location.hostname}:8790/`);
 });
 
 it('the checklist asks again when the tab comes back, so a share made in slskd ticks on return', async () => {
@@ -396,4 +397,52 @@ it('the checklist asks again when the tab comes back, so a share made in slskd t
     await view.findByRole('button', { name: 'Share some music in slskd, done' }),
   ).toBeInTheDocument();
   expect(calls).toBe(2);
+});
+
+it('offers MetaSync once it answers next door, and does not look again within the hour', async () => {
+  window.localStorage.removeItem('soulsync-metasync-looked');
+  let asked: unknown[] = [];
+  let seen = false;
+  server.use(
+    http.get('*/api/onboarding/checklist', () =>
+      HttpResponse.json({
+        dismissed: false,
+        items: [
+          {
+            id: 'spotify',
+            title: 'Connect Spotify',
+            description: '',
+            action: 'Connect',
+            done: false,
+          },
+          ...(seen
+            ? [
+                {
+                  id: 'metasync',
+                  title: 'Connect MetaSync',
+                  description: '',
+                  action: 'Connect',
+                  done: false,
+                },
+              ]
+            : []),
+        ],
+      }),
+    ),
+    http.post('*/api/onboarding/discover', async ({ request }) => {
+      asked = [...asked, await request.json()];
+      seen = true;
+      return HttpResponse.json({ found: { metasync: 'http://metasync:8790' } });
+    }),
+  );
+  const first = render(<FinishSetupCard />);
+  expect(
+    await within(first.container).findByRole('button', { name: 'Mark Connect MetaSync done' }),
+  ).toBeInTheDocument();
+  expect(asked).toEqual([{ services: ['metasync'], remember: true }]);
+  first.unmount();
+  seen = false;
+  const second = render(<FinishSetupCard />);
+  await within(second.container).findByRole('button', { name: 'Mark Connect Spotify done' });
+  expect(asked).toHaveLength(1);
 });

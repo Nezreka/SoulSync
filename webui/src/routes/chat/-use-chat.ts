@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ChatMessage, ChatProtocolEvent } from './-chat.types';
 
 import { ChatFailure, chatApi, type ChatApi } from './-chat.api';
@@ -293,7 +295,10 @@ export function useChat(opts: UseChatOptions = {}) {
         if (alive)
           dispatch({
             type: 'statusFailed',
-            error: e instanceof Error ? e.message : 'Chat is unavailable right now.',
+            error:
+              e instanceof Error
+                ? e.message
+                : i18nT('chat.api.unavailable', { defaultValue: 'Chat is unavailable right now.' }),
           });
       }
     })();
@@ -351,13 +356,27 @@ export function useChat(opts: UseChatOptions = {}) {
         if (p.k === 'want.share' && addressedTo(p, self)) {
           playPing();
           if (store.get('chat_autoshare') === '1') {
-            toast(`⚡ Auto-accepting share for "${p.t || 'release'}" from @${from}…`, 'info');
+            toast(
+              i18nT('chat.logic.autoAcceptShare', {
+                defaultValue: '⚡ Auto-accepting share for "{{item}}" from @{{from}}…',
+                item: p.t || i18nT('chat.logic.release', { defaultValue: 'release' }),
+                from,
+              }),
+              'info',
+            );
             void acceptShareRef.current?.(from, p);
           } else {
             setIncomingShare({ from, p });
           }
         } else if (p.k === 'want.accept' && addressedTo(p, self)) {
-          toast(`🎉 @${from} accepted your share of "${p.t || 'wanted release'}"!`, 'success');
+          toast(
+            i18nT('chat.logic.shareAccepted', {
+              defaultValue: '🎉 @{{from}} accepted your share of "{{item}}"!',
+              from,
+              item: p.t || i18nT('chat.logic.wantedRelease', { defaultValue: 'wanted release' }),
+            }),
+            'success',
+          );
         }
       }
     },
@@ -424,7 +443,10 @@ export function useChat(opts: UseChatOptions = {}) {
     } catch (e) {
       dispatch({
         type: 'pollFailed',
-        error: e instanceof Error ? e.message : 'Chat is unavailable right now.',
+        error:
+          e instanceof Error
+            ? e.message
+            : i18nT('chat.api.unavailable', { defaultValue: 'Chat is unavailable right now.' }),
       });
     }
     await convos;
@@ -538,7 +560,10 @@ export function useChat(opts: UseChatOptions = {}) {
         dispatch({
           type: 'sendFailed',
           cid,
-          error: e instanceof ChatFailure ? e.message : 'Message not sent',
+          error:
+            e instanceof ChatFailure
+              ? e.message
+              : i18nT('chat.api.sendFailed', { defaultValue: 'Message not sent' }),
         });
         void text;
       }
@@ -679,7 +704,10 @@ export function useChat(opts: UseChatOptions = {}) {
     async (name: string, definition: unknown): Promise<string | null> => {
       const s = stateRef.current;
       const v = s.view;
-      if (v?.kind !== 'room' || !s.canSend) return 'Overlay templates can only be shared in a room';
+      if (v?.kind !== 'room' || !s.canSend)
+        return i18nT('chat.logic.overlayRoomOnly', {
+          defaultValue: 'Overlay templates can only be shared in a room',
+        });
       const chan = channelled ? s.channel : DEFAULT_CHANNEL;
       const plain = plainMode({
         isRoom: true,
@@ -688,7 +716,10 @@ export function useChat(opts: UseChatOptions = {}) {
         channel: chan,
         thread: s.thread?.id ?? null,
       });
-      if (plain) return 'Overlay templates can only be shared in SoulSync format';
+      if (plain)
+        return i18nT('chat.logic.overlayFormatOnly', {
+          defaultValue: 'Overlay templates can only be shared in SoulSync format',
+        });
       const payload = buildRoomPayload({
         text: '',
         room: v.room,
@@ -705,7 +736,11 @@ export function useChat(opts: UseChatOptions = {}) {
       try {
         await api.send(payload);
       } catch (e) {
-        return e instanceof Error && e.message ? e.message : 'Could not share that template';
+        return e instanceof Error && e.message
+          ? e.message
+          : i18nT('chat.logic.overlayShareFailed', {
+              defaultValue: 'Could not share that template',
+            });
       }
       atBottomRef.current = true;
       void refresh();
@@ -807,14 +842,22 @@ export function useChat(opts: UseChatOptions = {}) {
         }
       }
       if (!files.length) {
-        toast('That share offer named no files', 'error');
+        toast(
+          i18nT('chat.logic.shareNoFiles', { defaultValue: 'That share offer named no files' }),
+          'error',
+        );
         return false;
       }
       try {
         const res = await api.downloadFrom(from, files);
         const n = res.queued || files.length;
         toast(
-          `📥 Queued ${n} track${n === 1 ? '' : 's'} from @${from}, check Downloads!`,
+          i18nT('chat.logic.queuedTracks', {
+            count: n,
+            from,
+            defaultValue_one: '📥 Queued {{count}} track from @{{from}}, check Downloads!',
+            defaultValue_other: '📥 Queued {{count}} tracks from @{{from}}, check Downloads!',
+          }),
           'success',
         );
         void sendProtocol({
@@ -825,7 +868,14 @@ export function useChat(opts: UseChatOptions = {}) {
         });
         return true;
       } catch (e) {
-        toast(e instanceof Error ? e.message : 'Could not queue shared download', 'error');
+        toast(
+          e instanceof Error
+            ? e.message
+            : i18nT('chat.api.downloadFromFailed', {
+                defaultValue: 'Could not queue shared download',
+              }),
+          'error',
+        );
         return false;
       }
     },
@@ -851,7 +901,10 @@ export function useChat(opts: UseChatOptions = {}) {
           type: 'searchResults',
           q,
           results: [],
-          error: e instanceof Error ? e.message : 'Search failed.',
+          error:
+            e instanceof Error
+              ? e.message
+              : i18nT('chat.api.searchFailed', { defaultValue: 'Search failed.' }),
         });
       }
     },

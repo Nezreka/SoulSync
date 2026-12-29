@@ -6,6 +6,7 @@
  * the fold: whose seat, whose move, what the lobby shows, wagers, keeping in
  * step.
  */
+import { t as i18nT } from '@/i18n';
 
 export interface ArcGame {
   id: string;
@@ -67,11 +68,21 @@ export function chatGames(): ChatGamesModule | null {
 export const EMPTY_ARC: ArcState = { games: {}, order: [] };
 
 export const VARIANT_NAME: Record<string, string> = {
-  chess: 'Chess',
-  connect4: 'Connect 4',
-  battleship: 'Battleship',
-  othello: 'Othello',
-  gomoku: 'Gomoku',
+  get chess() {
+    return i18nT('chat.arcade.variantChess', { defaultValue: 'Chess' });
+  },
+  get connect4() {
+    return i18nT('chat.arcade.variantConnect4', { defaultValue: 'Connect 4' });
+  },
+  get battleship() {
+    return i18nT('chat.arcade.variantBattleship', { defaultValue: 'Battleship' });
+  },
+  get othello() {
+    return i18nT('chat.arcade.variantOthello', { defaultValue: 'Othello' });
+  },
+  get gomoku() {
+    return i18nT('chat.arcade.variantGomoku', { defaultValue: 'Gomoku' });
+  },
 };
 
 /** a moderator's game-kill erases the game from the fold, everywhere */
@@ -160,16 +171,35 @@ export function cardBadge(
   g: ArcGame,
   self: string,
 ): { text: string; kind: string } | null {
-  if (g.status === 'over')
-    return { text: `${g.result ? `${g.result} · ` : ''}${g.reason || 'finished'}`, kind: 'done' };
+  if (g.status === 'over') {
+    const reason = g.reason || i18nT('chat.arcade.badgeFinished', { defaultValue: 'finished' });
+    return { text: `${g.result ? `${g.result} · ` : ''}${reason}`, kind: 'done' };
+  }
   if (g.status === 'open') {
     return g.expired
-      ? { text: 'nobody joined: this table has gone cold', kind: 'stale' }
-      : { text: 'waiting for an opponent', kind: 'open' };
+      ? {
+          text: i18nT('chat.arcade.badgeCold', {
+            defaultValue: 'nobody joined: this table has gone cold',
+          }),
+          kind: 'stale',
+        }
+      : {
+          text: i18nT('chat.arcade.badgeOpen', { defaultValue: 'waiting for an opponent' }),
+          kind: 'open',
+        };
   }
-  if (isMyMove(cg, g, self)) return { text: 'your move', kind: 'you' };
-  if (g.stale) return { text: 'idle 24h · seat claimable', kind: 'stale' };
-  if (g.desync) return { text: 'positions disagreed', kind: 'bad' };
+  if (isMyMove(cg, g, self))
+    return { text: i18nT('chat.arcade.badgeYourMove', { defaultValue: 'your move' }), kind: 'you' };
+  if (g.stale)
+    return {
+      text: i18nT('chat.arcade.badgeIdle', { defaultValue: 'idle 24h · seat claimable' }),
+      kind: 'stale',
+    };
+  if (g.desync)
+    return {
+      text: i18nT('chat.arcade.badgeDesync', { defaultValue: 'positions disagreed' }),
+      kind: 'bad',
+    };
   return null;
 }
 
@@ -287,12 +317,25 @@ export function ackLine(
   if (!opp || isMyMove(cg, g, self)) return null;
   const myPly = g.ply - 1;
   if (myPly < 0) return null;
-  if ((g.ack[opp] ?? -1) >= myPly) return { seen: true, text: `✓ ${opp} has seen your move` };
+  if ((g.ack[opp] ?? -1) >= myPly)
+    return {
+      seen: true,
+      text: i18nT('chat.arcade.ackSeen', {
+        defaultValue: '✓ {{name}} has seen your move',
+        name: opp,
+      }),
+    };
   const mins = Math.floor((nowMs - g.lastAt) / 60_000);
   const ago = mins >= 120 ? `${Math.floor(mins / 60)}h` : `${mins}m`;
   return {
     seen: false,
-    text: `◌ not acknowledged yet${mins >= 5 ? ` · ${ago}: asking the room where the game is` : ''}`,
+    text:
+      mins >= 5
+        ? i18nT('chat.arcade.ackWaitingAsking', {
+            defaultValue: '◌ not acknowledged yet · {{ago}}: asking the room where the game is',
+            ago,
+          })
+        : i18nT('chat.arcade.ackWaiting', { defaultValue: '◌ not acknowledged yet' }),
   };
 }
 
@@ -319,5 +362,10 @@ export function carriersOf(
   );
 }
 
-export const ELO_NOTE =
-  'finished games in this room, folded the same way on every client: everyone starts at 1200. Games this client joined mid-way are not rated: their seats were deduced, not observed.';
+/** the line printed after "Elo from" in the room ladder */
+export function eloNote(): string {
+  return i18nT('chat.arcade.eloNote', {
+    defaultValue:
+      'finished games in this room, folded the same way on every client: everyone starts at 1200. Games this client joined mid-way are not rated: their seats were deduced, not observed.',
+  });
+}

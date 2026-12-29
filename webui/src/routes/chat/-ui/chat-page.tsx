@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { ChatLinkPreview, ChatMediaApi } from '../-chat.api';
@@ -145,11 +146,13 @@ const ARC_BOARDS: Record<string, BoardFor> = {
   battleship: BattleshipBoard,
 };
 
-const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
-  ['friends', '⭐', 'Friends'],
-  ['blocked', '🚫', 'Blocklist'],
-  ['bookmarks', '📚', 'Bookmarks'],
-];
+function socialNav(): readonly [SocialTab, string, string][] {
+  return [
+    ['friends', '⭐', i18nT('chat.page.friendsTab', { defaultValue: 'Friends' })],
+    ['blocked', '🚫', i18nT('chat.page.blocklistTab', { defaultValue: 'Blocklist' })],
+    ['bookmarks', '📚', i18nT('chat.page.bookmarksTab', { defaultValue: 'Bookmarks' })],
+  ];
+}
 
 /**
  * The routed page. Its root carries #chat-page: chat.js's section left
@@ -198,6 +201,7 @@ export function ChatView(props: {
     dismissShare,
     onFresh,
   } = useChat(props.options);
+  const { t } = useTranslation();
   // a direct share we're about to offer (from someone's wanted card)
   const [offer, setOffer] = useState<ShareOffer | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
@@ -440,7 +444,12 @@ export function ChatView(props: {
             x: text.slice(0, 140),
           })
           .then((ok) =>
-            toast(ok ? '📌 Pinned for the room' : 'Not pinned', ok ? 'success' : 'error'),
+            toast(
+              ok
+                ? t('chat.page.pinnedToast', { defaultValue: '📌 Pinned for the room' })
+                : t('chat.page.pinnedFail', { defaultValue: 'Not pinned' }),
+              ok ? 'success' : 'error',
+            ),
           );
       },
       onHide: (m) => {
@@ -451,7 +460,12 @@ export function ChatView(props: {
             ts: String(m.timestamp ?? ''),
           })
           .then((ok) =>
-            toast(ok ? '🚫 Hidden for the room' : 'Not hidden', ok ? 'success' : 'error'),
+            toast(
+              ok
+                ? t('chat.page.hiddenToast', { defaultValue: '🚫 Hidden for the room' })
+                : t('chat.page.hiddenFail', { defaultValue: 'Not hidden' }),
+              ok ? 'success' : 'error',
+            ),
           );
       },
       onUnhide: (m) =>
@@ -463,7 +477,7 @@ export function ChatView(props: {
       onReveal: (key) => setRevealed((r) => new Set(r).add(key)),
       onHaveWanted: (user, title, artist) => {
         if (!user || user === 'you' || user === selfName) {
-          toast('This is your own wanted card!');
+          toast(t('chat.page.ownWantedCard', { defaultValue: 'This is your own wanted card!' }));
           return;
         }
         // the DM opens with the reply ready to send, as on chat.js
@@ -472,23 +486,42 @@ export function ChatView(props: {
           `Hey @${user}! I saw your request for "${title}" by ${artist}, I have this in my library! Feel free to browse my shares or let me know if you want me to send it over.`,
         );
         actions.openPm(user);
-        toast(`Switched to a DM with @${user}, message ready to send`);
+        toast(
+          t('chat.page.dmReadyToast', {
+            defaultValue: 'Switched to a DM with @{{user}}, message ready to send',
+            user,
+          }),
+        );
       },
       onShareWanted: (card) => {
         // chat.js _onShareWanted's checks, in its order
         if (!card.requester || card.requester === 'you' || card.requester === selfName) {
-          toast('This is your own wanted card!');
+          toast(t('chat.page.ownWantedCard', { defaultValue: 'This is your own wanted card!' }));
           return;
         }
         if (!isRoom) {
-          toast('⚡ Direct sharing is only available in SoulSync rooms.', 'warning');
+          toast(
+            t('chat.page.shareNeedsRoom', {
+              defaultValue: '⚡ Direct sharing is only available in SoulSync rooms.',
+            }),
+            'warning',
+          );
           return;
         }
         if (!state.canSend) {
-          toast('Sending is disabled for this profile', 'warning');
+          toast(
+            t('chat.page.sendingDisabled', {
+              defaultValue: 'Sending is disabled for this profile',
+            }),
+            'warning',
+          );
           return;
         }
-        toast('Looking up matching files in your library…');
+        toast(
+          t('chat.page.lookingUpFiles', {
+            defaultValue: 'Looking up matching files in your library…',
+          }),
+        );
         shareApi
           .resolveShare({
             title: card.title,
@@ -500,13 +533,23 @@ export function ChatView(props: {
             const o = offerFrom(card, d);
             if (!o)
               toast(
-                `No matching files found in your library for "${card.title || 'release'}"`,
+                t('chat.page.noMatchingFiles', {
+                  defaultValue: 'No matching files found in your library for "{{title}}"',
+                  title: card.title || 'release',
+                }),
                 'warning',
               );
             else setOffer(o);
           })
           .catch((e: unknown) =>
-            toast(e instanceof Error ? e.message : 'Could not resolve library files', 'error'),
+            toast(
+              e instanceof Error
+                ? e.message
+                : t('chat.page.resolveFilesFailed', {
+                    defaultValue: 'Could not resolve library files',
+                  }),
+              'error',
+            ),
           );
       },
       onJumpReply: (u, x) => {
@@ -590,12 +633,18 @@ export function ChatView(props: {
   // cards ride the envelope: a room, sending allowed, not plain text
   const cardsOk = isRoom && state.canSend && !plain;
   const cardsOnly = (what: string) => {
-    toast(`${what} can only be posted in SoulSync rooms.`, 'warning');
+    toast(
+      t('chat.page.cardsOnlyWarning', {
+        defaultValue: '{{what}} can only be posted in SoulSync rooms.',
+        what,
+      }),
+      'warning',
+    );
   };
 
   const shareNowPlaying = async () => {
     if (!cardsOk) {
-      cardsOnly('🎵 Now Playing cards');
+      cardsOnly(t('chat.page.nowPlayingCards', { defaultValue: '🎵 Now Playing cards' }));
       return;
     }
     const w = window as unknown as {
@@ -609,31 +658,42 @@ export function ChatView(props: {
     const audio = document.getElementById('audio-player') as HTMLAudioElement | null;
     const np = nowPlayingMeta(cur, audio?.duration);
     if (!np) {
-      toast('🎵 Nothing is playing in SoulSync. Start a track first!', 'info');
+      toast(
+        t('chat.page.nothingPlayingStart', {
+          defaultValue: '🎵 Nothing is playing in SoulSync. Start a track first!',
+        }),
+        'info',
+      );
       return;
     }
     if (!np.img) np.img = sidebarArt();
     if (!np.img) await probeArt(np, shareApi);
     if (actions.sendCard(nowPlayingText(np), { np: { ...np } })) {
-      toast('🎵 Shared Now Playing to chat!', 'success');
+      toast(
+        t('chat.page.nowPlayingShared', { defaultValue: '🎵 Shared Now Playing to chat!' }),
+        'success',
+      );
     } else {
-      cardsOnly('🎵 Now Playing cards');
+      cardsOnly(t('chat.page.nowPlayingCards', { defaultValue: '🎵 Now Playing cards' }));
     }
   };
 
   const postWanted = (item: WantedItem): boolean => {
     const card = wantedCard(item);
     if (!actions.sendCard(card.text, { want: card.want })) {
-      cardsOnly('🔍 Wanted cards');
+      cardsOnly(t('chat.page.wantedCards', { defaultValue: '🔍 Wanted cards' }));
       return false;
     }
-    toast('⭐ Posted Wanted card to chat!', 'success');
+    toast(
+      t('chat.page.wantedPosted', { defaultValue: '⭐ Posted Wanted card to chat!' }),
+      'success',
+    );
     return true;
   };
 
   const openWanted = (query = '') => {
     if (!cardsOk) {
-      cardsOnly('🔍 Wanted cards');
+      cardsOnly(t('chat.page.wantedCards', { defaultValue: '🔍 Wanted cards' }));
       return;
     }
     setWanted({ q: query });
@@ -666,7 +726,8 @@ export function ChatView(props: {
         return true;
       case 'browse':
         if (arg) setBrowseUser(arg.replace(/^@/, ''));
-        else toast('Say whose: /browse <user>', 'info');
+        else
+          toast(t('chat.page.browseSayWho', { defaultValue: 'Say whose: /browse <user>' }), 'info');
         return true;
       case 'upload':
         composer.current?.openPanel('attach');
@@ -674,21 +735,34 @@ export function ChatView(props: {
       case 'play':
         if (!arg) {
           jb.setOpen(true);
-          toast('Say what: /play <song or link>', 'info');
+          toast(
+            t('chat.page.playSayWhat', { defaultValue: 'Say what: /play <song or link>' }),
+            'info',
+          );
           return true;
         }
         void jb.resolve(arg).then(
           (r) => {
             const first = (r.results ?? []).find((x) => x?.id);
             if (first) void jb.pick(first);
-            else toast(r.error || 'Nothing found for that', 'error');
+            else
+              toast(
+                r.error || t('chat.page.nothingFound', { defaultValue: 'Nothing found for that' }),
+                'error',
+              );
           },
-          (e: unknown) => toast(e instanceof Error ? e.message : 'Nothing found for that', 'error'),
+          (e: unknown) =>
+            toast(
+              e instanceof Error
+                ? e.message
+                : t('chat.page.nothingFound', { defaultValue: 'Nothing found for that' }),
+              'error',
+            ),
         );
         return true;
       case 'skip':
         if (jb.view.now) jb.skip(jb.view.now.id);
-        else toast('Nothing is playing', 'info');
+        else toast(t('chat.page.nothingPlaying', { defaultValue: 'Nothing is playing' }), 'info');
         return true;
       case 'tune':
         jb.tuneToggle();
@@ -709,7 +783,11 @@ export function ChatView(props: {
           .sendProtocol({ k: 'topic.set', t: arg })
           .then((ok) =>
             toast(
-              !ok ? 'The topic was not set' : arg ? 'Topic set' : 'Topic cleared',
+              !ok
+                ? t('chat.page.topicNotSet', { defaultValue: 'The topic was not set' })
+                : arg
+                  ? t('chat.page.topicSet', { defaultValue: 'Topic set' })
+                  : t('chat.page.topicCleared', { defaultValue: 'Topic cleared' }),
               ok ? 'success' : 'error',
             ),
           );
@@ -724,7 +802,7 @@ export function ChatView(props: {
         // the newest line in what you're looking at (this channel or thread)
         const last = [...view.shown].reverse().find((m) => m.username && !m._pending && !m._failed);
         if (!last) {
-          toast('Nothing to pin yet', 'info');
+          toast(t('chat.page.nothingToPin', { defaultValue: 'Nothing to pin yet' }), 'info');
           return true;
         }
         handlers.onPin?.(
@@ -739,15 +817,26 @@ export function ChatView(props: {
   };
 
   const placeholder = !state.view
-    ? 'Message'
+    ? t('chat.page.placeholderMessage', { defaultValue: 'Message' })
     : state.view.kind === 'pm'
-      ? `Message ${state.view.user}`
+      ? t('chat.page.placeholderPm', {
+          defaultValue: 'Message {{user}}',
+          user: state.view.user,
+        })
       : state.thread
-        ? `Reply in ${state.thread.name || 'thread'}`
-        : `Message #${channelled ? state.channel : room}`;
+        ? t('chat.page.placeholderReply', {
+            defaultValue: 'Reply in {{name}}',
+            name: state.thread.name || t('chat.page.thread', { defaultValue: 'thread' }),
+          })
+        : t('chat.page.placeholderChannel', {
+            defaultValue: 'Message #{{channel}}',
+            channel: channelled ? state.channel : room,
+          });
   const disabledReason = state.problem
     ? state.problem
-    : 'Read-only, chat sending is admin-only on this server';
+    : t('chat.page.readOnlyReason', {
+        defaultValue: 'Read-only, chat sending is admin-only on this server',
+      });
 
   const rooms = state.rooms.length
     ? state.rooms
@@ -770,22 +859,33 @@ export function ChatView(props: {
   const closeDm = (user: string) => {
     saveHidden(withDm(hiddenDms, user, true));
     if (pmUser === user) actions.openRoom(room || state.home);
-    toast('Conversation closed', 'info');
+    toast(t('chat.page.conversationClosed', { defaultValue: 'Conversation closed' }), 'info');
   };
 
   const leave = async (name: string) => {
     const yes = await (window.showConfirmDialog?.({
-      title: 'Leave Room',
-      message: `Leave # ${name}? You can rejoin any time from Browse rooms.`,
-      confirmText: 'Leave',
+      title: t('chat.page.leaveRoomTitle', { defaultValue: 'Leave Room' }),
+      message: t('chat.page.leaveRoomMessage', {
+        defaultValue: 'Leave # {{name}}? You can rejoin any time from Browse rooms.',
+        name,
+      }),
+      confirmText: t('chat.page.leaveButton', { defaultValue: 'Leave' }),
       destructive: false,
-    }) ?? Promise.resolve(window.confirm(`Leave # ${name}?`)));
+    }) ??
+      Promise.resolve(
+        window.confirm(t('chat.page.leaveConfirm', { defaultValue: 'Leave # {{name}}?', name })),
+      ));
     if (!yes) return;
     try {
       await actions.leaveRoom(name);
-      toast(`Left # ${name}`, 'success');
+      toast(t('chat.page.leftRoom', { defaultValue: 'Left # {{name}}', name }), 'success');
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not leave', 'error');
+      toast(
+        e instanceof Error
+          ? e.message
+          : t('chat.page.leaveFailed', { defaultValue: 'Could not leave' }),
+        'error',
+      );
     }
   };
   const usersShown = useMemo(() => {
@@ -801,7 +901,7 @@ export function ChatView(props: {
     return (
       <div className={`page-shell chat-page-container ${styles.page}`}>
         <div className={styles.problem} role="alert">
-          <b>Chat isn't available</b>
+          <b>{t('chat.page.unavailableTitle', { defaultValue: "Chat isn't available" })}</b>
           <span>{state.statusError}</span>
         </div>
       </div>
@@ -811,8 +911,13 @@ export function ChatView(props: {
     return (
       <div className={`page-shell chat-page-container ${styles.page}`}>
         <div className={styles.problem}>
-          <b>Chat needs Soulseek</b>
-          <span>Set up slskd in Settings to chat in Soulseek rooms and send private messages.</span>
+          <b>{t('chat.page.needsSoulseekTitle', { defaultValue: 'Chat needs Soulseek' })}</b>
+          <span>
+            {t('chat.page.needsSoulseekBody', {
+              defaultValue:
+                'Set up slskd in Settings to chat in Soulseek rooms and send private messages.',
+            })}
+          </span>
         </div>
       </div>
     );
@@ -823,7 +928,14 @@ export function ChatView(props: {
       key={n}
       type="button"
       className={`chat-user${extra}${friends.has(n) ? ' chat-user--friend' : ''}`}
-      title={tunedNames.has(n) ? `${n}: listening to the room jukebox` : n}
+      title={
+        tunedNames.has(n)
+          ? t('chat.page.userTunedTitle', {
+              defaultValue: '{{name}}: listening to the room jukebox',
+              name: n,
+            })
+          : n
+      }
       onClick={() => setCardUser(n)}
     >
       {/* chat.js's member row: a face (its preset avatar, else initials)
@@ -843,14 +955,19 @@ export function ChatView(props: {
           {n}
           <DevBadge name={n} mod="inline" />
           {friends.has(n) ? (
-            <span className="chat-user-friend-star" title="Friend">
+            <span
+              className="chat-user-friend-star"
+              title={t('chat.page.friend', { defaultValue: 'Friend' })}
+            >
               ⭐
             </span>
           ) : null}
         </span>
         {/* the shared jukebox is what the room is doing together */}
         {tunedNames.has(n) ? (
-          <span className="chat-user-act chat-user-tuned">♫ Listening to the jukebox</span>
+          <span className="chat-user-act chat-user-tuned">
+            {t('chat.page.listeningJukebox', { defaultValue: '♫ Listening to the jukebox' })}
+          </span>
         ) : null}
       </span>
     </button>
@@ -883,8 +1000,14 @@ export function ChatView(props: {
               .then((ok) => {
                 toast(
                   ok
-                    ? `⚡ Sent share offer for "${offer.title}" to @${offer.to}!`
-                    : 'Could not send share offer',
+                    ? t('chat.page.shareOfferSent', {
+                        defaultValue: '⚡ Sent share offer for "{{title}}" to @{{user}}!',
+                        title: offer.title,
+                        user: offer.to,
+                      })
+                    : t('chat.page.shareOfferFailed', {
+                        defaultValue: 'Could not send share offer',
+                      }),
                   ok ? 'success' : 'error',
                 );
                 if (ok) setOffer(null);
@@ -940,7 +1063,13 @@ export function ChatView(props: {
               ? (n, v) => {
                   setCardUser(null);
                   void arc.newGame('w', v, false, n);
-                  toast(`Challenge sent: ${n} is the only one who can join`, 'success');
+                  toast(
+                    t('chat.page.challengeSent', {
+                      defaultValue: 'Challenge sent: {{name}} is the only one who can join',
+                      name: n,
+                    }),
+                    'success',
+                  );
                 }
               : undefined
           }
@@ -1026,9 +1155,11 @@ export function ChatView(props: {
             >
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
-            Chat
+            {t('chat.page.titleChat', { defaultValue: 'Chat' })}
           </h2>
-          <p className="tools-page-subtitle">Soulseek rooms &amp; private messages</p>
+          <p className="tools-page-subtitle">
+            {t('chat.page.subtitleChat', { defaultValue: 'Soulseek rooms & private messages' })}
+          </p>
         </div>
         {isRoom ? (
           <JukeboxBar
@@ -1058,7 +1189,12 @@ export function ChatView(props: {
             setOverlayPicker(false);
             void actions
               .sendOverlay(name, definition)
-              .then((why) => toast(why ?? `Shared "${name}"`, why ? 'error' : 'success'));
+              .then((why) =>
+                toast(
+                  why ?? t('chat.page.sharedItem', { defaultValue: 'Shared "{{name}}"', name }),
+                  why ? 'error' : 'success',
+                ),
+              );
           }}
         />
       ) : null}
@@ -1066,7 +1202,10 @@ export function ChatView(props: {
         <JukeboxSearch jb={jb} initial={jbxPicker} onClose={() => setJbxPicker(null)} />
       ) : null}
       <div className="chat-shell">
-        <nav className="chat-guilds" aria-label="Rooms">
+        <nav
+          className="chat-guilds"
+          aria-label={t('chat.page.roomsAria', { defaultValue: 'Rooms' })}
+        >
           {rooms.map((r) => {
             const on = state.view?.kind === 'room' && state.view.room === r.name;
             return (
@@ -1094,8 +1233,14 @@ export function ChatView(props: {
                   <button
                     type="button"
                     className="chat-guild-leave"
-                    title={`Leave ${r.name}`}
-                    aria-label={`Leave ${r.name}`}
+                    title={t('chat.page.leaveRoomAria', {
+                      defaultValue: 'Leave {{name}}',
+                      name: r.name,
+                    })}
+                    aria-label={t('chat.page.leaveRoomAria', {
+                      defaultValue: 'Leave {{name}}',
+                      name: r.name,
+                    })}
                     onClick={() => void leave(r.name)}
                   >
                     ×
@@ -1108,12 +1253,26 @@ export function ChatView(props: {
           <button
             type="button"
             className={`chat-guild${state.view?.kind === 'pm' ? ' chat-guild--on' : ''}`}
-            title="Direct messages"
-            aria-label={pmCount ? `Direct messages, ${pmCount} unread` : 'Direct messages'}
+            title={t('chat.page.directMessages', { defaultValue: 'Direct messages' })}
+            aria-label={
+              pmCount
+                ? t('chat.page.dmUnread', {
+                    defaultValue: 'Direct messages, {{count}} unread',
+                    defaultValue_one: 'Direct messages, {{count}} unread',
+                    count: pmCount,
+                  })
+                : t('chat.page.directMessages', { defaultValue: 'Direct messages' })
+            }
             onClick={() => {
               const first = convos.list[0];
               if (first) actions.openPm(first.username);
-              else toast('No conversations yet. Message someone from their card.', 'info');
+              else
+                toast(
+                  t('chat.page.dmEmptyToast', {
+                    defaultValue: 'No conversations yet. Message someone from their card.',
+                  }),
+                  'info',
+                );
             }}
           >
             ✉
@@ -1125,8 +1284,10 @@ export function ChatView(props: {
             <button
               type="button"
               className="chat-guild chat-guild--add"
-              title="Browse Soulseek rooms"
-              aria-label="Browse Soulseek rooms"
+              title={t('chat.page.browseRoomsTitle', { defaultValue: 'Browse Soulseek rooms' })}
+              aria-label={t('chat.page.browseRoomsTitle', {
+                defaultValue: 'Browse Soulseek rooms',
+              })}
               onClick={() => setRoomsOpen(true)}
             >
               +
@@ -1137,7 +1298,9 @@ export function ChatView(props: {
         <aside className="chat-side">
           <div className="chat-side-head">
             <span className="chat-side-head-name">
-              {state.view?.kind === 'pm' ? 'Direct Messages' : room || state.home || 'SoulSync'}
+              {state.view?.kind === 'pm'
+                ? t('chat.page.directMessagesTitle', { defaultValue: 'Direct Messages' })
+                : room || state.home || 'SoulSync'}
             </span>
           </div>
           <div className="chat-side-scroll">
@@ -1178,7 +1341,14 @@ export function ChatView(props: {
                                   <span className="chat-chan-hash">#</span>
                                   <span className="chat-chan-name">{ch.name}</span>
                                   {n ? (
-                                    <span className="chat-chan-unread" aria-label={`${n} unread`}>
+                                    <span
+                                      className="chat-chan-unread"
+                                      aria-label={t('chat.page.unreadBadge', {
+                                        defaultValue: '{{count}} unread',
+                                        defaultValue_one: '{{count}} unread',
+                                        count: n,
+                                      })}
+                                    >
                                       {n > 99 ? '99+' : n}
                                     </span>
                                   ) : null}
@@ -1187,11 +1357,28 @@ export function ChatView(props: {
                                   type="button"
                                   className={`chat-chan-mute ${styles.chanMute}${quiet ? ` ${styles.chanMuteOn}` : ''}`}
                                   aria-pressed={quiet}
-                                  aria-label={quiet ? `Unmute #${ch.slug}` : `Mute #${ch.slug}`}
+                                  aria-label={
+                                    quiet
+                                      ? t('chat.page.unmuteChannel', {
+                                          defaultValue: 'Unmute #{{channel}}',
+                                          channel: ch.slug,
+                                        })
+                                      : t('chat.page.muteChannel', {
+                                          defaultValue: 'Mute #{{channel}}',
+                                          channel: ch.slug,
+                                        })
+                                  }
                                   title={
                                     quiet
-                                      ? `Unmute #${ch.slug}`
-                                      : `Mute #${ch.slug}: no unread badge, mentions still ping`
+                                      ? t('chat.page.unmuteChannel', {
+                                          defaultValue: 'Unmute #{{channel}}',
+                                          channel: ch.slug,
+                                        })
+                                      : t('chat.page.muteChannelTitle', {
+                                          defaultValue:
+                                            'Mute #{{channel}}: no unread badge, mentions still ping',
+                                          channel: ch.slug,
+                                        })
                                   }
                                   onClick={() => {
                                     const next = toggleInList(mutedChans, ch.slug, false).list;
@@ -1235,14 +1422,17 @@ export function ChatView(props: {
               </div>
             ) : null}
             <div className={`chat-social-nav-group ${styles.socialNav}`}>
-              {SOCIAL_NAV.map(([tab, icon, label]) => {
+              {socialNav().map(([tab, icon, label]) => {
                 const n = socialCounts[tab];
                 return (
                   <button
                     key={tab}
                     type="button"
                     className={`chat-social-nav-btn ${styles.socialNavBtn}`}
-                    title={`Open ${label}`}
+                    title={t('chat.page.openSection', {
+                      defaultValue: 'Open {{name}}',
+                      name: label,
+                    })}
                     onClick={() => setSocial(tab)}
                   >
                     <span className="chat-social-nav-icon">{icon}</span>
@@ -1253,7 +1443,9 @@ export function ChatView(props: {
               })}
             </div>
             <div className="chat-side-label-row">
-              <div className="chat-side-label">Direct Messages</div>
+              <div className="chat-side-label">
+                {t('chat.page.directMessagesTitle', { defaultValue: 'Direct Messages' })}
+              </div>
             </div>
             <div className="chat-side-list">
               {convos.list.length ? (
@@ -1272,13 +1464,23 @@ export function ChatView(props: {
                         onClick={() => actions.openPm(c.username)}
                       >
                         {c.username}
-                        {dot ? <span className="chat-side-dot" aria-label="unread" /> : null}
+                        {dot ? (
+                          <span
+                            className="chat-side-dot"
+                            aria-label={t('chat.page.unreadDot', { defaultValue: 'unread' })}
+                          />
+                        ) : null}
                       </button>
                       <button
                         type="button"
                         className="chat-side-convo-close"
-                        title="Close conversation"
-                        aria-label={`Close conversation with ${c.username}`}
+                        title={t('chat.page.closeConversation', {
+                          defaultValue: 'Close conversation',
+                        })}
+                        aria-label={t('chat.page.closeConversationWith', {
+                          defaultValue: 'Close conversation with {{name}}',
+                          name: c.username,
+                        })}
                         onClick={() => closeDm(c.username)}
                       >
                         ×
@@ -1287,7 +1489,9 @@ export function ChatView(props: {
                   );
                 })
               ) : (
-                <div className="chat-side-none">No conversations</div>
+                <div className="chat-side-none">
+                  {t('chat.page.noConversations', { defaultValue: 'No conversations' })}
+                </div>
               )}
             </div>
           </div>
@@ -1299,19 +1503,25 @@ export function ChatView(props: {
               {avatars[selfName] ? (
                 <img src={`/static/avatar/${avatars[selfName]}.png`} alt="" loading="lazy" />
               ) : (
-                initials(selfName || 'You')
+                initials(selfName || t('chat.page.you', { defaultValue: 'You' }))
               )}
             </div>
             <div className="chat-userpanel-main">
-              <div className="chat-userpanel-name">{selfName || 'You'}</div>
-              <div className="chat-userpanel-sub">{state.canSend ? 'Online' : 'Read-only'}</div>
+              <div className="chat-userpanel-name">
+                {selfName || t('chat.page.you', { defaultValue: 'You' })}
+              </div>
+              <div className="chat-userpanel-sub">
+                {state.canSend
+                  ? t('chat.page.online', { defaultValue: 'Online' })
+                  : t('chat.page.readOnly', { defaultValue: 'Read-only' })}
+              </div>
             </div>
             {state.status?.is_admin ? (
               <button
                 type="button"
                 className="chat-userpanel-btn"
-                title="Chat settings"
-                aria-label="Chat settings"
+                title={t('chat.page.chatSettings', { defaultValue: 'Chat settings' })}
+                aria-label={t('chat.page.chatSettings', { defaultValue: 'Chat settings' })}
                 onClick={() => setSettingsOpen(true)}
               >
                 ⚙
@@ -1320,8 +1530,10 @@ export function ChatView(props: {
             <button
               type="button"
               className="chat-userpanel-btn"
-              title="Social & Lists (Friends, Blocklist, Bookmarks)"
-              aria-label="Social & Lists"
+              title={t('chat.page.socialListsTitle', {
+                defaultValue: 'Social & Lists (Friends, Blocklist, Bookmarks)',
+              })}
+              aria-label={t('chat.page.socialListsAria', { defaultValue: 'Social & Lists' })}
               onClick={() => setSocial('friends')}
             >
               👥
@@ -1341,28 +1553,37 @@ export function ChatView(props: {
                       {state.view.user}
                       <DevBadge name={state.view.user} />
                       {friends.has(state.view.user) ? (
-                        <span className="chat-friend-badge" title="Friend">
-                          ⭐ Friend
+                        <span
+                          className="chat-friend-badge"
+                          title={t('chat.page.friend', { defaultValue: 'Friend' })}
+                        >
+                          {t('chat.page.friendBadge', { defaultValue: '⭐ Friend' })}
                         </span>
                       ) : null}
                     </span>
-                    <span className="chat-head-sub">private message</span>
+                    <span className="chat-head-sub">
+                      {t('chat.page.privateMessage', { defaultValue: 'private message' })}
+                    </span>
                     <div className={`chat-head-actions ${styles.headActions}`}>
                       <button
                         type="button"
                         className="chat-filter-btn"
-                        title="Browse their files"
+                        title={t('chat.page.browseTheirFiles', {
+                          defaultValue: 'Browse their files',
+                        })}
                         onClick={() => state.view?.kind === 'pm' && setBrowseUser(state.view.user)}
                       >
-                        📁 Browse Files
+                        {t('chat.page.browseFiles', { defaultValue: '📁 Browse Files' })}
                       </button>
                       <button
                         type="button"
                         className="chat-head-close-pm"
-                        title="Close this conversation"
+                        title={t('chat.page.closeThisConversation', {
+                          defaultValue: 'Close this conversation',
+                        })}
                         onClick={() => state.view?.kind === 'pm' && closeDm(state.view.user)}
                       >
-                        ✕ Close Chat
+                        {t('chat.page.closeChat', { defaultValue: '✕ Close Chat' })}
                       </button>
                     </div>
                   </>
@@ -1371,13 +1592,23 @@ export function ChatView(props: {
                     <button
                       type="button"
                       className="chat-thread-back"
-                      title={`Back to #${state.channel}`}
-                      aria-label={`Back to #${state.channel}`}
+                      title={t('chat.page.backToChannel', {
+                        defaultValue: 'Back to #{{channel}}',
+                        channel: state.channel,
+                      })}
+                      aria-label={t('chat.page.backToChannel', {
+                        defaultValue: 'Back to #{{channel}}',
+                        channel: state.channel,
+                      })}
                       onClick={() => actions.openThread(null)}
                     >
                       ←
                     </button>
-                    <span className="chat-head-title">🧵 {state.thread.name || 'Thread'}</span>
+                    <span className="chat-head-title">
+                      🧵{' '}
+                      {state.thread.name ||
+                        t('chat.page.threadFallback', { defaultValue: 'Thread' })}
+                    </span>
                   </>
                 ) : (
                   <>
@@ -1385,8 +1616,10 @@ export function ChatView(props: {
                     {topicDraft !== null ? (
                       <input
                         className="chat-head-search-in"
-                        aria-label="Room topic"
-                        placeholder="Set the room topic (SoulSync clients see it)"
+                        aria-label={t('chat.page.roomTopicAria', { defaultValue: 'Room topic' })}
+                        placeholder={t('chat.page.roomTopicPlaceholder', {
+                          defaultValue: 'Set the room topic (SoulSync clients see it)',
+                        })}
                         maxLength={160}
                         autoFocus
                         value={topicDraft}
@@ -1403,21 +1636,34 @@ export function ChatView(props: {
                     ) : (
                       <span
                         className={`chat-head-sub${topic ? ' chat-head-sub--topic' : ''}`}
-                        title={topic ? `topic set by ${topic.by}` : undefined}
+                        title={
+                          topic
+                            ? t('chat.page.topicSetBy', {
+                                defaultValue: 'topic set by {{name}}',
+                                name: topic.by,
+                              })
+                            : undefined
+                        }
                       >
                         {topic
                           ? topic.t
                           : !state.home || room === state.home
-                            ? 'the SoulSync community room on Soulseek'
-                            : 'a public Soulseek room'}
+                            ? t('chat.page.homeRoomTopic', {
+                                defaultValue: 'the SoulSync community room on Soulseek',
+                              })
+                            : t('chat.page.publicRoom', { defaultValue: 'a public Soulseek room' })}
                         {state.canSend ? (
                           <>
                             {' '}
                             <button
                               type="button"
                               className="chat-topic-edit"
-                              title="Set the room topic (SoulSync clients only)"
-                              aria-label="Set the room topic"
+                              title={t('chat.page.setTopicTitle', {
+                                defaultValue: 'Set the room topic (SoulSync clients only)',
+                              })}
+                              aria-label={t('chat.page.setTopicAria', {
+                                defaultValue: 'Set the room topic',
+                              })}
                               onClick={() => setTopicDraft(topic?.t ?? '')}
                             >
                               ✎
@@ -1433,8 +1679,12 @@ export function ChatView(props: {
                     <button
                       type="button"
                       className="chat-filter-btn"
-                      title="Search this room's history"
-                      aria-label="Search this room's history"
+                      title={t('chat.page.searchHistoryTitle', {
+                        defaultValue: "Search this room's history",
+                      })}
+                      aria-label={t('chat.page.searchHistoryTitle', {
+                        defaultValue: "Search this room's history",
+                      })}
                       aria-expanded={searchOpen}
                       onClick={() => {
                         if (searchOpen) {
@@ -1450,8 +1700,12 @@ export function ChatView(props: {
                       <input
                         className="chat-head-search-in"
                         type="search"
-                        placeholder="Search history…"
-                        aria-label="Search history"
+                        placeholder={t('chat.page.searchHistoryPlaceholder', {
+                          defaultValue: 'Search history…',
+                        })}
+                        aria-label={t('chat.page.searchHistoryAria', {
+                          defaultValue: 'Search history',
+                        })}
                         autoFocus
                         value={searchText}
                         onChange={(e) => setSearchText(e.target.value)}
@@ -1471,8 +1725,15 @@ export function ChatView(props: {
                   <button
                     type="button"
                     className={`chat-filter-btn${pinsOpen ? ' chat-filter-btn--on' : ''}`}
-                    title="Pinned messages"
-                    aria-label={pins.length ? `Pinned messages, ${pins.length}` : 'Pinned messages'}
+                    title={t('chat.page.pinnedMessages', { defaultValue: 'Pinned messages' })}
+                    aria-label={
+                      pins.length
+                        ? t('chat.page.pinnedMessagesCount', {
+                            defaultValue: 'Pinned messages, {{count}}',
+                            count: pins.length,
+                          })
+                        : t('chat.page.pinnedMessages', { defaultValue: 'Pinned messages' })
+                    }
                     aria-expanded={pinsOpen}
                     onClick={() => setPinsOpen((v) => !v)}
                   >
@@ -1483,21 +1744,26 @@ export function ChatView(props: {
                   <button
                     type="button"
                     className={`chat-filter-btn${jb.open ? ' chat-filter-btn--on' : ''}`}
-                    title="Room jukebox: listen together, vote on what plays next"
+                    title={t('chat.page.roomJukeboxTitle', {
+                      defaultValue: 'Room jukebox: listen together, vote on what plays next',
+                    })}
                     aria-expanded={jb.open}
                     onClick={jb.toggle}
                   >
-                    ♫ Jukebox
+                    {t('chat.page.jukeboxButton', { defaultValue: '♫ Jukebox' })}
                   </button>
                 ) : null}
                 {isRoom && state.canSend ? (
                   <button
                     type="button"
                     className="chat-filter-btn"
-                    title="Watch Together: nominate something, the room votes, owners watch together"
+                    title={t('chat.page.watchTogetherTitle', {
+                      defaultValue:
+                        'Watch Together: nominate something, the room votes, owners watch together',
+                    })}
                     onClick={() => setWatchPicker(true)}
                   >
-                    🎬 Watch Together
+                    {t('chat.page.watchTogether', { defaultValue: '🎬 Watch Together' })}
                   </button>
                 ) : null}
                 {isRoom ? (
@@ -1507,12 +1773,20 @@ export function ChatView(props: {
                     aria-pressed={ssOnly}
                     title={
                       ssOnly
-                        ? 'SoulSync only: hiding other Soulseek clients, and sending in SoulSync format'
-                        : 'All messages: showing every Soulseek client, and sending in plain text they can read'
+                        ? t('chat.page.ssOnlyTitle', {
+                            defaultValue:
+                              'SoulSync only: hiding other Soulseek clients, and sending in SoulSync format',
+                          })
+                        : t('chat.page.allMessagesTitle', {
+                            defaultValue:
+                              'All messages: showing every Soulseek client, and sending in plain text they can read',
+                          })
                     }
                     onClick={() => actions.setSsOnly(!ssOnly)}
                   >
-                    {ssOnly ? 'SoulSync only' : 'All messages'}
+                    {ssOnly
+                      ? t('chat.page.ssOnlyButton', { defaultValue: 'SoulSync only' })
+                      : t('chat.page.allMessagesButton', { defaultValue: 'All messages' })}
                   </button>
                 ) : null}
               </>
@@ -1524,8 +1798,8 @@ export function ChatView(props: {
               <button
                 type="button"
                 className="chat-cog-btn"
-                title="Chat settings"
-                aria-label="Chat settings"
+                title={t('chat.page.chatSettings', { defaultValue: 'Chat settings' })}
+                aria-label={t('chat.page.chatSettings', { defaultValue: 'Chat settings' })}
                 onClick={() => setSettingsOpen(true)}
               >
                 ⚙
@@ -1561,8 +1835,14 @@ export function ChatView(props: {
                 />
               ) : null}
               {pinsOpen && isRoom ? (
-                <div className="chat-pinbar" role="region" aria-label="Pinned messages">
-                  <div className="chat-pins-title">📌 Pinned messages</div>
+                <div
+                  className="chat-pinbar"
+                  role="region"
+                  aria-label={t('chat.page.pinnedMessages', { defaultValue: 'Pinned messages' })}
+                >
+                  <div className="chat-pins-title">
+                    {t('chat.page.pinnedHeading', { defaultValue: '📌 Pinned messages' })}
+                  </div>
                   {pins.length ? (
                     pins
                       .slice()
@@ -1572,13 +1852,21 @@ export function ChatView(props: {
                           <span className="chat-pin-text">
                             <b>{pin.u}</b> {pin.x}
                           </span>
-                          <span className="chat-pin-by">pinned by {pin.by}</span>
+                          <span className="chat-pin-by">
+                            {t('chat.page.pinnedBy', {
+                              defaultValue: 'pinned by {{name}}',
+                              name: pin.by,
+                            })}
+                          </span>
                           {state.canSend && isMod ? (
                             <button
                               type="button"
                               className="chat-pin-del"
-                              title="Unpin"
-                              aria-label={`Unpin ${pin.u}'s message`}
+                              title={t('chat.page.unpinTitle', { defaultValue: 'Unpin' })}
+                              aria-label={t('chat.page.unpinAria', {
+                                defaultValue: "Unpin {{name}}'s message",
+                                name: pin.u,
+                              })}
                               onClick={() =>
                                 void actions.sendProtocol({ k: 'pin.del', u: pin.u, ts: pin.ts })
                               }
@@ -1591,8 +1879,10 @@ export function ChatView(props: {
                   ) : (
                     <div className="chat-side-none">
                       {isMod
-                        ? 'Nothing pinned yet, hover a message and hit 📌'
-                        : 'Nothing pinned yet'}
+                        ? t('chat.page.nothingPinnedMod', {
+                            defaultValue: 'Nothing pinned yet, hover a message and hit 📌',
+                          })
+                        : t('chat.page.nothingPinned', { defaultValue: 'Nothing pinned yet' })}
                     </div>
                   )}
                 </div>
@@ -1600,10 +1890,18 @@ export function ChatView(props: {
               {state.search ? (
                 <div className={styles.searchBar} role="status">
                   {state.search.results === null
-                    ? `Searching for “${state.search.q}”…`
+                    ? t('chat.page.searchingFor', {
+                        defaultValue: 'Searching for “{{query}}”…',
+                        query: state.search.q,
+                      })
                     : state.search.error
                       ? state.search.error
-                      : `${state.search.results.length} result${state.search.results.length === 1 ? '' : 's'} for “${state.search.q}”`}
+                      : t('chat.page.searchResults', {
+                          defaultValue: '{{count}} results for “{{query}}”',
+                          defaultValue_one: '{{count}} result for “{{query}}”',
+                          count: state.search.results.length,
+                          query: state.search.q,
+                        })}
                   <button
                     type="button"
                     className="chat-filter-btn"
@@ -1613,31 +1911,41 @@ export function ChatView(props: {
                       void actions.runSearch('');
                     }}
                   >
-                    Back to the room
+                    {t('chat.page.backToRoom', { defaultValue: 'Back to the room' })}
                   </button>
                 </div>
               ) : null}
               {reconnecting(state) ? (
                 <div className={styles.reconnect} role="status">
-                  Reconnecting…
+                  {t('chat.page.reconnecting', { defaultValue: 'Reconnecting…' })}
                 </div>
               ) : null}
               {problemShown(state) ? (
                 <div className={styles.problem} role="alert">
-                  <b>Chat is unavailable right now</b>
+                  <b>
+                    {t('chat.page.unavailableNow', {
+                      defaultValue: 'Chat is unavailable right now',
+                    })}
+                  </b>
                   <span>{state.problem}</span>
                   <button
                     type="button"
                     className="chat-filter-btn"
                     onClick={() => void actions.refresh()}
                   >
-                    Try again
+                    {t('chat.page.tryAgain', { defaultValue: 'Try again' })}
                   </button>
                 </div>
               ) : state.joined === false ? (
                 <div className={styles.problem}>
-                  <b>You're not in {room}</b>
-                  <span>Auto-join is off for this room.</span>
+                  <b>
+                    {t('chat.page.notInRoom', { defaultValue: "You're not in {{room}}", room })}
+                  </b>
+                  <span>
+                    {t('chat.page.autoJoinOff', {
+                      defaultValue: 'Auto-join is off for this room.',
+                    })}
+                  </span>
                   {/* chat.js's gate: Join turns auto-join back on, and the next poll joins */}
                   <button
                     type="button"
@@ -1648,11 +1956,16 @@ export function ChatView(props: {
                       void shareApi
                         .saveSettings({ auto_join: true })
                         .then(() => actions.refresh())
-                        .catch(() => toast('Could not join the room', 'error'))
+                        .catch(() =>
+                          toast(
+                            t('chat.page.joinFailed', { defaultValue: 'Could not join the room' }),
+                            'error',
+                          ),
+                        )
                         .finally(() => setJoining(false));
                     }}
                   >
-                    Join room
+                    {t('chat.page.joinRoom', { defaultValue: 'Join room' })}
                   </button>
                 </div>
               ) : (
@@ -1676,10 +1989,12 @@ export function ChatView(props: {
                     onAtBottom={actions.setAtBottom}
                     empty={
                       !state.loaded
-                        ? 'Loading…'
+                        ? t('chat.page.loading', { defaultValue: 'Loading…' })
                         : state.search
-                          ? 'Nothing matches that.'
-                          : 'No messages yet, say hi 👋'
+                          ? t('chat.page.nothingMatches', { defaultValue: 'Nothing matches that.' })
+                          : t('chat.page.noMessagesYet', {
+                              defaultValue: 'No messages yet, say hi 👋',
+                            })
                     }
                   />
                 </JukeboxAdd.Provider>
@@ -1703,7 +2018,9 @@ export function ChatView(props: {
                     .sendProtocol(ev)
                     .then((ok) =>
                       toast(
-                        ok ? '📊 Poll started' : 'The poll could not start',
+                        ok
+                          ? t('chat.page.pollStarted', { defaultValue: '📊 Poll started' })
+                          : t('chat.page.pollFailed', { defaultValue: 'The poll could not start' }),
                         ok ? 'success' : 'error',
                       ),
                     );
@@ -1723,8 +2040,12 @@ export function ChatView(props: {
                   !isRoom
                     ? undefined
                     : plain
-                      ? 'Sends as plain text, so every Soulseek client can read it'
-                      : 'Sends in SoulSync format'
+                      ? t('chat.page.sendPlainHint', {
+                          defaultValue: 'Sends as plain text, so every Soulseek client can read it',
+                        })
+                      : t('chat.page.sendSoulSyncHint', {
+                          defaultValue: 'Sends in SoulSync format',
+                        })
                 }
                 users={state.users}
                 avatars={avatars}
@@ -1766,12 +2087,17 @@ export function ChatView(props: {
               onNominate={() => setWatchPicker(true)}
             />
             {state.users.length ? (
-              <aside className="chat-users" aria-label="People in the room">
+              <aside
+                className="chat-users"
+                aria-label={t('chat.page.peopleInRoom', { defaultValue: 'People in the room' })}
+              >
                 <input
                   className="chat-user-search"
                   type="search"
-                  placeholder="Find a user…"
-                  aria-label="Find a user"
+                  placeholder={t('chat.page.findUserPlaceholder', {
+                    defaultValue: 'Find a user…',
+                  })}
+                  aria-label={t('chat.page.findUserAria', { defaultValue: 'Find a user' })}
                   value={userFilter}
                   onChange={(e) => setUserFilter(e.target.value)}
                 />
@@ -1779,7 +2105,10 @@ export function ChatView(props: {
                   {usersShown.leads.length ? (
                     <>
                       <div className="chat-users-label chat-users-label--sub">
-                        👑 Lead Developer · {usersShown.leads.length}
+                        {t('chat.page.groupLeads', {
+                          defaultValue: '👑 Lead Developer · {{count}}',
+                          count: usersShown.leads.length,
+                        })}
                       </div>
                       {usersShown.leads.map((n) => userRow(n, ' chat-user--dev'))}
                     </>
@@ -1787,21 +2116,29 @@ export function ChatView(props: {
                   {usersShown.devs.length ? (
                     <>
                       <div className="chat-users-label chat-users-label--sub">
-                        🛠️ Developer · {usersShown.devs.length}
+                        {t('chat.page.groupDevs', {
+                          defaultValue: '🛠️ Developer · {{count}}',
+                          count: usersShown.devs.length,
+                        })}
                       </div>
                       {usersShown.devs.map((n) => userRow(n, ' chat-user--dev'))}
                     </>
                   ) : null}
                   {usersShown.you.length ? (
                     <>
-                      <div className="chat-users-label chat-users-label--sub">You</div>
+                      <div className="chat-users-label chat-users-label--sub">
+                        {t('chat.page.you', { defaultValue: 'You' })}
+                      </div>
                       {usersShown.you.map((n) => userRow(n, ' chat-user--self'))}
                     </>
                   ) : null}
                   {usersShown.fr.length ? (
                     <>
                       <div className="chat-users-label chat-users-label--sub">
-                        ⭐ Friends · {usersShown.fr.length}
+                        {t('chat.page.groupFriends', {
+                          defaultValue: '⭐ Friends · {{count}}',
+                          count: usersShown.fr.length,
+                        })}
                       </div>
                       {usersShown.fr.map((n) => userRow(n))}
                     </>
@@ -1809,7 +2146,10 @@ export function ChatView(props: {
                   {usersShown.apps.length ? (
                     <>
                       <div className="chat-users-label chat-users-label--sub">
-                        SoulSync · {usersShown.apps.length}
+                        {t('chat.page.groupApps', {
+                          defaultValue: 'SoulSync · {{count}}',
+                          count: usersShown.apps.length,
+                        })}
                       </div>
                       {usersShown.apps.map((n) => userRow(n))}
                     </>
@@ -1817,12 +2157,19 @@ export function ChatView(props: {
                   {usersShown.rest.length ? (
                     <>
                       <div className="chat-users-label chat-users-label--sub">
-                        Other clients · {usersShown.rest.length}
+                        {t('chat.page.groupOthers', {
+                          defaultValue: 'Other clients · {{count}}',
+                          count: usersShown.rest.length,
+                        })}
                       </div>
                       {usersShown.rest.map((n) => userRow(n))}
                     </>
                   ) : null}
-                  {usersShown.none ? <div className="chat-side-none">No users match</div> : null}
+                  {usersShown.none ? (
+                    <div className="chat-side-none">
+                      {t('chat.page.noUsersMatch', { defaultValue: 'No users match' })}
+                    </div>
+                  ) : null}
                 </div>
               </aside>
             ) : null}

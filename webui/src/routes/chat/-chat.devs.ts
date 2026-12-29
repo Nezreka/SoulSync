@@ -2,6 +2,8 @@
 // with its page code): one lead dev, the creator, plus contributors who
 // earned a plain dev tag. slskd usernames, lowercase.
 
+import { t as i18nT } from '@/i18n';
+
 export const LEAD_DEV = 'boulderbadgedad';
 export const CHAT_DEVS: readonly string[] = ['ezra9'];
 
@@ -16,7 +18,9 @@ export function isDev(name: string | null | undefined): boolean {
 }
 
 export function devTitle(name: string): string {
-  return isLeadDev(name) ? 'SoulSync Creator & Lead Developer' : 'SoulSync Developer';
+  return isLeadDev(name)
+    ? i18nT('chat.devs.creatorTitle', { defaultValue: 'SoulSync Creator & Lead Developer' })
+    : i18nT('chat.devs.developerTitle', { defaultValue: 'SoulSync Developer' });
 }
 
 export interface MemberBuckets {

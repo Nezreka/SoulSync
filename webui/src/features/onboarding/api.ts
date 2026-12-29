@@ -21,6 +21,17 @@ export async function discoverServices(services?: string[]): Promise<Record<stri
   return body.found ?? {};
 }
 
+/** is MetaSync running next to this SoulSync? the server keeps a yes */
+export async function metasyncIsNear(): Promise<boolean> {
+  const body = await readJson<{ found?: Record<string, string> }>(
+    apiClient.post('onboarding/discover', {
+      json: { services: ['metasync'], remember: true },
+      timeout: 30000,
+    }),
+  );
+  return Boolean(body.found?.metasync);
+}
+
 /** `create` makes the folders that are only missing, else it just looks */
 export async function checkPaths(
   paths: Record<string, string>,

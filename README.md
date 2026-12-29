@@ -1153,7 +1153,7 @@ Eight one-bit signals per album or artist per week, covering the last full week.
 <br>
 
 1. **Get a pool key** at [metasync.ssync.net](https://metasync.ssync.net). It's shown once, and the portal only stores a hash of it.
-2. **Run the node** with Docker (see the MetaSync repo's compose example) or `python3 run.py`, open `http://localhost:8790` and set an admin password.
+2. **Run the node**: with our `docker-compose.yml` it's `docker compose --profile metasync up -d`, without Docker `python3 run.py` from the MetaSync repo. Open `http://localhost:8790` and set an admin password.
 3. **Connect it**: **Settings → Connections → MetaSync → Connect**. SoulSync finds the node and shows a pairing code, approve it on the MetaSync dashboard and the two swap keys. Connecting joins nothing, it only lets the two programs on your machine talk.
 4. **Join the pool**: paste your pool key into the same section. SoulSync hands it to the node and never contacts the pool itself.
 5. **Approve the node** on the portal the first time it shows *waiting for approval*, checking the fingerprint matches the node's dashboard.
