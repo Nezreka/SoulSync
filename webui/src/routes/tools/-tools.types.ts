@@ -305,6 +305,9 @@ export interface BackupEntry {
   created: string;
   size_mb: number;
   version?: string | null;
+  /** packed with "Compress older music backups"; restoring unpacks it first */
+  compressed?: boolean;
+  unpacked_mb?: number;
 }
 
 export interface BackupListResponse {

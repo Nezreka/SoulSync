@@ -33,7 +33,7 @@ import {
   type VideoBackupList,
 } from '@/routes/tools/-video-tools.api';
 
-import { Btn, Card, Note, NumberField, Row, TextField } from '../../ui';
+import { Btn, Card, Note, NumberField, Row, Switch, TextField } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { sizeOf } from './sizes';
 import { WholeBackup } from './whole-backup';
@@ -66,7 +66,7 @@ const Empty = ({ children }: { children: string }) => (
 
 /** "music_library.db.backup_20261125_043000" -> "25 Nov 2026, 04:30" */
 export function stampOf(filename: string): string {
-  const m = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$/.exec(filename);
+  const m = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(\.gz)?$/.exec(filename);
   if (!m) return filename;
   const when = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
   return when.toLocaleString(undefined, {
@@ -316,6 +316,7 @@ export function KeepBackups({
   return (
     <Card title="Keeping backups">
       <BackupFolder shown={shown} />
+      <CompressBackups shown={shown} />
       <Row
         label="Backups kept of each database"
         htmlFor="backups-keep"
@@ -338,6 +339,71 @@ export function KeepBackups({
         />
       </Row>
     </Card>
+  );
+}
+
+/**
+ * compress the older backups: on a large library each music backup is a whole
+ * copy of a database of tens of GB. packed they take about a sixth. the newest
+ * stays plain, ready to restore at once; an older one is unpacked first
+ */
+export function CompressBackups({ shown }: { shown: boolean }) {
+  const [compress, setCompress] = useState<boolean | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!shown) return;
+    void (async () => {
+      try {
+        const data = (await (await fetch('/api/database/backups/compress')).json()) as {
+          success?: boolean;
+          compress?: boolean;
+        };
+        if (data.success && typeof data.compress === 'boolean') setCompress(data.compress);
+      } catch {
+        setCompress(null);
+      }
+    })();
+  }, [shown]);
+
+  const save = async (want: boolean) => {
+    setSaved(false);
+    try {
+      const response = await fetch('/api/database/backups/compress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ compress: want }),
+      });
+      const data = (await response.json()) as { success?: boolean; compress?: boolean; error?: string };
+      if (!data.success || typeof data.compress !== 'boolean') {
+        toast(data.error || 'Not saved', 'error');
+        return;
+      }
+      setCompress(data.compress);
+      setSaved(true);
+    } catch {
+      toast('That did not go through. Try again in a moment.', 'error');
+    }
+  };
+
+  if (compress === null) return null;
+  return (
+    <Row
+      label="Compress older music backups"
+      htmlFor="backups-compress"
+      help={
+        'Every music backup but the newest is compressed once it has passed its check, to about a sixth of its size. ' +
+        'The newest stays as it is, ready to restore at once. Restoring an older one unpacks it beside the database first, ' +
+        'so that needs room for a full copy. Compressing a large database takes a while and runs in the background.'
+      }
+      saved={saved}
+    >
+      <Switch
+        id="backups-compress"
+        checked={compress}
+        onChange={(event) => void save(event.target.checked)}
+      />
+    </Row>
   );
 }
 
@@ -581,7 +647,11 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
             <Row
               key={b.filename}
               label={stampOf(b.filename)}
-              help={`${b.size_mb} MB${b.version ? ` · v${b.version.split('+')[0]}` : ''}`}
+              help={`${b.size_mb} MB${
+                b.compressed
+                  ? ` · compressed${b.unpacked_mb ? `, ${b.unpacked_mb} MB to restore` : ''}`
+                  : ''
+              }${b.version ? ` · v${b.version.split('+')[0]}` : ''}`}
             >
               <a
                 className={`${s.btn} ${s.btnSm}`}
