@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import styles from './report-issue-button.module.css';
 
 /**
@@ -25,8 +27,15 @@ export function ReportIssueButton({
       id={id}
       type="button"
       className={styles.reportButton}
-      title={`Report a problem with this ${entityType}`}
-      aria-label={`Report a problem with ${entityName || `this ${entityType}`}`}
+      title={reportButtonTitle(entityType)}
+      aria-label={
+        entityName
+          ? i18nT('issues.button.ariaNamed', {
+              defaultValue: 'Report a problem with {{name}}',
+              name: entityName,
+            })
+          : reportButtonTitle(entityType)
+      }
       onClick={() =>
         window.showReportIssueModal?.(entityType, entityId, entityName, artistName, albumTitle)
       }
@@ -44,7 +53,24 @@ export function ReportIssueButton({
       >
         <path d="M4 22V4a1 1 0 0 1 1-1h11l-2 4 2 4H5" />
       </svg>
-      <span>Report</span>
+      <span>{i18nT('issues.button.report', { defaultValue: 'Report' })}</span>
     </button>
   );
+}
+
+/** the button's words name the kind of thing it reports on */
+function reportButtonTitle(entityType: 'artist' | 'album' | 'track'): string {
+  if (entityType === 'track') {
+    return i18nT('issues.report.titleTrack', {
+      defaultValue: 'Report a problem with this track',
+    });
+  }
+  if (entityType === 'album') {
+    return i18nT('issues.report.titleAlbum', {
+      defaultValue: 'Report a problem with this album',
+    });
+  }
+  return i18nT('issues.report.titleArtist', {
+    defaultValue: 'Report a problem with this artist',
+  });
 }

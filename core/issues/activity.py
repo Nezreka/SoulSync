@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from core.issues.messages import fix_action_label
+
 _STATUS_WORDS = {
     "open": "reopened this",
     "in_progress": "is working on this",
@@ -39,7 +41,9 @@ FIX_ACTIONS = {
 
 def fix_action(category: str) -> Optional[Dict[str, str]]:
     hit = FIX_ACTIONS.get(category or "")
-    return {"id": hit[0], "label": hit[1]} if hit else None
+    if not hit:
+        return None
+    return {"id": hit[0], "label": fix_action_label(category or "", hit[1])}
 
 
 def timeline_events(before: Dict[str, Any], updates: Dict[str, Any]) -> List[str]:

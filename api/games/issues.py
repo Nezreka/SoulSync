@@ -13,6 +13,7 @@ from flask import g, jsonify, request
 
 from core.issues import service as issue_service
 from core.issues.activity import fix_action
+from core.issues.messages import text as _message
 from core.permissions import signed_in
 from utils.logging_config import get_logger
 
@@ -32,6 +33,11 @@ CATEGORIES = {
     "wrong_metadata": "Wrong details or artwork",
     "other": "Something else",
 }
+
+
+def _err(key, fallback, **params):
+    """An API error in the request's language."""
+    return _message("issues.server.errors." + key, fallback, **params)
 
 
 def _is_admin() -> bool:
@@ -131,17 +137,17 @@ def register_routes(bp):
         entity_id = body.get("entity_id")
         category = body.get("category")
         if entity_type not in ENTITY_TYPES:
-            return jsonify({"success": False, "error": "bad entity_type"}), 400
+            return jsonify({"success": False, "error": _err("badEntityTypeShort", "bad entity_type")}), 400
         if category not in CATEGORIES:
-            return jsonify({"success": False, "error": "bad category"}), 400
+            return jsonify({"success": False, "error": _err("badCategory", "bad category")}), 400
         if entity_id in (None, ""):
-            return jsonify({"success": False, "error": "title and entity_id required"}), 400
+            return jsonify({"success": False, "error": _err("titleAndEntityRequired", "title and entity_id required")}), 400
         payload, code = issue_service.report(
             _side(), actor=_pid(), actor_name=getattr(g, "profile_name", None) or "", is_admin=_manages(),
             entity_type=entity_type, entity_id=str(entity_id), category=category, body=body,
             snapshot=lambda: _snapshot(entity_id))
         if code == 400:
-            payload["error"] = "title and entity_id required"
+            payload["error"] = _err("titleAndEntityRequired", "title and entity_id required")
         return jsonify(payload), code
 
     @bp.route("/issues/<int:issue_id>", methods=["GET"])
@@ -149,7 +155,7 @@ def register_routes(bp):
     def games_issues_get(issue_id):
         payload, code = issue_service.detail(_side(), actor=_pid(), is_admin=_manages(), issue_id=issue_id)
         if code == 404:
-            payload["error"] = "not found"
+            payload["error"] = _err("notFoundShort", "not found")
         return jsonify(payload), code
 
     @bp.route("/issues/<int:issue_id>", methods=["PUT"])
@@ -157,14 +163,14 @@ def register_routes(bp):
     def games_issues_update(issue_id):
         issue = _store().get_issue(issue_id)
         if not issue:
-            return jsonify({"success": False, "error": "not found"}), 404
+            return jsonify({"success": False, "error": _err("notFoundShort", "not found")}), 404
         if not _manages() and issue["profile_id"] != _pid():
-            return jsonify({"success": False, "error": "forbidden"}), 403
+            return jsonify({"success": False, "error": _err("forbidden", "forbidden")}), 403
         payload, code = issue_service.triage(
             _side(), actor=_pid(), actor_name=getattr(g, "profile_name", None) or "", is_admin=_manages(),
             issue_id=issue_id, body=request.get_json(silent=True) or {})
         if code == 403:
-            payload["error"] = "forbidden"
+            payload["error"] = _err("forbidden", "forbidden")
         return jsonify(payload), code
 
     @bp.route("/issues/bulk", methods=["POST"])
@@ -190,9 +196,9 @@ def register_routes(bp):
         db = _store()
         issue = db.get_issue(issue_id)
         if not issue:
-            return jsonify({"success": False, "error": "not found"}), 404
+            return jsonify({"success": False, "error": _err("notFoundShort", "not found")}), 404
         if not _manages() and issue["profile_id"] != _pid():
-            return jsonify({"success": False, "error": "forbidden"}), 403
+            return jsonify({"success": False, "error": _err("forbidden", "forbidden")}), 403
         return jsonify({"success": db.delete_issue(issue_id)})
 
     @bp.route("/issues/counts", methods=["GET"])

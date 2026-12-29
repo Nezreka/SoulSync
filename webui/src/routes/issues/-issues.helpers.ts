@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import {
   type IssueCategory,
   type IssueRecord,
@@ -6,124 +8,293 @@ import {
   type IssueStatus,
 } from './-issues.types';
 
-export const ISSUE_CATEGORY_META: Record<
-  IssueCategory,
-  {
-    label: string;
-    icon: string;
-    description: string;
-    applies: Array<'track' | 'album' | 'artist' | 'game'>;
-  }
-> = {
+type Applies = Array<'track' | 'album' | 'artist' | 'game'>;
+
+export interface IssueCategoryMeta {
+  label: string;
+  icon: string;
+  description: string;
+  applies: Applies;
+}
+
+/** the category table, with the words read at the moment they are shown: a
+ *  label or a description fits the interface language the page was opened in */
+export const ISSUE_CATEGORY_META: Record<IssueCategory, IssueCategoryMeta> = {
   wrong_track: {
-    label: 'Wrong Track',
+    get label() {
+      return i18nT('issues.categories.wrongTrack.label', { defaultValue: 'Wrong Track' });
+    },
     icon: '❌',
-    description: 'This file plays a different song than expected',
+    get description() {
+      return i18nT('issues.categories.wrongTrack.description', {
+        defaultValue: 'This file plays a different song than expected',
+      });
+    },
     applies: ['track'],
   },
   wrong_metadata: {
-    label: 'Wrong Metadata',
+    get label() {
+      return i18nT('issues.categories.wrongMetadata.label', { defaultValue: 'Wrong Metadata' });
+    },
     icon: '✎',
-    description: 'Title, artist, year, or other tags are incorrect',
+    get description() {
+      return i18nT('issues.categories.wrongMetadata.description', {
+        defaultValue: 'Title, artist, year, or other tags are incorrect',
+      });
+    },
     applies: ['track', 'album', 'artist', 'game'],
   },
   wrong_cover: {
-    label: 'Wrong Cover Art',
+    get label() {
+      return i18nT('issues.categories.wrongCover.label', { defaultValue: 'Wrong Cover Art' });
+    },
     icon: '📷',
-    description: 'The artwork or photo is wrong or missing',
+    get description() {
+      return i18nT('issues.categories.wrongCover.description', {
+        defaultValue: 'The artwork or photo is wrong or missing',
+      });
+    },
     applies: ['album', 'artist'],
   },
   wrong_artist: {
-    label: 'Wrong Artist',
+    get label() {
+      return i18nT('issues.categories.wrongArtist.label', { defaultValue: 'Wrong Artist' });
+    },
     icon: '👤',
-    description: 'This track is filed under the wrong artist',
+    get description() {
+      return i18nT('issues.categories.wrongArtist.description', {
+        defaultValue: 'This track is filed under the wrong artist',
+      });
+    },
     applies: ['track'],
   },
   duplicate_tracks: {
-    label: 'Duplicate Tracks',
+    get label() {
+      return i18nT('issues.categories.duplicateTracks.label', { defaultValue: 'Duplicate Tracks' });
+    },
     icon: '🔁',
-    description: 'The same track appears more than once in this album',
+    get description() {
+      return i18nT('issues.categories.duplicateTracks.description', {
+        defaultValue: 'The same track appears more than once in this album',
+      });
+    },
     applies: ['album'],
   },
   missing_tracks: {
-    label: 'Missing Tracks',
+    get label() {
+      return i18nT('issues.categories.missingTracks.label', { defaultValue: 'Missing Tracks' });
+    },
     icon: '❓',
-    description: 'Tracks that should be here are missing',
+    get description() {
+      return i18nT('issues.categories.missingTracks.description', {
+        defaultValue: 'Tracks that should be here are missing',
+      });
+    },
     applies: ['album'],
   },
   audio_quality: {
-    label: 'Audio Quality',
+    get label() {
+      return i18nT('issues.categories.audioQuality.label', { defaultValue: 'Audio Quality' });
+    },
     icon: '🎵',
-    description: 'Audio has quality issues like clipping or low bitrate',
+    get description() {
+      return i18nT('issues.categories.audioQuality.description', {
+        defaultValue: 'Audio has quality issues like clipping or low bitrate',
+      });
+    },
     applies: ['track'],
   },
   wrong_album: {
-    label: 'Wrong Album',
+    get label() {
+      return i18nT('issues.categories.wrongAlbum.label', { defaultValue: 'Wrong Album' });
+    },
     icon: '💿',
-    description: 'This track belongs to a different album',
+    get description() {
+      return i18nT('issues.categories.wrongAlbum.description', {
+        defaultValue: 'This track belongs to a different album',
+      });
+    },
     applies: ['track'],
   },
   incomplete_album: {
-    label: 'Incomplete Album',
+    get label() {
+      return i18nT('issues.categories.incompleteAlbum.label', {
+        defaultValue: 'Incomplete Album',
+      });
+    },
     icon: '⚠',
-    description: 'Album is partially downloaded',
+    get description() {
+      return i18nT('issues.categories.incompleteAlbum.description', {
+        defaultValue: 'Album is partially downloaded',
+      });
+    },
     applies: ['album'],
   },
   wont_start: {
-    label: "Won't Start",
+    get label() {
+      return i18nT('issues.categories.wontStart.label', { defaultValue: "Won't Start" });
+    },
     icon: '⏻',
-    description: "The game won't start, or shows a black screen",
+    get description() {
+      return i18nT('issues.categories.wontStart.description', {
+        defaultValue: "The game won't start, or shows a black screen",
+      });
+    },
     applies: ['game'],
   },
   controls: {
-    label: 'Controls',
+    get label() {
+      return i18nT('issues.categories.controls.label', { defaultValue: 'Controls' });
+    },
     icon: '🎮',
-    description: "The controller or buttons don't work",
+    get description() {
+      return i18nT('issues.categories.controls.description', {
+        defaultValue: "The controller or buttons don't work",
+      });
+    },
     applies: ['game'],
   },
   performance: {
-    label: 'Slow or Out of Sync',
+    get label() {
+      return i18nT('issues.categories.performance.label', {
+        defaultValue: 'Slow or Out of Sync',
+      });
+    },
     icon: '⏱',
-    description: 'It runs slow, stutters, or the sound lags the picture',
+    get description() {
+      return i18nT('issues.categories.performance.description', {
+        defaultValue: 'It runs slow, stutters, or the sound lags the picture',
+      });
+    },
     applies: ['game'],
   },
   graphics: {
-    label: 'Graphics',
+    get label() {
+      return i18nT('issues.categories.graphics.label', { defaultValue: 'Graphics' });
+    },
     icon: '▦',
-    description: 'Glitches, missing or broken graphics',
+    get description() {
+      return i18nT('issues.categories.graphics.description', {
+        defaultValue: 'Glitches, missing or broken graphics',
+      });
+    },
     applies: ['game'],
   },
   saves: {
-    label: 'Saves',
+    get label() {
+      return i18nT('issues.categories.saves.label', { defaultValue: 'Saves' });
+    },
     icon: '💾',
-    description: "Saves or Instant Resume don't work",
+    get description() {
+      return i18nT('issues.categories.saves.description', {
+        defaultValue: "Saves or Instant Resume don't work",
+      });
+    },
     applies: ['game'],
   },
   wrong_game: {
-    label: 'Wrong Game or Version',
+    get label() {
+      return i18nT('issues.categories.wrongGame.label', {
+        defaultValue: 'Wrong Game or Version',
+      });
+    },
     icon: '❌',
-    description: 'A different game, region or version than expected',
+    get description() {
+      return i18nT('issues.categories.wrongGame.description', {
+        defaultValue: 'A different game, region or version than expected',
+      });
+    },
     applies: ['game'],
   },
   discs: {
-    label: 'Discs',
+    get label() {
+      return i18nT('issues.categories.discs.label', { defaultValue: 'Discs' });
+    },
     icon: '💿',
-    description: 'A disc is missing or the wrong one loads',
+    get description() {
+      return i18nT('issues.categories.discs.description', {
+        defaultValue: 'A disc is missing or the wrong one loads',
+      });
+    },
     applies: ['game'],
   },
   other: {
-    label: 'Other',
+    get label() {
+      return i18nT('issues.categories.other.label', { defaultValue: 'Other' });
+    },
     icon: '💬',
-    description: 'Any other issue not listed above',
+    get description() {
+      return i18nT('issues.categories.other.description', {
+        defaultValue: 'Any other issue not listed above',
+      });
+    },
     applies: ['track', 'album', 'artist', 'game'],
   },
 };
 
 export const ISSUE_STATUS_META: Record<IssueStatus, { label: string; className: string }> = {
-  open: { label: 'Open', className: 'is-open' },
-  in_progress: { label: 'In Progress', className: 'is-progress' },
-  resolved: { label: 'Resolved', className: 'is-resolved' },
-  dismissed: { label: 'Dismissed', className: 'is-dismissed' },
+  open: {
+    get label() {
+      return i18nT('issues.statuses.open', { defaultValue: 'Open' });
+    },
+    className: 'is-open',
+  },
+  in_progress: {
+    get label() {
+      return i18nT('issues.statuses.inProgress', { defaultValue: 'In Progress' });
+    },
+    className: 'is-progress',
+  },
+  resolved: {
+    get label() {
+      return i18nT('issues.statuses.resolved', { defaultValue: 'Resolved' });
+    },
+    className: 'is-resolved',
+  },
+  dismissed: {
+    get label() {
+      return i18nT('issues.statuses.dismissed', { defaultValue: 'Dismissed' });
+    },
+    className: 'is-dismissed',
+  },
+};
+
+/** the priority words, for the buttons and the menu */
+export const ISSUE_PRIORITY_META: Record<IssuePriority, { label: string }> = {
+  low: {
+    get label() {
+      return i18nT('issues.priorities.low', { defaultValue: 'Low' });
+    },
+  },
+  normal: {
+    get label() {
+      return i18nT('issues.priorities.normal', { defaultValue: 'Normal' });
+    },
+  },
+  high: {
+    get label() {
+      return i18nT('issues.priorities.high', { defaultValue: 'High' });
+    },
+  },
+};
+
+/** "high priority", as a tag and a dot's tooltip print it */
+export const ISSUE_PRIORITY_TITLES: Record<IssuePriority, { label: string }> = {
+  low: {
+    get label() {
+      return i18nT('issues.priorityTitles.low', { defaultValue: 'low priority' });
+    },
+  },
+  normal: {
+    get label() {
+      return i18nT('issues.priorityTitles.normal', { defaultValue: 'normal priority' });
+    },
+  },
+  high: {
+    get label() {
+      return i18nT('issues.priorityTitles.high', { defaultValue: 'high priority' });
+    },
+  },
 };
 
 export function getIssueCategoriesForEntity(entityType: IssueRecord['entity_type']) {
@@ -133,8 +304,14 @@ export function getIssueCategoriesForEntity(entityType: IssueRecord['entity_type
 }
 
 export function createDefaultIssueTitle(category: string, entityName: string): string {
-  const label = getIssueCategoryMeta(category)?.label || 'Issue';
-  return `${label}: ${entityName || 'Unknown'}`;
+  const label =
+    getIssueCategoryMeta(category)?.label ||
+    i18nT('issues.helpers.issueWord', { defaultValue: 'Issue' });
+  return i18nT('issues.helpers.defaultTitle', {
+    defaultValue: '{{label}}: {{name}}',
+    label,
+    name: entityName || i18nT('issues.helpers.unknown', { defaultValue: 'Unknown' }),
+  });
 }
 
 export function getIssueCategoryMeta(category: string) {
@@ -160,13 +337,29 @@ export function parseSnapshot(snapshot: IssueRecord['snapshot_data']): IssueSnap
 }
 
 export function getEntityLabel(entityType: IssueRecord['entity_type']): string {
-  if (entityType === 'game') return 'Game';
-  return entityType === 'track' ? 'Track' : entityType === 'album' ? 'Album' : 'Artist';
+  if (entityType === 'game') return i18nT('issues.entities.game', { defaultValue: 'Game' });
+  if (entityType === 'track') return i18nT('issues.entities.track', { defaultValue: 'Track' });
+  if (entityType === 'album') return i18nT('issues.entities.album', { defaultValue: 'Album' });
+  return i18nT('issues.entities.artist', { defaultValue: 'Artist' });
 }
 
 export function getEntityName(issue: IssueRecord, snapshot: IssueSnapshot): string {
   const entityLabel = getEntityLabel(issue.entity_type);
-  return String(snapshot.title || snapshot.name || `${entityLabel} #${issue.entity_id}`);
+  return String(
+    snapshot.title ||
+      snapshot.name ||
+      i18nT('issues.helpers.entityFallback', {
+        defaultValue: '{{entity}} #{{id}}',
+        entity: entityLabel,
+        id: issue.entity_id,
+      }),
+  );
+}
+
+/** what the item is called, or '' when the snapshot never caught a name: the
+ *  Duplicate Detector is asked about this, never about "Track #12" */
+export function getIssueItemName(issue: IssueRecord, snapshot: IssueSnapshot): string {
+  return String(snapshot.title || snapshot.name || '');
 }
 
 export function getEntityDetails(issue: IssueRecord, snapshot: IssueSnapshot): string[] {
@@ -209,7 +402,7 @@ export function parseIssueDate(value?: string | null): Date | null {
 export function formatIssueDate(value?: string | null): string {
   const date = parseIssueDate(value);
   if (!date) return '';
-  return date.toLocaleString('en-US', {
+  return date.toLocaleString(dateLocale(), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -223,23 +416,43 @@ export function formatIssueAgo(value?: string | null, now: number = Date.now()):
   const date = parseIssueDate(value);
   if (!date) return '';
   const seconds = Math.max(0, Math.round((now - date.getTime()) / 1000));
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) {
+    return i18nT('issues.helpers.justNow', { defaultValue: 'just now' });
+  }
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) {
+    return i18nT('issues.helpers.minutesAgo', {
+      defaultValue: '{{count}}m ago',
+      count: minutes,
+    });
+  }
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) {
+    return i18nT('issues.helpers.hoursAgo', { defaultValue: '{{count}}h ago', count: hours });
+  }
   const days = Math.round(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  if (days < 7) {
+    return i18nT('issues.helpers.daysAgo', { defaultValue: '{{count}}d ago', count: days });
+  }
+  return date.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /** "Kim hit this too", "Kim and 2 others hit this too" */
 export function formatFollowers(names: string[]): string {
   const clean = names.map((name) => name.trim()).filter(Boolean);
   if (!clean.length) return '';
-  if (clean.length === 1) return `${clean[0]} hit this too`;
-  const others = clean.length - 1;
-  return `${clean[0]} and ${others} ${others === 1 ? 'other' : 'others'} hit this too`;
+  if (clean.length === 1) {
+    return i18nT('issues.helpers.followersSingle', {
+      defaultValue: '{{name}} hit this too',
+      name: clean[0],
+    });
+  }
+  return i18nT('issues.helpers.followersMany', {
+    defaultValue: '{{name}} and {{count}} others hit this too',
+    defaultValue_one: '{{name}} and {{count}} other hit this too',
+    name: clean[0],
+    count: clean.length - 1,
+  });
 }
 
 /** the artist page an issue's item lives on, or null when the snapshot never caught one */

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form';
 import { EmptyState, Show, Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useProfile } from '@/platform/shell/route-controllers';
 import {
   launchAlbumDownloadWorkflow,
@@ -36,11 +37,15 @@ import {
   formatIssueDate,
   formatStatusLabel,
   getEntityLabel,
+  getEntityName,
   getIssueArtistLink,
   getIssueArtwork,
   getIssueCategoryMeta,
+  getIssueItemName,
   getPriorityClassName,
   ISSUE_CATEGORY_META,
+  ISSUE_PRIORITY_META,
+  ISSUE_PRIORITY_TITLES,
   parseSnapshot,
 } from '../-issues.helpers';
 import { useIssuesSide } from '../-issues.side';
@@ -81,6 +86,7 @@ export function IssueDetailModal({
   onMutationSuccess: () => void;
 }) {
   const { isAdmin, profileId } = useProfile();
+  const { t } = useTranslation();
   const side = useIssuesSide();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -137,10 +143,12 @@ export function IssueDetailModal({
   const updateMutation = useMutation({
     mutationFn: (updates: IssueUpdatePayload) => updateIssue(issue!.id, updates, side),
     onSuccess: (_, updates) => {
-      if (updates.status === 'resolved') notify('Marked resolved', 'success');
+      if (updates.status === 'resolved') {
+        notify(t('issues.detail.markedResolved', { defaultValue: 'Marked resolved' }), 'success');
+      }
       if (updates.title !== undefined) {
         setDraft(null);
-        notify('Saved', 'success');
+        notify(t('issues.common.saved', { defaultValue: 'Saved' }), 'success');
       }
       setOfferResolve(false);
       refresh();
@@ -160,7 +168,7 @@ export function IssueDetailModal({
   const deleteMutation = useMutation({
     mutationFn: (id: number) => deleteIssue(id, side),
     onSuccess: () => {
-      notify('Issue removed', 'info');
+      notify(t('issues.detail.issueRemoved', { defaultValue: 'Issue removed' }), 'info');
       onMutationSuccess();
     },
     onError: notifyError,
@@ -207,12 +215,18 @@ export function IssueDetailModal({
     if (!issue) return;
     const withdrawing = !isAdmin;
     const ok = await confirm({
-      title: withdrawing ? 'Withdraw this report?' : 'Delete this issue?',
+      title: withdrawing
+        ? t('issues.detail.withdrawTitle', { defaultValue: 'Withdraw this report?' })
+        : t('issues.bulk.deleteTitleOne', { defaultValue: 'Delete this issue?' }),
       message: withdrawing
-        ? 'Your report is removed for good.'
-        : 'The report and its thread are removed for good.',
-      confirmText: withdrawing ? 'Withdraw' : 'Delete',
-      cancelText: 'Cancel',
+        ? t('issues.detail.withdrawMessage', { defaultValue: 'Your report is removed for good.' })
+        : t('issues.detail.deleteMessage', {
+            defaultValue: 'The report and its thread are removed for good.',
+          }),
+      confirmText: withdrawing
+        ? t('issues.detail.withdraw', { defaultValue: 'Withdraw' })
+        : t('issues.common.delete', { defaultValue: 'Delete' }),
+      cancelText: t('issues.common.cancel', { defaultValue: 'Cancel' }),
       destructive: true,
     });
     if (ok) deleteMutation.mutate(issue.id);
@@ -220,7 +234,12 @@ export function IssueDetailModal({
 
   const openArtistPage = (hint?: string) => {
     if (!artistLink) {
-      notify("This report didn't keep a link to the item", 'warning');
+      notify(
+        t('issues.detail.noItemLink', {
+          defaultValue: "This report didn't keep a link to the item",
+        }),
+        'warning',
+      );
       return;
     }
     if (hint) notify(hint, 'info');
@@ -241,7 +260,11 @@ export function IssueDetailModal({
           setTool({ kind: 'reidentify' });
           return;
         }
-        openArtistPage('Open the track there and pick Re-identify from its menu');
+        openArtistPage(
+          t('issues.detail.hintReidentify', {
+            defaultValue: 'Open the track there and pick Re-identify from its menu',
+          }),
+        );
         return;
       case 'pick_art': {
         const target = artTarget(issue, snapshot);
@@ -249,7 +272,11 @@ export function IssueDetailModal({
           setTool({ kind: 'art', target: target.target, subtitle: target.subtitle });
           return;
         }
-        openArtistPage('Pick the new art from the album there');
+        openArtistPage(
+          t('issues.detail.hintPickArt', {
+            defaultValue: 'Pick the new art from the album there',
+          }),
+        );
         return;
       }
       case 'redownload':
@@ -259,14 +286,22 @@ export function IssueDetailModal({
           setTool({ kind: 'redownload', track: presence.track, album: presence.album });
           return;
         }
-        openArtistPage('Open the track there and run Interactive Search for a better copy');
+        openArtistPage(
+          t('issues.detail.hintRedownload', {
+            defaultValue: 'Open the track there and run Interactive Search for a better copy',
+          }),
+        );
         return;
       case 'wishlist_missing':
         if (entity !== 'artist' && albumWorkflowInput.albumName) {
           wishlistWorkflowMutation.mutate(albumWorkflowInput);
           return;
         }
-        openArtistPage('Wishlist the missing tracks from the album there');
+        openArtistPage(
+          t('issues.detail.hintWishlist', {
+            defaultValue: 'Wishlist the missing tracks from the album there',
+          }),
+        );
         return;
       case 'edit_metadata': {
         // the details form lives in the artist's enhanced view: land there
@@ -283,9 +318,13 @@ export function IssueDetailModal({
         });
         openArtistPage(
           entity === 'track'
-            ? 'Click a field in the track row to change it'
+            ? t('issues.detail.hintEditTrack', {
+                defaultValue: 'Click a field in the track row to change it',
+              })
             : entity === 'artist'
-              ? 'Use Edit metadata at the top to change the details'
+              ? t('issues.detail.hintEditArtist', {
+                  defaultValue: 'Use Edit metadata at the top to change the details',
+                })
               : undefined,
         );
         return;
@@ -295,9 +334,14 @@ export function IssueDetailModal({
         // native job; the old duplicate_detector id maps onto it)
         requestFindingsFocus({
           jobId: 'native_duplicate_detector',
-          query: getItemName(issue, snapshot).replace(/^(Track|Album|Artist) #.*/, ''),
+          query: getIssueItemName(issue, snapshot),
         });
-        notify('Showing the Duplicate Detector findings for this item', 'info');
+        notify(
+          t('issues.detail.hintDuplicates', {
+            defaultValue: 'Showing the Duplicate Detector findings for this item',
+          }),
+          'info',
+        );
         onClose();
         void navigate({ to: '/tools' });
         return;
@@ -332,8 +376,12 @@ export function IssueDetailModal({
         className={styles.issueDetailDialog}
       >
         <DialogHeader
-          title={issue ? `Issue #${issue.id}` : 'Issue details'}
-          closeLabel="Close issue detail"
+          title={
+            issue
+              ? t('issues.detail.title', { defaultValue: 'Issue #{{id}}', id: issue.id })
+              : t('issues.detail.titleLoading', { defaultValue: 'Issue details' })
+          }
+          closeLabel={t('issues.detail.close', { defaultValue: 'Close issue detail' })}
         />
         <DialogBody>{renderIssueDetailContent()}</DialogBody>
         {issue && (
@@ -350,7 +398,7 @@ export function IssueDetailModal({
                     disabled={busy}
                     onClick={() => updateMutation.mutate({ status: 'resolved' })}
                   >
-                    Resolve
+                    {t('issues.detail.resolve', { defaultValue: 'Resolve' })}
                   </button>
                 </Show>
               </div>
@@ -361,17 +409,27 @@ export function IssueDetailModal({
                   disabled={!reply.trim() || busy}
                   onClick={sendReply}
                 >
-                  {replyMutation.isPending ? 'Sending…' : 'Send reply'}
+                  {replyMutation.isPending
+                    ? t('issues.detail.sending', { defaultValue: 'Sending…' })
+                    : t('issues.detail.sendReply', { defaultValue: 'Send reply' })}
                 </Button>
                 {fixAction && (
                   <Button
                     className={styles.modalButtonPrimary}
                     type="button"
                     disabled={busy || wishlistWorkflowMutation.isPending || presence.removed}
-                    title={presence.removed ? 'The item is no longer in the library' : undefined}
+                    title={
+                      presence.removed
+                        ? t('issues.detail.itemGoneTitle', {
+                            defaultValue: 'The item is no longer in the library',
+                          })
+                        : undefined
+                    }
                     onClick={runFixAction}
                   >
-                    {wishlistWorkflowMutation.isPending ? 'Loading…' : fixAction.label}
+                    {wishlistWorkflowMutation.isPending
+                      ? t('issues.common.loading', { defaultValue: 'Loading…' })
+                      : fixAction.label}
                   </Button>
                 )}
               </div>
@@ -424,47 +482,67 @@ export function IssueDetailModal({
       if (issue.status === 'open') {
         items.push({
           key: 'progress',
-          label: 'Mark in progress',
+          label: t('issues.detail.menu.markInProgress', { defaultValue: 'Mark in progress' }),
           onSelect: () => setStatus('in_progress'),
         });
       }
       if (isActive(issue.status)) {
-        items.push({ key: 'dismiss', label: 'Dismiss', onSelect: () => setStatus('dismissed') });
+        items.push({
+          key: 'dismiss',
+          label: t('issues.detail.menu.dismiss', { defaultValue: 'Dismiss' }),
+          onSelect: () => setStatus('dismissed'),
+        });
       } else {
-        items.push({ key: 'reopen', label: 'Reopen', onSelect: () => setStatus('open') });
+        items.push({
+          key: 'reopen',
+          label: t('issues.detail.menu.reopen', { defaultValue: 'Reopen' }),
+          onSelect: () => setStatus('open'),
+        });
       }
-      items.push({ key: 'sep-priority', label: 'Priority', heading: true });
+      items.push({
+        key: 'sep-priority',
+        label: t('issues.common.priority', { defaultValue: 'Priority' }),
+        heading: true,
+      });
       for (const priority of ISSUE_PRIORITY_VALUES) {
         items.push({
           key: `priority-${priority}`,
-          label: priority[0].toUpperCase() + priority.slice(1),
+          label: ISSUE_PRIORITY_META[priority].label,
           checked: getPriorityClassName(issue.priority) === priority,
           onSelect: () => setPriority(priority),
         });
       }
       if (issue.entity_type !== 'artist') {
-        items.push({ key: 'sep-album', label: 'Album', heading: true });
+        items.push({
+          key: 'sep-album',
+          label: t('issues.detail.menu.album', { defaultValue: 'Album' }),
+          heading: true,
+        });
         items.push({
           key: 'download',
-          label: downloadWorkflowMutation.isPending ? 'Loading…' : 'Download album',
+          label: downloadWorkflowMutation.isPending
+            ? t('issues.common.loading', { defaultValue: 'Loading…' })
+            : t('issues.detail.menu.downloadAlbum', { defaultValue: 'Download album' }),
           onSelect: () => downloadWorkflowMutation.mutate(albumWorkflowInput),
         });
         items.push({
           key: 'wishlist',
-          label: 'Add album to wishlist',
+          label: t('issues.detail.menu.addToWishlist', {
+            defaultValue: 'Add album to wishlist',
+          }),
           onSelect: () => wishlistWorkflowMutation.mutate(albumWorkflowInput),
         });
       }
       items.push({
         key: 'delete',
-        label: 'Delete issue',
+        label: t('issues.detail.menu.deleteIssue', { defaultValue: 'Delete issue' }),
         danger: true,
         onSelect: () => void removeIssue(),
       });
     } else if (isReporter && isActive(issue.status)) {
       items.push({
         key: 'edit',
-        label: 'Edit',
+        label: t('issues.detail.menu.edit', { defaultValue: 'Edit' }),
         onSelect: () =>
           setDraft({ title: issue.title, description: String(issue.description || '') }),
       });
@@ -472,7 +550,7 @@ export function IssueDetailModal({
     if (!isAdmin && isReporter && issue.status === 'open') {
       items.push({
         key: 'withdraw',
-        label: 'Withdraw report',
+        label: t('issues.detail.menu.withdraw', { defaultValue: 'Withdraw report' }),
         danger: true,
         onSelect: () => void removeIssue(),
       });
@@ -495,7 +573,7 @@ export function IssueDetailModal({
       return (
         <div className={styles.issuesLoading}>
           <Spinner size={20} tone="soft" />
-          Loading issue details...
+          {t('issues.detail.loading', { defaultValue: 'Loading issue details...' })}
         </div>
       );
     }
@@ -503,8 +581,12 @@ export function IssueDetailModal({
     if (queryError) {
       return (
         <EmptyState
-          title="Failed to load issue"
-          description={queryError instanceof Error ? queryError.message : 'Unknown error'}
+          title={t('issues.detail.loadFailed', { defaultValue: 'Failed to load issue' })}
+          description={
+            queryError instanceof Error
+              ? queryError.message
+              : t('issues.common.unknownError', { defaultValue: 'Unknown error' })
+          }
         />
       );
     }
@@ -515,9 +597,10 @@ export function IssueDetailModal({
 
     const categoryMeta = getIssueCategoryMeta(issue.category) || ISSUE_CATEGORY_META.other;
     const artwork = getIssueArtwork(snapshot);
-    const itemName = getItemName(issue, snapshot);
+    const itemName = getEntityName(issue, snapshot);
     const itemContext = getItemContext(issue, snapshot);
-    const reporter = issue.reporter_name || (isReporter ? 'You' : '');
+    const reporter =
+      issue.reporter_name || (isReporter ? t('issues.detail.you', { defaultValue: 'You' }) : '');
     const eyebrow = [categoryMeta.label, reporter, formatIssueAgo(issue.created_at)]
       .filter(Boolean)
       .join(' · ');
@@ -560,11 +643,15 @@ export function IssueDetailModal({
                   className={styles.threadLink}
                   onClick={() => openArtistPage()}
                 >
-                  Open {getEntityLabel(issue.entity_type).toLowerCase()} →
+                  {openEntityLabel(issue.entity_type)}
                 </button>
               </Show>
               <Show when={presence.removed}>
-                <span className={styles.threadRemoved}>Item removed from the library</span>
+                <span className={styles.threadRemoved}>
+                  {t('issues.detail.itemRemoved', {
+                    defaultValue: 'Item removed from the library',
+                  })}
+                </span>
               </Show>
             </div>
           </div>
@@ -579,7 +666,7 @@ export function IssueDetailModal({
                 <span
                   className={`${statusStyles.issuePriorityDot} ${getPriorityDotClassName(priority)}`}
                 />
-                {priority} priority
+                {ISSUE_PRIORITY_TITLES[priority].label}
               </span>
             </Show>
           </div>
@@ -592,7 +679,7 @@ export function IssueDetailModal({
         {draft ? (
           <form
             className={styles.ownerEdit}
-            aria-label="Edit your report"
+            aria-label={t('issues.detail.editReportLabel', { defaultValue: 'Edit your report' })}
             onSubmit={(event) => {
               event.preventDefault();
               if (draft.title.trim()) {
@@ -604,7 +691,7 @@ export function IssueDetailModal({
             }}
           >
             <label className={styles.ownerEditLabel}>
-              Title
+              {t('issues.detail.titleField', { defaultValue: 'Title' })}
               <input
                 className={styles.ownerEditInput}
                 value={draft.title}
@@ -614,7 +701,7 @@ export function IssueDetailModal({
               />
             </label>
             <label className={styles.ownerEditLabel}>
-              Details
+              {t('issues.detail.detailsField', { defaultValue: 'Details' })}
               <textarea
                 className={styles.threadReply}
                 value={draft.description}
@@ -625,14 +712,16 @@ export function IssueDetailModal({
             </label>
             <div className={styles.ownerEditActions}>
               <button type="button" className={styles.quietButton} onClick={() => setDraft(null)}>
-                Cancel
+                {t('issues.common.cancel', { defaultValue: 'Cancel' })}
               </button>
               <Button
                 className={styles.modalButtonPrimary}
                 type="submit"
                 disabled={!draft.title.trim() || updateMutation.isPending}
               >
-                {updateMutation.isPending ? 'Saving…' : 'Save'}
+                {updateMutation.isPending
+                  ? t('issues.detail.saving', { defaultValue: 'Saving…' })
+                  : t('issues.common.save', { defaultValue: 'Save' })}
               </Button>
             </div>
           </form>
@@ -640,14 +729,14 @@ export function IssueDetailModal({
 
         <Show when={offerResolve && isAdmin && isActive(issue.status)}>
           <div className={styles.threadOffer} role="status">
-            <span>Did that fix it?</span>
+            <span>{t('issues.detail.didItFix', { defaultValue: 'Did that fix it?' })}</span>
             <div className={styles.threadOfferActions}>
               <button
                 type="button"
                 className={styles.quietButton}
                 onClick={() => setOfferResolve(false)}
               >
-                Not yet
+                {t('issues.detail.notYet', { defaultValue: 'Not yet' })}
               </button>
               <Button
                 className={styles.modalButtonPrimary}
@@ -655,22 +744,25 @@ export function IssueDetailModal({
                 disabled={busy}
                 onClick={() => updateMutation.mutate({ status: 'resolved' })}
               >
-                Mark resolved
+                {t('issues.detail.markResolved', { defaultValue: 'Mark resolved' })}
               </Button>
             </div>
           </div>
         </Show>
 
-        <ol className={styles.thread} aria-label="Thread">
+        <ol
+          className={styles.thread}
+          aria-label={t('issues.detail.threadLabel', { defaultValue: 'Thread' })}
+        >
           <ThreadComment
-            author={reporter || 'Reporter'}
+            author={reporter || t('issues.detail.reporter', { defaultValue: 'Reporter' })}
             when={issue.created_at}
             body={issue.description || ''}
-            emptyText="No details given"
+            emptyText={t('issues.detail.noDetails', { defaultValue: 'No details given' })}
           />
           <Show when={issue.admin_response && !hasComment(issue.comments, issue.admin_response)}>
             <ThreadComment
-              author="Admin"
+              author={t('issues.detail.admin', { defaultValue: 'Admin' })}
               when={issue.updated_at}
               body={issue.admin_response || ''}
             />
@@ -680,14 +772,19 @@ export function IssueDetailModal({
               <li key={comment.id} className={styles.threadEvent}>
                 <span className={styles.threadEventDot} aria-hidden="true" />
                 <span>
-                  <strong>{comment.author_name || 'Someone'}</strong> {comment.body}
+                  <strong>
+                    {comment.author_name || t('issues.detail.someone', { defaultValue: 'Someone' })}
+                  </strong>{' '}
+                  {comment.body}
                 </span>
                 <span className={styles.threadWhen}>{formatIssueAgo(comment.created_at)}</span>
               </li>
             ) : (
               <ThreadComment
                 key={comment.id}
-                author={comment.author_name || 'Someone'}
+                author={
+                  comment.author_name || t('issues.detail.someone', { defaultValue: 'Someone' })
+                }
                 when={comment.created_at}
                 body={comment.body}
               />
@@ -698,7 +795,7 @@ export function IssueDetailModal({
         <textarea
           className={styles.threadReply}
           id="issue-detail-reply-input"
-          aria-label="Reply"
+          aria-label={t('issues.detail.replyLabel', { defaultValue: 'Reply' })}
           value={reply}
           onChange={(event) => setReply(event.target.value)}
           onKeyDown={(event) => {
@@ -707,7 +804,11 @@ export function IssueDetailModal({
               sendReply();
             }
           }}
-          placeholder={isAdmin ? 'Reply to the reporter…' : 'Add a reply…'}
+          placeholder={
+            isAdmin
+              ? t('issues.detail.replyPlaceholderAdmin', { defaultValue: 'Reply to the reporter…' })
+              : t('issues.detail.replyPlaceholder', { defaultValue: 'Add a reply…' })
+          }
           maxLength={4000}
           rows={3}
         />
@@ -747,7 +848,10 @@ function artTarget(
   if (issue.entity_type === 'artist') {
     return {
       target: { kind: 'artist', id: issue.entity_id },
-      subtitle: `${String(snapshot.name || '')} · applies to SoulSync, your server, and artist.jpg on disk`,
+      subtitle: i18nT('issues.detail.artSubtitle', {
+        defaultValue: '{{name}} · applies to SoulSync, your server, and artist.jpg on disk',
+        name: String(snapshot.name || ''),
+      }),
     };
   }
   const albumId = issue.entity_type === 'album' ? issue.entity_id : snapshot.album_id;
@@ -760,12 +864,6 @@ function artTarget(
     target: { kind: 'album', id: albumId, artistName, albumTitle },
     subtitle: [artistName, albumTitle].filter(Boolean).join(' · '),
   };
-}
-
-function getItemName(issue: IssueRecord, snapshot: IssueSnapshot): string {
-  return String(
-    snapshot.title || snapshot.name || `${getEntityLabel(issue.entity_type)} #${issue.entity_id}`,
-  );
 }
 
 function getItemContext(issue: IssueRecord, snapshot: IssueSnapshot): string {
@@ -856,7 +954,7 @@ function IssueMenu({ items, disabled }: { items: MenuItem[]; disabled?: boolean 
       <button
         type="button"
         className={styles.menuTrigger}
-        aria-label="More actions"
+        aria-label={i18nT('issues.detail.moreActions', { defaultValue: 'More actions' })}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -896,6 +994,7 @@ function IssueMenu({ items, disabled }: { items: MenuItem[]; disabled?: boolean 
 
 /** the snapshot the report captured, folded away so the thread leads */
 function ItemDetails({ issue, snapshot }: { issue: IssueRecord; snapshot: IssueSnapshot }) {
+  const { t } = useTranslation();
   const externalLinks = getExternalLinks(snapshot);
   const trackMetaItems = getTrackMetaItems(snapshot);
   const trackRows = Array.isArray(snapshot.tracks) ? snapshot.tracks : [];
@@ -913,7 +1012,7 @@ function ItemDetails({ issue, snapshot }: { issue: IssueRecord; snapshot: IssueS
   return (
     <details className={styles.itemDetails}>
       <summary className={styles.itemDetailsSummary}>
-        As it was when reported
+        {t('issues.detail.asReported', { defaultValue: 'As it was when reported' })}
         <span className={styles.itemDetailsDate}>{formatIssueDate(issue.created_at)}</span>
       </summary>
       <div className={styles.itemDetailsBody}>
@@ -938,7 +1037,12 @@ function ItemDetails({ issue, snapshot }: { issue: IssueRecord; snapshot: IssueS
                 fallback={
                   <span
                     className={`${styles.issueExternalLink} ${styles[link.className]}`}
-                    title={`${link.service} ${link.type}: ${link.id}`}
+                    title={t('issues.detail.externalLinkTitle', {
+                      defaultValue: '{{service}} {{type}}: {{id}}',
+                      service: link.service,
+                      type: link.type,
+                      id: link.id,
+                    })}
                   >
                     <span className={styles.issueExternalLinkService}>{link.service}</span>
                     <span className={styles.issueExternalLinkType}>{link.type}</span>
@@ -962,7 +1066,9 @@ function ItemDetails({ issue, snapshot }: { issue: IssueRecord; snapshot: IssueS
 
         <Show when={issue.entity_type === 'track' && trackMetaItems.length > 0}>
           <div className={styles.issueDetailSection}>
-            <div className={styles.issueDetailSectionTitle}>Track Details</div>
+            <div className={styles.issueDetailSectionTitle}>
+              {t('issues.detail.trackDetails', { defaultValue: 'Track Details' })}
+            </div>
             <div className={styles.issueDetailMetaGrid}>
               {trackMetaItems.map((item) => (
                 <div className={styles.issueMetaItem} key={item.label}>
@@ -978,7 +1084,9 @@ function ItemDetails({ issue, snapshot }: { issue: IssueRecord; snapshot: IssueS
         <Show when={snapshot.file_path}>
           {(filePath) => (
             <div className={styles.issueDetailSection}>
-              <div className={styles.issueDetailSectionTitle}>File Path</div>
+              <div className={styles.issueDetailSectionTitle}>
+                {t('issues.detail.filePath', { defaultValue: 'File Path' })}
+              </div>
               <div className={styles.issueDetailFilepath}>{String(filePath)}</div>
             </div>
           )}
@@ -987,8 +1095,14 @@ function ItemDetails({ issue, snapshot }: { issue: IssueRecord; snapshot: IssueS
         <Show when={trackRows.length}>
           <div className={styles.issueDetailSection}>
             <div className={styles.issueDetailSectionTitle}>
-              Track Listing{' '}
-              <span className={styles.issueDetailSectionCount}>{trackRows.length} tracks</span>
+              {t('issues.detail.trackListing', { defaultValue: 'Track Listing' })}{' '}
+              <span className={styles.issueDetailSectionCount}>
+                {t('issues.detail.trackCount', {
+                  defaultValue: '{{count}} tracks',
+                  defaultValue_one: '{{count}} track',
+                  count: trackRows.length,
+                })}
+              </span>
             </div>
             <div className={styles.issueDetailTracklist}>{renderTrackListing(trackRows)}</div>
           </div>
@@ -1003,7 +1117,12 @@ function notify(message: string, type: 'success' | 'error' | 'warning' | 'info' 
 }
 
 function notifyError(error: unknown) {
-  notify(error instanceof Error ? error.message : 'Something went wrong', 'error');
+  notify(
+    error instanceof Error
+      ? error.message
+      : i18nT('issues.common.somethingWentWrong', { defaultValue: 'Something went wrong' }),
+    'error',
+  );
 }
 
 function renderTrackListing(trackRows: IssueTrackRow[]) {
@@ -1016,7 +1135,7 @@ function renderTrackListing(trackRows: IssueTrackRow[]) {
     if (hasMultiDisc && disc !== lastDisc) {
       nodes.push(
         <div className={styles.issueDetailTracklistDisc} key={`disc-${disc}-${index}`}>
-          Disc {disc}
+          {i18nT('issues.detail.disc', { defaultValue: 'Disc {{number}}', number: disc })}
         </div>,
       );
       lastDisc = disc;
@@ -1034,7 +1153,9 @@ function renderTrackListing(trackRows: IssueTrackRow[]) {
         key={String(track.id || `${track.title}-${index}`)}
       >
         <span className={styles.issueDetailTracklistNum}>{String(track.track_number || '-')}</span>
-        <span className={styles.issueDetailTracklistTitle}>{String(track.title || 'Unknown')}</span>
+        <span className={styles.issueDetailTracklistTitle}>
+          {String(track.title || i18nT('issues.helpers.unknown', { defaultValue: 'Unknown' }))}
+        </span>
         <span className={styles.issueDetailTracklistDur}>{duration}</span>
         <span className={styles.issueDetailTracklistMeta}>
           <Show when={format}>
@@ -1088,6 +1209,39 @@ function formatDuration(value: unknown): string {
   return `${minutes}:${String(remaining).padStart(2, '0')}`;
 }
 
+/** "Open track →", in the item's own words */
+function openEntityLabel(entityType: IssueRecord['entity_type']): string {
+  if (entityType === 'game') {
+    return i18nT('issues.detail.open.game', { defaultValue: 'Open game →' });
+  }
+  if (entityType === 'track') {
+    return i18nT('issues.detail.open.track', { defaultValue: 'Open track →' });
+  }
+  if (entityType === 'album') {
+    return i18nT('issues.detail.open.album', { defaultValue: 'Open album →' });
+  }
+  return i18nT('issues.detail.open.artist', { defaultValue: 'Open artist →' });
+}
+
+/** the words a link's badge prints beside the service's name */
+const LINK_TYPE_WORDS = {
+  get artist() {
+    return i18nT('issues.links.artist', { defaultValue: 'Artist' });
+  },
+  get album() {
+    return i18nT('issues.links.album', { defaultValue: 'Album' });
+  },
+  get track() {
+    return i18nT('issues.links.track', { defaultValue: 'Track' });
+  },
+  get release() {
+    return i18nT('issues.links.release', { defaultValue: 'Release' });
+  },
+  get recording() {
+    return i18nT('issues.links.recording', { defaultValue: 'Recording' });
+  },
+};
+
 function getExternalLinks(snapshot: ReturnType<typeof parseSnapshot>) {
   const links: Array<{
     className:
@@ -1102,122 +1256,144 @@ function getExternalLinks(snapshot: ReturnType<typeof parseSnapshot>) {
     type: string;
     url?: string;
   }> = [];
+  const link = (
+    className: (typeof links)[number]['className'],
+    service: string,
+    type: string,
+    url?: string,
+    id?: string | number,
+  ) => ({ className, id, label: `${service} ${type}`, service, type, url });
   if (snapshot.spotify_artist_id) {
-    links.push({
-      className: 'issueExternalLinkSpotify',
-      label: 'Spotify Artist',
-      service: 'Spotify',
-      type: 'Artist',
-      url: `https://open.spotify.com/artist/${snapshot.spotify_artist_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkSpotify',
+        'Spotify',
+        LINK_TYPE_WORDS.artist,
+        `https://open.spotify.com/artist/${snapshot.spotify_artist_id}`,
+      ),
+    );
   }
   if (snapshot.spotify_album_id) {
-    links.push({
-      className: 'issueExternalLinkSpotify',
-      label: 'Spotify Album',
-      service: 'Spotify',
-      type: 'Album',
-      url: `https://open.spotify.com/album/${snapshot.spotify_album_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkSpotify',
+        'Spotify',
+        LINK_TYPE_WORDS.album,
+        `https://open.spotify.com/album/${snapshot.spotify_album_id}`,
+      ),
+    );
   }
   if (snapshot.spotify_track_id) {
-    links.push({
-      className: 'issueExternalLinkSpotify',
-      label: 'Spotify Track',
-      service: 'Spotify',
-      type: 'Track',
-      url: `https://open.spotify.com/track/${snapshot.spotify_track_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkSpotify',
+        'Spotify',
+        LINK_TYPE_WORDS.track,
+        `https://open.spotify.com/track/${snapshot.spotify_track_id}`,
+      ),
+    );
   }
   if (snapshot.artist_musicbrainz_id) {
-    links.push({
-      className: 'issueExternalLinkMusicBrainz',
-      label: 'MusicBrainz Artist',
-      service: 'MusicBrainz',
-      type: 'Artist',
-      url: `https://musicbrainz.org/artist/${snapshot.artist_musicbrainz_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkMusicBrainz',
+        'MusicBrainz',
+        LINK_TYPE_WORDS.artist,
+        `https://musicbrainz.org/artist/${snapshot.artist_musicbrainz_id}`,
+      ),
+    );
   }
   if (snapshot.musicbrainz_release_id) {
-    links.push({
-      className: 'issueExternalLinkMusicBrainz',
-      label: 'MusicBrainz Release',
-      service: 'MusicBrainz',
-      type: 'Release',
-      url: `https://musicbrainz.org/release/${snapshot.musicbrainz_release_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkMusicBrainz',
+        'MusicBrainz',
+        LINK_TYPE_WORDS.release,
+        `https://musicbrainz.org/release/${snapshot.musicbrainz_release_id}`,
+      ),
+    );
   }
   if (snapshot.musicbrainz_recording_id) {
-    links.push({
-      className: 'issueExternalLinkMusicBrainz',
-      label: 'MusicBrainz Recording',
-      service: 'MusicBrainz',
-      type: 'Recording',
-      url: `https://musicbrainz.org/recording/${snapshot.musicbrainz_recording_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkMusicBrainz',
+        'MusicBrainz',
+        LINK_TYPE_WORDS.recording,
+        `https://musicbrainz.org/recording/${snapshot.musicbrainz_recording_id}`,
+      ),
+    );
   }
   if (snapshot.artist_deezer_id) {
-    links.push({
-      className: 'issueExternalLinkDeezer',
-      label: 'Deezer Artist',
-      service: 'Deezer',
-      type: 'Artist',
-      url: `https://www.deezer.com/artist/${snapshot.artist_deezer_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkDeezer',
+        'Deezer',
+        LINK_TYPE_WORDS.artist,
+        `https://www.deezer.com/artist/${snapshot.artist_deezer_id}`,
+      ),
+    );
   }
   if (snapshot.album_deezer_id) {
-    links.push({
-      className: 'issueExternalLinkDeezer',
-      label: 'Deezer Album',
-      service: 'Deezer',
-      type: 'Album',
-      url: `https://www.deezer.com/album/${snapshot.album_deezer_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkDeezer',
+        'Deezer',
+        LINK_TYPE_WORDS.album,
+        `https://www.deezer.com/album/${snapshot.album_deezer_id}`,
+      ),
+    );
   }
   if (snapshot.track_deezer_id) {
-    links.push({
-      className: 'issueExternalLinkDeezer',
-      label: 'Deezer Track',
-      service: 'Deezer',
-      type: 'Track',
-      url: `https://www.deezer.com/track/${snapshot.track_deezer_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkDeezer',
+        'Deezer',
+        LINK_TYPE_WORDS.track,
+        `https://www.deezer.com/track/${snapshot.track_deezer_id}`,
+      ),
+    );
   }
   if (snapshot.artist_tidal_id) {
-    links.push({
-      className: 'issueExternalLinkTidal',
-      label: 'Tidal Artist',
-      service: 'Tidal',
-      type: 'Artist',
-      url: `https://listen.tidal.com/artist/${snapshot.artist_tidal_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkTidal',
+        'Tidal',
+        LINK_TYPE_WORDS.artist,
+        `https://listen.tidal.com/artist/${snapshot.artist_tidal_id}`,
+      ),
+    );
   }
   if (snapshot.album_tidal_id) {
-    links.push({
-      className: 'issueExternalLinkTidal',
-      label: 'Tidal Album',
-      service: 'Tidal',
-      type: 'Album',
-      url: `https://listen.tidal.com/album/${snapshot.album_tidal_id}`,
-    });
+    links.push(
+      link(
+        'issueExternalLinkTidal',
+        'Tidal',
+        LINK_TYPE_WORDS.album,
+        `https://listen.tidal.com/album/${snapshot.album_tidal_id}`,
+      ),
+    );
   }
   if (snapshot.artist_qobuz_id) {
-    links.push({
-      className: 'issueExternalLinkQobuz',
-      id: snapshot.artist_qobuz_id,
-      label: 'Qobuz Artist',
-      service: 'Qobuz',
-      type: 'Artist',
-    });
+    links.push(
+      link(
+        'issueExternalLinkQobuz',
+        'Qobuz',
+        LINK_TYPE_WORDS.artist,
+        undefined,
+        snapshot.artist_qobuz_id,
+      ),
+    );
   }
   if (snapshot.album_qobuz_id) {
-    links.push({
-      className: 'issueExternalLinkQobuz',
-      id: snapshot.album_qobuz_id,
-      label: 'Qobuz Album',
-      service: 'Qobuz',
-      type: 'Album',
-    });
+    links.push(
+      link(
+        'issueExternalLinkQobuz',
+        'Qobuz',
+        LINK_TYPE_WORDS.album,
+        undefined,
+        snapshot.album_qobuz_id,
+      ),
+    );
   }
   return links;
 }
@@ -1232,12 +1408,20 @@ function getAlbumMetaParts(
   if (snapshot.year) parts.push(String(snapshot.year));
   if (snapshot.record_type) {
     const recordType = String(snapshot.record_type);
-    parts.push(recordType.charAt(0).toUpperCase() + recordType.slice(1));
+    parts.push(releaseTypeLabel(recordType));
   }
 
   const trackCount =
     issue.entity_type === 'album' ? snapshot.track_count : snapshot.album_track_count;
-  if (trackCount) parts.push(`${trackCount} tracks`);
+  if (trackCount) {
+    parts.push(
+      i18nT('issues.detail.trackCount', {
+        defaultValue: '{{count}} tracks',
+        defaultValue_one: '{{count}} track',
+        count: Number(trackCount),
+      }),
+    );
+  }
   if (snapshot.label) parts.push(String(snapshot.label));
 
   return parts;
@@ -1248,25 +1432,59 @@ function getTrackMetaItems(snapshot: ReturnType<typeof parseSnapshot>) {
   if (snapshot.track_number) {
     items.push({
       icon: '#',
-      label: 'Track',
+      label: i18nT('issues.detail.meta.track', { defaultValue: 'Track' }),
       value: String(snapshot.track_number),
     });
   }
   const duration = formatDuration(snapshot.duration);
-  if (duration) items.push({ icon: 'T', label: 'Duration', value: duration });
-  if (snapshot.format) items.push({ icon: 'F', label: 'Format', value: String(snapshot.format) });
+  if (duration) {
+    items.push({
+      icon: 'T',
+      label: i18nT('issues.detail.meta.duration', { defaultValue: 'Duration' }),
+      value: duration,
+    });
+  }
+  if (snapshot.format) {
+    items.push({
+      icon: 'F',
+      label: i18nT('issues.detail.meta.format', { defaultValue: 'Format' }),
+      value: String(snapshot.format),
+    });
+  }
   if (snapshot.bitrate)
     items.push({
       icon: 'B',
-      label: 'Bitrate',
+      label: i18nT('issues.detail.meta.bitrate', { defaultValue: 'Bitrate' }),
       value: `${snapshot.bitrate} kbps`,
     });
-  if (snapshot.bpm) items.push({ icon: 'M', label: 'BPM', value: String(snapshot.bpm) });
+  if (snapshot.bpm) {
+    items.push({
+      icon: 'M',
+      label: i18nT('issues.detail.meta.bpm', { defaultValue: 'BPM' }),
+      value: String(snapshot.bpm),
+    });
+  }
   if (snapshot.quality)
     items.push({
       icon: 'Q',
-      label: 'Quality',
+      label: i18nT('issues.detail.meta.quality', { defaultValue: 'Quality' }),
       value: String(snapshot.quality),
     });
   return items;
+}
+
+/** "Album", "Single", "EP" — the words the release types are shown in */
+function releaseTypeLabel(recordType: string): string {
+  const lower = recordType.toLowerCase();
+  if (lower === 'album') {
+    return i18nT('issues.releaseTypes.album', { defaultValue: 'Album' });
+  }
+  if (lower === 'single') {
+    return i18nT('issues.releaseTypes.single', { defaultValue: 'Single' });
+  }
+  if (lower === 'ep') return i18nT('issues.releaseTypes.ep', { defaultValue: 'EP' });
+  if (lower === 'compilation') {
+    return i18nT('issues.releaseTypes.compilation', { defaultValue: 'Compilation' });
+  }
+  return recordType.charAt(0).toUpperCase() + recordType.slice(1);
 }

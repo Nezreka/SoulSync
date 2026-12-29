@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Select, TextInput } from '@/components/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { EmptyState, Show, Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type {
@@ -34,6 +35,8 @@ import {
   getIssueArtwork,
   getPriorityClassName,
   ISSUE_CATEGORY_META,
+  ISSUE_PRIORITY_META,
+  ISSUE_PRIORITY_TITLES,
   ISSUE_STATUS_META,
   getIssueCategoryMeta,
   getIssueStatusMeta,
@@ -96,6 +99,7 @@ type IssueScope = 'everyone' | 'mine';
 
 function IssueBoard() {
   const { isAdmin, profileId } = useProfile();
+  const { t } = useTranslation();
   const { side, params, setSearch } = useIssuesRoute();
   // text search and the admin's mine/everyone toggle filter the loaded rows;
   // the server has no param for either, and a page of 50 is cheap to scan
@@ -158,32 +162,38 @@ function IssueBoard() {
       <div className={styles.issuesRefine}>
         <TextInput
           id="issues-filter-text"
-          aria-label="Search issues"
+          aria-label={t('issues.page.searchLabel', { defaultValue: 'Search issues' })}
           type="search"
-          placeholder="Search titles, items, people…"
+          placeholder={t('issues.page.searchPlaceholder', {
+            defaultValue: 'Search titles, items, people…',
+          })}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
         <Show when={sideEntities(side).length > 1}>
           <Select
             id="issues-filter-entity"
-            aria-label="Item type"
+            aria-label={t('issues.page.itemTypeLabel', { defaultValue: 'Item type' })}
             value={params.entity ?? 'all'}
             onChange={(event) => {
               const entity = event.target.value as IssueEntityType | 'all';
               onFiltersChange({ entity: entity === 'all' ? undefined : entity });
             }}
           >
-            <option value="all">All items</option>
+            <option value="all">{t('issues.page.allItems', { defaultValue: 'All items' })}</option>
             {sideEntities(side).map((entity) => (
               <option key={entity} value={entity}>
-                {ENTITY_FILTER_LABELS[entity]}
+                {entityFilterLabel(entity)}
               </option>
             ))}
           </Select>
         </Show>
         <Show when={isAdmin}>
-          <div className={styles.issuesScope} role="group" aria-label="Whose issues">
+          <div
+            className={styles.issuesScope}
+            role="group"
+            aria-label={t('issues.page.whoseIssues', { defaultValue: 'Whose issues' })}
+          >
             {(['everyone', 'mine'] as const).map((option) => (
               <button
                 key={option}
@@ -192,7 +202,9 @@ function IssueBoard() {
                 aria-pressed={scope === option}
                 onClick={() => setScope(option)}
               >
-                {option === 'everyone' ? 'Everyone' : 'Mine'}
+                {option === 'everyone'
+                  ? t('issues.page.scopeEveryone', { defaultValue: 'Everyone' })
+                  : t('issues.page.scopeMine', { defaultValue: 'Mine' })}
               </button>
             ))}
           </div>
@@ -226,7 +238,11 @@ function IssueBoard() {
       <Show when={issuesQuery.hasNextPage}>
         <div className={styles.issuesMore}>
           <span className={styles.issuesMoreCount}>
-            Showing {loaded.length} of {total}
+            {t('issues.page.showing', {
+              defaultValue: 'Showing {{loaded}} of {{total}}',
+              loaded: loaded.length,
+              total,
+            })}
           </span>
           <button
             type="button"
@@ -234,7 +250,9 @@ function IssueBoard() {
             disabled={issuesQuery.isFetchingNextPage}
             onClick={() => void issuesQuery.fetchNextPage()}
           >
-            {issuesQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            {issuesQuery.isFetchingNextPage
+              ? t('issues.page.loadingMore', { defaultValue: 'Loading…' })
+              : t('issues.page.loadMore', { defaultValue: 'Load more' })}
           </button>
         </div>
       </Show>
@@ -258,6 +276,7 @@ function IssueBulkBar({
   onClear: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const { side } = useIssuesRoute();
   const [priorityOpen, setPriorityOpen] = useState(false);
   const priorityRef = useRef<HTMLDivElement | null>(null);
@@ -271,7 +290,12 @@ function IssueBulkBar({
       void invalidateIssuesQueries(queryClient);
     },
     onError: (error) => {
-      window.showToast?.(error instanceof Error ? error.message : 'Something went wrong', 'error');
+      window.showToast?.(
+        error instanceof Error
+          ? error.message
+          : t('issues.common.somethingWentWrong', { defaultValue: 'Something went wrong' }),
+        'error',
+      );
     },
   });
 
@@ -293,10 +317,18 @@ function IssueBulkBar({
 
   const remove = async () => {
     const ok = await window.showConfirmDialog?.({
-      title: ids.length === 1 ? 'Delete this issue?' : `Delete ${ids.length} issues?`,
-      message: 'The reports and their threads are removed for good.',
-      confirmText: 'Delete',
-      cancelText: 'Cancel',
+      title:
+        ids.length === 1
+          ? t('issues.bulk.deleteTitleOne', { defaultValue: 'Delete this issue?' })
+          : t('issues.bulk.deleteTitleMany', {
+              defaultValue: 'Delete {{count}} issues?',
+              count: ids.length,
+            }),
+      message: t('issues.bulk.deleteMessage', {
+        defaultValue: 'The reports and their threads are removed for good.',
+      }),
+      confirmText: t('issues.common.delete', { defaultValue: 'Delete' }),
+      cancelText: t('issues.common.cancel', { defaultValue: 'Cancel' }),
       destructive: true,
     });
     if (ok) mutation.mutate({ delete: true });
@@ -304,13 +336,17 @@ function IssueBulkBar({
 
   const busy = mutation.isPending;
   return (
-    <div className={styles.bulkBar} role="toolbar" aria-label="Selected issues">
+    <div
+      className={styles.bulkBar}
+      role="toolbar"
+      aria-label={t('issues.bulk.toolbarLabel', { defaultValue: 'Selected issues' })}
+    >
       <span className={styles.bulkCount} aria-live="polite">
-        {ids.length} selected
+        {t('issues.bulk.selected', { defaultValue: '{{count}} selected', count: ids.length })}
       </span>
       <Show when={ids.length < total}>
         <button type="button" className={styles.bulkQuiet} onClick={onSelectAll}>
-          Select all {total}
+          {t('issues.bulk.selectAll', { defaultValue: 'Select all {{total}}', total })}
         </button>
       </Show>
       <span className={styles.bulkSpacer} />
@@ -320,16 +356,16 @@ function IssueBulkBar({
         disabled={busy}
         onClick={() => mutation.mutate({ status: 'resolved' })}
       >
-        Resolve
+        {t('issues.bulk.resolve', { defaultValue: 'Resolve' })}
       </button>
       <button
         type="button"
         className={styles.bulkButton}
         disabled={busy}
-        title="Close without a change"
+        title={t('issues.bulk.closeTitle', { defaultValue: 'Close without a change' })}
         onClick={() => mutation.mutate({ status: 'dismissed' })}
       >
-        Close
+        {t('issues.bulk.close', { defaultValue: 'Close' })}
       </button>
       <div className={styles.bulkMenuRoot} ref={priorityRef}>
         <button
@@ -340,10 +376,14 @@ function IssueBulkBar({
           aria-expanded={priorityOpen}
           onClick={() => setPriorityOpen((open) => !open)}
         >
-          Priority ▾
+          {t('issues.bulk.priority', { defaultValue: 'Priority ▾' })}
         </button>
         {priorityOpen ? (
-          <div className={styles.bulkMenu} role="menu" aria-label="Priority">
+          <div
+            className={styles.bulkMenu}
+            role="menu"
+            aria-label={t('issues.common.priority', { defaultValue: 'Priority' })}
+          >
             {ISSUE_PRIORITY_VALUES.map((priority, index) => (
               <button
                 key={priority}
@@ -356,7 +396,7 @@ function IssueBulkBar({
                   mutation.mutate({ priority });
                 }}
               >
-                {priority[0].toUpperCase() + priority.slice(1)}
+                {ISSUE_PRIORITY_META[priority].label}
               </button>
             ))}
           </div>
@@ -368,12 +408,12 @@ function IssueBulkBar({
         disabled={busy}
         onClick={() => void remove()}
       >
-        Delete
+        {t('issues.common.delete', { defaultValue: 'Delete' })}
       </button>
       <button
         type="button"
         className={styles.bulkClose}
-        aria-label="Clear selection"
+        aria-label={t('issues.bulk.clearSelection', { defaultValue: 'Clear selection' })}
         onClick={onClear}
       >
         ×
@@ -382,12 +422,18 @@ function IssueBulkBar({
   );
 }
 
-const ENTITY_FILTER_LABELS: Record<IssueEntityType, string> = {
-  track: 'Tracks',
-  album: 'Albums',
-  artist: 'Artists',
-  game: 'Games',
-};
+function entityFilterLabel(entity: IssueEntityType): string {
+  if (entity === 'track') {
+    return i18nT('issues.page.filterTracks', { defaultValue: 'Tracks' });
+  }
+  if (entity === 'album') {
+    return i18nT('issues.page.filterAlbums', { defaultValue: 'Albums' });
+  }
+  if (entity === 'artist') {
+    return i18nT('issues.page.filterArtists', { defaultValue: 'Artists' });
+  }
+  return i18nT('issues.page.filterGames', { defaultValue: 'Games' });
+}
 
 function IssueBoardHeader({
   side,
@@ -402,28 +448,42 @@ function IssueBoardHeader({
   status: IssuesSearch['status'];
   onFiltersChange: (filters: Partial<IssueListFilters>) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <PageHeader
       id="issues-header"
-      title={side === 'games' ? 'Game Issues' : 'Issues'}
+      title={
+        side === 'games'
+          ? t('issues.page.titleGames', { defaultValue: 'Game Issues' })
+          : t('issues.page.title', { defaultValue: 'Issues' })
+      }
       subtitle={
         side === 'games'
           ? isAdmin
-            ? 'Problems people reported with games'
-            : 'Problems you reported with games'
+            ? t('issues.page.subtitleGamesAdmin', {
+                defaultValue: 'Problems people reported with games',
+              })
+            : t('issues.page.subtitleGamesMember', {
+                defaultValue: 'Problems you reported with games',
+              })
           : // Named against Library Maintenance on purpose. These two look like the
             // same page and are not: nothing here is ever written by a scan, every
             // row is a person reporting something (api/issues.py is the only writer).
             // "Isn't this what Library Maintenance shows as well?" (#1210)
             isAdmin
-            ? 'Problems people reported by hand — automated scans live in Library Maintenance'
-            : 'Problems you reported — automated scans live in Library Maintenance'
+            ? t('issues.page.subtitleAdmin', {
+                defaultValue:
+                  'Problems people reported by hand — automated scans live in Library Maintenance',
+              })
+            : t('issues.page.subtitleMember', {
+                defaultValue: 'Problems you reported — automated scans live in Library Maintenance',
+              })
       }
       actions={
         <div className={styles.issuesFilters} id="issues-filters">
           <Select
             id="issues-filter-status"
-            aria-label="Status"
+            aria-label={t('issues.page.statusLabel', { defaultValue: 'Status' })}
             value={status}
             onChange={(event) =>
               onFiltersChange({ status: event.target.value as IssuesSearch['status'] })
@@ -437,22 +497,26 @@ function IssueBoardHeader({
           </Select>
           <Select
             id="issues-filter-category"
-            aria-label="Category"
+            aria-label={t('issues.page.categoryLabel', { defaultValue: 'Category' })}
             value={category}
             onChange={(event) =>
               onFiltersChange({ category: event.target.value as IssuesSearch['category'] })
             }
           >
-            <option value="all">All Categories</option>
-            {ISSUE_CATEGORY_FILTER_GROUPS.filter((group) => group.side === side).map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {getIssueCategoryFilterOptions(group).map((option) => (
-                  <option key={option} value={option}>
-                    {ISSUE_CATEGORY_META[option].label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
+            <option value="all">
+              {t('issues.page.allCategories', { defaultValue: 'All Categories' })}
+            </option>
+            {issueCategoryFilterGroups()
+              .filter((group) => group.side === side)
+              .map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {getIssueCategoryFilterOptions(group).map((option) => (
+                    <option key={option} value={option}>
+                      {ISSUE_CATEGORY_META[option].label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
           </Select>
         </div>
       }
@@ -461,25 +525,34 @@ function IssueBoardHeader({
 }
 
 function IssueBoardStats({ counts }: { counts: IssueCounts }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.issuesStats} id="issues-stats" data-testid="issue-counts">
-      <IssueStatCard className={styles.issuesStatOpen} label="Open" value={counts.open} />
+      <IssueStatCard
+        className={styles.issuesStatOpen}
+        label={t('issues.stats.open', { defaultValue: 'Open' })}
+        value={counts.open}
+      />
       <IssueStatCard
         className={styles.issuesStatProgress}
-        label="In Progress"
+        label={t('issues.stats.inProgress', { defaultValue: 'In Progress' })}
         value={counts.in_progress}
       />
       <IssueStatCard
         className={styles.issuesStatResolved}
-        label="Resolved"
+        label={t('issues.stats.resolved', { defaultValue: 'Resolved' })}
         value={counts.resolved}
       />
       <IssueStatCard
         className={styles.issuesStatDismissed}
-        label="Dismissed"
+        label={t('issues.stats.dismissed', { defaultValue: 'Dismissed' })}
         value={counts.dismissed}
       />
-      <IssueStatCard className={styles.issuesStatTotal} label="Total" value={counts.total} />
+      <IssueStatCard
+        className={styles.issuesStatTotal}
+        label={t('issues.stats.total', { defaultValue: 'Total' })}
+        value={counts.total}
+      />
     </div>
   );
 
@@ -522,6 +595,7 @@ function IssueBoardList({
   picked: ReadonlySet<number>;
   onTogglePicked: (id: number) => void;
 }) {
+  const { t } = useTranslation();
   const selecting = selectable && issues.some((issue) => picked.has(issue.id));
   return (
     <div
@@ -538,7 +612,7 @@ function IssueBoardList({
       return (
         <div className={styles.issuesLoading}>
           <Spinner size={20} tone="soft" />
-          Loading issues...
+          {t('issues.page.loadingIssues', { defaultValue: 'Loading issues...' })}
         </div>
       );
     }
@@ -546,8 +620,12 @@ function IssueBoardList({
     if (issuesError) {
       return (
         <EmptyState
-          title="Failed to load issues"
-          description={issuesError instanceof Error ? issuesError.message : 'Unknown error'}
+          title={t('issues.page.loadFailed', { defaultValue: 'Failed to load issues' })}
+          description={
+            issuesError instanceof Error
+              ? issuesError.message
+              : t('issues.common.unknownError', { defaultValue: 'Unknown error' })
+          }
         />
       );
     }
@@ -556,8 +634,12 @@ function IssueBoardList({
       return (
         <EmptyState
           icon="🔍"
-          title="No issues found"
-          description={filtered ? 'Try adjusting your filters' : 'No issues have been reported yet'}
+          title={t('issues.page.emptyTitle', { defaultValue: 'No issues found' })}
+          description={
+            filtered
+              ? t('issues.page.emptyFiltered', { defaultValue: 'Try adjusting your filters' })
+              : t('issues.page.emptyNone', { defaultValue: 'No issues have been reported yet' })
+          }
         />
       );
     }
@@ -571,7 +653,10 @@ function IssueBoardList({
           <input
             type="checkbox"
             className={styles.issueRowCheck}
-            aria-label={`Select ${issue.title}`}
+            aria-label={t('issues.page.selectRow', {
+              defaultValue: 'Select {{title}}',
+              title: issue.title,
+            })}
             checked={picked.has(issue.id)}
             onChange={() => onTogglePicked(issue.id)}
           />
@@ -596,6 +681,7 @@ function IssueBoardCard({
   /** the reporter has news on this one they haven't opened */
   unread: boolean;
 }) {
+  const { t } = useTranslation();
   const snapshot = parseSnapshot(issue.snapshot_data);
   const artwork = getIssueArtwork(snapshot);
   const entityName = getEntityName(issue, snapshot);
@@ -628,8 +714,11 @@ function IssueBoardCard({
           </span>
           <span className={styles.issueCardTitle}>{issue.title}</span>
           <Show when={unread}>
-            <span className={styles.issueCardUnread} title="New reply or status change">
-              New
+            <span
+              className={styles.issueCardUnread}
+              title={t('issues.card.newTitle', { defaultValue: 'New reply or status change' })}
+            >
+              {t('issues.card.new', { defaultValue: 'New' })}
             </span>
           </Show>
         </div>
@@ -648,7 +737,12 @@ function IssueBoardCard({
             {createdDate}
           </span>
           <Show when={showReporterName && issue.reporter_name}>
-            <span className={styles.issueCardProfile}>by {issue.reporter_name}</span>
+            <span className={styles.issueCardProfile}>
+              {t('issues.card.by', {
+                defaultValue: 'by {{name}}',
+                name: issue.reporter_name,
+              })}
+            </span>
           </Show>
         </div>
       </div>
@@ -658,7 +752,7 @@ function IssueBoardCard({
         </span>
         <span
           className={`${statusStyles.issuePriorityDot} ${priorityClass}`}
-          title={`${issue.priority} priority`}
+          title={ISSUE_PRIORITY_TITLES[getPriorityClassName(issue.priority)].label}
         />
       </div>
     </Link>
@@ -686,8 +780,22 @@ const ISSUE_PRIORITY_CLASS_NAMES: Record<IssuePriority, string> = {
   normal: statusStyles.issuePriorityNormal,
 };
 
-function getIssueStatusFilterLabel(status: IssuesSearch['status']): string {
-  if (status === 'all') return 'All Statuses';
+function getIssueStatusFilterLabel(status: string): string {
+  if (status === 'all') {
+    return i18nT('issues.filters.allStatuses', { defaultValue: 'All Statuses' });
+  }
+  if (status === 'open') {
+    return i18nT('issues.filters.open', { defaultValue: 'Open' });
+  }
+  if (status === 'in_progress') {
+    return i18nT('issues.filters.inProgress', { defaultValue: 'In Progress' });
+  }
+  if (status === 'resolved') {
+    return i18nT('issues.filters.resolved', { defaultValue: 'Resolved' });
+  }
+  if (status === 'dismissed') {
+    return i18nT('issues.filters.dismissed', { defaultValue: 'Dismissed' });
+  }
   return getIssueStatusMeta(status)?.label || status.replace(/_/g, ' ');
 }
 
@@ -702,32 +810,40 @@ function getIssuePriorityClassName(priority: IssuePriority): string {
 type Applies = Array<'track' | 'album' | 'artist' | 'game'>;
 const musicOnly = (applies: Applies) => applies.filter((a) => a !== 'game');
 
-const ISSUE_CATEGORY_FILTER_GROUPS = [
-  {
-    side: 'music',
-    label: 'Track Issues',
-    matches: (applies: Applies) =>
-      musicOnly(applies).length === 1 && musicOnly(applies).includes('track'),
-  },
-  {
-    side: 'music',
-    label: 'Album Issues',
-    matches: (applies: Applies) =>
-      musicOnly(applies).length === 1 && musicOnly(applies).includes('album'),
-  },
-  {
-    side: 'music',
-    label: 'Several',
-    matches: (applies: Applies) => musicOnly(applies).length > 1,
-  },
-  {
-    side: 'games',
-    label: 'Game Issues',
-    matches: (applies: Applies) => applies.includes('game'),
-  },
-] as const;
+interface IssueCategoryFilterGroup {
+  side: IssuesSide;
+  label: string;
+  matches: (applies: Applies) => boolean;
+}
 
-function getIssueCategoryFilterOptions(group: (typeof ISSUE_CATEGORY_FILTER_GROUPS)[number]) {
+function issueCategoryFilterGroups(): IssueCategoryFilterGroup[] {
+  return [
+    {
+      side: 'music',
+      label: i18nT('issues.categoryGroups.tracks', { defaultValue: 'Track Issues' }),
+      matches: (applies: Applies) =>
+        musicOnly(applies).length === 1 && musicOnly(applies).includes('track'),
+    },
+    {
+      side: 'music',
+      label: i18nT('issues.categoryGroups.albums', { defaultValue: 'Album Issues' }),
+      matches: (applies: Applies) =>
+        musicOnly(applies).length === 1 && musicOnly(applies).includes('album'),
+    },
+    {
+      side: 'music',
+      label: i18nT('issues.categoryGroups.several', { defaultValue: 'Several' }),
+      matches: (applies: Applies) => musicOnly(applies).length > 1,
+    },
+    {
+      side: 'games',
+      label: i18nT('issues.categoryGroups.games', { defaultValue: 'Game Issues' }),
+      matches: (applies: Applies) => applies.includes('game'),
+    },
+  ];
+}
+
+function getIssueCategoryFilterOptions(group: IssueCategoryFilterGroup) {
   return ISSUE_CATEGORY_VALUES.filter((category) =>
     group.matches(ISSUE_CATEGORY_META[category].applies),
   );
