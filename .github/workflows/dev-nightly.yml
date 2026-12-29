@@ -79,9 +79,39 @@ jobs:
         working-directory: webui
         run: npm ci && npm run check && npm run build
 
+  # two branches that were each green can still break each other's pages
+  webui-tests:
+    needs: commit
+    if: needs.commit.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.commit.outputs.sha }}
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - name: Build the web app
+        working-directory: webui
+        run: npm ci && npm run build
+      - name: Run its tests
+        working-directory: webui
+        run: npm test -- --shard=${{ matrix.part }}/3
+
   # only after every test passed
   image:
-    needs: [commit, python, webui]
+    needs: [commit, python, webui, webui-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read
