@@ -1,27 +1,14 @@
-"""Hear identify sessions — the app-facing half of song identification.
+"""Hear, for the app: hold the phone up, your own server says what's playing.
 
-POST /api/hear/session                 start listening -> {session_id}
-POST /api/hear/session/<id>/chunk      one audio segment (raw body, or the
-                                       multipart field ``audio``); meta as
-                                       query params or JSON fields:
-                                       seq, is_final
-GET  /api/hear/session/<id>            {state, result?} — the app long-polls
+POST /api/hear/session              {session_id}
+POST /api/hear/session/<id>/chunk   a piece of sound (the body, or the field
+                                    ``audio``), with ?seq= and ?is_final=
+GET  /api/hear/session/<id>         {state, result?}
 
-paired devices only: these routes carry the device marks
-(@device_playback + @requires("music.access")) the device gate reads,
-so an sdt_ token in X-Device-Token acts as its profile here, like the
-rest of the player surface. a web session with music.access works too.
-
-the audio goes nowhere else: segments are decoded in memory, the
-landmarks are extracted by the one fp v1 extractor, the audio itself
-is discarded when the session ends, and nothing about a session is
-persisted (core/hear/sessions.py). the existing Shazam feature at
-/api/listen/identify is a separate older thing and is untouched.
-
-concurrency is bounded like listen's: a handful of chunk decodes at
-once, and the next caller is answered 429 rather than queued — a
-hung decode must not eat the thread pool every open tab shares. every
-failure below the routes is a JSON answer, never Flask's HTML page.
+for paired devices and anybody signed in who may use music. a session is the
+profile's that opened it. a few pieces are worked on at once, the next one is
+told to try again (429) instead of holding a thread everybody shares. the
+Shazam one is /api/listen/identify and has nothing to do with this.
 """
 
 from __future__ import annotations
@@ -69,9 +56,17 @@ def _get_store() -> hear_sessions.SessionStore:
             def _in_library(result):
                 if get_database is None:
                     return None
-                return hear_sessions.library_lookup(get_database(), result)
+                from core.library_scope import session_scope
+                from core.player.sources.music import hides_explicit
+                return hear_sessions.library_lookup(get_database(), result, scope=session_scope(),
+                                                    hide_explicit=hides_explicit())
             _store = hear_sessions.SessionStore(config=config_manager, in_library=_in_library)
         return _store
+
+
+def _me() -> int:
+    from core.profile_context import get_current_profile_id
+    return int(get_current_profile_id() or 0)
 
 
 def _error(code: str, message: str, status: int):
@@ -124,7 +119,7 @@ def _chunk_bytes() -> bytes | None:
 @requires("music.access")
 def start_session():
     try:
-        session = _get_store().create()
+        session = _get_store().create(_me())
     except hear_sessions.HearError as e:
         return _error(e.code, e.message, e.status)
     return jsonify({"success": True, "session_id": session.id, "state": session.state})
@@ -134,9 +129,9 @@ def start_session():
 @device_playback
 @requires("music.access")
 def add_chunk(session_id: str):
-    session = _get_store().get(session_id)
+    session = _get_store().get(session_id, _me())
     if session is None:
-        return _error("no_session", "That listen session is gone. Start again.", 404)
+        return _error("no_session", "That one is over. Start again.", 404)
     data = _chunk_bytes()
     if not data:
         return _error("no_audio", "Send the segment as the request body or the multipart field 'audio'.", 400)
@@ -158,7 +153,7 @@ def add_chunk(session_id: str):
 @device_playback
 @requires("music.access")
 def get_session(session_id: str):
-    session = _get_store().get(session_id)
+    session = _get_store().get(session_id, _me())
     if session is None:
-        return _error("no_session", "That listen session is gone. Start again.", 404)
+        return _error("no_session", "That one is over. Start again.", 404)
     return jsonify({"success": True, **session.view()})

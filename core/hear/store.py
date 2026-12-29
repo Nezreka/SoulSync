@@ -1,15 +1,8 @@
-"""per-track fingerprint scan state: SoulSync's only Hear table.
+"""which songs have a fingerprint, and from which file.
 
-the fingerprint blobs themselves live on the MetaSync node (design
-section 3.4: network data, held node-side). what SoulSync keeps is the
-scan's bookkeeping, in the analysis family's pattern
-(core/analysis/music_analysis.py::ensure_tables): which track was
-fingerprinted from which file at which format version, so a replaced
-file refingerprints and an untouched one does not, and a track the
-node refused is retried later instead of being marked done.
-
-keyed by track_id, validity tied to file_id, format_version beside it:
-the same shape lib2_music_analysis uses, for the same reasons.
+the fingerprints themselves are on MetaSync. here is only what the job needs
+to know what's left: the song, the file it was made from (a replaced one is
+done again), and why it didn't work.
 """
 
 from __future__ import annotations

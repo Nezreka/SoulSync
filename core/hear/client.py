@@ -1,16 +1,11 @@
-"""talking to the paired MetaSync node about Hear.
+"""asking the MetaSync next to this server about Hear.
 
-every call goes to the local node, with the node's local key, exactly
-like the playlist catalog client (core/player/playlist_catalog.py):
-SoulSync never talks to a pool or another node itself. the transport
-is that module's ``_call`` — Bearer local key, never raises, answers
-``(ok, dict)`` — reused rather than copied, so the two clients can
-never drift apart in how they reach the node.
+the same call the playlist catalog makes (core/player/playlist_catalog.py):
+with the local key, never raising, ``(ok, answer)``. SoulSync never talks to
+another node itself.
 
-the node side of this surface is MetaSync's /local/hear/* (ingest,
-remove, status, config, identify). a node from before Hear has none of
-those addresses and answers 400/404 with a page, which ``_call`` reads
-as ``no_catalog``; callers here say that as ``no_hear``.
+a MetaSync from before Hear has none of these addresses; that's ``no_hear``
+here. a song's id goes as text: a number is refused.
 """
 
 from __future__ import annotations
@@ -22,11 +17,11 @@ from typing import Any, Dict, Optional, Tuple
 from core.hear.fpv1 import FORMAT_VERSION
 from core.player.playlist_catalog import NOT_CONFIGURED, _call
 
-# the catalog client's code for "that node has no such surface"
 NO_HEAR = "no_hear"
+ASK_TIMEOUT = (3.0, 15.0)
 
 __all__ = ["FORMAT_VERSION", "NOT_CONFIGURED", "NO_HEAR", "blob_digest_hex",
-           "configured", "identify", "ingest", "node_config", "node_status", "remove"]
+           "configured", "identify", "ingest", "node_config", "node_status", "remove", "said_no"]
 
 
 def configured(config: Any) -> bool:
@@ -39,6 +34,11 @@ def blob_digest_hex(blob: bytes) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+def said_no(answer: Any) -> str:
+    """why the node didn't, in a word for the log"""
+    return str((answer or {}).get("error") or "refused")[:200] if isinstance(answer, dict) else "refused"
+
+
 def _hear_call(config: Any, method: str, path: str, **kw: Any) -> Tuple[bool, Dict[str, Any]]:
     ok, answer = _call(config, method, path, **kw)
     if not ok and answer.get("error") == "no_catalog":
@@ -49,13 +49,10 @@ def _hear_call(config: Any, method: str, path: str, **kw: Any) -> Tuple[bool, Di
 def ingest(config: Any, *, track_id: int, recording_mbid: Optional[str], title: str,
            artist: str, album: Optional[str], duration_s: float,
            blob: bytes) -> Tuple[bool, Dict[str, Any]]:
-    """hand one track's finished fingerprint blob to the node.
-
-    the digest is required by the node (it 400s without one): it is the
-    witness identity the merge counts by, and how the node knows the
-    blob it stored is the blob that was sent."""
+    """one song's fingerprint. the node wants the digest too: it's how it knows
+    it kept what was sent"""
     payload = {
-        "track_id": int(track_id),
+        "track_id": str(int(track_id)),
         "recording_mbid": recording_mbid or None,
         "title": title,
         "artist": artist,
@@ -70,7 +67,7 @@ def ingest(config: Any, *, track_id: int, recording_mbid: Optional[str], title: 
 
 def remove(config: Any, *, track_id: int) -> Tuple[bool, Dict[str, Any]]:
     return _hear_call(config, "POST", "/local/hear/remove",
-                      json={"track_id": int(track_id), "format_version": FORMAT_VERSION})
+                      json={"track_id": str(int(track_id)), "format_version": FORMAT_VERSION})
 
 
 def node_status(config: Any) -> Tuple[bool, Dict[str, Any]]:
@@ -87,15 +84,13 @@ def node_config(config: Any, *, answering_enabled: Optional[bool] = None) -> Tup
 
 def identify(config: Any, *, blob: bytes, duration_s: float,
              network: bool) -> Tuple[bool, Dict[str, Any]]:
-    """ask the node what this query blob is.
-
-    the blob goes whole: a full 12 second query at fp v1 density is
-    about 700 landmarks, well inside the node's relay budget, and the
-    node handles its own side of the ask from there."""
+    """what is this? ``network``: may it ask the others too. that takes them a
+    few seconds, so it waits longer"""
     payload = {
         "landmarks_b64": base64.b64encode(blob).decode("ascii"),
         "format_version": FORMAT_VERSION,
         "duration_s": float(duration_s or 0),
         "network": bool(network),
     }
-    return _hear_call(config, "POST", "/local/hear/identify", json=payload)
+    return _hear_call(config, "POST", "/local/hear/identify", json=payload,
+                      **({"timeout": ASK_TIMEOUT} if network else {}))

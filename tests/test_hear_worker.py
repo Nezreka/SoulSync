@@ -1,59 +1,40 @@
-"""the Hear fingerprint scan: state machine, node client, defaults.
-
-the scan's promises, pinned: a song is done only when the node took its
-blob; a replaced file refingerprints; an untouched one does not; a
-failed song retries under the analysis family's rules; compute is on
-by default only when a node is configured. the node client speaks the
-contract's shapes (digest required on ingest, the five /local/hear
-calls) over the playlist catalog's never-raises transport.
+"""the Hear fingerprints: what's done, what's done again, and whose fault it is
+when it doesn't work. on SoulSync's own tables, not made-up ones: the first
+version read a column that isn't there.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
-import sqlite3
-from contextlib import contextmanager
 
 import pytest
 
 from core.hear import client, store, worker as hear_worker
 
-DDL = """
-CREATE TABLE lib2_artists (id INTEGER PRIMARY KEY, name TEXT);
-CREATE TABLE lib2_albums (id INTEGER PRIMARY KEY, title TEXT, primary_artist_id INTEGER);
-CREATE TABLE lib2_tracks (id INTEGER PRIMARY KEY, title TEXT, musicbrainz_id TEXT,
-                          duration_ms INTEGER, track_artist TEXT, album_id INTEGER);
-CREATE TABLE lib2_track_files (id INTEGER PRIMARY KEY, track_id INTEGER, path TEXT,
-                               tags_json TEXT, added_at REAL, is_primary INTEGER DEFAULT 1,
-                               import_status TEXT DEFAULT 'imported', file_state TEXT DEFAULT 'active');
-"""
 
+class Library:
+    """a real library database with an artist and an album in it"""
 
-class FakeDB:
     def __init__(self, path):
-        self.db_path = str(path)
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.executescript(DDL)
-        conn.execute("INSERT INTO lib2_artists VALUES (1, 'The Artist')")
-        conn.execute("INSERT INTO lib2_albums VALUES (1, 'The Album', 1)")
-        conn.commit()
-        conn.close()
+        from database.music_database import MusicDatabase
+        self.db = MusicDatabase(str(path))
+        with self.db._get_connection() as conn:
+            conn.execute("INSERT INTO lib2_artists (id, name) VALUES (1, 'The Artist')")
+            conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (1, 'The Album', 1)")
+            conn.commit()
 
-    @contextmanager
     def _get_connection(self):
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            yield conn
-        finally:
-            conn.close()
+        return self.db._get_connection()
 
-    def add_track(self, track_id=1, file_id=1, path="/music/song.flac", mbid="mbid-1"):
+    @property
+    def database_path(self):
+        return self.db.database_path
+
+    def add_track(self, track_id=1, file_id=1, path="/music/song.flac", mbid="mbid-1", title="The Song"):
         with self._get_connection() as conn:
-            conn.execute("INSERT INTO lib2_tracks VALUES (?, 'The Song', ?, 200000, NULL, 1)",
-                         (track_id, mbid))
+            conn.execute("INSERT INTO lib2_tracks (id, title, musicbrainz_id, duration, album_id) "
+                         "VALUES (?, ?, ?, 200000, 1)", (track_id, title, mbid))
             conn.execute("INSERT INTO lib2_track_files (id, track_id, path) VALUES (?, ?, ?)",
                          (file_id, track_id, path))
             conn.commit()
@@ -75,16 +56,17 @@ NODE = {"metasync.node_url": "http://localhost:8790", "metasync.local_api_key": 
 
 @pytest.fixture()
 def db(tmp_path):
-    return FakeDB(tmp_path / "hear.db")
+    return Library(tmp_path / "hear.db")
 
 
-def _worker(db, cfg, ingest):
+def _worker(db, cfg, ingest, node=lambda: (True, {"tracks": 0})):
     return hear_worker.HearFingerprintWorker(
         db, cfg,
         extract=lambda path: (b"BLOB:" + path.encode(), 123),
         ingest=ingest,
         resolve=lambda stored: stored,
         gate=lambda: None,
+        node=node,
     )
 
 
@@ -116,15 +98,74 @@ def test_step_fingerprints_and_records_state_only_on_node_success(db):
     assert len(calls) == 1
 
 
-def test_node_refusal_records_a_failure_not_a_done(db):
+def test_a_song_metasync_wont_have_is_that_songs_failure(db):
+    """MetaSync is there and says no to this one: it's tried again another day,
+    and the next song isn't held up"""
     db.add_track()
-    w = _worker(db, FakeConfig(NODE), lambda **kw: (False, {"error": "node_unreachable"}))
+    w = _worker(db, FakeConfig(NODE), lambda **kw: (False, {"error": "blob too large"}))
     store.ensure_tables(db)
     assert w.step() is True
     with db._get_connection() as conn:
         st = store.state_for(conn, 1)
-    assert st["error"] and "node_unreachable" in st["error"]
+    assert "blob too large" in st["error"]
     assert st["format_version"] == 0 and st["attempts"] == 1
+
+
+def test_metasync_going_off_in_the_middle_is_not_the_songs_fault(db):
+    db.add_track()
+    there = [(True, {}), (False, {"error": "node_unreachable"})]
+    w = _worker(db, FakeConfig(NODE), lambda **kw: (False, {"error": "node_unreachable"}),
+                node=lambda: there.pop(0) if len(there) > 1 else there[0])
+    store.ensure_tables(db)
+    assert w.step() is False and w.waiting == hear_worker.NOT_THERE
+    with db._get_connection() as conn:
+        assert store.state_for(conn, 1) is None
+    # back again: the same song is the next one
+    there[:] = [(True, {})]
+    calls = []
+    w._ingest = _ok_ingest(calls)
+    w.wake()
+    assert w.step() is True and calls[0]["track_id"] == 1
+
+
+@pytest.mark.parametrize("answer, why", [
+    ({"error": client.NO_HEAR}, hear_worker.TOO_OLD),
+    ({"error": "node_unreachable"}, hear_worker.NOT_THERE),
+])
+def test_no_song_is_read_when_metasync_cant_take_it(db, answer, why):
+    db.add_track()
+    read = []
+    w = _worker(db, FakeConfig(NODE), _ok_ingest([]), node=lambda: (False, answer))
+    w._extract = lambda path: read.append(path) or (b"", 0)
+    store.ensure_tables(db)
+    assert w.step() is False and w.waiting == why
+    assert read == []
+
+
+def test_a_song_with_no_name_is_left_out(db):
+    db.add_track(title="  ")
+    db.add_track(track_id=2, file_id=2, path="/music/two.flac")
+    calls = []
+    w = _worker(db, FakeConfig(NODE), _ok_ingest(calls))
+    store.ensure_tables(db)
+    while w.step():
+        pass
+    assert [c["track_id"] for c in calls] == [2]
+
+
+def test_the_server_stopping_leaves_the_song_for_next_time(db):
+    db.add_track()
+    from core.background_work.proc import Stopped
+
+    def stopped(_path):
+        raise Stopped("the server is stopping")
+
+    w = _worker(db, FakeConfig(NODE), _ok_ingest([]))
+    w._extract = stopped
+    store.ensure_tables(db)
+    assert w.step() is False
+    with db._get_connection() as conn:
+        assert store.state_for(conn, 1) is None
 
 
 def test_replaced_file_refingerprints(db):
@@ -153,17 +194,20 @@ def test_no_node_configured_waits_and_does_nothing(db):
     assert calls == []
 
 
-def test_compute_default_is_on_only_with_a_node():
-    assert hear_worker.compute_default(FakeConfig(NODE)) is True
-    assert hear_worker.compute_default(FakeConfig({})) is False
-    assert _worker_enabled(FakeConfig(NODE)) is True
-    assert _worker_enabled(FakeConfig({})) is False
-    assert _worker_enabled(FakeConfig(NODE | {"hear.compute_enabled": False})) is False
-    assert _worker_enabled(FakeConfig({"hear.compute_enabled": True})) is True
+def test_it_starts_by_itself_for_a_small_library_and_asks_for_a_big_one(db, monkeypatch):
+    db.add_track()
+    db.add_track(track_id=2, file_id=2, path="/music/two.flac")
 
+    def why(values):
+        return hear_worker.HearFingerprintWorker(db, FakeConfig(values)).why_off()
 
-def _worker_enabled(cfg):
-    return hear_worker.HearFingerprintWorker(None, cfg).enabled()
+    assert why(NODE) is None
+    assert why({}) == hear_worker.NOT_SET_UP
+    assert why(NODE | {"hear.compute_enabled": False}) == "switched off"
+    assert why(NODE | {"hear.compute_enabled": "false"}) == "switched off"
+    monkeypatch.setattr(hear_worker, "ON_BY_ITSELF", 1)
+    assert why(NODE) == hear_worker.ASKS_FIRST
+    assert why(NODE | {"hear.compute_enabled": True}) is None
 
 
 def test_status_counts_done_failed_total(db):
@@ -177,19 +221,30 @@ def test_status_counts_done_failed_total(db):
     assert st["enabled"] is True
 
 
-def test_remove_track_forgets_state_and_tells_the_node(db, monkeypatch):
-    db.add_track()
-    calls = []
-    w = _worker(db, FakeConfig(NODE), _ok_ingest(calls))
+def test_a_song_that_left_the_library_leaves_metasync(db, monkeypatch):
+    for i in (1, 2, 3):
+        db.add_track(track_id=i, file_id=i, path=f"/music/{i}.flac")
+    w = _worker(db, FakeConfig(NODE), _ok_ingest([]))
     store.ensure_tables(db)
-    assert w.step() is True
-    removed = []
+    for _ in range(3):
+        assert w.step() is True
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_track_files SET file_state = 'deleted' WHERE id = 1")
+        # a drive that's off isn't a song that's gone
+        conn.execute("UPDATE lib2_track_files SET file_state = 'missing_confirmed' WHERE id = 2")
+        conn.commit()
+    removed, there = [], [False]
     monkeypatch.setattr(hear_worker.hear_client, "remove",
-                        lambda cfg, *, track_id: removed.append(track_id) or (True, {}))
-    hear_worker.remove_track(db, FakeConfig(NODE), 1)
-    assert removed == [1]
+                        lambda cfg, *, track_id: (there[0], removed.append(track_id) or {}))
+    assert w.sweep() == 0 and removed == [1]
+    with db._get_connection() as conn:
+        assert store.state_for(conn, 1) is not None     # MetaSync still has it
+    there[0] = True
+    assert w.sweep() == 1
     with db._get_connection() as conn:
         assert store.state_for(conn, 1) is None
+        assert store.state_for(conn, 2) and store.state_for(conn, 3)
+    assert w.sweep() == 0 and removed == [1, 1]         # once a day
 
 
 # ── the node client ──────────────────────────────────────────────────────
@@ -223,7 +278,7 @@ def test_client_ingest_sends_the_contract_shape(calls):
     assert call["method"] == "POST" and call["url"] == "http://localhost:8790/local/hear/ingest"
     assert call["headers"]["Authorization"] == "Bearer mn_local_x"
     body = call["kw"]["json"]
-    assert body["track_id"] == 7 and body["format_version"] == 1
+    assert body["track_id"] == "7" and body["format_version"] == 1
     assert body["recording_mbid"] is None and body["duration_s"] == 12.5
     assert base64.b64decode(body["blob_b64"]) == b"\x01\x02"
     assert body["blob_digest"] == hashlib.sha256(b"\x01\x02").hexdigest()
@@ -242,7 +297,7 @@ def test_client_other_calls_hit_the_contract_paths(calls):
         ("POST", "http://localhost:8790/local/hear/config"),
         ("POST", "http://localhost:8790/local/hear/identify"),
     ]
-    assert calls[0]["kw"]["json"] == {"track_id": 3, "format_version": 1}
+    assert calls[0]["kw"]["json"] == {"track_id": "3", "format_version": 1}
     assert calls[2]["kw"]["json"] == {"answering_enabled": True}
     ident = calls[3]["kw"]["json"]
     assert ident["network"] is True and ident["duration_s"] == 5.0

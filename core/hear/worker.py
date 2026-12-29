@@ -1,25 +1,19 @@
-"""the Hear fingerprint scan: fp v1 for every song in the library, in
-the background, handed to the paired MetaSync node as it goes.
+"""the Hear fingerprints: every song in the library, in the background, handed
+to the MetaSync next to this server.
 
-SoulSync's job because SoulSync holds the files (design section 4).
-this is the analysis family's shape (core/analysis/worker.py): one
-daemon thread, one song per step, the governor's gate before every
-song at HEAVY (it decodes), resumable because the state table
-(core/hear/store.py) is the progress, and an honest status() with
-counts, rate and eta for the background strip.
+the analysis job's shape (core/analysis/worker.py): one song at a time through
+the governor, new files first, then the rest from newest to oldest. a file that
+was replaced is done again. the work itself runs in the analysis process.
 
-a song needs work when it has no state row, when its row came from a
-file that has since been replaced, when its row is an older format
-version, or when its last try failed and the retry hour has passed.
-state is written only when the node says it took the blob: a song the
-node never got is not done, whatever the extractor produced.
+a song is done when MetaSync has it, not before. so MetaSync is asked first
+whether it's there and knows Hear at all: one that's off, or from before Hear,
+is no reason to read a drive full of music and count it against the songs.
 
-on by default when a MetaSync node is configured (design section 10.3):
-no node, nowhere for a blob to go, so the job waits and says so. there
-is no import-tail hook in the analysis pipeline to ride (new imports
-are ordinary new lib2_track_files rows), so new songs are picked up by
-this scan like any other backlog song: the pick order is new files
-first, then the backlog newest to oldest, the analysis worker's order.
+on by itself once MetaSync is connected, up to ``ON_BY_ITSELF`` songs. a big
+library takes days and tens of GB on MetaSync's machine: that's asked first
+(Settings > Connections > MetaSync).
+
+a song that leaves the library is taken off MetaSync too, once a day.
 """
 
 from __future__ import annotations
@@ -46,12 +40,19 @@ UNREACHABLE_RETRY_S = 3600
 FAIL_STREAK = 5
 REST_S = 600
 REST_MAX_S = 6 * 3600
+NODE_GOOD_FOR_S = 600        # how long "MetaSync is there" is believed
+SWEEP_EVERY_S = 24 * 3600
+SWEEP_BATCH = 200
 
-# the storage estimate the settings card shows before a scan: the P0
-# battery measured about 169 KB per track all-in (blob + index) on its
-# corpus, about 224 KB normalized to a 4-minute track; 200 KB is the
-# honest round planning number (contract: track count x ~200 KB).
-EST_BYTES_PER_TRACK = 200 * 1024
+# about 200 KB a song on MetaSync's machine, the fingerprint and its index
+BYTES_PER_SONG = 200 * 1024
+ON_BY_ITSELF = 50_000        # songs: 10 GB
+SIZE_GOOD_FOR_S = 1800
+
+NOT_SET_UP = "MetaSync isn't set up on this server yet"
+TOO_OLD = "this MetaSync doesn't know Hear yet, it needs an update"
+NOT_THERE = "MetaSync isn't answering"
+ASKS_FIRST = "a library this big waits for a yes"
 
 
 def _on(v: Any) -> bool:
@@ -60,9 +61,9 @@ def _on(v: Any) -> bool:
     return bool(v)
 
 
-def compute_default(config: Any) -> bool:
-    """compute is on by default when a MetaSync node is configured"""
-    return hear_client.configured(config)
+def library_songs(conn) -> int:
+    """how many songs there are to do, one file each"""
+    return int(conn.execute(f"SELECT COUNT(*) FROM lib2_track_files f WHERE {_live_file_sql('f')}").fetchone()[0])
 
 
 def _live_file_sql(f: str = "f") -> str:
@@ -106,33 +107,31 @@ def next_file(conn, *, above: Optional[int] = None, below: Optional[int] = None,
 
 
 def track_identity(conn, track_id: int) -> Dict[str, Any]:
-    """the identity the node stores beside the blob: what this server
-    knows the recording as (recording mbid is lib2_tracks.musicbrainz_id,
-    and may be null)"""
+    """what MetaSync keeps beside a fingerprint"""
     row = conn.execute(
-        """SELECT t.title, t.musicbrainz_id, t.duration_ms,
-                  COALESCE(t.track_artist, ar.name) AS artist, al.title AS album
+        """SELECT t.title, t.musicbrainz_id, t.duration, COALESCE(NULLIF(t.track_artist, ''), ar.name), al.title
              FROM lib2_tracks t
              LEFT JOIN lib2_albums al ON al.id = t.album_id
              LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
             WHERE t.id = ?""", (int(track_id),)).fetchone()
-    if not row:
-        return {"title": "", "artist": "Unknown artist", "album": None,
-                "recording_mbid": None, "duration_s": 0.0}
-    d = dict(row)
-    return {"title": str(d.get("title") or ""), "artist": str(d.get("artist") or "Unknown artist"),
-            "album": d.get("album"), "recording_mbid": d.get("musicbrainz_id"),
-            "duration_s": (float(d.get("duration_ms") or 0) / 1000.0)}
+    title, mbid, ms, artist, album = tuple(row) if row else ("", None, 0, "", None)
+    return {"title": str(title or "").strip(), "artist": str(artist or "").strip(),
+            "album": album or None, "recording_mbid": mbid or None, "duration_s": float(ms or 0) / 1000.0}
+
+
+def gone(conn, limit: int = SWEEP_BATCH) -> List[int]:
+    """songs MetaSync still has that aren't in the library any more. a drive
+    that's off isn't gone: only a file that was deleted is"""
+    return [int(r[0]) for r in conn.execute(
+        """SELECT a.track_id FROM lib2_hear_fingerprints a
+            WHERE NOT EXISTS (SELECT 1 FROM lib2_track_files f
+                               WHERE f.track_id = a.track_id AND COALESCE(f.file_state, 'active') <> 'deleted')
+            LIMIT ?""", (int(limit),)).fetchall()]
 
 
 def fingerprint_file(path: str) -> tuple:
-    """decode one file and extract its blob: (blob bytes, landmark count).
-
-    the decode is fpv1's own (ffmpeg to mono 11,025 Hz), so the blob a
-    library song gets is the blob the one reference extractor makes."""
-    from core.hear import fpv1
-    hashes, offsets = fpv1.extract_file(path)
-    return fpv1.encode_blob(hashes, offsets), len(hashes)
+    from core.hear import extract
+    return extract.fingerprint_file(path)
 
 
 class HearFingerprintWorker:
@@ -140,13 +139,19 @@ class HearFingerprintWorker:
                  extract: Optional[Callable[[str], tuple]] = None,
                  ingest: Optional[Callable[..., tuple]] = None,
                  resolve: Optional[Callable[[str], Optional[str]]] = None,
-                 gate: Optional[Callable[[], Optional[str]]] = None):
+                 gate: Optional[Callable[[], Optional[str]]] = None,
+                 node: Optional[Callable[[], tuple]] = None):
         self.db = db
         self.config_manager = config_manager
         self._extract = extract
         self._ingest = ingest
         self._resolve = resolve
         self._gate = gate
+        self._node = node
+        self._node_good_until = 0.0
+        self._songs: Optional[int] = None
+        self._songs_at = 0.0
+        self._swept_at = 0.0
         self.running = False
         self.paused = False
         self.waiting: Optional[str] = None
@@ -172,11 +177,29 @@ class HearFingerprintWorker:
         except Exception:  # noqa: BLE001
             return default
 
+    def _library(self) -> int:
+        """how many songs, looked at now and then"""
+        now = time.time()
+        if self._songs is None or now - self._songs_at > SIZE_GOOD_FOR_S:
+            with self.db._get_connection() as conn:
+                self._songs = library_songs(conn)
+            self._songs_at = now
+        return self._songs
+
     def enabled(self) -> bool:
+        return self.why_off() is None
+
+    def why_off(self) -> Optional[str]:
         v = self._get(ENABLED_KEY, None)
-        if v is None:
-            return compute_default(self.config_manager)
-        return _on(v)
+        if v is not None:
+            return None if _on(v) else "switched off"
+        if not hear_client.configured(self.config_manager):
+            return NOT_SET_UP
+        try:
+            return ASKS_FIRST if self._library() > ON_BY_ITSELF else None
+        except Exception:  # noqa: BLE001 - can't count it: not the time to start
+            logger.debug("couldn't count the library", exc_info=True)
+            return "the library is busy"
 
     # lifecycle
     def start(self) -> None:
@@ -202,12 +225,19 @@ class HearFingerprintWorker:
         self.paused = False
         self._wake.set()
 
+    def wake(self) -> None:
+        """a switch was moved: look now, not in half an hour"""
+        self._rest_until = 0.0
+        self._node_good_until = 0.0
+        self._wake.set()
+
     def room(self) -> Optional[str]:
         if self._gate is not None:
             return self._gate()
         try:
+            from core.analysis import isolated
             from core.background_work import HEAVY, get_governor
-            return get_governor().gate(JOB, HEAVY)
+            return get_governor().gate(JOB, HEAVY) or isolated.no_room()
         except Exception:  # noqa: BLE001
             return None
 
@@ -240,18 +270,38 @@ class HearFingerprintWorker:
         self._rest_until = time.time() + seconds
         self._rest_why = why
 
+    def node_there(self) -> Optional[str]:
+        """why MetaSync can't take a fingerprint now, None when it can"""
+        if time.time() < self._node_good_until:
+            return None
+        ok, answer = (self._node or (lambda: hear_client.node_status(self.config_manager)))()
+        if ok:
+            self._node_good_until = time.time() + NODE_GOOD_FOR_S
+            return None
+        return TOO_OLD if hear_client.said_no(answer) == hear_client.NO_HEAR else NOT_THERE
+
+    def _put_back(self, file_id: int) -> None:
+        """this song wasn't the problem: it's the next one again"""
+        if self._cursor is not None and int(file_id) == self._cursor:
+            self._cursor = int(file_id) + 1
+
     def step(self) -> bool:
-        """fingerprint one song and hand it to the node. False when
-        there was nothing to do, no room, or no node to hand it to"""
+        """one song. False when there was nothing to do, no room, or no
+        MetaSync to give it to"""
         if self._rest_until > time.time():
             self.waiting = self._rest_why
             return False
         if not hear_client.configured(self.config_manager):
-            self.waiting = "MetaSync isn't set up on this server yet"
+            self.waiting = NOT_SET_UP
             return False
         why = self.room()
         if why:
             self.waiting = why
+            return False
+        why = self.node_there()
+        if why:
+            self.waiting = why
+            self._rest(why, REST_MAX_S if why == TOO_OLD else REST_S)
             return False
         with self.db._get_connection() as conn:
             row = self._pick(conn)
@@ -260,56 +310,91 @@ class HearFingerprintWorker:
             self.waiting = CAUGHT_UP
             return False
         self.waiting = None
-        self.current = {"track_id": int(row["track_id"]), "file_id": int(row["id"]), "since": time.time()}
+        file_id, track_id = int(row["id"]), int(row["track_id"])
+        if not (ident["title"] and ident["artist"]):
+            # nothing to call it by, and MetaSync wants a name. a later pass
+            # looks again
+            self._unreachable[file_id] = time.time()
+            return True
+        self.current = {"track_id": track_id, "file_id": file_id, "since": time.time()}
         try:
             from core.background_work import get_governor
             get_governor().note(JOB, current=self.current)
         except Exception:  # noqa: BLE001, S110
             pass
+        try:
+            return self._do(row, file_id, track_id, ident)
+        finally:
+            self.current = None
+
+    def _do(self, row: Dict[str, Any], file_id: int, track_id: int, ident: Dict[str, Any]) -> bool:
         resolve = self._resolve or _default_resolve
         local = resolve(row["path"])
         if not local:
-            self._unreachable[int(row["id"])] = time.time()
+            self._unreachable[file_id] = time.time()
             self.stats["unreachable"] += 1
-            self.current = None
             return True
         try:
             blob, count = (self._extract or fingerprint_file)(local)
-            ingest = self._ingest or (lambda **kw: hear_client.ingest(self.config_manager, **kw))
-            ok, answer = ingest(track_id=int(row["track_id"]),
-                                recording_mbid=ident["recording_mbid"], title=ident["title"],
-                                artist=ident["artist"], album=ident["album"],
-                                duration_s=ident["duration_s"], blob=blob)
-            if not ok:
-                raise RuntimeError(str(answer.get("error") or "node_refused"))
-            with self.db._get_connection() as conn:
-                store.save_done(conn, int(row["track_id"]), int(row["id"]),
-                                landmarks=int(count), blob_digest=hear_client.blob_digest_hex(blob))
-                conn.commit()
-            self.stats["fingerprinted"] += 1
-            self._fail_streak = 0
         except InterruptedError as exc:
-            self._rest(str(exc) or "the server is stopping", REST_S)
+            self._put_back(file_id)
+            self._rest(str(exc) or "the server is stopping", 60)
+            self.waiting = self._rest_why
             return False
         except Exception as exc:  # noqa: BLE001 - one bad song never stops the job
             if not resolve(row["path"]):
-                self._unreachable[int(row["id"])] = time.time()
+                self._unreachable[file_id] = time.time()
                 self.stats["unreachable"] += 1
                 return True
-            logger.debug("hear fingerprint failed for track %s: %s", row["track_id"], exc)
-            with self.db._get_connection() as conn:
-                store.save_failure(conn, int(row["track_id"]), int(row["id"]),
-                                   f"{type(exc).__name__}: {exc}")
-                conn.commit()
-            self.stats["failed"] += 1
-            self._fail_streak += 1
-            if self._fail_streak % FAIL_STREAK == 0:
-                rounds = self._fail_streak // FAIL_STREAK
-                self._rest(f"{self._fail_streak} songs in a row failed, resting a while",
-                           min(REST_MAX_S, REST_S * 2 ** (rounds - 1)))
-        finally:
-            self.current = None
+            return self._failed(track_id, file_id, f"{type(exc).__name__}: {exc}")
+        ingest = self._ingest or (lambda **kw: hear_client.ingest(self.config_manager, **kw))
+        ok, answer = ingest(track_id=track_id, blob=blob, **ident)
+        if not ok:
+            # MetaSync's trouble, or this song's? it says when it's asked again
+            self._node_good_until = 0.0
+            why = self.node_there()
+            if why:
+                self._put_back(file_id)
+                self._rest(why, REST_S)
+                self.waiting = why
+                return False
+            return self._failed(track_id, file_id, f"MetaSync: {hear_client.said_no(answer)}")
+        with self.db._get_connection() as conn:
+            store.save_done(conn, track_id, file_id, landmarks=int(count),
+                            blob_digest=hear_client.blob_digest_hex(blob))
+            conn.commit()
+        self.stats["fingerprinted"] += 1
+        self._fail_streak = 0
         return True
+
+    def _failed(self, track_id: int, file_id: int, why: str) -> bool:
+        logger.debug("no fingerprint for track %s: %s", track_id, why)
+        with self.db._get_connection() as conn:
+            store.save_failure(conn, track_id, file_id, why)
+            conn.commit()
+        self.stats["failed"] += 1
+        self._fail_streak += 1
+        if self._fail_streak % FAIL_STREAK == 0:
+            rounds = self._fail_streak // FAIL_STREAK
+            self._rest(f"{self._fail_streak} songs in a row failed, resting a while",
+                       min(REST_MAX_S, REST_S * 2 ** (rounds - 1)))
+        return True
+
+    def sweep(self) -> int:
+        """take the songs that left the library off MetaSync, a batch at a
+        time. how many went; one MetaSync didn't take is tried again"""
+        if time.time() - self._swept_at < SWEEP_EVERY_S or self.node_there():
+            return 0
+        with self.db._get_connection() as conn:
+            ids = gone(conn)
+        done = 0
+        for track_id in ids:
+            if self._stop.is_set() or not remove_track(self.db, self.config_manager, track_id):
+                return done
+            done += 1
+        if len(ids) < SWEEP_BATCH:
+            self._swept_at = time.time()
+        return done
 
     def _sleep(self, seconds: float) -> None:
         self._wake.wait(seconds)
@@ -319,11 +404,14 @@ class HearFingerprintWorker:
         self._sleep(90)
         while not self._stop.is_set():
             try:
-                if self.paused or not self.enabled():
-                    self.waiting = "paused" if self.paused else "switched off"
+                why = "paused" if self.paused else self.why_off()
+                if why:
+                    self.waiting = why
                     self._sleep(30)
                     continue
                 if self.step():
+                    continue
+                if self.waiting == CAUGHT_UP and self.sweep():
                     continue
                 self._sleep(15 if self.waiting != CAUGHT_UP else IDLE_SLEEP_S)
             except Exception:  # noqa: BLE001 - the job never dies
@@ -341,8 +429,7 @@ class HearFingerprintWorker:
                                 "AND error IS NULL", (FORMAT_VERSION,)).fetchone()[0]
             failed = conn.execute("SELECT COUNT(*) FROM lib2_hear_fingerprints WHERE error IS NOT NULL "
                                   f"AND attempts >= {MAX_ATTEMPTS}").fetchone()[0]
-            total = conn.execute(f"SELECT COUNT(*) FROM lib2_track_files f WHERE {_live_file_sql('f')}"
-                                 ).fetchone()[0]
+            total = library_songs(conn)
         return int(done), int(failed), int(total)
 
     def status(self, max_age: float = 0, counts: bool = True) -> Dict[str, Any]:
@@ -383,19 +470,13 @@ def start_worker(db: Any, config_manager: Any = None) -> HearFingerprintWorker:
     return _worker
 
 
-def remove_track(db: Any, config_manager: Any, track_id: int) -> None:
-    """a track left the library: its blob leaves the node too, and its
-    scan state goes with it. best-effort, never raises — the node call
-    failing leaves nothing behind here, and the blob on an unreachable
-    node is derived data the node can drop on its own."""
-    try:
-        store.ensure_tables(db)
-        with db._get_connection() as conn:
-            known = store.state_for(conn, int(track_id))
-            if known is not None:
-                store.forget(conn, int(track_id))
-                conn.commit()
-        if known is not None:
-            hear_client.remove(config_manager, track_id=int(track_id))
-    except Exception:  # noqa: BLE001
-        logger.debug("hear remove failed for track %s", track_id, exc_info=True)
+def remove_track(db: Any, config_manager: Any, track_id: int) -> bool:
+    """take one song off MetaSync, and what we know about it here once it did"""
+    ok, answer = hear_client.remove(config_manager, track_id=int(track_id))
+    if not ok:
+        logger.debug("track %s is still on MetaSync: %s", track_id, hear_client.said_no(answer))
+        return False
+    with db._get_connection() as conn:
+        store.forget(conn, int(track_id))
+        conn.commit()
+    return True

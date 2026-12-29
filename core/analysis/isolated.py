@@ -333,7 +333,8 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
             governor: Any = None, what: str = "features",
             args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """``features.analyze`` on ``path`` in the child, or with ``what`` "endless"
-    ``endless.analyze``, with "blend" ``blend.analyze`` and its ``args``. raises
+    ``endless.analyze``, with "blend" ``blend.analyze`` and its ``args``, with
+    "hear" the fingerprint of core/hear/extract.py. raises
     AnalysisFailed (with why) when it can't; the server itself never goes down
     with it"""
     gov = None
@@ -434,7 +435,8 @@ def _serve() -> None:
     from core.analysis import without_compiler
     without_compiler.install()      # before anything here can load librosa
     from core.analysis import blend, endless, features
-    how = {"endless": endless.analyze, "blend": blend.analyze}
+    from core.hear import extract as hear
+    how = {"endless": endless.analyze, "blend": blend.analyze, "hear": hear.analyze}
     for line in sys.stdin:
         try:
             req = json.loads(line)

@@ -45,12 +45,13 @@ def _landmarks(count: int):
     return (np.arange(count, dtype=np.uint32), np.zeros(count, dtype=np.uint32))
 
 
-def _session(cfg=None, *, identify=None, extract=None, seconds=2.0):
+def _session(cfg=None, *, identify=None, extract=None, seconds=2.0, in_library=None):
     return S.Session(
         "s1", config=cfg if cfg is not None else FakeConfig(),
         identify=identify or (lambda **kw: (True, {"tier": "none"})),
         decode=lambda data: _pcm(seconds),
         extract=extract or (lambda pcm: _landmarks(400)),
+        in_library=in_library,
     )
 
 
@@ -63,7 +64,7 @@ def test_local_match_from_three_seconds():
                       "recording": {"title": "The Song", "artist": "The Artist"},
                       "score": 40, "margin": 35, "witnesses": 1, "track_id": 9}
 
-    s = _session(identify=identify, seconds=2.0)
+    s = _session(identify=identify, seconds=2.0, in_library=lambda r: {"track_id": r["track_id"]})
     view = s.add_chunk(b"x", 0, False)
     assert view["state"] == "listening" and asked == []   # only 2 s in
     view = s.add_chunk(b"x", 1, False)
@@ -72,6 +73,58 @@ def test_local_match_from_three_seconds():
     result = view["result"]
     assert result["tier"] == "match" and result["in_library"] is True
     assert result["track_id"] == 9
+    # it's over: what was heard is gone, not kept until the session runs out
+    assert s.pcm is None and view["duration_s"] == 4.0
+
+
+def test_a_song_metasync_knows_and_this_profile_may_not_play_has_only_a_name():
+    s = _session(identify=lambda **kw: (True, {"tier": "match", "source": "local", "track_id": "9",
+                                               "recording": {"title": "The Song", "artist": "The Artist"}}),
+                 seconds=4.0, in_library=lambda r: None)
+    result = s.add_chunk(b"x", 0, False)["result"]
+    assert result["in_library"] is False and "track_id" not in result
+    assert result["recording"]["title"] == "The Song"
+
+
+def test_a_session_is_the_profiles_that_opened_it():
+    store = S.SessionStore(config=FakeConfig())
+    mine = [store.create(1) for _ in range(S.MAX_A_PROFILE + 1)]
+    theirs = store.create(2)
+    assert store.get(theirs.id, 1) is None and store.get(theirs.id, 2) is theirs
+    # one more than a profile gets: its own oldest made room, nobody else's
+    assert store.get(mine[0].id, 1) is None and store.get(mine[-1].id, 1) is mine[-1]
+
+
+@pytest.fixture()
+def library(tmp_path):
+    from database.music_database import MusicDatabase
+    db = MusicDatabase(str(tmp_path / "hear.db"))
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name) VALUES (1, 'The Artist')")
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (1, 'The Album', 1)")
+        for i, (title, mbid, explicit, path) in enumerate([
+                ("The Song", "aaaa", 0, "/music/1.flac"), ("The Song", "bbbb", 1, "/music/2.flac"),
+                ("Not here", "cccc", 0, None)], start=1):
+            conn.execute("INSERT INTO lib2_tracks (id, title, musicbrainz_id, explicit, album_id) VALUES (?,?,?,?,1)",
+                         (i, title, mbid, explicit))
+            if path:
+                conn.execute("INSERT INTO lib2_track_files (id, track_id, path) VALUES (?, ?, ?)", (i, i, path))
+        conn.commit()
+    return db
+
+
+@pytest.mark.parametrize("answer, hide, found", [
+    ({"track_id": "2"}, False, 2),
+    ({"track_id": "2"}, True, None),                                             # a kids profile
+    ({"track_id": "77"}, False, None),                                           # deleted since
+    ({"track_id": "3"}, False, None),                                            # wished for, not here
+    ({"recording": {"recording_mbid": "BBBB"}}, False, 2),
+    ({"recording": {"title": "the song", "artist": "The Artist"}}, True, 1),
+    ({"recording": {"title": "the song", "artist": "Somebody Else"}}, False, None),
+])
+def test_what_an_answer_is_in_this_library(library, answer, hide, found):
+    got = S.library_lookup(library, answer, hide_explicit=hide)
+    assert (got or {}).get("track_id") == found
 
 
 def test_network_fires_once_at_five_seconds_only_when_allowed():
@@ -241,6 +294,7 @@ def test_web_server_registers_hear():
 
 @pytest.fixture()
 def ms_client(monkeypatch):
+    monkeypatch.setattr(ms, "_hear_library_count", lambda: 1200)
     cfg = FakeConfig({"metasync.node_url": "http://localhost:8790",
                       "metasync.local_api_key": "mn_local_x"})
     ms.configure(config_manager=cfg)
@@ -257,10 +311,24 @@ def test_hear_settings_defaults_and_node_status(ms_client, monkeypatch):
                                             "data_dir": "/data", "answering_enabled": True}))
     body = client.get("/api/metasync/hear").get_json()
     assert body["success"] is True
-    assert body["compute_enabled"] is True        # on by default with a node
+    assert body["compute_enabled"] is True        # a small library just starts
+    assert body["asks_first"] is False and body["estimated_bytes"] == 1200 * 200 * 1024
     assert body["network_ask_enabled"] is False   # explicit setting, off
     assert body["answering_enabled"] is True
     assert body["node_status"]["tracks"] == 10
+
+
+def test_a_big_library_is_asked_first(ms_client, monkeypatch):
+    client, cfg = ms_client
+    monkeypatch.setattr(ms, "_hear_library_count", lambda: 312_000)
+    monkeypatch.setattr("core.hear.client.node_status", lambda cfg: (False, {"error": "no_hear"}))
+    body = client.get("/api/metasync/hear").get_json()
+    assert body["compute_enabled"] is False and body["asks_first"] is True
+    assert body["node_error"] == "too_old"
+    monkeypatch.setattr("core.hear.client.node_status", lambda cfg: (True, {"answering_enabled": True}))
+    body = client.put("/api/metasync/hear", json={"compute_enabled": "false"}).get_json()
+    assert body["compute_enabled"] is False and body["asks_first"] is False
+    assert cfg.values["hear.compute_enabled"] is False
 
 
 def test_hear_settings_writes_toggles_and_answering(ms_client, monkeypatch):

@@ -25583,8 +25583,8 @@ try:
 except Exception as e:
     logger.error(f"Music analysis worker initialization failed: {e}")
 
-# Hear: fp v1 fingerprints for every song, handed to the paired MetaSync
-# node, in the background under the same governor (core/hear/worker.py)
+# Hear: a fingerprint of every song, for MetaSync, in the background
+# (core/hear/worker.py)
 try:
     from database.music_database import MusicDatabase
     from core.hear.worker import start_worker as _start_hear_worker
@@ -26960,10 +26960,8 @@ _configure_listen_api(get_database=get_database,
                       config_manager=config_manager)
 app.register_blueprint(_create_listen_blueprint())
 
-# Hear (song identification against the user's own library and, when the
-# setting allows, the MetaSync network): device-token gated sessions the
-# app streams capture chunks into. Separate from the Shazam listen
-# feature above, which stays untouched.
+# Hear: the app holds the phone up and your own library answers. not the Shazam
+# one above
 from api.hear_routes import configure as _configure_hear_api, create_blueprint as _create_hear_blueprint
 _configure_hear_api(get_database=get_database,
                     config_manager=config_manager)

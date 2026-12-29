@@ -585,14 +585,11 @@ class ConfigManager:
         return {
             "active_media_server": "plex",
             "hear": {
-                # fingerprint computing for Hear (song identification):
-                # absent/None means the default, on when a MetaSync node
-                # is configured (core/hear/worker.py). an explicit value
-                # here is the user's word and wins.
+                # fingerprints for Hear. None: nobody chose, so on once
+                # MetaSync is connected, unless the library is a big one
+                # (core/hear/worker.py)
                 "compute_enabled": None,
-                # may an identify session ask the network when the local
-                # library has no strong hit? explicit, off until the user
-                # turns it on (design-hear section 7)
+                # may it ask the others when your own library doesn't have it
                 "network_ask_enabled": False
             },
             "spotify": {

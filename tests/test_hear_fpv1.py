@@ -128,3 +128,42 @@ def test_p0_test_vectors_reproduce():
         if entry["source"] == "demo":
             full_hashes, full_offsets = fpv1.extract_file(entry["path"])
             _check_vector(track, full_hashes, full_offsets)
+
+
+@pytest.mark.parametrize("frames", [10, 11, 30, 1319, 1320, 1321, 1331, 1332, 2645, 3000])
+def test_a_block_at_a_time_is_the_same_fingerprint(frames):
+    """core/hear/extract.py keeps a two hour mix out of memory. it may not
+    change a single landmark, wherever a block ends"""
+    from core.hear import extract
+    assert extract.BLOCK == 1320
+    length = (frames - 1) * fpv1.HOP + fpv1.WINDOW + 7
+    t = np.arange(length) / fpv1.SAMPLE_RATE
+    noise = np.random.default_rng(frames).standard_normal(length)
+    pcm = 0.4 * np.sin(2 * np.pi * (200 + 60 * np.sin(t * 3)) * t) * np.exp(-3 * (t % 0.5)) + 0.05 * noise
+    raw = (pcm * 32000).clip(-32768, 32767).astype(np.int16)
+    hashes, offsets = extract.landmarks(raw)
+    if frames < 11:
+        assert len(hashes) == 0      # the reference can't take one this short at all
+        return
+    want_h, want_o = fpv1.extract_landmarks(raw.astype(np.float32) / 32768.0)
+    assert len(want_h) and np.array_equal(hashes, want_h) and np.array_equal(offsets, want_o)
+
+
+def test_the_analysis_process_answers_with_the_same_blob(tmp_path):
+    """one real file through ffmpeg, the way the job does it"""
+    import base64
+    import wave
+
+    from core.analysis import features
+    from core.hear import extract
+    path = tmp_path / "song.wav"
+    raw = (_synthetic_pcm() * 32767).clip(-32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(fpv1.SAMPLE_RATE)
+        w.writeframes(raw.tobytes())
+    got = extract.analyze(str(path), runner=features._plain)
+    hashes, offsets = fpv1.extract_landmarks(raw.astype(np.float32) / 32768.0)
+    assert base64.b64decode(got["blob"]) == fpv1.encode_blob(hashes, offsets)
+    assert got["landmarks"] == len(hashes) > 100
