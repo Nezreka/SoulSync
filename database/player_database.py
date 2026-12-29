@@ -44,7 +44,7 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_
 SOCIAL_PROFILE_COLUMNS = (
     "profile_id", "enabled", "profile_key", "sin_profile_id",
     "owner_private_key_enc", "owner_public_key", "handle", "display_name",
-    "bio", "avatar_data_url", "visibility", "show_now_playing",
+    "bio", "avatar_data_url", "avatar_color", "visibility", "show_now_playing",
     "show_top_plays", "show_playlists", "friend_code",
     "accepted_friend_count", "last_synced_at", "last_error",
 )
@@ -65,6 +65,7 @@ def ensure_social_tables(conn: sqlite3.Connection) -> None:
             display_name TEXT,
             bio TEXT,
             avatar_data_url TEXT,
+            avatar_color TEXT,
             visibility TEXT NOT NULL DEFAULT 'code_only',
             show_now_playing INTEGER NOT NULL DEFAULT 0,
             show_top_plays INTEGER NOT NULL DEFAULT 1,

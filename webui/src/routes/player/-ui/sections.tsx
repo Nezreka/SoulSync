@@ -174,6 +174,15 @@ export const NAV: NavEntry[] = [
     icon: <PeopleIcon />,
     visible: () => true,
   },
+  {
+    to: '/player/social',
+    label: 'Friends',
+    short: 'Friends',
+    group: 'main',
+    icon: <PeopleIcon />,
+    also: ['/player/social/'],
+    visible: () => true,
+  },
 
   {
     to: '/player/movies',

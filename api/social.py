@@ -195,7 +195,7 @@ def _household_cards(player_db, music_db, viewer_id: int,
             "display_name": row.get("display_name") or _profile_name(music_db, pid),
             "bio": row.get("bio") or "",
             "avatar_data_url": row.get("avatar_data_url") or "",
-            "avatar_color": _profile_color(music_db, pid),
+            "avatar_color": row.get("avatar_color") or _profile_color(music_db, pid),
         })
         card["profile_id"] = pid
         card["source"] = "household"
@@ -319,8 +319,8 @@ def _view_body(card: Dict[str, Any], my_snapshot: Optional[Dict[str, Any]], musi
 
 # ── my profile ───────────────────────────────────────────────────────────
 
-_SAVE_FIELDS = ("enabled", "handle", "display_name", "bio", "avatar_data_url", "visibility",
-                "show_now_playing", "show_top_plays", "show_playlists")
+_SAVE_FIELDS = ("enabled", "handle", "display_name", "bio", "avatar_data_url", "avatar_color",
+                "visibility", "show_now_playing", "show_top_plays", "show_playlists")
 
 
 @bp.route("/api/social/profile/save", methods=["POST"])
