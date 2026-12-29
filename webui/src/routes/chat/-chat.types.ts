@@ -54,6 +54,9 @@ export interface ChatStatus {
   can_send: boolean;
   is_admin: boolean;
   username: string;
+  /** our own preset avatar (0 = none) and flair, as saved on the server */
+  avatar?: number;
+  badge?: string;
   error?: string;
   code?: string;
 }

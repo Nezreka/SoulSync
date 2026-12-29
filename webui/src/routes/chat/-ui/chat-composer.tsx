@@ -11,6 +11,7 @@ import type { ChatMediaApi, ChatUploaded } from '../-chat.api';
 
 import { mentionMatches, mentionQuery, shortcodeQuery } from '../-chat.logic';
 import { parseSlash, slashMatches, type SlashCommand } from '../-chat.slash';
+import { Avatar } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollComposer } from './chat-poll';
 import {
@@ -44,6 +45,8 @@ export interface ChatComposerProps {
    *  envelope), and the box says who can read it, as chat.js's did */
   plain?: boolean;
   users: readonly string[];
+  /** who wears which avatar, for the mention list */
+  avatars?: Readonly<Record<string, number>>;
   selfName: string;
   replyTo: { u: string; x: string } | null;
   editing: { key: string; text: string } | null;
@@ -446,7 +449,10 @@ export const ChatComposer = forwardRef<
                 ) : pop.kind === 'slash' ? (
                   <SlashSuggestion cmd={p.slash?.find((c) => c.c === n)} />
                 ) : (
-                  `@${n}`
+                  <>
+                    <Avatar user={n} av={p.avatars?.[n]} className={styles.mentionFace} />
+                    {`@${n}`}
+                  </>
                 )}
               </button>
             ))}

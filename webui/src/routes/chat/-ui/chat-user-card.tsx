@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react';
 import type { ChatUserCard as CardData } from '../-chat.api';
 
 import { chatApi, type ChatApi } from '../-chat.api';
-import { inList, nameHue, PEOPLE_LISTS, toggleInList, type PeopleList } from '../-chat.logic';
+import { inList, PEOPLE_LISTS, toggleInList, type PeopleList } from '../-chat.logic';
 import { store } from '../-use-chat';
-import { DevBadge } from './chat-messages';
+import { Avatar, DevBadge } from './chat-messages';
 import { fmtBytes } from './chat-tools';
 
 // the user card chat.js opens on a name: presence and info from slskd, our
@@ -56,6 +56,7 @@ function rows(d: CardData | null): [string, string][] {
 
 export function ChatUserCard({
   name,
+  avatar,
   selfName,
   api = chatApi,
   onClose,
@@ -65,6 +66,8 @@ export function ChatUserCard({
   onListsChanged,
 }: {
   name: string;
+  /** their preset avatar, when one is known */
+  avatar?: number;
   selfName: string;
   api?: Pick<ChatApi, 'user' | 'saveNote'>;
   onClose: () => void;
@@ -150,13 +153,7 @@ export function ChatUserCard({
     >
       <div className="chat-settings-modal chat-user-card">
         <div className="chat-card-head">
-          <span
-            className="chat-avatar"
-            style={{ background: `hsl(${nameHue(name)},52%,40%)` }}
-            aria-hidden="true"
-          >
-            {name.charAt(0).toUpperCase()}
-          </span>
+          <Avatar user={name} av={avatar} />
           <span className="chat-card-name">{name}</span>
           <DevBadge name={name} mod="lg" />
           {friend ? <span className="chat-friend-badge">⭐ Friend</span> : null}
