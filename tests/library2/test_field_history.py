@@ -206,6 +206,20 @@ def test_a_run_that_wrote_twice_goes_back_to_before_it(db):
     assert _title(db) == "Low Tide"
 
 
+def test_undoing_it_again_leaves_what_was_typed_in_since(db):
+    _retag(db, title="Low Tide (Live)")
+    _retag(db)
+    with closing(db._get_connection()) as conn:
+        revert(conn, run_id="repair:7")
+        conn.commit()
+        assert all(row["reverted"] for row in changes(conn, run_id="repair:7")), "both of its titles"
+        # a person wants the first of the two after all
+        conn.execute("UPDATE lib2_tracks SET title='Low Tide (Live)' WHERE id=1")
+        conn.commit()
+        assert revert(conn, run_id="repair:7")["reverted"] == []
+    assert _title(db) == "Low Tide (Live)"
+
+
 def test_what_somebody_changed_since_is_left_alone(db):
     _retag(db)
     with closing(db._get_connection()) as conn:
