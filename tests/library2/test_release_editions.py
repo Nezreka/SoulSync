@@ -321,3 +321,21 @@ def test_changes_are_not_held_past_a_second_within_a_page(imported_conn):
     commits = []
     sync_edition_facts(conn.cursor(), commit=lambda: commits.append(1), batch=200, clock=clock)
     assert len(commits) >= 3   # one page, yet committed along the way
+
+
+def test_filled_positions_are_saved_before_the_edition_is_counted_again(imported_conn):
+    """the count read after a fill ran with the write lock held: 6 s on a cold
+    disk after a restart, and other writers failed with "database is locked\""""
+    from core.library2.editions import sync_edition_facts
+    conn = imported_conn
+    _stale_edition(conn, positions=[(1, 1), (1, 2)], expected=2)
+    conn.commit()
+    seen = []
+    conn.set_trace_callback(seen.append)
+    try:
+        sync_edition_facts(conn.cursor(), commit=lambda: seen.append("<commit>"), batch=200)
+    finally:
+        conn.set_trace_callback(None)
+    fill = next(i for i, s in enumerate(seen) if s.lstrip().startswith("UPDATE lib2_release_tracks"))
+    recount = next(i for i, s in enumerate(seen) if i > fill and "COUNT(track_number)" in s)
+    assert "<commit>" in seen[fill:recount]
