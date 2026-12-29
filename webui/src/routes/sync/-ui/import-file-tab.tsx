@@ -40,14 +40,18 @@ import {
   importFileDetectDelimiter,
   importFileParseCsv,
   importFileParseM3u,
+  importCsvPlaylists,
   importFileTypeForExtension,
+  importTextIsTable,
   importTracksFromCsv,
   importTracksFromText,
 } from '../-sync.import';
 import { keepAsMine } from '../-sync.importer';
 import { isNewPipeFile } from '../-sync.newpipe';
+import { FilesImport } from './files-import';
 import { ImportTo } from './import-card';
 import { NewPipeImport } from './newpipe-import';
+import { PlaylistFolderCard } from './playlist-folder';
 import { useImportLanding } from './use-importer';
 
 type TextOrder = 'artist-title' | 'title-artist';
@@ -112,16 +116,22 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
   const [dragOver, setDragOver] = useState(false);
   /** a NewPipe backup takes its own branch: it is binary, and holds many playlists. */
   const [newpipeFile, setNewpipeFile] = useState<File | null>(null);
+  /** more than one file, or a zip of them: read on the server, picked from a list */
+  const [many, setMany] = useState<File[] | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   /** _importFileRead (42-58) — extension gate, then FileReader.readAsText. */
   const readFile = useCallback(
     (file: File) => {
+      const ext = (file.name.split('.').pop() ?? '').toLowerCase();
+      if (ext === 'zip') {
+        setMany([file]);
+        return;
+      }
       if (isNewPipeFile(file.name)) {
         setNewpipeFile(file);
         return;
       }
-      const ext = (file.name.split('.').pop() ?? '').toLowerCase();
       if (!IMPORT_FILE_EXTENSIONS.includes(ext)) {
         window.showToast?.(
           t('sync.import.unsupportedFile', {
@@ -155,7 +165,7 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
           };
           setM3uOrder(order);
           setColumnMap({});
-        } else if (fileType === 'text') {
+        } else if (fileType === 'text' && !importTextIsTable(rawText)) {
           next = {
             fileName: file.name,
             fileType,
@@ -165,26 +175,41 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
           };
           setColumnMap({});
         } else {
-          const firstLine = rawText.split(/\r?\n/)[0] || '';
+          const firstLine = rawText.split(/[\r\n]/)[0] || '';
           const { headers, rows } = importFileParseCsv(
             rawText,
             importFileDetectDelimiter(firstLine),
           );
-          next = { fileName: file.name, fileType, headers, rows, m3uPlaylistName: '' };
+          const names = importCsvPlaylists(headers, rows);
+          if (names.length > 1) {
+            setMany([file]);
+            return;
+          }
+          next = {
+            fileName: file.name,
+            fileType: 'csv',
+            headers,
+            rows,
+            m3uPlaylistName: names[0] ?? '',
+          };
           setColumnMap(importFileAutoMapColumns(headers));
         }
         setParsed(next);
         // The M3U's #PLAYLIST: directive wins the pre-fill, else the filename
         // without its extension (328-333).
-        setPlaylistName(
-          next.fileType === 'm3u' && next.m3uPlaylistName
-            ? next.m3uPlaylistName
-            : next.fileName.replace(/\.[^.]+$/, ''),
-        );
+        setPlaylistName(next.m3uPlaylistName || next.fileName.replace(/\.[^.]+$/, ''));
       };
       reader.readAsText(file);
     },
     [t],
+  );
+
+  const readFiles = useCallback(
+    (files: File[]) => {
+      if (files.length === 1) readFile(files[0]);
+      else if (files.length > 1) setMany(files);
+    },
+    [readFile],
   );
 
   /** _importFileBuildTracks (230-305), derived instead of stored. */
@@ -199,7 +224,7 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
         }))
       : parsed.fileType === 'text'
         ? importTracksFromText(parsed.rows as string[], textOrder, textSeparator)
-        : importTracksFromCsv(parsed.rows as string[][], columnMap);
+        : importTracksFromCsv(parsed.rows as string[][], columnMap, parsed.headers);
 
   const validCount = tracks.filter(isValidTrack).length;
 
@@ -316,6 +341,16 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
           onClear={() => setNewpipeFile(null)}
           onImported={onImported}
         />
+      ) : many ? (
+        <FilesImport
+          files={many}
+          onClear={() => setMany(null)}
+          onImported={onImported}
+          onNewPipe={(file) => {
+            setMany(null);
+            setNewpipeFile(file);
+          }}
+        />
       ) : parsed === null ? (
         <div id="import-file-upload-zone" className="import-file-zone">
           <div
@@ -330,36 +365,36 @@ export function ImportFileTab({ onImported }: { onImported: () => void }) {
             onDrop={(e) => {
               e.preventDefault();
               setDragOver(false);
-              const file = e.dataTransfer.files[0];
-              if (file) readFile(file);
+              readFiles([...e.dataTransfer.files]);
             }}
           >
             <div className="import-file-zone-icon">📄</div>
             <div className="import-file-zone-title">
-              {t('sync.import.dropFileHere', { defaultValue: 'Drop your file here' })}
+              {t('sync.import.dropFilesHere', { defaultValue: 'Drop your files here' })}
             </div>
             <div className="import-file-zone-subtitle">
               {t('sync.import.orClickBrowse', { defaultValue: 'or click to browse' })}
             </div>
             <div className="import-file-zone-formats">
               {t('sync.import.supportedFormats', {
-                defaultValue: 'Supported: CSV, TSV, TXT, M3U, M3U8, NewPipe backup',
+                defaultValue: 'Supported: CSV, TSV, TXT, M3U, M3U8, a ZIP of them, NewPipe backup',
               })}
             </div>
             <input
               type="file"
+              multiple
               id="import-file-input"
               ref={fileInputRef}
               accept=".csv,.tsv,.txt,.m3u,.m3u8,.zip,.db"
               style={{ display: 'none' }}
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) readFile(file);
+                readFiles([...(e.target.files ?? [])]);
                 // The vanilla clears the input so the same file re-triggers (29).
                 e.target.value = '';
               }}
             />
           </div>
+          <PlaylistFolderCard />
           <div className="import-file-format-hints">
             <div className="import-file-hint">
               <span className="import-file-hint-label">CSV / TSV</span>

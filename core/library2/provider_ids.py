@@ -49,6 +49,13 @@ def bandcamp_enrichment_id_sql(column: str = "enrichment") -> str:
     return f"TRIM(CAST(json_extract({column},'$.bandcamp.id') AS TEXT))"
 
 
+def one_mbid(value: Any) -> str:
+    """a MusicBrainz id, '' for a list of them. a file by several artists names
+    all their ids in one tag, and that was once stored as if it were one"""
+    text = str(value or "").strip()
+    return "" if any(mark in text for mark in ",;/ ") else text
+
+
 def normalize_provider_name(value: Any) -> Optional[str]:
     """Return a safe lower-case provider namespace, or ``None``.
 
@@ -282,6 +289,7 @@ __all__ = [
     "external_provider_identity_sql",
     "merge_provider_id",
     "normalize_provider_name",
+    "one_mbid",
     "parse_external_ids",
     "preferred_provider_identity",
     "provider_only",

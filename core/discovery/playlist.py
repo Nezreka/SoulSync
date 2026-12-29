@@ -224,7 +224,8 @@ def run_playlist_discovery_worker(playlists, automation_id=None, deps: PlaylistD
                 for id_source, id_value in origin_ids(db, source, track).items():
                     direct_track = direct_source_match(
                         id_source, discovery_source, use_spotify, id_value,
-                        spotify_client=deps.spotify_client, fallback_client=itunes_client_instance)
+                        spotify_client=deps.spotify_client, fallback_client=itunes_client_instance,
+                        artist=artist_name)
                     if direct_track:
                         direct_by = id_source
                         break

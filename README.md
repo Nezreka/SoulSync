@@ -518,7 +518,7 @@ The home screen is split in two: your music on the left, the machine on the righ
 
 Bring a playlist in from anywhere, keep a mirror of it, and keep your media server's copy in step on a schedule.
 
-- **Add playlist**: paste any link and SoulSync works out the service and imports it. Or open a connected account and press **Import** (or **Import all**), drop a CSV / TSV / TXT / M3U file and map its columns, or bring over a NewPipe backup. You land on the imported playlist under Mirrored, already identifying itself in the background.
+- **Add playlist**: paste any link and SoulSync works out the service and imports it. Or open a connected account and press **Import** (or **Import all**), drop a CSV / TSV / TXT / M3U file and map its columns, drop a hundred of them or a ZIP at once, let a watched folder take them in by itself, or bring over a NewPipe backup. You land on the imported playlist under Mirrored, already identifying itself in the background.
 - **Mirrored library**: every playlist as a card whose artwork carries its state (a coverage ring, a pulse while syncing, desaturated when something's wrong). Filter by *Needs attention / Working / Discovered / Scheduled*, search, sort, bulk delete.
 - **Smart playlists**: rules over your library (genre, year, plays, last played, rating, BPM, key, file type and more, all or any, with groups, plus up to five songs it should sound like) that keep a playlist filled by themselves, with the songs shown as you write them.
 - **Several songs at once**: tick songs to play, queue, move, copy or remove them together, with one **Undo** for all of it.

@@ -1,0 +1,187 @@
+[
+  {
+    "name": "exportify",
+    "file": "late_night_drive.csv",
+    "text": "\"Track URI\",\"Track Name\",\"Artist URI(s)\",\"Artist Name(s)\",\"Album URI\",\"Album Name\",\"Track Duration (ms)\",\"ISRC\",\"Added At\"\r\n\"spotify:track:0flxRcIYyhr9teLBjouwQ8\",\"Nightcall\",\"spotify:artist:a\",\"Kavinsky, Lovefoxxx\",\"spotify:album:b\",\"OutRun\",\"258000\",\"FRUM71000001\",\"2020-01-01T00:00:00Z\"\r\n\"spotify:local:x\",\"Home Tape\",\"\",\"Ada Moss\",\"\",\"\",\"9000\",\"\",\"\"\r\n",
+    "tracks": [
+      {
+        "track_name": "Nightcall",
+        "artist_name": "Kavinsky, Lovefoxxx",
+        "album_name": "OutRun",
+        "duration_ms": 258000,
+        "source_track_id": "spotify:track:0flxRcIYyhr9teLBjouwQ8"
+      },
+      {
+        "track_name": "Home Tape",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 9000
+      }
+    ],
+    "title": "late night drive"
+  },
+  {
+    "name": "newer exportify",
+    "file": "gym.csv",
+    "text": "Track URI,Track Name,Album Name,Artist Name(s),Duration (ms)\nspotify:track:0flxRcIYyhr9teLBjouwQ8,Nightcall,OutRun,Kavinsky;Lovefoxxx,258000\n",
+    "tracks": [
+      {
+        "track_name": "Nightcall",
+        "artist_name": "Kavinsky, Lovefoxxx",
+        "album_name": "OutRun",
+        "duration_ms": 258000,
+        "source_track_id": "spotify:track:0flxRcIYyhr9teLBjouwQ8"
+      }
+    ]
+  },
+  {
+    "name": "soundiiz",
+    "file": "Road Trip.csv",
+    "text": "title;artist;album;isrc\nRiver Lights;Ada Moss;From Fairview;US-S1Z-99-00001\nTwo Lane Road;Ada Moss;From Fairview;not one\n",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "From Fairview",
+        "duration_ms": 0,
+        "source_track_id": "isrc:USS1Z9900001"
+      },
+      {
+        "track_name": "Two Lane Road",
+        "artist_name": "Ada Moss",
+        "album_name": "From Fairview",
+        "duration_ms": 0
+      }
+    ]
+  },
+  {
+    "name": "tunemymusic, one playlist",
+    "file": "My Spotify Library.csv",
+    "text": "Track name,Artist name,Album,Playlist name,Type,ISRC,Spotify - id\nRiver Lights,Ada Moss,From Fairview,Drive,Playlist,USS1Z9900001,0flxRcIYyhr9teLBjouwQ8\n",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "From Fairview",
+        "duration_ms": 0,
+        "source_track_id": "spotify:track:0flxRcIYyhr9teLBjouwQ8"
+      }
+    ],
+    "title": "Drive"
+  },
+  {
+    "name": "itunes text export",
+    "file": "Library.txt",
+    "text": "Name\tArtist\tComposer\tAlbum\tGenre\tTime\rRiver Lights\tAda Moss\t\tFrom Fairview\tFolk\t201\rTwo Lane Road\tAda Moss\t\tFrom Fairview\tFolk\t185\r",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "From Fairview",
+        "duration_ms": 201000
+      },
+      {
+        "track_name": "Two Lane Road",
+        "artist_name": "Ada Moss",
+        "album_name": "From Fairview",
+        "duration_ms": 185000
+      }
+    ]
+  },
+  {
+    "name": "quotes and long times",
+    "file": "mix.tsv",
+    "text": "Title\tArtist\tDuration\n\"Say \"\"Hi\"\"\"\tAda Moss\t1:02:03\nShort\tAda Moss\t3:05\n",
+    "tracks": [
+      {
+        "track_name": "Say \"Hi\"",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 3723000
+      },
+      {
+        "track_name": "Short",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 185000
+      }
+    ]
+  },
+  {
+    "name": "m3u with a name",
+    "file": "x.m3u",
+    "text": "#EXTM3U\n#PLAYLIST:Sunday\n#EXTINF:201,Ada Moss - River Lights\nAda Moss/From Fairview/01 River Lights.mp3\n#EXTINF:-1,Ada Moss - Two - Lane\n# MISSING: two\n",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 201000
+      },
+      {
+        "track_name": "Two - Lane",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 0
+      }
+    ],
+    "title": "Sunday"
+  },
+  {
+    "name": "m3u from itunes, title first",
+    "file": "y.m3u8",
+    "text": "#EXTM3U\n#EXTINF:201,River Lights - Ada Moss\n/m/Ada Moss/From Fairview/01 River Lights.mp3\n#EXTINF:90,Long Way - Down - Ada Moss\n/m/Ada Moss/From Fairview/02 Long Way.mp3\n",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 201000
+      },
+      {
+        "track_name": "Long Way - Down",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 90000
+      }
+    ]
+  },
+  {
+    "name": "bare m3u",
+    "file": "z.m3u",
+    "text": "C:\\Music\\Ada Moss - River Lights.flac\nTwo Lane Road.mp3\n",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 0
+      },
+      {
+        "track_name": "Two Lane Road",
+        "artist_name": "",
+        "album_name": "",
+        "duration_ms": 0
+      }
+    ]
+  },
+  {
+    "name": "plain text",
+    "file": "songs.txt",
+    "text": "Ada Moss - River Lights\nAda Moss - Two - Lane\n\n",
+    "tracks": [
+      {
+        "track_name": "River Lights",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 0
+      },
+      {
+        "track_name": "Two - Lane",
+        "artist_name": "Ada Moss",
+        "album_name": "",
+        "duration_ms": 0
+      }
+    ]
+  }
+]

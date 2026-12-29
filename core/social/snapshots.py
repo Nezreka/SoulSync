@@ -45,6 +45,10 @@ MAX_TRACKS_6M = 50
 MAX_GENRES = 20
 MAX_ALBUMS = 12
 ARTIST_GENRES = 5
+# what metasync takes. one field over it, and it turns the whole profile down
+NAME_CHARS = 512
+GENRE_CHARS = 100
+ID_CHARS = 64
 
 
 def _genre_names(raw: Any) -> List[str]:
@@ -64,9 +68,24 @@ def _genre_names(raw: Any) -> List[str]:
     out: List[str] = []
     for g in items:
         name = str((g.get("name") if isinstance(g, dict) else g) or "").strip()
-        if name and name.casefold() not in {x.casefold() for x in out}:
+        if name and len(name) <= GENRE_CHARS and name.casefold() not in {x.casefold() for x in out}:
             out.append(name)
     return out
+
+
+def _named(value: Any) -> str:
+    return str(value or "").strip()[:NAME_CHARS]
+
+
+def _id(value: Any) -> str:
+    """one MusicBrainz id. an artist once held the ids of everybody on a song"""
+    from core.library2.provider_ids import one_mbid
+    text = one_mbid(value)
+    return text if len(text) <= ID_CHARS else ""
+
+
+# a play without a title or an artist can't be named on anybody's page
+_HAS_NAMES = " AND TRIM(COALESCE(lh.{0}, '')) != '' AND TRIM(COALESCE(lh.artist, '')) != ''"
 
 
 def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
@@ -92,7 +111,7 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
     # string: two different artists who share a name must not collapse
     # into one entry with one of their mbids, and the same artist's
     # plays must not split by spelling variants the catalogue resolved
-    artist_rows = conn.execute(
+    artist_rows = [(name, _id(mbid) or None, genres, plays) for name, mbid, genres, plays in conn.execute(
         f"""SELECT lh.artist AS name, ar.musicbrainz_id AS mbid, ar.genres AS genres,
                    COUNT(*) AS plays
             FROM listening_history lh
@@ -101,10 +120,10 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
             LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
                  AND LOWER(ar.name) = LOWER(lh.artist)
             {where}
-              AND lh.artist IS NOT NULL AND lh.artist != ''
+              AND TRIM(COALESCE(lh.artist, '')) != ''
             GROUP BY lh.artist, ar.musicbrainz_id, ar.genres
             ORDER BY plays DESC, lh.artist LIMIT ?""",
-        (*args, MAX_ARTISTS * 2)).fetchall()
+        (*args, MAX_ARTISTS * 2)).fetchall()]
     # merge the grouped rows back into one entry per artist: plays with
     # no catalogue link (mbid None) join the name's mbid entry when the
     # name has exactly one; the name-only remainder keeps the catalogue's
@@ -118,7 +137,7 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
                     WHERE LOWER(ar.name) IN ({marks})""",  # noqa: S608 - placeholders only
                 [n.lower() for n in names]).fetchall():
             enrichment.setdefault(str(name).casefold(),
-                                  {"mbid": mbid or "", "genres": _genre_names(genres)})
+                                  {"mbid": _id(mbid), "genres": _genre_names(genres)})
     merged: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
     mbids_by_name: Dict[str, set] = {}
@@ -133,7 +152,7 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
             effective_mbid = next(iter(known)) if len(known) == 1 else str(extra.get("mbid") or "")
         key = f"mbid:{effective_mbid}" if effective_mbid else f"name:{str(name).casefold()}"
         if key not in merged:
-            merged[key] = {"name": str(name), "play_count": 0,
+            merged[key] = {"name": _named(name), "play_count": 0,
                            "mbid": effective_mbid,
                            "genres": _genre_names(genres) or list(extra.get("genres") or [])}
             order.append(key)
@@ -181,18 +200,18 @@ def _period(conn, owner: int, since: str, max_tracks: int) -> Dict[str, Any]:
                        MAX(COALESCE(NULLIF(lh.duration_ms, 0), t.duration))
                 FROM listening_history lh
                 LEFT JOIN lib2_tracks t ON t.id = lh.lib2_track_id
-                {where}
+                {where}{_HAS_NAMES.format("title")}
                 GROUP BY lh.title, lh.artist, lh.album
                 ORDER BY plays DESC, lh.title LIMIT ?""",
             (*args, max_tracks)).fetchall():
-        entry = {"title": str(title or ""), "artist": str(artist or ""),
-                 "album": str(album or ""), "duration_ms": int(ms or 0),
+        entry = {"title": _named(title), "artist": _named(artist),
+                 "album": _named(album), "duration_ms": max(0, int(ms or 0)),
                  "play_count": int(plays)}
         group = (title, artist, album)
-        if group in modal_mbids:
-            entry["recording_mbid"] = str(modal_mbids[group][0])
-        if group in modal_rgs:
-            entry["release_group_mbid"] = str(modal_rgs[group][0])
+        if group in modal_mbids and _id(modal_mbids[group][0]):
+            entry["recording_mbid"] = _id(modal_mbids[group][0])
+        if group in modal_rgs and _id(modal_rgs[group][0]):
+            entry["release_group_mbid"] = _id(modal_rgs[group][0])
         top_tracks.append(entry)
 
     # genre shares over the plays that link to a catalogue album: the
@@ -225,7 +244,7 @@ def _top_albums(conn, owner: int, since: str) -> List[Dict[str, Any]]:
     from core.listening_scope import stats_exclusion_sql
 
     where = ("WHERE lh.profile_id = ? AND lh.played_at >= ?" + stats_exclusion_sql(owner, "lh")
-             + " AND lh.album IS NOT NULL AND lh.album != ''")
+             + _HAS_NAMES.format("album"))
     args = (owner, since)
     # modal release-group id per (album, artist), as in _period: MAX()
     # would name an arbitrary pressing, not the one played
@@ -249,11 +268,11 @@ def _top_albums(conn, owner: int, since: str) -> List[Dict[str, Any]]:
                {where}
                GROUP BY lh.album, lh.artist ORDER BY plays DESC, lh.album LIMIT ?""",
             (*args, MAX_ALBUMS)).fetchall():
-        entry: Dict[str, Any] = {"title": str(title), "artist": str(artist or ""),
+        entry: Dict[str, Any] = {"title": _named(title), "artist": _named(artist),
                                  "play_count": int(plays)}
         group = (title, artist)
-        if group in modal_rgs:
-            entry["release_group_mbid"] = str(modal_rgs[group][0])
+        if group in modal_rgs and _id(modal_rgs[group][0]):
+            entry["release_group_mbid"] = _id(modal_rgs[group][0])
         out.append(entry)
     return out
 

@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  isNewPipeFile,
-  newpipeImportable,
-  newpipeMirrorPayload,
-  type NewPipePlaylist,
-} from './-sync.newpipe';
+import { isNewPipeFile, newpipeMirrorPayload, type NewPipePlaylist } from './-sync.newpipe';
 
 const PL: NewPipePlaylist = {
   id: 'newpipe_4',
@@ -40,10 +35,5 @@ describe('newpipe helpers', () => {
       album_name: '',
       source_track_id: 'AAA',
     });
-  });
-
-  it('an empty playlist is not importable', () => {
-    expect(newpipeImportable(PL)).toBe(true);
-    expect(newpipeImportable({ ...PL, track_count: 0, tracks: [] })).toBe(false);
   });
 });

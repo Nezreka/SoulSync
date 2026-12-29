@@ -44,8 +44,11 @@ def direct_source_match(
     source_track_id: Any,
     spotify_client: Any = None,
     fallback_client: Any = None,
+    artist: str = "",
 ) -> Optional[Any]:
-    """the track itself, fetched by id, or None to fall back to the search."""
+    """the track itself, fetched by id, or None to fall back to the search.
+    ``artist`` is who the playlist says it's by: an isrc is sometimes given to
+    the wrong song."""
     track_id = str(source_track_id or "").strip()
     if not track_id:
         return None
@@ -68,6 +71,12 @@ def direct_source_match(
         if (playlist_source in _ITUNES_SOURCES and discovery_source == "itunes"
                 and not use_spotify):
             return _itunes_track(fallback_client, track_id)
+        if playlist_source == "isrc":
+            # a song from a file that named its isrc (core.playlists.file_lists)
+            from core.discovery.isrc_match import isrc_match
+            return isrc_match(track_id, discovery_source, use_spotify,
+                              spotify_client=spotify_client, fallback_client=fallback_client,
+                              artists=[artist] if artist else [])
         if playlist_source in _BEATPORT_SOURCES:
             return _beatport_track(discovery_source, use_spotify, track_id,
                                    spotify_client, fallback_client)

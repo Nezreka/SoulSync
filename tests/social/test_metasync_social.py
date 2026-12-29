@@ -362,3 +362,21 @@ def test_the_first_save_brings_the_friend_code_home(player_db, music_db, config,
     assert out["profile"]["friend_code"] == "SS-AAAA-BBBB" and out["profile"]["synced"]
     assert player_db.get_social_profile(1)["sin_profile_id"] == "sin-1"
     assert MS.rotate_code(player_db, config, 1)["friend_code"] == "SS-CCCC-DDDD"
+
+
+@pytest.mark.parametrize("rest", [
+    "stats_snapshot.period_30d.top_artists[8].mbid must be a string of at most 64 chars', 'and more']}",
+    "stats_snapshot.period_30d.top_artists[8].mbid must be a string of at most 64 chars",      # cut short
+])
+def test_a_refusal_says_what_was_wrong(rest):
+    said = MS._fail({"error": "invalid_social_profile", "pools": [
+        {"pool": "ssync", "ok": False, "code": "invalid_social_profile",
+         "error": "pool ssync social profile publish failed: HTTP 400 "
+                  "{'error': 'invalid_social_profile', 'details': ['" + rest}]})
+    assert said["code"] == "invalid_social_profile"
+    assert said["error"] == ("MetaSync didn't accept part of it (stats_snapshot.period_30d.top_artists[8].mbid "
+                             "must be a string of at most 64 chars)")
+
+
+def test_a_refusal_without_details_is_still_words():
+    assert MS._fail({"error": "invalid_social_profile"})["error"] == "MetaSync didn't accept part of it"

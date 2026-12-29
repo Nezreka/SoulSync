@@ -28,8 +28,19 @@ LIBRARY_ID_COLUMNS = {
     'spotify': 't.spotify_id',
     'deezer': "json_extract(t.external_ids, '$.deezer')",
 }
-ORIGIN_SOURCES = frozenset(LIBRARY_ID_COLUMNS) | {'spotify_public', 'itunes', 'tidal', 'qobuz'}
+ORIGIN_SOURCES = frozenset(LIBRARY_ID_COLUMNS) | {'spotify_public', 'itunes', 'tidal', 'qobuz', 'isrc'}
 MAX_ORIGIN_ID_LENGTH = 100
+
+
+def file_ref(ref: Any) -> Optional[tuple]:
+    """(service, id) out of the id a song from a file is kept under, when the
+    file named one: 'spotify:track:<id>' or 'isrc:<code>'
+    (core/playlists/file_lists.song_ref). a file has no ids of its own"""
+    text = str(ref or '')
+    for start, service in (('spotify:track:', 'spotify'), ('isrc:', 'isrc')):
+        if text.startswith(start) and len(text) > len(start):
+            return service, text[len(start):]
+    return None
 
 
 def clean_origin(source: Any, source_id: Any) -> Optional[Dict[str, str]]:
@@ -39,6 +50,8 @@ def clean_origin(source: Any, source_id: Any) -> Optional[Dict[str, str]]:
     track_id = str(source_id or '').strip()
     if service == 'spotify_public':
         service = 'spotify'
+    if service == 'file':
+        service, track_id = file_ref(track_id) or ('', '')
     if service not in ORIGIN_SOURCES or not track_id or len(track_id) > MAX_ORIGIN_ID_LENGTH:
         return None
     if not all(c.isalnum() or c in '-_:.' for c in track_id):
@@ -150,6 +163,9 @@ def origin_ids(db: Any, playlist_source: str, track: Dict[str, Any]) -> Dict[str
     source = (playlist_source or '').lower()
     if source != USER_PLAYLIST_SOURCE:
         sid = str(track.get('source_track_id') or '').strip()
+        if source == 'file':
+            found = file_ref(sid)
+            return {found[0]: found[1]} if found else {}
         return {source: sid} if sid else {}
     ids: Dict[str, str] = {}
     origin = _extra(track).get('origin')

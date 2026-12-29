@@ -12580,6 +12580,16 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
     color: var(--fg-a40);
 }
 
+.files-import-unread {
+    margin: 12px 2px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--fg-a55);
+}
+.files-import-unread summary { cursor: pointer; color: var(--text-1); }
+.files-import-unread ul { margin: 6px 0 0; padding-left: 18px; max-height: 220px; overflow-y: auto; }
+.files-import-unread b { color: var(--text-1); overflow-wrap: anywhere; }
+
 .import-file-hint {
     flex: 1;
     display: flex;

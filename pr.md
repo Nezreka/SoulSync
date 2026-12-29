@@ -76,6 +76,7 @@
 - **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). their artists, albums and songs that you don't have stand between yours with their name on them, in the lists, search, shuffle, playlists and in music apps. they play from their server, nothing is copied, and your own copy always comes first.
 - **your friend still decides.** their server checks every song, and their music never goes on to your other friends. untick it and it's gone from your lists.
 - **friends on other servers.** make a profile in the player, swap friend codes, and see what they're playing. it needs the next metasync. everybody in your house with a profile is there without it.
+- **one odd id doesn't keep your profile off metasync.** some artists held several musicbrainz ids in one, and metasync turned the whole profile down over it. they're taken off once and looked up again, and a refusal says what it was about.
 - **how close you are.** a match in percent, and the artists they play that you don't have.
 - **a blend**: one playlist from both of you. their published playlists can be followed from their page.
 - **nothing leaves until you say so.** no profile until you make one, what you're playing is its own switch and off at first, and if your plays are counted with the rest of the house they aren't sent as yours. deleting the profile takes it off metasync too.
@@ -109,6 +110,7 @@
 - **christmas music has a channel**, and so do hanukkah, new year's, valentine's, st. patrick's, the fourth of july and halloween when you have 12 songs for them. every holiday film channel has one for kids, pg and under.
 - **a film that's also in your 4k library** doesn't stop its collection from syncing.
 - episode counts leave the specials out (#3031), and converted films show picture subtitles from the first second.
+- **tvdb fills in what tmdb doesn't have yet.** its background worker stopped with an error at every season of every show, so titles and descriptions of new episodes only came when you opened the show.
 
 ## every change is written down, and can be taken back (thanks @nick2000713, #3056, #3090)
 
@@ -143,6 +145,7 @@
 - **a container with a cpu limit (#3140)** steps aside for your streams in time. SoulSync looked at the whole machine, so with 2 of 16 cores both full it still read 12%.
 - **one dead network share (#3140)** can't stop the watch over your other music folders anymore.
 - **an album name in another script is recognised (#3150, thanks @rogerr90).** with duplicates allowed, a watched single called "東京" or "÷" was wishlisted and downloaded again on every scan.
+- **a hundred playlist files at once (#3156).** pick or drop as many csv, tsv, txt and m3u files as you like, or a zip of them, tick what you want and they go in one after the other. or turn on the watched folder under import from file and drop them in there: each moves to `processed`, or to `failed` with the reason beside it, and a restart in the middle loses nothing. files from exportify, tunemymusic and soundiiz are read as they come, and their spotify ids and isrcs find the exact song.
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
 - **"not downloaded" goes away when the song arrives (#3155).** a sync looks before its downloads are done, so a playlist kept saying it until the next sync while the player played the songs.

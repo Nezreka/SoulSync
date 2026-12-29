@@ -182,7 +182,7 @@ Opening a chart, top 10 or release list imports it into SoulSync and lands you o
             title: 'Import from File',
             lede: 'Turn a CSV, M3U, plain text track list, or NewPipe backup into mirrored playlists.',
             body: `
-Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your playlists from a **NewPipe backup**. Drag and drop a file or click to browse. SoulSync parses the file, lets you preview and map columns, then creates a mirrored playlist for discovery and download.
+Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your playlists from a **NewPipe backup**. Drag and drop files or click to browse. SoulSync parses the file, lets you preview and map columns, then creates a mirrored playlist for discovery and download.
 
 ![The Add a playlist modal's import-from-file option for CSV, TSV, TXT and M3U files](sync-import-file.jpg)
 
@@ -192,6 +192,26 @@ Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your pla
 - **NewPipe backup** — the ZIP from NewPipe's *Settings → Backup and restore → Export* (or the \`newpipe.db\` inside it). Every local playlist is listed; tick the ones you want and each becomes its own mirrored playlist. Importing a newer backup later **updates** those mirrors instead of adding copies. Bookmarked YouTube playlists are only a link in the backup, so add those from the YouTube tab
 - Preview parsed tracks before importing
 - Name your playlist and it becomes a mirrored playlist for sync
+- A file that names each song's Spotify id or ISRC (Exportify, TuneMyMusic, Soundiiz) has those songs fetched exactly instead of searched for
+
+### Many files at once
+
+Pick or drop as many files as you like, or a **ZIP** of them. SoulSync reads them all and lists what it found: tick the playlists you want and they go in one after the other. A file it can't read is named with the reason, and the others still go in. A TuneMyMusic table with every playlist in one file is split into its playlists.
+
+Under **Mirrored**, importing the same file again updates the playlist it made instead of adding a second one.
+
+### Watched folder
+
+Admins can turn on **Watched folder** on the same page and just drop files into a folder on the server.
+
+- Files and ZIPs right in the folder are read one at a time, the oldest first. The next one waits while three playlists are still being identified, so a hundred of them don't push everything else aside
+- A file that's in moves to \`processed\`, one that can't be read to \`failed\`, with the reason in a text file beside it
+- The files are the queue: after a restart it goes on where it was
+- Each file becomes a mirrored playlist of the admin who turned the folder on. The same file name dropped again updates its playlist
+- Left empty, the folder is \`playlist-files\` beside SoulSync's database. In Docker any other folder has to be mapped into the container first
+- It can't be a folder inside your music library, your download folder or the Import folder
+
+NewPipe backups aren't taken from the folder. Import those on the page, where you can pick from them.
 `
         },
         {

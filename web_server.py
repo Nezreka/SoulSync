@@ -4082,6 +4082,11 @@ def _shutdown_runtime_components():
         _stop_component(_folder_watch.get_service(), "folder watch")
     except Exception as e:
         logger.error(f"Error stopping folder watch: {e}")
+    try:
+        from core.playlists import file_folder as _playlist_files
+        _stop_component(_playlist_files.get_service(), "playlist files")
+    except Exception as e:
+        logger.error(f"Error stopping the playlist folder: {e}")
 
     # Persist API call history before shutting down worker pools.
     try:
@@ -23556,6 +23561,7 @@ def _music_workers():
     from core.analysis import worker as _analysis
     from core.library import folder_watch as _folder_watch
     from core.library2 import loudness_worker as _loudness
+    from core.playlists import file_folder as _playlist_files
     return {
         'musicbrainz': lambda: mb_worker, 'audiodb': lambda: audiodb_worker,
         'discogs': lambda: discogs_worker, 'deezer': lambda: deezer_worker,
@@ -23570,6 +23576,7 @@ def _music_workers():
         'auto import': lambda: getattr(_import_routes, 'auto_import_worker', None),
         'loudness': _loudness.get_worker, 'song analysis': _analysis.get_worker,
         'music folder watch': _folder_watch.get_service,
+        'playlist files': _playlist_files.get_service,
     }
 
 
@@ -24044,32 +24051,9 @@ def mirror_playlist_endpoint():
         if playlist_id is None:
             return jsonify({"error": "Failed to mirror playlist"}), 500
 
-        # Membership just changed — if organize-by-playlist, rebuild its folder
-        # (with prune) so a removed track's symlink is cleaned up now. Gated +
-        # non-fatal, so it can never break the mirror response.
-        try:
-            from core.playlists.materialize_service import rebuild_mirrored_playlist_if_organized
-            rebuild_mirrored_playlist_if_organized(database, config_manager, playlist_id, profile_id=profile_id)
-        except Exception as _mat_err:
-            logger.debug("[Playlist Folder] mirror-time cleanup skipped: %s", _mat_err)
-
-        try:
-            if automation_engine:
-                automation_engine.emit('mirrored_playlist_created', {
-                    'playlist_name': name,
-                    'source': source,
-                    'track_count': str(len(tracks)),
-                })
-        except Exception as e:
-            logger.debug("mirrored_playlist_created emit failed: %s", e)
-
-        # identify it in the background, like My Playlists, so it is ready to
-        # sync without pressing Identify (core/playlists/auto_identify)
-        try:
-            from core.playlists import auto_identify as _mirror_identify
-            _mirror_identify.request_if_unmatched(playlist_id, database.get_mirrored_playlist_tracks(playlist_id))
-        except Exception as _id_err:
-            logger.debug("mirror-time identify skipped: %s", _id_err)
+        from core.playlists.keep_mirror import follow_up
+        follow_up(database, config_manager, automation_engine, playlist_id,
+                  name=name, source=source, count=len(tracks), profile_id=profile_id)
 
         return jsonify({"success": True, "playlist_id": playlist_id})
     except ValueError as ve:
@@ -25208,6 +25192,30 @@ def _start_library_background():
     on_files_arrived(matcher.nudge)
     start_library_watch(connect)
     _start_folder_watch()
+    _start_playlist_files()
+
+
+def _start_playlist_files():
+    """the watched folder for playlist files (core/playlists/file_folder.py)"""
+    from core.library2.migration_gate import defer_or_start
+    from core.playlists import auto_identify, file_folder
+
+    def _keep(playlist, profile_id):
+        from core.playlists.keep_mirror import follow_up
+        database = get_database()
+        if not database.get_profile(profile_id):
+            profile_id = 1  # whoever turned it on is gone
+        playlist_id = database.mirror_playlist(
+            source='file', source_playlist_id=playlist['key'], name=playlist['name'],
+            tracks=playlist['tracks'], profile_id=profile_id, owner='local',
+            description=f"Imported from {playlist['file']}")
+        if playlist_id is None:
+            raise RuntimeError('the database refused it')
+        follow_up(database, config_manager, automation_engine, playlist_id, name=playlist['name'],
+                  source='file', count=len(playlist['tracks']), profile_id=profile_id)
+
+    defer_or_start(file_folder.install(file_folder.FileFolder(
+        config_manager, _keep, auto_identify.waiting)), get_database())
 
 
 def _start_folder_watch():
@@ -27445,6 +27453,8 @@ app.register_blueprint(_bp_recon())
 # live folder watching: what is watched and how (Settings > Library > Folders)
 from api.folder_watch import create_blueprint as _bp_folder_watch
 app.register_blueprint(_bp_folder_watch())
+from api.playlist_files import create_blueprint as _bp_playlist_files
+app.register_blueprint(_bp_playlist_files())
 
 # help sheet: health, report a problem, the log files (api/help.py)
 from api.help import configure as _cfg_help, create_blueprint as _bp_help

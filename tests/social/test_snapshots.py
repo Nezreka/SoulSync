@@ -201,3 +201,36 @@ def test_taste_only_imports_stay_out_of_the_snapshot(db):
     # exactly like the stats page — the counted play remains
     assert snap["period_30d"]["play_count"] == 1
     assert [t["title"] for t in snap["period_30d"]["top_tracks"]] == ["Counted Song"]
+
+
+def test_nothing_in_it_that_metasync_turns_down(db):
+    """one artist with two ids in one took the whole profile with it:
+    "invalid_social_profile", and nobody saw the person"""
+    from core.listening_scope import listening_owner
+    pid = db.create_profile("Picky")
+    owner = listening_owner(db, pid)
+    two = "e2eb21ec-e275-40d3-87a5-c975beb363b0, 5f95889e-44d6-4258-921a-b1671a8a025f"
+    _seed_album(db, owner, artist_name="Hotel Pools", artist_mbid=two, album_title="Eden",
+                rg_mbid=two, album_genres='["Synthwave", "' + "x" * 101 + '"]', tracks=[("Drift", two, 3)])
+    conn = db._get_connection()
+    try:
+        at = (NOW - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        for title, artist, album, ms in (("No Artist", "", "Eden", 1), ("  ", "Hotel Pools", "Eden", 1),
+                                         ("Long" * 200, "Hotel Pools", "Eden", -5), ("No Album", None, "Lost", 1)):
+            conn.execute("INSERT INTO listening_history (track_id, title, artist, album, played_at, duration_ms, "
+                         "server_source, profile_id) VALUES (?, ?, ?, ?, ?, ?, 'test', ?)",
+                         (title + str(artist), title, artist, album, at, ms, owner))
+        conn.commit()
+    finally:
+        conn.close()
+    snap = snapshots.build_snapshot(db, pid, now=NOW)
+    for period in (snap["period_30d"], snap["period_6m"]):
+        assert [a["name"] for a in period["top_artists"]] == ["Hotel Pools"]
+        assert "mbid" not in period["top_artists"][0]
+        assert {t["title"] for t in period["top_tracks"]} == {"Drift", ("Long" * 200)[:512]}
+        for t in period["top_tracks"]:
+            assert t["artist"] and t["duration_ms"] >= 0
+            assert "recording_mbid" not in t and "release_group_mbid" not in t
+        assert [g["name"] for g in period["top_genres"]] == ["Synthwave"]
+    assert [(a["title"], a["artist"], "release_group_mbid" in a) for a in snap["top_albums"]] \
+        == [("Eden", "Hotel Pools", False)]

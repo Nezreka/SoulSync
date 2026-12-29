@@ -61,8 +61,3 @@ export function newpipeMirrorPayload(playlist: NewPipePlaylist): MirrorPayload {
     image_url: playlist.image_url || '',
   });
 }
-
-/** an empty playlist has nothing to mirror, and can't overwrite a full one. */
-export function newpipeImportable(playlist: NewPipePlaylist): boolean {
-  return playlist.track_count > 0;
-}

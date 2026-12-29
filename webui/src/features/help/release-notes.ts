@@ -112,6 +112,8 @@ export const RELEASES: Release[] = [
       "An album's files are matched to its songs all at once, so a bonus track or another edition no longer moves the others, and a Soulseek folder of silent fake files is passed over (#3112).",
       "Lidarr imports are settled song by song and never give up a better copy or your only one, thanks to @savemosca (#3097). SABnzbd's history is cleaned up and a shared release is sent once, thanks to @Randomname653 (#3087, #3089).",
       'A song you own goes on the playlist whatever found it, the right song can be picked from its own row, and a refresh keeps your pick.',
+      'Import a hundred playlist files at once, or a zip of them, or drop them into a watched folder that takes them in one by one (#3156). Exports from Exportify, TuneMyMusic and Soundiiz find the exact songs.',
+      "When Spotify, Tidal, Qobuz or Deezer doesn't answer, you see your last playlists with the reason instead of an empty page (#3157, #3158).",
       'Not downloaded goes away on a playlist as soon as the song arrives (#3155), and lyric timing is saved beside its own song, thanks to @alex00010 (#3154).',
       'Delete in Review only ever takes its own file, thanks to @Aarpit688 (#3030), approving a song you have by now asks which copy stays (#3040), and hearting an album puts its songs on the Wishlist right away.',
       'Delete all in Quarantine opens its dialog right away and counts in it (#3104), and the attempts at a song hang under it with their covers in line (#3105), thanks to @lozog.',
