@@ -256,9 +256,9 @@
     window._vssOpenSettings = function (kind) {
         closeVideoServiceSwitchModal();
         if (typeof navigateToPage === 'function') navigateToPage('settings');
-        setTimeout(function () {
+        if (typeof switchSettingsTab === 'function') switchSettingsTab(kind === 'server' ? 'connections' : 'downloads');
+        whenSettingsShow(function () {
             try {
-                if (typeof switchSettingsTab === 'function') switchSettingsTab(kind === 'server' ? 'connections' : 'downloads');
                 if (kind === 'server' && typeof window.switchServiceKind === 'function') window.switchServiceKind('video');
                 if (kind === 'download' && typeof window.switchDownloadChain === 'function') window.switchDownloadChain('video');
             } catch (e) { /* best effort: settings is open either way */ }
@@ -270,7 +270,7 @@
                 spot.classList.add('ss-landed');
                 setTimeout(function () { spot.classList.remove('ss-landed'); }, 2200);
             }, 140);
-        }, 80);
+        });
     };
 
     window.openVideoServiceSwitchModal = function (tab) {

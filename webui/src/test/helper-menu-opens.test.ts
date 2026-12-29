@@ -1,3 +1,4 @@
+import { waitFor } from '@testing-library/react';
 /**
  * The ? button at the bottom right. It used to open helper.js's menu of
  * modes (Element Info, helper search, Setup Progress, Troubleshoot, the old
@@ -98,14 +99,15 @@ describe('the help button', () => {
     expect(useHelpStore.getState().open).toBe(true);
   });
 
-  it('Ctrl K opens the palette', () => {
+  it('Ctrl K opens the palette', async () => {
     boot();
     installHelpApi();
     installHelpKeys();
     document.body.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
     );
-    expect(isPaletteOpen()).toBe(true);
+    // its file comes with the first press
+    await waitFor(() => expect(isPaletteOpen()).toBe(true));
     closePalette();
   });
 

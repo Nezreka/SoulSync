@@ -1068,6 +1068,7 @@ declare global {
     testDashboardConnection?: (service: string) => void | Promise<void>;
     getActiveMetadataSource?: () => string;
     switchSettingsTab?: (tab: string) => void;
+    whenSettingsShow?: (run: () => void) => void;
     isBandcampExperimentalEnabled?: () => boolean;
     _openRateModal?: (serviceKey: string) => void;
     _reduceEffectsActive?: boolean;

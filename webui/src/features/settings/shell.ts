@@ -433,6 +433,20 @@ export function switchSettingsTab(tab: string) {
   }
 }
 
+/**
+ * run something on the Settings page once it's there. it's a file of its own:
+ * a caller that navigated here can't tell how long that takes.
+ */
+export function whenSettingsShow(run: () => void): void {
+  let tries = 0;
+  const look = () => {
+    tries += 1;
+    if (document.getElementById('settings-page') && shell().SoulSyncSettings) run();
+    else if (tries < 200) setTimeout(look, 50);
+  };
+  setTimeout(look, 50);
+}
+
 // ── the Sources helpers other pages and the chain call ──
 
 /** the src id → the config panel that belongs to it */

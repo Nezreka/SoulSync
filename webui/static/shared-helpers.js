@@ -592,10 +592,8 @@ function openSettingsForSource(src) {
     navigateToPage('settings');
     // the Soulseek card (and its #soulseek-url field) is on Sources
     const targetTab = src === 'soulseek' ? 'sources' : 'connections';
-    setTimeout(() => {
-        try {
-            if (typeof switchSettingsTab === 'function') switchSettingsTab(targetTab);
-        } catch (_) { /* best-effort */ }
+    switchSettingsTab?.(targetTab);
+    whenSettingsShow(() => {
         setTimeout(() => {
             // Soulseek doesn't have a .stg-service card — scroll to the
             // slskd URL input instead so the user lands on the right field.
@@ -611,7 +609,7 @@ function openSettingsForSource(src) {
                 setTimeout(() => target.classList.remove('stg-service-flash'), 2200);
             }
         }, 120);
-    }, 60);
+    });
 }
 
 // Render a single enhanced-search result section (artists / albums / tracks).
