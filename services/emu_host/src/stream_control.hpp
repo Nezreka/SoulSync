@@ -225,6 +225,32 @@ private:
     uint64_t granted_ = 0;
 };
 
+// Keep the fractional microseconds of e.g. 60000/1001 Hz. Quantizing to
+// integer microseconds per frame advances the core clock over a long session.
+inline int64_t frame_period_ns(double fps) {
+    return std::llround(1e9 / fps);
+}
+
+// Only an observed down/up pair between samples needs stretching. A release
+// after an observed press takes effect immediately. Direction changes always
+// use the newest state, so a fast reversal cannot press left and right.
+class ShortTaps {
+public:
+    void change(uint32_t old_mask, uint32_t mask) {
+        constexpr uint32_t directions = 0xf0u; // libretro up/down/left/right
+        pending_ |= mask & ~old_mask & ~directions;
+    }
+    uint32_t sample(uint32_t mask, bool new_frame) {
+        if (new_frame) held_ = 0;
+        held_ |= pending_ & ~mask;
+        pending_ = 0;
+        return mask | held_;
+    }
+private:
+    uint32_t pending_ = 0;
+    uint32_t held_ = 0;
+};
+
 /* The bitrate under what the receiver reports once a second over the data
  * channel: the share of packets lost (after NACK) and the round trip.
  *
@@ -273,6 +299,7 @@ public:
     // trip, a queue, an episode) says nothing about this one
     void reset_link() {
         rtts_.clear();
+        delivered_run_ = 0;
         high_run_ = 0;
         high_jitter_run_ = 0;
         standing_ = false;
@@ -305,17 +332,30 @@ public:
         bool high = false, rtt_trigger = false, jitter_trigger = false;
         standing_ = false;
         double base = 0.0;
+        if (rtt_ms <= 0) delivered_run_ = 0;
         if (rtt_ms > 0) {
             rtts_.push_back(rtt_ms);
             if (rtts_.size() > 30) rtts_.pop_front();
             base = *std::min_element(rtts_.begin(), rtts_.end());
             high = rtt_ms > std::max(base * 1.5, base + 30.0);
             high_run_ = high ? high_run_ + 1 : 0;
-            bool rising = high && prev_high_ && rtt_ms > prev_rtt_;
+            // A millisecond of noise on a higher-latency path is not a
+            // growing queue. Require corroboration before sacrificing detail.
+            bool rising = high && prev_high_ && rtt_ms > prev_rtt_ + 3.0;
             bool standing = high_run_ >= 4;
-            if (standing && !rising && recv_kbps > 0 && recv_kbps < applied_kbps * 0.7) {
-                // high and flat with far less arriving than sent: not a queue
-                // this rate built, a new path. its round trip is the base now
+            // Never rebase during a recovery probe. A rate just above the
+            // real limit can get nearly all its packets through a full queue.
+            const bool full = high && target_ == ceiling_ && loss_pct == 0 && jitter_ms < 10 &&
+                              recv_kbps >= applied_kbps * 0.98;
+            delivered_run_ = full ? delivered_run_ + 1 : 0;
+            bool delivered = false;
+            if (standing && delivered_run_ >= 4 && rtts_.size() >= 4) {
+                const auto range = std::minmax_element(rtts_.end() - 4, rtts_.end());
+                delivered = *range.second - *range.first <= 3.0;
+            }
+            if (standing && !rising && recv_kbps > 0 && (recv_kbps < applied_kbps * 0.7 || delivered)) {
+                // A route change can arrive during ramp-up or at full rate.
+                // Keep the standing-queue response for partial delivery.
                 rtts_.assign(1, rtt_ms);
                 high_run_ = 0;
                 high = false;
@@ -436,6 +476,7 @@ private:
     double prev_loss_ = 0.0;
     bool prev_high_ = false;
     int high_run_ = 0;
+    int delivered_run_ = 0;
     int high_jitter_run_ = 0;
     bool standing_ = false;
     double prev_rtt_ = 0.0;

@@ -47,6 +47,7 @@ import {
   webHid,
 } from './dualsense-webhid';
 import { ExtraPads, type PadState, readPad, together } from './extra-pads';
+import { pollControllers } from './gamepad-sampling';
 import { FrameDisplayLatencyMeter, InputLatencyMeter } from './input-latency';
 import { bindKeyRelease } from './key-release';
 import { isDualSense, isPlayStationPad, padKind, rumblesOnlyDirectly } from './pad-kind';
@@ -101,7 +102,6 @@ export interface LiveTelemetry {
 // how often the input goes out with nothing changed (loss on the unreliable
 // channel heals within this), and how often a gamepad is read
 const HEARTBEAT_MS = 50;
-const GAMEPAD_POLL_MS = 4;
 // a held console rumble is played again this often (each output stops on its
 // own after ~200-250 ms), for at most this long without a new event
 const RUMBLE_HOLD_REFRESH_MS = 150;
@@ -330,6 +330,7 @@ export function useGamesWebRtc({
   // keys, clicks and touches, the way this connection's other end takes them
   const pressRef = useRef<((msg: InputMessage) => void) | null>(null);
   const dualSenseRef = useRef<DualSenseHidSession | null>(null);
+  const padEdgeRef = useRef<(() => void) | null>(null);
   const onHungUpRef = useRef(onHungUp);
   onHungUpRef.current = onHungUp;
   const onInputPressRef = useRef(onInputPress);
@@ -382,7 +383,7 @@ export function useGamesWebRtc({
     let watching: HTMLVideoElement | null = null;
     let pc: RTCPeerConnection | null = null;
     let dc: RTCDataChannel | null = null;
-    let pollTimer: number | undefined;
+    let stopPolling: (() => void) | undefined;
     let statsTimer: number | undefined;
     let nextSeq = 0;
     // what each player here last sent, and when
@@ -551,12 +552,18 @@ export function useGamesWebRtc({
     };
     const kindOf = (pad: Gamepad | null | undefined, motion = false) =>
       padKind(pad, asPlayStationRef.current, motion);
-    // read everything now
+    let padConnected: boolean | undefined;
+    let wasPlayStation: boolean | undefined;
+    // Read everything now. Update React only when a controller changes.
     const pushInput = () => {
       const pads = allPads();
       const first = others.first(pads, padIndexRef.current);
-      setGamepadConnected(first !== null);
-      setPlayStationPad(pads.some((p) => p?.connected && isPlayStationPad(p)));
+      const connected = first !== null;
+      const playStation = pads.some((p) => p?.connected && isPlayStationPad(p));
+      if (padConnected !== connected) setGamepadConnected(connected);
+      if (wasPlayStation !== playStation) setPlayStationPad(playStation);
+      padConnected = connected;
+      wasPlayStation = playStation;
       const read = (pad: Gamepad) => readPad(pad, padMapRef.current, deadzoneRef.current);
       const { shared, players } = others.read(pads, first, read, performance.now());
       let mine = heldKeys();
@@ -648,7 +655,9 @@ export function useGamesWebRtc({
     const dropLink = (keepPicture: boolean) => {
       turn++;
       window.clearTimeout(linkTimer);
-      window.clearInterval(pollTimer);
+      stopPolling?.();
+      stopPolling = undefined;
+      padEdgeRef.current = null;
       window.clearInterval(statsTimer);
       if (retryAttach !== undefined) window.cancelAnimationFrame(retryAttach);
       if (frameId !== undefined) watching?.cancelVideoFrameCallback?.(frameId);
@@ -956,9 +965,10 @@ export function useGamesWebRtc({
         await link.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
 
         if (stale()) return;
-        // a gamepad has no change events: read it every 4 ms (the browser's
-        // own poll rate), out at once when it changed; keys go from their events
-        pollTimer = window.setInterval(pushInput, GAMEPAD_POLL_MS);
+        // WebHID button edges bypass timers. For the Gamepad API, catch
+        // a fresh sample on display refresh as well as between frames.
+        padEdgeRef.current = pushInput;
+        stopPolling = pollControllers(pushInput, () => Boolean(padConnected));
 
         // 1 Hz WebRTC getStats() loop for the F9 Telemetry HUD (§6)
         const stats = new StreamStats();
@@ -1103,6 +1113,7 @@ export function useGamesWebRtc({
       (touch) => pressRef.current?.(touch),
       () => wholeDualSenseRef.current,
     ));
+    mine.onButtonEdge = () => padEdgeRef.current?.();
     const ok = again ? await mine.reconnect() : await mine.connect();
     if (dualSenseRef.current !== mine) {
       void mine.disconnect(); // the stream ended meanwhile
