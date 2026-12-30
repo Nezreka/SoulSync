@@ -22,7 +22,8 @@ METAL = "movement-british-metal"
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    for kept in (X._tastes, X._shelves):
+    monkeypatch.setattr(X, "_behind", lambda job: job())     # no thread outlives a test
+    for kept in (X._tastes, X._shelves, X._reading):
         kept.clear()
     monkeypatch.setattr(T, "current", lambda: None)
     # nothing here asks a service: what was asked for is listed instead
@@ -223,6 +224,44 @@ def test_the_phone_and_the_tv_get_a_shelf_of_them(mdb, pdb):  # noqa: F811
     assert sections["explore"]["label"] == "Explore" and len(sections["explore"]["playlists"]) == X.SHELF
     card = sections["explore"]["playlists"][0]
     assert card["track_count"] is None and card["key"].startswith("explore-")
+
+
+def test_the_shelf_is_the_start_of_the_page(mdb, pdb, monkeypatch):  # noqa: F811
+    plays(mdb, "Saxon")
+    X._tastes.clear()
+    page = X.feed(mdb, pdb, 1, now=NOON)["cards"]
+    asked = []
+    real = X.in_library
+    monkeypatch.setattr(X, "in_library", lambda db, names: asked.append(len(names)) or real(db, names))
+    short = X.feed(mdb, pdb, 1, now=NOON, most=5)["cards"]
+    assert short == page[:5] and len(page) > 20
+    X.feed(mdb, pdb, 1, now=NOON)
+    assert asked[0] * 3 < asked[1], "the shelf looked everybody up"
+
+
+def test_the_shelf_never_waits_for_everything_you_own(mdb, pdb, on_the_map, monkeypatch):  # noqa: F811
+    own(mdb, "Saxon")
+    X._shelves.clear()
+    jobs = []
+    monkeypatch.setattr(X, "_behind", jobs.append)
+    saxon = on_the_map.find("Saxon")
+    assert X._owned_places(mdb, on_the_map, wait=False) is None and len(jobs) == 1
+    assert X._owned_places(mdb, on_the_map, wait=False) is None and len(jobs) == 1, "one reads, once"
+    jobs.pop()()
+    assert X._owned_places(mdb, on_the_map, wait=False) == [saxon] and jobs == []
+    # half an hour later: the same answer at once, and a new look behind it
+    ((key, (_at, places)),) = X._shelves.items()
+    X._shelves[key] = (X.time.monotonic() - 2000, places)
+    own(mdb, "Lee Morgan")
+    assert X._owned_places(mdb, on_the_map) == [saxon] and len(jobs) == 1
+    jobs.pop()()
+    assert set(X._owned_places(mdb, on_the_map)) == {saxon, on_the_map.find("Lee Morgan")}
+    # a read that fails doesn't stop the next one
+    X._shelves.clear()
+    monkeypatch.setattr(mdb, "_get_connection", lambda: 1 / 0)
+    assert X._owned_places(mdb, on_the_map, wait=False) is None
+    jobs.pop()()
+    assert X._owned_places(mdb, on_the_map, wait=False) is None and len(jobs) == 1
 
 
 @pytest.fixture
