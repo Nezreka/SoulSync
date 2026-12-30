@@ -368,14 +368,16 @@ def register_routes(bp):
                              "has_key": bool(jk), "inherited": j_inh, "in_use": in_use(j_eff)},
             })
         except Exception:
+            # not an empty 200: the page would show "not connected" (#3173)
             logger.exception("video server-config get failed")
-            return jsonify({"plex": {}, "jellyfin": {}})
+            return jsonify({"error": "Couldn't read the video connection"}), 500
 
     @bp.route("/server-config", methods=["POST"])
     def video_server_config_set():
         """Save the video side's OWN Plex/Jellyfin creds to video.db (NEVER the music
         config). An empty/blank field clears that override → video falls back to
-        inheriting music's value. A masked token (all •) is left untouched."""
+        inheriting music's value. A masked token (all •) is left untouched, and so
+        is a field that isn't sent: send only what changed (#3173)."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         db = get_video_db()

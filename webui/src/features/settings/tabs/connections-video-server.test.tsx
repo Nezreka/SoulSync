@@ -151,21 +151,130 @@ describe('the video media server', () => {
     expect(q<HTMLElement>('[data-video-lib-tv-more-row]').hidden).toBe(false);
   });
 
-  it('a field saves both servers when left, then reads the notes again', async () => {
+  it('a field saves when left, just that field, then reads the notes again', async () => {
     render(<VideoServerConnection />);
     await shown();
     const key = q('[data-video-conn="jellyfin-key"]');
     fireEvent.input(key, { target: { value: 'jk' } });
     key.dispatchEvent(new Event('change', { bubbles: true }));
     await waitFor(() => expect(posts('/api/video/server-config')).toHaveLength(1));
-    expect(posts('/api/video/server-config')[0]).toEqual({
-      plex: { base_url: 'http://plex:32400', token: 'tok' },
-      jellyfin: { base_url: 'http://jf:8096', api_key: 'jk' },
-    });
+    expect(posts('/api/video/server-config')[0]).toEqual({ jellyfin: { api_key: 'jk' } });
     expect(shell.showToast).toHaveBeenCalledWith('Connection saved', 'success');
     await waitFor(() =>
       expect(calls.filter((c) => c.url === '/api/video/server-config')).toHaveLength(3),
     );
+    // saved, so the next save has nothing left to send
+    await act(() => videoServer.saveConn(true));
+    expect(posts('/api/video/server-config')).toHaveLength(1);
+  });
+
+  it('a stored value emptied by hand is cleared', async () => {
+    render(<VideoServerConnection />);
+    await shown();
+    act(() => videoServer.type('plex-url', ''));
+    await act(() => videoServer.saveConn(true));
+    expect(posts('/api/video/server-config')).toEqual([{ plex: { base_url: '' } }]);
+  });
+
+  describe('saved before the connection has loaded (#3173)', () => {
+    /** the load as it can go wrong: no answer yet, or a refusal */
+    const conn = {
+      pending: () => new Promise<Response>(() => {}),
+      refused: () =>
+        Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as Response),
+      gone: () => Promise.reject(new TypeError('network')),
+    };
+    const loadIs = (how: () => Promise<Response>) => {
+      const real = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (url === '/api/video/server-config' && !init?.method) {
+            calls.push({ url, method: 'GET' });
+            return how();
+          }
+          return real(url, init);
+        }),
+      );
+    };
+    const page = () => {
+      render(<VideoServerConnection />);
+      act(() => {
+        document.dispatchEvent(
+          new CustomEvent('soulsync:video-page-shown', { detail: 'video-settings' }),
+        );
+      });
+      return waitFor(() => expect(q('[data-video-conn-test="jellyfin"]')).not.toBeNull());
+    };
+
+    it.each(['pending', 'refused', 'gone'] as const)('Save sends nothing: %s', async (how) => {
+      loadIs(conn[how]);
+      await page();
+      const button = document.createElement('button');
+      button.id = 'save-settings';
+      document.body.append(button);
+      document.body.setAttribute('data-side', 'video');
+      fireEvent.click(button);
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      button.remove();
+      document.body.removeAttribute('data-side');
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+    });
+
+    it.each(['refused', 'gone'] as const)('Test only tests: %s', async (how) => {
+      loadIs(conn[how]);
+      await page();
+      fireEvent.click(q('[data-video-conn-test="jellyfin"]'));
+      await waitFor(() => expect(posts('/api/video/server-config/test')).toHaveLength(1));
+      expect(posts('/api/video/server-config')).toEqual([]);
+      // the empty fields say why they are empty
+      expect(q('[data-video-conn-note="jellyfin"]').textContent).toContain(
+        "Couldn't read the saved connection",
+      );
+    });
+
+    it('one field typed is the one field sent; typed and emptied again, none', async () => {
+      loadIs(conn.refused);
+      await page();
+      act(() => videoServer.type('plex-url', 'http://new:32400'));
+      act(() => videoServer.type('jellyfin-url', 'h'));
+      act(() => videoServer.type('jellyfin-url', ''));
+      await act(() => videoServer.saveConn(true));
+      expect(posts('/api/video/server-config')).toEqual([
+        { plex: { base_url: 'http://new:32400' } },
+      ]);
+    });
+
+    it('a load that lands late fills in the field that is only clicked into', async () => {
+      let answer: (r: Response) => void = () => {};
+      loadIs(() => new Promise<Response>((r) => (answer = r)));
+      await page();
+      q('[data-video-conn="plex-url"]').focus();
+      act(() => videoServer.type('jellyfin-key', 'typed'));
+      await act(async () => {
+        answer({
+          ok: true,
+          json: () => Promise.resolve(answers['GET /api/video/server-config']),
+        } as Response);
+        await new Promise((done) => setTimeout(done, 10));
+      });
+      expect(q('[data-video-conn="plex-url"]').value).toBe('http://plex:32400');
+      expect(q('[data-video-conn="jellyfin-key"]').value).toBe('typed');
+    });
+  });
+
+  it('a save that was refused goes again with the next one', async () => {
+    render(<VideoServerConnection />);
+    await shown();
+    answers['POST /api/video/server-config'] = { success: false, error: 'locked' };
+    act(() => videoServer.type('jellyfin-key', 'jk'));
+    await act(() => videoServer.saveConn(true));
+    delete answers['POST /api/video/server-config'];
+    await act(() => videoServer.saveConn(true));
+    expect(posts('/api/video/server-config')).toEqual([
+      { jellyfin: { api_key: 'jk' } },
+      { jellyfin: { api_key: 'jk' } },
+    ]);
   });
 
   it('the toggle shows that server and makes it the video server', async () => {
@@ -321,7 +430,7 @@ describe('the video media server', () => {
     ).toEqual(['TV', 'Anime']);
   });
 
-  it('the libraries say what is wrong; the save button saves both quietly', async () => {
+  it('the libraries say what is wrong; the save button leaves them as they are', async () => {
     answers['GET /api/video/libraries'] = { movies: [], tv: [], selected: {} };
     render(<VideoServerConnection />);
     act(() => {
@@ -339,10 +448,25 @@ describe('the video media server', () => {
     document.body.append(button);
     document.body.setAttribute('data-side', 'video');
     fireEvent.click(button);
-    await waitFor(() => expect(posts('/api/video/libraries')).toHaveLength(1));
-    expect(posts('/api/video/server-config')).toHaveLength(1);
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    // a server that lists nothing right now must not clear the picks
+    expect(posts('/api/video/libraries')).toEqual([]);
+    expect(posts('/api/video/server-config')).toEqual([]);
     expect(shell.showToast).not.toHaveBeenCalled();
     button.remove();
+  });
+
+  it('the save button sends a library pick the server refused', async () => {
+    render(<VideoServerConnection />);
+    await shown();
+    answers['POST /api/video/libraries'] = { error: 'locked' };
+    fireEvent.click(q('[data-video-lib-tv-anime="Anime"]'));
+    await waitFor(() => expect(q('[data-video-lib-save-status]').textContent).toBe('Save failed'));
+    delete answers['POST /api/video/libraries'];
+    await act(() => videoServer.saveLibs(true));
+    expect(posts('/api/video/libraries')).toHaveLength(2);
+    await act(() => videoServer.saveLibs(true));
+    expect(posts('/api/video/libraries')).toHaveLength(2);
   });
 
   it('the notes', () => {

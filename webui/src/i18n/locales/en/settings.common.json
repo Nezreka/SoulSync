@@ -1767,6 +1767,7 @@
       "videoServer": {
         "connNoteAddSecret": "Add the {{secret}} to finish this connection.",
         "connNoteAddUrl": "Add the server URL to finish this connection.",
+        "connNotRead": "Couldn't read the saved connection. What is saved stays as it is, only a field you change is saved.",
         "connNoteCustom": "Custom video connection.",
         "connNoteInherited": "Inherited from your music {{server}} connection. Change it to use a different server for video.",
         "connNoteNotConnected": "Not connected: add a server URL and {{secret}}.",

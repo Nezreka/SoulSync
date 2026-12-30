@@ -129,7 +129,7 @@ describe('video settings — server connection', () => {
     );
   });
 
-  it('posts both servers and re-reads, without echoing the mask back as a new secret', async () => {
+  it('posts what was typed and re-reads', async () => {
     respond({
       plex: {},
       jellyfin: {
@@ -151,7 +151,8 @@ describe('video settings — server connection', () => {
     const posted = JSON.parse(typeof body === 'string' ? body : '{}') as Record<string, unknown>;
     expect(conn[0].init?.method).toBe('POST');
     expect(posted.jellyfin).toEqual({ base_url: 'http://jf:8096', api_key: '••••••••••••' });
-    expect(posted.plex).toEqual({ base_url: '', token: '' });
+    // nobody touched plex, so nothing is said about it (#3173)
+    expect(posted.plex).toBeUndefined();
     expect(conn[1].init?.method).toBeUndefined(); // the re-read
     expect(noteText('jellyfin')).toBe('Custom video connection.');
   });

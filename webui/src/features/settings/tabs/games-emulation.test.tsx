@@ -4,10 +4,10 @@
  * cards explain each file.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GamesEmulationAndBios, GamesQualityView } from './games-settings';
+import { GamesEmulationAndBios, GamesQualityView, gamesSettingsStore } from './games-settings';
 
 const core = (core_id: string, display_name: string, system: string, extra = {}) => ({
   core_id,
@@ -146,6 +146,28 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     expect(screen.getByText(/xbox_hdd.qcow2 \(optional\)/)).toBeTruthy();
     expect(screen.getByText(/Xbox 360 \(Xenia Edge\) needs no BIOS/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /MD5/ })).toBeNull();
+  });
+
+  it('cannot be saved before it was read: it would send the defaults (#3173)', async () => {
+    const real = vi.mocked(globalThis.fetch);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const href =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        return href.includes('/api/games/setup')
+          ? new Response('{}', { status: 500 })
+          : real(input, init);
+      }),
+    );
+    render(<GamesQualityView open />);
+    await act(() => gamesSettingsStore.load(true));
+    const save = () => screen.getByRole('button', { name: 'Save Games quality settings' });
+    expect(save()).toHaveProperty('disabled', true);
+    expect(screen.getByText('Could not load Games settings.')).toBeTruthy();
+    vi.stubGlobal('fetch', real);
+    await act(() => gamesSettingsStore.load(true));
+    expect(save()).toHaveProperty('disabled', false);
   });
 
   it('offers the quality, picture, frame rate and HDR of PC and PS5 streams, and saves them', async () => {
