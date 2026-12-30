@@ -919,7 +919,7 @@ Open **Friends** in the player, or **Social** in the manager's sidebar: it's on 
 - **Clear my copy** deletes a conversation here. Your friend keeps theirs.
 - Text only, up to 4,000 characters, between two friends. When you stop being friends you can still read what's there, but not write.
 
-If you made your profile before messages existed, they're off until you press **Turn on messages**. Both servers need a MetaSync that has them.
+If you made your profile before messages existed, they're off until you press **Turn on messages**. Both servers need a MetaSync that has them. The phone and TV app has messages too, under Social, from version 1.0.31.
 
 **Leaving.** Switched off, your page is emptied and nobody finds you; friends keep your name. **Delete profile** takes it off MetaSync with all friendships. When MetaSync can't be reached at that moment, SoulSync keeps trying once a day.
 
