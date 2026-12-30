@@ -13,6 +13,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+
 import { Btn, Card, Note, Row, Switch } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { sizeOf } from './sizes';
@@ -108,7 +110,13 @@ async function call(path: string, init?: RequestInit): Promise<{ status: number;
   try {
     body = (await res.json()) as Answer;
   } catch {
-    body = { success: false, error: `The server answered ${res.status}.` };
+    body = {
+      success: false,
+      error: i18nT('settings.system.wholeBackup.error.serverAnswered', {
+        defaultValue: 'The server answered {{status}}.',
+        status: res.status,
+      }),
+    };
   }
   return { status: res.status, body };
 }
@@ -121,10 +129,13 @@ const json = (body: unknown): RequestInit => ({
 
 /** "2026-12-02T10:00:00+00:00" -> "2 Dec 2026, 10:00" */
 export function whenOf(iso: string | null | undefined): string {
-  if (!iso) return 'an unknown date';
+  if (!iso)
+    return i18nT('settings.system.wholeBackup.note.unknownDate', {
+      defaultValue: 'an unknown date',
+    });
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString(dateLocale(), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -152,33 +163,74 @@ function Bar({ done, total }: { done: number; total: number }) {
 
 /** "now 10.9 GB, version 31" and "the backup's 10.8 GB, version 31" in one line */
 export function dbLine(db: BundleDb): string {
-  const theirs = `backup ${sizeOf(db.incoming.size)}${
-    db.incoming.schema_version != null ? `, version ${db.incoming.schema_version}` : ''
-  }`;
-  if (!db.current) return `${theirs}. Not on this server yet.`;
-  const ours = `now ${sizeOf(db.current.size)}${
-    db.current.schema_version != null ? `, version ${db.current.schema_version}` : ''
-  }, changed ${whenOf(db.current.modified)}`;
+  const incomingVersion = db.incoming.schema_version;
+  const theirs =
+    incomingVersion != null
+      ? i18nT('settings.system.wholeBackup.plan.dbBackupVersion', {
+          defaultValue: 'backup {{size}}, version {{version}}',
+          size: sizeOf(db.incoming.size),
+          version: incomingVersion,
+        })
+      : i18nT('settings.system.wholeBackup.plan.dbBackup', {
+          defaultValue: 'backup {{size}}',
+          size: sizeOf(db.incoming.size),
+        });
+  if (!db.current)
+    return i18nT('settings.system.wholeBackup.plan.dbNotOnServer', {
+      defaultValue: '{{theirs}}. Not on this server yet.',
+      theirs,
+    });
+  const currentVersion = db.current.schema_version;
+  const ours =
+    currentVersion != null
+      ? i18nT('settings.system.wholeBackup.plan.dbNowVersion', {
+          defaultValue: 'now {{size}}, version {{version}}, changed {{when}}',
+          size: sizeOf(db.current.size),
+          version: currentVersion,
+          when: whenOf(db.current.modified),
+        })
+      : i18nT('settings.system.wholeBackup.plan.dbNow', {
+          defaultValue: 'now {{size}}, changed {{when}}',
+          size: sizeOf(db.current.size),
+          when: whenOf(db.current.modified),
+        });
   return `${theirs} · ${ours}`;
 }
 
 /** what the confirm says, in a few lines */
 export function confirmText(plan: BundlePlan): string {
-  const made = `Made ${whenOf(plan.created)}${plan.app_version ? ` by SoulSync ${plan.app_version.split('+')[0]}` : ''}.`;
+  const version = plan.app_version ? plan.app_version.split('+')[0] : null;
+  const made = version
+    ? i18nT('settings.system.wholeBackup.confirm.madeBy', {
+        defaultValue: 'Made {{when}} by SoulSync {{version}}.',
+        when: whenOf(plan.created),
+        version,
+      })
+    : i18nT('settings.system.wholeBackup.confirm.made', {
+        defaultValue: 'Made {{when}}.',
+        when: whenOf(plan.created),
+      });
   const what = plan.databases.map((d) => d.label.toLowerCase());
   const files = [...(plan.saves ? [plan.saves] : []), ...plan.artwork].map((a) =>
     a.label.toLowerCase(),
   );
   const lines = [
     made,
-    `Puts back: ${[...what, ...files].join(', ')}.`,
-    'What is there now is kept beside it, and the backup is swapped in the next time SoulSync starts.',
+    i18nT('settings.system.wholeBackup.confirm.putsBack', {
+      defaultValue: 'Puts back: {{list}}.',
+      list: [...what, ...files].join(', '),
+    }),
+    i18nT('settings.system.wholeBackup.confirm.keptSwap', {
+      defaultValue:
+        'What is there now is kept beside it, and the backup is swapped in the next time SoulSync starts.',
+    }),
   ];
   if (plan.key?.warn) lines.push(plan.key.message);
   return lines.join('\n\n');
 }
 
 export function WholeBackup({ shown }: { shown: boolean }) {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<BundleStatus | null>(null);
   const [includeKey, setIncludeKey] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -210,8 +262,8 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     if (!shown) return;
     if (exportState !== 'preparing' && exportState !== 'cancelling' && uploadState !== 'checking')
       return;
-    const t = window.setTimeout(() => void read(), 1000);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => void read(), 1000);
+    return () => window.clearTimeout(timer);
   }, [shown, status, exportState, uploadState, read]);
 
   // ready: the browser saves it. once per download, and the link stays in
@@ -227,8 +279,13 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    toast('Your backup is downloading.', 'success');
-  }, [ready, downloadUrl]);
+    toast(
+      t('settings.system.wholeBackup.toast.downloading', {
+        defaultValue: 'Your backup is downloading.',
+      }),
+      'success',
+    );
+  }, [ready, downloadUrl, t]);
 
   /** stop a download still being prepared (#2589): it stops at its next
    *  step, removes its own copies and frees the way for the next backup */
@@ -236,9 +293,21 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     setBusy('cancel-export');
     try {
       const { body } = await call('/export', { method: 'DELETE' });
-      if (!body.success) toast(`Not cancelled: ${body.error}`, 'error');
+      if (!body.success)
+        toast(
+          t('settings.system.wholeBackup.toast.notCancelled', {
+            defaultValue: 'Not cancelled: {{error}}',
+            error: body.error,
+          }),
+          'error',
+        );
     } catch {
-      toast('That did not go through. Try again in a moment.', 'error');
+      toast(
+        t('settings.system.wholeBackup.toast.didNotGoThrough', {
+          defaultValue: 'That did not go through. Try again in a moment.',
+        }),
+        'error',
+      );
     } finally {
       setBusy(null);
       await read();
@@ -249,9 +318,21 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     setBusy('export');
     try {
       const { body } = await call('/export', json({ include_key: includeKey }));
-      if (!body.success) toast(`No download: ${body.error}`, 'error');
+      if (!body.success)
+        toast(
+          t('settings.system.wholeBackup.toast.noDownload', {
+            defaultValue: 'No download: {{error}}',
+            error: body.error,
+          }),
+          'error',
+        );
     } catch {
-      toast('That did not go through. Try again in a moment.', 'error');
+      toast(
+        t('settings.system.wholeBackup.toast.didNotGoThrough', {
+          defaultValue: 'That did not go through. Try again in a moment.',
+        }),
+        'error',
+      );
     } finally {
       setBusy(null);
       await read();
@@ -264,7 +345,13 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     try {
       const start = await call('/upload', json({ size: file.size, filename: file.name }));
       if (!start.body.success || !start.body.upload) {
-        toast(`Not uploaded: ${start.body.error}`, 'error');
+        toast(
+          t('settings.system.wholeBackup.toast.notUploaded', {
+            defaultValue: 'Not uploaded: {{error}}',
+            error: start.body.error,
+          }),
+          'error',
+        );
         return;
       }
       const id = start.body.upload.id;
@@ -274,7 +361,12 @@ export function WholeBackup({ shown }: { shown: boolean }) {
       while (offset < file.size) {
         if (stop.current) {
           await call(`/upload/${encodeURIComponent(id)}`, { method: 'DELETE' });
-          toast('Upload stopped.', 'info');
+          toast(
+            t('settings.system.wholeBackup.toast.uploadStopped', {
+              defaultValue: 'Upload stopped.',
+            }),
+            'info',
+          );
           return;
         }
         let answer: { status: number; body: Answer };
@@ -295,7 +387,13 @@ export function WholeBackup({ shown }: { shown: boolean }) {
         if (answer.status === 409 && typeof answer.body.received === 'number') {
           offset = answer.body.received;
         } else if (!answer.body.success || !answer.body.upload) {
-          toast(`Not uploaded: ${answer.body.error}`, 'error');
+          toast(
+            t('settings.system.wholeBackup.toast.notUploaded', {
+              defaultValue: 'Not uploaded: {{error}}',
+              error: answer.body.error,
+            }),
+            'error',
+          );
           return;
         } else {
           offset = answer.body.upload.received;
@@ -304,9 +402,21 @@ export function WholeBackup({ shown }: { shown: boolean }) {
         setSending({ sent: offset, total: file.size, name: file.name });
       }
       const check = await call(`/upload/${encodeURIComponent(id)}/check`, json({}));
-      if (!check.body.success) toast(`Not checked: ${check.body.error}`, 'error');
+      if (!check.body.success)
+        toast(
+          t('settings.system.wholeBackup.toast.notChecked', {
+            defaultValue: 'Not checked: {{error}}',
+            error: check.body.error,
+          }),
+          'error',
+        );
     } catch {
-      toast('The upload stopped. Try again; it is checked before anything changes.', 'error');
+      toast(
+        t('settings.system.wholeBackup.toast.uploadFailed', {
+          defaultValue: 'The upload stopped. Try again; it is checked before anything changes.',
+        }),
+        'error',
+      );
     } finally {
       setSending(null);
       await read();
@@ -332,14 +442,25 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     const ok =
       (await window.showConfirmDialog?.({
         title: single
-          ? `Restore the ${plan.databases[0]?.label.toLowerCase()} database`
-          : 'Restore everything',
+          ? t('settings.system.wholeBackup.restore.singleTitle', {
+              defaultValue: 'Restore the {{label}} database',
+              label: String(plan.databases[0]?.label.toLowerCase()),
+            })
+          : t('settings.system.wholeBackup.restore.allTitle', {
+              defaultValue: 'Restore everything',
+            }),
         message: single
           ? plan.hot
-            ? 'Put the music database back from this file? A copy of the database as it is now is kept first.'
-            : 'Put the video database back from this file? It is swapped in the next time SoulSync starts, and the database as it is now is kept.'
+            ? t('settings.system.wholeBackup.restore.musicMessage', {
+                defaultValue:
+                  'Put the music database back from this file? A copy of the database as it is now is kept first.',
+              })
+            : t('settings.system.wholeBackup.restore.videoMessage', {
+                defaultValue:
+                  'Put the video database back from this file? It is swapped in the next time SoulSync starts, and the database as it is now is kept.',
+              })
           : confirmText(plan),
-        confirmText: 'Restore',
+        confirmText: t('settings.system.wholeBackup.restore.action', { defaultValue: 'Restore' }),
         destructive: true,
       })) ?? false;
     if (!ok) return;
@@ -349,12 +470,35 @@ export function WholeBackup({ shown }: { shown: boolean }) {
         `/upload/${encodeURIComponent(job.id)}/apply`,
         json({ confirm: true }),
       );
-      if (!body.success) toast(`Not restored: ${body.error}`, 'error');
+      if (!body.success)
+        toast(
+          t('settings.system.wholeBackup.toast.notRestored', {
+            defaultValue: 'Not restored: {{error}}',
+            error: body.error,
+          }),
+          'error',
+        );
       else if (body.restart_needed)
-        toast('Ready. Restart SoulSync to finish the restore.', 'success');
-      else toast('Restored. Restart SoulSync to finish.', 'success');
+        toast(
+          t('settings.system.wholeBackup.toast.restartNeeded', {
+            defaultValue: 'Ready. Restart SoulSync to finish the restore.',
+          }),
+          'success',
+        );
+      else
+        toast(
+          t('settings.system.wholeBackup.toast.restored', {
+            defaultValue: 'Restored. Restart SoulSync to finish.',
+          }),
+          'success',
+        );
     } catch {
-      toast('That did not go through. Try again in a moment.', 'error');
+      toast(
+        t('settings.system.wholeBackup.toast.didNotGoThrough', {
+          defaultValue: 'That did not go through. Try again in a moment.',
+        }),
+        'error',
+      );
     } finally {
       setBusy(null);
       await read();
@@ -364,10 +508,17 @@ export function WholeBackup({ shown }: { shown: boolean }) {
   const cancelStaged = async () => {
     const ok =
       (await window.showConfirmDialog?.({
-        title: 'Cancel the restore',
-        message: 'Keep everything as it is now? The staged backup is deleted from the server.',
-        confirmText: 'Cancel the restore',
-        cancelText: 'Keep it',
+        title: t('settings.system.wholeBackup.confirm.cancelRestore', {
+          defaultValue: 'Cancel the restore',
+        }),
+        message: t('settings.system.wholeBackup.confirm.cancelRestoreMessage', {
+          defaultValue:
+            'Keep everything as it is now? The staged backup is deleted from the server.',
+        }),
+        confirmText: t('settings.system.wholeBackup.confirm.cancelRestore', {
+          defaultValue: 'Cancel the restore',
+        }),
+        cancelText: t('settings.system.wholeBackup.confirm.keepIt', { defaultValue: 'Keep it' }),
         destructive: true,
       })) ?? false;
     if (!ok) return;
@@ -386,43 +537,74 @@ export function WholeBackup({ shown }: { shown: boolean }) {
   const last = status?.last_restore;
   const recent = last?.at && Date.now() - new Date(last.at).getTime() < 3 * 86_400_000;
 
+  let exportHelp: string;
+  if (ex?.state === 'preparing') {
+    const stage =
+      ex.stage ??
+      t('settings.system.wholeBackup.download.preparing', { defaultValue: 'Preparing' });
+    exportHelp = t('settings.system.wholeBackup.download.progress', {
+      defaultValue: '{{stage}}… {{percent}}%',
+      stage,
+      percent: pct(ex.done, ex.total),
+    });
+  } else if (ex?.state === 'cancelling') {
+    exportHelp =
+      ex.stage ?? t('settings.system.wholeBackup.download.stopping', { defaultValue: 'Stopping…' });
+  } else if (ready) {
+    exportHelp = t('settings.system.wholeBackup.download.ready', {
+      defaultValue: 'Ready, {{size}} before it is zipped.',
+      size: sizeOf(ready.size),
+    });
+  } else {
+    exportHelp = t('settings.system.wholeBackup.download.hint', {
+      defaultValue:
+        'The databases are copied and checked first. A big library takes a few minutes.',
+    });
+  }
+
   return (
     <Card
-      title="Everything in one file"
-      hint="Every database, your in-game saves, profile pictures and playlist covers in one zip. Use it to keep a copy off this server, or to move SoulSync to a new one."
+      title={t('settings.system.wholeBackup.card.title', {
+        defaultValue: 'Everything in one file',
+      })}
+      hint={t('settings.system.wholeBackup.card.hint', {
+        defaultValue:
+          'Every database, your in-game saves, profile pictures and playlist covers in one zip. Use it to keep a copy off this server, or to move SoulSync to a new one.',
+      })}
     >
       {status?.staged ? (
         <Note
           info
           action={
             <Btn small busy={busy === 'cancel'} onClick={() => void cancelStaged()}>
-              Cancel it
+              {t('settings.system.wholeBackup.restore.cancelStaged', { defaultValue: 'Cancel it' })}
             </Btn>
           }
         >
-          A restore of the backup made {whenOf(status.staged.created)} is ready. Restart SoulSync to
-          finish: it is swapped in at the start, and what is there now is kept beside it.
+          {t('settings.system.wholeBackup.note.stagedReady', {
+            defaultValue:
+              'A restore of the backup made {{when}} is ready. Restart SoulSync to finish: it is swapped in at the start, and what is there now is kept beside it.',
+            when: whenOf(status.staged.created),
+          })}
         </Note>
       ) : null}
       {recent && last?.ok ? (
         <Note info>
-          The last start put back the backup made {whenOf(last.created)}. What was there before is
-          kept beside it{last.kept?.length ? ` (${last.kept.join(', ')})` : ''}.
+          {t('settings.system.wholeBackup.note.lastRestore', {
+            defaultValue:
+              'The last start put back the backup made {{when}}. What was there before is kept beside it{{kept}}.',
+            when: whenOf(last.created),
+            kept: last.kept?.length ? ` (${last.kept.join(', ')})` : '',
+          })}
         </Note>
       ) : null}
       {recent && last && !last.ok ? <Note>{last.error}</Note> : null}
 
       <Row
-        label="Download everything"
-        help={
-          ex?.state === 'preparing'
-            ? `${ex.stage ?? 'Preparing'}… ${pct(ex.done, ex.total)}%`
-            : ex?.state === 'cancelling'
-              ? (ex.stage ?? 'Stopping…')
-              : ready
-                ? `Ready, ${sizeOf(ready.size)} before it is zipped.`
-                : 'The databases are copied and checked first. A big library takes a few minutes.'
-        }
+        label={t('settings.system.wholeBackup.download.label', {
+          defaultValue: 'Download everything',
+        })}
+        help={exportHelp}
       >
         {ex?.state === 'preparing' || ex?.state === 'cancelling' ? (
           <Btn
@@ -430,12 +612,12 @@ export function WholeBackup({ shown }: { shown: boolean }) {
             busy={busy === 'cancel-export' || ex.state === 'cancelling'}
             onClick={() => void cancelExport()}
           >
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </Btn>
         ) : null}
         {ready ? (
           <a className={`${s.btn} ${s.btnSm}`} href={downloadUrl}>
-            Download
+            {t('settings.system.wholeBackup.download.action', { defaultValue: 'Download' })}
           </a>
         ) : (
           <Btn
@@ -444,7 +626,7 @@ export function WholeBackup({ shown }: { shown: boolean }) {
             busy={busy === 'export' || ex?.state === 'preparing'}
             onClick={() => void prepare()}
           >
-            Download
+            {t('settings.system.wholeBackup.download.action', { defaultValue: 'Download' })}
           </Btn>
         )}
       </Row>
@@ -452,9 +634,14 @@ export function WholeBackup({ shown }: { shown: boolean }) {
       {ex?.state === 'failed' ? <Note>{ex.error}</Note> : null}
       {ready?.note ? <Note>{ready.note}</Note> : null}
       <Row
-        label="Put the encryption key in it"
+        label={t('settings.system.wholeBackup.card.keyLabel', {
+          defaultValue: 'Put the encryption key in it',
+        })}
         htmlFor="bundle-include-key"
-        help="Every login and API key saved in Settings is locked with this key. With it in the file, a restore on another server has them all, and anyone with the file can read them. Without it, the file says a key is needed."
+        help={t('settings.system.wholeBackup.card.keyHint', {
+          defaultValue:
+            'Every login and API key saved in Settings is locked with this key. With it in the file, a restore on another server has them all, and anyone with the file can read them. Without it, the file says a key is needed.',
+        })}
       >
         <Switch
           id="bundle-include-key"
@@ -464,18 +651,30 @@ export function WholeBackup({ shown }: { shown: boolean }) {
         />
       </Row>
       {includeKey ? (
-        <Note>Keep this file like a password: anyone who has it can read your saved logins.</Note>
+        <Note>
+          {t('settings.system.wholeBackup.note.keyLikePassword', {
+            defaultValue:
+              'Keep this file like a password: anyone who has it can read your saved logins.',
+          })}
+        </Note>
       ) : null}
 
       <Row
-        label="Restore from a file"
-        help="A backup zip from here, or one database backup file. It is checked before anything changes."
+        label={t('settings.system.wholeBackup.upload.label', {
+          defaultValue: 'Restore from a file',
+        })}
+        help={t('settings.system.wholeBackup.upload.hint', {
+          defaultValue:
+            'A backup zip from here, or one database backup file. It is checked before anything changes.',
+        })}
       >
         <input
           ref={fileInput}
           type="file"
           hidden
-          aria-label="Backup file"
+          aria-label={t('settings.system.wholeBackup.upload.fileAria', {
+            defaultValue: 'Backup file',
+          })}
           onChange={(e) => {
             const f = e.currentTarget.files?.[0];
             e.currentTarget.value = '';
@@ -488,17 +687,25 @@ export function WholeBackup({ shown }: { shown: boolean }) {
           disabled={up?.state === 'applying'}
           onClick={choose}
         >
-          Choose a file
+          {t('settings.system.wholeBackup.upload.chooseFile', { defaultValue: 'Choose a file' })}
         </Btn>
       </Row>
       {sending ? (
         <>
           <Row
-            label={`Uploading ${sending.name}`}
-            help={`${sizeOf(sending.sent)} of ${sizeOf(sending.total)} · ${pct(sending.sent, sending.total)}%`}
+            label={t('settings.system.wholeBackup.upload.uploading', {
+              defaultValue: 'Uploading {{name}}',
+              name: sending.name,
+            })}
+            help={t('settings.system.wholeBackup.upload.progress', {
+              defaultValue: '{{sent}} of {{total}} · {{percent}}%',
+              sent: sizeOf(sending.sent),
+              total: sizeOf(sending.total),
+              percent: pct(sending.sent, sending.total),
+            })}
           >
             <Btn small onClick={() => (stop.current = true)}>
-              Stop
+              {t('settings.system.wholeBackup.upload.stop', { defaultValue: 'Stop' })}
             </Btn>
           </Row>
           <Bar done={sending.sent} total={sending.total} />
@@ -507,7 +714,10 @@ export function WholeBackup({ shown }: { shown: boolean }) {
       {!sending && up?.state === 'checking' ? (
         <>
           <Row
-            label={up.stage ?? 'Checking'}
+            label={
+              up.stage ??
+              t('settings.system.wholeBackup.upload.checking', { defaultValue: 'Checking' })
+            }
             help={up.total ? `${pct(up.done, up.total)}%` : undefined}
           />
           <Bar done={up.done} total={up.total} />
@@ -517,7 +727,9 @@ export function WholeBackup({ shown }: { shown: boolean }) {
         <Note
           action={
             <Btn small onClick={choose}>
-              Another file
+              {t('settings.system.wholeBackup.upload.anotherFile', {
+                defaultValue: 'Another file',
+              })}
             </Btn>
           }
         >
@@ -537,10 +749,16 @@ export function WholeBackup({ shown }: { shown: boolean }) {
 }
 
 function FilesRow({ files: { label, incoming, current } }: { files: BundleFiles }) {
+  const { t } = useTranslation();
   return (
     <Row
       label={label}
-      help={`backup ${incoming} file${incoming === 1 ? '' : 's'} · now ${current}`}
+      help={t('settings.system.wholeBackup.plan.filesRow', {
+        count: incoming,
+        current,
+        defaultValue_one: 'backup {{count}} file · now {{current}}',
+        defaultValue_other: 'backup {{count}} files · now {{current}}',
+      })}
     />
   );
 }
@@ -556,13 +774,31 @@ function PlanView({
   onRestore: () => void;
   onDiscard: () => void;
 }) {
+  const { t } = useTranslation();
   const plan = job.plan!;
+  const version = plan.app_version ? plan.app_version.split('+')[0] : null;
   const made =
     plan.kind === 'bundle'
-      ? `Made ${whenOf(plan.created)}${plan.app_version ? ` by SoulSync ${plan.app_version.split('+')[0]}` : ''}. Every file checked out.`
-      : `A ${plan.databases[0]?.label.toLowerCase()} database. It checked out.`;
+      ? version
+        ? t('settings.system.wholeBackup.plan.madeByChecked', {
+            defaultValue: 'Made {{when}} by SoulSync {{version}}. Every file checked out.',
+            when: whenOf(plan.created),
+            version,
+          })
+        : t('settings.system.wholeBackup.plan.madeChecked', {
+            defaultValue: 'Made {{when}}. Every file checked out.',
+            when: whenOf(plan.created),
+          })
+      : t('settings.system.wholeBackup.plan.singleChecked', {
+          defaultValue: 'A {{label}} database. It checked out.',
+          label: String(plan.databases[0]?.label.toLowerCase()),
+        });
   return (
-    <div aria-label="What the restore changes">
+    <div
+      aria-label={t('settings.system.wholeBackup.plan.aria', {
+        defaultValue: 'What the restore changes',
+      })}
+    >
       <Note info>
         {job.filename}: {made}
       </Note>
@@ -572,7 +808,12 @@ function PlanView({
       {plan.saves ? <FilesRow files={plan.saves} /> : null}
       {plan.saves?.note ? <Note>{plan.saves.note}</Note> : null}
       {!plan.saves && plan.databases.some((d) => d.name === 'games') && plan.kind === 'bundle' ? (
-        <Note info>The backup has no in-game saves. The ones on this server stay as they are.</Note>
+        <Note info>
+          {t('settings.system.wholeBackup.plan.noSaves', {
+            defaultValue:
+              'The backup has no in-game saves. The ones on this server stay as they are.',
+          })}
+        </Note>
       ) : null}
       {plan.artwork.map((a) => (
         <FilesRow key={a.name} files={a} />
@@ -585,14 +826,18 @@ function PlanView({
         )
       ) : null}
       {plan.video_restore_pending ? (
-        <Note info>The video restore staged before is replaced by this one.</Note>
+        <Note info>
+          {t('settings.system.wholeBackup.plan.videoPending', {
+            defaultValue: 'The video restore staged before is replaced by this one.',
+          })}
+        </Note>
       ) : null}
-      <Row label="Put it back">
+      <Row label={t('settings.system.wholeBackup.plan.putBack', { defaultValue: 'Put it back' })}>
         <Btn kind="danger" small busy={busy === 'apply'} onClick={onRestore}>
-          Restore
+          {t('settings.system.wholeBackup.restore.action', { defaultValue: 'Restore' })}
         </Btn>
         <Btn small busy={busy === 'discard'} onClick={onDiscard}>
-          Discard
+          {t('settings.system.wholeBackup.plan.discard', { defaultValue: 'Discard' })}
         </Btn>
       </Row>
     </div>

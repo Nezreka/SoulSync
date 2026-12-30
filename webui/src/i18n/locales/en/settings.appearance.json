@@ -1,0 +1,112 @@
+{
+  "settings": {
+    "appearance": {
+      "model": {
+        "accentBoulder": "Boulder Purple",
+        "accentCustom": "Custom",
+        "accentOcean": "Ocean Blue",
+        "accentPurple": "Purple",
+        "accentRose": "Rose",
+        "accentSpotify": "Spotify Green",
+        "accentSunset": "Sunset Orange",
+        "accentTeal": "Teal",
+        "visualizerBars": "Bars",
+        "visualizerEqualizer": "Equalizer",
+        "visualizerMirror": "Mirror",
+        "visualizerNone": "None",
+        "visualizerSpectrum": "Spectrum",
+        "visualizerWave": "Wave"
+      },
+      "tab": {
+        "effects": {
+          "deviceTag": "This device",
+          "deviceTitle": "Kept by this browser; another device keeps its own",
+          "hint": "What moves and glows. The last two are kept per device, so a slow machine can go light on its own.",
+          "locked": "Off while max performance is on. It comes back as it was.",
+          "max": "Max performance",
+          "maxHelp": "For setups with no GPU, like Docker or remote desktop: orbs, particles, blur, shadows and every animation go, loading spinners included.",
+          "maxMore": "It overrides the three above while it is on, and they come back as they were when it goes off.",
+          "particles": "Background particles",
+          "particlesHelp": "Animated particles behind each page. Off by default; they use the GPU.",
+          "reduce": "Reduce visual effects",
+          "reduceHelp": "Turns off backdrop blur and shadows, the GPU-heavy parts. Loading spinners keep moving. Good for low-end devices.",
+          "title": "Effects",
+          "workerOrbs": "Worker orbs",
+          "workerOrbsHelp": "The Dashboard header buttons float as orbs; hover the header to open them. Desktop only."
+        },
+        "error": {
+          "clearLocation": "Could not clear the location",
+          "clearLocationDetail": "Could not clear location: {{error}}",
+          "loadWeather": "Could not load weather settings",
+          "resolveLocation": "Could not resolve that location",
+          "saveLocation": "Could not save location: {{error}}",
+          "updateSetting": "Could not update the setting",
+          "updateSettingDetail": "Could not update the setting: {{error}}",
+          "updateUnits": "Could not update units",
+          "updateUnitsDetail": "Could not update units: {{error}}"
+        },
+        "look": {
+          "accentColor": "Accent color",
+          "accentHelp": "The color of what is picked, switched on and pressed, across the whole app. It changes as you pick.",
+          "custom": "Custom",
+          "customColor": "Custom color",
+          "customHelp": "Any color you like: the app follows it as you move.",
+          "hint": "Your profile's theme, the app's accent color, and the sidebar visualizer",
+          "title": "Look"
+        },
+        "showOnly": {
+          "button": "Customize SoulSync",
+          "hint": "Hide the parts of SoulSync you don't use, like podcasts, audiobooks or the video side. They keep working and come back with one switch. Each profile picks its own."
+        },
+        "theme": {
+          "groupClassics": "Classics",
+          "groupCore": "Core",
+          "groupDaylight": "Daylight",
+          "groupVibes": "Retro & Wild",
+          "help": "Saved per profile and followed by the player too. System switches automatically with your device.",
+          "label": "Theme"
+        },
+        "toast": {
+          "enterLocation": "Enter a ZIP or city first",
+          "householdNotShared": "Household weather not shared",
+          "householdShared": "Household weather shared",
+          "locationSet": "Weather location set to {{name}}",
+          "units": "Using °{{unit}}",
+          "weatherOff": "Sidebar weather off",
+          "weatherOn": "Sidebar weather on",
+          "weatherTurnedOff": "Sidebar weather turned off"
+        },
+        "visualizer": {
+          "help": "An audio-reactive visualizer on the sidebar's edge while music plays.",
+          "label": "Sidebar visualizer"
+        },
+        "weather": {
+          "celsius": "Use °C instead of °F",
+          "celsiusHelp": "Picked from the location: °F in the US, °C elsewhere. Flip it if you prefer the other.",
+          "clear": "Clear",
+          "displayOff": "{{name}}: weather display off",
+          "hint": "Time, temperature and a forecast line in the sidebar. Each change saves at once.",
+          "holidays": "Holiday decorations",
+          "holidaysHelp": "Halloween, Thanksgiving, Christmas, New Year's and Lunar New Year in the sidebar around each, by your location's date.",
+          "holidaysMore": "Christmas Day always snows.",
+          "household": "Share with the household",
+          "householdHelp": "Profiles that haven't set a town of their own (kids, a guest) see this weather and its holidays too.",
+          "householdMore": "Off, each profile sees only the town it sets for itself, for a server with people in other places.",
+          "loading": "Loading…",
+          "location": "Location",
+          "locationHelp": "A ZIP or a city. No API key and no other setup: the server looks the place up and fetches the forecast.",
+          "locationMore": "The forecast comes from Open-Meteo and is kept for 30 minutes. Clear turns the feature off.",
+          "locationPlaceholder": "ZIP or city, like 97501 or Medford",
+          "notSet": "Off: set a location to turn it on",
+          "recently": "recently",
+          "show": "Show weather in the sidebar",
+          "showHelp": "The weather line, the forecast popover and the particle scene. The scene also follows your system's reduce motion setting.",
+          "title": "Sidebar weather",
+          "unavailable": "{{name}}: forecast unavailable right now",
+          "updated": "{{name}}, {{temp}}{{unit}}, updated {{time}}",
+          "waiting": "{{name}}: waiting for the first forecast"
+        }
+      }
+    }
+  }
+}

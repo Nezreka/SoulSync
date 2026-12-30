@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { QrImage } from '@/platform/qr/qr-image';
 
 import {
@@ -44,23 +45,44 @@ const toast = (message: string, type = 'info') =>
 export const APP_HINTS: { apps: string; how: string }[] = [
   {
     apps: 'Symfonium, Amperfy, play:Sub, Substreamer, DSub, Tempo',
-    how: 'Add a server of the Subsonic kind. Server, username and password from here.',
+    get how() {
+      return i18nT('settings.devices.apps.row.hintSubsonic', {
+        defaultValue: 'Add a server of the Subsonic kind. Server, username and password from here.',
+      });
+    },
   },
   {
     apps: 'Feishin',
-    how: 'Add a server, pick OpenSubsonic, and use the server, username and password.',
+    get how() {
+      return i18nT('settings.devices.apps.row.hintOpenSubsonic', {
+        defaultValue: 'Add a server, pick OpenSubsonic, and use the server, username and password.',
+      });
+    },
   },
   {
     apps: 'Music Assistant',
-    how: 'Add the Subsonic music provider with the server, username and password.',
+    get how() {
+      return i18nT('settings.devices.apps.row.hintMusicAssistant', {
+        defaultValue: 'Add the Subsonic music provider with the server, username and password.',
+      });
+    },
   },
   {
-    apps: 'Apps that take an API key',
-    how: 'Paste the API key and leave the username and password empty.',
+    get apps() {
+      return i18nT('settings.devices.apps.row.appApiKeyApps', {
+        defaultValue: 'Apps that take an API key',
+      });
+    },
+    get how() {
+      return i18nT('settings.devices.apps.row.hintApiKeyApps', {
+        defaultValue: 'Paste the API key and leave the username and password empty.',
+      });
+    },
   },
 ];
 
 export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () => void }) {
+  const { t } = useTranslation();
   const [info, setInfo] = useState<MusicApps | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<number | null>(null);
@@ -99,19 +121,30 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
 
   return (
     <Card
-      title="Set up a music app"
-      hint="Listen in a music app that speaks the Subsonic or OpenSubsonic API. It plays one profile's music, can only play, and gets its own password. Unpair it under Paired devices and it stops."
+      title={t('settings.devices.apps.card.title', { defaultValue: 'Set up a music app' })}
+      hint={t('settings.devices.apps.card.hint', {
+        defaultValue:
+          "Listen in a music app that speaks the Subsonic or OpenSubsonic API. It plays one profile's music, can only play, and gets its own password. Unpair it under Paired devices and it stops.",
+      })}
     >
       <div className={css.pad}>
         {error ? <Note>{error}</Note> : null}
-        {!info && !error ? <StatusWords tone="busy">Loading…</StatusWords> : null}
+        {!info && !error ? (
+          <StatusWords tone="busy">
+            {t('settings.devices.apps.card.loading', { defaultValue: 'Loading…' })}
+          </StatusWords>
+        ) : null}
         {info && !made ? (
           info.profiles.length ? (
             <>
               <Row
-                label="Whose music"
+                label={t('settings.devices.apps.form.profileLabel', {
+                  defaultValue: 'Whose music',
+                })}
                 htmlFor="music-app-profile"
-                help="Only profiles with Use music apps are here."
+                help={t('settings.devices.apps.form.profileHelp', {
+                  defaultValue: 'Only profiles with Use music apps are here.',
+                })}
               >
                 <Select
                   id="music-app-profile"
@@ -122,14 +155,18 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
               </Row>
               <Row
                 field
-                label="Name"
+                label={t('settings.devices.apps.form.nameLabel', { defaultValue: 'Name' })}
                 htmlFor="music-app-name"
-                help="So you can tell it apart later."
+                help={t('settings.devices.apps.form.nameHelp', {
+                  defaultValue: 'So you can tell it apart later.',
+                })}
               >
                 <TextField
                   id="music-app-name"
                   value={name}
-                  placeholder="Phone, car, kitchen speaker"
+                  placeholder={t('settings.devices.apps.form.namePlaceholder', {
+                    defaultValue: 'Phone, car, kitchen speaker',
+                  })}
                   maxLength={80}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -142,13 +179,16 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
                   disabled={profile == null}
                   onClick={() => void setUp()}
                 >
-                  Set it up
+                  {t('settings.devices.apps.form.setUp', { defaultValue: 'Set it up' })}
                 </Btn>
               </FieldLine>
             </>
           ) : (
             <Note info>
-              No profile may use music apps yet. Turn on Use music apps for a profile in People.
+              {t('settings.devices.apps.empty.noProfiles', {
+                defaultValue:
+                  'No profile may use music apps yet. Turn on Use music apps for a profile in People.',
+              })}
             </Note>
           )
         ) : null}
@@ -156,8 +196,12 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
       </div>
       {info ? (
         <More
-          label="How music apps are served"
-          names="converting, media servers, Daily Mixes, on the fly"
+          label={t('settings.devices.apps.card.moreLabel', {
+            defaultValue: 'How music apps are served',
+          })}
+          names={t('settings.devices.apps.card.moreNames', {
+            defaultValue: 'converting, media servers, Daily Mixes, on the fly',
+          })}
         >
           <Serving info={info} onSaved={() => void load()} />
         </More>
@@ -167,25 +211,60 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
 }
 
 export function ShownApp({ app, onDone }: { app: NewMusicApp; onDone: () => void }) {
+  const { t } = useTranslation();
   return (
-    <div role="region" aria-label="Music app sign-in">
+    <div
+      role="region"
+      aria-label={t('settings.devices.apps.row.signInAria', {
+        defaultValue: 'Music app sign-in',
+      })}
+    >
       <div className={css.shown}>
         <div className={css.stack}>
-          <Note>Copy these now. The password and API key are shown this once.</Note>
-          <CopyValue label="Server" value={app.server} />
-          <CopyValue label="Username" value={app.username} />
-          <CopyValue id="music-app-password" label="Password" value={app.password} />
-          <CopyValue label="API key" value={app.api_key} />
+          <Note>
+            {t('settings.devices.apps.note.copyOnce', {
+              defaultValue: 'Copy these now. The password and API key are shown this once.',
+            })}
+          </Note>
+          <CopyValue
+            label={t('settings.devices.apps.row.server', { defaultValue: 'Server' })}
+            value={app.server}
+          />
+          <CopyValue
+            label={t('settings.devices.apps.row.username', { defaultValue: 'Username' })}
+            value={app.username}
+          />
+          <CopyValue
+            id="music-app-password"
+            label={t('settings.devices.apps.row.password', { defaultValue: 'Password' })}
+            value={app.password}
+          />
+          <CopyValue
+            label={t('settings.devices.apps.row.apiKey', { defaultValue: 'API key' })}
+            value={app.api_key}
+          />
         </div>
-        <QrImage className={css.qr} text={app.qr_text} label="Music app sign-in QR code" />
+        <QrImage
+          className={css.qr}
+          text={app.qr_text}
+          label={t('settings.devices.apps.row.qrLabel', {
+            defaultValue: 'Music app sign-in QR code',
+          })}
+        />
       </div>
       {app.addresses.length > 1 ? (
         <p className={css.guide}>
-          Other addresses for this server: {app.addresses.map((a) => a.url).join(', ')}. At home the
-          local one is faster.
+          {t('settings.devices.apps.row.otherAddresses', {
+            defaultValue:
+              'Other addresses for this server: {{addresses}}. At home the local one is faster.',
+            addresses: app.addresses.map((a) => a.url).join(', '),
+          })}
         </p>
       ) : null}
-      <ul className={css.guide} aria-label="How to add it">
+      <ul
+        className={css.guide}
+        aria-label={t('settings.devices.apps.row.addAria', { defaultValue: 'How to add it' })}
+      >
         {APP_HINTS.map((h) => (
           <li key={h.apps}>
             <strong>{h.apps}:</strong> {h.how}
@@ -193,7 +272,7 @@ export function ShownApp({ app, onDone }: { app: NewMusicApp; onDone: () => void
         ))}
       </ul>
       <FieldLine>
-        <Btn onClick={onDone}>Done</Btn>
+        <Btn onClick={onDone}>{t('settings.devices.apps.form.done', { defaultValue: 'Done' })}</Btn>
       </FieldLine>
     </div>
   );
@@ -207,6 +286,7 @@ function slotChoices(info: MusicApps): number[] {
 }
 
 function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
+  const { t } = useTranslation();
   const save = async (body: Parameters<typeof saveMusicAppSettings>[0]) => {
     const r = await saveMusicAppSettings(body);
     if (!r.ok) {
@@ -217,14 +297,29 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
     onSaved();
   };
   const servers = info.bridge.filter((b: BridgeServer) => b.active || b.on);
+  const dayChoices = [1, 3, 7, 14, 30].map((n) => ({
+    value: String(n),
+    label: t('settings.devices.apps.settings.ttlDays', {
+      count: n,
+      defaultValue_one: '{{count}} day',
+      defaultValue_other: '{{count}} days',
+    }),
+  }));
   return (
     <div className={css.pad}>
       <Row
-        label="Convert to"
+        label={t('settings.devices.apps.settings.convertLabel', { defaultValue: 'Convert to' })}
         htmlFor="music-app-format"
-        help="When an app asks for a lower bitrate, songs are converted to this on the fly."
+        help={t('settings.devices.apps.settings.convertHelp', {
+          defaultValue:
+            'When an app asks for a lower bitrate, songs are converted to this on the fly.',
+        })}
         warn={
-          info.ffmpeg ? undefined : "ffmpeg isn't installed, so songs always go out as they are."
+          info.ffmpeg
+            ? undefined
+            : t('settings.devices.apps.settings.convertWarn', {
+                defaultValue: "ffmpeg isn't installed, so songs always go out as they are.",
+              })
         }
       >
         <Select
@@ -233,14 +328,26 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
           onChange={(e) => void save({ transcode_format: e.target.value })}
           options={info.formats.map((f) => ({
             value: f,
-            label: f === 'opus' ? 'Opus' : f === 'aac' ? 'AAC (best for iPhone apps)' : 'MP3',
+            label:
+              f === 'opus'
+                ? 'Opus'
+                : f === 'aac'
+                  ? t('settings.devices.apps.settings.formatAac', {
+                      defaultValue: 'AAC (best for iPhone apps)',
+                    })
+                  : 'MP3',
           }))}
         />
       </Row>
       <Row
-        label="Songs converted at once"
+        label={t('settings.devices.apps.settings.slotsLabel', {
+          defaultValue: 'Songs converted at once',
+        })}
         htmlFor="music-app-slots"
-        help="A song past this waits up to 20 seconds for its turn, then the app is told to try again. It never gets the bigger file instead. More uses more CPU."
+        help={t('settings.devices.apps.settings.slotsHelp', {
+          defaultValue:
+            'A song past this waits up to 20 seconds for its turn, then the app is told to try again. It never gets the bigger file instead. More uses more CPU.',
+        })}
       >
         <Select
           id="music-app-slots"
@@ -252,9 +359,16 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
       {servers.map((b) => (
         <Row
           key={b.id}
-          label={`Stream files SoulSync can't read through ${b.name}`}
+          label={t('settings.devices.apps.settings.bridgeLabel', {
+            defaultValue: "Stream files SoulSync can't read through {{server}}",
+            server: b.name,
+          })}
           htmlFor={`music-app-bridge-${b.id}`}
-          help={`Off: songs whose files SoulSync can't open say so. On: SoulSync plays them from ${b.name}, music only, and still records every play. A folder override in Settings > Library is the better fix when you can.`}
+          help={t('settings.devices.apps.settings.bridgeHelp', {
+            defaultValue:
+              "Off: songs whose files SoulSync can't open say so. On: SoulSync plays them from {{server}}, music only, and still records every play. A folder override in Settings > Library is the better fix when you can.",
+            server: b.name,
+          })}
         >
           <Switch
             id={`music-app-bridge-${b.id}`}
@@ -264,10 +378,18 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
         </Row>
       ))}
       <Row
-        label="Show Daily Mixes as playlists"
+        label={t('settings.devices.apps.settings.dailyMixesLabel', {
+          defaultValue: 'Show Daily Mixes as playlists',
+        })}
         htmlFor="music-app-daily-mixes"
-        help="Each profile's Daily Mixes from Discover show in its music apps as read-only playlists. Turn this off if you sync them to your media server instead, so they don't show twice."
-        more="More Discover lists, like On Repeat, your blends, the mood mixes and Because You Listen To, come to your apps from Playlists, Add playlist, SoulSync Discovery. They renew every day."
+        help={t('settings.devices.apps.settings.dailyMixesHelp', {
+          defaultValue:
+            "Each profile's Daily Mixes from Discover show in its music apps as read-only playlists. Turn this off if you sync them to your media server instead, so they don't show twice.",
+        })}
+        more={t('settings.devices.apps.settings.dailyMixesMore', {
+          defaultValue:
+            'More Discover lists, like On Repeat, your blends, the mood mixes and Because You Listen To, come to your apps from Playlists, Add playlist, SoulSync Discovery. They renew every day.',
+        })}
       >
         <Switch
           id="music-app-daily-mixes"
@@ -276,9 +398,14 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
         />
       </Row>
       <Row
-        label="Show unowned songs and stream on the fly"
+        label={t('settings.devices.apps.settings.otfLabel', {
+          defaultValue: 'Show unowned songs and stream on the fly',
+        })}
         htmlFor="music-app-otf-enabled"
-        help="Show songs from mirrored or discover playlists and search results even when not in your library yet, downloading a temporary copy when played."
+        help={t('settings.devices.apps.settings.otfHelp', {
+          defaultValue:
+            'Show songs from mirrored or discover playlists and search results even when not in your library yet, downloading a temporary copy when played.',
+        })}
       >
         <Switch
           id="music-app-otf-enabled"
@@ -289,27 +416,31 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
       {info.on_the_fly_enabled ? (
         <>
           <Row
-            label="Keep temporary files for"
+            label={t('settings.devices.apps.settings.ttlLabel', {
+              defaultValue: 'Keep temporary files for',
+            })}
             htmlFor="music-app-otf-ttl"
-            help="Temporary on-the-fly files are cleaned up after this many days unless replayed, starred, or added to a playlist."
+            help={t('settings.devices.apps.settings.ttlHelp', {
+              defaultValue:
+                'Temporary on-the-fly files are cleaned up after this many days unless replayed, starred, or added to a playlist.',
+            })}
           >
             <Select
               id="music-app-otf-ttl"
               value={String(info.on_the_fly_ttl_days ?? 7)}
               onChange={(e) => void save({ on_the_fly_ttl_days: Number(e.target.value) })}
-              options={[
-                { value: '1', label: '1 day' },
-                { value: '3', label: '3 days' },
-                { value: '7', label: '7 days' },
-                { value: '14', label: '14 days' },
-                { value: '30', label: '30 days' },
-              ]}
+              options={dayChoices}
             />
           </Row>
           <Row
-            label="Show missing album tracks"
+            label={t('settings.devices.apps.settings.missingTracksLabel', {
+              defaultValue: 'Show missing album tracks',
+            })}
             htmlFor="music-app-otf-missing-tracks"
-            help="An album's tracks you don't have show in it too, and stream on the fly like any unowned song. Off, an album shows only what you have."
+            help={t('settings.devices.apps.settings.missingTracksHelp', {
+              defaultValue:
+                "An album's tracks you don't have show in it too, and stream on the fly like any unowned song. Off, an album shows only what you have.",
+            })}
           >
             <Switch
               id="music-app-otf-missing-tracks"
@@ -318,9 +449,14 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
             />
           </Row>
           <Row
-            label="Show artists and albums you don't have"
+            label={t('settings.devices.apps.settings.catalogueLabel', {
+              defaultValue: "Show artists and albums you don't have",
+            })}
             htmlFor="music-app-otf-catalogue"
-            help="Search lists artists and albums from Deezer too, an artist's page lists every release with their top songs, and an album you don't have plays on the fly. Opening one never downloads anything or changes your Watchlist."
+            help={t('settings.devices.apps.settings.catalogueHelp', {
+              defaultValue:
+                "Search lists artists and albums from Deezer too, an artist's page lists every release with their top songs, and an album you don't have plays on the fly. Opening one never downloads anything or changes your Watchlist.",
+            })}
           >
             <Switch
               id="music-app-otf-catalogue"
@@ -329,9 +465,14 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
             />
           </Row>
           <Row
-            label="Promote appreciated songs to wishlist"
+            label={t('settings.devices.apps.settings.promoteLabel', {
+              defaultValue: 'Promote appreciated songs to wishlist',
+            })}
             htmlFor="music-app-otf-promote"
-            help="When you replay, star, or add an on-the-fly song to a playlist, add it to the wishlist so your main download source grabs a permanent high-quality copy."
+            help={t('settings.devices.apps.settings.promoteHelp', {
+              defaultValue:
+                'When you replay, star, or add an on-the-fly song to a playlist, add it to the wishlist so your main download source grabs a permanent high-quality copy.',
+            })}
           >
             <Switch
               id="music-app-otf-promote"

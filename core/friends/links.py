@@ -27,6 +27,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from core.connect import lookup as L
+from core.devices_i18n import _t
 from core.friends import store as S
 from core.friends import wire as W
 from utils.logging_config import get_logger
@@ -94,11 +95,14 @@ def _me() -> Dict[str, Any]:
 # ── the first link ───────────────────────────────────────────────────────
 
 _LOOKUP_WORDS = {
-    L.UNKNOWN: ("That code didn't work. It may have run out, or their server isn't connected right now. "
+    L.UNKNOWN: ("friends.lookupUnknown",
+                "That code didn't work. It may have run out, or their server isn't connected right now. "
                 "Ask for a new one.", 404),
-    L.NO_SERVICE: ("Couldn't reach connect.ssync.net. Check this server's internet and try again.", 503),
-    L.BAD_ANSWER: ("Their server's answer couldn't be verified, so nothing was linked.", 502),
-    L.RATE_LIMITED: ("Too many tries. Wait a minute and try again.", 429),
+    L.NO_SERVICE: ("friends.lookupNoService",
+                   "Couldn't reach connect.ssync.net. Check this server's internet and try again.", 503),
+    L.BAD_ANSWER: ("friends.lookupBadAnswer",
+                   "Their server's answer couldn't be verified, so nothing was linked.", 502),
+    L.RATE_LIMITED: ("friends.lookupRateLimited", "Too many tries. Wait a minute and try again.", 429),
 }
 
 
@@ -110,15 +114,17 @@ def look_for(code: Any) -> Dict[str, Any]:
     from core.connect import rendezvous as RV
     canonical = C.normalize(code)
     if canonical is None:
-        raise LinkError("bad_code", "That isn't a friend code. It has 16 letters and numbers.")
+        raise LinkError("bad_code", _t("friends.badCode",
+                                        "That isn't a friend code. It has 16 letters and numbers."))
     try:
         payload = L.find(RV.service_url(_config()), C.code_hash(canonical))
     except L.LookupFailed as exc:
-        words, status = _LOOKUP_WORDS[exc.code]
-        raise LinkError(exc.code, words, status) from exc
+        key, fallback, status = _LOOKUP_WORDS[exc.code]
+        raise LinkError(exc.code, _t(key, fallback), status) from exc
     their_id = payload["lookup_id"]
     if their_id == _identity().lookup_id:
-        raise LinkError("own_code", "That code is from this server. Give it to your friend instead.")
+        raise LinkError("own_code", _t("friends.ownCode",
+                                        "That code is from this server. Give it to your friend instead."))
     now = time.time()
     find_id = secrets.token_urlsafe(18)
     with _lock:
@@ -135,7 +141,7 @@ def link(find_id: Any) -> Dict[str, Any]:
     with _lock:
         found = _found.pop(str(find_id or ""), None)
     if found is None or time.time() - found["at"] > FOUND_FOR:
-        raise LinkError("gone", "That took too long. Type the code again.", 404)
+        raise LinkError("gone", _t("friends.findExpired", "That took too long. Type the code again."), 404)
     payload, db = found["payload"], _db()
     their_id = payload["lookup_id"]
     own = S.new_secret()
@@ -146,13 +152,16 @@ def link(find_id: Any) -> Dict[str, Any]:
             payload={**_me(), "code": found["code"], "find_secret": own})
     except W.Unreachable as exc:
         logger.info("friend link: %s did not answer (%s)", their_id[:12], exc)
-        raise LinkError("unreachable", "Found their server, but couldn't connect to it. It may not be reachable "
-                        "from outside their home. Try it the other way: make a code here and have them "
-                        "type it.", 502) from exc
+        raise LinkError("unreachable", _t(
+            "friends.unreachable",
+            "Found their server, but couldn't connect to it. It may not be reachable "
+            "from outside their home. Try it the other way: make a code here and have them "
+            "type it."), 502) from exc
     theirs = answer.get("find_secret")
     if status != 200 or not S.valid_hex64(theirs):
         raise LinkError(str(answer.get("error") or "refused"),
-                        "Their server said no. The code may have just run out. Ask for a new one.", 409)
+                        _t("friends.refused",
+                           "Their server said no. The code may have just run out. Ask for a new one."), 409)
     with _lock:
         _forget_old(their_id)
         row = S.save_link(

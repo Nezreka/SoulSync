@@ -14,6 +14,7 @@ from flask import Blueprint, jsonify
 
 from core import outage, tasks
 from core.profile_context import admin_only
+from core.tasks_i18n import task_text as _t
 from utils.logging_config import get_logger
 
 logger = get_logger("api.system_tasks")
@@ -49,7 +50,8 @@ def system_tasks():
 @admin_only
 def clear_stuck():
     if _recover_stuck is None:
-        return jsonify({'success': False, 'error': 'not available'}), 400
+        return jsonify({'success': False,
+                        'error': _t('validation.notAvailable', 'not available')}), 400
     try:
         cleared = bool(_recover_stuck())
     except Exception as exc:   # noqa: BLE001
@@ -70,6 +72,8 @@ def resume_outage(service: str):
     try:
         was_paused = outage.resume(service)
     except KeyError:
-        return jsonify({'success': False, 'error': f'unknown service: {service}'}), 404
+        return jsonify({'success': False,
+                        'error': _t('validation.unknownService', 'unknown service: {{service}}',
+                                    service=service)}), 404
     return jsonify({'success': True, 'resumed': was_paused,
                     'service': outage.get(service).snapshot()}), 200

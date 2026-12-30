@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from core.plugins import manifest as M
+from core.plugins_i18n import _t
 
 STRIKES = 3                 # broken this often in a row: it's switched off
 SECRET = "psv1:"            # what a stored secret starts with
@@ -174,7 +175,7 @@ def switch(db: Any, ident: str, on: bool) -> None:
 
 def allow(db: Any, plugin: Mapping[str, Any], what: str, yes: bool) -> None:
     if what not in may(plugin["manifest"]):
-        raise ValueError("it doesn't ask for that")
+        raise ValueError(_t("errors.api.allowNotAsked", "it doesn't ask for that"))
     now = [a for a in plugin["allowed"] if a != what] + ([what] if yes else [])
     _set(db, plugin["id"], allowed=json.dumps(now), changed_at=time.time())
 

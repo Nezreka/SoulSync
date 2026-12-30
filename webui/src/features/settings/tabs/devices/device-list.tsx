@@ -7,6 +7,7 @@
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { parseUtc } from '@/lib/server-time';
 
 import { Btn, FieldLine, itemClass, Select, StatusWords, TextField } from '../../ui';
@@ -48,22 +49,73 @@ async function confirm(opts: {
 }
 
 const SEEN: Array<{ value: Seen; label: string }> = [
-  { value: 'any', label: 'Used any time' },
-  { value: 'week', label: 'Used this week' },
-  { value: 'month', label: 'Not used in 30 days' },
-  { value: 'stale', label: `Not used in ${STALE_DAYS} days` },
+  {
+    value: 'any',
+    get label() {
+      return i18nT('settings.devices.list.filters.seenAny', { defaultValue: 'Used any time' });
+    },
+  },
+  {
+    value: 'week',
+    get label() {
+      return i18nT('settings.devices.list.filters.seenWeek', { defaultValue: 'Used this week' });
+    },
+  },
+  {
+    value: 'month',
+    get label() {
+      return i18nT('settings.devices.list.filters.seenMonth', {
+        defaultValue: 'Not used in 30 days',
+      });
+    },
+  },
+  {
+    value: 'stale',
+    get label() {
+      return i18nT('settings.devices.list.filters.seenStale', {
+        count: STALE_DAYS,
+        defaultValue: 'Not used in {{count}} days',
+      });
+    },
+  },
 ];
 
 const SORTS: Array<{ value: Sort; label: string }> = [
-  { value: 'recent', label: 'Last used first' },
-  { value: 'unused', label: 'Longest unused first' },
-  { value: 'name', label: 'By name' },
-  { value: 'person', label: 'By person' },
+  {
+    value: 'recent',
+    get label() {
+      return i18nT('settings.devices.list.sort.recent', { defaultValue: 'Last used first' });
+    },
+  },
+  {
+    value: 'unused',
+    get label() {
+      return i18nT('settings.devices.list.sort.unused', { defaultValue: 'Longest unused first' });
+    },
+  },
+  {
+    value: 'name',
+    get label() {
+      return i18nT('settings.devices.list.sort.name', { defaultValue: 'By name' });
+    },
+  },
+  {
+    value: 'person',
+    get label() {
+      return i18nT('settings.devices.list.sort.person', { defaultValue: 'By person' });
+    },
+  },
 ];
 
-const many = (n: number) => `${n} device${n === 1 ? '' : 's'}`;
+const many = (n: number) =>
+  i18nT('settings.devices.list.words.devices', {
+    count: n,
+    defaultValue_one: '{{count}} device',
+    defaultValue_other: '{{count}} devices',
+  });
 
 export function DeviceList({ devices, onChanged }: { devices: Device[]; onChanged: () => void }) {
+  const { t } = useTranslation();
   const [find, setFind] = useState<Find>(EVERYTHING);
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
@@ -114,15 +166,33 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
   const unpairPicked = async () => {
     const n = chosen.length;
     const ok = await confirm({
-      title: `Unpair ${many(n)}?`,
-      message: `${namesOf(chosen)}. They stop working right away. To use one again, pair it with a new code.`,
-      confirmText: `Unpair ${n}`,
+      title: t('settings.devices.list.bulk.confirmTitle', {
+        devices: many(n),
+        defaultValue: 'Unpair {{devices}}?',
+      }),
+      message: t('settings.devices.list.bulk.confirmMessage', {
+        names: namesOf(chosen),
+        defaultValue:
+          '{{names}}. They stop working right away. To use one again, pair it with a new code.',
+      }),
+      confirmText: t('settings.devices.list.bulk.confirmAction', {
+        n,
+        defaultValue: 'Unpair {{n}}',
+      }),
     });
     if (!ok) return;
     setBusy(true);
     const r = await unpairDevices(chosen.map((d) => d.id));
     setBusy(false);
-    toast(r.ok ? `${many(r.data.revoked)} unpaired` : r.message, r.ok ? 'info' : 'error');
+    toast(
+      r.ok
+        ? t('settings.devices.list.bulk.toastUnpaired', {
+            devices: many(r.data.revoked),
+            defaultValue: '{{devices}} unpaired',
+          })
+        : r.message,
+      r.ok ? 'info' : 'error',
+    );
     if (r.ok) setPicked(new Set());
     onChanged();
   };
@@ -132,42 +202,72 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
   return (
     <div className={css.list}>
       {searchable ? (
-        <div className={css.bar} role="search" aria-label="Find a device">
+        <div
+          className={css.bar}
+          role="search"
+          aria-label={t('settings.devices.list.filters.findAria', {
+            defaultValue: 'Find a device',
+          })}
+        >
           <TextField
             id="devices-find"
             className={css.find}
             icon="search"
             type="search"
-            placeholder="Find by name, person or address"
-            aria-label="Find by name, person or address"
+            placeholder={t('settings.devices.list.filters.findPlaceholder', {
+              defaultValue: 'Find by name, person or address',
+            })}
+            aria-label={t('settings.devices.list.filters.findPlaceholder', {
+              defaultValue: 'Find by name, person or address',
+            })}
             autoComplete="off"
             value={find.query}
             onChange={(e) => look({ query: e.target.value })}
           />
           {people.length > 1 ? (
             <Select
-              aria-label="Whose devices"
+              aria-label={t('settings.devices.list.filters.whoseAria', {
+                defaultValue: 'Whose devices',
+              })}
               value={find.person}
               onChange={(e) => look({ person: e.target.value })}
-              options={[{ value: '', label: 'Everyone' }, ...people]}
+              options={[
+                {
+                  value: '',
+                  label: t('settings.devices.list.filters.everyone', { defaultValue: 'Everyone' }),
+                },
+                ...people,
+              ]}
             />
           ) : null}
           {types.length > 1 ? (
             <Select
-              aria-label="What kind"
+              aria-label={t('settings.devices.list.filters.kindAria', {
+                defaultValue: 'What kind',
+              })}
               value={find.type}
               onChange={(e) => look({ type: e.target.value })}
-              options={[{ value: '', label: 'Every kind' }, ...types]}
+              options={[
+                {
+                  value: '',
+                  label: t('settings.devices.list.filters.everyKind', {
+                    defaultValue: 'Every kind',
+                  }),
+                },
+                ...types,
+              ]}
             />
           ) : null}
           <Select
-            aria-label="When it was used"
+            aria-label={t('settings.devices.list.filters.seenAria', {
+              defaultValue: 'When it was used',
+            })}
             value={find.seen}
             onChange={(e) => look({ seen: e.target.value as Seen })}
             options={SEEN}
           />
           <Select
-            aria-label="Order"
+            aria-label={t('settings.devices.list.filters.orderAria', { defaultValue: 'Order' })}
             value={find.sort}
             onChange={(e) => look({ sort: e.target.value as Sort })}
             options={SORTS}
@@ -176,8 +276,19 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
       ) : null}
 
       {picked.size ? (
-        <div className={css.picked} role="region" aria-label="Ticked devices">
-          <b role="status">{`${picked.size} ticked`}</b>
+        <div
+          className={css.picked}
+          role="region"
+          aria-label={t('settings.devices.list.bulk.tickedAria', {
+            defaultValue: 'Ticked devices',
+          })}
+        >
+          <b role="status">
+            {t('settings.devices.list.bulk.ticked', {
+              count: picked.size,
+              defaultValue: '{{count}} ticked',
+            })}
+          </b>
           {found.length > picked.size ? (
             <Btn
               small
@@ -189,11 +300,19 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
                 )
               }
             >
-              {narrowed(find) ? `Tick all ${found.length} found` : `Tick all ${found.length}`}
+              {narrowed(find)
+                ? t('settings.devices.list.bulk.tickAllFound', {
+                    count: found.length,
+                    defaultValue: 'Tick all {{count}} found',
+                  })
+                : t('settings.devices.list.bulk.tickAll', {
+                    count: found.length,
+                    defaultValue: 'Tick all {{count}}',
+                  })}
             </Btn>
           ) : null}
           <Btn small kind="ghost" onClick={() => setPicked(new Set())}>
-            Clear
+            {t('settings.devices.list.bulk.clear', { defaultValue: 'Clear' })}
           </Btn>
           <Btn
             small
@@ -202,33 +321,52 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
             busy={busy}
             onClick={() => void unpairPicked()}
           >
-            {`Unpair ${picked.size}`}
+            {t('settings.devices.list.bulk.unpairCount', {
+              count: picked.size,
+              defaultValue: 'Unpair {{count}}',
+            })}
           </Btn>
         </div>
       ) : (
         <div className={css.count}>
           <span role="status">
-            {narrowed(find) ? `${found.length} of ${many(devices.length)}` : many(devices.length)}
+            {narrowed(find)
+              ? t('settings.devices.list.words.filteredCount', {
+                  found: found.length,
+                  total: many(devices.length),
+                  defaultValue: '{{found}} of {{total}}',
+                })
+              : many(devices.length)}
           </span>
           {narrowed(find) ? (
             <Btn small kind="ghost" onClick={() => look({ ...EVERYTHING, sort: find.sort })}>
-              Show all
+              {t('settings.devices.list.words.showAll', { defaultValue: 'Show all' })}
             </Btn>
           ) : searchable && stale ? (
             <Btn small kind="ghost" onClick={() => look({ seen: 'stale', sort: 'unused' })}>
-              {`${stale} not used in ${STALE_DAYS} days`}
+              {t('settings.devices.list.words.staleHint', {
+                count: stale,
+                days: STALE_DAYS,
+                defaultValue: '{{count}} not used in {{days}} days',
+              })}
             </Btn>
           ) : null}
         </div>
       )}
 
       {found.length ? (
-        <div className={css.table} role="table" aria-label="Paired devices">
+        <div
+          className={css.table}
+          role="table"
+          aria-label={t('settings.devices.list.row.tableAria', { defaultValue: 'Paired devices' })}
+        >
           <div className={`${css.row} ${css.head}`} role="row">
             <span role="columnheader" className={css.tick}>
               <input
                 type="checkbox"
-                aria-label="Tick every device on this page"
+                aria-label={t('settings.devices.list.row.tickPageAria', {
+                  defaultValue: 'Tick every device on this page',
+                })}
                 checked={pageOn === pageIds.length}
                 ref={(el) => {
                   if (el) el.indeterminate = pageOn > 0 && pageOn < pageIds.length;
@@ -236,9 +374,15 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
                 onChange={(e) => tick(pageIds, e.target.checked)}
               />
             </span>
-            <span role="columnheader">Device</span>
-            <span role="columnheader">Plays as</span>
-            <span role="columnheader">Last used</span>
+            <span role="columnheader">
+              {t('settings.devices.list.row.colDevice', { defaultValue: 'Device' })}
+            </span>
+            <span role="columnheader">
+              {t('settings.devices.list.row.colPlaysAs', { defaultValue: 'Plays as' })}
+            </span>
+            <span role="columnheader">
+              {t('settings.devices.list.row.colLastUsed', { defaultValue: 'Last used' })}
+            </span>
             <span aria-hidden="true" />
           </div>
           {shown.map((d) => (
@@ -254,19 +398,33 @@ export function DeviceList({ devices, onChanged }: { devices: Device[]; onChange
           ))}
         </div>
       ) : (
-        <div className={css.none}>No paired device matches that.</div>
+        <div className={css.none}>
+          {t('settings.devices.list.empty.noMatch', {
+            defaultValue: 'No paired device matches that.',
+          })}
+        </div>
       )}
 
       {pages > 1 ? (
-        <nav className={css.pager} aria-label="Pages of devices">
+        <nav
+          className={css.pager}
+          aria-label={t('settings.devices.list.row.pagerAria', {
+            defaultValue: 'Pages of devices',
+          })}
+        >
           <Btn small disabled={at === 0} onClick={() => setPage(at - 1)}>
-            Back
+            {t('settings.devices.list.row.prev', { defaultValue: 'Back' })}
           </Btn>
           <span className={itemClass.dim} role="status">
-            {`${at * PAGE_SIZE + 1} to ${at * PAGE_SIZE + shown.length} of ${found.length}`}
+            {t('settings.devices.list.row.pageRange', {
+              from: at * PAGE_SIZE + 1,
+              to: at * PAGE_SIZE + shown.length,
+              total: found.length,
+              defaultValue: '{{from}} to {{to}} of {{total}}',
+            })}
           </span>
           <Btn small disabled={at === pages - 1} onClick={() => setPage(at + 1)}>
-            Next
+            {t('settings.devices.list.row.next', { defaultValue: 'Next' })}
           </Btn>
         </nav>
       ) : null}
@@ -289,14 +447,20 @@ function DeviceRow({
   onOpen: () => void;
   onChanged: () => void;
 }) {
-  const used = d.last_seen_at ? ago(d.last_seen_at) : 'never';
+  const { t } = useTranslation();
+  const used = d.last_seen_at
+    ? ago(d.last_seen_at)
+    : t('settings.devices.list.row.never', { defaultValue: 'never' });
   return (
     <div className={css.entry} data-device={d.id} data-open={open || undefined} role="rowgroup">
       <div className={css.row} role="row" data-ticked={ticked || undefined}>
         <span role="cell" className={css.tick}>
           <input
             type="checkbox"
-            aria-label={`Tick ${d.name}`}
+            aria-label={t('settings.devices.list.row.tickAria', {
+              name: d.name,
+              defaultValue: 'Tick {{name}}',
+            })}
             checked={ticked}
             onChange={(e) => onTick(e.target.checked)}
           />
@@ -327,7 +491,7 @@ function DeviceRow({
 }
 
 const day = (value: string | null) =>
-  parseUtc(value)?.toLocaleDateString(undefined, {
+  parseUtc(value)?.toLocaleDateString(dateLocale(), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -335,6 +499,7 @@ const day = (value: string | null) =>
 
 /** an opened line: where it connects from, a new name, and the way out */
 function DeviceMore({ d, onChanged }: { d: Device; onChanged: () => void }) {
+  const { t } = useTranslation();
   const [name, setName] = useState(d.name);
   const [saving, setSaving] = useState(false);
   const next = name.trim();
@@ -344,13 +509,24 @@ function DeviceMore({ d, onChanged }: { d: Device; onChanged: () => void }) {
     setSaving(true);
     const r = await renameDevice(d.id, next);
     setSaving(false);
-    toast(r.ok ? 'Renamed' : r.message, r.ok ? 'info' : 'error');
+    toast(
+      r.ok ? t('settings.devices.list.row.renamed', { defaultValue: 'Renamed' }) : r.message,
+      r.ok ? 'info' : 'error',
+    );
     if (r.ok) onChanged();
   };
 
   const facts: Array<[string, ReactNode]> = [];
-  if (d.last_ip) facts.push(['Last address', <span className={css.mono}>{d.last_ip}</span>]);
-  if (day(d.created_at)) facts.push(['Paired', day(d.created_at)]);
+  if (d.last_ip)
+    facts.push([
+      t('settings.devices.list.row.lastAddress', { defaultValue: 'Last address' }),
+      <span className={css.mono}>{d.last_ip}</span>,
+    ]);
+  if (day(d.created_at))
+    facts.push([
+      t('settings.devices.list.row.paired', { defaultValue: 'Paired' }),
+      day(d.created_at),
+    ]);
 
   return (
     <div className={css.more} role="row">
@@ -367,7 +543,10 @@ function DeviceMore({ d, onChanged }: { d: Device; onChanged: () => void }) {
           <TextField
             id={`devices-name-${d.id}`}
             className={css.rename}
-            aria-label={`Name for ${d.name}`}
+            aria-label={t('settings.devices.list.row.nameAria', {
+              name: d.name,
+              defaultValue: 'Name for {{name}}',
+            })}
             value={name}
             maxLength={80}
             onChange={(e) => setName(e.target.value)}
@@ -382,10 +561,10 @@ function DeviceMore({ d, onChanged }: { d: Device; onChanged: () => void }) {
             disabled={!next || next === d.name}
             onClick={() => void rename()}
           >
-            Rename
+            {t('settings.devices.list.row.rename', { defaultValue: 'Rename' })}
           </Btn>
           <Btn small kind="danger" className={css.end} onClick={() => void unpairOne(d, onChanged)}>
-            Unpair
+            {t('settings.devices.list.row.unpair', { defaultValue: 'Unpair' })}
           </Btn>
         </FieldLine>
       </div>
@@ -396,13 +575,26 @@ function DeviceMore({ d, onChanged }: { d: Device; onChanged: () => void }) {
 /** unpair one, after asking */
 export async function unpairOne(d: Device, onChanged: () => void) {
   const ok = await confirm({
-    title: `Unpair ${d.name}?`,
-    message: 'It stops working right away. To use it again, pair it with a new code.',
-    confirmText: 'Unpair',
+    title: i18nT('settings.devices.list.row.unpairTitle', {
+      name: d.name,
+      defaultValue: 'Unpair {{name}}?',
+    }),
+    message: i18nT('settings.devices.list.row.unpairMessage', {
+      defaultValue: 'It stops working right away. To use it again, pair it with a new code.',
+    }),
+    confirmText: i18nT('settings.devices.list.row.unpair', { defaultValue: 'Unpair' }),
   });
   if (!ok) return;
   const r = await revokeDevice(d.id);
-  toast(r.ok ? `${d.name} unpaired` : r.message, r.ok ? 'info' : 'error');
+  toast(
+    r.ok
+      ? i18nT('settings.devices.list.row.unpairedToast', {
+          name: d.name,
+          defaultValue: '{{name}} unpaired',
+        })
+      : r.message,
+    r.ok ? 'info' : 'error',
+  );
   onChanged();
 }
 
@@ -417,15 +609,21 @@ export function WaitingDevice({
   left: string;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <span className={`${itemClass.main} ${css.waiting}`}>
         {d.name} <span className={itemClass.dim}>{deviceWhat(d)}</span>
       </span>
       <span className={itemClass.cells}>
-        <StatusWords tone="warn">{`No profile picked yet · ${left} left`}</StatusWords>
+        <StatusWords tone="warn">
+          {t('settings.devices.list.row.waiting', {
+            left,
+            defaultValue: 'No profile picked yet · {{left}} left',
+          })}
+        </StatusWords>
         <Btn small kind="ghost" onClick={() => void unpairOne(d, onChanged)}>
-          Unpair
+          {t('settings.devices.list.row.unpair', { defaultValue: 'Unpair' })}
         </Btn>
       </span>
     </>

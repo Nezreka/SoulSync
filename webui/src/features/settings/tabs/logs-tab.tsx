@@ -9,6 +9,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { SettingsTabProps } from '../host';
@@ -43,7 +44,12 @@ const Line = memo(function Line({ text, className }: { text: string; className: 
 });
 
 export function LogsTab({ active }: SettingsTabProps) {
-  const [rows, setRows] = useState<Row[]>(() => [status('Initializing log viewer...')]);
+  const { t } = useTranslation();
+  const [rows, setRows] = useState<Row[]>(() => [
+    status(
+      t('settings.system.logs.status.initializing', { defaultValue: 'Initializing log viewer...' }),
+    ),
+  ]);
   const [count, setCount] = useState(0);
   const [level, setLevel] = useState('');
   /** the socket took the subscription: the lines are live */
@@ -103,9 +109,9 @@ export function LogsTab({ active }: SettingsTabProps) {
 
   const reload = useCallback(() => {
     stop();
-    setRows([status('Loading...')]);
+    setRows([status(t('settings.system.logs.status.loading', { defaultValue: 'Loading...' }))]);
     void start();
-  }, [start, stop]);
+  }, [start, stop, t]);
 
   // opened: start (a second start while live does nothing). left: stop
   useEffect(() => {
@@ -132,10 +138,9 @@ export function LogsTab({ active }: SettingsTabProps) {
 
   const copy = () => {
     const text = rows.map((r) => r.text).join('\n');
+    const copied = t('settings.system.logs.toast.copied', { defaultValue: 'Logs copied' });
     if (navigator.clipboard && window.isSecureContext) {
-      void navigator.clipboard
-        .writeText(text)
-        .then(() => window.showToast?.('Logs copied', 'success'));
+      void navigator.clipboard.writeText(text).then(() => window.showToast?.(copied, 'success'));
       return;
     }
     const area = document.createElement('textarea');
@@ -145,7 +150,7 @@ export function LogsTab({ active }: SettingsTabProps) {
     area.select();
     document.execCommand('copy');
     document.body.removeChild(area);
-    window.showToast?.('Logs copied', 'success');
+    window.showToast?.(copied, 'success');
   };
 
   // the help sheet's Logs view: each log, its backups, secrets removed. a
@@ -170,23 +175,28 @@ export function LogsTab({ active }: SettingsTabProps) {
 
   return (
     <Card
-      title="Live log"
-      hint="Pick a log and a level, or filter for a word. Download takes every log, secrets removed."
+      title={t('settings.system.logs.viewer.title', { defaultValue: 'Live log' })}
+      hint={t('settings.system.logs.viewer.hint', {
+        defaultValue:
+          'Pick a log and a level, or filter for a word. Download takes every log, secrets removed.',
+      })}
       actions={
         <Btn
           small
           icon="dl"
           onClick={downloadLogs}
-          title="Download every log and its backups, secrets removed"
+          title={t('settings.system.logs.viewer.downloadTitle', {
+            defaultValue: 'Download every log and its backups, secrets removed',
+          })}
         >
-          Download
+          {t('settings.system.logs.viewer.download', { defaultValue: 'Download' })}
         </Btn>
       }
     >
       <div className={s.logBar}>
         <Select
           id="log-viewer-source"
-          aria-label="Log"
+          aria-label={t('settings.system.logs.viewer.sourceAria', { defaultValue: 'Log' })}
           defaultValue="app"
           options={LOG_SOURCES.map((option) => ({ value: option.value, label: option.label }))}
           onChange={(event) => {
@@ -196,7 +206,7 @@ export function LogsTab({ active }: SettingsTabProps) {
         />
         <Segmented
           id="log-viewer-level"
-          label="Level"
+          label={t('settings.system.logs.level.title', { defaultValue: 'Level' })}
           value={level}
           itemAttr="data-level"
           options={LOG_LEVELS.map((option) => ({ value: option.level, label: option.label }))}
@@ -210,8 +220,12 @@ export function LogsTab({ active }: SettingsTabProps) {
           id="log-viewer-search"
           className={s.logSearch}
           icon="search"
-          aria-label="Filter lines"
-          placeholder="Filter lines…"
+          aria-label={t('settings.system.logs.viewer.filterAria', {
+            defaultValue: 'Filter lines',
+          })}
+          placeholder={t('settings.system.logs.viewer.filterPlaceholder', {
+            defaultValue: 'Filter lines…',
+          })}
           onChange={(event) => {
             const value = event.target.value;
             if (searchTimer.current) clearTimeout(searchTimer.current);
@@ -233,20 +247,36 @@ export function LogsTab({ active }: SettingsTabProps) {
       </div>
       <div className={s.logFoot}>
         <StatusWords id="log-viewer-live-indicator" tone={streaming ? 'ok' : 'idle'}>
-          {streaming ? 'Live' : 'Not live'}
+          {streaming
+            ? t('settings.system.logs.status.live', { defaultValue: 'Live' })
+            : t('settings.system.logs.status.notLive', { defaultValue: 'Not live' })}
         </StatusWords>
         <span className={s.logCount} id="log-viewer-line-count">
-          {count} lines
+          {t('settings.system.logs.status.lines', { count, defaultValue: '{{count}} lines' })}
         </span>
         <label className={s.logFollow} htmlFor="log-viewer-autoscroll">
           <Switch id="log-viewer-autoscroll" defaultChecked ref={autoscroll} />
-          Auto-scroll
+          {t('settings.system.logs.words.autoScroll', { defaultValue: 'Auto-scroll' })}
         </label>
-        <Btn small kind="ghost" onClick={copy} title="Copy the lines shown">
-          Copy
+        <Btn
+          small
+          kind="ghost"
+          onClick={copy}
+          title={t('settings.system.logs.words.copyTitle', {
+            defaultValue: 'Copy the lines shown',
+          })}
+        >
+          {t('settings.system.logs.words.copy', { defaultValue: 'Copy' })}
         </Btn>
-        <Btn small kind="ghost" onClick={clear} title="Clear the lines shown">
-          Clear
+        <Btn
+          small
+          kind="ghost"
+          onClick={clear}
+          title={t('settings.system.logs.words.clearTitle', {
+            defaultValue: 'Clear the lines shown',
+          })}
+        >
+          {t('settings.system.logs.words.clear', { defaultValue: 'Clear' })}
         </Btn>
       </div>
     </Card>

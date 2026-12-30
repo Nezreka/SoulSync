@@ -1,0 +1,968 @@
+{
+  "settings": {
+    "system": {
+      "activity": {
+        "card": {
+          "geoHelp": "Looks up the city of a remote address at plex.tv with your Plex token, the way Tautulli does, and remembers it for 30 days. Home addresses are never looked up. Off keeps every address on this server.",
+          "geoLabel": "Show where remote viewers are",
+          "nowPlayingHint": "What the drawer measures and shows"
+        },
+        "error": {
+          "clearFailed": "Couldn't clear the play log.",
+          "loadFailed": "Server Activity's settings did not load. Open this page again to try once more.",
+          "saveFailed": "Couldn't save that."
+        },
+        "plays": {
+          "clearAction": "Clear play log",
+          "clearHelp": "Every finished play goes; History and Stats start again from now.",
+          "clearLabel": "Clear the play log",
+          "confirmAction": "Clear play log",
+          "confirmCancel": "Keep it",
+          "confirmMessage": "Every finished play goes, and History and Stats start again from now. Streams playing right now carry on. Plex's own history is not imported again.",
+          "confirmTitle": "Clear the play log?"
+        },
+        "presets": {
+          "add": "Add",
+          "empty": "No messages yet.",
+          "max": "That's the most it keeps ({{max}}).",
+          "newAria": "A new stop message",
+          "placeholder": "Add a message",
+          "remove": "Remove",
+          "removeAria": "Remove \"{{preset}}\"",
+          "sectionHint": "Ready-made messages the Stop sheet offers. The viewer sees the one you pick when their stream ends.",
+          "sectionTitle": "Stop messages"
+        },
+        "retention": {
+          "days": "{{count}} days",
+          "help": "It is small, so forever is the default. Older plays are removed once an hour.",
+          "label": "Keep plays for",
+          "sectionHint": "SoulSync's own history, which History and Stats read",
+          "sectionTitle": "Play log"
+        },
+        "retentionChoices": {
+          "days30": "30 days",
+          "days90": "90 days",
+          "forever": "Forever",
+          "months6": "6 months",
+          "year1": "1 year",
+          "years2": "2 years"
+        },
+        "toast": {
+          "cleared_one": "Cleared {{formatted}} play from the log.",
+          "cleared_other": "Cleared {{formatted}} plays from the log."
+        },
+        "upload": {
+          "help": "Your internet upload. Now playing shows remote streams as a share of it, so you see when people away from home are close to the limit. Leave it empty for no bar.",
+          "label": "Upload speed",
+          "notSet": "Not set",
+          "unit": "Mbps"
+        }
+      },
+      "api": {
+        "compat": {
+          "loading": "Loading…",
+          "needsApproval": " (needs approval)",
+          "profileFallback": "Profile {{id}}"
+        },
+        "keys": {
+          "ariaList": "API keys",
+          "emptyNone": "No API keys configured.",
+          "emptyYet": "No API keys yet. Make one below.",
+          "generateFailed": "Failed to generate API key",
+          "generated": "API key generated. Copy it now.",
+          "hintLead": "For the ",
+          "hintRest": " endpoints. A key is shown once, when it is made.",
+          "lastUsed": " · last used {{date}}",
+          "loading": "Loading…",
+          "made": "made",
+          "neverUsed": " · never used",
+          "revoke": "Revoke",
+          "revokeAria": "Revoke {{name}}",
+          "revokeCancel": "Keep it",
+          "revokeFailed": "Failed to revoke key",
+          "revokeMessage": "Any app using this key stops working at once. This cannot be undone.",
+          "revokeTitle": "Revoke {{name}}?",
+          "revoked": "API key revoked",
+          "scopeAdmin": "Admin",
+          "scopeRead": "Read-only",
+          "thisKey": "this key",
+          "unknownDate": "on an unknown date",
+          "unnamed": "Unnamed"
+        },
+        "lidarr": {
+          "adminStrong": "Admin",
+          "help": "Lets request apps that only talk to Lidarr (Singarr, MusicSeerr 1.x) use SoulSync instead.",
+          "label": "Answer as Lidarr at /lidarr",
+          "moreLead": "In the app, set the Lidarr URL to ",
+          "moreMid": " and paste an ",
+          "moreTail": " API key from above. Albums it asks for go on the wishlist of the profile below.",
+          "profileHelp": "Pick a profile without download rights and every request waits for approval on the Requests page first.",
+          "profileLabel": "Requests go to profile",
+          "title": "Lidarr compatible API"
+        },
+        "mcp": {
+          "deleteHelp": "Off, no MCP tool can remove a file from your library.",
+          "deleteLabel": "Let them delete files",
+          "deleteMore": "On, an admin key can delete one wrong file at a time, and let fixes, jobs and automations remove files. The app is told to show you the file and ask first. Deleted files go to the deleted-files folder and can be put back. Only this page can change it, an AI can't.",
+          "help": "Lets Claude and other AI apps search, download and look after your library through SoulSync.",
+          "label": "Answer MCP requests at /mcp",
+          "moreLead": "Add ",
+          "moreMid": " as an MCP server and send an API key from above as a Bearer token. A read-only key can look but not change anything. An admin key can change settings too. Keys and passwords are never reachable.",
+          "title": "MCP for AI clients"
+        },
+        "members": {
+          "help": "A member's key acts as them and never does more than their profile can.",
+          "hint": "Anyone can have keys that act as their own profile, from My Account. Admins always can.",
+          "label": "Let members make their own API keys",
+          "more": "Off by default. A key keeps working after someone signs out, until it or the profile is turned off, so only turn this on if your members should have one.",
+          "title": "Keys people make for themselves"
+        },
+        "newKey": {
+          "access": "Access",
+          "copyNow": "Copy this key now.",
+          "generate": "Generate key",
+          "hint": "Name it after what will use it, so you know which one to revoke.",
+          "label": "Label",
+          "notShownAgain": " It is not shown again.",
+          "placeholder": "Like Discord bot or Home Assistant",
+          "title": "New API key"
+        },
+        "request": {
+          "hint": "Start a music download from another tool (a Discord bot, Home Assistant, curl) with any key above.",
+          "noteLead": "It returns a ",
+          "noteMid": " to poll. Add ",
+          "noteMid2": " to get the result posted to a webhook when it is done. It also starts any",
+          "noteTail": " automations.",
+          "title": "Request endpoint",
+          "webhookStrong": "Webhook Received"
+        },
+        "scope": {
+          "adminHelp": "Can change settings and do everything else. The Lidarr and Seerr APIs need one.",
+          "readHelp": "Can fetch library and status data, for dashboards. It cannot change anything or read settings, keys or profiles."
+        },
+        "seerr": {
+          "actAsLabel": "Jellyfin users with no profile act as",
+          "adminStrong": "Admin",
+          "help": "Lets apps built for Seerr (Jellyseerr, Overseerr), like Litefin's Jellyfin plugin, find and request movies and shows through SoulSync's video side.",
+          "label": "Answer as Seerr at /seerr",
+          "moreLead": "In the app, set the Seerr URL to ",
+          "moreMid": " and paste an ",
+          "moreTail": " API key from above. Each Jellyfin user requests as the profile linked to their Jellyfin account, or the profile with the same name, and gets what that profile allows: movies and shows separately, Download right away or Ask first, its rating limit, request limit and quality.",
+          "refuseHelpOff": "Off: anyone without a profile browses and requests as the profile below, with its permissions.",
+          "refuseHelpOn": "A Jellyfin user that isn't linked to a profile can't browse or request until you link their account or give a profile the same name.",
+          "refuseLabel": "Refuse Jellyfin users with no profile",
+          "title": "Seerr compatible API"
+        }
+      },
+      "backups": {
+        "card": {
+          "checkNow": "Check now",
+          "companionHint": "{{about}} Backed up with every music backup ({{size}}).",
+          "compressHelp": "Every music backup but the newest is compressed once it has passed its check, to about a sixth of its size. The newest stays as it is, ready to restore at once. Restoring an older one unpacks it beside the database first, so that needs room for a full copy. Compressing a large database takes a while and runs in the background.",
+          "compressLabel": "Compress older music backups",
+          "databaseHealthTitle": "Database health",
+          "folderHelp": "New backups go here, for example another drive. Empty keeps them beside each database. Backups already made stay where they are and can still be restored.",
+          "folderHelpBeside": "New backups go here, for example another drive. Empty keeps them beside each database ({{beside}}). Backups already made stay where they are and can still be restored.",
+          "folderLabel": "Backup folder",
+          "folderPlaceholder": "Beside each database",
+          "healthDamagedHint": "Your music database is damaged. Backups have stopped, because a backup never copies damage.",
+          "healthOkHint": "Every backup checks the database first. You can check it now too.",
+          "keepHelp": "Manual and scheduled backups both keep this many. The oldest go first, never the newest healthy one.",
+          "keepLabel": "Backups kept of each database",
+          "keepTitle": "Keeping backups"
+        },
+        "confirm": {
+          "deleteBackupMessage": "Delete the backup from {{stamp}}?",
+          "deleteBackupTitle": "Delete backup",
+          "differentVersionMessage": "{{error}}\n\nRestore it anyway?",
+          "differentVersionTitle": "A different version",
+          "repairMessage": "The damaged files are kept first, in a folder of their own beside the database. Then a repaired copy is made, checked, and swapped in. This can take a few minutes on a large library, and SoulSync is busy while it runs.",
+          "repairText": "Repair",
+          "repairTitle": "Repair the music database",
+          "restoreAnyway": "Restore anyway"
+        },
+        "database": {
+          "alwaysKept": "{{label}} (always kept)",
+          "checkedHoursAgo": "Checked {{count}} h ago",
+          "checkedJustNow": "Checked just now",
+          "checkedMinsAgo": "Checked {{count}} min ago",
+          "checkedOn": "Checked {{date}}",
+          "checking": "Checking…",
+          "compressed": " · compressed",
+          "compressedUnpacked": " · compressed, {{size}} MB to restore",
+          "damaged": "Damaged",
+          "download": "Download",
+          "healthy": "Healthy",
+          "keptIn": " The damaged files are kept in {{kept}}.",
+          "newestHealthy": " The newest healthy backup can be restored instead.",
+          "noHealthy": " There is no healthy backup to restore.",
+          "notChecked": "Not checked yet",
+          "repairedKept": "The damaged files are kept in {{kept}}. Restart SoulSync to finish.",
+          "sizeMb": "{{size}} MB",
+          "unknownError": "unknown error",
+          "versionTag": " · v{{version}}"
+        },
+        "empty": {
+          "noBackups": "No backups yet.",
+          "noBackupsFirst": "No backups yet. The next music backup makes the first one."
+        },
+        "error": {
+          "notSaved": "Not saved"
+        },
+        "keys": {
+          "download": "Download the key",
+          "hint": "Every login and API key saved in Settings is encrypted with this key. A backup restored on another computer needs it, or those have to be entered again.",
+          "keepHelp": "A copy is also kept beside the database with every music backup.",
+          "keepLabel": "Keep a copy with your backups",
+          "noKey": "There is no key yet. It is made the first time a credential is saved.",
+          "note": "Treat it like a password: anyone with the key and a backup can read the credentials in it.",
+          "title": "Encryption key"
+        },
+        "page": {
+          "backUpNow": "Back up now",
+          "exportImport": "Export or import settings",
+          "moveSettings": "Move your settings",
+          "moveSettingsHelp": "Copy or save them here, or bring in a file from another install.",
+          "musicHint": "The library, playlists, wishlist, listening history and every setting. The newest {{count}} are kept.",
+          "musicTitle": "Music",
+          "settingsOnlyHint": "Every setting of every side as one JSON file, to set up a new install the same way. It has no library, playlists or history in it.",
+          "settingsOnlyTitle": "Settings only",
+          "videoHint": "Movies, shows, the video wishlist and download history. A restore is applied the next time SoulSync starts.",
+          "videoStaged": "A restore is staged and will be applied at the next start.",
+          "videoTitle": "Video"
+        },
+        "restore": {
+          "action": "Restore",
+          "cancelStaged": "Cancel it",
+          "companionMessage": "Put it back to {{stamp}}?\n\nA copy of the database as it is now is kept first.",
+          "companionTitle": "Restore the {{label}} database",
+          "companionToast": "{{label}} database restored",
+          "musicMessage": "Put the music database back to {{stamp}}?\n\nThe backup is checked first, and a copy of the database as it is now is kept before anything is replaced.",
+          "musicTitle": "Restore the music database",
+          "restoredToast": "Restored. Restart SoulSync to finish.",
+          "stampButton": "Restore {{stamp}}",
+          "videoMessage": "Put the video database back to {{stamp}}?\n\nIt is swapped in the next time SoulSync starts, and the database as it is now is kept.",
+          "videoStageConfirm": "Stage restore",
+          "videoStagedToast": "Staged. Restart SoulSync to apply it.",
+          "videoTitle": "Restore the video database"
+        },
+        "toast": {
+          "backedUp": "Backed up ({{size}} MB)",
+          "backupFailed": "Backup failed: {{error}}",
+          "didNotGoThrough": "That did not go through. Try again in a moment.",
+          "healthy": "Your database is healthy. Nothing to repair.",
+          "notDeleted": "Not deleted: {{error}}",
+          "notRestored": "Not restored: {{error}}",
+          "notStaged": "Not staged: {{error}}",
+          "repairFailed": "Not repaired: {{error}}",
+          "repairNoAnswer": "The repair did not answer. Check the logs, then try again.",
+          "repaired": "Database repaired. Restart SoulSync to finish.",
+          "videoBackedUp": "Video database backed up"
+        }
+      },
+      "developer": {
+        "error": {
+          "activateFailed": "Failed to activate dev mode",
+          "invalidPassword": "Invalid password"
+        },
+        "mode": {
+          "activateButton": "Activate",
+          "active": "Active",
+          "hint": "For SoulSync's maintainers: the advanced log viewer and the Hydrabase tools.",
+          "inactive": "Inactive",
+          "passwordLabel": "Password",
+          "passwordPlaceholder": "Developer password"
+        },
+        "preview": {
+          "ariaHoliday": "Holiday",
+          "ariaPretendDate": "Pretend date",
+          "ariaPretendEnv": "Pretend environment",
+          "ariaStartAt": "Start at",
+          "hint": "See a screen as it would look another day, or on first run. Nothing here is saved.",
+          "openButton": "Open preview",
+          "optAccount": "Your account",
+          "optEnvBare": "Pretend bare metal",
+          "optEnvDocker": "Pretend Docker",
+          "optEnvEmpty": "Pretend nothing found",
+          "optEnvReal": "Detect for real",
+          "optFolders": "Folders",
+          "optHolidayByDate": "Holiday by date",
+          "optLibrary": "Make it yours",
+          "optLiveWeather": "Live weather",
+          "optMetadata": "Metadata and accounts",
+          "optNoHoliday": "No holiday",
+          "optPurpose": "What it's for",
+          "optReady": "Ready",
+          "optServer": "Media server",
+          "optSources": "Download sources",
+          "optStartWelcome": "Start at Welcome",
+          "optVideo": "Movies and TV",
+          "resetButton": "Back to live",
+          "setupHelp": "Runs the real first-run setup over the app, and throws everything away when you close it.",
+          "setupLabel": "Setup preview",
+          "setupMore": "Settings, the profile, follows and sign-ins stay in the preview. Connection checks still talk to the real services, read only. A Preview tag stays in the corner the whole time.",
+          "title": "Preview tools",
+          "weatherHelp": "Shows any sky or holiday in the sidebar so you can check how it looks. Only this browser tab sees it.",
+          "weatherLabel": "Weather preview",
+          "weatherMore": "The weather line reads Preview while it's on. The date pretends it's another day, which sets the season and the holiday."
+        },
+        "toast": {
+          "activated": "Dev mode activated"
+        }
+      },
+      "general": {
+        "database": {
+          "title": "Database updates",
+          "workersHelp": "Parallel threads for database updates. More is faster and puts more load on the server.",
+          "workersLabel": "Concurrent workers"
+        },
+        "logLevelChanged": "Log level changed to {{level}}",
+        "logLevelFailed": "Failed to change log level",
+        "logLevelFailedWhy": "Failed to change log level: {{error}}",
+        "logging": {
+          "fileHelp": "Where the app log is written. The Logs pill shows it live.",
+          "fileLabel": "Log file",
+          "levelHelp": "Writes {{shows}}. Applies at once, no restart.",
+          "levelLabel": "Log level",
+          "levelUnknown": "what it is set to",
+          "title": "Logging"
+        },
+        "saving": {
+          "autosaveHelp": "Off: your changes wait for the save button at the top of the page, and leaving Settings drops them.",
+          "autosaveLabel": "Save settings as I change them",
+          "autosaveMore": "Test and Connect buttons still save first, and video-only settings always save on change.",
+          "title": "Saving"
+        }
+      },
+      "level": {
+        "debug": "Debug",
+        "debugShows": "every detail, for chasing a problem",
+        "error": "Error",
+        "errorShows": "errors only",
+        "info": "Info",
+        "infoShows": "what SoulSync does and every problem",
+        "warning": "Warning",
+        "warningShows": "warnings and errors only"
+      },
+      "logs": {
+        "level": {
+          "all": "All",
+          "debug": "Debug",
+          "error": "Error",
+          "info": "Info",
+          "title": "Level",
+          "warn": "Warn"
+        },
+        "status": {
+          "initializing": "Initializing log viewer...",
+          "lines": "{{count}} lines",
+          "live": "Live",
+          "loading": "Loading...",
+          "notLive": "Not live"
+        },
+        "toast": {
+          "copied": "Logs copied"
+        },
+        "viewer": {
+          "download": "Download",
+          "downloadTitle": "Download every log and its backups, secrets removed",
+          "filterAria": "Filter lines",
+          "filterPlaceholder": "Filter lines…",
+          "hint": "Pick a log and a level, or filter for a word. Download takes every log, secrets removed.",
+          "sourceAria": "Log",
+          "title": "Live log"
+        },
+        "words": {
+          "autoScroll": "Auto-scroll",
+          "clear": "Clear",
+          "clearTitle": "Clear the lines shown",
+          "copy": "Copy",
+          "copyTitle": "Copy the lines shown"
+        }
+      },
+      "maintenance": {
+        "cache": {
+          "clearButton": "Clear cache",
+          "clearDone_one": "Cleared {{count}} cached image.",
+          "clearDone_other": "Cleared {{count}} cached images.",
+          "clearFailed": "Could not clear the cache.",
+          "clearFailedWhy": "Could not clear the cache: {{error}}",
+          "clearHelp": "Every cached image goes. Pages are slower the first time they open again.",
+          "clearLabel": "Clear the cache",
+          "clearMessage": "Every cached cover and poster is removed. Nothing is lost for good: images download again as pages need them, so the only cost is a slower first load.",
+          "clearTitle": "Clear the artwork cache?",
+          "clearing": "Clearing…",
+          "diskLabel": "Disk used",
+          "entriesLabel": "Cached images",
+          "entriesWaiting": "{{entries}} ({{waiting}} waiting)",
+          "hint": "Local copies of covers and posters. Nothing in it is irreplaceable: an image downloads again when a page needs it.",
+          "limitHelp": "The art used longest ago goes once the cache passes this size. 0 means no limit.",
+          "limitLabel": "Size limit",
+          "pruneDone_one": "Removed {{count}} cached image.",
+          "pruneDone_other": "Removed {{count}} cached images.",
+          "pruneNothing": "Nothing to reclaim: the cache is already within its limits.",
+          "reclaimButton": "Reclaim space",
+          "reclaimFailed": "Could not reclaim space.",
+          "reclaimFailedWhy": "Could not reclaim space: {{error}}",
+          "reclaimHelp": "Removes expired art and anything over the size limit, as the regular cleanup does.",
+          "reclaimLabel": "Reclaim space now",
+          "reclaiming": "Reclaiming…",
+          "sizeGb": "{{size}} GB",
+          "sizeMb": "{{size}} MB",
+          "sizeNoLimit": "{{used}} (no limit)",
+          "sizeOf": "{{used}} of {{total}}",
+          "thumbsHelp": "Resizes art on the server so a grid of tiles doesn't pull full-size originals.",
+          "thumbsLabel": "Serve resized thumbnails",
+          "thumbsMore": "Off by default. The big win on large libraries, at the cost of some CPU the first time each image is seen. Everything else about the cache is unchanged.",
+          "unitMb": "MB"
+        },
+        "danger": {
+          "alreadyOn": "Already on",
+          "clearCancel": "Keep them",
+          "clearConfirm": "Delete them",
+          "clearMessage": "Every file in the quarantine folder is deleted: the downloads that failed their checks. This cannot be undone.",
+          "clearQuarantineHelp": "Deletes every file in the quarantine folder: the downloads that failed AcoustID or another check. This cannot be undone.",
+          "clearQuarantineLabel": "Clear quarantine",
+          "clearTitle": "Clear quarantine?",
+          "compactButton": "Compact database",
+          "compactConfirm": "Compact",
+          "compactHelp": "Rewrites the whole file to give its free space back to the disk. Back up first: it needs up to twice the size of the database free next to it and locks it while it runs.",
+          "compactLabel": "Compact the database",
+          "compactMessage": "It rewrites the whole file. Back up first. It needs up to twice the size of the database free next to it, and the database is locked while it runs, which on a very large library can be a long time.",
+          "compactMessageNoRoom": "It rewrites the whole file. Back up first. It needs up to twice the size of the database free next to it, and the database is locked while it runs, which on a very large library can be a long time. There is not enough free disk space next to the database right now, so it will likely fail.",
+          "compactTitle": "Compact the database?",
+          "compacted": "Database compacted in {{seconds}}s, saved {{saved}}",
+          "compacting": "Compacting the database: this may take a while…",
+          "compactingButton": "Compacting…",
+          "doneSaved": "Done in {{seconds}}s. Saved {{saved}}.",
+          "hint": "These lock the database while they run, or delete files. Each asks first.",
+          "incrementalConfirm": "Turn it on",
+          "incrementalLabel": "Incremental vacuum",
+          "incrementalMessage": "It needs one full compact to switch on, which locks the database and can take over a minute on a large one. After that, freed space goes back to the disk in small batches on its own.",
+          "incrementalMore": "Switching it on needs one full compact, which locks the database while it runs.",
+          "incrementalOffHelp": "From then on, freed space goes back to the disk in small batches.",
+          "incrementalOnHelp": "On: freed space goes back to the disk in small batches on its own.",
+          "incrementalTitle": "Turn on incremental vacuum?",
+          "noRoomNote": "There is not enough free disk space next to the database to compact it right now.",
+          "notNow": "Not now",
+          "statusOn": "On",
+          "title": "Danger zone",
+          "turnOnButton": "Turn on",
+          "turnedOn": "Turned on in {{seconds}}s, saved {{saved}}",
+          "turningOn": "Turning on incremental vacuum: this may take a while…",
+          "turningOnButton": "Turning on…"
+        },
+        "db": {
+          "aboutRows": "about {{rows}} rows",
+          "autoVacuumLabel": "Auto-vacuum",
+          "biggestButton": "Show biggest tables",
+          "biggestHelp": "Estimated from row counts at once, then measured on the server, which reads the whole file.",
+          "biggestLabel": "Biggest tables",
+          "doneText": "Done in {{seconds}}s. {{rows}} old cache and log rows removed, search indexes merged, write-ahead log now {{wal}}.",
+          "freeHelp": "What a compact would give back to the disk.",
+          "freeLabel": "Free space inside it",
+          "freeNone": "None, fully compacted",
+          "freeValue": "{{size}} ({{pages}} pages)",
+          "hint": "SoulSync's own file: your library, history and settings.",
+          "measureFailed": "Measuring failed: {{error}}",
+          "measuringButton": "Measuring…",
+          "noteEstimates": "Estimates from row counts, biggest first.",
+          "noteMeasured": "Measured sizes, biggest first.",
+          "noteMeasuring": "Measuring every table, this reads the whole file…",
+          "sizeGb": "{{size}} GB",
+          "sizeLabel": "Size",
+          "sizeMb": "{{size}} MB",
+          "tidyHelp": "Safe any time: drops old rows from caches and logs that keep their own retention (never listening history or library data), merges the search indexes and folds the write-ahead log back in.",
+          "tidyLabel": "Tidy up",
+          "tidyMore": "It also runs on its own with Cache Maintenance.",
+          "tidying": "Tidying up the database…",
+          "tidyingButton": "Tidying up…",
+          "title": "Database",
+          "walHelp": "Recent writes waiting to be folded into the file. Tidy up folds them in.",
+          "walLabel": "Write-ahead log",
+          "walUnknown": "Unknown"
+        },
+        "error": {
+          "clearFailed": "Failed to clear quarantine",
+          "clearWhy": "Failed to clear quarantine: {{error}}",
+          "failedWhy": "Failed: {{error}}",
+          "tidyFailedWhy": "Tidy up failed: {{error}}",
+          "unknown": "Unknown error",
+          "vacuumFailedWhy": "Vacuum failed: {{error}}"
+        },
+        "note": {
+          "loading": "Loading…"
+        },
+        "toast": {
+          "clearLoading": "Clearing quarantine folder...",
+          "dbTidied": "Database tidied up",
+          "quarantineCleared": "Quarantine cleared"
+        }
+      },
+      "page": {
+        "onlyAdmin": "Only an admin can change Server Activity."
+      },
+      "readmeabook": {
+        "alreadyUnderProfile": "Their requests are already under their profile",
+        "automatic": "Automatic ({{profile}})",
+        "checkFailed": "Couldn't check their requests",
+        "checkLabel": "Check the connection",
+        "connected": "Connected to ReadMeABook",
+        "fileAsLabel": "File them as",
+        "filedElsewhere": "{{count}} filed under another profile",
+        "fillHelp": "People keep requesting audiobooks in ReadMeABook and SoulSync finds, downloads and imports them.",
+        "fillLabel": "Fill audiobook requests made in ReadMeABook",
+        "fillMore": "SoulSync reads ReadMeABook's requests every minute and files each one as the person's profile would ask here: on the wishlist when the profile gets books right away, as a request for you when it asks first. ReadMeABook marks the request available itself when its library scan finds the book. In ReadMeABook, remove its indexers and download client and turn off auto approve, or both apps download the book. SoulSync never approves anything in ReadMeABook.",
+        "held": "{{count}} held",
+        "intervalLabel": "Check every (seconds)",
+        "lastTestLabel": "Last test",
+        "lately": "Lately:",
+        "leftAsIs": "left as it is",
+        "mapFailed": "Couldn't map them",
+        "mapFailedWhy": "Couldn't map them: {{error}}",
+        "mappedToast": "{{name}} now ask as that profile. Held requests are filed on the next check.",
+        "matchedMapped": "mapped by you",
+        "matchedName": "matched by name",
+        "matchedPlex": "matched by Plex account",
+        "moveConfirm": "Move them",
+        "moveEarlier": "Move earlier requests",
+        "moveFailed": "Couldn't move them",
+        "moveFailedWhy": "Couldn't move them: {{error}}",
+        "moveMessage": "Filed again under their profile, by its own rules. {{lines}}.",
+        "moveTitle": "Move {{name}} requests?",
+        "moved": "Moved to their profile",
+        "needsApproval": " (needs approval)",
+        "notMapped": "Not mapped",
+        "notMatched": "not matched to a profile",
+        "nothingToMove": "Nothing to move: {{list}}",
+        "optHold": "Hold it until I map them",
+        "optProfile": "File it as a profile I pick",
+        "outcomeCancelled": "cancelled in ReadMeABook",
+        "outcomeFailed": "couldn't be saved",
+        "outcomeHeld": "held until you map who asked",
+        "outcomeNoAsin": "no Audible ASIN",
+        "outcomeOwned": "already in the library",
+        "outcomeRefused": "that profile can't get audiobooks",
+        "outcomeRequested": "asked for, waiting for an admin",
+        "outcomeWishlisted": "on the wishlist",
+        "pickProfile": "Pick a profile",
+        "profileFallback": "Profile {{id}}",
+        "staleDaysLabel": "Searching for at least (days)",
+        "takeSearchingHelp": "Off: a request ReadMeABook is searching for is left to it. On: one that has sat searching a while is taken too, for when ReadMeABook has no indexers left.",
+        "takeSearchingLabel": "Take requests stuck searching",
+        "testButton": "Test",
+        "testFailed": "Could not test it: {{error}}",
+        "their": "Their",
+        "theirLower": "their",
+        "they": "They",
+        "tokenHelp": "In ReadMeABook: Settings, API tokens. An admin's token, it starts with rmab_.",
+        "tokenLabel": "API token",
+        "unmappedToast": "{{name}} mapping is off",
+        "unmatchedHelp": "Someone ReadMeABook names is matched by your mapping below, their Plex account, then their name when only one profile has it. Anyone else is held until you map them, or filed as a profile you pick, with that profile's permissions.",
+        "unmatchedLabel": "Someone SoulSync can't match",
+        "unreachable": "Could not reach ReadMeABook",
+        "urlLabel": "ReadMeABook URL"
+      },
+      "security": {
+        "error": {
+          "connection": "Connection error"
+        },
+        "groups": {
+          "add": "Add a group",
+          "group": "Group",
+          "remove": "Remove",
+          "template": "Template"
+        },
+        "message": {
+          "openNote": "Anyone who can reach SoulSync can use it: there is no PIN and no sign-in. Turn on one of them below."
+        },
+        "oidc": {
+          "adminAccountHelp": "Connect it to sign in as the admin with OIDC.",
+          "adminAccountLabel": "Your admin account",
+          "adminGroupsHelp": "Comma separated, exactly as the groups claim says them.",
+          "adminGroupsLabel": "Admin groups",
+          "adminGroupsToggleHelp": "Off: nobody becomes an admin from the provider. On: someone in an admin group is made an admin when they sign in.",
+          "adminGroupsToggleLabel": "Admins by group",
+          "adminGroupsToggleMore": "Checked at every sign-in, so someone added to the group later becomes an admin the next time they sign in. Whoever manages the group at your provider can make admins here. Leaving the group doesn't remove admin: do that in People.",
+          "autoCreateHelp": "Off: only accounts already connected to a profile can sign in.",
+          "autoCreateLabel": "Let new OIDC users sign up",
+          "buttonLabelHelp": "What the sign-in button says.",
+          "buttonLabelLabel": "Button label",
+          "buttonLabelPlaceholder": "Sign in with OIDC",
+          "callbackHelp": "Create a client at your provider with this address.",
+          "callbackLabel": "Callback URL",
+          "callbackOverrideHelp": "Only if your reverse proxy doesn't pass the public address through.",
+          "callbackOverrideLabel": "Callback URL override",
+          "callbackWarn": "SoulSync sees this connection as plain http, so that's the callback it sends your provider. Turn on Behind a reverse proxy below and restart, have your proxy send X-Forwarded-Proto, or set the callback URL override to your https address.",
+          "clientIdLabel": "Client ID",
+          "clientSecretLabel": "Client secret",
+          "connectAdmin": "Connect my admin account",
+          "groupsClaimLabel": "Groups claim",
+          "help": "A sign-in button for your own identity provider: Pocket ID, Authentik, Authelia, Keycloak or any other OpenID Connect provider.",
+          "iconUrlHelp": "Your provider's logo on the sign-in card in My Account, https only. Empty shows a plain key.",
+          "iconUrlLabel": "Icon URL",
+          "issuerLabel": "Issuer URL",
+          "label": "Sign in with OIDC",
+          "logoutAtProviderHelp": "Signing out of SoulSync also ends your session at the provider, so the sign-in button doesn't let you straight back in.",
+          "logoutAtProviderLabel": "Sign out at the provider too",
+          "logoutReturnHelp": "Some providers want this registered as a post-logout redirect URI.",
+          "logoutReturnLabel": "Sign-out return address",
+          "more": "SoulSync never sees passwords. Accounts are matched by the provider's account id, never by email, and nobody becomes an admin from a provider claim unless you turn on Admins by group: to sign in as the admin, save these settings, then connect your own account below. New OIDC profiles start as the template below.",
+          "moreNames": "icon, required group, groups claim, scopes, callback override, admin groups, sign-out",
+          "onlyHelp": "Turns off every other way to sign in. Needs sign-in on, and you signed in with OIDC yourself.",
+          "onlyLabel": "OIDC only",
+          "onlyMoreLead": "Password sign-in, the recovery question, Sign in with Plex and switching profiles with a password stop working, and anyone signed in some other way is signed out. Invites send people to your provider instead of asking for a password. Every profile needs an OIDC connection first. Passwords are kept and work again if you turn this off. If the provider is ever down, set ",
+          "onlyMoreTail": " on the container and restart, then sign in with the admin password.",
+          "publicClientHelp": "For a public client at your provider. SoulSync then relies on PKCE alone, so it only works with a provider that supports S256.",
+          "publicClientLabel": "No client secret",
+          "requiredGroupHelp": "Only accounts in one of these groups get in (separate several with commas, case doesn't matter). Empty lets every account at the provider sign in.",
+          "requiredGroupLabel": "Required group",
+          "scopesHelp": "Add the scope your provider needs to send groups, if you set a required group.",
+          "scopesLabel": "Scopes",
+          "scopesMoreLead": "Pocket ID: ",
+          "scopesMoreMid": ". Add ",
+          "scopesMoreTail": " on Authentik or Authelia so signing someone out there signs them out here too."
+        },
+        "origins": {
+          "errorMalformed_one": "\"{{origin}}\" is not a full address like https://soulsync.example.com, so it is ignored.",
+          "errorMalformed_other": "{{count}} entries are not a full address like https://soulsync.example.com, so they are ignored.",
+          "help": "Addresses allowed to open live-update connections, one per line or comma-separated. Empty is same-origin only, the safe default.",
+          "label": "Allowed WebSocket origins",
+          "moreLead": "A full address with no trailing slash. Add your public domain if live updates fail behind a proxy. ",
+          "moreTail": " on its own line allows any origin, which is not safe.",
+          "toastMalformed_one": "Allowed Origins: {{count}} entry looks malformed (need full URL like https://soulsync.example.com, no trailing slash). Saving anyway — they'll be ignored.",
+          "toastMalformed_other": "Allowed Origins: {{count}} entries look malformed (need full URL like https://soulsync.example.com, no trailing slash). Saving anyway — they'll be ignored."
+        },
+        "password": {
+          "adminLabel": "Admin password",
+          "confirmAria": "Confirm password",
+          "confirmPlaceholder": "Confirm password",
+          "confirmPlaceholderSet": "Confirm new password",
+          "errorMismatch": "Passwords do not match",
+          "errorShort": "Password must be at least 6 characters",
+          "helpSet": "A password is set. Type a new one to change it.",
+          "helpUnset": "At least 6 characters. Sign-in can be turned on once it is set.",
+          "placeholderSet": "New password",
+          "placeholderUnset": "Password, 6 or more",
+          "saveButton": "Save password",
+          "saveFailed": "Failed to save password",
+          "saved": "Admin login password saved",
+          "statusSet": "Set"
+        },
+        "pin": {
+          "cardHint": "One shared PIN for the whole app. Simple, and fine on a home network.",
+          "cardTitle": "Lock with a PIN",
+          "changeButton": "Change PIN",
+          "confirm": "Confirm PIN",
+          "errorDigits": "Use digits only",
+          "errorMax": "Use 20 digits at most",
+          "errorMin": "Use at least 4 digits",
+          "errorMismatch": "PINs do not match",
+          "help": "4 to 20 digits. Set it before you turn the lock on.",
+          "label": "Admin PIN",
+          "newLabel": "New admin PIN",
+          "placeholder": "4 to 20 digits",
+          "requireHelp": "A lock screen on every page load, checked against the admin PIN.",
+          "requireHelpLocked": "Set a PIN below first.",
+          "requireLabel": "Require the PIN to open SoulSync",
+          "requireMore": "Closing the tab asks again.",
+          "saveButton": "Save PIN",
+          "saveFailed": "Failed to save PIN",
+          "saved": "PIN saved! You can now enable the lock screen."
+        },
+        "plex": {
+          "autoCreateHelp": "Off: only people who already have a Plex profile here can sign in.",
+          "autoCreateLabel": "Let new Plex users sign up",
+          "help": "Adds a Sign in with Plex button. Anyone with access to your Plex server signs in with their Plex account.",
+          "label": "Sign in with Plex",
+          "more": "SoulSync never sees their password, and their playlists sync to their own Plex account. The server's owner signs in as the admin. New Plex profiles start as the template below. Needs Plex as a media server and internet access to plex.tv."
+        },
+        "proxy": {
+          "adminGroupsHelp": "Empty: nobody becomes an admin from a group. Someone in one of these gets an admin profile when it's made.",
+          "adminGroupsLabel": "Admin groups",
+          "adminGroupsMore": "A profile is never changed by a later header. To make someone an admin later, or take it away, use People.",
+          "autoCreateHelp": "Off: someone the proxy lets in who isn't linked yet signs in like anyone else. On: they get a new profile on the sign-up template.",
+          "autoCreateLabel": "Make profiles for new proxy users",
+          "behindHelp": "Trusts the proxy's X-Forwarded headers, makes the session cookie HTTPS only and adds security headers. Takes effect after a restart.",
+          "behindLabel": "Behind a reverse proxy",
+          "behindMore": "Leave it off for direct or home network access over http://: it would break plain-HTTP sign-in.",
+          "cardHintLead": "Only for SoulSync on the internet behind nginx, Caddy or Traefik. See ",
+          "cardHintTail": ".",
+          "cardTitle": "Reverse proxy",
+          "groupsHeaderHelp": "The header your proxy puts the person's groups in, comma separated. Only read for new profiles.",
+          "groupsHeaderLabel": "Groups header",
+          "logoutHelp": "Your proxy's sign-out page. Without it, signing out of SoulSync signs you straight back in through the proxy.",
+          "logoutLabel": "Sign-out address",
+          "note": "The proxy signs people straight in once their proxy username is linked to a profile. Link one in People, or people link their own: after they sign in once, SoulSync asks for their password or PIN.",
+          "restartTag": "Restart",
+          "templatesByGroupHelp": "A new profile starts on the first template whose group the person is in. Anyone else gets the sign-up template.",
+          "templatesByGroupLabel": "Templates by group",
+          "trustedHelp": "Your proxy's IP or range, one per line or comma separated. Empty means the header is ignored.",
+          "trustedLabel": "Trusted proxy addresses",
+          "trustedMore": "The header only counts on requests that really come from one of these, never from a forwarded address.",
+          "untrustedError": "The header is being ignored until you add your proxy's address here, so people get the PIN screen instead.",
+          "userHeaderHelp": "If an auth proxy (Authelia, Authentik, oauth2-proxy) signs people in in front of SoulSync, the header it sets. SoulSync trusts it from the addresses below. Empty is off.",
+          "userHeaderLabel": "Auth proxy user header",
+          "userHeaderMore": "Only set this behind a proxy that strips any copy of the header a client sends, or anyone could sign in as anyone."
+        },
+        "recovery": {
+          "answerAria": "Answer",
+          "answerPlaceholder": "Your answer",
+          "answerPlaceholderSet": "A new answer, to change it",
+          "customAria": "Your own question",
+          "customPlaceholder": "Type your own question",
+          "errorAnswer": "Enter an answer",
+          "errorPick": "Pick or type a question",
+          "help": "So you can reset a forgotten password by answering it on the sign-in screen.",
+          "label": "Recovery question",
+          "ownQuestion": "My own question…",
+          "pickPlaceholder": "Pick a question",
+          "qBirthCity": "What city were you born in?",
+          "qFavoriteAlbum": "What is your all-time favorite album?",
+          "qFirstCar": "What was the make of your first car?",
+          "qFirstConcert": "What was your first concert?",
+          "qFirstPet": "What was the name of your first pet?",
+          "recommended": "Recommended",
+          "saveButton": "Save recovery question",
+          "saveFailed": "Failed to save",
+          "saved": "Recovery question saved",
+          "savedPlain": "Saved. Answer a new one below to change it.",
+          "savedWithQuestion": "Saved: “{{question}}”. Answer a new one below to change it."
+        },
+        "session": {
+          "days_one": "{{count}} day",
+          "days_other": "{{count}} days",
+          "help": "Since the last visit. Closing the browser doesn't sign you out until then.",
+          "label": "Stay signed in for",
+          "more": "Until the browser closes is how it used to be. Signing out, or signing out everywhere, still ends it at once.",
+          "untilClose": "Until the browser closes",
+          "year": "1 year"
+        },
+        "signIn": {
+          "cardHint": "Everyone signs in with their own account. It replaces the PIN and the profile picker. Set other people's passwords in People.",
+          "changeInPeople": "Change in People",
+          "confirmTurnOffConfirm": "Turn on {{guest}}",
+          "confirmTurnOffMessage": "Sign-in is off, so people without a profile can come in as {{guest}}. They can watch and listen, and nothing they do is saved.",
+          "confirmTurnOffTitle": "Turn {{guest}} back on?",
+          "confirmTurnOnConfirm": "Turn off {{guest}} and require sign-in",
+          "confirmTurnOnMessage": "{{guest}} turns off too, so nobody gets in without signing in. You can turn {{guest}} back on in Manage Profiles if you want a \"Continue as guest\" button.",
+          "confirmTurnOnTitle": "Turn on sign-in?",
+          "guestOn": "{{guest}} is on",
+          "guestOnFailed": "Couldn't turn {{guest}} on. Try it from Manage Profiles.",
+          "leaveOff": "Leave it off",
+          "requireHelp": "A sign-in screen in place of the profile picker and the PIN. Best when SoulSync is reachable from the internet.",
+          "requireHelpLocked": "Set the admin password above first, then you can turn this on.",
+          "requireLabel": "Require sign-in",
+          "shareAccountsHelp": "Off: someone who hasn't connected their own Spotify or Tidal is asked to, and never sees your playlists.",
+          "shareAccountsLabel": "Share my connected accounts",
+          "shareAccountsMore": "On: everyone can browse and import the playlists of the accounts connected to this server (Spotify, Tidal, Deezer, Qobuz, YouTube Music), liked songs included. Songs nobody here owns play for them from this server's Qobuz, Tidal or Deezer login. Playlists already imported keep syncing either way.",
+          "signupTemplateFallback": "A template",
+          "signupTemplateHelp": "Everyone who signs in with Plex or OIDC for the first time follows this template: the sides, pages and downloads they get, and any request limit.",
+          "signupTemplateLabel": "New people start as"
+        },
+        "stepUp": {
+          "cardHint": "Before API keys, invites, backup downloads and restores, deleting a profile or changing these settings, SoulSync asks for your password or PIN again (or a fresh OIDC sign-in).",
+          "cardTitle": "Confirm it's you",
+          "help": "After this, the next big change asks again.",
+          "label": "One confirm lasts",
+          "minutes": "{{count}} minutes"
+        }
+      },
+      "seerr": {
+        "checkLabel": "Check the connection",
+        "connected": "Connected to Seerr",
+        "keyHelp": "In Seerr: Settings, General, API Key.",
+        "keyLabel": "Seerr API key",
+        "keyPlaceholder": "Your Seerr API key",
+        "testButton": "Test",
+        "testFailed": "Could not test it: {{error}}",
+        "unreachable": "Could not reach Seerr",
+        "urlHelp": "Optional. With Seerr in front and SoulSync in place of Radarr and Sonarr, SoulSync reads each request from Seerr and tells Seerr what happened.",
+        "urlLabel": "Your Seerr URL",
+        "urlMoreLead": "In Seerr, add a webhook under Settings, Notifications, Webhook: the URL",
+        "urlMoreMid": ", the authorization header",
+        "urlMoreTail": " and the request events. SoulSync files each request as the profile linked to the person's Plex or Jellyfin account, with that profile's permissions and quality, and a 4K request gets its 4K quality. With the URL and key here, SoulSync approves or declines the request in Seerr and marks it available when the files land. Seerr needs no Radarr or Sonarr."
+      },
+      "sizes": {
+        "gb": "{{size}} GB",
+        "kb": "{{size}} KB",
+        "mb": "{{size}} MB"
+      },
+      "tasks": {
+        "controls": {
+          "resume": "Resume",
+          "stop": "Stop",
+          "stopMessage": "Stop {{what}} now? It picks up from where it was on its next run.",
+          "stopTitle": "Stop {{what}}"
+        },
+        "empty": {
+          "loading": "Reading what runs in the background…"
+        },
+        "error": {
+          "onlyAdmin": "Only an admin can see the background tasks.",
+          "readFailed": "Couldn't read the tasks.",
+          "unreachable": "Couldn't reach the server"
+        },
+        "groups": {
+          "automations": "Automations",
+          "downloads": "Downloads",
+          "enrichment": "Enrichment",
+          "library": "Library",
+          "maintenance": "Maintenance",
+          "processes": "Processes"
+        },
+        "list": {
+          "allAnswering": ", every outside service answering",
+          "heldFor": "Background workers are paused while this runs: {{what}}. They pick up again when it ends.",
+          "needLook_one": ", {{count}} needs a look",
+          "needLook_other": ", {{count}} need a look",
+          "nothingRunning": "Nothing running",
+          "outsideHint": "A service that keeps failing is paused for a while, so nothing waits on it. One call goes through when the pause ends, and it unpauses when that works.",
+          "runningCount": "{{count}} running",
+          "servicesPaused_one": ", {{count}} service paused",
+          "servicesPaused_other": ", {{count}} services paused"
+        },
+        "row": {
+          "days": "{{count}} days",
+          "for": "for {{span}}",
+          "hours": "{{count}} h",
+          "hoursMinutes": "{{hours}} h {{rest}} min",
+          "lastFinished": "last finished {{span}} ago",
+          "mb": "{{size}} MB",
+          "minutes": "{{count}} min",
+          "seconds": "{{count}} s",
+          "serviceAnswering": "Answering",
+          "servicePaused": "Paused until {{time}} after failing too many times in a row ({{reason}})",
+          "serviceProbing": "Checking if it's back ({{reason}})",
+          "until": "until {{time}}",
+          "usually": ", usually {{span}}"
+        },
+        "side": {
+          "everything": "Everything",
+          "music": "Music",
+          "show": "Show",
+          "video": "Video"
+        },
+        "state": {
+          "failed": "Failed",
+          "idle": "Idle",
+          "ok": "OK",
+          "paused": "Paused",
+          "running": "Running",
+          "stuck": "Stuck",
+          "waiting": "Waiting"
+        },
+        "toast": {
+          "actionFailed": "{{what}}: {{error}}",
+          "actionSent": "{{what}}: {{action}} sent"
+        }
+      },
+      "wholeBackup": {
+        "card": {
+          "hint": "Every database, your in-game saves, profile pictures and playlist covers in one zip. Use it to keep a copy off this server, or to move SoulSync to a new one.",
+          "keyHint": "Every login and API key saved in Settings is locked with this key. With it in the file, a restore on another server has them all, and anyone with the file can read them. Without it, the file says a key is needed.",
+          "keyLabel": "Put the encryption key in it",
+          "title": "Everything in one file"
+        },
+        "confirm": {
+          "cancelRestore": "Cancel the restore",
+          "cancelRestoreMessage": "Keep everything as it is now? The staged backup is deleted from the server.",
+          "keepIt": "Keep it",
+          "keptSwap": "What is there now is kept beside it, and the backup is swapped in the next time SoulSync starts.",
+          "made": "Made {{when}}.",
+          "madeBy": "Made {{when}} by SoulSync {{version}}.",
+          "putsBack": "Puts back: {{list}}."
+        },
+        "download": {
+          "action": "Download",
+          "hint": "The databases are copied and checked first. A big library takes a few minutes.",
+          "label": "Download everything",
+          "preparing": "Preparing",
+          "progress": "{{stage}}… {{percent}}%",
+          "ready": "Ready, {{size}} before it is zipped.",
+          "stopping": "Stopping…"
+        },
+        "error": {
+          "serverAnswered": "The server answered {{status}}."
+        },
+        "note": {
+          "keyLikePassword": "Keep this file like a password: anyone who has it can read your saved logins.",
+          "lastRestore": "The last start put back the backup made {{when}}. What was there before is kept beside it{{kept}}.",
+          "stagedReady": "A restore of the backup made {{when}} is ready. Restart SoulSync to finish: it is swapped in at the start, and what is there now is kept beside it.",
+          "unknownDate": "an unknown date"
+        },
+        "plan": {
+          "aria": "What the restore changes",
+          "dbBackup": "backup {{size}}",
+          "dbBackupVersion": "backup {{size}}, version {{version}}",
+          "dbNotOnServer": "{{theirs}}. Not on this server yet.",
+          "dbNow": "now {{size}}, changed {{when}}",
+          "dbNowVersion": "now {{size}}, version {{version}}, changed {{when}}",
+          "discard": "Discard",
+          "filesRow_one": "backup {{count}} file · now {{current}}",
+          "filesRow_other": "backup {{count}} files · now {{current}}",
+          "madeByChecked": "Made {{when}} by SoulSync {{version}}. Every file checked out.",
+          "madeChecked": "Made {{when}}. Every file checked out.",
+          "noSaves": "The backup has no in-game saves. The ones on this server stay as they are.",
+          "putBack": "Put it back",
+          "singleChecked": "A {{label}} database. It checked out.",
+          "videoPending": "The video restore staged before is replaced by this one."
+        },
+        "restore": {
+          "action": "Restore",
+          "allTitle": "Restore everything",
+          "cancelStaged": "Cancel it",
+          "musicMessage": "Put the music database back from this file? A copy of the database as it is now is kept first.",
+          "singleTitle": "Restore the {{label}} database",
+          "videoMessage": "Put the video database back from this file? It is swapped in the next time SoulSync starts, and the database as it is now is kept."
+        },
+        "toast": {
+          "didNotGoThrough": "That did not go through. Try again in a moment.",
+          "downloading": "Your backup is downloading.",
+          "noDownload": "No download: {{error}}",
+          "notCancelled": "Not cancelled: {{error}}",
+          "notChecked": "Not checked: {{error}}",
+          "notRestored": "Not restored: {{error}}",
+          "notUploaded": "Not uploaded: {{error}}",
+          "restartNeeded": "Ready. Restart SoulSync to finish the restore.",
+          "restored": "Restored. Restart SoulSync to finish.",
+          "uploadFailed": "The upload stopped. Try again; it is checked before anything changes.",
+          "uploadStopped": "Upload stopped."
+        },
+        "upload": {
+          "anotherFile": "Another file",
+          "checking": "Checking",
+          "chooseFile": "Choose a file",
+          "fileAria": "Backup file",
+          "hint": "A backup zip from here, or one database backup file. It is checked before anything changes.",
+          "label": "Restore from a file",
+          "progress": "{{sent}} of {{total}} · {{percent}}%",
+          "stop": "Stop",
+          "uploading": "Uploading {{name}}"
+        }
+      },
+      "work": {
+        "card": {
+          "analysisHelp": "Listens to every song once for its bpm, key, waveform and how it sounds, for radio, sonic adventure and automix. It takes a while on a big library. Off stops it until you turn it back on, restarts included. Loudness has its own switch, in Library, Tags and artwork.",
+          "analysisLabel": "Song analysis",
+          "hint": "What SoulSync works out on its own time, and when",
+          "modeHelp": "Smart runs whenever streams leave room and steps aside the moment one needs the machine. Nights only is the gentlest on a small server.",
+          "modeLabel": "When it runs",
+          "title": "Background work"
+        },
+        "modes": {
+          "always": "Always",
+          "idle": "When nobody is playing",
+          "night": "Nights only (1 to 7 am)",
+          "smart": "Smart: steps aside for streams"
+        },
+        "toast": {
+          "analysisOff": "Song analysis off",
+          "analysisOn": "Song analysis on",
+          "saveFailed": "Couldn't save that.",
+          "saved": "Saved"
+        }
+      }
+    }
+  }
+}
