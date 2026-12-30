@@ -277,7 +277,7 @@ a.card:hover {
   height: calc(var(--u) * 1.75);
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--elev-a16);
+  background: var(--line-a16);
   cursor: pointer;
   transition: background var(--dur-fast) ease;
 }

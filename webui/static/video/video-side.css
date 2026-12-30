@@ -4404,7 +4404,7 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vq-check input:checked + .vq-check-box::after { content: '✓'; color: #06210f; font-size: 13px; font-weight: 900; }
 /* size slider */
 .vq-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: var(--radius-pill);
-    background: var(--elev-a12); outline: none; cursor: pointer; }
+    background: var(--line-a12); outline: none; cursor: pointer; }
 .vq-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: var(--radius-circle);
     background: rgb(var(--accent-rgb)); cursor: pointer; box-shadow: 0 2px 6px var(--shadow-a40); }
 .vq-slider::-moz-range-thumb { width: 18px; height: 18px; border: none; border-radius: var(--radius-circle);
@@ -9044,7 +9044,7 @@ a.vd-rt:hover { transform: translateY(-1px); border-color: var(--line-a35); }
 }
 .vd-page .vd-season-switch-track {
     position: relative; width: 38px; height: 22px; border-radius: var(--radius-pill);
-    background: var(--elev-a16); transition: background var(--dur-base) ease;
+    background: var(--line-a16); transition: background var(--dur-base) ease;
 }
 .vd-page .vd-season-switch-track::after {
     content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;

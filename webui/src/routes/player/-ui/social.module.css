@@ -228,7 +228,7 @@
   padding: 0;
   border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
-  background: var(--elev-a15);
+  background: var(--line-a15);
   cursor: pointer;
   transition:
     background var(--dur-fast) ease,

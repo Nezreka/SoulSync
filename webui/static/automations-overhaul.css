@@ -212,7 +212,7 @@
   width: 34px;
   height: 20px;
   border-radius: 10px;
-  background: var(--elev-a16);
+  background: var(--line-a16);
   transition: background var(--dur-base);
 }
 .automx .automx-master-sw::after,

@@ -347,7 +347,7 @@
   width: 100%;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a10);
+  background: var(--line-a10);
   overflow: hidden;
 }
 

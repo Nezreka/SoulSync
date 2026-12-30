@@ -245,7 +245,7 @@
   margin: 0;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--elev-a16);
+  background: var(--line-a16);
   appearance: none;
   cursor: pointer;
   transition:

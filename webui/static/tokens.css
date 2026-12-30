@@ -384,6 +384,7 @@
     --success-strong: #22c55e;
     --gold: #f5b942;
     --hires: #d9f99d;
+    --white-logo: none;
     --fg-a02: rgba(255, 255, 255, 0.02);
     --fg-a03: rgba(255, 255, 255, 0.03);
     --fg-a04: rgba(255, 255, 255, 0.04);
@@ -960,6 +961,7 @@
     --gold: #a16207;
     --hires: #4d7c0f;
     color-scheme: light;
+    --white-logo: invert(1) hue-rotate(180deg);
     --fg-a02: rgba(17, 20, 27, 0.038);
     --fg-a03: rgba(17, 20, 27, 0.056);
     --fg-a04: rgba(17, 20, 27, 0.075);
@@ -3702,6 +3704,7 @@
     --gold: #a16207;
     --hires: #4d7c0f;
     color-scheme: light;
+    --white-logo: invert(1) hue-rotate(180deg);
     --fg-a02: rgba(34, 27, 20, 0.038);
     --fg-a03: rgba(34, 27, 20, 0.056);
     --fg-a04: rgba(34, 27, 20, 0.075);
@@ -4342,6 +4345,7 @@
     --gold: #854d0e;
     --hires: #3f6212;
     color-scheme: light;
+    --white-logo: invert(1) hue-rotate(180deg);
     --fg-a02: rgba(0, 0, 0, 0.038);
     --fg-a03: rgba(0, 0, 0, 0.056);
     --fg-a04: rgba(0, 0, 0, 0.075);
@@ -6407,6 +6411,7 @@
     --gold: #a16207;
     --hires: #4d7c0f;
     color-scheme: light;
+    --white-logo: invert(1) hue-rotate(180deg);
     --fg-a02: rgba(0, 0, 0, 0.038);
     --fg-a03: rgba(0, 0, 0, 0.056);
     --fg-a04: rgba(0, 0, 0, 0.075);
@@ -7047,6 +7052,7 @@
     --gold: #854d0e;
     --hires: #3f6212;
     color-scheme: light;
+    --white-logo: invert(1) hue-rotate(180deg);
     --fg-a02: rgba(13, 35, 58, 0.038);
     --fg-a03: rgba(13, 35, 58, 0.056);
     --fg-a04: rgba(13, 35, 58, 0.075);
@@ -7687,6 +7693,7 @@
     --gold: #713f12;
     --hires: #14532d;
     color-scheme: light;
+    --white-logo: invert(1) hue-rotate(180deg);
     --fg-a02: rgba(15, 56, 15, 0.042);
     --fg-a03: rgba(15, 56, 15, 0.062);
     --fg-a04: rgba(15, 56, 15, 0.082);
