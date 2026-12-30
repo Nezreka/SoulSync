@@ -101,8 +101,8 @@ export function GameHudLines({
       ) : null}
       {telemetry?.frameGapP95Ms != null ? (
         <span>
-          Frame interval p95 {ms(telemetry.frameGapP95Ms)} · {telemetry.newDrops ?? 0} dropped this
-          interval
+          Callback interval p95 {ms(telemetry.frameGapP95Ms)} · {telemetry.newDrops ?? 0} dropped
+          this interval
         </span>
       ) : null}
       {telemetry?.audioTargetMs ? (
@@ -142,6 +142,8 @@ export function GameHudLines({
       ) : null}
       <span data-hud="received">
         Received {telemetry ? fps(telemetry.fps) : '–'} fps
+        {telemetry?.submittedFps != null && ` · compositor ${fps(telemetry.submittedFps)} fps`}
+        {telemetry?.callbackFps != null && ` · ${fps(telemetry.callbackFps)} callbacks/s`}
         {telemetry?.framesDropped ? ` · ${telemetry.framesDropped} dropped` : ''}
         {telemetry?.freezeCount ? ` · ${telemetry.freezeCount} freezes` : ''}
       </span>

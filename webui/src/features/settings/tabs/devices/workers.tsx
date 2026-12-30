@@ -10,6 +10,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { Btn, Card, Item, itemClass, Items, Note, Row, StatusWords, Switch } from '../../ui';
 import css from './devices.module.css';
 import { groupFingerprint } from './server-fingerprint';
@@ -31,23 +33,59 @@ import {
 const JOB_TYPE_ROWS: { field: WorkerJobTypeField; label: string; help: string }[] = [
   {
     field: 'loudness_enabled',
-    label: 'Measure loudness',
-    help: 'Workers measure the loudness of songs whose files carry no ReplayGain, so they can be levelled.',
+    get label() {
+      return i18nT('settings.devices.workers.list.loudnessLabel', {
+        defaultValue: 'Measure loudness',
+      });
+    },
+    get help() {
+      return i18nT('settings.devices.workers.list.loudnessHelp', {
+        defaultValue:
+          'Workers measure the loudness of songs whose files carry no ReplayGain, so they can be levelled.',
+      });
+    },
   },
   {
     field: 'markers_enabled',
-    label: 'Find intros and credits',
-    help: 'Workers fingerprint episodes and movies and scan their credits, so intros and credits can be skipped.',
+    get label() {
+      return i18nT('settings.devices.workers.list.markersLabel', {
+        defaultValue: 'Find intros and credits',
+      });
+    },
+    get help() {
+      return i18nT('settings.devices.workers.list.markersHelp', {
+        defaultValue:
+          'Workers fingerprint episodes and movies and scan their credits, so intros and credits can be skipped.',
+      });
+    },
   },
   {
     field: 'thumbnails_enabled',
-    label: 'Make preview thumbnails',
-    help: 'Workers make the little pictures above the seek bar for videos that do not have them yet.',
+    get label() {
+      return i18nT('settings.devices.workers.list.thumbnailsLabel', {
+        defaultValue: 'Make preview thumbnails',
+      });
+    },
+    get help() {
+      return i18nT('settings.devices.workers.list.thumbnailsHelp', {
+        defaultValue:
+          'Workers make the little pictures above the seek bar for videos that do not have them yet.',
+      });
+    },
   },
   {
     field: 'hear_enabled',
-    label: 'Fingerprint songs for Hear',
-    help: 'Workers make the fingerprints Hear recognises a playing song by, several songs at once. They go to your MetaSync.',
+    get label() {
+      return i18nT('settings.devices.workers.list.hearLabel', {
+        defaultValue: 'Fingerprint songs for Hear',
+      });
+    },
+    get help() {
+      return i18nT('settings.devices.workers.list.hearHelp', {
+        defaultValue:
+          'Workers make the fingerprints Hear recognises a playing song by, several songs at once. They go to your MetaSync.',
+      });
+    },
   },
 ];
 
@@ -60,26 +98,69 @@ const toast = (message: string, type = 'info') => (window as Shell).showToast?.(
 
 function since(unixSeconds: number, now: number) {
   const minutes = Math.floor((now / 1000 - unixSeconds) / 60);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1)
+    return i18nT('settings.devices.workers.row.sinceJustNow', { defaultValue: 'just now' });
+  if (minutes < 60)
+    return i18nT('settings.devices.workers.row.sinceMinutes', {
+      count: minutes,
+      defaultValue: '{{count}} min ago',
+    });
   const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
-  return `${Math.floor(hours / 24)} days ago`;
+  if (hours < 48)
+    return i18nT('settings.devices.workers.row.sinceHours', {
+      count: hours,
+      defaultValue_one: '{{count}} hour ago',
+      defaultValue_other: '{{count}} hours ago',
+    });
+  return i18nT('settings.devices.workers.row.sinceDays', {
+    count: Math.floor(hours / 24),
+    defaultValue: '{{count}} days ago',
+  });
 }
 
 /** the one line under a worker's name */
 export function workerLine(w: Worker, now = Date.now()) {
-  if (w.revoked) return 'Revoked. Its key opens nothing here anymore.';
-  const jobs = `${w.jobs_completed} job${w.jobs_completed === 1 ? '' : 's'} done`;
-  if (w.flagged)
-    return `Held by the server: ${w.flagged_reason ?? 'its work was not checking out'}. It gets no new jobs until the hold passes. ${jobs}.`;
-  if (!w.enabled) return `Switched off. ${jobs}.`;
+  if (w.revoked)
+    return i18nT('settings.devices.workers.row.revoked', {
+      defaultValue: 'Revoked. Its key opens nothing here anymore.',
+    });
+  const jobs = i18nT('settings.devices.workers.row.jobsDone', {
+    count: w.jobs_completed,
+    defaultValue_one: '{{count}} job done',
+    defaultValue_other: '{{count}} jobs done',
+  });
+  if (w.flagged) {
+    const reason =
+      w.flagged_reason ??
+      i18nT('settings.devices.workers.row.flagFallback', {
+        defaultValue: 'its work was not checking out',
+      });
+    return i18nT('settings.devices.workers.row.flagged', {
+      reason,
+      jobs,
+      defaultValue:
+        'Held by the server: {{reason}}. It gets no new jobs until the hold passes. {{jobs}}.',
+    });
+  }
+  if (!w.enabled)
+    return i18nT('settings.devices.workers.row.switchedOff', {
+      jobs,
+      defaultValue: 'Switched off. {{jobs}}.',
+    });
   return w.last_seen_at
-    ? `On. Last seen ${since(w.last_seen_at, now)}. ${jobs}.`
-    : `On, not seen yet. ${jobs}.`;
+    ? i18nT('settings.devices.workers.row.onLastSeen', {
+        when: since(w.last_seen_at, now),
+        jobs,
+        defaultValue: 'On. Last seen {{when}}. {{jobs}}.',
+      })
+    : i18nT('settings.devices.workers.row.onNotSeen', {
+        jobs,
+        defaultValue: 'On, not seen yet. {{jobs}}.',
+      });
 }
 
 export function WorkersSection({ opened, active }: { opened: number; active: boolean }) {
+  const { t } = useTranslation();
   const [data, setData] = useState<Workers | null>(null);
   const [claims, setClaims] = useState<WorkerClaim[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +181,8 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
   // eye out for new ones and for ones expiring away
   useEffect(() => {
     if (!active) return;
-    const t = window.setInterval(() => void reload(), 15000);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => void reload(), 15000);
+    return () => window.clearInterval(timer);
   }, [active, reload]);
 
   const act = async (run: () => Promise<{ ok: boolean; message?: string }>, done?: string) => {
@@ -109,7 +190,12 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
     setBusy(true);
     const r = await run();
     setBusy(false);
-    if (!r.ok) toast(r.message ?? "That didn't work.", 'error');
+    if (!r.ok)
+      toast(
+        r.message ??
+          t('settings.devices.workers.error.generic', { defaultValue: "That didn't work." }),
+        'error',
+      );
     else {
       if (done) toast(done);
       void reload();
@@ -118,13 +204,25 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
 
   const onRevoke = async (w: Worker) => {
     const yes = await (window as Shell).showConfirmDialog?.({
-      title: `Revoke ${w.name}?`,
-      message:
-        'Its key stops working here at once, and whatever it is in the middle of goes back in the pile. Pair it again from the machine itself if that was a mistake.',
-      confirmText: 'Revoke',
+      title: t('settings.devices.workers.row.revokeTitle', {
+        name: w.name,
+        defaultValue: 'Revoke {{name}}?',
+      }),
+      message: t('settings.devices.workers.row.revokeMessage', {
+        defaultValue:
+          'Its key stops working here at once, and whatever it is in the middle of goes back in the pile. Pair it again from the machine itself if that was a mistake.',
+      }),
+      confirmText: t('settings.devices.workers.row.revoke', { defaultValue: 'Revoke' }),
       danger: true,
     });
-    if (yes) void act(() => revokeWorker(w.id), `${w.name} revoked.`);
+    if (yes)
+      void act(
+        () => revokeWorker(w.id),
+        t('settings.devices.workers.toast.revoked', {
+          name: w.name,
+          defaultValue: '{{name}} revoked.',
+        }),
+      );
   };
 
   const live = (data?.workers ?? []).filter((w) => !w.revoked);
@@ -135,13 +233,21 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
       {error ? <Note>{error}</Note> : null}
 
       <Card
-        title="Workers"
-        hint="Idle computers in the house, put to work for this server: analyzing songs, measuring loudness, finding intros and credits, making preview thumbnails and Hear fingerprints. They keep going while somebody is watching. A worker keeps nothing of your library: it borrows one file at a time and hands back what it made of it."
+        title={t('settings.devices.workers.list.workersTitle', { defaultValue: 'Workers' })}
+        hint={t('settings.devices.workers.list.workersHint', {
+          defaultValue:
+            'Idle computers in the house, put to work for this server: analyzing songs, measuring loudness, finding intros and credits, making preview thumbnails and Hear fingerprints. They keep going while somebody is watching. A worker keeps nothing of your library: it borrows one file at a time and hands back what it made of it.',
+        })}
       >
         <Row
-          label="Let workers take jobs"
+          label={t('settings.devices.workers.list.masterLabel', {
+            defaultValue: 'Let workers take jobs',
+          })}
           htmlFor="workers-enabled"
-          help="The master switch. Off, and no worker is offered anything; their heartbeats still answer so they can see they are off."
+          help={t('settings.devices.workers.list.masterHelp', {
+            defaultValue:
+              'The master switch. Off, and no worker is offered anything; their heartbeats still answer so they can see they are off.',
+          })}
         >
           <Switch
             id="workers-enabled"
@@ -163,36 +269,49 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
         <div className={css.pad}>
           {data?.analysis_on === false ? (
             <Note>
-              Song analysis is switched off on this server, so workers leave it alone too. Settings
-              &gt; System, Background work turns it on.
+              {t('settings.devices.workers.note.analysisOff', {
+                defaultValue:
+                  'Song analysis is switched off on this server, so workers leave it alone too. Settings > System, Background work turns it on.',
+              })}
             </Note>
           ) : null}
           <Note info>
-            On the other machine: run Processync (the Docker image, or the Python package), point it
-            at this server, and it will show a short code. The ask appears below; approve it, check
-            the fingerprint matches the one on that machine's screen, then switch the worker on.
+            {t('settings.devices.workers.note.setup', {
+              defaultValue:
+                "On the other machine: run Processync (the Docker image, or the Python package), point it at this server, and it will show a short code. The ask appears below; approve it, check the fingerprint matches the one on that machine's screen, then switch the worker on.",
+            })}
           </Note>
         </div>
       </Card>
 
       {claims.length ? (
         <Card
-          title="Asking to pair"
-          hint="Each ask lives for ten minutes. Only approve a machine you recognize: the name and platform are its, and the fingerprint on its screen should match."
+          title={t('settings.devices.workers.claim.title', { defaultValue: 'Asking to pair' })}
+          hint={t('settings.devices.workers.claim.hint', {
+            defaultValue:
+              'Each ask lives for ten minutes. Only approve a machine you recognize: the name and platform are its, and the fingerprint on its screen should match.',
+          })}
         >
           <Items className={css.pad}>
             {claims.map((c) => (
               <Item key={c.claim_id} data-testid="worker-claim">
                 <div className={`${itemClass.main} ${css.deviceMain}`}>
                   <div>
-                    {c.hostname || 'Unnamed machine'}{' '}
+                    {c.hostname ||
+                      t('settings.devices.workers.claim.unnamed', {
+                        defaultValue: 'Unnamed machine',
+                      })}{' '}
                     <span className={itemClass.dim}>
                       {c.platform}
                       {c.worker_version ? ` · Processync ${c.worker_version}` : ''}
                     </span>
                   </div>
                   <div className={itemClass.dim}>
-                    Code {c.code_hint} · key {groupFingerprint(c.fingerprint)}
+                    {t('settings.devices.workers.claim.codeKey', {
+                      code: c.code_hint,
+                      key: groupFingerprint(c.fingerprint),
+                      defaultValue: 'Code {{code}} · key {{key}}',
+                    })}
                   </div>
                 </div>
                 <div className={itemClass.cells}>
@@ -201,17 +320,22 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
                     kind="primary"
                     busy={busy}
                     onClick={() =>
-                      void act(() => approveWorkerClaim(c.claim_id), 'Paired, and switched off.')
+                      void act(
+                        () => approveWorkerClaim(c.claim_id),
+                        t('settings.devices.workers.approve.paired', {
+                          defaultValue: 'Paired, and switched off.',
+                        }),
+                      )
                     }
                   >
-                    Approve
+                    {t('settings.devices.workers.approve.button', { defaultValue: 'Approve' })}
                   </Btn>
                   <Btn
                     small
                     busy={busy}
                     onClick={() => void act(() => denyWorkerClaim(c.claim_id))}
                   >
-                    Deny
+                    {t('settings.devices.workers.deny.button', { defaultValue: 'Deny' })}
                   </Btn>
                 </div>
               </Item>
@@ -220,11 +344,20 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
         </Card>
       ) : null}
 
-      <Card title="Paired workers">
+      <Card
+        title={t('settings.devices.workers.list.pairedTitle', { defaultValue: 'Paired workers' })}
+      >
         <Items className={css.pad}>
           {data && live.length === 0 && gone.length === 0 ? (
             <div className={css.empty}>
-              <b>No workers paired yet.</b> Pairing never switches a worker on by itself.
+              <b>
+                {t('settings.devices.workers.empty.title', {
+                  defaultValue: 'No workers paired yet.',
+                })}
+              </b>{' '}
+              {t('settings.devices.workers.empty.body', {
+                defaultValue: 'Pairing never switches a worker on by itself.',
+              })}
             </div>
           ) : null}
           {live.map((w) => (
@@ -243,16 +376,21 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
               </div>
               <div className={itemClass.cells}>
                 <StatusWords tone={w.enabled ? 'ok' : 'idle'}>
-                  {w.enabled ? 'On' : 'Off'}
+                  {w.enabled
+                    ? t('settings.devices.workers.row.on', { defaultValue: 'On' })
+                    : t('settings.devices.workers.row.off', { defaultValue: 'Off' })}
                 </StatusWords>
                 <Switch
-                  aria-label={`Let ${w.name} take jobs`}
+                  aria-label={t('settings.devices.workers.row.letWorkAria', {
+                    name: w.name,
+                    defaultValue: 'Let {{name}} take jobs',
+                  })}
                   checked={w.enabled}
                   disabled={busy}
                   onChange={(e) => void act(() => setWorkerEnabled(w.id, e.target.checked))}
                 />
                 <Btn small kind="danger" busy={busy} onClick={() => void onRevoke(w)}>
-                  Revoke
+                  {t('settings.devices.workers.row.revoke', { defaultValue: 'Revoke' })}
                 </Btn>
               </div>
             </Item>

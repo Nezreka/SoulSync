@@ -18,6 +18,7 @@ from core.mcp import plugin_dev
 from core.permissions import requires
 from core.plugins import background, host, installer, places, store
 from core.plugins import manifest as M
+from core.plugins_i18n import _t
 from core.profile_context import admin_only, get_current_profile_id
 from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
@@ -60,9 +61,10 @@ def _behind_a_door():
     db = get_database()
     if needs_proof(db, db.get_profile(int(get_current_profile_id() or 0))):
         return None
-    return jsonify({"success": False, "code": "needs_pin", "error":
-                    "Give your profile a PIN or a password first (Settings > People). A plugin runs on your server, and "
-                    "without one anybody in your network could install some."}), 409
+    return jsonify({"success": False, "code": "needs_pin", "error": _t(
+        "errors.api.needsPin",
+        "Give your profile a PIN or a password first (Settings > People). A plugin runs on your server, and "
+        "without one anybody in your network could install some.")}), 409
 
 
 def _changed(ident: str) -> None:
@@ -133,7 +135,7 @@ def install_plugin():
         return refused
     allow = body.get("allow")
     if not isinstance(allow, list):
-        return _no("allow has to say what it may do")
+        return _no(_t("errors.api.allowNotList", "allow has to say what it may do"))
     db = get_database()
     try:
         plugin = installer.install(db, body.get("look"), [str(a) for a in allow])
@@ -186,7 +188,7 @@ def plugin_dev_key():
 def delete_plugin(ident):
     db = get_database()
     if store.get(db, ident) is None:
-        return _no("That plugin isn't installed", 404)
+        return _no(_t("errors.api.notInstalled", "That plugin isn't installed"), 404)
     installer.delete(db, ident)
     _changed(ident)
     _audit("plugin_deleted", ident)
@@ -198,7 +200,7 @@ def delete_plugin(ident):
 def switch_plugin(ident):
     db, on = get_database(), _body().get("on") is True
     if store.get(db, ident) is None:
-        return _no("That plugin isn't installed", 404)
+        return _no(_t("errors.api.notInstalled", "That plugin isn't installed"), 404)
     store.switch(db, ident, on)
     host.stop(ident)
     _changed(ident)
@@ -213,7 +215,7 @@ def allow_plugin(ident):
     db, body = get_database(), _body()
     plugin = store.get(db, ident)
     if plugin is None:
-        return _no("That plugin isn't installed", 404)
+        return _no(_t("errors.api.notInstalled", "That plugin isn't installed"), 404)
     try:
         store.allow(db, plugin, str(body.get("what")), body.get("yes") is True)
     except ValueError as exc:
@@ -231,13 +233,14 @@ def look_at_update(ident):
     db = get_database()
     plugin = store.get(db, ident)
     if plugin is None or not plugin["source"]:
-        return _no("That one came from a file. Upload the newer one", 404 if plugin is None else 400)
+        return _no(_t("errors.api.cameFromFile", "That one came from a file. Upload the newer one"),
+                   404 if plugin is None else 400)
     try:
         seen = installer.look(db, source=plugin["source"])
     except installer.InstallError as exc:
         return _no(exc)
     if seen["manifest"]["id"] != ident:
-        return _no("That repository has another plugin in it now")
+        return _no(_t("errors.api.otherPlugin", "That repository has another plugin in it now"))
     return jsonify({"success": True, **seen})
 
 
@@ -248,14 +251,15 @@ def test_plugin(ident):
     db = get_database()
     plugin = store.get(db, ident)
     if plugin is None or not plugin["manifest"].get("test"):
-        return _no("There is nothing to test", 404)
+        return _no(_t("errors.api.nothingToTest", "There is nothing to test"), 404)
     try:
         said = host.call(db, plugin, "test", [], profile=int(get_current_profile_id() or 1), seconds=30.0,
-                         lane=host.ASIDE, trial=True, check=lambda out: str(out)[:300] if out else "It works")
+                         lane=host.ASIDE, trial=True,
+                         check=lambda out: str(out)[:300] if out else _t("errors.api.testWorks", "It works"))
     except host.Stopped as exc:
         return _no(exc)
     except host.Broken as exc:
-        return _no(f"It doesn't work: {exc}")
+        return _no(_t("errors.api.testFailed", f"It doesn't work: {exc}", error=exc))
     return jsonify({"success": True, "message": said})
 
 
@@ -269,7 +273,7 @@ def _settings(ident: str, profile: int):
     db = get_database()
     plugin = store.get(db, ident)
     if plugin is None or (profile and not plugin["is_on"]):
-        return _no("That plugin isn't here", 404)
+        return _no(_t("errors.api.notHere", "That plugin isn't here"), 404)
     if request.method == "PUT":
         changes, on, spots = (_body().get(k) for k in ("settings", "on", "spots"))
         if profile and isinstance(on, bool) and changes is None:
@@ -277,12 +281,14 @@ def _settings(ident: str, profile: int):
         elif profile and isinstance(spots, dict) and changes is None:
             there = places.spots_of(plugin)
             if not all(s in there and isinstance(yes, bool) for s, yes in spots.items()):
-                return _no(f"spots has to say true or false for some of: {', '.join(there)}")
+                return _no(_t("errors.api.badSpots",
+                              f"spots has to say true or false for some of: {', '.join(there)}",
+                              allowed=", ".join(there)))
             store.want(db, ident, profile, spots)
         elif isinstance(changes, dict):
             store.put(db, plugin, changes, profile)
         else:
-            return _no("settings has to be an object")
+            return _no(_t("errors.api.settingsNotObject", "settings has to be an object"))
         places.forget(ident, profile or None)
     return jsonify({"success": True, "fields": store.shown(db, plugin, profile)})
 
@@ -301,7 +307,8 @@ def _ask(run):
         return jsonify({"success": True, **run()})
     except host.Broken:
         # what went wrong is for its author and the admin: the log has it
-        return _no("The plugin has a problem. An admin finds more in Settings > Plugins.", 502)
+        return _no(_t("errors.api.broken",
+                      "The plugin has a problem. An admin finds more in Settings > Plugins."), 502)
     except host.Stopped as exc:
         return _no(exc, 409)
 
@@ -323,7 +330,8 @@ def plugin_rows():
     three. ``later``: plugins that need longer, ask again in a moment"""
     place = request.args.get("place")
     if place not in M.PLACES:
-        return _no(f"place has to be one of {', '.join(M.PLACES)}")
+        return _no(_t("errors.api.badPlace", f"place has to be one of {', '.join(M.PLACES)}",
+                      allowed=", ".join(M.PLACES)))
     return _ask(lambda: places.rows(get_database(), get_current_profile_id(), place, request.args.get("id", type=int)))
 
 

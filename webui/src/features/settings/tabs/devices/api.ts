@@ -4,13 +4,22 @@
  * happened in words.
  */
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 
 const FALLBACK: Record<number, string> = {
-  0: "Couldn't reach SoulSync. Check the connection and try again.",
-  403: 'Devices are for admins.',
+  get 0() {
+    return i18nT('settings.devices.api.fallbackUnreachable', {
+      defaultValue: "Couldn't reach SoulSync. Check the connection and try again.",
+    });
+  },
+  get 403() {
+    return i18nT('settings.devices.api.fallbackAdmins', {
+      defaultValue: 'Devices are for admins.',
+    });
+  },
 };
 
 export async function call<T>(path: string, init?: RequestInit): Promise<Result<T>> {
@@ -38,7 +47,9 @@ export async function call<T>(path: string, init?: RequestInit): Promise<Result<
     const message =
       (typeof body.error === 'string' && body.error) ||
       FALLBACK[response.status] ||
-      "That didn't work.";
+      i18nT('settings.devices.api.fallbackUnknown', {
+        defaultValue: "That didn't work.",
+      });
     return { ok: false, status: response.status, message };
   }
   return { ok: true, data: body as T };

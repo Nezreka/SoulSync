@@ -20,6 +20,7 @@ from flask import Blueprint, g, jsonify, redirect, request, session
 from core.security.rate_limit import TargetedLimiter
 from utils.logging_config import get_logger
 from core.permissions import public
+from core.security_i18n import security_text as _t, localize_signin_error as _localize_signin_error
 
 logger = get_logger("api.login")
 
@@ -92,10 +93,10 @@ def auth_login():
         password = data.get('password') or ''
         _locked, _retry_after = login_limiter.is_locked(_ip, username, _now)
         if _locked:
-            return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+            return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                     429, {'Retry-After': str(_retry_after)})
         if not username or not password:
-            return jsonify({'success': False, 'error': 'Username and password required'}), 400
+            return jsonify({'success': False, 'error': _t('signIn.usernamePasswordRequired', 'Username and password required')}), 400
 
         database = get_database()
         profile = database.get_profile_by_name(username)
@@ -105,7 +106,7 @@ def auth_login():
             profile = None
         if not profile or not database.verify_profile_password(profile['id'], password):
             login_limiter.record_failure(_ip, username, _now)
-            return jsonify({'success': False, 'error': 'Invalid username or password'}), 401
+            return jsonify({'success': False, 'error': _t('signIn.invalidCredentials', 'Invalid username or password')}), 401
 
         login_limiter.record_success(_ip, username)
         _complete_sign_in(database, profile['id'])
@@ -149,7 +150,7 @@ def guest_signin():
     pid = _guest_open(database)
     if pid is None:
         return jsonify({'success': False, 'error': 'guest_off',
-                        'message': 'Guest is turned off on this server.'}), 403
+                        'message': _t('signIn.guestTurnedOff', 'Guest is turned off on this server.')}), 403
     _complete_sign_in(database, pid)
     prof = database.get_profile(pid) or {}
     return jsonify({'success': True, 'profile': {'id': pid, 'name': prof.get('name'), 'is_admin': False}})
@@ -158,7 +159,14 @@ def guest_signin():
 def _closed_by_oidc_only():
     """a 403 for the sign-ins oidc-only closes (#1839), or None"""
     from core.security.oidc_only import refuse_unless_open
-    return refuse_unless_open(config_manager)
+    closed = refuse_unless_open(config_manager)
+    if closed is not None:
+        response, status = closed if isinstance(closed, tuple) else (closed, closed.status_code)
+        data = response.get_json(silent=True)
+        if isinstance(data, dict) and isinstance(data.get('error'), str):
+            data['error'] = _localize_signin_error(data['error'])
+            return jsonify(data), status
+    return closed
 
 
 def _plex_signin_enabled():
@@ -183,12 +191,12 @@ def plex_signin_start():
     if closed:
         return closed
     if not _plex_signin_enabled():
-        return jsonify({'success': False, 'error': 'Plex sign-in is turned off'}), 403
+        return jsonify({'success': False, 'error': _t('signIn.plexOff', 'Plex sign-in is turned off')}), 403
     _ip = request.remote_addr or 'unknown'
     _now = time.time()
     _locked, _retry_after = plex_start_limiter.is_locked(_ip, '<plex>', _now)
     if _locked:
-        return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+        return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                 429, {'Retry-After': str(_retry_after)})
     plex_start_limiter.record_failure(_ip, '<plex>', _now)  # every start counts
     try:
@@ -200,7 +208,7 @@ def plex_signin_start():
         return jsonify({'success': True, 'url': pin['url']})
     except Exception as e:
         logger.error(f"Plex sign-in could not start: {e}")
-        return jsonify({'success': False, 'error': "Couldn't reach Plex. Try again in a moment."}), 502
+        return jsonify({'success': False, 'error': _t('signIn.plexUnreachable', "Couldn't reach Plex. Try again in a moment.")}), 502
 
 
 @bp.route('/api/auth/plex/check', methods=['POST'])
@@ -212,10 +220,10 @@ def plex_signin_check():
     if closed:
         return closed
     if not _plex_signin_enabled():
-        return jsonify({'success': False, 'error': 'Plex sign-in is turned off'}), 403
+        return jsonify({'success': False, 'error': _t('signIn.plexOff', 'Plex sign-in is turned off')}), 403
     pin_id = session.get('plex_signin_pin')
     if not pin_id:
-        return jsonify({'success': False, 'error': 'Start Plex sign-in first'}), 400
+        return jsonify({'success': False, 'error': _t('signIn.plexStartFirst', 'Start Plex sign-in first')}), 400
     _now = time.time()
     if _now - float(session.get('plex_signin_checked_at') or 0) < _PLEX_CHECK_MIN_INTERVAL:
         return jsonify({'success': True, 'pending': True})
@@ -230,7 +238,7 @@ def plex_signin_check():
             if getattr(e.response, 'status_code', None) == 404:
                 # plex pins expire: start over
                 session.pop('plex_signin_pin', None)
-                return jsonify({'success': False, 'error': 'Plex sign-in expired. Try again.'}), 410
+                return jsonify({'success': False, 'error': _t('signIn.plexExpired', 'Plex sign-in expired. Try again.')}), 410
             logger.warning(f"Plex sign-in check failed, will retry: {e}")
             return jsonify({'success': True, 'pending': True})
         except _requests.RequestException as e:
@@ -251,7 +259,7 @@ def plex_signin_check():
         return _finish_plex_sign_in(account_token)
     except Exception as e:
         logger.error(f"Plex sign-in failed: {e}")
-        return jsonify({'success': False, 'error': "Plex sign-in failed. Try again."}), 502
+        return jsonify({'success': False, 'error': _t('signIn.plexFailed', "Plex sign-in failed. Try again.")}), 502
 
 
 def _finish_plex_sign_in(account_token):
@@ -262,7 +270,7 @@ def _finish_plex_sign_in(account_token):
     plex = get_plex_client() if get_plex_client else None
     machine = plex_signin.server_machine_id(plex)
     if not machine:
-        return jsonify({'success': False, 'error': "SoulSync isn't connected to a Plex server"}), 503
+        return jsonify({'success': False, 'error': _t('signIn.plexNotConnected', "SoulSync isn't connected to a Plex server")}), 503
     account = plex_signin.resolve_account(account_token, machine)
     database = get_database()
     # new people start as the sign-up template (#2166); the old sign-up
@@ -276,7 +284,7 @@ def _finish_plex_sign_in(account_token):
         access=signup_access(config_manager.get),
     )
     if result.error:
-        return jsonify({'success': False, 'error': result.error}), 403
+        return jsonify({'success': False, 'error': _localize_signin_error(result.error)}), 403
     _complete_sign_in(database, result.profile_id)
     profile = database.get_profile(result.profile_id) or {}
     return jsonify({'success': True, 'pending': False, 'created': result.created, 'profile': {
@@ -296,22 +304,22 @@ def plex_signin_home_user():
     if closed:
         return closed
     if not _plex_signin_enabled():
-        return jsonify({'success': False, 'error': 'Plex sign-in is turned off'}), 403
+        return jsonify({'success': False, 'error': _t('signIn.plexOff', 'Plex sign-in is turned off')}), 403
     from core.security import plex_home
     key = session.get('plex_home_key')
     pending = plex_home.held(key)
     if pending is None:
         session.pop('plex_home_key', None)
         return jsonify({'success': False, 'expired': True,
-                        'error': 'Plex sign-in expired. Try again.'}), 410
+                        'error': _t('signIn.plexExpired', 'Plex sign-in expired. Try again.')}), 410
     body = request.get_json(silent=True) or {}
     user_id = str(body.get('user_id') or '')
     user = next((u for u in pending.users if u['id'] == user_id), None)
     if user is None:
-        return jsonify({'success': False, 'error': 'Pick someone from the list'}), 400
+        return jsonify({'success': False, 'error': _t('signIn.plexPickUser', 'Pick someone from the list')}), 400
     pin = str(body.get('pin') or '').strip()
     if user['protected'] and not pin:
-        return jsonify({'success': False, 'error': f"Enter {user['title']}'s PIN"}), 400
+        return jsonify({'success': False, 'error': _t('signIn.enterPin', "Enter {{name}}'s PIN", name=user['title'])}), 400
     try:
         with pending.lock:
             token = plex_home.switch_home_user(pending.account_token, user_id, pin)
@@ -320,18 +328,18 @@ def plex_signin_home_user():
         if used_up:
             session.pop('plex_home_key', None)
             return jsonify({'success': False, 'expired': True,
-                            'error': 'Too many wrong PINs. Start Plex sign-in again.'}), 403
-        return jsonify({'success': False, 'error': "That PIN isn't right"}), 403
+                            'error': _t('signIn.plexTooManyPins', 'Too many wrong PINs. Start Plex sign-in again.')}), 403
+        return jsonify({'success': False, 'error': _t('signIn.plexWrongPin', "That PIN isn't right")}), 403
     except Exception as e:
         logger.error(f"Plex sign-in: switching home user failed: {e}")
-        return jsonify({'success': False, 'error': "Couldn't reach Plex. Try again."}), 502
+        return jsonify({'success': False, 'error': _t('signIn.plexUnreachableShort', "Couldn't reach Plex. Try again.")}), 502
     plex_home.drop(key)
     session.pop('plex_home_key', None)
     try:
         return _finish_plex_sign_in(token)
     except Exception as e:
         logger.error(f"Plex sign-in failed: {e}")
-        return jsonify({'success': False, 'error': "Plex sign-in failed. Try again."}), 502
+        return jsonify({'success': False, 'error': _t('signIn.plexFailed', "Plex sign-in failed. Try again.")}), 502
 
 
 # -- sign in with oidc --
@@ -405,19 +413,19 @@ def oidc_start_url(mode='signin', profile_id=None, pending=None):
     from core.security import oidc_signin
     settings = oidc_signin.read_settings(config_manager)
     if settings is None:
-        return None, 'OIDC sign-in is turned off'
+        return None, _t('signIn.oidcOff', 'OIDC sign-in is turned off')
     _ip = request.remote_addr or 'unknown'
     _now = time.time()
     _locked, _retry_after = oidc_start_limiter.is_locked(_ip, '<oidc>', _now)
     if _locked:
-        return None, 'Too many attempts — please wait and try again'
+        return None, _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')
     oidc_start_limiter.record_failure(_ip, '<oidc>', _now)  # every start counts
     try:
         doc = oidc_signin.discover(settings.issuer)
         url, flow = oidc_signin.start(settings, doc, oidc_redirect_uri(settings),
                                       mode=mode, profile_id=profile_id)
     except oidc_signin.OidcError as e:
-        return None, str(e)
+        return None, _localize_signin_error(str(e))
     session['oidc_flow'] = flow.to_session()
     if pending is not None:
         _keep_pending_invite(flow.state, pending)
@@ -429,7 +437,7 @@ def oidc_begin(mode='signin', profile_id=None):
     from my account, which differ only in what the callback does"""
     from core.security import oidc_signin
     if oidc_signin.read_settings(config_manager) is None:
-        return jsonify({'success': False, 'error': 'OIDC sign-in is turned off'}), 403
+        return jsonify({'success': False, 'error': _t('signIn.oidcOff', 'OIDC sign-in is turned off')}), 403
     url, error = oidc_start_url(mode, profile_id)
     if error:
         return _oidc_done(error, mode)
@@ -488,7 +496,7 @@ def oidc_signin_callback():
     pending = _take_pending_invite(flow.state) if flow and mode == 'invite' else None
     if mode == 'invite':
         if not pending:
-            return _oidc_done('Sign-in expired. Open the invite link again.')
+            return _oidc_done(_t('signIn.inviteExpired', 'Sign-in expired. Open the invite link again.'))
         return _finish_invite(flow, pending)
     if mode == oidc_signin.REAUTH:
         return _finish_reauth(flow)
@@ -500,9 +508,9 @@ def oidc_signin_callback():
     if mode == 'connect':
         # connect from my account: still the profile that started it, or nothing
         if not flow.profile_id or session.get('profile_id') != flow.profile_id:
-            return _oidc_done('Sign-in expired. Try again.', mode)
+            return _oidc_done(_t('signIn.expired', 'Sign-in expired. Try again.'), mode)
         result = oidc_signin.connect_profile(database, flow.profile_id, account)
-        return _oidc_done(result.error, mode)
+        return _oidc_done(_localize_signin_error(result.error), mode)
 
     from core.permission_store import move_signup_settings
     move_signup_settings(database, config_manager.get)
@@ -513,9 +521,9 @@ def oidc_signin_callback():
         access=signup_access(config_manager.get),
     )
     if result.error:
-        return _oidc_done(result.error)
+        return _oidc_done(_localize_signin_error(result.error))
     return _keep_oidc_sign_in(database, result.profile_id, account, tokens, claims,
-                              'Sign-in failed. Try again.')
+                              _t('signIn.failed', 'Sign-in failed. Try again.'))
 
 
 def _keep_oidc_sign_in(database, profile_id, account, tokens, claims, failed):
@@ -543,16 +551,16 @@ def _provider_account(flow):
         # the provider's description is its own text; only its code is logged
         logger.info("OIDC sign-in: provider returned %s", request.args.get('error'))
         cancelled = request.args.get('error') == 'access_denied'
-        return None, None, None, None, ('Sign-in was cancelled.' if cancelled
-                                        else 'The sign-in provider refused the sign-in.')
+        return None, None, None, None, (_t('signIn.cancelled', 'Sign-in was cancelled.') if cancelled
+                                        else _t('signIn.providerRefused', 'The sign-in provider refused the sign-in.'))
     try:
         oidc_signin.check_callback(flow, request.args.get('state', ''))
         settings = oidc_signin.read_settings(config_manager)
         if settings is None:
-            return None, None, None, None, 'OIDC sign-in is turned off'
+            return None, None, None, None, _t('signIn.oidcOff', 'OIDC sign-in is turned off')
         code = request.args.get('code', '')
         if not code:
-            return None, None, None, None, 'The sign-in provider refused the sign-in.'
+            return None, None, None, None, _t('signIn.providerRefused', 'The sign-in provider refused the sign-in.')
         doc = oidc_signin.discover(settings.issuer)
         tokens = oidc_signin.exchange_code(settings, doc, code, flow)
         claims = oidc_signin.id_token_claims(tokens['id_token'], settings, doc, flow.nonce)
@@ -560,10 +568,10 @@ def _provider_account(flow):
             if oidc_signin.needs_userinfo(claims, settings) else None
         account = oidc_signin.account_from_claims(claims, doc, settings, extra)
     except oidc_signin.OidcError as e:
-        return None, None, None, None, str(e)
+        return None, None, None, None, _localize_signin_error(str(e))
     except Exception as e:
         logger.error(f"OIDC sign-in failed: {e}")
-        return None, None, None, None, 'Sign-in failed. Try again.'
+        return None, None, None, None, _t('signIn.failed', 'Sign-in failed. Try again.')
     return settings, account, tokens, claims, None
 
 
@@ -581,7 +589,7 @@ def _finish_invite(flow, pending):
     database = get_database()
     inv = profile_admin.reopen_invite(token)
     if not inv:
-        return _invite_back(token, "This invite link isn't valid any more")
+        return _invite_back(token, _t('signIn.inviteInvalid', "This invite link isn't valid any more"))
 
     def _create():
         return profile_admin.create_from_invite(
@@ -591,10 +599,10 @@ def _finish_invite(flow, pending):
     result = oidc_signin.sign_up_by_invite(database, account, settings, _create)
     if result.error:
         if result.error == 'That name is taken':
-            return _invite_back(token, 'Someone took that name while you were away. Pick another.')
-        return _invite_back(token, result.error)
+            return _invite_back(token, _t('signIn.inviteNameTaken', 'Someone took that name while you were away. Pick another.'))
+        return _invite_back(token, _localize_signin_error(result.error))
     return _keep_oidc_sign_in(database, result.profile_id, account, tokens, claims,
-                              'Your profile was made, but signing in failed. Sign in again.')
+                              _t('signIn.inviteSignInFailed', 'Your profile was made, but signing in failed. Sign in again.'))
 
 
 @bp.route('/api/auth/logout', methods=['POST'])
@@ -715,9 +723,9 @@ def reauth_confirm():
     from core.security import step_up
     profile = _session_profile()
     if not profile:
-        return jsonify({'success': False, 'error': 'Sign in first.'}), 401
+        return jsonify({'success': False, 'error': _t('signIn.signInFirst', 'Sign in first.')}), 401
     if getattr(g, 'profile_key', None) is not None or getattr(g, 'device_auth', False):
-        return jsonify({'success': False, 'error': 'Sign in first.'}), 401
+        return jsonify({'success': False, 'error': _t('signIn.signInFirst', 'Sign in first.')}), 401
     pid = int(profile['id'])
     database = get_database()
     methods = step_up.methods_for(database, profile, config_manager)
@@ -729,7 +737,7 @@ def reauth_confirm():
     _now = time.time()
     _locked, _retry_after = reauth_limiter.is_locked(_ip, _who, _now)
     if _locked:
-        return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+        return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                 429, {'Retry-After': str(_retry_after)})
     ok = False
     if password and step_up.PASSWORD in methods:
@@ -739,11 +747,13 @@ def reauth_confirm():
         # list (has_pin) has to be what let this through
         ok = bool(profile.get('has_pin')) and database.verify_profile_pin(pid, str(pin))
     else:
-        return jsonify({'success': False, 'error': 'Use one of: ' + (', '.join(methods) or 'nothing here'),
+        choices = ', '.join(methods) or _t('signIn.nothingHere', 'nothing here')
+        return jsonify({'success': False,
+                        'error': _t('signIn.useOneOf', 'Use one of: {{methods}}', methods=choices),
                         'methods': methods}), 400
     if not ok:
         reauth_limiter.record_failure(_ip, _who, _now)
-        return jsonify({'success': False, 'error': 'That isn\'t right.'}), 401
+        return jsonify({'success': False, 'error': _t('signIn.wrongCredential', 'That isn\'t right.')}), 401
     reauth_limiter.record_success(_ip, _who)
     step_up.mark(session, pid)
     minutes = step_up.window_minutes(config_manager.get if config_manager else None)
@@ -758,9 +768,9 @@ def oidc_reauth_start():
     from core.security import oidc_signin, step_up
     profile = _session_profile()
     if not profile:
-        return _reauth_page('Sign in first.')
+        return _reauth_page(_t('signIn.signInFirst', 'Sign in first.'))
     if step_up.OIDC not in step_up.methods_for(get_database(), profile, config_manager):
-        return _reauth_page("This profile can't confirm with OIDC.")
+        return _reauth_page(_t('signIn.cantConfirmOidc', "This profile can't confirm with OIDC."))
     url, error = oidc_start_url(oidc_signin.REAUTH, int(profile['id']))
     if error:
         return _reauth_page(error)
@@ -771,7 +781,7 @@ def _reauth_page(error=None):
     """the small window's last page. the window that opened it watches
     /api/auth/reauth and closes this itself"""
     from markupsafe import escape
-    words = escape(error) if error else "Done. You can close this window."
+    words = escape(error) if error else _t('signIn.doneCloseWindow', "Done. You can close this window.")
     return (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
             f"<title>SoulSync</title><body style='font-family:system-ui;padding:24px'>"
             f"<p>{words}</p>", 200 if not error else 400)
@@ -786,17 +796,17 @@ def _finish_reauth(flow):
         return _reauth_page(error)
     pid = session.get('profile_id')
     if not flow.profile_id or pid is None or int(pid) != int(flow.profile_id):
-        return _reauth_page('Sign-in expired. Try again.')
+        return _reauth_page(_t('signIn.expired', 'Sign-in expired. Try again.'))
     try:
         oidc_signin.check_reauth(claims, flow)
     except oidc_signin.OidcError as e:
-        return _reauth_page(str(e))
+        return _reauth_page(_localize_signin_error(str(e)))
     if not oidc_signin.allowed_in(account, settings):
         # out of the required group since signing in: no confirm
-        return _reauth_page("Your account isn't allowed to use SoulSync any more.")
+        return _reauth_page(_t('signIn.accountNotAllowedAnyMore', "Your account isn't allowed to use SoulSync any more."))
     linked = get_database().get_profile_by_oidc_identity(account.identity)
     if not linked or int(linked['id']) != int(flow.profile_id):
-        return _reauth_page("That isn't the account linked to your profile.")
+        return _reauth_page(_t('signIn.otherLinkedAccount', "That isn't the account linked to your profile."))
     step_up.mark(session, int(flow.profile_id))
     return _reauth_page()
 
@@ -840,21 +850,20 @@ def proxy_link():
     from core.security.auth_proxy import request_proxy_user
     user = proxy_signin.clean_user(request_proxy_user(request, config_manager.get if config_manager else None))
     if not user:
-        return jsonify({'success': False, 'error': "Your auth proxy didn't say who you are."}), 400
+        return jsonify({'success': False, 'error': _t('signIn.proxyNoUser', "Your auth proxy didn't say who you are.")}), 400
     from core.security.oidc_only import is_on as _oidc_only_on
     if _oidc_only_on(config_manager):
-        return jsonify({'success': False, 'error': 'Sign-in is OIDC only on this server.'}), 403
+        return jsonify({'success': False, 'error': _t('signIn.oidcOnly', 'Sign-in is OIDC only on this server.')}), 403
     profile = _session_profile()
     if not profile or getattr(g, 'profile_key', None) is not None or getattr(g, 'device_auth', False):
-        return jsonify({'success': False, 'error': 'Sign in first.'}), 401
+        return jsonify({'success': False, 'error': _t('signIn.signInFirst', 'Sign in first.')}), 401
     pid = int(profile['id'])
     if profile.get('is_guest'):
-        return jsonify({'success': False, 'error': "The Guest profile can't be linked."}), 400
+        return jsonify({'success': False, 'error': _t('signIn.guestCantLink', "The Guest profile can't be linked.")}), 400
     database = get_database()
     current = database.get_profile_proxy_user(pid)
     if current and current != user:
-        return jsonify({'success': False, 'error': 'This profile is linked to another proxy username. '
-                        'Ask your admin.'}), 409
+        return jsonify({'success': False, 'error': _t('signIn.proxyLinkedAnother', 'This profile is linked to another proxy username. Ask your admin.')}), 409
     data = request.get_json(silent=True) or {}
     password = data.get('password') or ''
     pin = data.get('pin') or ''
@@ -863,7 +872,7 @@ def proxy_link():
     _now = time.time()
     _locked, _retry_after = reauth_limiter.is_locked(_ip, _who, _now)
     if _locked:
-        return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+        return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                 429, {'Retry-After': str(_retry_after)})
     if profile.get('has_password'):
         ok = bool(password) and database.verify_profile_password(pid, str(password))
@@ -871,14 +880,14 @@ def proxy_link():
         ok = bool(pin) and database.verify_profile_pin(pid, str(pin))
     else:
         # nothing to prove it with: only an admin can link this one
-        return jsonify({'success': False, 'error': 'Set a password or PIN first, or ask your admin to link it.'}), 400
+        return jsonify({'success': False, 'error': _t('signIn.linkNeedsProof', 'Set a password or PIN first, or ask your admin to link it.')}), 400
     if not ok:
         reauth_limiter.record_failure(_ip, _who, _now)
-        return jsonify({'success': False, 'error': 'That isn\'t right.'}), 401
+        return jsonify({'success': False, 'error': _t('signIn.wrongCredential', 'That isn\'t right.')}), 401
     reauth_limiter.record_success(_ip, _who)
     result = proxy_signin.link(database, pid, user)
     if not result.ok:
-        return jsonify({'success': False, 'error': result.error}), result.status
+        return jsonify({'success': False, 'error': _localize_signin_error(result.error)}), result.status
     session['proxy_user'] = user
     return jsonify({'success': True})
 
@@ -897,7 +906,7 @@ def auth_recovery_question():
         profile = database.get_profile_by_name(username) if username else None
         question = database.get_profile_recovery_question(profile['id']) if profile else None
         if not question:
-            return jsonify({'success': False, 'error': 'No recovery question available'}), 404
+            return jsonify({'success': False, 'error': _t('recovery.questionUnavailable', 'No recovery question available')}), 404
         return jsonify({'success': True, 'question': question})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -918,20 +927,20 @@ def auth_recovery_reset():
         username = (data.get('username') or '').strip()
         _locked, _retry_after = login_limiter.is_locked(_ip, username, _now)
         if _locked:
-            return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+            return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                     429, {'Retry-After': str(_retry_after)})
         answer = data.get('answer') or ''
         new_password = data.get('new_password') or ''
         if not username or not answer or not new_password:
-            return jsonify({'success': False, 'error': 'Username, answer and new password are required'}), 400
+            return jsonify({'success': False, 'error': _t('recovery.fieldsRequired', 'Username, answer and new password are required')}), 400
         if len(new_password) < 6:
-            return jsonify({'success': False, 'error': 'New password must be at least 6 characters'}), 400
+            return jsonify({'success': False, 'error': _t('recovery.passwordShort', 'New password must be at least 6 characters')}), 400
 
         database = get_database()
         profile = database.get_profile_by_name(username)
         if not profile or not database.verify_profile_recovery_answer(profile['id'], answer):
             login_limiter.record_failure(_ip, username, _now)
-            return jsonify({'success': False, 'error': 'Incorrect answer'}), 401
+            return jsonify({'success': False, 'error': _t('recovery.incorrectAnswer', 'Incorrect answer')}), 401
 
         login_limiter.record_success(_ip, username)
         database.set_profile_password(profile['id'], new_password)

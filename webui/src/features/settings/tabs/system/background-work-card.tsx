@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { apiClient } from '@/app/api-client';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { Card, Row, SectionLabel, Select, Switch } from '../../ui';
 import s from '../../ui/settings.module.css';
@@ -18,10 +19,34 @@ import s from '../../ui/settings.module.css';
 export type WorkMode = 'smart' | 'idle' | 'night' | 'always';
 
 export const WORK_MODES: { value: WorkMode; label: string }[] = [
-  { value: 'smart', label: 'Smart: steps aside for streams' },
-  { value: 'idle', label: 'When nobody is playing' },
-  { value: 'night', label: 'Nights only (1 to 7 am)' },
-  { value: 'always', label: 'Always' },
+  {
+    value: 'smart',
+    get label() {
+      return i18nT('settings.system.work.modes.smart', {
+        defaultValue: 'Smart: steps aside for streams',
+      });
+    },
+  },
+  {
+    value: 'idle',
+    get label() {
+      return i18nT('settings.system.work.modes.idle', { defaultValue: 'When nobody is playing' });
+    },
+  },
+  {
+    value: 'night',
+    get label() {
+      return i18nT('settings.system.work.modes.night', {
+        defaultValue: 'Nights only (1 to 7 am)',
+      });
+    },
+  },
+  {
+    value: 'always',
+    get label() {
+      return i18nT('settings.system.work.modes.always', { defaultValue: 'Always' });
+    },
+  },
 ];
 
 interface BackgroundSettings {
@@ -33,6 +58,7 @@ const toast = (message: string, type: string) => window.showToast?.(message, typ
 
 /** reads once the Tasks pill is first shown: every pill stays mounted */
 export function BackgroundWorkCard({ shown = true }: { shown?: boolean } = {}) {
+  const { t } = useTranslation();
   const [data, setData] = useState<BackgroundSettings | null>(null);
   const [hidden, setHidden] = useState(false);
 
@@ -56,7 +82,10 @@ export function BackgroundWorkCard({ shown = true }: { shown?: boolean } = {}) {
       await apiClient.put('background-work/settings', { json }).json();
       toast(done, 'success');
     } catch {
-      toast("Couldn't save that.", 'error');
+      toast(
+        t('settings.system.work.toast.saveFailed', { defaultValue: "Couldn't save that." }),
+        'error',
+      );
     }
     await read();
   };
@@ -64,14 +93,19 @@ export function BackgroundWorkCard({ shown = true }: { shown?: boolean } = {}) {
   return (
     <div className={s.cards}>
       <SectionLabel
-        title="Background work"
-        hint="What SoulSync works out on its own time, and when"
+        title={t('settings.system.work.card.title', { defaultValue: 'Background work' })}
+        hint={t('settings.system.work.card.hint', {
+          defaultValue: 'What SoulSync works out on its own time, and when',
+        })}
       />
       <Card>
         <Row
-          label="Song analysis"
+          label={t('settings.system.work.card.analysisLabel', { defaultValue: 'Song analysis' })}
           htmlFor="bg-music-analysis"
-          help="Listens to every song once for its bpm, key, waveform and how it sounds, for radio, sonic adventure and automix. It takes a while on a big library. Off stops it until you turn it back on, restarts included. Loudness has its own switch, in Library, Tags and artwork."
+          help={t('settings.system.work.card.analysisHelp', {
+            defaultValue:
+              'Listens to every song once for its bpm, key, waveform and how it sounds, for radio, sonic adventure and automix. It takes a while on a big library. Off stops it until you turn it back on, restarts included. Loudness has its own switch, in Library, Tags and artwork.',
+          })}
         >
           <Switch
             id="bg-music-analysis"
@@ -79,21 +113,33 @@ export function BackgroundWorkCard({ shown = true }: { shown?: boolean } = {}) {
             onChange={(event) =>
               void save(
                 { music_enabled: event.target.checked },
-                event.target.checked ? 'Song analysis on' : 'Song analysis off',
+                event.target.checked
+                  ? t('settings.system.work.toast.analysisOn', { defaultValue: 'Song analysis on' })
+                  : t('settings.system.work.toast.analysisOff', {
+                      defaultValue: 'Song analysis off',
+                    }),
               )
             }
           />
         </Row>
         <Row
-          label="When it runs"
+          label={t('settings.system.work.card.modeLabel', { defaultValue: 'When it runs' })}
           htmlFor="bg-work-mode"
           field
-          help="Smart runs whenever streams leave room and steps aside the moment one needs the machine. Nights only is the gentlest on a small server."
+          help={t('settings.system.work.card.modeHelp', {
+            defaultValue:
+              'Smart runs whenever streams leave room and steps aside the moment one needs the machine. Nights only is the gentlest on a small server.',
+          })}
         >
           <Select
             id="bg-work-mode"
             value={data.mode}
-            onChange={(event) => void save({ mode: event.target.value }, 'Saved')}
+            onChange={(event) =>
+              void save(
+                { mode: event.target.value },
+                t('settings.system.work.toast.saved', { defaultValue: 'Saved' }),
+              )
+            }
           >
             {WORK_MODES.map((m) => (
               <option key={m.value} value={m.value}>

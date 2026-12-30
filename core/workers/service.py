@@ -39,6 +39,7 @@ import time
 from contextlib import closing
 from typing import Any, Iterator, Optional
 
+from core.devices_i18n import _t
 from core.workers import store
 
 logger = logging.getLogger(__name__)
@@ -492,22 +493,24 @@ class InvalidResult(ValueError):
 def _number(result: dict, key: str, *, low: float, high: float) -> float:
     value = result.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise InvalidResult(f"{key} is missing or not a number")
+        raise InvalidResult(_t("workers.invalid.notNumber", f"{key} is missing or not a number", field=key))
     value = float(value)
     if not math.isfinite(value) or not (low <= value <= high):
-        raise InvalidResult(f"{key} is out of range")
+        raise InvalidResult(_t("workers.invalid.outOfRange", f"{key} is out of range", field=key))
     return value
 
 
 def _number_list(result: dict, key: str, *, shortest: int, longest: int) -> list[float]:
     value = result.get(key)
     if not isinstance(value, list) or not (shortest <= len(value) <= longest):
-        raise InvalidResult(f"{key} is missing or the wrong length")
+        raise InvalidResult(_t("workers.invalid.wrongLength",
+                               f"{key} is missing or the wrong length", field=key))
     out = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, float)) \
                 or not math.isfinite(float(item)):
-            raise InvalidResult(f"{key} holds a value that is not a number")
+            raise InvalidResult(_t("workers.invalid.valueNotNumber",
+                                   f"{key} holds a value that is not a number", field=key))
         out.append(float(item))
     return out
 
@@ -527,15 +530,18 @@ def _feature_vector(result: dict) -> list[float]:
     from core.analysis.features import FEATURE_DIM
     value = result.get("features")
     if not isinstance(value, list) or len(value) != FEATURE_DIM:
-        raise InvalidResult(
-            f"features must be exactly {FEATURE_DIM} values at this feature version")
+        raise InvalidResult(_t("workers.result.featuresCount",
+                               f"features must be exactly {FEATURE_DIM} values at this feature version",
+                               count=FEATURE_DIM))
     out = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, float)):
-            raise InvalidResult("features holds a value that is not a number")
+            raise InvalidResult(_t("workers.result.featureNotNumber",
+                                   "features holds a value that is not a number"))
         item = float(item)
         if not math.isfinite(item) or abs(item) > _FLOAT32_MAX:
-            raise InvalidResult("features holds a value a float32 cannot hold")
+            raise InvalidResult(_t("workers.result.featureOverflow",
+                                   "features holds a value a float32 cannot hold"))
         out.append(item)
     return out
 
@@ -548,12 +554,13 @@ def validate_result(result: Any, embedding_b64: Any) -> dict[str, Any]:
     saved blob is rebuilt server-side from the vector itself)."""
     from core.analysis.features import FEATURE_VERSION, normalize_key
     if not isinstance(result, dict):
-        raise InvalidResult("the result is not an object")
+        raise InvalidResult(_t("workers.result.notObject", "the result is not an object"))
     if result.get("feature_version") != FEATURE_VERSION:
-        raise InvalidResult("the feature version does not match this server")
+        raise InvalidResult(_t("workers.result.featureVersion",
+                               "the feature version does not match this server"))
     duration = _number(result, "duration_s", low=0.0, high=7 * 24 * 3600.0)
     if duration <= 0:
-        raise InvalidResult("duration_s is out of range")
+        raise InvalidResult(_t("workers.result.durationRange", "duration_s is out of range"))
     _number(result, "peak_db", low=-120.0, high=24.0)
     for key in ("leading_silence_s", "trailing_silence_s", "mix_in_s", "mix_out_s"):
         _number(result, key, low=0.0, high=duration + 60.0)
@@ -568,22 +575,23 @@ def validate_result(result: Any, embedding_b64: Any) -> dict[str, Any]:
             _number(result, key, low=0.0, high=1.0)
     key = result.get("key")
     if key is not None and (not isinstance(key, str) or not normalize_key(key)):
-        raise InvalidResult("key is not a key this server knows")
+        raise InvalidResult(_t("workers.result.unknownKey", "key is not a key this server knows"))
     # the waveform is byte peaks: envelope() scales each bucket's rms
     # to 0..255, so a peak outside that is not a waveform this analyzer
     # produces, whatever its length
     wave = _number_list(result, "waveform", shortest=10, longest=1000)
     if any(v < 0.0 or v > 255.0 for v in wave):
-        raise InvalidResult("waveform holds a peak outside 0..255")
+        raise InvalidResult(_t("workers.result.waveformPeak", "waveform holds a peak outside 0..255"))
     features = _feature_vector(result)
     if not isinstance(embedding_b64, str) or not embedding_b64:
-        raise InvalidResult("the embedding is missing")
+        raise InvalidResult(_t("workers.result.embeddingMissing", "the embedding is missing"))
     try:
         blob = base64.b64decode(embedding_b64, validate=True)
     except Exception:  # noqa: BLE001
-        raise InvalidResult("the embedding is not base64") from None
+        raise InvalidResult(_t("workers.result.embeddingBase64", "the embedding is not base64")) from None
     if len(blob) != 4 * len(features):
-        raise InvalidResult("the embedding does not match the feature vector")
+        raise InvalidResult(_t("workers.result.embeddingLength",
+                               "the embedding does not match the feature vector"))
     return result
 
 
@@ -659,7 +667,7 @@ def _record_analysis_result(db, worker_row, job_row, body: dict, *, now: float, 
     except Exception:  # noqa: BLE001 - the save rolled back; release and refuse
         store.finish_job(db, job_row["id"], int(worker_row["id"]),
                          state="expired", error="result could not be saved", now=now)
-        raise InvalidResult("the result could not be saved") from None
+        raise InvalidResult(_t("workers.result.notSaved", "the result could not be saved")) from None
     analysis._invalidate_index()
     store.finish_job(db, job_row["id"], int(worker_row["id"]),
                      state="done", error=None, now=now)
@@ -979,7 +987,7 @@ def _could_not_save(db, worker_row, job_row, now: float):
     logger.exception("a worker's %s result couldn't be saved", _job_type(job_row))
     store.finish_job(db, job_row["id"], int(worker_row["id"]), state="expired",
                      error=store.LATER + "result could not be saved", now=now)
-    raise InvalidResult("the result could not be saved") from None
+    raise InvalidResult(_t("workers.result.notSaved", "the result could not be saved")) from None
 
 
 def _record_loudness_result(db, worker_row, job_row, body: dict, *, now: float,
@@ -989,9 +997,10 @@ def _record_loudness_result(db, worker_row, job_row, body: dict, *, now: float,
     data = body.get("loudness") if isinstance(body, dict) else None
     try:
         if not isinstance(data, dict):
-            raise InvalidResult("the loudness result is missing")
+            raise InvalidResult(_t("workers.loudness.missing", "the loudness result is missing"))
         if data.get("analyzer_version") != L.ANALYZER_VERSION:
-            raise InvalidResult("the analyzer version does not match this server")
+            raise InvalidResult(_t("workers.loudness.analyzerVersion",
+                                   "the analyzer version does not match this server"))
         # reject only nonsense. a quiet classical track peaks at -40 dB,
         # and a clipped mp3 goes well over full scale: both are
         # measurements. silence still routes to failure bookkeeping
@@ -1072,7 +1081,8 @@ def _record_hear_result(db, worker_row, job_row, body: dict, *, now: float) -> N
     data = body.get("hear") if isinstance(body, dict) else None
     try:
         if not isinstance(data, dict) or data.get("format_version") != FORMAT_VERSION:
-            raise ValueError("the fingerprint is missing, or of a kind this server doesn't use")
+            raise ValueError(_t("workers.hear.badFingerprint",
+                                "the fingerprint is missing, or of a kind this server doesn't use"))
         blob, count = read_blob(data.get("blob"))
     except ValueError as e:
         _refuse_result(db, worker_row, job_row, now, str(e))
@@ -1172,14 +1182,14 @@ def _find_markers(db, config_manager, worker_row, now: float) -> tuple[Optional[
 def _decode_print_blob(value: Any, dtype: str, max_items: int, key: str):
     import numpy as np
     if not isinstance(value, str) or not value:
-        raise InvalidResult(f"{key} is missing")
+        raise InvalidResult(_t("workers.invalid.fieldMissing", f"{key} is missing", field=key))
     try:
         raw = base64.b64decode(value, validate=True)
     except Exception:  # noqa: BLE001
-        raise InvalidResult(f"{key} is not base64") from None
+        raise InvalidResult(_t("workers.invalid.fieldBase64", f"{key} is not base64", field=key)) from None
     itemsize = 4 if dtype == "<u4" else 1
     if not raw or len(raw) % itemsize or len(raw) // itemsize > max_items:
-        raise InvalidResult(f"{key} is the wrong size")
+        raise InvalidResult(_t("workers.invalid.fieldSize", f"{key} is the wrong size", field=key))
     return np.frombuffer(raw, dtype=dtype).copy()
 
 
@@ -1192,32 +1202,37 @@ def _validate_visual(value: Any, *, duration: float, is_movie: bool) -> Optional
     if value is None:
         return None
     if not isinstance(value, dict):
-        raise InvalidResult("the visual result is not an object")
+        raise InvalidResult(_t("workers.markers.visualNotObject", "the visual result is not an object"))
     if not set(value) <= {"start", "end", "confidence", "post_credits", "sharpened"}:
-        raise InvalidResult("the visual result holds keys the scan never produces")
+        raise InvalidResult(_t("workers.markers.visualUnknownKeys",
+                               "the visual result holds keys the scan never produces"))
     out = dict(value)
     for key in ("start", "end"):
         v = out.get(key)
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
-            raise InvalidResult(f"the visual result's {key} is not a number")
+            raise InvalidResult(_t("workers.markers.visualNumber",
+                                   f"the visual result's {key} is not a number", field=key))
         out[key] = float(v)
     start, end = out["start"], out["end"]
     # the scan's end of file is max(the probed duration, the last
     # frame it decoded) and it decodes 5 s past the span it was asked
     # for, so a real end can sit a little past the probed duration
     if not (0.0 <= start < end <= duration + 5.0):
-        raise InvalidResult("the visual result's span is outside the file")
+        raise InvalidResult(_t("workers.markers.visualSpanOutside",
+                               "the visual result's span is outside the file"))
     # find_credits only reports credits starting in the tail: at or
     # after 60% of the file for a movie, 55% for an episode. the
     # sharpen pass may then move the start up to 10 s earlier, so the
     # floor carries that much slack and no more.
     floor = duration * (0.6 if is_movie else 0.55) - 10.0
     if start < floor:
-        raise InvalidResult("the visual result's credits start before the tail")
+        raise InvalidResult(_t("workers.markers.creditsEarly",
+                               "the visual result's credits start before the tail"))
     # the credits block find_credits accepts is at least min_len long
     # (30 s movie, 15 s episode), less the same sharpen slack
     if end - start < (30.0 if is_movie else 15.0) - 10.0:
-        raise InvalidResult("the visual result's credits span is too short")
+        raise InvalidResult(_t("workers.markers.creditsShort",
+                               "the visual result's credits span is too short"))
     # the scan always reports a confidence, and its own arithmetic
     # puts it in [0.55, 0.9]: 0.55 plus a share for the credits'
     # length, capped at 0.9. a result without one, or outside that
@@ -1225,14 +1240,16 @@ def _validate_visual(value: Any, *, duration: float, is_movie: bool) -> Optional
     c = out.get("confidence")
     if isinstance(c, bool) or not isinstance(c, (int, float)) \
             or not math.isfinite(float(c)) or not (0.55 <= float(c) <= 0.9):
-        raise InvalidResult("the visual result's confidence is out of range")
+        raise InvalidResult(_t("workers.markers.confidenceRange",
+                               "the visual result's confidence is out of range"))
     out["confidence"] = float(c)
     post = out.get("post_credits")
     if post is not None:
         if (not isinstance(post, list) or len(post) != 2
                 or any(isinstance(x, bool) or not isinstance(x, (int, float))
                        or not math.isfinite(float(x)) for x in post)):
-            raise InvalidResult("the visual result's post_credits is not a span")
+            raise InvalidResult(_t("workers.markers.postCreditsSpan",
+                                   "the visual result's post_credits is not a span"))
         out["post_credits"] = [float(post[0]), float(post[1])]
         post_start, post_end = out["post_credits"]
         # in both branches that emit it, find_credits sets the visual
@@ -1244,18 +1261,21 @@ def _validate_visual(value: Any, *, duration: float, is_movie: bool) -> Optional
         # end-of-file tolerance above applies to post_credits[1] too:
         # in one branch it IS that end of file
         if abs(post_start - end) > 1.0:
-            raise InvalidResult(
-                "the visual result's post_credits does not start where its credits end")
+            raise InvalidResult(_t("workers.markers.postCreditsStart",
+                                   "the visual result's post_credits does not start where its credits end"))
         if not (end < post_end <= duration + 5.0) or not (post_start < post_end):
-            raise InvalidResult("the visual result's post_credits is outside the file")
+            raise InvalidResult(_t("workers.markers.postCreditsOutside",
+                                   "the visual result's post_credits is outside the file"))
     else:
         # no post-credits scene: the scan's end is the end of the file
         # itself, so it lands at the probed duration give or take the
         # probe's own slack — never well before it
         if not (duration - 2.0 <= end <= duration + 5.0):
-            raise InvalidResult("the visual result's end is not the end of the file")
+            raise InvalidResult(_t("workers.markers.endNotEof",
+                                   "the visual result's end is not the end of the file"))
     if "sharpened" in out and not isinstance(out["sharpened"], bool):
-        raise InvalidResult("the visual result's sharpened is not a flag")
+        raise InvalidResult(_t("workers.markers.sharpenedFlag",
+                               "the visual result's sharpened is not a flag"))
     return out
 
 
@@ -1265,17 +1285,18 @@ def _validate_markers_result(body: Any, job_row, ctx) -> tuple[dict, dict]:
     knowledge of the file before any of it is believed."""
     from core.video.markers import audio
     if not isinstance(body, dict) or not isinstance(body.get("markers"), dict):
-        raise InvalidResult("the markers result is missing")
+        raise InvalidResult(_t("workers.markers.missing", "the markers result is missing"))
     data = body["markers"]
     duration = _number(data, "duration", low=0.0, high=7 * 24 * 3600.0)
     if duration <= 0:
-        raise InvalidResult("duration is out of range")
+        raise InvalidResult(_t("workers.markers.durationRange", "duration is out of range"))
     if ctx is not None and ctx.runtime:
         if abs(duration - float(ctx.runtime)) > max(5.0, float(ctx.runtime) * 0.05):
-            raise InvalidResult("duration does not match the file this server knows")
+            raise InvalidResult(_t("workers.markers.durationMismatch",
+                                   "duration does not match the file this server knows"))
     prints_in = data.get("prints")
     if not isinstance(prints_in, dict):
-        raise InvalidResult("the prints are missing")
+        raise InvalidResult(_t("workers.markers.printsMissing", "the prints are missing"))
     params = _job_params(job_row)
     is_movie = bool(params.get("is_movie", ctx.is_movie if ctx is not None else False))
     recaps = bool(params.get("recaps")) and not is_movie
@@ -1285,21 +1306,24 @@ def _validate_markers_result(body: Any, job_row, ctx) -> tuple[dict, dict]:
     # of, and a body only when recaps was pinned in the job's params
     carried = {region for region in ("head", "tail", "body") if prints_in.get(region) is not None}
     if is_movie and carried:
-        raise InvalidResult("a movie's result carries no prints")
+        raise InvalidResult(_t("workers.markers.movieNoPrints", "a movie's result carries no prints"))
     if "body" in carried and not recaps:
-        raise InvalidResult("the result carries a body print recaps was not asked for")
+        raise InvalidResult(_t("workers.markers.bodyNotAsked",
+                               "the result carries a body print recaps was not asked for"))
     # the algorithm is the prints': a result without any names none
     pinned = params.get("algo")
     if pinned not in ("chromaprint", "soulsync") or data.get("algo") not in (
             (pinned,) if carried else (pinned, None)):
-        raise InvalidResult("the result's algorithm is not the job's pinned one")
+        raise InvalidResult(_t("workers.markers.algoMismatch",
+                               "the result's algorithm is not the job's pinned one"))
     prints: dict = {}
     for region in ("head", "tail", "body"):
         entry = prints_in.get(region)
         if entry is None:
             continue
         if not isinstance(entry, dict):
-            raise InvalidResult(f"the {region} print is not an object")
+            raise InvalidResult(_t("workers.markers.printNotObject",
+                                   f"the {region} print is not an object", region=region))
         fp = _decode_print_blob(entry.get("fp_b64"), "<u4", 400_000, f"the {region} print")
         env = None
         if region != "body":
@@ -1308,10 +1332,12 @@ def _validate_markers_result(body: Any, job_row, ctx) -> tuple[dict, dict]:
         offset = entry.get("offset")
         if isinstance(offset, bool) or not isinstance(offset, (int, float)) \
                 or not math.isfinite(float(offset)) or not (0.0 <= float(offset) <= duration):
-            raise InvalidResult(f"the {region} print's offset is out of range")
+            raise InvalidResult(_t("workers.markers.printOffsetRange",
+                                   f"the {region} print's offset is out of range", region=region))
         want_offset, window = _print_window(region, duration)
         if abs(float(offset) - want_offset) > 1.0:
-            raise InvalidResult(f"the {region} print's offset is not where the scan puts it")
+            raise InvalidResult(_t("workers.markers.printOffsetPlace",
+                                   f"the {region} print's offset is not where the scan puts it", region=region))
         _check_print_size(region, fp, env, window)
         prints[region] = audio.Print(fp.astype("uint32", copy=False), float(offset),
                                      audio.STEP, str(pinned), env)
@@ -1342,13 +1368,15 @@ def _check_print_size(region: str, fp, env, window: float) -> None:
     does is kept by a local run too."""
     from core.video.markers.audio import ENV_HZ, STEP
     if len(fp) * STEP > window * 1.02 + 2.0:
-        raise InvalidResult(f"the {region} print is longer than its window")
+        raise InvalidResult(_t("workers.markers.printTooLong",
+                               f"the {region} print is longer than its window", region=region))
     if region != "body":
         heard = len(env) / ENV_HZ
         # a fingerprint starts a few seconds of sound in (chromaprint
         # needs 2.6 s for its first item, soulsync's own 0.7)
         if heard > window * 1.02 + 2.0 or abs(len(fp) * STEP - heard) > 0.02 * heard + 5.0:
-            raise InvalidResult(f"the {region} envelope's length does not match its print")
+            raise InvalidResult(_t("workers.markers.envelopeMismatch",
+                                   f"the {region} envelope's length does not match its print", region=region))
 
 
 def _record_markers_result(db, worker_row, job_row, body: dict, *, now: float,
@@ -1430,9 +1458,9 @@ def save_result_file(job_row, name: str, data: bytes) -> int:
     and InvalidResult for a name that is not a sheet name. returns the
     staged size."""
     if not _SHEET_NAME.fullmatch(str(name or "")):
-        raise InvalidResult("that is not a sheet name")
+        raise InvalidResult(_t("workers.sheet.notName", "that is not a sheet name"))
     if len(data) > SHEET_NAME_MAX_BYTES:
-        raise SheetTooLarge("that sheet is over the size limit")
+        raise SheetTooLarge(_t("workers.sheet.fileTooLarge", "that sheet is over the size limit"))
     folder = staging_dir(job_row["id"])
     folder.mkdir(parents=True, exist_ok=True)
     total = sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
@@ -1440,7 +1468,7 @@ def save_result_file(job_row, name: str, data: bytes) -> int:
     if target.exists():
         total -= target.stat().st_size
     if total + len(data) > SHEET_JOB_MAX_BYTES:
-        raise SheetTooLarge("the job's sheets are over the size limit")
+        raise SheetTooLarge(_t("workers.sheet.jobTooLarge", "the job's sheets are over the size limit"))
     target.write_bytes(data)
     # the cap check above raced any other upload of this job landing
     # at the same moment: recount now that this sheet is on disk, and
@@ -1449,7 +1477,7 @@ def save_result_file(job_row, name: str, data: bytes) -> int:
     total = sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
     if total > SHEET_JOB_MAX_BYTES:
         target.unlink(missing_ok=True)
-        raise SheetTooLarge("the job's sheets are over the size limit")
+        raise SheetTooLarge(_t("workers.sheet.jobTooLarge", "the job's sheets are over the size limit"))
     return len(data)
 
 
@@ -1542,21 +1570,22 @@ def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float
     params = _job_params(job_row)
     try:
         if not isinstance(data, dict):
-            raise InvalidResult("the thumbnails result is missing")
+            raise InvalidResult(_t("workers.thumbs.missing", "the thumbnails result is missing"))
         sheets = data.get("sheets")
         if not isinstance(sheets, list) or not sheets:
-            raise InvalidResult("the thumbnails result names no sheets")
+            raise InvalidResult(_t("workers.thumbs.noSheets", "the thumbnails result names no sheets"))
         manifest: dict = {}
         for entry in sheets:
             if not isinstance(entry, dict) or not _SHEET_NAME.fullmatch(str(entry.get("name") or "")):
-                raise InvalidResult("a sheet name does not check out")
+                raise InvalidResult(_t("workers.thumbs.sheetNameBad", "a sheet name does not check out"))
             if str(entry["name"]) in manifest:
-                raise InvalidResult("the result names a sheet twice")
+                raise InvalidResult(_t("workers.thumbs.sheetTwice", "the result names a sheet twice"))
             size = entry.get("size_bytes")
             digest = entry.get("sha256")
             if isinstance(size, bool) or not isinstance(size, int) or size <= 0 \
                     or not isinstance(digest, str) or len(digest) != 64:
-                raise InvalidResult("a sheet's size or hash does not check out")
+                raise InvalidResult(_t("workers.thumbs.sheetSizeHash",
+                                       "a sheet's size or hash does not check out"))
             manifest[str(entry["name"])] = (int(size), digest.lower())
         # the duration the worker measured on the same file the job
         # pinned: finite, positive, and in agreement with the pin
@@ -1566,36 +1595,39 @@ def _record_thumbnails_result(db, worker_row, job_row, body: dict, *, now: float
         duration = data.get("duration_s")
         if isinstance(duration, bool) or not isinstance(duration, (int, float)) \
                 or not math.isfinite(float(duration)) or float(duration) <= 0:
-            raise InvalidResult("duration_s does not check out")
+            raise InvalidResult(_t("workers.thumbs.durationBad", "duration_s does not check out"))
         duration = float(duration)
         pinned_duration = params.get("duration_s")
         if isinstance(pinned_duration, (int, float)) and not isinstance(pinned_duration, bool) \
                 and float(pinned_duration) > 0 \
                 and abs(duration - float(pinned_duration)) > max(2.0, float(pinned_duration) * 0.01):
-            raise InvalidResult("duration_s does not match the job's pinned duration")
+            raise InvalidResult(_t("workers.thumbs.durationMismatch",
+                                   "duration_s does not match the job's pinned duration"))
         # the set itself, against the job's pinned geometry: every sheet
         # from the first on, as many as a video this long makes
         fewest, most, cols, rows, width = _expected_sheets(params, duration)
         if (not fewest <= len(manifest) <= most
                 or set(manifest) != {f"{i}.jpg" for i in range(len(manifest))}):
-            raise InvalidResult("the sheets are not the set the job's geometry makes")
+            raise InvalidResult(_t("workers.thumbs.sheetSet",
+                                   "the sheets are not the set the job's geometry makes"))
         staged = {p.name: p for p in folder.iterdir() if p.is_file()} if folder.is_dir() else {}
         if set(staged) != set(manifest):
-            raise InvalidResult("the staged sheets do not match the result")
+            raise InvalidResult(_t("workers.thumbs.stagedMismatch",
+                                   "the staged sheets do not match the result"))
         total = 0
         heights: set = set()
         for name, (size, digest) in manifest.items():
             blob = staged[name].read_bytes()
             if len(blob) != size or hashlib.sha256(blob).hexdigest() != digest:
-                raise InvalidResult("a sheet's bytes do not match its hash")
+                raise InvalidResult(_t("workers.thumbs.bytesHash", "a sheet's bytes do not match its hash"))
             if blob[:3] != b"\xff\xd8\xff":
-                raise InvalidResult("a sheet is not a jpeg")
+                raise InvalidResult(_t("workers.thumbs.notJpeg", "a sheet is not a jpeg"))
             _check_sheet_geometry(staged[name], width, cols, rows, heights)
             total += size
         if len(heights) != 1:
-            raise InvalidResult("the sheets do not agree on a height")
+            raise InvalidResult(_t("workers.thumbs.heightMismatch", "the sheets do not agree on a height"))
         if data.get("total_bytes") != total:
-            raise InvalidResult("the total does not match the sheets")
+            raise InvalidResult(_t("workers.thumbs.totalMismatch", "the total does not match the sheets"))
     except InvalidResult as e:
         discard_staged(job_id)
         _refuse_result(db, worker_row, job_row, now, str(e))
@@ -1671,16 +1703,19 @@ def _check_sheet_geometry(path, width: int, cols: int, rows: int, heights: set) 
         from PIL import Image
         with Image.open(path) as im:
             if im.format != "JPEG":
-                raise InvalidResult("a sheet is not a jpeg")
+                raise InvalidResult(_t("workers.thumbs.notJpeg", "a sheet is not a jpeg"))
             w, h = im.size
     except InvalidResult:
         raise
     except Exception:  # noqa: BLE001 - unreadable as an image
-        raise InvalidResult("a sheet does not open as an image") from None
+        raise InvalidResult(_t("workers.thumbs.notImage", "a sheet does not open as an image")) from None
     if w != width * cols:
-        raise InvalidResult("a sheet is not the width the job's geometry makes")
+        raise InvalidResult(_t("workers.thumbs.widthBad",
+                               "a sheet is not the width the job's geometry makes"))
     if h % rows:
-        raise InvalidResult("a sheet's height is not a whole number of tile rows")
+        raise InvalidResult(_t("workers.thumbs.heightRows",
+                               "a sheet's height is not a whole number of tile rows"))
     if not (16 <= h // rows <= 1024):
-        raise InvalidResult("a sheet's tile height is not one the generator makes")
+        raise InvalidResult(_t("workers.thumbs.tileHeight",
+                               "a sheet's tile height is not one the generator makes"))
     heights.add(h)

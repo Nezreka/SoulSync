@@ -30,6 +30,8 @@ import socket
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from core.devices_i18n import _t
+
 PAYLOAD_VERSION = 1
 LINK_PREFIX = "soulsync://pair?d="
 MAX_CUSTOM = 5
@@ -80,20 +82,20 @@ def clean_url(raw: Any) -> Tuple[Optional[str], Optional[str]]:
     if not text:
         return None, None
     if "://" not in text:
-        return None, "Start it with https:// (or http://)."
+        return None, _t("addresses.startWithScheme", "Start it with https:// (or http://).")
     try:
         parts = urlsplit(text)
         port = parts.port
     except ValueError:
-        return None, "That doesn't look like an address."
+        return None, _t("addresses.notAnAddress", "That doesn't look like an address.")
     if parts.scheme not in ("http", "https"):
-        return None, "Only http:// and https:// addresses work."
+        return None, _t("addresses.httpOnly", "Only http:// and https:// addresses work.")
     if not parts.hostname:
-        return None, "That address has no host name."
+        return None, _t("addresses.noHost", "That address has no host name.")
     if parts.username or parts.password:
-        return None, "Leave the user name and password out of the address."
+        return None, _t("addresses.noCredentials", "Leave the user name and password out of the address.")
     if parts.query or parts.fragment:
-        return None, "Leave out anything after ? or #."
+        return None, _t("addresses.noQueryFragment", "Leave out anything after ? or #.")
     host = parts.hostname
     if ":" in host:
         host = f"[{host}]"
@@ -202,8 +204,11 @@ def warnings(addresses: List[Dict[str, str]]) -> List[str]:
     for a in addresses:
         # tailscale encrypts the tailnet end to end, so http is fine there
         if a["kind"] not in ("local", "tailnet") and is_plain_http(a["url"]):
-            out.append(f"{a['url']} is plain http: passwords, tokens and everything you play cross "
-                       "the internet readable by anyone on the way. Put it behind https.")
+            out.append(_t(
+                "addresses.plainHttpWarning",
+                "{{url}} is plain http: passwords, tokens and everything you play cross "
+                "the internet readable by anyone on the way. Put it behind https.",
+                url=a['url']))
     return out
 
 

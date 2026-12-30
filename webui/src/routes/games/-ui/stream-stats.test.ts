@@ -161,13 +161,26 @@ it('coalesces queued motion but keeps presses and releases', () => {
   expect(deferSnapshot(0, 1, 1)).toBe(false);
 });
 
-it('tracks presentation cadence at 60 and 120 Hz per interval', () => {
+it('tracks compositor submission separately from callback cadence', () => {
   const g = new PresentationGaps();
-  for (let i = 1; i <= 60; i++) g.frame((i * 1000) / 60);
-  expect(g.read()).toBe(16.7);
-  for (let i = 1; i <= 120; i++) g.frame(1000 + (i * 1000) / 120);
-  expect(g.read()).toBe(8.3);
-  expect(g.read()).toBeNull();
+  for (let i = 0; i <= 60; i++) g.frame((i * 1000) / 60, 100 + 2 * i);
+  expect(g.read()).toEqual({ frameGapP95Ms: 16.7, callbackFps: 60, submittedFps: 120 });
+  for (let i = 0; i <= 120; i++) g.frame(1000 + (i * 1000) / 120);
+  expect(g.read()).toEqual({ frameGapP95Ms: 8.3, callbackFps: 120, submittedFps: null });
+  expect(g.read()).toEqual({ frameGapP95Ms: null, callbackFps: null, submittedFps: null });
+});
+
+it('discards hidden intervals, reset counters and short samples', () => {
+  const g = new PresentationGaps();
+  for (let i = 1; i <= 60; i++) g.frame(i * 16, i);
+  expect(g.read(false)).toEqual({ frameGapP95Ms: null, callbackFps: null, submittedFps: null });
+  g.frame(1010, 800);
+  g.frame(1500, 830);
+  g.frame(1510, 1);
+  expect(g.read().submittedFps).toBeNull();
+  g.frame(1600, 2);
+  g.frame(1700, 8);
+  expect(g.read().callbackFps).toBeNull();
 });
 
 it('limits the next launch only after sustained codec-specific decoder overload', () => {

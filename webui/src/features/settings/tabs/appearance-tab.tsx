@@ -14,6 +14,7 @@
 
 import { type KeyboardEvent, useEffect, useReducer, useRef, useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { useFeaturesLocked } from '@/platform/features';
 import { THEME_OPTIONS, type ThemePreference, useThemePreference } from '@/platform/theme';
 
@@ -70,10 +71,12 @@ async function weatherApi(method: string, path: string, body?: unknown): Promise
 
 /** "2026-12-06T19:43:47.155586+00:00" -> "11:43 AM" (the viewer's clock); anything else as is */
 export function updatedAt(raw: string | undefined): string {
-  if (!raw) return 'recently';
+  if (!raw) {
+    return i18nT('settings.appearance.tab.weather.recently', { defaultValue: 'recently' });
+  }
   const at = new Date(raw);
   if (!/\d{4}-\d{2}-\d{2}T/.test(raw) || Number.isNaN(at.getTime())) return raw;
-  return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return at.toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
 /** the line under the location: where, how warm, how fresh */
@@ -83,16 +86,33 @@ export function weatherStatus(data: WeatherData): string {
     const temp = current && typeof current.temp === 'number' ? Math.round(current.temp) : null;
     const unit = data.units === 'celsius' ? '°C' : '°F';
     return temp === null
-      ? `${data.location.name}: waiting for the first forecast`
-      : `${data.location.name}, ${temp}${unit}, updated ${updatedAt(data.snapshot.fetched_at)}`;
+      ? i18nT('settings.appearance.tab.weather.waiting', {
+          defaultValue: '{{name}}: waiting for the first forecast',
+          name: data.location.name,
+        })
+      : i18nT('settings.appearance.tab.weather.updated', {
+          defaultValue: '{{name}}, {{temp}}{{unit}}, updated {{time}}',
+          name: data.location.name,
+          temp,
+          unit,
+          time: updatedAt(data.snapshot.fetched_at),
+        });
   }
   if (data.location) {
     // switched off also means no snapshot: say that, not "unavailable"
     return data.enabled === false
-      ? `${data.location.name}: weather display off`
-      : `${data.location.name}: forecast unavailable right now`;
+      ? i18nT('settings.appearance.tab.weather.displayOff', {
+          defaultValue: '{{name}}: weather display off',
+          name: data.location.name,
+        })
+      : i18nT('settings.appearance.tab.weather.unavailable', {
+          defaultValue: '{{name}}: forecast unavailable right now',
+          name: data.location.name,
+        });
   }
-  return 'Off: set a location to turn it on';
+  return i18nT('settings.appearance.tab.weather.notSet', {
+    defaultValue: 'Off: set a location to turn it on',
+  });
 }
 
 /** the sidebar line, popover and scene pick the change up without a reload */
@@ -114,13 +134,16 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 /** the weather settings: loaded each time the tab is opened, as before */
 function useWeather(opened: number) {
+  const { t } = useTranslation();
   const [location, setLocation] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [holidays, setHolidays] = useState(true);
   const [celsius, setCelsius] = useState(false);
   /** null: not an admin, so no switch */
   const [household, setHousehold] = useState<boolean | null>(null);
-  const [status, setStatus] = useState('Loading…');
+  const [status, setStatus] = useState(
+    t('settings.appearance.tab.weather.loading', { defaultValue: 'Loading…' }),
+  );
   const [failed, setFailed] = useState(false);
   /** for the hero: null until it loaded */
   const [line, setLine] = useState<WeatherLine | null>(null);
@@ -132,7 +155,11 @@ function useWeather(opened: number) {
       // GET /api/weather always answers success:true. a missing snapshot
       // just means no forecast is cached yet
       if (!data || data.success !== true) {
-        setStatus('Could not load weather settings');
+        setStatus(
+          t('settings.appearance.tab.error.loadWeather', {
+            defaultValue: 'Could not load weather settings',
+          }),
+        );
         setFailed(true);
         return;
       }
@@ -147,7 +174,11 @@ function useWeather(opened: number) {
       setLine({ place: data.location?.name || '', enabled: data.enabled !== false });
     } catch (error) {
       console.error('sidebar weather settings failed', error);
-      setStatus('Could not load weather settings');
+      setStatus(
+        t('settings.appearance.tab.error.loadWeather', {
+          defaultValue: 'Could not load weather settings',
+        }),
+      );
       setFailed(true);
     }
   };
@@ -173,35 +204,75 @@ function useWeather(opened: number) {
     async saveLocation() {
       const query = location.trim();
       if (!query) {
-        toast('Enter a ZIP or city first', 'error');
+        toast(
+          t('settings.appearance.tab.toast.enterLocation', {
+            defaultValue: 'Enter a ZIP or city first',
+          }),
+          'error',
+        );
         return;
       }
       try {
         const data = await weatherApi('PUT', '/location', { location: query });
         if (data.success) {
-          toast(`Weather location set to ${data.location?.name}`, 'success');
+          toast(
+            t('settings.appearance.tab.toast.locationSet', {
+              defaultValue: 'Weather location set to {{name}}',
+              name: data.location?.name,
+            }),
+            'success',
+          );
           void load();
           rebootSidebar();
         } else {
-          toast(data.error || 'Could not resolve that location', 'error');
+          toast(
+            data.error ||
+              t('settings.appearance.tab.error.resolveLocation', {
+                defaultValue: 'Could not resolve that location',
+              }),
+            'error',
+          );
         }
       } catch (error) {
-        toast('Could not save location: ' + message(error), 'error');
+        toast(
+          t('settings.appearance.tab.error.saveLocation', {
+            defaultValue: 'Could not save location: {{error}}',
+            error: message(error),
+          }),
+          'error',
+        );
       }
     },
     async clearLocation() {
       try {
         const data = await weatherApi('PUT', '/location', { location: '' });
         if (data.success) {
-          toast('Sidebar weather turned off', 'success');
+          toast(
+            t('settings.appearance.tab.toast.weatherTurnedOff', {
+              defaultValue: 'Sidebar weather turned off',
+            }),
+            'success',
+          );
           setLocation('');
           void load();
           rebootSidebar();
         } else {
-          toast(data.error || 'Could not clear the location', 'error');
+          toast(
+            data.error ||
+              t('settings.appearance.tab.error.clearLocation', {
+                defaultValue: 'Could not clear the location',
+              }),
+            'error',
+          );
         }
       } catch (error) {
-        toast('Could not clear location: ' + message(error), 'error');
+        toast(
+          t('settings.appearance.tab.error.clearLocationDetail', {
+            defaultValue: 'Could not clear location: {{error}}',
+            error: message(error),
+          }),
+          'error',
+        );
       }
     },
     async toggleEnabled(next: boolean) {
@@ -210,13 +281,32 @@ function useWeather(opened: number) {
       try {
         const data = await weatherApi('PUT', '/display', { enabled: next });
         if (data.success) {
-          toast(next ? 'Sidebar weather on' : 'Sidebar weather off', 'success');
+          toast(
+            next
+              ? t('settings.appearance.tab.toast.weatherOn', { defaultValue: 'Sidebar weather on' })
+              : t('settings.appearance.tab.toast.weatherOff', {
+                  defaultValue: 'Sidebar weather off',
+                }),
+            'success',
+          );
           rebootSidebar();
         } else {
-          toast(data.error || 'Could not update the setting', 'error');
+          toast(
+            data.error ||
+              t('settings.appearance.tab.error.updateSetting', {
+                defaultValue: 'Could not update the setting',
+              }),
+            'error',
+          );
         }
       } catch (error) {
-        toast('Could not update the setting: ' + message(error), 'error');
+        toast(
+          t('settings.appearance.tab.error.updateSettingDetail', {
+            defaultValue: 'Could not update the setting: {{error}}',
+            error: message(error),
+          }),
+          'error',
+        );
       }
     },
     async toggleHolidays(next: boolean) {
@@ -242,10 +332,25 @@ function useWeather(opened: number) {
           body: JSON.stringify({ enabled: next }),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        toast(next ? 'Household weather shared' : 'Household weather not shared', 'success');
+        toast(
+          next
+            ? t('settings.appearance.tab.toast.householdShared', {
+                defaultValue: 'Household weather shared',
+              })
+            : t('settings.appearance.tab.toast.householdNotShared', {
+                defaultValue: 'Household weather not shared',
+              }),
+          'success',
+        );
       } catch (error) {
         setHousehold(!next);
-        toast('Could not update the setting: ' + message(error), 'error');
+        toast(
+          t('settings.appearance.tab.error.updateSettingDetail', {
+            defaultValue: 'Could not update the setting: {{error}}',
+            error: message(error),
+          }),
+          'error',
+        );
       }
     },
     async toggleUnits(next: boolean) {
@@ -253,14 +358,32 @@ function useWeather(opened: number) {
       try {
         const data = await weatherApi('PUT', '/units', { use_celsius: next });
         if (data.success) {
-          toast(`Using °${next ? 'C' : 'F'}`, 'success');
+          toast(
+            t('settings.appearance.tab.toast.units', {
+              defaultValue: 'Using °{{unit}}',
+              unit: next ? 'C' : 'F',
+            }),
+            'success',
+          );
           void load();
           rebootSidebar();
         } else {
-          toast(data.error || 'Could not update units', 'error');
+          toast(
+            data.error ||
+              t('settings.appearance.tab.error.updateUnits', {
+                defaultValue: 'Could not update units',
+              }),
+            'error',
+          );
         }
       } catch (error) {
-        toast('Could not update units: ' + message(error), 'error');
+        toast(
+          t('settings.appearance.tab.error.updateUnitsDetail', {
+            defaultValue: 'Could not update units: {{error}}',
+            error: message(error),
+          }),
+          'error',
+        );
       }
     },
   };
@@ -269,23 +392,35 @@ function useWeather(opened: number) {
 type Weather = ReturnType<typeof useWeather>;
 
 function WeatherCard({ weather }: { weather: Weather }) {
+  const { t } = useTranslation();
   return (
     <Card
-      title="Sidebar weather"
-      hint="Time, temperature and a forecast line in the sidebar. Each change saves at once."
+      title={t('settings.appearance.tab.weather.title', { defaultValue: 'Sidebar weather' })}
+      hint={t('settings.appearance.tab.weather.hint', {
+        defaultValue:
+          'Time, temperature and a forecast line in the sidebar. Each change saves at once.',
+      })}
     >
       <Row
         wide
-        label="Location"
+        label={t('settings.appearance.tab.weather.location', { defaultValue: 'Location' })}
         htmlFor="sw-location"
-        help="A ZIP or a city. No API key and no other setup: the server looks the place up and fetches the forecast."
-        more="The forecast comes from Open-Meteo and is kept for 30 minutes. Clear turns the feature off."
+        help={t('settings.appearance.tab.weather.locationHelp', {
+          defaultValue:
+            'A ZIP or a city. No API key and no other setup: the server looks the place up and fetches the forecast.',
+        })}
+        more={t('settings.appearance.tab.weather.locationMore', {
+          defaultValue:
+            'The forecast comes from Open-Meteo and is kept for 30 minutes. Clear turns the feature off.',
+        })}
       >
         <FieldLine>
           <TextField
             full
             id="sw-location"
-            placeholder="ZIP or city, like 97501 or Medford"
+            placeholder={t('settings.appearance.tab.weather.locationPlaceholder', {
+              defaultValue: 'ZIP or city, like 97501 or Medford',
+            })}
             ref={weather.input}
             value={weather.location}
             onChange={(event) => weather.setLocation(event.target.value)}
@@ -294,10 +429,10 @@ function WeatherCard({ weather }: { weather: Weather }) {
             }}
           />
           <Btn small kind="primary" onClick={() => void weather.saveLocation()}>
-            Save
+            {t('common.action.save', { defaultValue: 'Save' })}
           </Btn>
           <Btn small kind="ghost" onClick={() => void weather.clearLocation()}>
-            Clear
+            {t('settings.appearance.tab.weather.clear', { defaultValue: 'Clear' })}
           </Btn>
         </FieldLine>
         <Say id="sw-status" tone={weather.failed ? 'bad' : undefined}>
@@ -305,9 +440,14 @@ function WeatherCard({ weather }: { weather: Weather }) {
         </Say>
       </Row>
       <Row
-        label="Show weather in the sidebar"
+        label={t('settings.appearance.tab.weather.show', {
+          defaultValue: 'Show weather in the sidebar',
+        })}
         htmlFor="sw-enabled"
-        help="The weather line, the forecast popover and the particle scene. The scene also follows your system's reduce motion setting."
+        help={t('settings.appearance.tab.weather.showHelp', {
+          defaultValue:
+            "The weather line, the forecast popover and the particle scene. The scene also follows your system's reduce motion setting.",
+        })}
       >
         <Switch
           id="sw-enabled"
@@ -316,10 +456,17 @@ function WeatherCard({ weather }: { weather: Weather }) {
         />
       </Row>
       <Row
-        label="Holiday decorations"
+        label={t('settings.appearance.tab.weather.holidays', {
+          defaultValue: 'Holiday decorations',
+        })}
         htmlFor="sw-holidays"
-        help="Halloween, Thanksgiving, Christmas, New Year's and Lunar New Year in the sidebar around each, by your location's date."
-        more="Christmas Day always snows."
+        help={t('settings.appearance.tab.weather.holidaysHelp', {
+          defaultValue:
+            "Halloween, Thanksgiving, Christmas, New Year's and Lunar New Year in the sidebar around each, by your location's date.",
+        })}
+        more={t('settings.appearance.tab.weather.holidaysMore', {
+          defaultValue: 'Christmas Day always snows.',
+        })}
       >
         <Switch
           id="sw-holidays"
@@ -328,9 +475,14 @@ function WeatherCard({ weather }: { weather: Weather }) {
         />
       </Row>
       <Row
-        label="Use °C instead of °F"
+        label={t('settings.appearance.tab.weather.celsius', {
+          defaultValue: 'Use °C instead of °F',
+        })}
         htmlFor="sw-celsius"
-        help="Picked from the location: °F in the US, °C elsewhere. Flip it if you prefer the other."
+        help={t('settings.appearance.tab.weather.celsiusHelp', {
+          defaultValue:
+            'Picked from the location: °F in the US, °C elsewhere. Flip it if you prefer the other.',
+        })}
       >
         <Switch
           id="sw-celsius"
@@ -340,10 +492,18 @@ function WeatherCard({ weather }: { weather: Weather }) {
       </Row>
       {weather.household !== null ? (
         <Row
-          label="Share with the household"
+          label={t('settings.appearance.tab.weather.household', {
+            defaultValue: 'Share with the household',
+          })}
           htmlFor="sw-household"
-          help="Profiles that haven't set a town of their own (kids, a guest) see this weather and its holidays too."
-          more="Off, each profile sees only the town it sets for itself, for a server with people in other places."
+          help={t('settings.appearance.tab.weather.householdHelp', {
+            defaultValue:
+              "Profiles that haven't set a town of their own (kids, a guest) see this weather and its holidays too.",
+          })}
+          more={t('settings.appearance.tab.weather.householdMore', {
+            defaultValue:
+              'Off, each profile sees only the town it sets for itself, for a server with people in other places.',
+          })}
         >
           <Switch
             id="sw-household"
@@ -369,6 +529,7 @@ function AccentSwatches({
   custom: string;
   onPick: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step =
       event.key === 'ArrowRight' || event.key === 'ArrowDown'
@@ -390,7 +551,7 @@ function AccentSwatches({
       id="accent-preset"
       className={s.swatches}
       role="radiogroup"
-      aria-label="Accent color"
+      aria-label={t('settings.appearance.tab.look.accentColor', { defaultValue: 'Accent color' })}
       data-value={value}
       onKeyDown={onKeyDown}
     >
@@ -414,7 +575,7 @@ function AccentSwatches({
               className={s.swatchDot}
               style={{ background: isCustom ? custom : option.value }}
             />
-            {isCustom ? 'Custom' : null}
+            {isCustom ? t('settings.appearance.tab.look.custom', { defaultValue: 'Custom' }) : null}
           </button>
         );
       })}
@@ -423,10 +584,30 @@ function AccentSwatches({
 }
 
 const THEME_GROUPS: readonly { id: 'core' | 'classics' | 'daylight' | 'vibes'; label: string }[] = [
-  { id: 'core', label: 'Core' },
-  { id: 'classics', label: 'Classics' },
-  { id: 'daylight', label: 'Daylight' },
-  { id: 'vibes', label: 'Retro & Wild' },
+  {
+    id: 'core',
+    get label() {
+      return i18nT('settings.appearance.tab.theme.groupCore', { defaultValue: 'Core' });
+    },
+  },
+  {
+    id: 'classics',
+    get label() {
+      return i18nT('settings.appearance.tab.theme.groupClassics', { defaultValue: 'Classics' });
+    },
+  },
+  {
+    id: 'daylight',
+    get label() {
+      return i18nT('settings.appearance.tab.theme.groupDaylight', { defaultValue: 'Daylight' });
+    },
+  },
+  {
+    id: 'vibes',
+    get label() {
+      return i18nT('settings.appearance.tab.theme.groupVibes', { defaultValue: 'Retro & Wild' });
+    },
+  },
 ];
 
 function ThemeSwatches({
@@ -436,6 +617,7 @@ function ThemeSwatches({
   value: ThemePreference;
   onPick: (value: ThemePreference) => void;
 }) {
+  const { t } = useTranslation();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step =
       event.key === 'ArrowRight' || event.key === 'ArrowDown'
@@ -457,7 +639,7 @@ function ThemeSwatches({
       id="profile-theme-picker"
       className={s.themeGroups}
       role="radiogroup"
-      aria-label="Theme"
+      aria-label={t('settings.appearance.tab.theme.label', { defaultValue: 'Theme' })}
       data-value={value}
       onKeyDown={onKeyDown}
     >
@@ -493,6 +675,7 @@ function ThemeSwatches({
 }
 
 function LookCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { state } = useValues(store);
   const values = resolveAppearance(state.settings);
   const [theme, setTheme] = useThemePreference();
@@ -512,21 +695,29 @@ function LookCard({ store }: { store: SettingsStore }) {
 
   return (
     <Card
-      title="Look"
-      hint="Your profile's theme, the app's accent color, and the sidebar visualizer"
+      title={t('settings.appearance.tab.look.title', { defaultValue: 'Look' })}
+      hint={t('settings.appearance.tab.look.hint', {
+        defaultValue: "Your profile's theme, the app's accent color, and the sidebar visualizer",
+      })}
     >
       <Row
         field
-        label="Theme"
-        help="Saved per profile and followed by the player too. System switches automatically with your device."
+        label={t('settings.appearance.tab.theme.label', { defaultValue: 'Theme' })}
+        help={t('settings.appearance.tab.theme.help', {
+          defaultValue:
+            'Saved per profile and followed by the player too. System switches automatically with your device.',
+        })}
       >
         <ThemeSwatches value={theme} onPick={pickTheme} />
       </Row>
       <Row
         field
-        label="Accent color"
+        label={t('settings.appearance.tab.look.accentColor', { defaultValue: 'Accent color' })}
         changed={changed('accent_preset')}
-        help="The color of what is picked, switched on and pressed, across the whole app. It changes as you pick."
+        help={t('settings.appearance.tab.look.accentHelp', {
+          defaultValue:
+            'The color of what is picked, switched on and pressed, across the whole app. It changes as you pick.',
+        })}
       >
         <AccentSwatches value={values.preset} custom={values.custom} onPick={pickPreset} />
       </Row>
@@ -534,10 +725,12 @@ function LookCard({ store }: { store: SettingsStore }) {
         sub
         id="custom-color-group"
         hidden={values.preset !== 'custom'}
-        label="Custom color"
+        label={t('settings.appearance.tab.look.customColor', { defaultValue: 'Custom color' })}
         htmlFor="accent-custom-color"
         changed={changed('accent_color')}
-        help="Any color you like: the app follows it as you move."
+        help={t('settings.appearance.tab.look.customHelp', {
+          defaultValue: 'Any color you like: the app follows it as you move.',
+        })}
       >
         <input
           type="color"
@@ -549,10 +742,14 @@ function LookCard({ store }: { store: SettingsStore }) {
       </Row>
       <Row
         field
-        label="Sidebar visualizer"
+        label={t('settings.appearance.tab.visualizer.label', {
+          defaultValue: 'Sidebar visualizer',
+        })}
         htmlFor="sidebar-visualizer-type"
         changed={changed('sidebar_visualizer')}
-        help="An audio-reactive visualizer on the sidebar's edge while music plays."
+        help={t('settings.appearance.tab.visualizer.help', {
+          defaultValue: "An audio-reactive visualizer on the sidebar's edge while music plays.",
+        })}
       >
         <Select
           id="sidebar-visualizer-type"
@@ -567,6 +764,7 @@ function LookCard({ store }: { store: SettingsStore }) {
 }
 
 function EffectsCard({ store, reread }: { store: SettingsStore; reread: () => void }) {
+  const { t } = useTranslation();
   useValues(store);
   const flags = effectFlags();
   const max = flags.maxPerformance;
@@ -580,24 +778,42 @@ function EffectsCard({ store, reread }: { store: SettingsStore; reread: () => vo
     store.set('ui_appearance', setting, savedEffectValue(key));
     reread();
   };
-  const locked = 'Off while max performance is on. It comes back as it was.';
+  const locked = t('settings.appearance.tab.effects.locked', {
+    defaultValue: 'Off while max performance is on. It comes back as it was.',
+  });
   const device = (
     <Tag>
-      <span title="Kept by this browser; another device keeps its own">This device</span>
+      <span
+        title={t('settings.appearance.tab.effects.deviceTitle', {
+          defaultValue: 'Kept by this browser; another device keeps its own',
+        })}
+      >
+        {t('settings.appearance.tab.effects.deviceTag', { defaultValue: 'This device' })}
+      </span>
     </Tag>
   );
 
   return (
     <Card
-      title="Effects"
-      hint="What moves and glows. The last two are kept per device, so a slow machine can go light on its own."
+      title={t('settings.appearance.tab.effects.title', { defaultValue: 'Effects' })}
+      hint={t('settings.appearance.tab.effects.hint', {
+        defaultValue:
+          'What moves and glows. The last two are kept per device, so a slow machine can go light on its own.',
+      })}
     >
       <Row
         off={max}
-        label="Background particles"
+        label={t('settings.appearance.tab.effects.particles', {
+          defaultValue: 'Background particles',
+        })}
         htmlFor="particles-enabled"
         help={
-          max ? locked : 'Animated particles behind each page. Off by default; they use the GPU.'
+          max
+            ? locked
+            : t('settings.appearance.tab.effects.particlesHelp', {
+                defaultValue:
+                  'Animated particles behind each page. Off by default; they use the GPU.',
+              })
         }
       >
         <Switch
@@ -616,12 +832,15 @@ function EffectsCard({ store, reread }: { store: SettingsStore; reread: () => vo
       </Row>
       <Row
         off={max}
-        label="Worker orbs"
+        label={t('settings.appearance.tab.effects.workerOrbs', { defaultValue: 'Worker orbs' })}
         htmlFor="worker-orbs-enabled"
         help={
           max
             ? locked
-            : 'The Dashboard header buttons float as orbs; hover the header to open them. Desktop only.'
+            : t('settings.appearance.tab.effects.workerOrbsHelp', {
+                defaultValue:
+                  'The Dashboard header buttons float as orbs; hover the header to open them. Desktop only.',
+              })
         }
       >
         <Switch
@@ -640,12 +859,22 @@ function EffectsCard({ store, reread }: { store: SettingsStore; reread: () => vo
       </Row>
       <Row
         off={max}
-        label={<>Reduce visual effects {device}</>}
+        label={
+          <>
+            {t('settings.appearance.tab.effects.reduce', {
+              defaultValue: 'Reduce visual effects',
+            })}{' '}
+            {device}
+          </>
+        }
         htmlFor="reduce-effects-enabled"
         help={
           max
             ? locked
-            : 'Turns off backdrop blur and shadows, the GPU-heavy parts. Loading spinners keep moving. Good for low-end devices.'
+            : t('settings.appearance.tab.effects.reduceHelp', {
+                defaultValue:
+                  'Turns off backdrop blur and shadows, the GPU-heavy parts. Loading spinners keep moving. Good for low-end devices.',
+              })
         }
       >
         <Switch
@@ -663,10 +892,20 @@ function EffectsCard({ store, reread }: { store: SettingsStore; reread: () => vo
         />
       </Row>
       <Row
-        label={<>Max performance {device}</>}
+        label={
+          <>
+            {t('settings.appearance.tab.effects.max', { defaultValue: 'Max performance' })} {device}
+          </>
+        }
         htmlFor="max-performance-enabled"
-        help="For setups with no GPU, like Docker or remote desktop: orbs, particles, blur, shadows and every animation go, loading spinners included."
-        more="It overrides the three above while it is on, and they come back as they were when it goes off."
+        help={t('settings.appearance.tab.effects.maxHelp', {
+          defaultValue:
+            'For setups with no GPU, like Docker or remote desktop: orbs, particles, blur, shadows and every animation go, loading spinners included.',
+        })}
+        more={t('settings.appearance.tab.effects.maxMore', {
+          defaultValue:
+            'It overrides the three above while it is on, and they come back as they were when it goes off.',
+        })}
       >
         <Switch
           id="max-performance-enabled"
@@ -688,13 +927,19 @@ function EffectsCard({ store, reread }: { store: SettingsStore; reread: () => vo
 /** what shows in the app (#1909). per profile, so it lives in the picker:
  *  this is a door to it */
 function FeaturesCard() {
+  const { t } = useTranslation();
   return (
     <Card
-      title="Show only what you use"
-      hint="Hide the parts of SoulSync you don't use, like podcasts, audiobooks or the video side. They keep working and come back with one switch. Each profile picks its own."
+      title={t('settings.page.headings.showOnlyWhatYouUse', {
+        defaultValue: 'Show only what you use',
+      })}
+      hint={t('settings.appearance.tab.showOnly.hint', {
+        defaultValue:
+          "Hide the parts of SoulSync you don't use, like podcasts, audiobooks or the video side. They keep working and come back with one switch. Each profile picks its own.",
+      })}
       actions={
         <Btn small id="settings-open-feature-picker" onClick={() => window.openFeaturePicker?.()}>
-          Customize SoulSync
+          {t('settings.appearance.tab.showOnly.button', { defaultValue: 'Customize SoulSync' })}
         </Btn>
       }
     >

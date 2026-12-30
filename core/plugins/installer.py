@@ -28,6 +28,7 @@ import requests
 
 from core.plugins import host, store
 from core.plugins import manifest as M
+from core.plugins_i18n import _t
 from utils.logging_config import get_logger
 
 logger = get_logger("plugins.installer")
@@ -57,7 +58,9 @@ def _path(name: str) -> Tuple[str, ...]:
     fine = parts and not name.startswith(("/", "\\")) and all(
         _FILE.fullmatch(p) and not p.endswith((".", " ")) and p.split(".")[0].lower() not in _RESERVED for p in parts)
     if not fine:
-        raise InstallError(f"The file has a name in it that can't be used here: {name[:80]!r}")
+        raise InstallError(_t("errors.install.badFileName",
+                              f"The file has a name in it that can't be used here: {name[:80]!r}",
+                              name=repr(name[:80])))
     return parts
 
 
@@ -66,13 +69,14 @@ def unpack(raw: bytes) -> Dict[str, bytes]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile:
-        raise InstallError("That isn't a zip file") from None
+        raise InstallError(_t("errors.install.notZip", "That isn't a zip file")) from None
     with archive:
         infos = [i for i in archive.infolist() if not i.is_dir()]
         if len(infos) > MOST_FILES:
-            raise InstallError(f"There are more than {MOST_FILES} files in it")
+            raise InstallError(_t("errors.install.tooManyFiles", f"There are more than {MOST_FILES} files in it",
+                                  most=MOST_FILES))
         if any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in infos):
-            raise InstallError("There is a link in it, only files are taken")
+            raise InstallError(_t("errors.install.hasLink", "There is a link in it, only files are taken"))
         named = [(i, _path(i.filename)) for i in infos]
         around = {p[0] for _, p in named}
         if len(around) == 1 and all(len(p) > 1 for _, p in named):
@@ -86,14 +90,17 @@ def unpack(raw: bytes) -> Dict[str, bytes]:
                 with archive.open(info) as f:
                     content = f.read(MOST_BYTES - total + 1)
             except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError):
-                raise InstallError(f"{'/'.join(parts)} in it can't be read") from None
+                raise InstallError(_t("errors.install.fileUnreadable", f"{'/'.join(parts)} in it can't be read",
+                                      path="/".join(parts))) from None
             total += len(content)
             if total > MOST_BYTES:
-                raise InstallError(f"Unpacked it's more than {MOST_BYTES // (1024 * 1024)} MB")
+                raise InstallError(_t("errors.install.unpackedTooBig",
+                                      f"Unpacked it's more than {MOST_BYTES // (1024 * 1024)} MB",
+                                      mb=MOST_BYTES // (1024 * 1024)))
             path = "/".join(parts)
             # windows and macs don't tell A.py from a.py
             if path.lower() in taken:
-                raise InstallError(f"{path} is in it twice")
+                raise InstallError(_t("errors.install.fileTwice", f"{path} is in it twice", path=path))
             taken.add(path.lower())
             out[path] = content
     return out
@@ -104,7 +111,8 @@ def _has_what_it_says(files: Mapping[str, bytes], manifest: Mapping[str, Any]) -
     try:
         tree = ast.parse(files["main.py"])
     except (SyntaxError, ValueError, RecursionError) as exc:
-        raise InstallError(f"main.py doesn't work with the Python of this server: {exc}") from None
+        raise InstallError(_t("errors.install.badPython",
+                              f"main.py doesn't work with the Python of this server: {exc}", error=exc)) from None
     names = set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
@@ -118,25 +126,30 @@ def _has_what_it_says(files: Mapping[str, bytes], manifest: Mapping[str, Any]) -
     if "*" in names:
         return
     if "suggest" not in names and any(f.get("suggest") for a in manifest.get("actions", []) for f in a["form"]):
-        raise InstallError("a field in plugin.json says 'suggest', but main.py has no suggest()")
+        raise InstallError(_t("errors.install.suggestMissing",
+                              "a field in plugin.json says 'suggest', but main.py has no suggest()"))
     if manifest["test"] and "test" not in names:
-        raise InstallError("plugin.json says it has a 'test', but main.py has no test()")
+        raise InstallError(_t("errors.install.testMissing",
+                              "plugin.json says it has a 'test', but main.py has no test()"))
     for what in manifest["can"]:
         needs = [M.CAPABILITIES[what][0], *(["download"] if what == "downloads" else [])]
         for one in needs:
             if one not in names:
-                raise InstallError(f"plugin.json says it can do '{what}', but main.py has no {one}()")
+                raise InstallError(_t("errors.install.missingFunction",
+                                      f"plugin.json says it can do '{what}', but main.py has no {one}()",
+                                      what=what, one=one))
 
 
 def checked(files: Mapping[str, bytes]) -> Dict[str, Any]:
     if "plugin.json" not in files:
-        raise InstallError("There is no plugin.json in it, so it isn't a plugin for SoulSync")
+        raise InstallError(_t("errors.install.noPluginJson",
+                              "There is no plugin.json in it, so it isn't a plugin for SoulSync"))
     if "main.py" not in files:
-        raise InstallError("There is no main.py in it")
+        raise InstallError(_t("errors.install.noMainPy", "There is no main.py in it"))
     try:
         manifest = M.read_bytes(files["plugin.json"])
     except M.ManifestError as exc:
-        raise InstallError(f"Its plugin.json isn't right: {exc}") from None
+        raise InstallError(_t("errors.install.badManifest", f"Its plugin.json isn't right: {exc}", error=exc)) from None
     _has_what_it_says(files, manifest)
     return manifest
 
@@ -150,7 +163,7 @@ def ready() -> List[Dict[str, Any]]:
 def _shipped(source: Any) -> Dict[str, bytes]:
     ident = str(source or "")[len(FROM_US):]
     if ident not in {m["id"] for m in ready()}:
-        raise InstallError("That one doesn't come with SoulSync any more")
+        raise InstallError(_t("errors.install.notShipped", "That one doesn't come with SoulSync any more"))
     here = READY / ident
     return {str(f.relative_to(here)).replace("\\", "/"): f.read_bytes()
             for f in sorted(here.rglob("*")) if f.is_file() and "__pycache__" not in f.parts}
@@ -180,7 +193,8 @@ def repo_of(text: Any) -> str:
     raw = str(text or "").strip()
     found = _REPO.fullmatch(raw) or _SHORT.fullmatch(raw)
     if not found or found[2] in (".", ".."):
-        raise InstallError("That isn't a GitHub address like github.com/name/plugin")
+        raise InstallError(_t("errors.install.badAddress",
+                              "That isn't a GitHub address like github.com/name/plugin"))
     return f"{found[1]}/{found[2]}"
 
 
@@ -189,17 +203,20 @@ def _github(path: str) -> Any:
         r = requests.get(f"https://api.github.com/repos/{path}", timeout=(5, 15),
                          headers={"Accept": "application/vnd.github+json", "User-Agent": "SoulSync"})
     except requests.RequestException:
-        raise InstallError("GitHub can't be reached right now") from None
+        raise InstallError(_t("errors.install.githubUnreachable", "GitHub can't be reached right now")) from None
     if r.status_code == 404:
         return None
     if r.status_code in (403, 429):
-        raise InstallError("GitHub wants a break from this address. Try again in an hour")
+        raise InstallError(_t("errors.install.githubRateLimited",
+                              "GitHub wants a break from this address. Try again in an hour"))
     if r.status_code != 200:
-        raise InstallError(f"GitHub answered {r.status_code}")
+        raise InstallError(_t("errors.install.githubStatus", f"GitHub answered {r.status_code}",
+                              status=r.status_code))
     try:
         return r.json()
     except ValueError:
-        raise InstallError("GitHub answered something that can't be read") from None
+        raise InstallError(_t("errors.install.githubUnreadable",
+                              "GitHub answered something that can't be read")) from None
 
 
 def newest(repo: str) -> str:
@@ -209,7 +226,8 @@ def newest(repo: str) -> str:
         return str(release["tag_name"])[:200]
     commits = _github(f"{repo}/commits?per_page=1")
     if not isinstance(commits, list) or not commits or not commits[0].get("sha"):
-        raise InstallError("There is no such repository on GitHub, or it's private")
+        raise InstallError(_t("errors.install.githubNoRepo",
+                              "There is no such repository on GitHub, or it's private"))
     return str(commits[0]["sha"])
 
 
@@ -218,14 +236,17 @@ def _download(repo: str, ref: str) -> bytes:
         with requests.get(f"https://codeload.github.com/{repo}/zip/{quote(ref, safe='')}",
                           timeout=(5, 30), stream=True, headers={"User-Agent": "SoulSync"}) as r:
             if r.status_code != 200:
-                raise InstallError(f"GitHub answered {r.status_code}")
+                raise InstallError(_t("errors.install.githubStatus", f"GitHub answered {r.status_code}",
+                                      status=r.status_code))
             out = bytearray()
             for piece in r.iter_content(256 * 1024):
                 out += piece
                 if len(out) > MOST_ZIP:
-                    raise InstallError(f"It's more than {MOST_ZIP // (1024 * 1024)} MB")
+                    raise InstallError(_t("errors.install.tooBig",
+                                          f"It's more than {MOST_ZIP // (1024 * 1024)} MB",
+                                          mb=MOST_ZIP // (1024 * 1024)))
     except requests.RequestException:
-        raise InstallError("The download from GitHub broke off") from None
+        raise InstallError(_t("errors.install.downloadBroke", "The download from GitHub broke off")) from None
     return bytes(out)
 
 
@@ -236,8 +257,14 @@ _LOCK = threading.Lock()            # one install at a time
 
 
 def wants(manifest: Mapping[str, Any]) -> List[Dict[str, str]]:
-    return [{"what": w, "text": M.CAPABILITIES[w[4:]][1] if w.startswith("can:") else M.ASKS[w[5:]]}
-            for w in store.may(manifest)]
+    out = []
+    for w in store.may(manifest):
+        if w.startswith("can:"):
+            words = _t("wants.can." + w[4:], M.CAPABILITIES[w[4:]][1])
+        else:
+            words = _t("wants.ask." + w[5:], M.ASKS[w[5:]])
+        out.append({"what": w, "text": words})
+    return out
 
 
 def look(db: Any, *, source: Any = None, raw: Optional[bytes] = None) -> Dict[str, Any]:
@@ -252,7 +279,8 @@ def look(db: Any, *, source: Any = None, raw: Optional[bytes] = None) -> Dict[st
         ref = newest(repo)
         raw = _download(repo, ref)
     elif len(raw) > MOST_ZIP:
-        raise InstallError(f"It's more than {MOST_ZIP // (1024 * 1024)} MB")
+        raise InstallError(_t("errors.install.tooBig", f"It's more than {MOST_ZIP // (1024 * 1024)} MB",
+                              mb=MOST_ZIP // (1024 * 1024)))
     if raw is not None:
         files = unpack(raw)
     manifest = checked(files)
@@ -294,7 +322,7 @@ def _gone(folder: Path) -> None:
 def install(db: Any, look_id: Any, allow: Iterable[str]) -> Dict[str, Any]:
     seen = _SEEN.get(str(look_id))
     if seen is None or time.time() - seen["at"] > KEPT_S:
-        raise InstallError("That was a while ago. Look at it again first")
+        raise InstallError(_t("errors.install.lookExpired", "That was a while ago. Look at it again first"))
     before = store.get(db, seen["manifest"]["id"])
     out = put(db, seen["manifest"], seen["files"], source=seen["source"], ref=seen["ref"], allow=allow,
               on=before["is_on"] if before else True)
@@ -325,7 +353,9 @@ def put(db: Any, manifest: Mapping[str, Any], files: Mapping[str, bytes], *, sou
                     os.replace(old, here)
                 raise
         except OSError as exc:
-            raise InstallError(f"Its files couldn't be written: {exc.strerror or exc}") from None
+            raise InstallError(_t("errors.install.filesNotWritten",
+                                  f"Its files couldn't be written: {exc.strerror or exc}",
+                                  error=exc.strerror or exc)) from None
         finally:
             _gone(new)
         _gone(old)

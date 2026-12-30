@@ -5587,10 +5587,13 @@ def generate_api_key_internal():
     from api.helpers import api_success
     from api.auth import SCOPE_ADMIN, VALID_SCOPES
     from api.helpers import api_error
+    from core.database_i18n import settings_text
     body = request.get_json(silent=True) or {}
     scope = body.get("scope", SCOPE_ADMIN)
     if scope not in VALID_SCOPES:
-        return api_error("BAD_REQUEST", f"scope must be one of: {', '.join(VALID_SCOPES)}.", 400)
+        scopes = ', '.join(VALID_SCOPES)
+        return api_error("BAD_REQUEST", settings_text(
+            "errors.scopeInvalid", "scope must be one of: {{scopes}}.", scopes=scopes), 400)
     raw_key, record = key_store.create_key(config_manager, body.get("label", ""), scope)
     return api_success(key_store.created_view(raw_key, record), status=201)
 
@@ -5600,9 +5603,12 @@ def revoke_api_key_internal(key_id):
     """Revoke API key from settings page (no auth required)."""
     from api import key_store
     from api.helpers import api_success, api_error
+    from core.database_i18n import settings_text
     if not key_store.revoke_key(config_manager, key_id):
-        return api_error("NOT_FOUND", "Key not found", 404)
-    return api_success({"message": "API key revoked"})
+        return api_error("NOT_FOUND", settings_text(
+            "errors.keyNotFoundBare", "Key not found"), 404)
+    return api_success({"message": settings_text(
+        "messages.keyRevokedBare", "API key revoked")})
 
 
 @app.route('/api/security/oidc-only', methods=['GET'])
@@ -6076,6 +6082,7 @@ def handle_log_level():
     """Get or set the application log level"""
     from utils.logging_config import set_log_level, get_current_log_level
     from database.music_database import MusicDatabase
+    from core.database_i18n import settings_text
 
     if request.method == 'POST':
         try:
@@ -6083,7 +6090,9 @@ def handle_log_level():
             level = data.get('level')
 
             if not level or level.upper() not in ['DEBUG', 'INFO', 'WARNING', 'ERROR']:
-                return jsonify({"success": False, "error": "Invalid log level. Must be DEBUG, INFO, WARNING, or ERROR"}), 400
+                return jsonify({"success": False, "error": settings_text(
+                    "errors.invalidLogLevel",
+                    "Invalid log level. Must be DEBUG, INFO, WARNING, or ERROR")}), 400
 
             # Change the log level dynamically
             success = set_log_level(level)
@@ -6098,7 +6107,8 @@ def handle_log_level():
 
                 return jsonify({"success": True, "level": level.upper()})
             else:
-                return jsonify({"success": False, "error": "Failed to set log level"}), 500
+                return jsonify({"success": False, "error": settings_text(
+                    "errors.setLogLevelFailed", "Failed to set log level")}), 500
 
         except Exception as e:
             logger.error(f"Error setting log level: {e}")
@@ -29802,7 +29812,17 @@ def _shell_language() -> str:
     return _i18n_core.resolve_language(lang, _i18n_config_dir())
 
 
-_i18n_core.set_request_language_resolver(_shell_language)
+def _word_language() -> str:
+    """the same for a single word in an answer. it's never the reason to open
+    the database: the first open creates or upgrades it, and the answer can be
+    about a backup or a restore that's running right now (#3171)"""
+    from database.music_database import database_is_set_up
+    if database_is_set_up():
+        return _shell_language()
+    return _i18n_core.resolve_language(request.cookies.get("soulsync_lang"), _i18n_config_dir())
+
+
+_i18n_core.set_request_language_resolver(_word_language)
 _i18n_core.set_request_config_resolver(_i18n_config_dir)
 
 

@@ -27,6 +27,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple
 
+from core.plugins_i18n import _t
 from core import child_processes
 from core.plugins import store
 from utils.logging_config import get_logger
@@ -124,7 +125,7 @@ class _Process:
 
     def _start(self) -> None:
         if not (self._folder / "main.py").is_file():
-            raise Broken("its files are gone. Install it again")
+            raise Broken(_t("state.filesGone", "its files are gone. Install it again"))
         self._data.mkdir(parents=True, exist_ok=True)
         extra: Dict[str, Any] = {}
         if os.name == "nt":
@@ -135,14 +136,15 @@ class _Process:
                 cwd=str(self._data), env=_environment(self._data), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, **extra)
         except OSError as exc:      # no memory, no processes left: not its fault
-            raise Stopped(f"It can't be started right now: {exc}") from None
+            raise Stopped(_t("state.cantStart", f"It can't be started right now: {exc}", error=exc)) from None
         child_processes.goes_first(proc.pid)
         self._proc, self._lines = proc, queue.Queue()
         threading.Thread(target=self._read, args=(proc, self._lines), daemon=True, name="plugin-answers").start()
         threading.Thread(target=self._listen, args=(proc,), daemon=True, name="plugin-log").start()
         ready = self._next(time.monotonic() + START_S)
         if not ready.get("ready"):
-            raise Broken(f"it doesn't start: {str(ready.get('error') or '')[:300]}")
+            raise Broken(_t("state.doesntStart", f"it doesn't start: {str(ready.get('error') or '')[:300]}",
+                            error=str(ready.get("error") or "")[:300]))
 
     @staticmethod
     def _read(proc: subprocess.Popen, lines: "queue.Queue[Optional[bytes]]") -> None:
@@ -182,25 +184,26 @@ class _Process:
         while True:
             left = until - time.monotonic()
             if left <= 0:
-                raise Broken("it took too long")
+                raise Broken(_t("state.tookTooLong", "it took too long"))
             try:
                 line = self._lines.get(timeout=min(0.5, left))
             except queue.Empty:
                 if self._memory_mb() > MEMORY_MB:
-                    raise Broken(f"it took more than {MEMORY_MB} MB of memory") from None
+                    raise Broken(_t("state.tooMuchMemory",
+                                    f"it took more than {MEMORY_MB} MB of memory", mb=MEMORY_MB)) from None
                 continue
             if self.over:
-                raise Off("Plugins were switched off")
+                raise Off(_t("state.pluginsOff", "Plugins were switched off"))
             if line is None:
-                raise Broken("it crashed")
+                raise Broken(_t("state.crashed", "it crashed"))
             if len(line) > MOST:
-                raise Broken("it answered too much")
+                raise Broken(_t("state.answeredTooMuch", "it answered too much"))
             try:
                 out = json.loads(line)
             except ValueError:
-                raise Broken("it answered something that can't be read") from None
+                raise Broken(_t("state.unreadableAnswer", "it answered something that can't be read")) from None
             if not isinstance(out, dict):
-                raise Broken("it answered something that can't be read")
+                raise Broken(_t("state.unreadableAnswer", "it answered something that can't be read"))
             return out
 
     def _say(self, what: Mapping[str, Any]) -> None:
@@ -212,7 +215,8 @@ class _Process:
             pipe.write(json.dumps(what).encode("ascii") + b"\n")
             pipe.flush()
         except (OSError, ValueError):
-            raise (Off("Plugins were switched off") if self.over else Broken("it crashed")) from None
+            raise (Off(_t("state.pluginsOff", "Plugins were switched off"))
+                   if self.over else Broken(_t("state.crashed", "it crashed"))) from None
 
     def ask(self, do: str, args: List[Any], context: Mapping[str, Any], seconds: float,
             answer: Callable[[str, Dict[str, Any]], Any]) -> Any:
@@ -229,7 +233,7 @@ class _Process:
             while True:
                 got = self._next(until)
                 if got.get("id") != call:
-                    raise Broken("it answered something nobody asked")
+                    raise Broken(_t("state.answeredUnasked", "it answered something nobody asked"))
                 if "ask" in got:
                     asked = got.get("args")
                     self._say(answer(str(got["ask"]), asked if isinstance(asked, dict) else {}))
@@ -237,8 +241,8 @@ class _Process:
                 if got.get("ok"):
                     return got.get("result")
                 if "stop" in got:
-                    raise Stopped(str(got["stop"])[:500] or "It can't do that")
-                raise Broken(str(got.get("error") or "it broke")[:500])
+                    raise Stopped(str(got["stop"])[:500] or _t("state.cantDoThat", "It can't do that"))
+                raise Broken(str(got.get("error") or _t("state.broke", "it broke"))[:500])
         except Broken:
             self.end()
             raise
@@ -344,18 +348,18 @@ def call(db: Any, plugin: Mapping[str, Any], do: str, args: List[Any], *, profil
     raises ``Broken`` when that isn't what this is about. ``trial``: from its
     author, who may run one that is off, and whose mistakes don't count"""
     if safe_mode():
-        raise Off("Plugins are switched off on this server")
+        raise Off(_t("state.pluginsOffServer", "Plugins are switched off on this server"))
     ident, name = plugin["id"], plugin["manifest"]["name"]
     until = time.monotonic() + seconds
     while True:
         process = _process(plugin, "trial" if trial else lane)
         if not process.lock.acquire(timeout=max(0.0, until - time.monotonic())):
-            raise Busy(f"{name} is busy")
+            raise Busy(_t("state.busy", f"{name} is busy", name=name))
         # as it is now: it may have been switched off while this waited
         now = store.get(db, ident)
         if now is None or not (trial or now["is_on"]):
             process.lock.release()
-            raise Off(f"{name} is switched off")
+            raise Off(_t("state.switchedOff", f"{name} is switched off", name=name))
         if process.over or process.changed_at != now["changed_at"]:
             process.lock.release()          # it was idle, or updated: a new one
             plugin = now

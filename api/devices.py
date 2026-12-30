@@ -13,6 +13,7 @@ import time
 from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_pick, device_playback
+from core.devices_i18n import _t
 from core.permissions import device_only, public, signed_in
 from core.security.rate_limit import AttemptLimiter
 from core.profile_context import admin_only
@@ -62,8 +63,10 @@ def server_identity_view():
         return jsonify({"success": True, **public_view(_identity())})
     except Exception as exc:  # noqa: BLE001 - a damaged key file says so
         logger.error("server identity unavailable: %s", exc)
-        return jsonify({"success": False, "error": "The server identity could not be read. "
-                        "Check the server_key file next to the database."}), 500
+        return jsonify({"success": False, "error": _t(
+            "errors.identityUnreadable",
+            "The server identity could not be read. "
+            "Check the server_key file next to the database.")}), 500
 
 
 def _pairing(code):
@@ -106,9 +109,9 @@ def rename_device(device_id):
     from core.connect import device_tokens as T
     name = str((request.get_json(silent=True) or {}).get("name") or "").strip()
     if not name:
-        return jsonify({"success": False, "error": "Give it a name"}), 400
+        return jsonify({"success": False, "error": _t("errors.giveName", "Give it a name")}), 400
     if not T.rename(get_database(), device_id, name):
-        return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": False, "error": _t("errors.notFound", "Not found")}), 404
     return jsonify({"success": True})
 
 
@@ -120,7 +123,8 @@ def revoke_device(device_id):
     db = get_database()
     row = T.get(db, device_id)
     if not row or not T.revoke(db, device_id):
-        return jsonify({"success": False, "error": "Not found or already unpaired"}), 404
+        return jsonify({"success": False, "error": _t("errors.notFoundOrUnpaired",
+                                                       "Not found or already unpaired")}), 404
     _drop_app_passwords(db, [device_id])
     _audit("device_unpaired", detail=row.get("name"), target_id=row.get("profile_id"))
     return jsonify({"success": True})
@@ -138,9 +142,11 @@ def revoke_devices():
     from core.connect import device_tokens as T
     ids = (request.get_json(silent=True) or {}).get("ids")
     if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
-        return jsonify({"success": False, "error": "Pick the devices to unpair"}), 400
+        return jsonify({"success": False, "error": _t("errors.pickDevices",
+                                                       "Pick the devices to unpair")}), 400
     if len(ids) > MAX_UNPAIR:
-        return jsonify({"success": False, "error": f"Unpair {MAX_UNPAIR} at a time at most"}), 400
+        return jsonify({"success": False, "error": _t(
+            "errors.unpairLimit", "Unpair {{max}} at a time at most", max=MAX_UNPAIR)}), 400
     db = get_database()
     gone = T.revoke_many(db, ids)
     _drop_app_passwords(db, [d["id"] for d in gone])
@@ -176,7 +182,7 @@ def _device():
 
 def _no_device():
     return jsonify({"success": False, "error": "device_token_required",
-                    "message": "This is for paired devices."}), 401
+                    "message": _t("pairing.deviceOnly", "This is for paired devices.")}), 401
 
 
 @bp.route("/api/devices/me", methods=["GET"])
@@ -239,7 +245,8 @@ def device_pick_list():
         return _no_device()
     if dev.get("profile_id") is not None:
         return jsonify({"success": False, "error": "device_already_picked",
-                        "message": "This device already has its profile."}), 409
+                        "message": _t("pairing.alreadyPicked",
+                                      "This device already has its profile.")}), 409
     from core.connect.pick import pick_list
     profiles = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
     for p in profiles:
@@ -261,12 +268,13 @@ def device_pick_avatar(profile_id):
         return _no_device()
     if dev.get("profile_id") is not None:
         return jsonify({"success": False, "error": "device_already_picked",
-                        "message": "This device already has its profile."}), 409
+                        "message": _t("pairing.alreadyPicked",
+                                      "This device already has its profile.")}), 409
     from api.profile_admin import avatar_response
     from core.connect.pick import pick_list
     listed = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
     if not any(p.get("id") == profile_id for p in listed):
-        return jsonify({"success": False, "error": "No avatar"}), 404
+        return jsonify({"success": False, "error": _t("pairing.noAvatar", "No avatar")}), 404
     return avatar_response(profile_id)
 
 
@@ -299,8 +307,10 @@ def device_sign_in():
     from core.security.oidc_only import is_on
     if is_on(config_manager):
         return jsonify({"success": False, "error": "sso_only",
-                        "message": "This server signs in with single sign-on only. "
-                                   "Ask the admin for an invite code made for your account."}), 403
+                        "message": _t(
+                            "pairing.ssoOnly",
+                            "This server signs in with single sign-on only. "
+                            "Ask the admin for an invite code made for your account.")}), 403
     dev = _device()
     if dev is None:
         return _no_device()
@@ -308,12 +318,14 @@ def device_sign_in():
     username = str(body.get("username") or "").strip()
     password = str(body.get("password") or "")
     if not username or not password:
-        return jsonify({"success": False, "error": "Username and password required"}), 400
+        return jsonify({"success": False, "error": _t(
+            "pairing.credentialsRequired", "Username and password required")}), 400
     from api.login import login_limiter
     ip, now = request.remote_addr or "unknown", time.time()
     locked, retry_after = login_limiter.is_locked(ip, username, now)
     if locked:
-        return (jsonify({"success": False, "error": "Too many attempts. Wait a moment and try again."}),
+        return (jsonify({"success": False, "error": _t(
+            "pairing.tooManyAttempts", "Too many attempts. Wait a moment and try again.")}),
                 429, {"Retry-After": str(retry_after)})
     db = get_database()
     found = db.get_profile_by_name(username)
@@ -322,22 +334,29 @@ def device_sign_in():
         profile = None
     if not profile or profile.get("is_guest") or not db.verify_profile_password(profile["id"], password):
         login_limiter.record_failure(ip, username, now)
-        return jsonify({"success": False, "error": "Invalid username or password"}), 401
+        return jsonify({"success": False, "error": _t(
+            "pairing.invalidCredentials", "Invalid username or password")}), 401
     login_limiter.record_success(ip, username)
     from core.connect.pick import may_use
     # past the password, saying why is fine: it's their own account
     if not may_use(db, profile, dev.get("kind") or ""):
         return jsonify({"success": False, "error": "not_allowed",
-                        "message": "This account isn't allowed to use SoulSync apps. Ask the admin."}), 403
+                        "message": _t(
+                            "pairing.accountNotAllowed",
+                            "This account isn't allowed to use SoulSync apps. Ask the admin.")}), 403
     from core.connect import device_tokens as T
     if dev.get("profile_id") is None:
         if not T.pick_profile(db, dev["id"], profile["id"]):
             return jsonify({"success": False, "error": "device_pick_expired",
-                            "message": "No one signed in in time. Pair this device again."}), 409
+                            "message": _t(
+                                "pairing.signInExpired",
+                                "No one signed in in time. Pair this device again.")}), 409
         _audit("device_paired", detail=dev.get("name"), target_id=profile["id"], target_name=profile.get("name"))
     elif not T.switch_profile(db, dev["id"], profile["id"]):
         return jsonify({"success": False, "error": "switch_failed",
-                        "message": "Could not switch profile on this device."}), 409
+                        "message": _t(
+                            "pairing.switchFailed",
+                            "Could not switch profile on this device.")}), 409
     return jsonify({"success": True, "profile": _profile_out(profile)})
 
 
@@ -351,7 +370,7 @@ def device_sign_out():
         return _no_device()
     from core.connect import device_tokens as T
     if not T.sign_out(get_database(), dev["id"]):
-        return jsonify({"success": False, "error": "Not signed in"}), 409
+        return jsonify({"success": False, "error": _t("pairing.notSignedIn", "Not signed in")}), 409
     return jsonify({"success": True, "seconds_to_sign_in": T.PICK_WINDOW})
 
 
@@ -367,7 +386,8 @@ def device_pick_profile():
         return _no_device()
     if dev.get("profile_id") is not None:
         return jsonify({"success": False, "error": "device_already_picked",
-                        "message": "This device already has its profile."}), 409
+                        "message": _t("pairing.alreadyPicked",
+                                      "This device already has its profile.")}), 409
     body = request.get_json(silent=True) or {}
     try:
         profile_id = int(body.get("profile_id") or 0)
@@ -378,7 +398,8 @@ def device_pick_profile():
     from core.connect.pick import may_use
     # a profile that isn't on this device's list reads as not there at all
     if not profile or not may_use(db, profile, dev.get("kind") or ""):
-        return jsonify({"success": False, "error": "Profile not found"}), 404
+        return jsonify({"success": False, "error": _t("pairing.profileNotFound",
+                                                       "Profile not found")}), 404
     from api.user_profiles import check_profile_pick
     refused, _pin_checked = check_profile_pick(
         db, profile, pin=str(body.get("pin") or ""), password=str(body.get("password") or ""),
@@ -389,7 +410,9 @@ def device_pick_profile():
     from core.connect import device_tokens as T
     if not T.pick_profile(db, dev["id"], profile_id):
         return jsonify({"success": False, "error": "device_pick_expired",
-                        "message": "No profile was picked in time. Pair this device again."}), 409
+                        "message": _t(
+                            "pairing.pickExpired",
+                            "No profile was picked in time. Pair this device again.")}), 409
     _audit("device_paired", detail=dev.get("name"), target_id=profile_id, target_name=profile.get("name"))
     return jsonify({"success": True, "profile": {"id": profile_id, "name": profile.get("name")}})
 
@@ -434,7 +457,8 @@ def device_switch_profile():
     profile = db.get_profile(profile_id) if profile_id else None
     from core.connect.pick import may_use
     if not profile or not may_use(db, profile, dev.get("kind") or ""):
-        return jsonify({"success": False, "error": "Profile not found"}), 404
+        return jsonify({"success": False, "error": _t("pairing.profileNotFound",
+                                                       "Profile not found")}), 404
     from api.user_profiles import check_profile_pick
     refused, _pin_checked = check_profile_pick(
         db, profile, pin=str(body.get("pin") or ""), password=str(body.get("password") or ""),
@@ -445,7 +469,9 @@ def device_switch_profile():
     from core.connect import device_tokens as T
     if not T.switch_profile(db, dev["id"], profile_id):
         return jsonify({"success": False, "error": "switch_failed",
-                        "message": "Could not switch profile on this device."}), 409
+                        "message": _t(
+                            "pairing.switchFailed",
+                            "Could not switch profile on this device.")}), 409
     return jsonify({
         "success": True,
         "profile": {
@@ -488,8 +514,9 @@ def create_code():
     try:
         code, row = C.create(db, secret, created_by=get_current_profile_id(), note=note)
     except C.TooManyLive:
-        return jsonify({"success": False, "error": f"{C.MAX_LIVE} codes are already waiting. "
-                        "Cancel one or let it run out."}), 409
+        return jsonify({"success": False, "error": _t(
+            "pairing.codesWaiting", "{{max}} codes are already waiting. "
+            "Cancel one or let it run out.", max=C.MAX_LIVE)}), 409
     C.sweep(db)
     try:  # tell the rendezvous, when it is running, so the code is live there too
         from core.connect import rendezvous
@@ -510,7 +537,8 @@ def create_code():
 def cancel_code(code_id):
     from core.connect import invite_codes as C
     if not C.cancel(get_database(), code_id):
-        return jsonify({"success": False, "error": "Not found, used or already cancelled"}), 404
+        return jsonify({"success": False, "error": _t(
+            "pairing.codeNotFound", "Not found, used or already cancelled")}), 404
     return jsonify({"success": True})
 
 
@@ -535,7 +563,9 @@ def _connect_view():
         status = RV.pairing_status(get_database, config_manager)
     except Exception as exc:  # noqa: BLE001
         logger.debug("pairing status failed", exc_info=True)
-        status = {"state": "off", "ready": False, "words": f"Pairing status unavailable: {exc}",
+        status = {"state": "off", "ready": False,
+                  "words": _t("pairing.statusUnavailable",
+                              "Pairing status unavailable: {{exc}}", exc=exc),
                   "error": None, "listening": False, "listener_error": None, "tls_port": None}
     try:
         targets = RV.app_targets(config_manager)
@@ -582,7 +612,9 @@ def local_hello():
         hello = None
     if hello is None:
         return jsonify({"success": False, "error": "not_ready",
-                        "message": "This server is still setting up pairing."}), 503
+                        "message": _t(
+                            "pairing.notReady",
+                            "This server is still setting up pairing.")}), 503
     return jsonify({"success": True, **hello})
 
 
@@ -627,13 +659,17 @@ def redeem_code():
     from core.connect.server_key import public_view
     if not _secure_enough():
         return jsonify({"success": False, "error": "https_required",
-                        "message": "Pair over https, or from your home network."}), 403
+                        "message": _t(
+                            "pairing.httpsRequired",
+                            "Pair over https, or from your home network.")}), 403
     ip = request.remote_addr or "unknown"
     now = time.time()
     locked, retry = _redeem_limiter.is_locked(ip, now)
     if locked:
         return (jsonify({"success": False, "error": "rate_limited",
-                         "message": "Too many wrong codes. Wait a minute and try again.",
+                         "message": _t(
+                             "pairing.tooManyWrongCodes",
+                             "Too many wrong codes. Wait a minute and try again."),
                          "retry_after_seconds": retry}), 429, {"Retry-After": str(retry)})
     body = request.get_json(silent=True) or {}
     db, secret = _code_db_secret()
@@ -641,7 +677,9 @@ def redeem_code():
     if outcome != C.REDEEMED:
         _redeem_limiter.record_failure(ip, now)
         return jsonify({"success": False, "error": "unknown_or_expired_code",
-                        "message": "That code isn't valid. Ask for a new one."}), 404
+                        "message": _t(
+                            "pairing.unknownCode",
+                            "That code isn't valid. Ask for a new one.")}), 404
     app_name = str(body.get("app") or "").strip()
     kind = T.KIND_PLAYER if app_name.lower() == T.KIND_PLAYER else T.KIND_MUSIC
     token, device_id = T.create(db, name=str(body.get("name") or ""), platform=str(body.get("platform") or ""),
@@ -703,7 +741,9 @@ def _link_caller():
 
 def _link_refused():
     return jsonify({"success": False, "error": "not_allowed",
-                    "message": "Ask an admin to link this device."}), 403
+                    "message": _t(
+                        "pairing.askAdmin",
+                        "Ask an admin to link this device.")}), 403
 
 
 @bp.route("/api/devices/link", methods=["GET"])
@@ -718,8 +758,10 @@ def link_view():
     available = RV.device_codes_available()
     words = None
     if not available:
-        words = ("Linking with a code isn't available right now. This server has to be connected "
-                 "to connect.ssync.net, and the service has to support it.")
+        words = _t(
+            "pairing.linkUnavailableLong",
+            "Linking with a code isn't available right now. This server has to be connected "
+            "to connect.ssync.net, and the service has to support it.")
     try:  # the device's Verify step checks against this (DESIGN-CONNECT 6)
         fingerprint = _identity().fingerprint if allowed else None
     except Exception:  # noqa: BLE001 - a damaged key file: the page still loads
@@ -744,21 +786,27 @@ def link_claim():
         return _link_refused()
     if not RV.device_codes_available():
         return jsonify({"success": False, "error": "unavailable",
-                        "message": "Linking with a code isn't available right now."}), 503
+                        "message": _t(
+                            "pairing.linkUnavailableShort",
+                            "Linking with a code isn't available right now.")}), 503
     pid = int(profile["id"])
     now = time.time()
     locked, retry = L.failed_claims_locked(pid, now)
     if locked:
         return (jsonify({"success": False, "error": "rate_limited",
-                         "message": "Too many codes that didn't work. Try again later.",
+                         "message": _t(
+                             "pairing.claimRateLimited",
+                             "Too many codes that didn't work. Try again later."),
                          "retry_after_seconds": retry}), 429, {"Retry-After": str(retry)})
     code = L.normalize((request.get_json(silent=True) or {}).get("code"))
     reply = RV.claim_short_code(code) if code else None
     if reply is None or not L.valid_reply(reply):
         L.record_failed_claim(pid, now)
         return jsonify({"success": False, "error": "claim_failed",
-                        "message": "That code didn't work. Check the code on the device's screen, "
-                                   "or start again there for a new one."}), 404
+                        "message": _t(
+                            "pairing.claimFailed",
+                            "That code didn't work. Check the code on the device's screen, "
+                            "or start again there for a new one.")}), 404
     view = L.remember(reply, code, claimer_id=pid, bind=L.binds_profile(own_devices=own), now=now)
     return jsonify({"success": True, "claim": view, "profile_name": profile.get("name")})
 
@@ -779,7 +827,9 @@ def link_approve(claim_id):
     row = L.take(claim_id, int(profile["id"]))
     if row is None:
         return jsonify({"success": False, "error": "gone",
-                        "message": "That request ran out. Start again on the device."}), 404
+                        "message": _t(
+                            "pairing.requestExpired",
+                            "That request ran out. Start again on the device.")}), 404
     db, secret = _code_db_secret()
     try:
         grant, _code_row = C.create(db, secret, created_by=int(profile["id"]),
@@ -788,11 +838,17 @@ def link_approve(claim_id):
     except C.TooManyLive:
         RV.deny_short_code(row["short_code"])
         return jsonify({"success": False, "error": "too_many_codes",
-                        "message": f"{C.MAX_LIVE} codes are already waiting. Cancel one and try again."}), 409
+                        "message": _t(
+                            "pairing.codesWaitingRetry",
+                            "{{max}} codes are already waiting. Cancel one and try again.",
+                            max=C.MAX_LIVE)}), 409
     if not RV.approve_short_code(row["request_id"], row["short_code"], row["session_hash"],
                                  b64url_decode(row["device_pubkey"]), grant):
         return jsonify({"success": False, "error": "unavailable",
-                        "message": "Lost the connection to connect.ssync.net. Start again on the device."}), 503
+                        "message": _t(
+                            "pairing.connectionLost",
+                            "Lost the connection to connect.ssync.net. "
+                            "Start again on the device.")}), 503
     _audit("device_linked", detail=f"{row['device_name']} ({row['app'] or 'app'})"[:80])
     return jsonify({"success": True, "device_name": row["device_name"], "binds_profile": row["bind"]})
 
@@ -838,7 +894,7 @@ def _server_payload():
     addrs = _addresses()
     conf = configured(config_manager.get)
     return {**public_view(_identity()), "addresses": addrs, **conf, "warnings": warnings(addrs),
-            "probe": _probe_view(R.latest(), conf["remote_url"]), "guidance": R.GUIDANCE,
+            "probe": _probe_view(R.latest(), conf["remote_url"]), "guidance": R.guidance(),
             "upnp": RV.upnp_status(config_manager), "connect": _connect_view()}
 
 
@@ -866,19 +922,23 @@ def save_addresses():
     body = request.get_json(silent=True) or {}
     remote, why = clean_url(body.get("remote_url"))
     if why:
-        return jsonify({"success": False, "error": f"Remote address: {why}"}), 400
+        return jsonify({"success": False, "error": _t(
+            "addresses.remotePrefix", "Remote address: {{why}}", why=why)}), 400
     raw = body.get("custom_urls") or []
     if not isinstance(raw, list):
-        return jsonify({"success": False, "error": "Extra addresses: send a list"}), 400
+        return jsonify({"success": False, "error": _t(
+            "addresses.extraSendList", "Extra addresses: send a list")}), 400
     custom = []
     for item in raw:
         url, why = clean_url(item)
         if why:
-            return jsonify({"success": False, "error": f"{item}: {why}"}), 400
+            return jsonify({"success": False, "error": _t(
+                "addresses.itemWhy", "{{item}}: {{why}}", item=item, why=why)}), 400
         if url and url not in custom and url != remote:
             custom.append(url)
     if len(custom) > MAX_CUSTOM:
-        return jsonify({"success": False, "error": f"At most {MAX_CUSTOM} extra addresses"}), 400
+        return jsonify({"success": False, "error": _t(
+            "addresses.extraLimit", "At most {{max}} extra addresses", max=MAX_CUSTOM)}), 400
     config_manager.set(REMOTE_KEY, remote or "")
     config_manager.set(CUSTOM_KEY, custom)
     return jsonify({"success": True, **_server_payload()})
@@ -907,7 +967,7 @@ def check_reachability():
     result = R.self_check(remote, probe["nonce"]) if remote else None
     probe = R.view(probe["nonce"]) or probe
     return jsonify({"success": True, "result": result, "probe": _probe_view(probe, remote),
-                    "guidance": R.GUIDANCE})
+                    "guidance": R.guidance()})
 
 
 @bp.route("/api/devices/reachability", methods=["GET"])
@@ -934,7 +994,7 @@ def reachability_probe(nonce):
     if "text/html" in (request.headers.get("Accept") or ""):
         return ("<!doctype html><meta name=viewport content='width=device-width'>"
                 "<title>SoulSync</title><p style='font:18px system-ui;padding:24px'>"
-                "SoulSync answered. You can close this page.</p>")
+                + _t("reach.probePage", "SoulSync answered. You can close this page.") + "</p>")
     return jsonify({"success": True, "soulsync_probe": nonce})
 
 
@@ -1005,13 +1065,15 @@ def set_up_music_app():
     db = get_database()
     profile = db.get_profile(profile_id) if profile_id else None
     if not profile or not may_use(db, profile, T.KIND_MUSIC):
-        return jsonify({"success": False, "error": "Pick a profile that may use music apps"}), 400
+        return jsonify({"success": False, "error": _t(
+            "musicApps.pickProfile", "Pick a profile that may use music apps")}), 400
     name = str(body.get("name") or "").strip()[:80] or "Music app"
     token, device_id = T.create(db, name=name, platform="", app="Music app", kind=T.KIND_MUSIC,
                                 ip=request.remote_addr or "")
     if not T.pick_profile(db, device_id, profile_id):
         T.revoke(db, device_id)
-        return jsonify({"success": False, "error": "Couldn't set the app up. Try again."}), 500
+        return jsonify({"success": False, "error": _t(
+            "musicApps.setupFailed", "Couldn't set the app up. Try again.")}), 500
     password = S.new_app_password()
     S.save_app_password(db, device_id, profile_id, password, config_manager._encrypt_value)
     addresses = _addresses()
@@ -1036,29 +1098,34 @@ def save_music_app_settings():
     body = request.get_json(silent=True) or {}
     bridge = body.get("bridge") or {}
     if not isinstance(bridge, dict):
-        return jsonify({"success": False, "error": "bridge: send an object"}), 400
+        return jsonify({"success": False, "error": _t(
+            "musicApps.bridgeNotObject", "bridge: send an object")}), 400
     for source, on in bridge.items():
         if source not in B.SOURCES:
-            return jsonify({"success": False, "error": f"Unknown media server: {source}"}), 400
+            return jsonify({"success": False, "error": _t(
+                "musicApps.unknownServer", "Unknown media server: {{source}}", source=source)}), 400
         config_manager.set(B.setting_key(source), bool(on))
     fmt = body.get("transcode_format")
     if fmt is not None:
         if fmt not in X.DEFAULT_CHOICES:
-            return jsonify({"success": False, "error": "Pick mp3, opus or aac"}), 400
+            return jsonify({"success": False, "error": _t(
+                "musicApps.pickFormat", "Pick mp3, opus or aac")}), 400
         config_manager.set("music_apps.transcode_format", fmt)
     slots = body.get("transcode_slots")
     if slots is not None:
         if isinstance(slots, bool) or not isinstance(slots, int) or not X.MIN_JOBS <= slots <= X.MOST_JOBS:
-            return jsonify({"success": False,
-                            "error": f"Songs converted at once: pick {X.MIN_JOBS} to {X.MOST_JOBS}"}), 400
+            return jsonify({"success": False, "error": _t(
+                "musicApps.slotsRange", "Songs converted at once: pick {{min}} to {{max}}",
+                min=X.MIN_JOBS, max=X.MOST_JOBS)}), 400
         config_manager.set("music_apps.transcode_slots", slots)
     if "on_the_fly_enabled" in body:
         config_manager.set("music_apps.on_the_fly_enabled", bool(body["on_the_fly_enabled"]))
     if "on_the_fly_ttl_days" in body:
         ttl = body["on_the_fly_ttl_days"]
         if isinstance(ttl, bool) or not isinstance(ttl, int) or not OTF.MIN_TTL_DAYS <= ttl <= OTF.MAX_TTL_DAYS:
-            return jsonify({"success": False,
-                            "error": f"Keep temporary files for: pick {OTF.MIN_TTL_DAYS} to {OTF.MAX_TTL_DAYS} days"}), 400
+            return jsonify({"success": False, "error": _t(
+                "musicApps.ttlRange", "Keep temporary files for: pick {{min}} to {{max}} days",
+                min=OTF.MIN_TTL_DAYS, max=OTF.MAX_TTL_DAYS)}), 400
         config_manager.set("music_apps.on_the_fly_ttl_days", ttl)
     if "show_daily_mixes" in body:
         config_manager.set("music_apps.show_daily_mixes", bool(body["show_daily_mixes"]))

@@ -10,6 +10,8 @@
  * pill is opened; the log viewer streams only while Logs is on screen.
  */
 
+import { useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../../host';
 
 import { useNav } from '../../nav';
@@ -28,6 +30,7 @@ import { TasksView } from './tasks-view';
 const TAB = 'advanced';
 
 export function SystemPage({ store, opened }: SettingsTabProps) {
+  const { t } = useTranslation();
   const state = useNav();
   const pages = usePageTabs();
   const here = state.tab === TAB;
@@ -58,7 +61,13 @@ export function SystemPage({ store, opened }: SettingsTabProps) {
       </ViewPanel>
       <ViewPanel tab={TAB} view="activity" open={view === 'activity'}>
         <ServerActivitySettingsCard
-          denied={<Note info>Only an admin can change Server Activity.</Note>}
+          denied={
+            <Note info>
+              {t('settings.system.page.onlyAdmin', {
+                defaultValue: 'Only an admin can change Server Activity.',
+              })}
+            </Note>
+          }
         />
       </ViewPanel>
       <ViewPanel tab={TAB} view="developer" open={view === 'developer'}>

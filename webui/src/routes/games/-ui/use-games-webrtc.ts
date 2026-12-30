@@ -97,6 +97,8 @@ export interface LiveTelemetry {
   bridgeFrameP95Ms?: number | null;
   bridgeFrameP99Ms?: number | null;
   bridgeFrameMs?: number | null;
+  submittedFps?: number | null;
+  callbackFps?: number | null;
   frameGapP95Ms?: number | null;
   route?: string | null;
   newDrops?: number;
@@ -808,7 +810,7 @@ export function useGamesWebRtc({
             frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
             if (meta.processingDuration != null)
               decodeTime.noteDuration(meta.processingDuration * 1000);
-            gaps.frame(meta.expectedDisplayTime);
+            if (!document.hidden) gaps.frame(meta.expectedDisplayTime, meta.presentedFrames);
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
             }
@@ -1057,7 +1059,7 @@ export function useGamesWebRtc({
                 bridgeFrameP99Ms:
                   isRemote && latency.count >= 100 ? latency.percentile(0.99) : null,
                 bridgeFrameMs: isRemote ? latency.percentile(0.5) : null,
-                frameGapP95Ms: gaps.read(),
+                ...gaps.read(!document.hidden),
                 route: now.route,
                 audioTargetMs,
               };
