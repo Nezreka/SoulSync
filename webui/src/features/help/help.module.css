@@ -270,7 +270,7 @@ button.footEnd:hover {
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a40);
+  background: var(--line-a40);
 }
 
 .dot[data-tone='ok'] {
@@ -750,7 +750,7 @@ button.footEnd:hover {
     height: 4px;
     margin-left: -19px;
     border-radius: var(--radius-pill);
-    background: var(--elev-a16);
+    background: var(--line-a16);
   }
 
   .head {

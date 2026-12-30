@@ -60,7 +60,7 @@
 }
 
 .pill[aria-selected='true'] {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--text-bright);
 }
 
@@ -488,7 +488,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a25);
+  background: var(--line-a25);
 }
 
 .dl i {
@@ -609,7 +609,7 @@
 }
 
 .railB[aria-selected='true'] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
   color: var(--text-bright);
   font-weight: 500;
 }
@@ -631,7 +631,7 @@
 .railSep {
   height: 1px;
   margin: 8px 10px;
-  background: var(--elev-a06);
+  background: var(--line-a06);
 }
 
 .railNote {
@@ -804,7 +804,7 @@
 }
 
 .segB[aria-pressed='true'] {
-  background: var(--elev-a12);
+  background: var(--line-a12);
   color: var(--text-bright);
 }
 

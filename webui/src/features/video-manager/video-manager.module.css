@@ -51,7 +51,7 @@
 }
 
 .viewBtn[aria-pressed='true'] {
-  background: var(--elev-a14);
+  background: var(--line-a14);
   color: var(--text-1);
 }
 
@@ -673,7 +673,7 @@
   height: 3px;
   margin-top: 4px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .progress span {
@@ -1038,7 +1038,7 @@
   width: 64px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .mixBar span[data-res='4K'] {

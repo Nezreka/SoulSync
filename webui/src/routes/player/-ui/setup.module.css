@@ -174,7 +174,7 @@
   height: 3px;
   margin: 0 calc(var(--u) * 0.6) calc(var(--u) * 0.6);
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
   overflow: hidden;
 }
 
@@ -223,7 +223,7 @@
 }
 
 .step[aria-current='step'] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
   color: var(--pl-text);
 }
 
@@ -1182,7 +1182,7 @@
   height: 3px;
   margin-top: calc(var(--u) * 0.25);
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .homeBar i {

@@ -322,7 +322,7 @@
   width: 8px;
   height: 8px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a40);
+  background: var(--line-a40);
 }
 
 .issue[data-tone='warn'] .issueDot {
@@ -1067,7 +1067,7 @@
   height: 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .meter span {
@@ -1507,7 +1507,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a30);
+  background: var(--line-a30);
 }
 
 .freshDot[data-busy] {
@@ -1921,7 +1921,7 @@
   height: 4px;
   margin-top: 4px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
   overflow: hidden;
 }
 

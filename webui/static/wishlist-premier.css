@@ -217,7 +217,7 @@
 .wlp-run-label { flex: 1 1 200px; color: var(--text-1); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .wlp-run-actions { display: inline-flex; gap: 4px; }
 .wlp-run-actions .wlp-btn { height: 30px; padding: 0 12px; }
-.wlp-run-bar { height: 5px; border-radius: var(--radius-pill); background: var(--elev-a07); overflow: hidden; }
+.wlp-run-bar { height: 5px; border-radius: var(--radius-pill); background: var(--line-a07); overflow: hidden; }
 .wlp-run-bar i {
   display: block; height: 100%;
   background: rgb(var(--accent-rgb));
@@ -250,7 +250,7 @@
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 .wlp-media-tabs button:hover { color: var(--text-1); }
-.wlp-media-tabs button[aria-selected="true"] { background: var(--elev-a14); color: var(--text-1); }
+.wlp-media-tabs button[aria-selected="true"] { background: var(--line-a14); color: var(--text-1); }
 
 /* Audio plays filed as audiobooks, listed under the audiobook wishlist */
 .wlp-routed { padding-top: 20px; border-top: 1px solid var(--line-a09); }
@@ -283,7 +283,7 @@
 .wlp-zone-head { display: flex; align-items: center; gap: 6px 12px; min-width: 0; flex-wrap: wrap; }
 .wlp-zone-title { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.01em; color: var(--text-1); white-space: nowrap; }
 .wlp-zone-sub { font-size: 12.5px; color: var(--fg-a50); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.wlp-zone-rule { flex: 1; height: 1px; min-width: 16px; background: var(--elev-a07); }
+.wlp-zone-rule { flex: 1; height: 1px; min-width: 16px; background: var(--line-a07); }
 .wlp-zone--rejected .wlp-zone-title,
 .wlp-zone--notfound .wlp-zone-title,
 .wlp-zone--failed .wlp-zone-title { color: rgb(var(--wlp-warn)); }

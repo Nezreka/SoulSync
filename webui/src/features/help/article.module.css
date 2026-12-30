@@ -273,7 +273,7 @@
 .bar {
   height: 12px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a06);
+  background: var(--line-a06);
 }
 
 .bar[data-short] {

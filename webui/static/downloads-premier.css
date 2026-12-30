@@ -154,7 +154,7 @@
 .dlc-gbar {
     display: flex;
     height: 3px;
-    background: var(--elev-a05);
+    background: var(--line-a05);
 }
 
 .dlc-gbar i {
@@ -609,7 +609,7 @@
     bottom: 0;
     height: 2px;
     border-radius: 2px;
-    background: var(--elev-a05);
+    background: var(--line-a05);
     overflow: hidden;
     pointer-events: none;
 }
@@ -791,7 +791,7 @@
     top: 20px;
     bottom: 2px;
     width: 1.5px;
-    background: var(--elev-a10);
+    background: var(--line-a10);
 }
 
 .dlc-node {
@@ -1504,7 +1504,7 @@
 }
 
 .dlh-side-on {
-    background: var(--elev-a14);
+    background: var(--line-a14);
     color: var(--text-1);
 }
 
@@ -1675,7 +1675,7 @@
     height: 5px;
     margin-top: 9px;
     border-radius: 3px;
-    background: var(--elev-a07);
+    background: var(--line-a07);
     overflow: hidden;
 }
 
@@ -2311,7 +2311,7 @@
     width: 1px;
     height: 20px;
     margin: 0 2px;
-    background: var(--elev-a10);
+    background: var(--line-a10);
 }
 
 .dlc-search {

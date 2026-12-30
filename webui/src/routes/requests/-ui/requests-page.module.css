@@ -334,7 +334,7 @@
   border-radius: var(--radius-pill);
   margin-top: 5px;
   flex: 0 0 auto;
-  background: var(--elev-a45);
+  background: var(--line-a45);
 }
 
 .timelineItem[data-event='approved'] .timelineDot {

@@ -86,7 +86,7 @@
 
 .barEmpty {
   height: 2px;
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .axis {

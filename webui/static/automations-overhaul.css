@@ -21,7 +21,7 @@
   --automx-fg: var(--text-1);
   --automx-fg-2: var(--fg-a65);
   --automx-fg-3: var(--fg-a45);
-  --automx-capsule: var(--white-a10);
+  --automx-capsule: var(--line-a10);
   --automx-danger: var(--danger-rgb);
   --automx-ease: var(--ease-emphasized);
 }
@@ -481,7 +481,7 @@
   min-height: 0;
   border: 2px solid var(--bg-primary);
   border-radius: 50%;
-  background: var(--elev-a80);
+  background: var(--line-a80);
   cursor: pointer;
   transition: transform var(--dur-base), background var(--dur-base);
 }

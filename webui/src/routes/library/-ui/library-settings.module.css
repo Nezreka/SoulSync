@@ -596,7 +596,7 @@
   height: 9px;
   border-bottom: 2px solid rgb(var(--accent-rgb));
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  background: var(--elev-a60);
+  background: var(--line-a60);
 }
 
 .picTitle i:last-child {
@@ -694,7 +694,7 @@ label.chip input[type='checkbox']:checked {
   width: 8px;
   height: 8px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a40);
+  background: var(--line-a40);
   opacity: 0.4;
 }
 

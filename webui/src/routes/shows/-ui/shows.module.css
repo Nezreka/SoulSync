@@ -693,7 +693,7 @@
 }
 
 .places button[aria-selected='true'] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .places button[aria-selected='true'] svg {

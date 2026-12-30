@@ -193,7 +193,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  background: var(--white-a05);
+  background: var(--line-a05);
   border: 1px solid var(--line-a10);
   border-radius: var(--radius-circle);
   font-size: 12.5px;

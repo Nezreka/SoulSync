@@ -33,7 +33,7 @@
 .automations-stats .auto-stat strong {
     font-size: 19px; font-weight: 700; letter-spacing: 0;
     color: #fff;
-    background: linear-gradient(135deg, #fff 30%, rgba(var(--accent-light-rgb), 0.9));
+    background: linear-gradient(135deg, var(--text-1) 30%, var(--accent-light-ink));
     -webkit-background-clip: text; background-clip: text;
     -webkit-text-fill-color: transparent;
 }
@@ -378,7 +378,7 @@
 }
 .automation-card .auto-progress-bar-wrap {
     height: 4px; border-radius: var(--radius-pill); overflow: hidden;
-    background: var(--elev-a07); margin-bottom: 7px;
+    background: var(--line-a07); margin-bottom: 7px;
 }
 .automation-card .auto-progress-bar {
     height: 100%; border-radius: var(--radius-pill);
@@ -845,7 +845,7 @@
 .auto-group-dropdown .auto-group-option.ungroup { color: var(--fg-a45); }
 .auto-group-dropdown .auto-group-divider {
     height: 1px; margin: 5px 8px;
-    background: var(--elev-a08);
+    background: var(--line-a08);
 }
 .auto-group-dropdown .auto-group-input {
     width: calc(100% - 12px); margin: 4px 6px 6px;

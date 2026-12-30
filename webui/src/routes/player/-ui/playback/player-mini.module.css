@@ -39,7 +39,7 @@
   position: absolute;
   inset: 0 0 auto;
   height: 3px;
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .progress > span {
