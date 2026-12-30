@@ -667,7 +667,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Music news**: stories from 72 music sites (Pitchfork, NME, Stereogum, XXL, Metal Injection, Mixmag and more, in groups you can narrow to), with **For you** showing the ones about your artists: your Watchlist, the artists you play most, and your library, aliases included. One-word names like Tool or Low only count when the site tags them or the story clearly means the band. Stories about artists you watch or play land in your inbox. Headlines link out, and admins can turn feeds off or add their own.
 - **SoulSync Charts**: what the SoulSync network is wishlisting, keeping and playing this week, as playlists that open ready to sync (needs [MetaSync](#metasync--soulsync-charts), and the shelf hides itself without it).
 - **Build a playlist** from 1 to 5 seed artists.
-- **Artist Map & Artist Web**: full-screen graphs of your taste. Genres, communities, influence, and the shortest path between any two artists.
+- **Artist Map & Artist Web**: your library as a full-screen map. By genre, by who sounds like whom, with the artists you're missing around it, your Watchlist, any genre, or outward from one artist. Search it, hear a preview, watch somebody or start their radio, and see who lies between any two artists.
 - **Playlist Explorer**: turn any playlist into a tree of its artists and albums, then wishlist the gaps.
 
 ## Library & artist pages

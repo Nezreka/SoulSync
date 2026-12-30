@@ -100,7 +100,7 @@ def _media_match(db, track):
     svc._cancelled = False
     with patch('database.music_database.MusicDatabase', _same_db(db)), \
          patch('core.settings.config_manager', _config()), \
-         patch('core.artists.map.get_current_profile_id', return_value=1):
+         patch('core.profile_context.get_current_profile_id', return_value=1):
         return asyncio.run(svc._find_track_in_media_server(track, candidate_pool={}))
 
 
@@ -108,7 +108,7 @@ def _db_only_match(db, track):
     import core.discovery.sync as sync_mod
     with patch('database.music_database.MusicDatabase', _same_db(db)), \
          patch('core.settings.config_manager', _config()), \
-         patch('core.artists.map.get_current_profile_id', return_value=1):
+         patch('core.profile_context.get_current_profile_id', return_value=1):
         return asyncio.run(sync_mod._database_only_find_track(track, candidate_pool={}))
 
 
@@ -419,7 +419,7 @@ def _plex_match(db, track):
     cm.get.side_effect = lambda key, default=None: default
     with patch('database.music_database.MusicDatabase', _same_db(db)), \
          patch('core.settings.config_manager', cm), \
-         patch('core.artists.map.get_current_profile_id', return_value=1):
+         patch('core.profile_context.get_current_profile_id', return_value=1):
         return asyncio.run(svc._find_track_in_media_server(track, candidate_pool={}))
 
 

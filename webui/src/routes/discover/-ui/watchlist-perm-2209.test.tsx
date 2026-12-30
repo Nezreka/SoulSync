@@ -1,7 +1,8 @@
 /**
  * #2209: a member whose profile has the watchlist part off gets a 403 from
  * every watchlist write, so discover shows them no watch buttons at all.
- * admins, and the moment before the map lands, keep every button.
+ * admins, and the moment before the permissions land, keep every button. the
+ * artist map's own are in ../-map/map-page.test.tsx.
  */
 
 import { cleanup, render } from '@testing-library/react';
@@ -9,18 +10,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ADULT, clearPerms, stubPerms } from '@/test/perms';
 
-import type { ArtMapNode } from '../-discover.artist-map';
 import type { RecommendedArtist } from '../-discover.recommended';
 import type { DiscoverHeroArtist } from '../-discover.types';
 import type { YourArtist } from '../-discover.your-artists';
 import type { ArtistPool } from '../-discover.your-artists-actions';
 
-import { artMap } from '../-discover.artist-map';
-import { artMapArtistCard, miniStat } from '../-discover.artist-map.panel';
 import { ArtistInfoModal } from './artist-info-modal';
-import { ArtMapContextMenuView } from './artist-map-chrome';
-import { ArtMapPanel } from './artist-map-panel';
-import { ArtWebDiscoveryCard } from './artist-web-panel';
 import { DiscoverHero } from './discover-hero';
 import { RecommendedModal } from './recommended-modal';
 import { RecommendedShelf } from './recommended-shelf';
@@ -70,25 +65,8 @@ const pool: ArtistPool = {
   _related: [],
 };
 
-const mapNode = {
-  id: 1,
-  name: 'Aphex Twin',
-  x: 0,
-  y: 0,
-  radius: 40,
-  opacity: 1,
-  type: 'similar',
-  image_url: '',
-  genres: [],
-  popularity: 50,
-  _hue: 200,
-  _island: 'Rock',
-} as unknown as ArtMapNode;
-
 /** every discover surface with a watchlist write, rendered once */
 function renderAll() {
-  artMap.edges = [];
-  artMap._watchSet = undefined;
   return render(
     <div>
       <DiscoverHero
@@ -145,52 +123,6 @@ function renderAll() {
         onOpenRelated={vi.fn()}
         onViewDiscography={vi.fn()}
       />
-      <ArtMapPanel
-        model={{
-          title: 'Watchlist Map',
-          island: null,
-          hue: 270,
-          scopeTotal: 1,
-          scopeWatch: 0,
-          coveragePct: 0,
-          stats: [miniStat('Artists', 1, 270), miniStat('Watchlist', 0), miniStat('Genres', 1)],
-          topArtists: [],
-        }}
-        card={artMapArtistCard(mapNode)}
-        isMobile={false}
-        open={false}
-        onSelectArtist={vi.fn()}
-        onBackToList={vi.fn()}
-        onCloseSheet={vi.fn()}
-        onToggleWatch={vi.fn()}
-        onExplore={vi.fn()}
-        onOpenDetails={vi.fn()}
-        buildArtistDetailPath={(id, source) => `/artist-detail/${source}/${id}`}
-      />
-      <ArtMapContextMenuView
-        menu={{ hasId: true, bestId: 'sp1', bestSource: 'spotify', watchLabel: 'Add to Watchlist' }}
-        node={mapNode}
-        clientX={10}
-        clientY={10}
-        onArtistInfo={vi.fn()}
-        onToggleWatchlist={vi.fn()}
-        onClose={vi.fn()}
-        buildDetailPath={(id, source) => `/artist-detail/${source}/${id}`}
-      />
-      <ArtWebDiscoveryCard
-        card={{
-          key: 'disc:99',
-          label: 'Boards of Canada',
-          imageUrl: '/img/boc.jpg',
-          genres: ['idm'],
-          detailPath: '/artist-detail/spotify/abc',
-          canPreview: true,
-        }}
-        previewLabel="x"
-        onClose={vi.fn()}
-        onTogglePreview={vi.fn()}
-        onAddToWatchlist={vi.fn()}
-      />
     </div>,
   );
 }
@@ -219,15 +151,6 @@ const CONTROLS: [string, (root: HTMLElement) => Element | null][] = [
         /watchlist/i.test(b.textContent ?? ''),
       ) ?? null,
   ],
-  ['map card watch', (r) => r.querySelector('#artmap-card-watch')],
-  [
-    'map menu watch item',
-    (r) =>
-      [...r.querySelectorAll('#artist-map-context button.artmap-ctx-item')].find((b) =>
-        /watchlist/i.test(b.textContent ?? ''),
-      ) ?? null,
-  ],
-  ['web add to watchlist', (r) => r.querySelector('#artweb-add-btn')],
 ];
 
 describe('discover watch controls (#2209)', () => {
@@ -239,7 +162,6 @@ describe('discover watch controls (#2209)', () => {
     }
     // the rest of each surface still renders
     expect(container.querySelector('#discover-hero-discography')).not.toBeNull();
-    expect(container.querySelector('#artweb-preview-btn')).not.toBeNull();
   });
 
   it('a member with the part on keeps every one', () => {

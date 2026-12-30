@@ -198,7 +198,7 @@ def test_dial_none_preserves_classic_rotation_order(tmp_path):
 
 # ── browsing is not a preference (issue #1284) ───────────────────────────────
 # opening the artist map caches similar artists for whoever you looked up
-# (core/artists/map.py writes the rows below). those rows used to seed the
+# (api/artist_graph.py writes the rows below). those rows used to seed the
 # discovery pool, which feeds discovery weekly, seasonal mix and the hero
 # slider — so one curious look-up quietly became a taste signal.
 

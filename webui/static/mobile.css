@@ -3741,7 +3741,7 @@ body:has(.server-disambig-overlay.visible) .hamburger-btn,
 body:has(.genre-browser-modal-overlay.active) .hamburger-btn,
 body:has([data-audiobook-overlay]) .hamburger-btn,
 body:has(.modal-overlay:not(.hidden):not([style*="display: none"]):not([style*="display:none"])) .hamburger-btn,
-body:has(.artist-map-container) .hamburger-btn,
+body:has([data-music-map]) .hamburger-btn,
 body:has([data-year-story-overlay]) .hamburger-btn {
     display: none !important;
 }
@@ -3755,11 +3755,11 @@ body:has([data-year-story-overlay]) .hamburger-btn {
    same way. Both defer for the container's lifetime — it only exists
    while a map or web is open. Same deferral shape as the year-story
    rule above and the watchlist overlay rules. */
-body:has(.artist-map-container) #media-player,
-body:has(.artist-map-container) .activity-float-btn,
-body:has(.artist-map-container) .helper-float-btn,
-body:has(.artist-map-container) #notif-bell-btn,
-body:has(.artist-map-container) #gsearch-bar {
+body:has([data-music-map]) #media-player,
+body:has([data-music-map]) .activity-float-btn,
+body:has([data-music-map]) .helper-float-btn,
+body:has([data-music-map]) #notif-bell-btn,
+body:has([data-music-map]) #gsearch-bar {
     display: none !important;
 }
 
@@ -4152,105 +4152,6 @@ body:has(.artist-map-container) #gsearch-bar {
         flex: 1 1 calc(50% - 9px) !important;
         width: auto !important;
         max-width: calc(50% - 9px) !important;
-    }
-
-    /* M-11 — Artist Map never had a phone layout (this file contained
-       zero artmap rules). The desktop surface is a 200px genre sidebar
-       beside the canvas inside a fixed full-screen container; measured
-       at 390px the canvas ran 200..1702px because the sidebar would not
-       shrink and the canvas would not either. Stack them: the genre
-       list becomes a capped strip above the canvas, the canvas takes
-       what is left and may shrink to it (min-width: 0 — a canvas is a
-       replaced element, so its automatic minimum is its intrinsic
-       width). The island nav already caps at 100vw-32px; in the
-       stacked layout it anchors to the canvas's bottom-right instead of
-       floating over the genre strip.
-       Fold: the first pass capped the sidebar's BOX but the sidebar is
-       display:block in style.css, so its list's flex:1 was inert and a
-       real ~40-genre list painted straight over the canvas, unreachable
-       past the row's overflow:hidden. The sidebar must be a flex column
-       for the cap to mean anything, and the list must be the scroller.
-       The canvas sizing in JS is layout-aware too — see
-       artist-map-overlay.tsx (measureFor / artMapHandleResize). */
-    .artmap-content-row {
-        flex-direction: column;
-    }
-    .artmap-genre-sidebar {
-        display: flex;
-        flex-direction: column;
-        width: auto;
-        flex: 0 1 auto;
-        max-height: 38%;
-        min-height: 0;
-        border-right: 0;
-        border-bottom: 1px solid var(--line-a06);
-    }
-    .artmap-genre-sidebar-list {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow-y: auto;
-    }
-    #artist-map-canvas {
-        flex: 1 1 auto;
-        min-width: 0;
-        min-height: 0;
-        width: 100%;
-    }
-    .artmap-island-nav {
-        /* Its desktop anchor (top of the canvas, beside the sidebar)
-           lands on the genre strip once the layout stacks; park it over
-           the canvas's bottom-right instead. */
-        top: auto;
-        bottom: 12px;
-        left: auto;
-        right: 12px;
-        max-width: calc(100vw - 24px);
-    }
-    .artmap-island-menu {
-        /* The menu's desktop anchor reads --artmap-menu-top /
-           --artmap-chrome-left, both measured from the row layout — in
-           the stacked layout they put the menu right of and below the
-           viewport, so genre-jump was dead (fold, M-11c). Anchor it to
-           the nav it belongs to: above the bottom-right nav, right edge
-           aligned, opening upward. */
-        top: auto;
-        bottom: 76px;
-        left: auto;
-        right: 12px;
-        max-width: calc(100vw - 24px);
-    }
-
-    /* M-11 fold — Artist Web (shot 202453) shares .artist-map-container
-       and the toolbar, but its toolbar carries far more than the map's:
-       two lens toggles alone are wider than a 390px row, and the nav-right
-       cluster (toggles + Path/Edges/Filter + zoom + help) never wrapped,
-       so it overflowed the right edge and canvas labels clipped under it.
-       Give the right cluster its own full-width row and let it wrap; the
-       search row drops below it. The genre sidebar is the shared class
-       above, so the web's filter sidebar stacks and scrolls the same way. */
-    #artist-web-container .artist-map-toolbar {
-        flex-wrap: wrap;
-    }
-    #artist-web-container .artmap-nav-right {
-        order: 3;
-        flex: 1 1 100%;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-        row-gap: 6px;
-    }
-    #artist-web-container .artmap-nav-center {
-        order: 4;
-    }
-    #artist-web-container .artweb-lens-toggle {
-        max-width: 100%;
-    }
-    #artist-web-container .artweb-lens-btn {
-        padding: 5px 8px;
-        font-size: 11px;
-        white-space: nowrap;
-    }
-    #artist-web-container .artweb-legend {
-        max-width: calc(100vw - 28px);
     }
 
     /* M-13 — sync tab chips and their close button. The global 38px

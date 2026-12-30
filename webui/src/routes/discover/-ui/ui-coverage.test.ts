@@ -30,11 +30,7 @@ const REQUIRED_UI: Record<string, string[]> = {
   'download sidebar': ['DownloadBar'],
   'build a playlist': ['BuildPlaylistSection'],
   'artist map hub': ['ArtistMapHub'],
-  'artist map overlay': ['ArtMapOverlay'],
-  'artist map panel': ['ArtMapPanel'],
-  'artist map chrome': ['ArtMapTooltipView'],
-  'artist web overlay': ['ArtWebOverlay'],
-  'artist web panel': ['ArtWebArtistCard'],
+  'artist web hub': ['ArtistWebHub'],
 
   'BYLT sections': ['ByltSections'],
 
@@ -60,15 +56,6 @@ const REQUIRED_UI: Record<string, string[]> = {
   'your artists sources modal': ['ARTISTS_SOURCE_INFO', 'toggleArtistSource'],
   'your albums batch modal': ['YourAlbumsBatchModal'],
   'your albums sources modal': ['YOUR_ALBUMS_SOURCE_INFO', 'toggleSource'],
-  /*
-   * NOT a second modal. `openYourArtistInfoModal_direct` (10285) adapts a map
-   * node into a pool entry and opens the SAME info modal; the adapter is
-   * ported in -discover.artist-map.entry.ts. What remains is hook wiring —
-   * feed the adapter's pool into <ArtistInfoModal> from the map's context
-   * menu and island card — which is #251's, so these symbols resolve when the
-   * route level references them.
-   */
-  'artist map info modal wiring': ['artMapInfoBest', 'artMapInfoSourceOrder'],
   /*
    * NOT the tabbed UI. The live loader (loadDecadeBrowserTabs, 2647) abandoned
    * the decade tabs — "#discover redesign: Time Machine is now a shelf of

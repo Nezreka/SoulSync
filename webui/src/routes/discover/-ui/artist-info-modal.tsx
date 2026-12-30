@@ -26,10 +26,8 @@ import {
  *
  * Transcribed from `openYourArtistInfoModal` (discover.js 5356-5515). This is
  * ONE modal with THREE entry points: the Your Artists card/modal, the related
- * strip inside itself, and the Artist Map (context menu + island card), whose
- * `openYourArtistInfoModal_direct` (10285) merely adapts a map node into a
- * pool entry and calls the same function — the adapter is ported in
- * `-discover.artist-map.entry.ts`, so no second modal exists here either.
+ * strip inside itself, and the artist map (../-map/map-page.tsx), which hands
+ * over one of its dots as a pool row.
  *
  * The pool row (hero, badges, origins, related) renders immediately; `info` is
  * the enrichment fetch that fills the body, so the body has the vanilla's

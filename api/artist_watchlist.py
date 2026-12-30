@@ -29,7 +29,6 @@ from core.edition_grouping import (
     EDITION_PREFERENCE_ALL as _EDITION_PREFERENCE_ALL,
     EDITION_PREFERENCE_VALUES as _EDITION_PREFERENCE_VALUES,
 )
-from core.artists.map import _artmap_cache_invalidate
 from core.library2.provider_ids import ARTIST_IDS_SQL as _ARTIST_IDS_SQL
 from core.metadata.registry import get_spotify_client
 from core.watchlist import scan_state as _scan_state
@@ -851,7 +850,6 @@ def add_to_watchlist():
                     })
             except Exception as e:
                 logger.debug("watchlist_artist_added emit failed: %s", e)
-            _artmap_cache_invalidate(get_current_profile_id())
             return jsonify({"success": True, "message": f"Added {artist_name} to watchlist"})
         else:
             return jsonify({"success": False, "error": "Failed to add artist to watchlist"}), 500
@@ -903,7 +901,6 @@ def remove_from_watchlist():
                     })
             except Exception as e:
                 logger.debug("watchlist_artist_removed emit failed: %s", e)
-            _artmap_cache_invalidate(get_current_profile_id())
             return jsonify({"success": True, "message": "Removed artist from watchlist"})
         else:
             return jsonify({"success": False, "error": "Failed to remove artist from watchlist"}), 500
@@ -1142,7 +1139,6 @@ def remove_batch_from_watchlist():
                               room=f'profile:{pid}')
             except Exception as e:
                 logger.debug("watchlist count emit failed: %s", e)
-            _artmap_cache_invalidate(pid)
 
         return jsonify({
             "success": True,
@@ -1336,7 +1332,6 @@ def start_watchlist_scan():
                 # Store final results (skip if cancelled — already set by cancel handler)
                 was_cancelled = _scan_state.get_state().get('cancel_requested', False)
                 if not was_cancelled:
-                    _artmap_cache_invalidate(scan_profile_id)
                     successful_scans = [r for r in scan_results if r.success]
                     total_new_tracks = sum(r.new_tracks_found for r in successful_scans)
                     total_added_to_wishlist = sum(r.tracks_added_to_wishlist for r in successful_scans)

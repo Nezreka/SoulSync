@@ -1850,7 +1850,7 @@ class PlaylistSyncService:
         on the server playlist compare view."""
         try:
             from core.sync.match_overrides import is_rejected_match, match_lookup_ids
-            from core.artists.map import get_current_profile_id
+            from core.profile_context import get_current_profile_id
             from database.music_database import MusicDatabase
             ids = match_lookup_ids(spotify_track)
             if not ids:
@@ -1979,7 +1979,7 @@ class PlaylistSyncService:
                 #    so they have to Find & Add the same track again (#895 follow-up).
                 #    Self-heals a stale library id via the stored file path.
                 try:
-                    from core.artists.map import get_current_profile_id
+                    from core.profile_context import get_current_profile_id
                     _profile_id = _sync_profile_id.get() or get_current_profile_id()
                     m = cache_db.find_manual_library_match_by_source_track_id(
                         _profile_id, str(_match_id), active_server)
@@ -2058,7 +2058,7 @@ class PlaylistSyncService:
             if self._cancelled:
                 return None, 0.0
             try:
-                from core.artists.map import get_current_profile_id
+                from core.profile_context import get_current_profile_id
                 from itertools import chain
                 from core.sync.provider_match import (
                     honorable_isrc_rows, honorable_provider_rows, rescue_is_the_provider_row)

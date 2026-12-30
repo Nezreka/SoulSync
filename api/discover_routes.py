@@ -36,7 +36,7 @@ from core.connect.device_access import device_playback
 from core.discovery import shelf_store
 from core.discovery.hero import get_discover_hero as _discover_hero_get
 from core.discovery.blocked import (  # noqa: E402
-    ARTISTS, GRAPH, NAMES, WORKS, hide_blocked_in_response as _hide_blocked,
+    ARTISTS, NAMES, WORKS, hide_blocked_in_response as _hide_blocked,
 )
 from core.discovery.explain import (  # noqa: E402
     consensus_confidence as _consensus_confidence, explanation as _explanation,
@@ -4506,58 +4506,6 @@ def serve_cached_image(cache_key):
         response.headers['X-SoulSync-Image-Error'] = reason
         response.headers['Cache-Control'] = 'no-store'
         return response
-
-
-from core.artists.map import (
-    _artmap_cache_invalidate,
-    _artmap_cache_get,
-    _artmap_cache_set,
-    get_artist_map_data as _artists_map_get_artist_map_data,
-    get_artist_map_genre_list as _artists_map_get_artist_map_genre_list,
-    get_artist_map_genres as _artists_map_get_artist_map_genres,
-    get_artist_map_explore as _artists_map_get_artist_map_explore,
-)
-
-
-@bp.route('/api/discover/artist-map', methods=['GET'])
-@requires("music.discover")
-@_hide_blocked({'nodes': GRAPH})
-def get_artist_map_data():
-    return _artists_map_get_artist_map_data()
-
-
-@bp.route('/api/discover/artist-map/genre-list', methods=['GET'])
-@requires("music.discover")
-def get_artist_map_genre_list():
-    return _artists_map_get_artist_map_genre_list()
-
-
-@bp.route('/api/discover/artist-map/genres', methods=['GET'])
-@requires("music.discover")
-@_hide_blocked({'nodes': GRAPH})
-def get_artist_map_genres():
-    return _artists_map_get_artist_map_genres()
-
-
-@bp.route('/api/discover/artist-map/explore', methods=['GET'])
-@requires("music.discover")
-@_hide_blocked({'nodes': GRAPH})
-def get_artist_map_explore():
-    return _artists_map_get_artist_map_explore()
-
-
-@bp.route('/api/discover/artist-map/perf', methods=['POST'])
-@requires("music.discover")
-def log_artist_map_perf():
-    """Debug sink: the artist-map frontend POSTs its render timings here (toggled
-    with 'd' on the map) so they land in app.log — the on-canvas overlay text
-    can't be copied. Used to find the real drag/zoom bottleneck."""
-    try:
-        data = request.get_json(silent=True) or {}
-        logger.info("[ARTMAP-PERF] %s", json.dumps(data, ensure_ascii=False))
-    except Exception as e:
-        logger.debug("artist-map perf log failed: %s", e)
-    return ('', 204)
 
 
 @bp.route('/api/discover/build-playlist/search-artists', methods=['GET'])
