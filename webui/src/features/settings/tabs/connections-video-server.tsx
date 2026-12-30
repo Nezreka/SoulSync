@@ -82,7 +82,7 @@ function ConnInput({
 
 /** the chosen server's state in words: its last Test, else what is missing */
 export function useVideoServerState(): { tone: 'ok' | 'bad' | 'warn' | 'idle'; text: string } {
-  const { active, said, notes } = useVideoServer();
+  const { active, said, notes, connStatus } = useVideoServer();
   if (!active)
     return {
       tone: 'idle',
@@ -93,6 +93,13 @@ export function useVideoServerState(): { tone: 'ok' | 'bad' | 'warn' | 'idle'; t
       tone: 'ok',
       text: i18nT('settings.connections.videoServer.noMediaServer', {
         defaultValue: 'no media server',
+      }),
+    };
+  if (connStatus === 'failed')
+    return {
+      tone: 'bad',
+      text: i18nT('settings.connections.videoServer.connLoadFailed', {
+        defaultValue: "Couldn't load connection",
       }),
     };
   const tested = said[active];

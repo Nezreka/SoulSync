@@ -1803,12 +1803,14 @@
         "errorServerAnswered": "сервер ответил {{status}}"
       },
       "videoServer": {
+        "connLoadFailed": "Не удалось загрузить сохранённое подключение. Перезагрузите страницу, прежде чем его менять.",
         "connNoteAddSecret": "Добавьте {{secret}}, чтобы завершить подключение.",
         "connNoteAddUrl": "Добавьте URL сервера, чтобы завершить это подключение.",
         "connNoteCustom": "Своё подключение для видео.",
         "connNoteInherited": "Унаследовано от вашего музыкального подключения {{server}}. Измените его, чтобы использовать для видео другой сервер.",
         "connNoteNotConnected": "Не подключено: добавьте URL сервера и {{secret}}.",
         "connNoteUsingMusic": "Используется ваше музыкальное подключение {{server}}, пока у этого не будет и URL сервера, и {{secret}}.",
+        "connNotLoaded": "Настройки подключения ещё не загружены. Попробуйте через мгновение.",
         "libAddedMovies_few": "Добавлено · {{formatted}} фильма",
         "libAddedMovies_many": "Добавлено · {{formatted}} фильмов",
         "libAddedMovies_one": "Добавлен · {{formatted}} фильм",

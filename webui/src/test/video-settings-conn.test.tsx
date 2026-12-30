@@ -139,7 +139,7 @@ describe('video settings — server connection', () => {
         inherited: false,
       },
     });
-    render(<VideoServerConnection />);
+    await loadConn();
     act(() => {
       videoServer.type('jellyfin-url', 'http://jf:8096');
       videoServer.type('jellyfin-key', '••••••••••••'); // untouched masked secret
@@ -147,12 +147,14 @@ describe('video settings — server connection', () => {
     await act(() => videoServer.saveConn(true));
 
     const conn = calls.filter((c) => c.url === '/api/video/server-config');
-    const body = conn[0].init?.body;
+    const posts = conn.filter((c) => c.init?.method === 'POST');
+    const body = posts[0].init?.body;
     const posted = JSON.parse(typeof body === 'string' ? body : '{}') as Record<string, unknown>;
-    expect(conn[0].init?.method).toBe('POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].init?.method).toBe('POST');
     expect(posted.jellyfin).toEqual({ base_url: 'http://jf:8096', api_key: '••••••••••••' });
     expect(posted.plex).toEqual({ base_url: '', token: '' });
-    expect(conn[1].init?.method).toBeUndefined(); // the re-read
+    expect(conn[conn.length - 1].init?.method).toBeUndefined(); // the re-read
     expect(noteText('jellyfin')).toBe('Custom video connection.');
   });
 });

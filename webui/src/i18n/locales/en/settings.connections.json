@@ -731,6 +731,7 @@
         "animeAria": "{{title}} is anime",
         "apiKey": "API key",
         "connection": "Connection",
+        "connLoadFailed": "Couldn't load connection",
         "homeHelp": "Home videos. Scan reads them into the player's Home videos, never looked up or renamed.",
         "homeHelpCount": "Home videos ({{formatted}}). Scan reads them into the player's Home videos, never looked up or renamed.",
         "jellyfinKeyPlaceholder": "Jellyfin API Key",

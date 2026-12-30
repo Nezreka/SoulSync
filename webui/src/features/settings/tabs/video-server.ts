@@ -194,6 +194,8 @@ interface State {
   /** null until the server is known: no panel shows */
   active: Server | null;
   conn: Conn;
+  /** 'loaded' only after GET /api/video/server-config answered with a body */
+  connStatus: 'idle' | 'loading' | 'loaded' | 'failed';
   notes: Record<MediaServer, string>;
   /** null: the picker is hidden */
   users: { list: User[]; selected: string } | null;
@@ -292,6 +294,7 @@ function createVideoServer() {
   let state: State = {
     active: null,
     conn: { 'plex-url': '', 'plex-token': '', 'jellyfin-url': '', 'jellyfin-key': '' },
+    connStatus: 'idle',
     notes: { plex: '', jellyfin: '' },
     users: null,
     libs: null,
@@ -324,6 +327,15 @@ function createVideoServer() {
   }
 
   async function loadConn() {
+    if (state.connStatus !== 'loaded') set({ connStatus: 'loading' });
+    const failed = () => {
+      // a refresh after a good load keeps the loaded fields usable
+      if (state.connStatus === 'loaded') return;
+      const note = i18nT('settings.common.videoServer.connLoadFailed', {
+        defaultValue: "Couldn't load the saved connection. Reload the page before changing it.",
+      });
+      set({ connStatus: 'failed', notes: { plex: note, jellyfin: note } });
+    };
     try {
       const r = await fetch(CONN_URL, { headers: { Accept: 'application/json' } });
       const d = r.ok
@@ -332,7 +344,10 @@ function createVideoServer() {
             jellyfin?: Record<string, unknown>;
           } | null)
         : null;
-      if (!d) return;
+      if (!d) {
+        failed();
+        return false;
+      }
       const p = d.plex || {};
       const j = d.jellyfin || {};
       const fresh: Conn = {
@@ -350,17 +365,46 @@ function createVideoServer() {
       if (typing && typing in conn) conn[typing] = state.conn[typing];
       set({
         conn,
+        connStatus: 'loaded',
         notes: {
           plex: connNote('plex', !!p.base_url, !!p.has_token, !!p.inherited, usingMusic(p)),
           jellyfin: connNote('jellyfin', !!j.base_url, !!j.has_key, !!j.inherited, usingMusic(j)),
         },
       });
+      return true;
     } catch {
-      // ignore
+      failed();
+      return false;
     }
   }
 
+  /** why a save cannot run yet, said even when quiet (#2847) */
+  function refuseUnloadedConn() {
+    const reason =
+      state.connStatus === 'failed'
+        ? i18nT('settings.common.videoServer.connLoadFailed', {
+            defaultValue: "Couldn't load the saved connection. Reload the page before changing it.",
+          })
+        : i18nT('settings.common.videoServer.connNotLoaded', {
+            defaultValue: "Connection settings haven't loaded yet. Try again in a moment.",
+          });
+    toast(
+      i18nT('settings.common.videoServer.toastSaveConnFailed', {
+        defaultValue: "Couldn't save the connection: {{error}}",
+        error: reason,
+      }),
+      'error',
+    );
+    return reason;
+  }
+
   async function saveConn(silent = false) {
+    // fields start blank: posting them before the load answers clears the
+    // stored connection on the server (#3173)
+    if (state.connStatus !== 'loaded') {
+      refuseUnloadedConn();
+      return false;
+    }
     const c = state.conn;
     const error = await postSettings(CONN_URL, {
       plex: { base_url: c['plex-url'], token: c['plex-token'] },
@@ -664,6 +708,12 @@ function createVideoServer() {
     /** testConn: save quietly, then ask the server */
     test: async (server: MediaServer) => {
       const name = NAME[server];
+      const said = (tone: 'ok' | 'bad', text: string) =>
+        set({ said: { ...state.said, [server]: { tone, text } } });
+      if (state.connStatus !== 'loaded') {
+        said('bad', refuseUnloadedConn());
+        return;
+      }
       toast(
         i18nT('settings.common.videoServer.toastTesting', {
           defaultValue: 'Testing {{name}} connection…',
@@ -675,8 +725,6 @@ function createVideoServer() {
         await saveConn(true);
         const r = await fetch(`${CONN_URL}/test`, json({ server }));
         const res = (await r.json()) as { success?: boolean; message?: string; error?: string };
-        const said = (tone: 'ok' | 'bad', text: string) =>
-          set({ said: { ...state.said, [server]: { tone, text } } });
         if (res && res.success) {
           said(
             'ok',
@@ -773,6 +821,7 @@ function createVideoServer() {
       state = {
         active: null,
         conn: { 'plex-url': '', 'plex-token': '', 'jellyfin-url': '', 'jellyfin-key': '' },
+        connStatus: 'idle',
         notes: { plex: '', jellyfin: '' },
         users: null,
         libs: null,

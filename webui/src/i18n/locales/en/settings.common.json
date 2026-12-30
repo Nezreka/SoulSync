@@ -1765,12 +1765,14 @@
         "errorServerAnswered": "the server answered {{status}}"
       },
       "videoServer": {
+        "connLoadFailed": "Couldn't load the saved connection. Reload the page before changing it.",
         "connNoteAddSecret": "Add the {{secret}} to finish this connection.",
         "connNoteAddUrl": "Add the server URL to finish this connection.",
         "connNoteCustom": "Custom video connection.",
         "connNoteInherited": "Inherited from your music {{server}} connection. Change it to use a different server for video.",
         "connNoteNotConnected": "Not connected: add a server URL and {{secret}}.",
         "connNoteUsingMusic": "Using your music {{server}} connection until this one has both a server URL and a {{secret}}.",
+        "connNotLoaded": "Connection settings haven't loaded yet. Try again in a moment.",
         "libAddedMovies_one": "Added · {{formatted}} movie",
         "libAddedMovies_other": "Added · {{formatted}} movies",
         "libAddedShows_one": "Added · {{formatted}} show",
