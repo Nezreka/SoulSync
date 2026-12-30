@@ -9213,6 +9213,7 @@ export function AlbumTagHealthBadge({
       const data = (await resp.json()) as {
         success?: boolean;
         total_tracks?: number;
+        kept_ids?: number;
         previews?: Array<{ changes?: Array<{ changed: boolean }> }>;
         error?: string;
       };
@@ -9231,6 +9232,18 @@ export function AlbumTagHealthBadge({
         setPendingApply(null);
       } else {
         setPendingApply({ changed, total: data.total_tracks ?? changed });
+      }
+      if (data.kept_ids) {
+        // one of the two is wrong, and only a person can tell which
+        setNotice(
+          t('library.page.albumTagHealth.keptArtistId', {
+            count: data.kept_ids,
+            defaultValue_one:
+              '{{count}} track names another MusicBrainz artist than the library and keeps it. Check the artist’s match.',
+            defaultValue_other:
+              '{{count}} tracks name another MusicBrainz artist than the library and keep it. Check the artist’s match.',
+          }),
+        );
       }
     } catch {
       setNotice(t('library.page.albumTagHealth.previewFailed', { defaultValue: 'Preview failed' }));

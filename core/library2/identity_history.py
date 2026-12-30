@@ -369,10 +369,35 @@ def was_taken_off(conn: Any, entity_type: str, entity_id: int, namespace: str, v
         return False
 
 
+def is_a_releases_id(conn: Any, mbid: Any) -> bool:
+    """an album here has this MusicBrainz id, or had it. MusicBrainz gives an
+    id once, so no artist can have it (#3172). an artist's that ended up on an
+    album is still the artist's: what MusicBrainz answered for it is kept"""
+    value = str(mbid or "").strip()
+    if len(value) != 36:
+        return False
+    try:
+        if conn.execute(
+                "SELECT 1 FROM lib2_external_id_history WHERE namespace='musicbrainz' AND new_value=? "
+                "AND entity_type IN ('release_group', 'release_edition') "
+                "UNION ALL SELECT 1 FROM lib2_albums WHERE LOWER(musicbrainz_id)=? "
+                "UNION ALL SELECT 1 FROM lib2_albums WHERE musicbrainz_release_group_id=? LIMIT 1",
+                (value, value.lower(), value)).fetchone() is None:
+            return False
+    except Exception:  # noqa: BLE001 - a database without the tables says nothing
+        return False
+    try:
+        return conn.execute("SELECT 1 FROM musicbrainz_cache WHERE entity_type IN ('artist', 'artist_aliases') "
+                            "AND musicbrainz_id=? LIMIT 1", (value,)).fetchone() is None
+    except Exception:  # noqa: BLE001 - nothing kept
+        return True
+
+
 __all__ = [
     "ExternalIdHistoryEvent",
     "LIB2_EXTERNAL_ID_HISTORY_DDL",
     "ensure_external_id_history_schema",
+    "is_a_releases_id",
     "list_external_id_history",
     "was_taken_off",
 ]

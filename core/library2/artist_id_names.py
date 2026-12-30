@@ -373,6 +373,11 @@ def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
     (``belongs_elsewhere``): a different spelling is no reason."""
     if not provider_id or not _fold(name):
         return True
+    if str(provider or "").strip().lower() == "musicbrainz" and conn is not None:
+        from core.library2.identity_history import is_a_releases_id
+        if is_a_releases_id(conn, provider_id):
+            logger.info("[Artist Id] musicbrainz id %s is a release, not %r: not kept", provider_id, str(name))
+            return False
     whose = belongs_elsewhere(conn, name, provider, provider_id,
                               stored_id_names(conn, provider, provider_id),
                               download_names=id_names)
