@@ -295,6 +295,8 @@ OPTED_IN = {
     "playlist_follows.follow_song": A.PLAYBACK,
     "playlist_follows.follow_sound": A.PLAYBACK,
     "playlist_follows.cover": A.PLAYBACK,
+    # the same for your own playlist in the catalog. anybody may see it
+    "share_links.link_cover": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,

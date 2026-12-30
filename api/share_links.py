@@ -442,9 +442,11 @@ def link_tracks(token):
 
 @bp.route("/api/shared/<token>/cover", methods=["GET"])
 @public
+@device_playback
 def link_cover(token):
     """a playlist link's picture: for its page, for the chat it was sent in,
-    and for a server that follows it or found it in the catalog"""
+    for a server that follows it or found it in the catalog, and for the apps,
+    where your own playlist stands in the catalog too"""
     def work():
         db = get_database()
         data = SC.picture(SL.playlist_row(db, _standing_row(db, token)))
