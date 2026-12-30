@@ -485,6 +485,12 @@ def _build_track_desired_fields(conn: Any, row: Dict[str, Any],
         if fname not in fields and info.get("value") not in (None, ""):
             fields[fname] = info["value"]
 
+    # an album's id is no artist's, whoever stored it (#3172)
+    if fields.get("musicbrainz_artist_id"):
+        from core.library2.identity_history import is_a_releases_id
+        if is_a_releases_id(conn, fields["musicbrainz_artist_id"]):
+            fields.pop("musicbrainz_artist_id")
+
     # User overrides (Edit dialogs and 'Use file tags') always outrank raw provider columns.
     _overlay_metadata_overrides(conn, row, fields)
     _keep_file_version_title(conn, row, fields, file_path)
@@ -493,6 +499,32 @@ def _build_track_desired_fields(conn: Any, row: Dict[str, Any],
     # Phase 9: enrich genuine classical tracks with grouping and safe composer sort.
     from core.metadata.classical import apply_classical_tags
     return apply_classical_tags(fields)
+
+
+def _keep_rule(conn: Any, row: Dict[str, Any]) -> Callable[[str, List[str], List[str]], Optional[str]]:
+    """which of its tags a file keeps (``tag_history.KeepRule``): the artist's
+    MusicBrainz id, when the file names another artist than the library"""
+    def picked() -> bool:
+        try:
+            return conn.execute(
+                "SELECT 1 FROM lib2_provider_attempts WHERE entity_type = 'artist' AND entity_id = ? AND service = "
+                "'musicbrainz' AND (status = 'manual' OR detail = 'manual match')", (row.get("artist_id"),)).fetchone() is not None
+        except Exception:  # noqa: BLE001 - a database without the table
+            return False
+
+    def wrong(mbid: str) -> bool:
+        from core.library2.identity_history import is_a_releases_id, was_taken_off
+        return is_a_releases_id(conn, mbid) or bool(
+            row.get("artist_id") and was_taken_off(conn, "artist", row["artist_id"], "musicbrainz", mbid))
+
+    def keep(field: str, held: List[str], wanted: List[str]) -> Optional[str]:
+        if field != "musicbrainz_artist_id" or not held or held == wanted:
+            return None
+        from core.metadata.musicbrainz_tags import artist_id_goes_in
+        said = artist_id_goes_in(held, wanted[0] if wanted else "", picked=picked(), wrong=wrong)
+        return None if said == "goes" else said
+
+    return keep
 
 
 def run_make_it_perfect(
@@ -589,6 +621,7 @@ def run_make_it_perfect(
                 "track_id": row["track_id"],
                 "fields": fields,
                 "cover_data": cov,
+                "keep": _keep_rule(conn, row),
             })
         previews = TH.preview_batch_tag_changes(specs, conn=conn)
         return {
@@ -601,6 +634,8 @@ def run_make_it_perfect(
             "has_more": has_more,
             "next_after_track_id": last_seen_id if has_more else None,
             "previews": previews,
+            # songs that keep their own MusicBrainz artist id beside another one here
+            "kept_ids": sum(change["action"] == "kept" for one in previews for change in one["changes"]),
         }
 
     total_tracks = prior_processed + _count_target_tracks(
@@ -696,6 +731,9 @@ def run_make_it_perfect(
             )
             updated_files += int(apply_res.get("applied_files") or 0)
             skipped_locked += len(apply_res.get("skipped_locked") or [])
+            if apply_res.get("kept_files"):
+                logger.info("Make it perfect: %d file(s) keep their own MusicBrainz artist id, the library has another",
+                            apply_res["kept_files"])
             if apply_res.get("batch_id"):
                 active_batch_id = apply_res["batch_id"]
             if apply_res.get("errors"):
@@ -762,6 +800,7 @@ def run_make_it_perfect(
                     "track_id": row["track_id"],
                     "fields": fields,
                     "cover_data": cov,
+                    "keep": _keep_rule(conn, row),
                 })
 
             _flush(specs_to_apply)

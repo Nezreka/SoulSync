@@ -2022,6 +2022,25 @@ describe("songs that aren't in the library", () => {
     });
   });
 
+  it('an advert that is gone does not stop a channel, and nobody is told', async () => {
+    const t = world(['ad']);
+    const video = (type: 'commercial' | 'episode', id: string): PlayItem => ({
+      type,
+      id,
+      title: id,
+    });
+    t.engine.playItems([video('commercial', 'ad'), video('episode', 'e2')], 0, { live: true });
+    await t.flush();
+    await t.flush();
+    expect(now(t)).toEqual(['e2', 'playing']);
+    expect(t.passed).toEqual([]);
+    // away from a channel it says what's wrong
+    t.engine.playItems([video('commercial', 'ad'), video('episode', 'e2')]);
+    await t.flush();
+    await t.flush();
+    expect(now(t)).toEqual(['ad', 'error']);
+  });
+
   it('a song of yours that fails still says so instead of being passed over', async () => {
     const t = world(['a']);
     t.engine.playItems([track('a'), track('b')]);

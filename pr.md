@@ -118,7 +118,7 @@
 - **grab a whole show (#3006)** as one pack, else season by season, and grab season takes the pack when you prefer packs (#3005).
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
 - **continue watching** has one card a show again. a title you left in its credits is finished, and doesn't sit there for good.
-- **plex and jellyfin know where you stopped.** stop a film or episode halfway in the player and your place goes to the server, on your own account, so its other apps go on from there. it was meant to do that since november and never did.
+- **plex and jellyfin know where you stopped.** stop a film or episode halfway in the player and your place goes to the server, on your own account, so its other apps go on from there.
 - **move from kometa (#2966).** five steps, from your config.yml to what's left to take out of kometa. each says whether it only reads or can change plex. it pairs every collection on your plex with something soulsync can follow, says what each one gains, and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
 - **imdb doesn't let programs read its lists any more.** soulsync says so now instead of calling them empty, and offers tmdb's films for marvel, star wars, star trek, x-men, alien and predator, and fast & furious (#2966).
 - **what a sync did stays on the page** next to sync now, and after put back you're taken to the line that says it worked (#2966).
@@ -127,6 +127,7 @@
 - episode counts leave the specials out (#3031), and converted films show picture subtitles from the first second.
 - **tvdb fills in what tmdb doesn't have yet.** its background worker stopped with an error at every season of every show, so titles and descriptions of new episodes only came when you opened the show.
 - **a show tmdb and tvdb cut at different places** comes in as one, not half one way and half the other. tvdb's own orders are in the list (#3036).
+- **an advert that's gone** no longer stops its channel, and old ones aren't deleted while the guide still plans to show them.
 - **subtitles nobody has** no longer hold up the search for newer ones (#3067, thanks @Randomname653).
 - **a show that ended** keeps looking for the last episodes you wished for (#3082).
 - **keep up to date** gives a collection with a fixed list something to follow, also without kometa. public mdblist lists work without a key (#2966).
@@ -183,9 +184,10 @@
 - **a lossless copy that only has less silence at the end** isn't too short (#3028), a flac with a damaged last frame isn't downloaded over and over (#3029), and approving a song you have by now asks which copy stays (#3040).
 - **guests, brackets and two artists in one name.** (feat. x) and [feat. x] are left out of a search, a guest isn't added twice, and a name with a bracket in it isn't cut in half, thanks @dchaudhari7177 (#3033, #3038, #3041, #3042).
 - **ids that were right stay (#3032, thanks @lucifer-135)**, a radio edit isn't a wrong version (#3039), and the bpm is the real one: 140 came out as 143.6 (#3034, thanks @zuromu).
+- **an album's id is never its artist's (#3172).** an album added from a musicbrainz search gave its id to the artist, and "make it perfect" wrote that over the right one. ids stored that way come off at the next start, and a file that names another artist than the library keeps its own and says so. thanks @Aroy-Art.
 - **artist pictures** come from the source you put first (#3027), and one that couldn't be read is asked for again (#3062).
 - **an album a scan found has its year (#3099)**, thanks @ds1s1s1 (#3100).
-- **an album you cancel stays cancelled.** cancelled while its torrent or folder was still coming down, it started again song by song.
+- **an album you cancel stays cancelled.** it started again song by song when its torrent was still coming down.
 - **"a • b" is two artists (#3038, thanks @the-hang-man).** navidrome writes them that way, and it became one artist, in the files too. split artists offers the ones you have. "use file tags" no longer counts as an edit by hand, so keep best works on those albums, and a download is never linked to a file known as another song.
 - **"not this one" on a playlist counts everywhere.** the wishlist and download missing took the refused song again, so the right one never came. and a song you own under another name isn't fetched twice.
 - **a file acoustid couldn't be asked about** shows in review as unverified when you don't insist on acoustid. it came in without a word (#3090).

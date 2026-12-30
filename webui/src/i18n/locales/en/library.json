@@ -981,6 +981,8 @@
         "applyToTracks_other": "Apply to {{count}} tracks",
         "couldNotStart": "Could not start Make it perfect",
         "failed": "Make it perfect failed",
+        "keptArtistId_one": "{{count}} track names another MusicBrainz artist than the library and keeps it. Check the artist’s match.",
+        "keptArtistId_other": "{{count}} tracks name another MusicBrainz artist than the library and keep it. Check the artist’s match.",
         "makeItPerfect": "Make it perfect",
         "missingTip": "Missing: {{items}}",
         "previewFailed": "Preview failed",

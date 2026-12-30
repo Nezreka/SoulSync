@@ -80,9 +80,10 @@ export function buildAlbumObject(detail: AlbumDetail, album: SearchAlbum): Recor
 /**
  * The artist object, whose id the modal uses to link back to a detail page.
  *
- * The fallback is the vanilla's: some sources mint album ids of the form
- * `<artistId>_<something>`, so the leading segment is the artist. It yields
- * nonsense for sources that don't, which is why it is last.
+ * no id from the source is no id. this used to take the front of the album's
+ * own id, for sources that write `<artistId>_<something>`: none does, and a
+ * MusicBrainz release became its artist's id, in the library and in files
+ * (#3172).
  */
 export function buildArtistObject(
   detail: AlbumDetail,
@@ -91,7 +92,7 @@ export function buildArtistObject(
 ): Record<string, unknown> {
   const first = detail.artists?.[0] ?? {};
   return {
-    id: first.id || String(album.id ?? '').split('_')[0] || '',
+    id: first.id || '',
     name: first.name || album.artist,
     image_url: first.image_url || first.images?.[0]?.url || '',
     source: activeSource || '',

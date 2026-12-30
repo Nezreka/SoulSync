@@ -1612,7 +1612,7 @@ export class PlayerEngine {
       ]);
     } catch (error) {
       if (token !== this.loadToken) return;
-      if (item.missing && this.passOver(item, false)) return;
+      if (this.canPass(item) && this.passOver(item, false)) return;
       const timedOut = error instanceof Error && error.name === 'TimeoutError';
       this.set({
         status: 'error',
@@ -1907,7 +1907,7 @@ export class PlayerEngine {
         void this.loadPart(0, this.state.position, true);
         return;
       }
-      if (this.state.item.missing && this.passOver(this.state.item, true)) return;
+      if (this.canPass(this.state.item) && this.passOver(this.state.item, true)) return;
       // a piece that didn't come (the server restarted, the phone lost its
       // connection, the address ran out): on from here, once for each spot
       if (p && comesInPieces(p.url) && this.cutShort()) return;
@@ -1923,13 +1923,19 @@ export class PlayerEngine {
 
   private passedInARow = 0;
 
+  /** what may be left out without a word of error: a song that isn't in the
+   *  library, and an advert on a channel (one that's gone stopped the channel) */
+  private canPass(item: PlayItem): boolean {
+    return item.missing === true || (this.state.live && item.type === 'commercial');
+  }
+
   /**
-   * a song that isn't in the library and couldn't be had: on to the next one.
+   * one that couldn't be had: on to the next one.
    * false at the end of the queue, and once every song in it was passed over
    */
   private passOver(item: PlayItem, gone: boolean): boolean {
     const to = Q.nextIndex(this.state.queue, false);
-    this.deps.passedOver?.(item, gone);
+    if (item.missing) this.deps.passedOver?.(item, gone);
     if (to === null || ++this.passedInARow >= this.state.queue.items.length) return false;
     this.set({ queue: Q.goTo(this.state.queue, to) });
     void this.load({ live: this.state.live, auto: true });
