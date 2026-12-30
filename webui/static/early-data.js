@@ -74,6 +74,7 @@
     var QUIET_WRITES = [
         '/api/player/presence', '/api/help/client-errors',
         '/api/watchlist/check', '/api/watchlist/check-batch',
+        '/api/discover/similar-artists/enrich',
         '/api/settings/path-preview', '/api/onboarding/check-paths',
     ];
 

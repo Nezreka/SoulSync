@@ -312,6 +312,10 @@ The **Activity** part records profile changes as plain sentences: who was added 
 ## Sign out everywhere
 
 On your own profile the menu says **Sign out other devices**; on someone else's (admin only) it says **Sign out everywhere**. Every other browser and phone signed in as that profile goes back to the profile picker.
+
+## What your browser keeps
+
+The player's home, Discover and the library keep what they showed last in your browser, so the next visit starts with it instead of an empty page. SoulSync asks the server for all of it again right away. It belongs to the profile that's signed in: signing out, another profile or changed permissions clear it, and a guest's browser keeps nothing.
 `
         },
         {

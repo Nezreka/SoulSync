@@ -999,6 +999,8 @@ async function pfFinishRemovals() {
 async function soulsyncLogout() {
     let next = null;
     await pfFinishRemovals();
+    // the pages' last answers (src/app/kept-answers.ts)
+    try { indexedDB.deleteDatabase('soulsync-kept'); } catch (e) { /* none kept */ }
     try {
         const res = await fetch('/api/auth/logout', { method: 'POST' });
         const data = await res.json().catch(() => ({}));
@@ -5648,8 +5650,9 @@ async function loadInitialData() {
         const initialPath = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
         const initialNavigationEpoch = navigationEpoch;
 
-        // Snapshot hydration is best-effort chrome — bubbles and the discover
-        // download bar. It must never decide whether the app navigates.
+        // the downloads you left running (the bubbles, the discover bar) draw
+        // themselves when they're here. the page doesn't wait for them: it used
+        // to stay hidden through all three, one after the other, on every start.
         //
         // `hydrateDiscoverDownloadsFromSnapshot` is published by the REACT
         // bundle at module load (see -discover.use-download-bar.ts), unlike the
@@ -5659,11 +5662,11 @@ async function loadInitialData() {
         // navigateToPage() further down. The user got the shell with no page
         // inside it at all. One absent feature must not cost the whole startup.
         try {
-            await hydrateArtistBubblesFromSnapshot();
-            await hydrateSearchBubblesFromSnapshot();
+            void hydrateArtistBubblesFromSnapshot();
+            void hydrateSearchBubblesFromSnapshot();
             // typeof on an undeclared identifier is safe; a bare call is not.
             if (typeof hydrateDiscoverDownloadsFromSnapshot === 'function') {
-                await hydrateDiscoverDownloadsFromSnapshot();
+                void hydrateDiscoverDownloadsFromSnapshot();
             } else {
                 console.warn('[init] discover download hydration unavailable — the React bundle did not load');
             }

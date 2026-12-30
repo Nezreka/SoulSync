@@ -30,6 +30,7 @@ import {
   songLevelDb,
 } from '@/routes/player/-engine/loudness';
 
+import { keepAnswers } from './kept-answers';
 import { onFirstUse } from './on-first-use';
 import { fetchOtherPages, installMissingFiles } from './other-pages';
 import { catchUp, onceParsed, openTheGate, playerComesFirst, whenThere } from './player-first';
@@ -68,11 +69,15 @@ if (typeof Node === 'function' && Node.prototype) {
   };
 }
 
+const queryClient = createAppQueryClient();
+// read while the rest of the page is still on its way
+const kept = keepAnswers(queryClient, window.SOULSYNC_BOOT_PROFILE?.keep);
+
 export async function bootstrapApp() {
   const container = document.getElementById(ROUTER_ROOT_ID);
   if (!container) return null;
 
-  const queryClient = createAppQueryClient();
+  await kept.ready;
   const router = createAppRouter({ queryClient });
 
   bindWindowWebRouter(router);
@@ -83,6 +88,7 @@ export async function bootstrapApp() {
     (
       window as { _apiGetDedupe?: { entries?: Map<string, unknown> } }
     )._apiGetDedupe?.entries?.clear();
+    kept.clear();
     void queryClient.invalidateQueries();
   });
   createRoot(container).render(<AppRouterProvider router={router} queryClient={queryClient} />);

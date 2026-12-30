@@ -275,17 +275,8 @@ describe('#2548: library lists scroll instead of paging', () => {
     overlapPages = new Set([2]);
     renderRoute('/library');
     await screen.findByText('Artist p1 n0', undefined, { timeout: 10_000 });
-    await waitFor(
-      () => {
-        if (!screen.queryByText('Artist p2 n1')) {
-          act(() => {
-            scrollTo('next');
-          });
-        }
-        expect(screen.getByText('Artist p2 n1')).toBeInTheDocument();
-      },
-      { timeout: 10_000 },
-    );
+    await reachTheEnd();
+    await screen.findByText('Artist p2 n1', undefined, { timeout: 10_000 });
     expect(screen.getAllByText('Artist p1 n1')).toHaveLength(1);
     expect(document.querySelectorAll('[data-artist-id]')).toHaveLength(3);
     expect(screen.getByText('1 to 3 of 6 artists')).toBeInTheDocument();

@@ -54,6 +54,9 @@ import { setGuideClock } from './-lib/schedule';
 
 const MINUTE = 60_000;
 
+/** home's rows: the next visit starts with the last answer (app/kept-answers.ts) */
+const KEEP = { keep: true } as const;
+
 // ── progress (the player's own store) ──────────────────────────────────
 
 /** the name Settings picks to show (#2367). the player only shows a title,
@@ -77,6 +80,7 @@ export const continueQuery = (itemTypes: string[] = []) =>
       return body.items ?? [];
     },
     staleTime: 30_000,
+    meta: KEEP,
   });
 
 export async function removeProgress(itemType: string, itemId: string): Promise<void> {
@@ -138,6 +142,7 @@ export const videoCatalogQuery = () =>
     staleTime: 30_000,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
+    meta: KEEP,
   });
 
 /**
@@ -246,6 +251,7 @@ export const recentAlbumsQuery = (limit = 50) =>
         .get('library/v2/recent-albums', { searchParams: { limit } })
         .json<{ albums?: LibAlbum[] }>(),
     staleTime: 2 * MINUTE,
+    meta: KEEP,
   });
 
 export const songsQuery = (opts: {
@@ -408,6 +414,7 @@ export const playlistsQuery = () =>
       };
     },
     staleTime: 2 * MINUTE,
+    meta: KEEP,
   });
 
 export const playlistQuery = (id: number) =>
@@ -470,6 +477,7 @@ export const discoverPlaylistsQuery = () =>
       return body.sections ?? [];
     },
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export const discoverPlaylistQuery = (key: string) =>
@@ -658,6 +666,7 @@ export const guideCommercialsQuery = () =>
         .json<CommercialsConfig>(),
     staleTime: 10 * 60_000,
     refetchInterval: 15 * 60_000,
+    meta: KEEP,
   });
 
 /**
@@ -764,6 +773,7 @@ export const playerSettingsQuery = () =>
         server?: { name: string; sidebar_order: string[]; sidebar_hidden: string[] };
       }>(),
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export async function savePlayerSettings(changes: Partial<PlayerSettings>) {
@@ -1680,6 +1690,7 @@ export const podcastSubsQuery = () =>
       (await apiClient.get('podcasts/watchlist').json<{ podcasts?: PodcastSub[] }>()).podcasts ??
       [],
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export const podcastShowQuery = (feedUrl: string) =>
@@ -1700,6 +1711,7 @@ export const booksQuery = () =>
     queryFn: async () =>
       (await apiClient.get('audiobooks/library').json<{ books?: OwnedBook[] }>()).books ?? [],
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export const catalogBookQuery = (asin: string) =>
@@ -2139,6 +2151,7 @@ export const serverResumeQuery = () =>
         .items ?? [],
     staleTime: 60_000,
     refetchOnWindowFocus: true,
+    meta: KEEP,
   });
 
 // ── discover: the video side's tmdb lists, owned titles stamped ────────
@@ -2154,6 +2167,7 @@ export const discoverListQuery = (key: string, pages = 2) =>
       ).items ?? [],
     staleTime: 30 * MINUTE,
     retry: false,
+    meta: KEEP,
   });
 
 /** one wall blended from tmdb's picks for titles you own (more votes rank higher) */
@@ -2178,6 +2192,7 @@ export const discoverMoreLikeQuery = () =>
       ).rails ?? [],
     staleTime: 30 * MINUTE,
     retry: false,
+    meta: KEEP,
   });
 
 export interface StudioCollection {
@@ -2237,6 +2252,7 @@ export const studioCollectionsQuery = () =>
           .json<{ collections?: StudioCollection[] }>()
       ).collections ?? [],
     staleTime: 10 * MINUTE,
+    meta: KEEP,
   });
 
 export type MakerSort = 'popular' | 'newest' | 'rated';
@@ -2320,6 +2336,7 @@ export const homeLayoutQuery = (device: string) =>
         catalog?: LayoutCatalog;
       }>(),
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 /** save for this screen, or for every screen of the profile ('*') */
@@ -2422,6 +2439,7 @@ export const playerLibrariesQuery = () =>
       (await apiClient.get('player/libraries').json<{ libraries?: PlayerLibrary[] }>()).libraries ??
       [],
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 // ── watchlist (per profile, in player.db) ──────────────────────────────
@@ -2990,6 +3008,7 @@ export const playerGamesCatalogQuery = () =>
     queryFn: async () => apiClient.get('games/player/catalog').json<PlayerGamesCatalog>(),
     staleTime: 30_000,
     retry: false,
+    meta: KEEP,
   });
 
 /** star or unstar a game for this profile */

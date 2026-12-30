@@ -4,7 +4,6 @@ import { t as i18nT } from '@/i18n';
 
 import type { DiscoverMix } from './-discover.mixes';
 import type { SeasonData } from './-discover.seasonal';
-import type { SectionOutcome } from './-discover.section-state';
 
 import {
   fetchAvailableDecades,
@@ -26,6 +25,7 @@ import { type Explanation, explanationLine } from './-discover.explanation';
 import { discoverLimiter } from './-discover.limiter';
 import { fetchRecipes, recipeMix, type RecipeMixCard } from './-discover.recipes';
 import { seasonalHasPlaylist, seasonalMixTitles } from './-discover.seasonal';
+import { keptShelf, type SectionOutcome } from './-discover.section-state';
 
 /**
  * The Your Mixes registry, as a hook.
@@ -64,6 +64,7 @@ function mixQuery(key: string, fn: () => Promise<unknown>, enabled = true) {
     gcTime: STALE,
     retry: false,
     enabled,
+    meta: keptShelf(key),
   };
 }
 

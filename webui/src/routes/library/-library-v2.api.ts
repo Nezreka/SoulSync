@@ -39,7 +39,6 @@ import type {
 } from './-library-v2.types';
 
 import { bitrateKbps } from './-bitrate';
-import { recallPage, rememberPage } from './-library-v2.remembered';
 
 export const LIBRARY_V2_QUERY_KEY = ['library-v2'] as const;
 
@@ -2835,6 +2834,12 @@ export const LIST_WINDOW = {
   gcTime: 30 * 60_000,
 } as const;
 
+/** what the next visit starts with: the list's top (app/kept-answers.ts) */
+export function firstPageOnly(data: unknown): unknown {
+  const { pages, pageParams } = data as { pages: unknown[]; pageParams: unknown[] };
+  return pageParams[0] === 1 ? { pages: [pages[0]], pageParams: [1] } : undefined;
+}
+
 type ArtistsListSearch = Pick<LibraryV2Search, 'q' | 'sort' | 'monitored'> & {
   includeSize?: boolean;
 } & LibraryV2ListFilters;
@@ -2842,13 +2847,13 @@ type ArtistsListSearch = Pick<LibraryV2Search, 'q' | 'sort' | 'monitored'> & {
 /** #2548: the artists list, one page at a time as the user scrolls. same
  *  endpoint and page size as before, only the next page is asked for */
 export function libraryV2ArtistsListQueryOptions(search: ArtistsListSearch) {
-  const keyOf = (page: number) => [
+  const queryKey = [
     ...LIBRARY_V2_QUERY_KEY,
     'artists',
     search.q,
     search.sort,
     search.monitored,
-    page,
+    'scroll',
     Boolean(search.includeSize),
     search.letter ?? 'all',
     search.source ?? '',
@@ -2863,25 +2868,14 @@ export function libraryV2ArtistsListQueryOptions(search: ArtistsListSearch) {
     search.pctMax ?? '',
     search.credit ?? '',
   ];
-  const firstKey = keyOf(1);
   return infiniteQueryOptions({
-    queryKey: [...firstKey.slice(0, 5), 'scroll', ...firstKey.slice(6)],
+    queryKey,
     initialPageParam: 1,
-    queryFn: async ({ pageParam }) => {
-      const data = await fetchLibraryV2Artists({ ...search, page: pageParam });
-      if (pageParam === 1) rememberPage(firstKey, data);
-      return data;
-    },
+    queryFn: ({ pageParam }) => fetchLibraryV2Artists({ ...search, page: pageParam }),
     getNextPageParam: nextListPage,
     getPreviousPageParam: previousListPage,
     ...LIST_WINDOW,
-    // a fresh load paints the last first page this browser saw, then refetches
-    // at once (updated at 0 = stale): cards in a frame, the real list right after
-    initialData: () => {
-      const first = recallPage<ArtistsResponse>(firstKey);
-      return first ? { pages: [first], pageParams: [1] } : undefined;
-    },
-    initialDataUpdatedAt: 0,
+    meta: { keep: firstPageOnly },
   });
 }
 
@@ -2908,6 +2902,7 @@ export function libraryV2AlbumsListQueryOptions(search: AlbumsListSearch) {
     getNextPageParam: nextListPage,
     getPreviousPageParam: previousListPage,
     ...LIST_WINDOW,
+    meta: { keep: firstPageOnly },
   });
 }
 

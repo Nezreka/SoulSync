@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
+import { forgetKept } from '@/app/kept-answers';
 import { CardSizeSlider, type CardSizeRange } from '@/components/card-size';
 import { appURL } from '@/platform/url-base';
 
@@ -326,6 +327,7 @@ export function ProfileChip({
     let next: string | null = null;
     try {
       await window.finishRemovals?.();
+      await forgetKept();
       const res = await fetch(appURL('/api/auth/logout'), { method: 'POST' });
       const body = (await res.json().catch(() => ({}))) as { logout_url?: unknown };
       // sign out at the auth proxy or the oidc provider too

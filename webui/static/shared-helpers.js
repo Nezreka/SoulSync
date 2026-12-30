@@ -2170,11 +2170,10 @@ async function hydrateArtistBubblesFromSnapshot() {
             return;
         }
 
-        // Clear existing state
-        artistDownloadBubbles = {};
-
         // Restore artistDownloadBubbles with hydrated data
         for (const [artistId, bubbleData] of Object.entries(bubbles)) {
+            // started since the page opened: that one is newer
+            if (artistDownloadBubbles[artistId]) continue;
             // One malformed snapshot entry must not poison the map or abort
             // hydration of the rest (#1038: it broke Library page init).
             if (!bubbleData || !bubbleData.artist || bubbleData.artist.id == null
@@ -2300,10 +2299,9 @@ async function hydrateSearchBubblesFromSnapshot() {
             return;
         }
 
-        // Clear and restore search bubbles
-        searchDownloadBubbles = {};
-
         for (const [artistName, bubbleData] of Object.entries(bubbles)) {
+            // started since the page opened: that one is newer
+            if (searchDownloadBubbles[artistName]) continue;
             searchDownloadBubbles[artistName] = {
                 artist: bubbleData.artist,
                 downloads: bubbleData.downloads || []
