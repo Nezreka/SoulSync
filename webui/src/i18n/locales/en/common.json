@@ -313,6 +313,9 @@
       "percentSuffix": " ({{percent}}%)",
       "statusUnavailable": "Backup status unavailable",
       "unconfirmed": "Could not confirm completion. Check the backup list before retrying."
+    },
+    "onDemand": {
+      "failed": "That didn't load. Check the connection to your server and try again."
     }
   }
 }

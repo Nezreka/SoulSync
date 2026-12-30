@@ -180,8 +180,8 @@
          after the redesign so it wins where they meet (see file header). -->
     <link rel="stylesheet" href="{{ url_for('static', filename='automations-overhaul.css', v=static_v) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='video/video-side.css', v=static_v) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='video/video-overlay-editor.css', v=static_v) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='video/video-collection-editor.css', v=static_v) }}">
+    <link rel="on-demand" href="{{ url_for('static', filename='video/video-overlay-editor.css', v=static_v) }}" data-for="VideoOverlayEditor">
+    <link rel="on-demand" href="{{ url_for('static', filename='video/video-collection-editor.css', v=static_v) }}" data-for="VideoCollectionEditor">
     <link rel="stylesheet" href="{{ url_for('static', filename='settings-premier.css', v=static_v) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='discover-premier.css', v=static_v) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='watchlist-premier.css', v=static_v) }}">
@@ -3879,9 +3879,18 @@
     <!-- Library Maintenance (jobs & findings on the video Tools page) -->
     <!-- Issues (report on items via the Manage sidebar; triage on the Issues page) -->
     <script src="{{ url_for('static', filename='video/video-issues.js', v=static_v) }}"></script>
-    <!-- Overlay Studio (full-bleed visual editor for poster-overlay templates; Artwork Studio) -->
-    <script src="{{ url_for('static', filename='video/video-overlay-editor.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-collection-editor.js', v=static_v) }}"></script>
+    <!-- the overlay studio and the collection studio: on-demand.js gets them when somebody opens one -->
+    <script type="application/json" id="on-demand-files">{
+        "VideoOverlayEditor": {
+            "src": "{{ url_for('static', filename='video/video-overlay-editor.js', v=static_v) }}",
+            "calls": ["open", "openSettings"]
+        },
+        "VideoCollectionEditor": {
+            "src": "{{ url_for('static', filename='video/video-collection-editor.js', v=static_v) }}",
+            "calls": ["open"]
+        }
+    }</script>
+    <script src="{{ url_for('static', filename='on-demand.js', v=static_v) }}"></script>
     <!-- Download VIEW renderer (movie / show / youtube): per-source search + quality verdict;
          rendered inline inside the get-modal (not its own modal) -->
     <script src="{{ url_for('static', filename='video/search-filters.js', v=static_v) }}"></script>
