@@ -72,6 +72,7 @@
 - **it's worked out at home.** a map of 73,000 artists, drawn from listenbrainz's public domain statistics, comes down once a month (5 mb). nothing about what you play is sent anywhere.
 - **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
 - **a page with no genres or label** shows what metasync knows, marked as such.
+- **artists you don't know yet** hit more often. we tried the suggestions on 2,000 listenbrainz listeners the map had never seen, with their last weeks hidden: of the first ten, 24% more are ones they went on to play, and twice as many as with a list of what's popular. the dial for how adventurous still takes you further out. `scripts/measure_picks.py` does the measuring.
 
 ## friends (#3133, #3121)
 
