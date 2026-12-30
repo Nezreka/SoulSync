@@ -77,10 +77,13 @@ export async function bootstrapApp() {
   const container = document.getElementById(ROUTER_ROOT_ID);
   if (!container) return null;
 
-  await kept.ready;
   const router = createAppRouter({ queryClient });
-
-  bindWindowWebRouter(router);
+  // the page's scripts ask for it the moment the page is read. it's there
+  // before the kept answers are: without it the video side loaded its own
+  // address again, for as long as the browser was slower than that (#3181)
+  let begin = () => {};
+  bindWindowWebRouter(router, new Promise<void>((resolve) => (begin = resolve)));
+  await kept.ready;
   // #1199: another library was picked in the header. Every cached answer --
   // lists, "already in your library", download targets -- was for the old one.
   window.addEventListener(SHELL_LIBRARY_SCOPE_CHANGED_EVENT, () => {
@@ -92,6 +95,7 @@ export async function bootstrapApp() {
     void queryClient.invalidateQueries();
   });
   createRoot(container).render(<AppRouterProvider router={router} queryClient={queryClient} />);
+  begin();
   fetchOtherPages(router);
   // the desktop app's mini player asks this window to play
   if (desktop())

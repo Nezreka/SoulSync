@@ -96,6 +96,31 @@ describe('waitForShellContext', () => {
 });
 
 describe('bindWindowWebRouter', () => {
+  it('is there before the app is on the page, and goes once it is (#3181)', async () => {
+    const navigate = vi.fn().mockResolvedValue(undefined);
+    let begin = () => {};
+    bindWindowWebRouter({ navigate } as never, new Promise((resolve) => (begin = resolve)));
+
+    const page = window.SoulSyncWebRouter?.navigateToPage('dashboard', {
+      query: { media: 'video' },
+      replace: true,
+    });
+    const link = window.SoulSyncWebRouter?.navigateToHref('/library');
+    await new Promise((done) => setTimeout(done, 5));
+    expect(navigate).not.toHaveBeenCalled();
+
+    begin();
+    expect([await page, await link]).toEqual([true, true]);
+    expect(navigate.mock.calls.map(([to]) => to)).toEqual([
+      { href: '/dashboard?media=video', replace: true },
+      { href: '/library', replace: false },
+    ]);
+
+    // from then on it goes at once
+    void window.SoulSyncWebRouter?.navigateToPage('dashboard');
+    expect(navigate).toHaveBeenCalledTimes(3);
+  });
+
   it('navigates artist detail pages with source-aware URLs', async () => {
     const navigate = vi.fn().mockResolvedValue(undefined);
 
