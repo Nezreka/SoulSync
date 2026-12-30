@@ -92,6 +92,22 @@ def test_a_song_metasync_knows_and_this_profile_may_not_play_has_only_a_name():
     assert result["recording"]["title"] == "The Song"
 
 
+@pytest.mark.parametrize("found, at_s, says", [
+    ({"track_id": 9}, 61.4, 61.4),
+    ({"track_id": 9}, -2.0, -2.0),        # it hadn't begun
+    ({"track_id": 9}, None, None),        # a loop, or a MetaSync that doesn't say
+    ({"track_id": 12}, 61.4, None),       # another copy can start elsewhere
+    (None, 61.4, None),                   # nothing here to go on from
+])
+def test_where_the_song_was_when_the_phone_began_to_listen(found, at_s, says):
+    answer = {"tier": "match", "source": "local", "recording": {"title": "The Song", "artist": "The Artist"},
+              "track_id": "9", "at_s": at_s}
+    s = _session(identify=lambda **kw: (True, dict(answer)), seconds=4.0, in_library=lambda r: found)
+    result = s.add_chunk(b"x", 0, False)["result"]
+    assert result.get("song_at_s") == says
+    assert "at_s" not in result
+
+
 def test_a_session_is_the_profiles_that_opened_it():
     store = S.SessionStore(config=FakeConfig())
     mine = [store.create(1) for _ in range(S.MAX_A_PROFILE + 1)]
@@ -99,6 +115,9 @@ def test_a_session_is_the_profiles_that_opened_it():
     assert store.get(theirs.id, 1) is None and store.get(theirs.id, 2) is theirs
     # one more than a profile gets: its own oldest made room, nobody else's
     assert store.get(mine[0].id, 1) is None and store.get(mine[-1].id, 1) is mine[-1]
+
+
+LENGTHS = {1: 201_000}      # nobody knows how long the second one is
 
 
 @pytest.fixture()
@@ -111,8 +130,8 @@ def library(tmp_path):
         for i, (title, mbid, explicit, path) in enumerate([
                 ("The Song", "aaaa", 0, "/music/1.flac"), ("The Song", "bbbb", 1, "/music/2.flac"),
                 ("Not here", "cccc", 0, None)], start=1):
-            conn.execute("INSERT INTO lib2_tracks (id, title, musicbrainz_id, explicit, album_id) VALUES (?,?,?,?,1)",
-                         (i, title, mbid, explicit))
+            conn.execute("INSERT INTO lib2_tracks (id, title, musicbrainz_id, explicit, album_id, duration) VALUES (?,?,?,?,1,?)",
+                         (i, title, mbid, explicit, LENGTHS.get(i)))
             if path:
                 conn.execute("INSERT INTO lib2_track_files (id, track_id, path) VALUES (?, ?, ?)", (i, i, path))
         conn.commit()
@@ -131,7 +150,7 @@ def library(tmp_path):
 def test_what_an_answer_is_in_this_library(library, answer, hide, found):
     got = S.library_lookup(library, answer, hide_explicit=hide)
     # the app opens the album and the artist from these, and shows its cover
-    assert got == (None if found is None else {"track_id": found, "album_id": 1, "artist_id": 1})
+    assert got == (None if found is None else {"track_id": found, "album_id": 1, "artist_id": 1, "duration_ms": LENGTHS.get(found)})
 
 
 def test_network_fires_once_at_five_seconds_only_when_allowed():
