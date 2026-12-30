@@ -2351,7 +2351,8 @@ function npv2MiniState() {
     let el = null;
     try { el = document.getElementById('media-player'); } catch (e) {}
     let hidden = false;
-    try { hidden = !!document.hidden; } catch (e) {}
+    // under the player the mini player's glow has nobody to shine for
+    try { hidden = !!document.hidden || !!window.managerCovered?.(); } catch (e) {}
     return {
         el,
         present: !!el,
@@ -2434,6 +2435,7 @@ function npv2MiniInit() {
         const a = npv2AudioEl();
         if (a) ['play', 'playing', 'pause', 'ended'].forEach((ev) => a.addEventListener(ev, () => setTimeout(npv2MiniKick, 0)));
         document.addEventListener('visibilitychange', npv2MiniKick);
+        window.addEventListener('ss:manager-covered', npv2MiniKick);
         setInterval(npv2MiniKick, 1000);
         npv2MiniKick();
     } catch (e) {}

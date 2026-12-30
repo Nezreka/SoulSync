@@ -879,7 +879,7 @@
         return !!(nav && nav.offsetParent && nav.querySelector('[data-games-badge]'));
     }
     function refreshGamesBadges() {
-        if (!gamesNavShown() || document.hidden) return;
+        if (!gamesNavShown() || document.hidden || window.managerCovered?.()) return;
         fetch('/api/games/nav-counts', { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
@@ -903,6 +903,7 @@
         if (!gamesNavShown()) return;
         gamesBadgeTimer = setInterval(refreshGamesBadges, 30000);
         document.addEventListener('visibilitychange', refreshGamesBadges);
+        window.addEventListener('ss:manager-covered', refreshGamesBadges);
     }
     window._refreshGamesBadges = refreshGamesBadges;
 

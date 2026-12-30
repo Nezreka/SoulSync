@@ -2184,7 +2184,8 @@
         window.addEventListener('ss:webui-profile-context-changed', function () { loadAccess(true); });
         // badge without visiting the page — same lazy cadence as the other navs
         setTimeout(pollBadge, 4000);
-        setInterval(pollBadge, 60000);
+        setInterval(function () { if (!window.managerCovered?.()) pollBadge(); }, 60000);
+        window.addEventListener('ss:manager-covered', function (e) { if (!e.detail) pollBadge(); });
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

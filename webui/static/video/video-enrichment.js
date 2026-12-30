@@ -90,7 +90,7 @@
     // request per service (the load-time flood fix); per-service only as a
     // fallback when the bundle fails.
     function primeOnce() {
-        if (!onVideoSide() || document.hidden || !viewerIsAdmin()) return;
+        if (!onVideoSide() || document.hidden || window.managerCovered?.() || !viewerIsAdmin()) return;
         fetch('/api/video/enrichment/status-all', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (b) {
@@ -156,6 +156,7 @@
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden) primeOnce();
         });
+        window.addEventListener('ss:manager-covered', function (e) { if (!e.detail) primeOnce(); });
     }
 
     if (document.readyState === 'loading') {

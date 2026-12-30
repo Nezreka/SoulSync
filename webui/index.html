@@ -229,11 +229,19 @@
            <body> too ([data-base-ui-portal]): hidden, it opened invisible. so
            did "confirm it's you" (#step-up-overlay): approving a device in the
            player waited on a password box nobody could see. and the manager's
-           now playing, for its music that's still on */
+           now playing, for its music that's still on.
+           content-visibility: what nobody sees isn't laid out, painted or
+           animated either, and the tab key can't wander into it. a browser
+           that doesn't know it just hides it */
         html.ss-player-boot body > *:not([data-player-root]):not(#launch-pin-overlay):not(#login-overlay):not(#profile-picker-overlay):not(.pf-layer):not(#toast-container):not(#step-up-overlay):not(#np-modal-overlay):not([data-base-ui-portal]) {
             opacity: 0;
             pointer-events: none;
+            content-visibility: hidden;
         }
+        /* the glow and the breathing mark are for the wait. they went on
+           under the open player for as long as it was open */
+        html.ss-player-boot body[data-player-open]::before,
+        html.ss-player-boot body[data-player-open]::after { display: none; }
         html.ss-player-boot body::before {
             content: '';
             position: fixed;

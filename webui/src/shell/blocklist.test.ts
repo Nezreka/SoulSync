@@ -205,6 +205,7 @@ describe('the window contract', () => {
       'playLibraryTrack',
       'probeSourceOnOpen',
       'refreshDiscoverInboxBadge',
+      'managerCovered',
       'refreshOidcOnlySettingsStatus',
       'removeSelectedOriginEntries',
       'reportRequestsPending',

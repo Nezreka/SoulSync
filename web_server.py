@@ -25797,8 +25797,8 @@ def _status_payload_for_member(payload):
 
 def _emit_status_update(payload):
     """status:update to the admins whole, to every member trimmed (#2208)"""
-    socketio.emit('status:update', payload, to=ADMIN_SOCKET_ROOM)
-    socketio.emit('status:update', _status_payload_for_member(payload), to=MEMBER_SOCKET_ROOM)
+    _tell_manager('status:update', payload, to=ADMIN_SOCKET_ROOM)
+    _tell_manager('status:update', _status_payload_for_member(payload), to=MEMBER_SOCKET_ROOM)
 
 
 def _build_watchlist_count_payload(profile_id=1):
@@ -25876,6 +25876,9 @@ def _hydrabase_reconnect_loop():
 # skip, only an all-or-nothing "does this broadcast have an audience".
 _connected_sids = set()
 _connected_sids_lock = threading.Lock()
+# the tabs whose manager is out of sight: the player lies over it (the shell
+# says so, webui/src/shell/manager-rest.ts). a subset of the above
+_resting_sids = set()
 _log_live_sids = set()
 _log_live_sids_lock = threading.Lock()
 
@@ -25885,12 +25888,31 @@ def _has_connected_clients() -> bool:
         return bool(_connected_sids)
 
 
+def _manager_watched() -> bool:
+    """somebody has the manager on screen. a tab that shows the player is
+    connected all the same, for its remote, its messages and its notes, but
+    nobody there sees a gauge or a badge"""
+    if not _has_connected_clients():
+        return False
+    with _connected_sids_lock:
+        return not _resting_sids or bool(_connected_sids - _resting_sids)
+
+
+def _tell_manager(event, payload, **where):
+    """send what only the manager shows, past the tabs that show the player"""
+    with _connected_sids_lock:
+        resting = list(_resting_sids)
+    if resting:
+        where['skip_sid'] = resting
+    socketio.emit(event, payload, **where)
+
+
 def _emit_service_status_loop():
     """Background thread that pushes service status every 5 seconds.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(5)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             _emit_status_update(_build_status_payload())
@@ -25899,17 +25921,17 @@ def _emit_service_status_loop():
 
 def _emit_watchlist_count_loop():
     """Background thread that pushes watchlist count every 10 seconds to each profile room.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(10)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             database = get_database()
             profiles = database.get_all_profiles()
             for profile in profiles:
                 pid = profile['id']
-                socketio.emit('watchlist:count', _build_watchlist_count_payload(profile_id=pid), room=f'profile:{pid}')
+                _tell_manager('watchlist:count', _build_watchlist_count_payload(profile_id=pid), room=f'profile:{pid}')
         except Exception as e:
             logger.debug(f"Error emitting watchlist count: {e}")
 
@@ -26311,6 +26333,7 @@ def _forget_sid(sid):
     handler and the revocation sweep; all operations are idempotent."""
     with _connected_sids_lock:
         _connected_sids.discard(sid)
+        _resting_sids.discard(sid)
     with _ws_session_by_sid_lock:
         _ws_session_by_sid.pop(sid, None)
     with _activity_sids_lock:
@@ -26447,6 +26470,18 @@ def handle_disconnect():
     except Exception:   # noqa: BLE001, S110 - cleanup only; a missing sid is fine
         pass
     logger.info("WebSocket client disconnected")
+
+@socketio.on('manager:rest')
+def handle_manager_rest(data):
+    """this tab opened the player over the manager, or closed it. says nothing
+    about who may see what: it only leaves things out"""
+    rests = isinstance(data, dict) and data.get('on') is True
+    with _connected_sids_lock:
+        if rests and request.sid in _connected_sids:
+            _resting_sids.add(request.sid)
+        else:
+            _resting_sids.discard(request.sid)
+
 
 @socketio.on('activity:subscribe')
 def handle_activity_subscribe():
@@ -26608,14 +26643,14 @@ def _ws_session_profile():
 
 def _emit_system_stats_loop():
     """Background thread that pushes system stats every 10 seconds.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(10)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             # server telemetry (downloads, uptime, memory) is the admins' (#2170)
-            socketio.emit('dashboard:stats', _build_system_stats(), to=ADMIN_SOCKET_ROOM)
+            _tell_manager('dashboard:stats', _build_system_stats(), to=ADMIN_SOCKET_ROOM)
         except Exception as e:
             logger.debug(f"Error emitting system stats: {e}")
 
@@ -26624,18 +26659,18 @@ def _push_activity_feed():
     items their own requests made"""
     with activity_feed_lock:
         feed = list(activity_feed)
-    socketio.emit('dashboard:activity', {'activities': feed[-10:][::-1]}, to=ADMIN_SOCKET_ROOM)
+    _tell_manager('dashboard:activity', {'activities': feed[-10:][::-1]}, to=ADMIN_SOCKET_ROOM)
     for owner in {a.get('profile_id') for a in feed if a.get('profile_id') is not None}:
         mine = [a for a in feed if a.get('profile_id') == owner]
-        socketio.emit('dashboard:activity', {'activities': mine[-10:][::-1]}, to=f'member:{owner}')
+        _tell_manager('dashboard:activity', {'activities': mine[-10:][::-1]}, to=f'member:{owner}')
 
 
 def _emit_activity_feed_loop():
     """Background thread that pushes activity feed every 2 seconds.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(2)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             _push_activity_feed()
@@ -26644,10 +26679,10 @@ def _emit_activity_feed_loop():
 
 def _emit_db_stats_loop():
     """Background thread that pushes database stats every 10 seconds.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(10)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             db = get_database()
@@ -26655,16 +26690,16 @@ def _emit_db_stats_loop():
             # the database's size and path and the scan times are the
             # admins' (#2207). its http twin, /api/database/stats, gives a
             # member the counts of their own library instead
-            socketio.emit('dashboard:db_stats', stats, to=ADMIN_SOCKET_ROOM)
+            _tell_manager('dashboard:db_stats', stats, to=ADMIN_SOCKET_ROOM)
         except Exception as e:
             logger.debug(f"Error emitting db stats: {e}")
 
 def _emit_wishlist_count_loop():
     """Background thread that pushes wishlist count every 10 seconds to each profile room.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(10)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             from core.wishlist_service import get_wishlist_service
@@ -26674,7 +26709,7 @@ def _emit_wishlist_count_loop():
             for profile in profiles:
                 pid = profile['id']
                 count = ws.get_wishlist_count(profile_id=pid)
-                socketio.emit('dashboard:wishlist_count', {'count': count}, room=f'profile:{pid}')
+                _tell_manager('dashboard:wishlist_count', {'count': count}, room=f'profile:{pid}')
         except Exception as e:
             logger.debug(f"Error emitting wishlist count: {e}")
 
@@ -28412,7 +28447,7 @@ def _emit_rate_monitor_loop():
 
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(1)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         try:
             from core.api_call_tracker import api_call_tracker
@@ -28467,7 +28502,7 @@ def _emit_rate_monitor_loop():
 
             # api call rates, worker states and the spotify ban: the
             # admins' Manage Workers reads it, nobody else (#2208)
-            socketio.emit('rate-monitor:update', payload, to=ADMIN_SOCKET_ROOM)
+            _tell_manager('rate-monitor:update', payload, to=ADMIN_SOCKET_ROOM)
         except Exception as e:
             logger.debug(f"Error emitting rate monitor: {e}")
 
@@ -28558,7 +28593,7 @@ def _emit_enrichment_status_loop():
 
         # Auto-pause/resume above must run regardless of listeners; the stats
         # gather + broadcast below is pure UI and costs nothing to skip.
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
 
         for name, get_worker in workers.items():
@@ -28584,7 +28619,7 @@ def _emit_enrichment_status_loop():
                     status['yield_reason'] = _auto_yield_cause.get(name, 'downloads')
                 else:
                     status.pop('yield_reason', None)
-                socketio.emit(f'enrichment:{name}', status, to=_enrichment_status_room(name))
+                _tell_manager(f'enrichment:{name}', status, to=_enrichment_status_room(name))
             except Exception as e:
                 logger.debug(f"Error emitting {name} status: {e}")
 
@@ -28620,7 +28655,7 @@ def _emit_video_enrichment_status_loop(stop_event=None):
     stop_event = stop_event or threading.Event()
     while not globals().get('IS_SHUTTING_DOWN', False) and not stop_event.is_set():
         socketio.sleep(2)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         eng = peek_video_enrichment_engine()
         if eng is None:
@@ -28631,7 +28666,7 @@ def _emit_video_enrichment_status_loop(stop_event=None):
         for svc, w in (eng.workers or {}).items():
             try:
                 # the workers are the admins' (#2196)
-                socketio.emit(f'enrichment:{svc}', stats_cache.get(svc, w), to=ADMIN_SOCKET_ROOM)
+                _tell_manager(f'enrichment:{svc}', stats_cache.get(svc, w), to=ADMIN_SOCKET_ROOM)
             except Exception as e:
                 logger.debug(f"Error emitting video {svc} status: {e}")
         # The YouTube date enricher is a standalone daemon (not an engine worker),
@@ -28639,7 +28674,7 @@ def _emit_video_enrichment_status_loop(stop_event=None):
         # dashboard orb listens like the others (no /enrichment/youtube/status poll).
         try:
             from core.video.youtube_enrichment import get_youtube_date_enricher
-            socketio.emit('enrichment:youtube', get_youtube_date_enricher().stats(), to=ADMIN_SOCKET_ROOM)
+            _tell_manager('enrichment:youtube', get_youtube_date_enricher().stats(), to=ADMIN_SOCKET_ROOM)
         except Exception as e:
             logger.debug(f"Error emitting video youtube status: {e}")
 
@@ -28662,7 +28697,7 @@ def _emit_tool_progress_loop():
         except Exception as e:
             logger.debug(f"Error in db update stall self-heal: {e}")
 
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
 
         # Duplicate Cleaner (add computed space_freed_mb)
@@ -28670,13 +28705,13 @@ def _emit_tool_progress_loop():
             with duplicate_cleaner_lock:
                 state_copy = duplicate_cleaner_state.copy()
                 state_copy["space_freed_mb"] = duplicate_cleaner_state["space_freed"] / (1024 * 1024)
-                socketio.emit('tool:duplicate-cleaner', state_copy)
+                _tell_manager('tool:duplicate-cleaner', state_copy)
         except Exception as e:
             logger.debug(f"Error emitting duplicate cleaner status: {e}")
         # DB Update
         try:
             with db_update_lock:
-                socketio.emit('tool:db-update', dict(db_update_state))
+                _tell_manager('tool:db-update', dict(db_update_state))
         except Exception as e:
             logger.debug(f"Error emitting db update status: {e}")
         # Metadata Update (match HTTP wrapper: {success, status})
@@ -28686,7 +28721,7 @@ def _emit_tool_progress_loop():
                 state_copy['started_at'] = state_copy['started_at'].isoformat()
             if state_copy.get('completed_at'):
                 state_copy['completed_at'] = state_copy['completed_at'].isoformat()
-            socketio.emit('tool:metadata', {"success": True, "status": state_copy})
+            _tell_manager('tool:metadata', {"success": True, "status": state_copy})
         except Exception as e:
             logger.debug(f"Error emitting metadata status: {e}")
         # Logs (format activity_feed same as HTTP endpoint)
@@ -28703,7 +28738,7 @@ def _emit_tool_progress_loop():
                 if not formatted:
                     formatted = ["No recent activity.", "Sync and download operations..."]
                 # the whole install's activity: the admin's tools page only
-                socketio.emit('tool:logs', {'logs': formatted}, to=ADMIN_SOCKET_ROOM)
+                _tell_manager('tool:logs', {'logs': formatted}, to=ADMIN_SOCKET_ROOM)
         except Exception as e:
             logger.debug(f"Error emitting logs: {e}")
 
@@ -28966,7 +29001,7 @@ def _emit_sync_progress_loop():
             # Emitted only while active; the frontend decays on silence.
             active_syncs = _active_playlist_sync_summaries()
             if active_syncs or _any_playlist_sync_running():
-                socketio.emit('sync:active', {'active': True, 'syncs': active_syncs})
+                _tell_manager('sync:active', {'active': True, 'syncs': active_syncs})
         except Exception as e:
             logger.debug(f"Error in sync progress loop: {e}")
 
@@ -29019,10 +29054,10 @@ _wishlist_next_run = {'at': -1e9, 'value': 0}
 
 def _emit_scan_status_loop():
     """Push watchlist and media scan status every 2 seconds.
-    Skipped entirely while no client is connected."""
+    Skipped entirely while nobody has the manager on screen."""
     while not globals().get('IS_SHUTTING_DOWN', False):
         socketio.sleep(2)
-        if not _has_connected_clients():
+        if not _manager_watched():
             continue
         # Watchlist scan
         try:
@@ -29032,14 +29067,14 @@ def _emit_scan_status_loop():
             if state.get('completed_at'):
                 state['completed_at'] = state['completed_at'].isoformat()
             state.pop('results', None)
-            socketio.emit('scan:watchlist', {"success": True, **state})
+            _tell_manager('scan:watchlist', {"success": True, **state})
         except Exception as e:
             logger.debug(f"Error emitting watchlist scan: {e}")
         # Media scan
         try:
             if web_scan_manager:
                 scan_status = web_scan_manager.get_scan_status()
-                socketio.emit('scan:media', {"success": True, "status": scan_status})
+                _tell_manager('scan:media', {"success": True, "status": scan_status})
         except Exception as e:
             logger.debug(f"Error emitting media scan: {e}")
         # Wishlist stats (auto-processing detection + countdown refresh)
@@ -29063,7 +29098,7 @@ def _emit_scan_status_loop():
                     if batch.get('playlist_id') == 'wishlist'
                     and batch.get('phase') not in ['complete', 'error', 'cancelled']
                 )
-            socketio.emit('wishlist:stats', {
+            _tell_manager('wishlist:stats', {
                 "is_auto_processing": is_wishlist_actually_processing(),
                 "active_batches": active_batches,
                 "next_run_in_seconds": next_run,

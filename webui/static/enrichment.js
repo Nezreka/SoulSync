@@ -227,7 +227,7 @@ function updateHydrabaseStatusFromData(data) {
 
 async function updateRepairStatus() {
     if (socketConnected) return; // WebSocket handles this
-    if (document.hidden) return; // Skip polling when tab is not visible
+    if (document.hidden || window.managerCovered?.()) return; // nobody sees the manager
     try {
         const response = await fetch('/api/repair/status');
         if (!response.ok) { console.warn('Repair status endpoint unavailable'); return; }

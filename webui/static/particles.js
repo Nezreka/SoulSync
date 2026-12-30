@@ -2350,15 +2350,23 @@
     };
 
     // Listen for page changes from script.js
+    let _page = null;
     window.pageParticles = {
         setPage(pageId) {
-            // Reduce Visual Effects / Max Performance modes halt the loop entirely.
-            if (window._reduceEffectsActive || window._maxPerfActive) { stop(); return; }
+            _page = pageId;
+            // Reduce Visual Effects / Max Performance modes halt the loop entirely,
+            // and so does the player on top: nobody sees them there.
+            if (window._reduceEffectsActive || window._maxPerfActive || window.managerCovered?.()) { stop(); return; }
             const presetName = PAGE_PRESETS[pageId] || 'none';
             setPreset(presetName);
         },
         stop
     };
+
+    window.addEventListener('ss:manager-covered', (e) => {
+        if (e.detail) stop();
+        else if (_page && window._particlesEnabled !== false) window.pageParticles.setPage(_page);
+    });
 
     // Auto-start for initial page (respect particles toggle)
     requestAnimationFrame(() => {

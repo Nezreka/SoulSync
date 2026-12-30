@@ -139,7 +139,7 @@ def test_the_app_wires_the_scoped_pushes():
     """the loops have no unit seam: hold the source to the room it sends to"""
     import inspect
     src = inspect.getsource(web_server)
-    assert "socketio.emit('dashboard:stats', _build_system_stats(), to=ADMIN_SOCKET_ROOM)" in src
+    assert "_tell_manager('dashboard:stats', _build_system_stats(), to=ADMIN_SOCKET_ROOM)" in src
     assert "admin_room=ADMIN_SOCKET_ROOM" in src
     assert "socketio_emit=_emit_automation_progress" in src
     assert web_server.ADMIN_SOCKET_ROOM == 'role:admin'
