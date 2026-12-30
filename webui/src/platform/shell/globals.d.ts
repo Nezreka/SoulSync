@@ -879,6 +879,8 @@ declare global {
     };
     /** video-poster-modal.js: the poster manager (search, then pick art). */
     VideoPoster?: { openSearch?: () => void };
+    /** on-demand.js: a side's own scripts, which come after the first page */
+    SoulSyncSides?: { here: (side: 'video') => boolean; ready: (side: 'video') => Promise<void> };
     /** video-overlay-editor.js / video-collection-editor.js: the two studios. */
     VideoOverlayEditor?: { open?: () => void; openSettings?: () => void };
     VideoCollectionEditor?: { open?: () => void };

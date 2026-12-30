@@ -3891,32 +3891,37 @@
     <script src="{{ url_for('static', filename='helper.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='particles.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='worker-orbs.js', v=static_v) }}"></script>
-    <!-- Video side shell controller (isolated; music never references it) -->
-    <script src="{{ url_for('static', filename='video/video-side.js', v=static_v) }}"></script>
-    <!-- Shared video scan controller (triggers + polls scans for all video pages) -->
-    <script src="{{ url_for('static', filename='video/video-scan.js', v=static_v) }}"></script>
-    <!-- Video settings additions (isolated; library mapping on the settings page) -->
-    <!-- Video enrichment dashboard buttons (isolated; polls /api/video/enrichment) -->
-    <script src="{{ url_for('static', filename='video/video-enrichment.js', v=static_v) }}"></script>
-    <!-- Video Manage-Workers modal (isolated; reuses music's .em-* CSS, own JS) -->
-    <script src="{{ url_for('static', filename='video/video-enrichment-manager.js', v=static_v) }}"></script>
-    <!-- Video dashboard data layer (isolated; populates the dashboard from the video DB) -->
-    <!-- Video-side sidebar service status: dots + the server/download switch modal -->
-    <script src="{{ url_for('static', filename='video/video-service-status.js', v=static_v) }}"></script>
-    <!-- Video watchlist button (shared; the add-to-watchlist control used by every
-         show-poster + person card — must load before the card renderers) -->
-    <script src="{{ url_for('static', filename='video/video-title-status.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-watchlist-btn.js', v=static_v) }}"></script>
-    <!-- Video "get" button + detail/download modal (shared; movies + ended shows) -->
-    <script src="{{ url_for('static', filename='video/video-get-modal.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-play.js', v=static_v) }}"></script>
-    <!-- Poster Manager (full-screen modal; "Manage Poster" on detail pages + dashboard quick action) -->
-    <script src="{{ url_for('static', filename='video/video-poster-modal.js', v=static_v) }}"></script>
-    <!-- Manage panel (per-item metadata editor slide-over; "Manage" on detail pages) -->
-    <script src="{{ url_for('static', filename='video/video-manage-panel.js', v=static_v) }}"></script>
-    <!-- Library Maintenance (jobs & findings on the video Tools page) -->
-    <!-- Issues (report on items via the Manage sidebar; triage on the Issues page) -->
-    <script src="{{ url_for('static', filename='video/video-issues.js', v=static_v) }}"></script>
+    <!-- the video side's scripts, in their order. on-demand.js gets them: at once when the
+         page opens on that side, else when it's quiet, and never while the side is off -->
+    <script type="application/json" id="side-files">{"video": [
+        "{{ url_for('static', filename='video/video-scan.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-enrichment.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-enrichment-manager.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-service-status.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-title-status.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-watchlist-btn.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-get-modal.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-play.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-poster-modal.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-manage-panel.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-issues.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/search-filters.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-download-view.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-grab.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-detail.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-subtitles.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-youtube.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-search.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-discover.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-person.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-studio.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-watchlist.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-subscriptions.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-wishlist.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-requests.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-import.js', v=static_v) }}",
+        "{{ url_for('static', filename='video/video-worker-orbs.js', v=static_v) }}"
+    ]}</script>
     <!-- the overlay studio and the collection studio: on-demand.js gets them when somebody opens one -->
     <script type="application/json" id="on-demand-files">{
         "VideoOverlayEditor": {
@@ -3929,40 +3934,8 @@
         }
     }</script>
     <script src="{{ url_for('static', filename='on-demand.js', v=static_v) }}"></script>
-    <!-- Download VIEW renderer (movie / show / youtube): per-source search + quality verdict;
-         rendered inline inside the get-modal (not its own modal) -->
-    <script src="{{ url_for('static', filename='video/search-filters.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-download-view.js', v=static_v) }}"></script>
-    <!-- Headless per-episode / per-season auto-grab + wishlist helper (VideoGrab),
-         used by the detail page's inline acquisition buttons -->
-    <script src="{{ url_for('static', filename='video/video-grab.js', v=static_v) }}"></script>
-    <!-- Automations page (shared system automations, video view) -->
-    <!-- the video library page is React (webui/src/features/video-manager) -->
-    <!-- Video detail page (isolated; show drill-in: hero + season/episode tree) -->
-    <script src="{{ url_for('static', filename='video/video-detail.js', v=static_v) }}"></script>
-    <!-- Subtitle overrides + manual search (Phase 3; hooks into video-detail.js) -->
-    <script src="{{ url_for('static', filename='video/video-subtitles.js', v=static_v) }}"></script>
-    <!-- Shared YouTube-channel helpers (paste-a-link follow, channel/video cards);
-         load before search/watchlist/wishlist which use window.VideoYoutube -->
-    <script src="{{ url_for('static', filename='video/video-youtube.js', v=static_v) }}"></script>
-    <!-- Video search (isolated; in-app multi-search → library/tmdb detail) -->
-    <script src="{{ url_for('static', filename='video/video-search.js', v=static_v) }}"></script>
-    <!-- Video discover (isolated; trending hero + lazy genre/decade rails + filter grid) -->
-    <script src="{{ url_for('static', filename='video/video-discover.js', v=static_v) }}"></script>
-    <!-- Video person page (isolated; cast/crew drill-in → filmography) -->
-    <script src="{{ url_for('static', filename='video/video-person.js', v=static_v) }}"></script>
-    <!-- Video studio page (isolated; production-company drill-in → film collection) -->
-    <script src="{{ url_for('static', filename='video/video-studio.js', v=static_v) }}"></script>
-    <!-- Video watchlist page (isolated; tabbed shows / people you follow) -->
-    <script src="{{ url_for('static', filename='video/video-watchlist.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-subscriptions.js', v=static_v) }}"></script>
-    <!-- Video wishlist page (isolated; tabbed movies / TV, grouped show tree) -->
-    <script src="{{ url_for('static', filename='video/video-wishlist.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-requests.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='video/video-import.js', v=static_v) }}"></script>
-    <!-- Video worker orbs (isolated copy of the music orbs; idles into the
-         floating-orb animation around the SoulSync logo on the video dashboard) -->
-    <script src="{{ url_for('static', filename='video/video-worker-orbs.js', v=static_v) }}"></script>
+    <!-- Video side shell controller: the side switch, its menu and its addresses -->
+    <script src="{{ url_for('static', filename='video/video-side.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='games/games-worker-orbs.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='config-migration.js', v=static_v) }}"></script>
 </body>

@@ -295,6 +295,8 @@ soulsync on a roku tv or stick.
 - crossfade, gapless and preload left the settings: a roku can't do them.
 - **a demo** without a server.
 
+**done, not released yet:** social with the catalog, an error page that says what the server said, and a roku you took off in the settings asks to be connected again.
+
 ## metasync 0.4.0
 
 the program beside soulsync that connects it with other people's servers: charts, shared playlists, friends and hear. optional, and joining the network is a step of its own.
@@ -368,7 +370,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
 - **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
-- **the first page** is a third of its size, 1.6 mb instead of 4.8. every page is a file of its own now, and settings, help and the big windows come when you open them.
+- **the first page** is 1.3 mb instead of 4.8. every page is a file of its own now, settings, help and the big windows come when you open them, and what the movies & tv side runs on comes after the first page, or never while that side is off.
 - **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 1 second, it was 2.7. the dashboard, library, discover and settings are there in 2.1 to 2.5 seconds, they took 2.7 to 3.2.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **an artist page** added up its albums by walking every song you have. on 312,000 songs its main lookup takes 1 to 15 ms, it was 25 to 50 (real).

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/form';
 import { t as i18nT, useTranslation } from '@/i18n';
+import { withVideoScripts } from '@/platform/shell/video-scripts';
 import { AudiobookReleasesModal } from '@/routes/audiobooks/-ui/audiobook-releases-modal';
 import { openRequestPickSearch } from '@/routes/library/-ui/interactive-search-host';
 
@@ -196,7 +197,11 @@ export function openVideoPicker(
   target: ReturnType<typeof videoPickTargets>[number],
 ): boolean {
   const manualSearch = window.VideoDownload?.manualSearch;
-  if (!manualSearch) return false;
+  if (!manualSearch) {
+    if (!window.SoulSyncSides || window.SoulSyncSides.here('video')) return false;
+    withVideoScripts(() => openVideoPicker(v, target));
+    return true;
+  }
   // a show's title is the show; an episode request's row title carries "S01E02"
   const title = v.kind === 'episode' ? v.title.replace(/ S\d+E\d+$/, '') : v.title;
   manualSearch({

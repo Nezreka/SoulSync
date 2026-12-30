@@ -920,6 +920,7 @@
         // whole navigation back to the music side instead.
         if (!sideAllowed('video')) { switchSide('music', { force: true }); return; }
         if (videoSideOff()) { setActiveNav(pageId); showSideOff(); return; }
+        needsScripts();
         if (!videoPageAllowed(pageId)) { pageId = landingPage(); mode = 'replace'; }
         // The music + video downloads pages are unified into the React
         // /active-downloads page — the old video shell subpage is gone, so
@@ -1140,7 +1141,9 @@
             var admin = !(typeof currentProfile !== 'undefined' && currentProfile && !currentProfile.is_admin);
             if (t.closest('[data-video-poster-manager]')) {
                 e.preventDefault();
-                if (window.VideoPoster) window.VideoPoster.openSearch();
+                var openPosters = function () { if (window.VideoPoster) window.VideoPoster.openSearch(); };
+                if (!sides || sides.here('video')) openPosters();
+                else sides.ready('video').then(openPosters, function () { /* said there */ });
             } else if (t.closest('[data-video-overlay-studio]')) {
                 e.preventDefault();
                 if (admin && window.VideoOverlayEditor) window.VideoOverlayEditor.open();
@@ -1328,6 +1331,38 @@
         }
         document.dispatchEvent(new CustomEvent('soulsync:video-open-detail', { detail: detail }));
     };
+
+    // this side's own scripts (on-demand.js). opened on this side they go in
+    // right here. under the player nobody sees the side: they wait until it's gone
+    var sides = window.SoulSyncSides;
+    if (sides) sides.off = function (side) { return sideOffForServer(side) || !sideAllowed(side); };
+    function needsScripts() {
+        if (sides && !sides.here('video')) sides.ready('video').catch(function () { /* said there */ });
+    }
+    function covered() { return onPlayerNow() || !!(window.managerCovered && window.managerCovered()); }
+    // everywhere else they come once the page has been quiet for a moment, so the
+    // way over here is short. never while the side is off, for everybody or for them
+    function bringScripts() {
+        if (!sides || sides.here('video') || videoSideOff() || !sideAllowed('video')) return;
+        if (navigator.connection && navigator.connection.saveData) return;
+        // the page's own covers first
+        setTimeout(function () {
+            (window.requestIdleCallback || setTimeout)(function () {
+                if (!videoSideOff() && !covered()) sides.ready('video', true).catch(function () { /* asked for again later */ });
+            }, { timeout: 5000 });
+        }, 1200);
+    }
+    function onceQuiet() {
+        whenProfileKnown(function () {
+            if (document.readyState === 'complete') { bringScripts(); return; }
+            window.addEventListener('load', bringScripts, { once: true });
+        });
+    }
+    if (sides && !videoSideOff() && !onPlayerPath(BOOT_PATH) && sideOfAddress(BOOT_PATH, BOOT_SEARCH) === 'video') sides.now('video');
+    else onceQuiet();
+    // switched on just now, or the player went away
+    window.addEventListener('ss:features-changed', onceQuiet);
+    window.addEventListener('ss:manager-covered', function (e) { if (!e.detail) onceQuiet(); });
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
