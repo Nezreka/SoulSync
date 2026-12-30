@@ -5,15 +5,15 @@ import { waitForShellContext } from '@/platform/shell/bridge';
 /**
  * opening /player: the server knows who it is and that nothing comes before
  * it (setup, a sign-in, a pin), so index.html starts the app right away. the
- * manager lies underneath with some seventy scripts of its own, and the player
- * used to wait for the last of them. now they come in behind it, for the way
- * back to the manager.
+ * manager lies underneath with some forty scripts of its own. they wait until
+ * the player has what it shows, or until somebody goes back to the manager
+ * (static/page-ready.js).
  */
 export function playerComesFirst(): boolean {
   return (
     window.SOULSYNC_PLAYER_FIRST === true &&
     Boolean(window.SOULSYNC_BOOT_PROFILE) &&
-    document.readyState === 'loading'
+    window.SoulSyncManagerScripts?.held() === true
   );
 }
 
@@ -24,8 +24,10 @@ export function openTheGate(): void {
   window.SoulSyncProfileGate?.open();
 }
 
-/** once the page's markup is all there: right away when it is */
+/** once the page's markup and the manager's scripts are all there: right away
+ *  when they are */
 export function onceParsed(run: () => void): void {
+  if (window.SoulSyncManagerScripts?.held()) return window.SoulSyncManagerScripts.before(run);
   if (document.readyState !== 'loading') return run();
   document.addEventListener('readystatechange', run, { once: true });
 }
@@ -44,6 +46,7 @@ export function whenThere(id: string): Promise<void> {
 /** the player began with what the page said about the profile. when the manager
  *  has caught up, its own answer (the name, the picture) takes over */
 export async function catchUp(router: AnyRouter): Promise<void> {
+  await window.SoulSyncManagerScripts?.here();
   await waitForShellContext();
   await router.invalidate();
 }

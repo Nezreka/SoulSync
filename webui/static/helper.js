@@ -70,7 +70,7 @@ function _helperShowFirstLaunchTip() {
     }, 12000);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+whenPageReady(() => {
     setTimeout(() => {
         let discovered = false;
         let dismissed = false;

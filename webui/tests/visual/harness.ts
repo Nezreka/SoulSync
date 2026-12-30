@@ -138,6 +138,12 @@ export function renderIndex(path?: string, first = false) {
     if (!(cond in flags)) throw new Error(`visual harness: unknown template condition: ${cond}`);
     return flags[cond] ? body : '';
   });
+  // core/webui/assets.py hold_manager_scripts
+  html = html.replace(
+    /\{%\s*filter manager_scripts\(player_first\)\s*%\}([\s\S]*?)\{%\s*endfilter\s*%\}/g,
+    (_, scripts: string) =>
+      first ? scripts.replace(/<script src=/g, '<script type="text/manager" data-src=') : scripts,
+  );
   html = html.replace(/\{\{\s*url_for\('static', filename='([^']+)'[^}]*\}\}/g, '/static/$1');
   html = html.replace(/\{\{\s*vite_assets\('(head|body)'[^)]*\)\|safe\s*\}\}/g, (_, p) =>
     viteAssets(p, path, first),

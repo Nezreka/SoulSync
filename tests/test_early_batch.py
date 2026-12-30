@@ -1,10 +1,10 @@
-"""GET /api/batch: the page shell's first GETs in one streamed request.
+"""GET /api/batch: a page's first GETs in one streamed request.
 
-admins only. each url must answer exactly what the browser would have got
-asking for it itself: same session, same gates, same refusals. the route only
-runs the shell's own status GETs (SHELL_URLS, exactly, query and all), never
-a write or another route, on a bounded pool, and answers "skipped" for what
-it can't finish in time.
+each url must answer exactly what the browser would have got asking for it
+itself: same session, same gates, same refusals. the route only runs the
+listed GETs (exactly, query and all), never a write or another route, on a
+bounded pool, and answers "skipped" for what it can't finish in time. the
+shell's own (SHELL_URLS) are an admin's, the player's are everybody's.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import re
 import tempfile
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,7 @@ os.environ['SOULSYNC_TEST_DB_READY'] = '1'
 web_server = pytest.importorskip('web_server')
 
 import api.early_batch as eb  # noqa: E402
-from api.early_batch import SHELL_URLS, allowed_url  # noqa: E402
+from api.early_batch import PLAYER_URLS, SHELL_URLS, SLOW_URLS, allowed_url  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,7 +54,10 @@ def second_admin(client):
 
 
 def _lines(response):
-    text = response.get_data(as_text=True)
+    body = response.get_data()
+    if response.headers.get('Content-Encoding') == 'gzip':
+        body = zlib.decompress(body, 31)
+    text = body.decode('utf-8')
     return {row['url']: row for row in (json.loads(line) for line in text.splitlines() if line)}
 
 
@@ -95,10 +99,35 @@ def test_each_url_answers_what_a_direct_get_answers(client):
         assert json.loads(rows[url]['body']) == direct.get_json()
 
 
-def test_a_member_is_refused_the_whole_batch(client, member):
-    response = _batch(client, '/api/watchlist/count')
-    assert response.status_code == 403
-    assert b'"status"' not in response.get_data()
+def test_a_member_never_gets_the_managers_numbers_this_way(client, member):
+    response = _batch(client, *sorted(SHELL_URLS))
+    assert response.status_code == 200
+    assert response.get_data() == b''
+
+
+def test_a_member_gets_the_players_calls_as_its_own(client, member):
+    urls = ['/api/player/settings', '/api/player/setup', '/api/profiles', '/api/player/watchlist']
+    rows = _lines(_batch(client, '/api/watchlist/count', *urls))
+    assert set(rows) == set(urls)
+    for url in urls:
+        direct = client.get(url)
+        assert rows[url]['status'] == direct.status_code == 200, url
+        assert json.loads(rows[url]['body']) == direct.get_json(), url
+
+
+def test_a_member_is_refused_in_the_batch_what_it_is_refused_outside(client, member, monkeypatch):
+    # every one of the player's urls goes through its own route's checks
+    web_server.get_database().update_profile(member, allowed_pages=['player'], allowed_sides='music')
+    refused = 0
+    for slow, urls in ((None, PLAYER_URLS), ('1', SLOW_URLS)):
+        query = [('u', u) for u in sorted(urls)] + ([('slow', slow)] if slow else [])
+        rows = _lines(client.get('/api/batch', query_string=query))
+        assert set(rows) == set(urls)
+        for url, row in rows.items():
+            direct = client.get(url)
+            assert row['status'] == direct.status_code, url
+            refused += direct.status_code == 403
+    assert refused, 'nothing was refused: this member proves nothing'
 
 
 def test_the_session_is_the_callers(client, second_admin):
@@ -155,8 +184,20 @@ def test_a_locked_launch_pin_holds_the_batch_too(client, monkeypatch):
     '',
     None,
 ])
-def test_only_the_shells_exact_urls_run(url):
-    assert allowed_url(url) is False
+def test_only_the_lists_exact_urls_run(url):
+    for admin in (True, False):
+        for slow in (True, False):
+            assert allowed_url(url, admin=admin, slow=slow) is False
+
+
+def test_each_list_is_for_its_own_batch():
+    assert not (PLAYER_URLS & SLOW_URLS or PLAYER_URLS & SHELL_URLS or SLOW_URLS & SHELL_URLS)
+    for url in SHELL_URLS:
+        assert allowed_url(url, admin=True) and not allowed_url(url) and not allowed_url(url, admin=True, slow=True)
+    for url in PLAYER_URLS:
+        assert allowed_url(url) and not allowed_url(url, admin=True, slow=True)
+    for url in SLOW_URLS:
+        assert allowed_url(url, slow=True) and not allowed_url(url, admin=True)
 
 
 def test_skipped_urls_get_no_line_and_a_url_runs_once(client, monkeypatch):
@@ -170,14 +211,21 @@ def test_skipped_urls_get_no_line_and_a_url_runs_once(client, monkeypatch):
     assert calls == ['/api/watchlist/count']
 
 
-def test_the_shell_asks_the_batch_for_exactly_what_it_runs():
-    # webui/static/early-data.js SHELL and SHELL_URLS are one list in two
+@pytest.mark.parametrize('names, server', [
+    (('SHELL', 'VIDEO'), SHELL_URLS),
+    (('PLAYER', 'PLAYER_HOME'), PLAYER_URLS),
+    (('PLAYER_SLOW', 'PLAYER_HOME_SLOW'), SLOW_URLS),
+])
+def test_the_page_asks_the_batch_for_exactly_what_it_runs(names, server):
+    # the lists in webui/static/early-data.js and here are the same ones in two
     # places: a url only on the page would never be answered here
     source = (ROOT / 'webui' / 'static' / 'early-data.js').read_text(encoding='utf-8')
-    block = re.search(r'var SHELL = \[(.*?)\];', source, re.S).group(1)
-    urls = re.findall(r"'([^']+)'", block)
-    assert len(urls) == len(set(urls)) >= 20
-    assert set(urls) == set(SHELL_URLS)
+    urls = []
+    for name in names:
+        block = re.search(r'var ' + name + r' = \[(.*?)\];', source, re.S).group(1)
+        urls += re.findall(r"'([^']+)'", block)
+    assert len(urls) == len(set(urls))
+    assert set(urls) == set(server)
 
 
 def test_only_gets_run(client, monkeypatch):
@@ -212,9 +260,48 @@ def test_a_url_that_fails_is_skipped_and_the_rest_still_answer(client, monkeypat
     assert rows['/api/watchlist/count']['status'] == 200
 
 
-def test_compression_never_wraps_a_line(client):
-    rows = _lines(_batch(client, '/api/watchlist/count', headers={'Accept-Encoding': 'gzip, br'}))
-    json.loads(rows['/api/watchlist/count']['body'])
+def test_every_line_can_be_read_the_moment_it_lands(client, monkeypatch):
+    # packed as one, but each line pushed out on its own: a packer that kept
+    # the first answers back until the last one was in would undo the batch
+    monkeypatch.setattr(eb, 'run_one', lambda app, environ, url: {
+        'url': url, 'status': 200, 'headers': {}, 'body': '{"n": 1}'})
+    urls = sorted(SHELL_URLS)[:5]
+    response = _batch(client, *urls, headers={'Accept-Encoding': 'gzip, br'}, buffered=False)
+    assert response.headers['Content-Encoding'] == 'gzip'
+    reader = zlib.decompressobj(31)
+    seen = [reader.decompress(chunk) for chunk in response.response]
+    lines = [text for text in seen if text]
+    assert len(lines) == 5
+    assert all(json.loads(text)['url'] in urls and text.endswith(b'\n') for text in lines)
+    # and as it is for a browser that can't unpack
+    plain = _batch(client, *urls)
+    assert 'Content-Encoding' not in plain.headers
+    assert set(_lines(plain)) == set(urls)
+
+
+def test_the_slow_rows_have_their_own_threads_and_time(client, monkeypatch):
+    # hung slow rows hold nothing the first batch needs, and a row slower than
+    # the first batch's patience still gets its turn
+    monkeypatch.setattr(eb, 'run_one', _slow(0.15))
+    monkeypatch.setattr(eb, 'PATIENCE_S', 0.05)
+    monkeypatch.setattr(eb, 'DEADLINE_S', 0.05)
+    query = [('slow', '1')] + [('u', u) for u in sorted(SLOW_URLS)]
+    rows = _lines(client.get('/api/batch', query_string=query))
+    assert set(rows) == set(SLOW_URLS)
+    assert [url for url, row in rows.items() if row.get('skipped')] == []
+    assert eb._slots._value == eb.WORKERS
+
+    release = threading.Event()
+    monkeypatch.setattr(eb, 'run_one', _hang(release))
+    monkeypatch.setattr(eb, 'SLOW_DEADLINE_S', 0.2)
+    try:
+        rows = _lines(client.get('/api/batch', query_string=query))
+        assert all(row.get('skipped') for row in rows.values()) and set(rows) == set(SLOW_URLS)
+        assert eb._slots._value == eb.WORKERS
+        live = [t for t in threading.enumerate() if t.name.startswith('slow-batch')]
+        assert len(live) <= eb.SLOW_WORKERS
+    finally:
+        release.set()
 
 
 def _hang(release):
@@ -236,6 +323,44 @@ def test_a_hung_url_is_answered_skipped_at_the_deadline(client, monkeypatch):
     finally:
         release.set()
     # the thread gives its slot back once the call ends
+    assert _wait_for_free_slots() == eb.WORKERS
+
+
+def _slow(seconds, hung=()):
+    def run_one(app, environ, url):
+        time.sleep(3 if url in hung else seconds)
+        return {'url': url, 'status': 200, 'headers': {}, 'body': '{}'}
+    return run_one
+
+
+def test_every_url_the_page_sends_is_answered(client, monkeypatch):
+    # six got a thread and the other twenty-three were skipped at once, so the
+    # browser asked for each of them again on every page start
+    monkeypatch.setattr(eb, 'run_one', _slow(0.02))
+    rows = _lines(_batch(client, *sorted(SHELL_URLS)))
+    assert set(rows) == set(SHELL_URLS)
+    assert [url for url, row in rows.items() if row.get('skipped')] == []
+    assert _wait_for_free_slots() == eb.WORKERS
+
+
+def test_a_hung_url_costs_the_others_only_its_thread(client, monkeypatch):
+    urls = sorted(SHELL_URLS)
+    monkeypatch.setattr(eb, 'run_one', _slow(0.02, hung=urls[:1]))
+    monkeypatch.setattr(eb, 'DEADLINE_S', 1.5)
+    rows = _lines(_batch(client, *urls))
+    assert [url for url, row in rows.items() if row.get('skipped')] == urls[:1]
+    assert _wait_for_free_slots() == eb.WORKERS
+
+
+def test_what_gets_no_thread_in_time_goes_back_to_the_browser(client, monkeypatch):
+    urls = sorted(SHELL_URLS)
+    monkeypatch.setattr(eb, 'run_one', _slow(0.4))
+    monkeypatch.setattr(eb, 'PATIENCE_S', 0.2)
+    started = time.monotonic()
+    rows = _lines(_batch(client, *urls))
+    assert time.monotonic() - started < 2
+    done = [url for url, row in rows.items() if not row.get('skipped')]
+    assert set(rows) == set(urls) and len(done) == eb.WORKERS
     assert _wait_for_free_slots() == eb.WORKERS
 
 

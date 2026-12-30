@@ -381,11 +381,7 @@ function applyMaxPerformance(enabled) {
                 setTimeout(() => fireToast(tries + 1), 250);
             }
         };
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', () => fireToast(0));
-        } else {
-            fireToast(0);
-        }
+        whenPageReady(() => fireToast(0));
     }
 
     const reduceEffectsSaved = localStorage.getItem('soulsync-reduce-effects');
@@ -535,8 +531,7 @@ function bootstrapServerAppearanceForAdmin(profile) {
         observer.observe(document.body, { childList: true, subtree: true });
     };
     const start = () => { sweep(); startObserving(); };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    whenPageReady(start);
 
     // Benchmark hook (not used by the app): toggle the suppression at runtime so a
     // before/after can be measured without rebuilding. disable() strips the ignore
@@ -4417,10 +4412,13 @@ function _pfAfterSave() {
 // the page is loaded from a non-secure origin (SW requires HTTPS or
 // localhost).
 if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
+    const register = () => {
         navigator.serviceWorker.register(window.SoulSyncURL?.resolve('/sw.js') || '/sw.js', { scope: window.SoulSyncURL?.resolve('/') || '/' })
             .catch((err) => console.warn('[SW] registration failed:', err));
-    });
+    };
+    // opened on the player this file comes after the page has loaded
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register);
 }
 
 // ── Invite landing: /invite/<token> ────────────────────────────────────
@@ -4606,7 +4604,7 @@ function renderInviteProblem(inner, status) {
     setTimeout(() => go.focus(), 40);
 }
 
-document.addEventListener('DOMContentLoaded', async function () {
+whenPageReady(async function () {
     console.log('SoulSync WebUI initializing...');
 
     // an invite link comes before setup, login and the picker
@@ -5625,11 +5623,7 @@ async function loadPageData(pageId) {
         bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', attach);
-    } else {
-        attach();
-    }
+    whenPageReady(attach);
     // Also retry on full load — covers late-mounted markup.
     window.addEventListener('load', () => {
         attach();

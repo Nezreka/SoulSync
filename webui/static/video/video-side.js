@@ -1364,9 +1364,5 @@
     window.addEventListener('ss:features-changed', onceQuiet);
     window.addEventListener('ss:manager-covered', function (e) { if (!e.detail) onceQuiet(); });
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
+    whenPageReady(init);
 })();

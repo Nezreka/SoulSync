@@ -107,6 +107,8 @@ export function earlyShellContext(pathname: string): ShellContext | null {
 export async function waitForShellContext(): Promise<ShellContext> {
   const currentContext = getShellContext();
   if (currentContext) return currentContext;
+  // back from the player before the manager's scripts were asked for
+  void window.SoulSyncManagerScripts?.now();
 
   return await new Promise<ShellContext>((resolve) => {
     const cleanup = () => {

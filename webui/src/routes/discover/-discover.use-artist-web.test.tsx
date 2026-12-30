@@ -1,11 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FakeGraph } from '@/test/fake-graph';
 import { server } from '@/test/msw';
 
 import { artistWeb } from './-discover.artist-web';
+import { WEB_LIBS } from './-discover.artist-web.libs';
 import { useArtistWeb } from './-discover.use-artist-web';
 
 // The REAL payload shape (347-395): genre HUB nodes ride along, and artists
@@ -138,14 +141,58 @@ describe('useArtistWeb — open', () => {
     expect(artistWeb.betweenCache).toBeNull();
   });
 
-  it('missing CDN libs become the error card, not a crash', async () => {
+  // jsdom loads no scripts, so these say what became of each
+  function withoutLibs(answer: (src: string) => boolean) {
     const w = window as unknown as Record<string, unknown>;
+    const drawn = w.Sigma;
     delete w.Sigma;
+    const asked: string[] = [];
+    const append = document.head.append.bind(document.head);
+    const spy = vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
+      const [el] = nodes;
+      if (!(el instanceof HTMLScriptElement)) return append(...nodes);
+      const src = new URL(el.src).pathname;
+      asked.push(src);
+      setTimeout(() => {
+        if (!answer(src)) return (el.onerror as (e: Event) => void)(new Event('error'));
+        if (src.includes('sigma')) w.Sigma = drawn;
+        el.onload!(new Event('load'));
+      });
+    });
+    return { asked, restore: () => spy.mockRestore() };
+  }
+
+  it('its three files come when the window opens, one after the other and only once', async () => {
+    const { asked, restore } = withoutLibs(() => true);
+    const { result } = mount();
+    await act(async () => result.current.openWeb(host()));
+    expect(result.current.phase).toBe('ready');
+    expect(asked).toEqual(WEB_LIBS);
+    await act(async () => result.current.openWeb(host()));
+    expect(asked).toHaveLength(3);
+    restore();
+  });
+
+  it('files that never come become the error card, and the next opening tries again', async () => {
+    let up = false;
+    const { asked, restore } = withoutLibs(() => up);
     const { result } = mount();
     await act(async () => result.current.openWeb(host()));
     expect(result.current.phase).toBe('error');
-    expect(result.current.errorMessage).toContain("graphology / sigma didn't load");
+    expect(result.current.errorMessage).toContain("couldn't load");
     expect(libraryHits).toBe(0);
+    expect(asked).toHaveLength(1);
+    up = true;
+    await act(async () => result.current.openWeb(host()));
+    expect(result.current.phase).toBe('ready');
+    restore();
+  });
+
+  it('those files are ours, and are there', () => {
+    for (const src of WEB_LIBS) {
+      expect(src).toMatch(/^\/static\/vendor\/graph\/[\w.-]+-\d+\.\d+\.\d+\.min\.js$/);
+      expect(existsSync(resolve(process.cwd(), src.slice(1)))).toBe(true);
+    }
   });
 
   it('a payload landing after CLOSE is dropped (the generation counter)', async () => {

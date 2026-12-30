@@ -879,6 +879,17 @@ declare global {
     };
     /** video-poster-modal.js: the poster manager (search, then pick art). */
     VideoPoster?: { openSearch?: () => void };
+    /** page-ready.js: runs it once every script of the page is here */
+    whenPageReady?: (start: () => void) => void;
+    /** early-data.js: the page's first calls. startLater: the manager's part of them */
+    SoulSyncEarlyData?: { startLater: () => void };
+    /** page-ready.js: the manager's scripts, which wait while the page opens on the player */
+    SoulSyncManagerScripts?: {
+      held: () => boolean;
+      now: () => Promise<void>;
+      here: () => Promise<void>;
+      before: (start: () => void) => void;
+    };
     /** on-demand.js: a side's own scripts, which come after the first page */
     SoulSyncSides?: { here: (side: 'video') => boolean; ready: (side: 'video') => Promise<void> };
     /** video-overlay-editor.js / video-collection-editor.js: the two studios. */

@@ -156,6 +156,8 @@
          Inline and before every stylesheet: a script after a stylesheet waits
          for it. See static/early-data.js. -->
     <script>{% include 'static/early-data.js' %}</script>
+    <!-- whenPageReady: when the scripts at the bottom may start -->
+    <script>{% include 'static/page-ready.js' %}</script>
     <!-- fetch-dedupe must load BEFORE the React bundle and every split module,
          so all frameworks share one wire request per identical GET burst. -->
     <script>{% include 'static/fetch-dedupe.js' %}</script>
@@ -3685,6 +3687,9 @@
         </div>
     </div>
 
+    <!-- the manager's own scripts. on /player they wait until it has what it
+         shows (static/page-ready.js) -->
+    {% filter manager_scripts(player_first) %}
     <!-- scrollbar-fade: toggles .is-scrolling on whatever element is scrolling
          so scrollbars.css section 4 can brighten/fade thumbs. Standalone,
          dependency-free, safe to load before every other module. -->
@@ -3711,11 +3716,6 @@
     <script src="{{ url_for('static', filename='dist/shell.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='sync-services.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='api-monitor.js', v=static_v) }}"></script>
-    <!-- Artist Web graph stack (sigma.js): graphology = data model, sigma = WebGL renderer,
-         graphology-library = utils incl. forceAtlas2 layout. CDN/UMD (SoulSync is vanilla). -->
-    <script defer src="https://cdn.jsdelivr.net/npm/graphology@0.25.4/dist/graphology.umd.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/graphology-library/dist/graphology-library.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/sigma@2.4.0/build/sigma.min.js"></script>
     <script src="{{ url_for('static', filename='enrichment.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='enrichment-manager.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='stats-automations.js', v=static_v) }}"></script>
@@ -3938,6 +3938,7 @@
     <script src="{{ url_for('static', filename='video/video-side.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='games/games-worker-orbs.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='config-migration.js', v=static_v) }}"></script>
+    {% endfilter %}
 </body>
 
 </html>

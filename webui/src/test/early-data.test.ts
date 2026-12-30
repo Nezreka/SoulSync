@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,13 +25,16 @@ interface Profile {
   can?: Record<string, boolean>;
 }
 
+interface Plan {
+  each: string[];
+  batch: string[];
+  slow: string[];
+  later: { each: string[]; batch: string[] };
+}
+
 interface EarlyData {
-  plan(
-    path: string,
-    search: string,
-    profile: Profile | null,
-    rules: unknown,
-  ): { each: string[]; batch: string[] };
+  plan(path: string, search: string, profile: Profile | null, rules: unknown): Plan;
+  startLater(): void;
   keyOf(input: unknown): string | null;
   stats: { started: string[]; used: string[]; unused: { url: string; why: string }[] };
 }
@@ -80,6 +83,8 @@ function load(opts: {
   raw?: typeof fetch;
   storage?: Record<string, string>;
   xhr?: typeof FakeXHR;
+  sidesOff?: string[];
+  playerFirst?: boolean;
 }) {
   const path = opts.path ?? '/dashboard';
   const search = opts.search ?? '';
@@ -88,6 +93,8 @@ function load(opts: {
     fetch: raw,
     SOULSYNC_BOOT_PROFILE: opts.profile === undefined ? null : opts.profile,
     SOULSYNC_PROFILE_GATE: RULES,
+    SOULSYNC_SIDES_OFF: opts.sidesOff,
+    SOULSYNC_PLAYER_FIRST: opts.playerFirst,
   };
   const location = { origin: ORIGIN, href: `${ORIGIN}${path}${search}`, pathname: path, search };
   runInNewContext(SOURCE, {
@@ -113,10 +120,24 @@ function load(opts: {
 }
 
 /** the plan alone, nothing started */
-function planFor(path: string, profile: Profile | null, search = '', storage = {}) {
-  const { early } = load({ path: '/nowhere', profile: null, storage });
+function planFor(
+  path: string,
+  profile: Profile | null,
+  search = '',
+  storage = {},
+  sidesOff: string[] = [],
+) {
+  const { early } = load({ path: '/nowhere', profile: null, storage, sidesOff });
   return early.plan(path, search, profile, RULES);
 }
+
+const everything = ({ each, batch, slow, later }: Plan) => [
+  ...each,
+  ...batch,
+  ...slow,
+  ...later.each,
+  ...later.batch,
+];
 
 /** profile-api-gate.js's verdict on a GET for this profile */
 function gateRefusal(profile: Profile, url: string): string {
@@ -144,10 +165,11 @@ afterEach(() => {
 describe('what a load starts', () => {
   it('signed out: only the boot calls the server answers without a profile', () => {
     // and not /status: a pick in place would read the copy from before it
-    expect(planFor('/discover', null)).toEqual({
-      each: ['/api/setup/status', '/api/profiles/current'],
-      batch: [],
-    });
+    for (const path of ['/discover', '/player']) {
+      const plan = planFor(path, null);
+      expect(plan.each).toEqual(['/api/setup/status', '/api/profiles/current']);
+      expect(everything(plan)).toEqual(plan.each);
+    }
   });
 
   it("a member without a route's permission never gets it started", () => {
@@ -203,8 +225,9 @@ describe('what a load starts', () => {
 
   it('a music-only member never starts a video call', () => {
     for (const path of ['/dashboard', '/discover', '/library', '/player', '/settings', '/']) {
-      const { each } = planFor(path, MEMBER);
-      expect(each.filter((u) => u.startsWith('/api/video'))).toEqual([]);
+      const plan = planFor(path, MEMBER);
+      const { each } = plan;
+      expect(everything(plan).filter((u) => u.startsWith('/api/video'))).toEqual([]);
       expect(each).not.toContain('/api/settings');
       expect(each).not.toContain('/api/settings/config-status');
     }
@@ -220,9 +243,17 @@ describe('what a load starts', () => {
       { id: 9, is_admin: false, allowed_pages: null, allowed_sides: null },
     ];
     for (const profile of profiles) {
-      for (const path of ['/', '/dashboard', '/discover', '/library', '/player', '/settings']) {
-        const { each, batch } = planFor(path, profile);
-        for (const url of [...each, ...batch]) {
+      for (const path of [
+        '/',
+        '/dashboard',
+        '/discover',
+        '/library',
+        '/player',
+        '/player/music',
+        '/settings',
+        '/video-dashboard',
+      ]) {
+        for (const url of everything(planFor(path, profile))) {
           expect([profile.id, path, url, gateRefusal(profile, url)]).toEqual([
             profile.id,
             path,
@@ -276,10 +307,7 @@ describe('what a load starts', () => {
 
   it("a load of the player leaves out the manager's own numbers: it rests under there", () => {
     const resting = ['/status', '/api/repair/status', '/api/watchlist/count'];
-    const asked = (path: string) => {
-      const { each, batch } = planFor(path, ADMIN);
-      return [...each, ...batch];
-    };
+    const asked = (path: string) => everything(planFor(path, ADMIN));
     expect(asked('/dashboard')).toEqual(expect.arrayContaining(resting));
     for (const path of ['/player', '/player/']) {
       expect(asked(path).filter((url) => resting.includes(url))).toEqual([]);
@@ -287,11 +315,82 @@ describe('what a load starts', () => {
     }
   });
 
+  it("the player's calls go out as one, for a member too, and the slow rows as another", () => {
+    const member = {
+      ...MEMBER,
+      allowed_sides: 'both',
+      allowed_pages: [...MEMBER.allowed_pages!, 'audiobooks'],
+      can: { ...MEMBER.can, 'movies.access': true, 'books.access': true },
+    };
+    const home = planFor('/player', member);
+    expect(home.batch).toEqual(
+      expect.arrayContaining(['/api/player/settings', '/api/player/watchlist', '/api/video/prefs']),
+    );
+    expect(home.slow).toEqual(
+      expect.arrayContaining(['/api/player/collections', '/api/audiobooks/library']),
+    );
+    // only what this one may see: no podcasts, no plugins
+    expect(everything(home)).not.toContain('/api/podcasts/watchlist');
+    expect(everything(home)).not.toContain('/api/player/plugins');
+    // and none of the manager's numbers, those are the admin's
+    expect(everything(home)).not.toContain('/api/issues/counts');
+    expect(home.later).toEqual({ each: ['/api/setup/status'], batch: [] });
+    // no url twice
+    expect(new Set(everything(home)).size).toBe(everything(home).length);
+
+    // another page of the player has no home rows to fill
+    const music = planFor('/player/music', member);
+    expect(music.batch).toContain('/api/player/settings');
+    expect(everything(music)).not.toContain('/api/player/watchlist');
+    expect(everything(music)).not.toContain('/api/player/collections');
+
+    // somebody without the player, and the manager's pages, ask none of it
+    const out = planFor('/player', { ...member, allowed_pages: ['dashboard'] });
+    expect([...out.batch, ...out.slow]).toEqual([]);
+    expect(planFor('/dashboard', ADMIN).slow).toEqual([]);
+    expect(planFor('/dashboard', ADMIN).batch).not.toContain('/api/player/settings');
+  });
+
+  it('a side switched off for everybody has nobody asking', () => {
+    const off = ['video', 'games', 'audiobooks', 'podcasts'];
+    const asked = everything(planFor('/player', ADMIN, '', {}, off));
+    expect(asked.filter((u) => /^\/api\/(video|games|audiobooks|podcasts)\//.test(u))).toEqual([]);
+    expect(asked).toContain('/api/player/settings');
+    expect(everything(planFor('/dashboard', ADMIN, '', {}, off)).join()).not.toContain(
+      '/api/video/',
+    );
+  });
+
+  it("movies & tv's own badges only on that side: its scripts come later anywhere else", () => {
+    const badges = '/api/video/wishlist/counts';
+    for (const path of ['/dashboard', '/library', '/player', '/settings'])
+      expect(everything(planFor(path, ADMIN))).not.toContain(badges);
+    expect(planFor('/video-dashboard', ADMIN).batch).toContain(badges);
+    expect(planFor('/dashboard', ADMIN, '?media=video').batch).toContain(badges);
+  });
+
+  it('every call of the player is still one it makes', () => {
+    const source = readdirSync(resolve(process.cwd(), 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((file) => /^(routes[\\/]player|platform)[\\/].*\.tsx?$/.test(file))
+      .filter((file) => !/\.test\.tsx?$/.test(file))
+      .map((file) => readFileSync(resolve(process.cwd(), 'src', file), 'utf8'))
+      .join('\n');
+    const { batch, slow } = planFor('/player', ADMIN);
+    expect(batch.length + slow.length).toBeGreaterThan(25);
+    // -issues.api.ts puts this one together from the side it's on
+    const spelled = [...batch, ...slow].filter((url) => url !== '/api/issues/counts');
+    expect(spelled).toHaveLength(batch.length + slow.length - 1);
+    for (const url of spelled) {
+      const path = url.split('?')[0].replace(/^\/api\//, '');
+      expect([url, source.includes(path)]).toEqual([url, true]);
+    }
+  });
+
   it('the video dashboard, an invite link and a forced wizard skip what they never ask', () => {
     expect(planFor('/dashboard', ADMIN, '?media=video').each).not.toContain(
       '/api/discover/personalized/popular-picks',
     );
-    expect(planFor('/invite/abcdefgh123', ADMIN)).toEqual({ each: [], batch: [] });
+    expect(everything(planFor('/invite/abcdefgh123', ADMIN))).toEqual([]);
     expect(planFor('/discover', null, '?setup=1').each).not.toContain('/api/setup/status');
   });
 
@@ -343,6 +442,57 @@ describe('what a load starts', () => {
 
   it('can be inlined by jinja: no template syntax in the file', () => {
     expect(SOURCE).not.toMatch(/\{\{|\{%|\{#/);
+  });
+});
+
+describe("the manager's own calls under the player", () => {
+  const sent = (raw: ReturnType<typeof vi.fn<typeof fetch>>) =>
+    raw.mock.calls.flatMap(([input]) => {
+      const url = new URL(href(input), ORIGIN);
+      return url.pathname === '/api/batch' ? url.searchParams.getAll('u') : [url.pathname];
+    });
+
+  it('go out with its scripts, once', async () => {
+    const { early, raw, fetch } = load({ path: '/player', profile: ADMIN, playerFirst: true });
+    expect(sent(raw)).toContain('/api/player/settings');
+    expect(sent(raw)).not.toContain('/api/setup/status');
+    expect(sent(raw)).not.toContain('/api/help/status');
+    early.startLater();
+    expect(sent(raw)).toContain('/api/setup/status');
+    expect(sent(raw)).toContain('/api/help/status');
+    const calls = raw.mock.calls.length;
+    early.startLater();
+    expect(raw.mock.calls.length).toBe(calls);
+    await fetch('/api/setup/status');
+    expect(raw.mock.calls.length).toBe(calls);
+  });
+
+  it('go out at once where its scripts do', () => {
+    const { raw } = load({ path: '/player', profile: ADMIN });
+    expect(sent(raw)).toEqual(expect.arrayContaining(['/api/setup/status', '/api/help/status']));
+  });
+
+  it("the slow rows' batch says so, and is its own request", () => {
+    const { raw } = load({ path: '/player', profile: ADMIN, playerFirst: true });
+    const batches = raw.mock.calls
+      .map(([input]) => new URL(href(input), ORIGIN))
+      .filter((url) => url.pathname === '/api/batch');
+    expect(batches.map((url) => url.searchParams.get('slow'))).toEqual([null, '1']);
+    expect(batches[1].searchParams.getAll('u')).toContain('/api/player/collections');
+    expect(batches[0].searchParams.getAll('u')).not.toContain('/api/player/collections');
+  });
+
+  it('answers that came later live as long as the first ones', () => {
+    vi.useFakeTimers();
+    const { early } = load({ path: '/player', profile: ADMIN, playerFirst: true });
+    vi.advanceTimersByTime(5000);
+    early.startLater();
+    vi.advanceTimersByTime(11_500);
+    const dropped = early.stats.unused.map((u) => u.url);
+    expect(dropped).toContain('/api/player/settings');
+    expect(dropped).not.toContain('/api/setup/status');
+    vi.advanceTimersByTime(5000);
+    expect(early.stats.unused.map((u) => u.url)).toContain('/api/setup/status');
   });
 });
 

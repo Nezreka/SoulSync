@@ -36,6 +36,7 @@ import {
   type SceneConditions,
   type SceneExtras,
 } from './weather-scene';
+import { whenPageReady } from './when-page-ready';
 
 export interface WeatherDailyRow {
   date: string;
@@ -1109,16 +1110,12 @@ function startClockTick(): void {
   }, msToNextMinute);
 }
 
-/** DOMContentLoaded entry; exported on window through the shell index. */
+/** the page's start; exported on window through the shell index. */
 export function initSidebarWeather(): void {
   if (listenerInstalled) return;
   listenerInstalled = true;
   const start = () => {
     void bootSidebarWeather();
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
-  }
+  whenPageReady(start);
 }

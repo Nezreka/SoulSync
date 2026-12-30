@@ -4051,10 +4051,4 @@ function npv2Init() {
     }
 }
 
-if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', npv2Init);
-    } else {
-        npv2Init();
-    }
-}
+if (typeof whenPageReady === 'function') whenPageReady(npv2Init);

@@ -143,7 +143,7 @@ from core.metadata.cache import get_metadata_cache
 from core.metadata import registry as metadata_registry
 from core.metadata import is_internal_image_host
 from core.metadata import normalize_image_url as fix_artist_image_url
-from core.webui import build_webui_vite_assets, should_serve_webui_spa
+from core.webui import build_webui_vite_assets, hold_manager_scripts, should_serve_webui_spa
 from core.webui.assets import serve_dev_files
 from core.metadata.registry import (
     clear_cached_metadata_client,
@@ -988,6 +988,9 @@ _sides.register("video", "preview thumbnails", lambda: _thumbs_job().start(), la
 # Plex PIN auth requests stored in memory for polling
 _plex_pin_requests = {}
 _plex_pin_requests_lock = threading.Lock()
+
+app.jinja_env.filters['manager_scripts'] = hold_manager_scripts
+
 
 @app.context_processor
 def inject_webui_assets():

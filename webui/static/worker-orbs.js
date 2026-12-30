@@ -1348,10 +1348,6 @@
         }
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', bootstrap);
-    } else {
-        setTimeout(bootstrap, 100);
-    }
+    whenPageReady(bootstrap);
 
 })();

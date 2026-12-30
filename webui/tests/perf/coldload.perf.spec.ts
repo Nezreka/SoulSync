@@ -165,12 +165,17 @@ test.beforeAll(async () => {
     }
     if (path === '/api/batch') {
       // api/early_batch.py: each url as its own GET, a line as each lands
+      // and only as many at a time as it has threads
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      const waiting = url.searchParams.getAll('u');
+      const threads = url.searchParams.get('slow') ? 3 : 6;
       await Promise.all(
-        url.searchParams.getAll('u').map(async (u) => {
-          await new Promise((r) => setTimeout(r, latency(u.split('?')[0])));
-          const answer = await answerGet(u, req.headers as Record<string, string>);
-          res.write(`${JSON.stringify({ url: u, ...answer })}\n`);
+        Array.from({ length: threads }, async () => {
+          for (let u = waiting.shift(); u !== undefined; u = waiting.shift()) {
+            await new Promise((r) => setTimeout(r, latency(u!.split('?')[0])));
+            const answer = await answerGet(u, req.headers as Record<string, string>);
+            res.write(`${JSON.stringify({ url: u, ...answer })}\n`);
+          }
         }),
       );
       res.end();

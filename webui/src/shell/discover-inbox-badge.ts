@@ -8,6 +8,7 @@
  */
 
 import { managerCovered, whenManagerIsBack } from './manager-rest';
+import { whenPageReady } from './when-page-ready';
 
 const BADGE_ID = 'discover-nav-badge';
 export const INBOX_BADGE_POLL_MS = 120_000;
@@ -37,6 +38,5 @@ export function startDiscoverInboxBadge(): void {
     setInterval(unlessCovered, INBOX_BADGE_POLL_MS);
     whenManagerIsBack(refreshDiscoverInboxBadge);
   };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else start();
+  whenPageReady(start);
 }

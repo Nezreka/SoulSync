@@ -817,8 +817,7 @@ window.refreshMusicRequestsBadge = refreshMusicRequestsBadge;
         setTimeout(refreshMusicRequestsBadge, 3000);
         setInterval(() => { if (!window.managerCovered?.()) refreshMusicRequestsBadge(); }, 60000);
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    whenPageReady(start);
     window.addEventListener('ss:webui-profile-context-changed', refreshMusicRequestsBadge);
 })();
 

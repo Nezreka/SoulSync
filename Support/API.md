@@ -299,12 +299,14 @@ A profile with fewer than five taste seeds (artists played at least twice, watch
 - `POST /api/discover/starter/picks` `{artists: [{name, deezer_id, image_url}]}`: keep them as this profile's picked artists and fetch their similar artists in the background (`build` reports progress). An empty list is a `400`.
 - While a profile is new and has no recommendations, `GET /api/discover/similar-artists` answers chart picks with `starter: true`, each with `explanation: {kind: "trending", seeds: [{name: "Deezer's Rock chart"}]}`, and the hero does the same. Recommendations from picked artists carry `explanation.kind: "picked"`.
 
-### The page shell's first calls (web UI route)
+### A page's first calls (web UI route)
 
-A cold page load asks for the shell's small status calls (sidebar badges, auth probes, worker status) in one request instead of thirty. The page starts it from `<head>` (`webui/static/early-data.js`), for a signed-in admin.
+A cold page load asks for its small first calls in one request instead of thirty: on the manager the sidebar badges, sign-in probes and worker status, on the player its settings, who you are and the rows of its home. The page starts it from `<head>` (`webui/static/early-data.js`).
 
-- `GET /api/batch?u=<url>&u=<url>...`: **admin only**. Answers `application/x-ndjson`, one line per url as soon as that url is ready: `{url, status, headers, body}`, where `body` is the url's own answer as text and `headers` its `content-type`, `cache-control`, `etag`, `last-modified` and `vary`. Each url runs as its own GET with your session, so it gets exactly the answer or refusal it would get on its own.
-- Only the shell's own urls run, exactly as the page writes them, query included (`SHELL_URLS` in `api/early_batch.py`), each once; any other url gets no line. A url that can't get one of the 6 shared worker threads, or isn't done after 3 s, is answered `{url, status: 0, skipped: true}`: ask for it directly.
+- `GET /api/batch?u=<url>&u=<url>...`: for any signed-in profile. Answers `application/x-ndjson`, one line per url as soon as that url is ready: `{url, status, headers, body}`, where `body` is the url's own answer as text and `headers` its `content-type`, `cache-control`, `etag`, `last-modified` and `vary`. Each url runs as its own GET with your session, so it gets exactly the answer or refusal it would get on its own.
+- Only the urls the page itself sends run, exactly as it writes them, query included, each once; any other url gets no line. The lists are in `api/early_batch.py`: `PLAYER_URLS` for everybody, `SHELL_URLS` for an admin. Six run at a time. A url that waited a second for its turn, or isn't done after 3 s, is answered `{url, status: 0, skipped: true}`: ask for it directly.
+- `slow=1`: the player's rows that can take seconds (`SLOW_URLS`), three at a time and with 12 s. Only those run then.
+- The answer is gzipped for a client that takes it, each line sent on its own, so you can read every answer the moment it's there.
 
 ### What this server can do (web UI route)
 

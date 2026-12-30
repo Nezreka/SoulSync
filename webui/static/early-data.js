@@ -46,6 +46,24 @@
         '/api/library/v2/artists': ['music.library'],
         // any one lets the catalog in
         '/api/player/video-catalog': ['movies.access|tv.access|anime.access'],
+        '/api/player/plugins': ['music.plugins'],
+        '/api/player/libraries': ['movies.access|tv.access|anime.access'],
+        '/api/player/guide/premieres': ['movies.access|tv.access|anime.access'],
+        '/api/player/collections': ['movies.access|tv.access|anime.access'],
+        '/api/player/discover-playlists': ['music.discover'],
+        '/api/library/v2/recent-albums': ['music.library'],
+        '/api/audiobooks/library': ['books.access'],
+        '/api/podcasts/watchlist': ['podcasts.access'],
+        '/api/video/prefs': ['movies.access|tv.access|anime.access'],
+        '/api/video/dashboard/continue-watching': ['movies.access|tv.access|anime.access'],
+        '/api/video/discover/list': ['movies.access|tv.access|anime.access'],
+        '/api/video/discover/morelike': ['movies.access|tv.access|anime.access'],
+    };
+
+    // a side that's off for the whole server has no page asking (#2783)
+    var SIDES = {
+        '/api/video': 'video', '/api/games': 'games',
+        '/api/audiobooks': 'audiobooks', '/api/podcasts': 'podcasts',
     };
 
     // posts that change nothing a page reads: the player's presence beat,
@@ -99,8 +117,8 @@
     // /api/batch (api/early_batch.py), each answer streamed back as it's
     // ready. a member's shell asks for a different set, so it's admins only.
     // /api/profiles/me/permissions is not here: its caller asks no-store.
-    // the server runs only these paths (SHELL_PATHS there): keep both lists
-    // in step (tests/test_early_batch.py checks).
+    // the server runs only what its own lists name (SHELL_URLS there): keep
+    // them in step (tests/test_early_batch.py checks).
     var SHELL = [
         '/api/auth/plex/available', '/api/auth/oidc/available', '/api/auth/guest/available',
         '/api/auth/proxy', '/api/profiles/me/features',
@@ -109,10 +127,38 @@
         '/api/requests/music/counts', '/api/issues/counts', '/api/library/v2/scopes',
         '/api/artist_bubbles/hydrate', '/api/search_bubbles/hydrate', '/api/discover_downloads/hydrate',
         '/api/notifications/history?limit=50',
-        '/api/video/scan/status', '/api/video/issues/counts', '/api/video/watchlist/counts',
-        '/api/video/wishlist/counts', '/api/video/youtube/channels', '/api/video/requests/options',
         '/api/video/overlays/apply/status', '/api/video/collections/sync/status',
         '/api/video/collections/posters/regenerate/status', '/api/video/bulk/status',
+    ];
+
+    // the movies & tv side's own badges. its scripts come later on every other
+    // page (on-demand.js), and ask for themselves then
+    var VIDEO = [
+        '/api/video/scan/status', '/api/video/issues/counts', '/api/video/watchlist/counts',
+        '/api/video/wishlist/counts', '/api/video/youtube/channels', '/api/video/requests/options',
+    ];
+
+    // the player's first second, for everybody: what each of its pages asks,
+    // and what home adds. thirty small calls held all six connections and the
+    // covers waited behind them. SLOW are the rows that can take seconds: a
+    // batch of their own, with more time, so nothing else waits for them
+    // (PLAYER_URLS and SLOW_URLS in api/early_batch.py)
+    var PLAYER = [
+        '/api/player/settings', '/api/player/setup', '/api/player/libraries', '/api/profiles',
+        '/api/player/plugins', '/api/player/social', '/api/player/presence', '/api/friends',
+        '/api/player/notifications?limit=50', '/api/player/guide/reminders', '/api/player/offline/settings',
+    ];
+    var PLAYER_HOME = [
+        '/api/player/watchlist', '/api/video/dashboard/continue-watching', '/api/library/v2/recent-albums?limit=50',
+        '/api/podcasts/watchlist', '/api/player/reviews/recent', '/api/video/prefs',
+        '/api/player/guide/premieres', '/api/player/commercials/config?guide=1', '/api/player/social/inbox',
+    ];
+    var PLAYER_SLOW = ['/api/games/player/catalog'];
+    var PLAYER_HOME_SLOW = [
+        '/api/player/discover-playlists', '/api/player/collections', '/api/audiobooks/library',
+        '/api/player/guide/favorites/now', '/api/video/discover/morelike',
+        '/api/video/discover/list?key=trending_movies_today&pages=1',
+        '/api/video/discover/list?key=popular_movies&pages=3',
     ];
 
     // the manager's own numbers. a load of /player opens the player over it,
@@ -177,10 +223,17 @@
         });
     }
 
+    function sideOff(path) {
+        var off = window.SOULSYNC_SIDES_OFF || [];
+        return Object.keys(SIDES).some(function (prefix) {
+            return under(path, prefix) && off.indexOf(SIDES[prefix]) !== -1;
+        });
+    }
+
     // true when profile-api-gate.js would refuse this GET for this profile,
     // or the route would (NEEDS)
     function refused(path, profile, rules) {
-        if (lacks(path, profile)) return true;
+        if (lacks(path, profile) || sideOff(path)) return true;
         var admin = isAdmin(profile);
         if (under(path, '/api/video')) {
             var s = profile.allowed_sides;
@@ -229,25 +282,55 @@
      *   path     app path (url base stripped), search: location.search
      *   profile  SOULSYNC_BOOT_PROFILE (null: signed out, locked, nobody picked)
      *   rules    SOULSYNC_PROFILE_GATE
-     * returns { each: urls asked one by one, batch: urls asked as one }
+     * returns
+     *   each   urls asked one by one
+     *   batch  urls asked as one
+     *   slow   the same, for the ones that can take seconds
+     *   later  what the manager's scripts ask for. the same three with
+     *          everything else, but on /player they come in after the player
      */
     function plan(path, search, profile, rules) {
-        var each = planEach(path, search, profile, rules);
-        var batch = [];
+        var todo = { each: [], batch: [], slow: [], later: { each: [], batch: [] } };
+        if (path.indexOf('/invite/') === 0) return todo;
+        var player = under(path, '/player');
+        var boot = planBoot(path, search, profile, rules);
+        var page = planPage(path, search, profile, rules);
+        var allowed = function (url) { return !refused(url.split('?')[0], profile, rules); };
+        var shell = [];
         // the batch is one request: it must not hold up the boot chain or
         // the page's slow ones, which go on their own
-        if (profile && isAdmin(profile) && each.length && path.indexOf('/invite/') !== 0) {
-            SHELL.forEach(function (url) {
-                if (under(path, '/player') && RESTING.indexOf(url) !== -1) return;
-                if (each.indexOf(url) === -1 && !refused(url.split('?')[0], profile, rules)) batch.push(url);
+        if (profile && isAdmin(profile)) {
+            shell = SHELL.concat(onVideoSide(path, search) ? VIDEO : []).filter(function (url) {
+                return !(player && RESTING.indexOf(url) !== -1) && boot.concat(page).indexOf(url) === -1 && allowed(url);
             });
         }
-        return { each: each, batch: batch };
+        if (!player || !profile) {
+            todo.each = boot.concat(page);
+            todo.batch = shell;
+            return todo;
+        }
+        // who you are and an admin's open reports are the player's own questions too
+        var ME = '/api/profiles/current';
+        var REPORTS = '/api/issues/counts';
+        todo.later = {
+            each: boot.filter(function (url) { return url !== ME; }),
+            batch: shell.filter(function (url) { return url !== REPORTS; }),
+        };
+        todo.each = [ME].concat(page);
+        if (pageAllowed('player', profile)) {
+            var home = /^\/player\/?$/.test(path);
+            todo.batch = PLAYER.concat(isAdmin(profile) ? [REPORTS] : [], home ? PLAYER_HOME : []).filter(allowed);
+            todo.slow = PLAYER_SLOW.concat(home ? PLAYER_HOME_SLOW : []).filter(allowed);
+        }
+        return todo;
     }
 
-    function planEach(path, search, profile, rules) {
+    function onVideoSide(path, search) {
+        return /^\/video-/.test(path) || new URLSearchParams(search || '').get('media') === 'video';
+    }
+
+    function planBoot(path, search, profile, rules) {
         var params = new URLSearchParams(search || '');
-        if (path.indexOf('/invite/') === 0) return [];
         var out = [];
         BOOT.forEach(function (url) {
             // init.js skips the setup check when ?setup=1 forces the wizard
@@ -258,15 +341,19 @@
         if (!under(path, '/player')) out.push('/status');
         // setCurrentProfile's appearance bootstrap (init.js), admins only
         if (isAdmin(profile)) out.push('/api/settings');
+        return out;
+    }
+
+    function planPage(path, search, profile, rules) {
+        if (!profile) return [];
+        var params = new URLSearchParams(search || '');
         var pageId = pageOf(path, profile);
-        if (!pageId || !pageAllowed(pageId, profile)) return out;
+        if (!pageId || !pageAllowed(pageId, profile)) return [];
         // / redirects to the home page with no query
         var query = path === '/' ? '' : String(search || '').replace(/^\?/, '');
-        var page = PAGES[pageId]({ params: params, search: query, profile: profile });
-        page.forEach(function (url) {
-            if (!refused(url.split('?')[0], profile, rules) && out.indexOf(url) === -1) out.push(url);
+        return PAGES[pageId]({ params: params, search: query, profile: profile }).filter(function (url) {
+            return !refused(url.split('?')[0], profile, rules);
         });
-        return out;
     }
 
     // ---- the store ----
@@ -433,14 +520,15 @@
             stats.started.push(key);
         });
         setTimeout(function () {
-            dropAll('expired');
+            var old = Date.now() - TTL_MS;
+            entries.forEach(function (entry, key) { if (entry.t <= old) drop(key, 'expired'); });
         }, TTL_MS + 1000);
     }
 
     // one /api/batch request; each url's entry settles when its line lands
     // (or with nothing, and its caller asks for itself, when the stream ends
     // without it)
-    function startBatch(urls) {
+    function startBatch(urls, slow) {
         var waiting = new Map();
         urls.forEach(function (url) {
             var key = keyOf(url);
@@ -467,7 +555,7 @@
             settle(responseOf(row));
         };
         var query = Array.from(waiting.keys()).map(function (k) { return 'u=' + encodeURIComponent(k); }).join('&');
-        inner.call(window, '/api/batch?' + query, { credentials: 'same-origin' }).then(function (res) {
+        inner.call(window, '/api/batch?' + (slow ? 'slow=1&' : '') + query, { credentials: 'same-origin' }).then(function (res) {
             if (!res.ok) return settleRest();
             if (!res.body || !res.body.getReader || typeof TextDecoder === 'undefined') {
                 return res.text().then(function (text) { text.split('\n').forEach(onLine); settleRest(); });
@@ -515,6 +603,8 @@
         plan: plan, keyOf: keyOf, stats: stats, start: start, startBatch: startBatch,
         // answers still kept (not yet asked for, dropped or expired)
         pending: function () { return entries.size; },
+        // the manager's scripts are on their way (page-ready.js)
+        startLater: function () { },
     };
 
     try {
@@ -522,6 +612,15 @@
         var todo = plan(path, location.search, window.SOULSYNC_BOOT_PROFILE || null, window.SOULSYNC_PROFILE_GATE || null);
         start(todo.each);
         startBatch(todo.batch);
+        startBatch(todo.slow, true);
+        var once = function () {
+            var later = todo.later;
+            todo.later = { each: [], batch: [] };
+            start(later.each);
+            startBatch(later.batch);
+        };
+        if (window.SOULSYNC_PLAYER_FIRST === true) window.SoulSyncEarlyData.startLater = once;
+        else once();
     } catch (e) {
         // the page asks for everything itself, as before
     }
