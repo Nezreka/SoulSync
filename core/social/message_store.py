@@ -83,7 +83,8 @@ class Store:
         now = time.time() if now is None else now
         here = {}
         for raw in friends:
-            card = raw.get("profile") if isinstance(raw.get("profile"), dict) else raw
+            inner = raw.get("profile")
+            card = inner if isinstance(inner, dict) else raw
             peer = str(card.get("profile_id") or card.get("id") or "")
             if peer:
                 here[peer] = card
@@ -232,7 +233,7 @@ class Store:
 
     def friends(self, profile_id: int) -> List[Dict[str, Any]]:
         with self._conn() as conn:
-            return [_peer(r) for r in conn.execute(
+            return [_known(r) for r in conn.execute(
                 "SELECT * FROM social_message_peers WHERE profile_id = ? AND friend = 1 "
                 "ORDER BY LOWER(display_name), peer_id", (int(profile_id),))]
 
@@ -336,8 +337,10 @@ class _Open:
 
 
 def _peer(row: Any) -> Optional[Dict[str, Any]]:
-    if row is None:
-        return None
+    return None if row is None else _known(row)
+
+
+def _known(row: Any) -> Dict[str, Any]:
     out = dict(row)
     out["friend"] = bool(out["friend"])
     out["old_keys"] = _keys(out["old_keys"])

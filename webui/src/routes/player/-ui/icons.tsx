@@ -403,6 +403,14 @@ export const SendIcon = () => (
   </Icon>
 );
 
+/** write to a friend: a speech bubble with two lines */
+export const MessageIcon = () => (
+  <Icon>
+    <path d="M20.5 14.5a2 2 0 0 1-2 2H8l-4.5 4v-15a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z" />
+    <path d="M8 8.2h8M8 11.8h5" />
+  </Icon>
+);
+
 /** react: a smile with a plus */
 export const ReactIcon = () => (
   <Icon>

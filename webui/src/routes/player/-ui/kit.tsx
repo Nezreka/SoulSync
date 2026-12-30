@@ -1031,7 +1031,8 @@ export function Tabs<T extends string>({
   label,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  /** ``count``: something new in there */
+  options: { value: T; label: string; count?: number }[];
   onChange: (value: T) => void;
   label: string;
 }) {
@@ -1058,6 +1059,11 @@ export function Tabs<T extends string>({
           data-nav
         >
           {option.label}
+          {option.count ? (
+            <span className={`${s.navBadge} ${s.tabBadge}`} aria-label={`${option.count} new`}>
+              {option.count > 99 ? '99+' : option.count}
+            </span>
+          ) : null}
         </button>
       ))}
     </div>

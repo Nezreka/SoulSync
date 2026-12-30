@@ -92,6 +92,8 @@ export interface FriendCard extends PublicCard {
   presence: SocialPresence | null;
   taste_match: number | null;
   stats_snapshot: StatsSnapshot | null;
+  /** they have messages on */
+  enc_public_key?: string | null;
 }
 
 export interface PendingCard {

@@ -35,7 +35,7 @@ import {
   useFollow,
 } from './-profile-parts';
 import p from './-profile.module.css';
-import { freshPresence, SocialAvatar } from './-social-ui';
+import { freshPresence, SocialAvatar, useCanWrite } from './-social-ui';
 import {
   createBlend,
   requestFriend,
@@ -45,6 +45,22 @@ import {
 } from './-social.api';
 import s from './-social.module.css';
 import { YouAndEverybody } from './-you-and-everybody';
+
+function MessageButton({ profileId, handle }: { profileId: number; handle: string }) {
+  const friend = useQuery(socialOverviewQuery(profileId)).data?.friends.find(
+    (f) => f.handle === handle,
+  );
+  if (!useCanWrite(friend)) return null;
+  return (
+    <PlayerLink
+      href={`/player/social/messages/${encodeURIComponent(handle)}`}
+      className={`${k.btn} ${p.quiet}`}
+      data-nav
+    >
+      Message
+    </PlayerLink>
+  );
+}
 
 function FriendButton({ profileId, handle }: { profileId: number; handle: string }) {
   const qc = useQueryClient();
@@ -351,6 +367,7 @@ export function ProfilePage({ profileId, handle }: { profileId: number; handle: 
                   Open the blend
                 </PlayerLink>
               ) : null}
+              {own ? null : <MessageButton profileId={profileId} handle={profile.handle} />}
               {own ? null : <FriendButton profileId={profileId} handle={profile.handle} />}
             </span>
           </div>
