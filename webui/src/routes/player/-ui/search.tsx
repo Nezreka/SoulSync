@@ -28,7 +28,7 @@ import {
   studioCollectionChannels,
   type Channel,
 } from '../-lib/channels';
-import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from '../-lib/images';
+import { albumArtwork, libraryThumb, posterSet, remoteImage, youtubeThumb } from '../-lib/images';
 import {
   formatLinkMatchBadge,
   isMusicLinkInput,
@@ -43,7 +43,7 @@ import { songItems, youtubeItems } from '../-lib/play-items';
 import { playlistItems, songPlays } from '../-lib/playlists';
 import {
   asRow,
-  pluginHref,
+  pluginItemHref,
   type PluginItem,
   pluginSearchQuery,
   type PluginSection,
@@ -181,13 +181,27 @@ function pluginHit(
     ...base,
     title: item.title,
     sub: item.subtitle || undefined,
-    art: remoteImage(item.image) ?? (item.kind === 'album' ? albumArtwork(item.id) : null),
+    art:
+      remoteImage(item.image) ??
+      (item.kind === 'album'
+        ? albumArtwork(item.id)
+        : item.kind === 'movie' || item.kind === 'show'
+          ? posterSet(item.kind, item.id).src
+          : null),
   };
   switch (item.kind) {
     case 'text':
       return null;
-    case 'page':
-      return { ...row, href: pluginHref(section.plugin, item.page) };
+    case 'set': {
+      const queue = playlistItems(
+        { id: 0, name: item.title, songs: item.songs.map(asRow) },
+        '/player',
+        plays,
+      );
+      return queue.length ? { ...row, href: '/player', onSelect: () => playItems(queue, 0) } : null;
+    }
+    case 'link':
+      return { ...row, href: '/player/music', onSelect: () => openAddByLink(item.url) };
     case 'url':
       return {
         ...row,
@@ -201,7 +215,7 @@ function pluginHit(
         onSelect: () => pressPlugin(section.plugin, item, { about: item.about }),
       };
     default:
-      return { ...row, href: `/player/music/${item.kind}/${item.id}` };
+      return { ...row, href: pluginItemHref(item, section.plugin) ?? '/player' };
   }
 }
 

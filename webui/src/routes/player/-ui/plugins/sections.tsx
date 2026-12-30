@@ -28,6 +28,7 @@ import {
   pluginGroupsQuery,
   pluginHref,
   type PluginItem,
+  pluginItemHref,
   type PluginPlace,
   pluginRowsQuery,
   type PluginSection,
@@ -47,26 +48,6 @@ import s from './plugins.module.css';
 
 type SetItem = Extract<PluginItem, { kind: 'set' }>;
 const isSong = (item: PluginItem): item is SongItem => item.kind === 'song';
-
-/** where an item of ours opens. an action has no address */
-function hrefOf(item: PluginItem, plugin: string): string | undefined {
-  switch (item.kind) {
-    case 'album':
-    case 'artist':
-    case 'playlist':
-      return `/player/music/${item.kind}/${item.id}`;
-    case 'movie':
-      return `/player/movies/${item.id}`;
-    case 'show':
-      return `/player/tv/${item.id}`;
-    case 'episode':
-      return `/player/tv/${item.show_id}/episode/${item.id}`;
-    case 'page':
-      return pluginHref(plugin, item.page);
-    default:
-      return undefined;
-  }
-}
 
 /** a movie, show or episode looks the way it does on its own page */
 function videoCard(item: PluginItem): Partial<RailCard> | null {
@@ -175,7 +156,7 @@ function Cards({ section, back }: { section: PluginSection; back: string }) {
             remoteImage(item.image) ??
             (item.kind === 'album' ? albumArtwork(item.id) : null) ??
             null,
-          href: hrefOf(item, section.plugin),
+          href: pluginItemHref(item, section.plugin),
           shape: 'square',
           ...videoCard(item),
         };
@@ -281,7 +262,7 @@ function Line({ item, plugin }: { item: Other; plugin: string }) {
         {inside}
       </a>
     );
-  const href = hrefOf(item, plugin);
+  const href = pluginItemHref(item, plugin);
   return href ? (
     <PlayerLink href={href} className={s.row} data-nav>
       {inside}
