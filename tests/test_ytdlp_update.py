@@ -279,8 +279,8 @@ def test_the_tile_renders_on_both_sides():
     parked = parked[:parked.index("</div>")]
     assert '<MoreSourcePanels {...props} part="youtube" />' in parked
     assert "data-video-only" not in home and "data-music-only" not in home
-    nav = (tabs / "nav.ts").read_text(encoding="utf-8")
-    assert "{ key: 'sources', label: 'Sources' }," in nav
+    from tests.source_i18n import read_react
+    assert "{ key: 'sources', label: 'Sources' }," in read_react(tabs / "nav.ts")
     assert '<Panel id="youtube-settings-container"' in _youtube(), (
         "no longer inside the YouTube panel - which is the whole reason it moved"
     )

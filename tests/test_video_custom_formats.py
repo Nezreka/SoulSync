@@ -161,5 +161,7 @@ def test_settings_ui_has_the_formats_editor():
 
 def test_settings_ui_labels_every_quality_tier():
     import core.video.quality_profile as qp
+    from tests.source_i18n import react
+    quality = react(_QUALITY)
     for key in qp.TIERS:
-        assert ("'%s':" % key in _QUALITY) or ("  %s:" % key in _QUALITY)
+        assert ("'%s': '" % key in quality) or (" %s: '" % key in quality), key
