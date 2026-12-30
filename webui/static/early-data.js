@@ -115,6 +115,11 @@
         '/api/video/collections/posters/regenerate/status', '/api/video/bulk/status',
     ];
 
+    // the manager's own numbers. a load of /player opens the player over it,
+    // and it rests under there (src/shell/manager-rest.ts): it asks for these
+    // when the player closes, not before
+    var RESTING = ['/status', '/api/repair/status', '/api/watchlist/count'];
+
     function hasRememberedIndex(profileId) {
         try {
             var raw = localStorage.getItem('soulsync:library-index:' + (profileId || 0));
@@ -233,6 +238,7 @@
         // the page's slow ones, which go on their own
         if (profile && isAdmin(profile) && each.length && path.indexOf('/invite/') !== 0) {
             SHELL.forEach(function (url) {
+                if (under(path, '/player') && RESTING.indexOf(url) !== -1) return;
                 if (each.indexOf(url) === -1 && !refused(url.split('?')[0], profile, rules)) batch.push(url);
             });
         }
@@ -249,7 +255,7 @@
             if (profile || !heldWithoutProfile(url, rules)) out.push(url);
         });
         if (!profile) return out;
-        out.push('/status');
+        if (!under(path, '/player')) out.push('/status');
         // setCurrentProfile's appearance bootstrap (init.js), admins only
         if (isAdmin(profile)) out.push('/api/settings');
         var pageId = pageOf(path, profile);

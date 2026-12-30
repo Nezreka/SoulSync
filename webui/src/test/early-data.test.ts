@@ -274,6 +274,19 @@ describe('what a load starts', () => {
     ).toContain('/api/player/home-layout?device=d-0123456789abcdef');
   });
 
+  it("a load of the player leaves out the manager's own numbers: it rests under there", () => {
+    const resting = ['/status', '/api/repair/status', '/api/watchlist/count'];
+    const asked = (path: string) => {
+      const { each, batch } = planFor(path, ADMIN);
+      return [...each, ...batch];
+    };
+    expect(asked('/dashboard')).toEqual(expect.arrayContaining(resting));
+    for (const path of ['/player', '/player/']) {
+      expect(asked(path).filter((url) => resting.includes(url))).toEqual([]);
+      expect(asked(path)).toContain('/api/player/video-catalog');
+    }
+  });
+
   it('the video dashboard, an invite link and a forced wizard skip what they never ask', () => {
     expect(planFor('/dashboard', ADMIN, '?media=video').each).not.toContain(
       '/api/discover/personalized/popular-picks',
