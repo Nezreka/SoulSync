@@ -610,3 +610,80 @@ def test_the_pick_says_what_stays_behind(lib, monkeypatch):
     assert d["left"] == {"server": "plex", "movies": 5, "shows": 3} and "moved" not in d
     # nothing is said when it is picked again, or nothing was there
     assert "left" not in c.post("/api/video/server", json={"server": "jellyfin"}).get_json()
+
+
+# ── both hear about new and deleted files (#3177) ───────────────────────────
+
+class Told:
+    def __init__(self, name, *, fails=False, has=False):
+        self.server_name, self.fails, self.has, self.told = name, fails, has, []
+
+    def refresh_sections(self, media_type="all"):
+        if self.fails:
+            raise RuntimeError("down")
+        self.told.append(media_type)
+        return {"ok": True, "sections": 1}
+
+    def has_item(self, media_type, item):
+        return self.has
+
+
+@pytest.fixture()
+def both(lib, monkeypatch):
+    db, _plex, _jelly = lib
+    from core.video import sources
+    plex, jelly = Told("plex"), Told("jellyfin")
+    monkeypatch.setattr(sources, "_vdb", lambda _db=None: db)
+    monkeypatch.setattr(sources, "get_active_video_source", lambda **_k: plex)
+    monkeypatch.setattr(sources, "source_for_server", lambda name: {"jellyfin": jelly}.get(name))
+    monkeypatch.setattr(sources, "_aside", lambda job: job())
+    return db, plex, jelly
+
+
+def test_a_refresh_reaches_the_linked_server_too(both, monkeypatch):
+    from core.video import sources
+    db, plex, jelly = both
+    assert sources.refresh_video_server_sections("tv") == {"ok": True, "sections": 1, "linked": "jellyfin"}
+    assert plex.told == ["show"] and jelly.told == ["show"]
+    # trouble on one side is that side's own
+    jelly.fails = True
+    assert sources.refresh_video_server_sections("movie")["ok"] is True and plex.told[-1] == "movie"
+    jelly.fails, plex.fails = False, True
+    said = sources.refresh_video_server_sections("movie")
+    assert said["ok"] is False and said["error"] == "down" and jelly.told[-1] == "movie"
+    monkeypatch.setattr(sources, "source_for_server", lambda name: None)      # can't be reached
+    plex.fails = False
+    assert sources.refresh_video_server_sections("movie")["ok"] is True
+
+
+def test_only_the_video_server_is_told_when_nothing_is_linked(both, monkeypatch):
+    from core.video import sources
+    db, plex, jelly = both
+    db.set_setting(sl.SETTING, "0")
+    assert sources.refresh_video_server_sections("all") == {"ok": True, "sections": 1}
+    db.set_setting(sl.SETTING, "1")
+    monkeypatch.setattr("core.video.sources.configured_video_servers", lambda _db=None: ["plex"])
+    assert sources.refresh_video_server_sections("all") == {"ok": True, "sections": 1}
+    assert jelly.told == []
+
+
+@pytest.mark.parametrize("has", [True, False])
+def test_a_download_the_video_server_has_is_still_news_to_the_other(both, has):
+    """the scan after a download is skipped once the video server has the file: the
+    linked one was never asked then"""
+    from core.automation.handlers.video_scan_library import _default_linked_refresh, auto_video_scan_server
+    db, plex, jelly = both
+    jelly.has = has
+    lines = []
+
+    class Deps:
+        def update_progress(self, _id, **kw):
+            lines.append(kw.get("log_line") or "")
+    refreshed = []
+    auto_video_scan_server(
+        {"media_type": "show"}, Deps(), sleep=lambda _s: None, emit=lambda *_a: None,
+        server_refresh=lambda mt=None: refreshed.append(mt) or {"ok": True},
+        latest_completed=lambda _t: {"title": "Silo", "season_number": 1, "episode_number": 1},
+        server_has_item=lambda _t, _i: True, linked_refresh=_default_linked_refresh)
+    assert refreshed == [] and jelly.told == ([] if has else ["show"])
+    assert any("Jellyfin looks for it too" in x for x in lines)
