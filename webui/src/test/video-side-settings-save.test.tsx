@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from '@/features/settings/settings-page';
 import { createSettingsStore } from '@/features/settings/settings-store';
 import { saveSettings } from '@/features/settings/shell';
+import { videoKeys } from '@/features/settings/tabs/video-keys';
 
 /**
  * The Settings page is shared, so on the video side it shows every music field
@@ -22,7 +23,7 @@ import { saveSettings } from '@/features/settings/shell';
 
 /** the page's save button (settings-page.tsx, SETTINGS_PORT.md step V4c),
  *  clicked on one side; what it posted */
-async function click(side: 'music' | 'video') {
+async function click(side: 'music' | 'video', edit?: () => void) {
   document.body.setAttribute('data-side', side);
   const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}'));
   vi.stubGlobal('fetch', fetcher);
@@ -31,30 +32,38 @@ async function click(side: 'music' | 'video') {
   // the button calls the shell bundle's save on window (src/shell/index.ts)
   w.saveSettings = saveSettings;
   render(<SettingsPage tabs={{}} />);
+  edit?.();
   const button = document.getElementById('save-settings');
   expect(button, 'the Save Settings button is gone').not.toBeNull();
   const event = new MouseEvent('click', { bubbles: true, cancelable: true });
   button!.dispatchEvent(event);
   await new Promise((r) => setTimeout(r, 20));
-  const posts = fetcher.mock.calls
-    .filter(([, init]) => init?.method === 'POST')
-    .map(([url]) => url);
+  const sent = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
+  const posts = sent.map(([url]) => url);
   cleanup();
   vi.unstubAllGlobals();
   delete w.SoulSyncSettings;
   delete w.saveSettings;
-  return { posts, event };
+  return { posts, sent, event };
 }
 
 describe('the Save Settings button on the video side', () => {
+  afterEach(() => videoKeys.reset());
+
   it('lets the music save run too; the video settings save themselves', async () => {
-    const { posts, event } = await click('video');
+    const { posts, sent, event } = await click('video', () => videoKeys.type('omdb', 'a1b2'));
     expect(event.defaultPrevented).toBe(false);
     // the page's own save, which every shared and System field goes through
     expect(posts.filter((u) => u === '/api/settings')).toHaveLength(1);
     // and the video sections' own (each adds its save to the same capture-phase
-    // click, video-shown.ts; their tests press it too)
-    expect(posts.some((u) => u.startsWith('/api/video/'))).toBe(true);
+    // click, video-shown.ts; their tests press it too): what was changed, no more
+    const video = sent.filter(([u]) => u.startsWith('/api/video/'));
+    expect(video.map(([, init]) => init?.body)).toEqual([JSON.stringify({ omdb_api_key: 'a1b2' })]);
+  });
+
+  it('sends no video setting nobody changed: it could clear a saved one (#3173)', async () => {
+    const { posts } = await click('video');
+    expect(posts).toEqual(['/api/settings']);
   });
 
   it('leaves the music side alone', async () => {
