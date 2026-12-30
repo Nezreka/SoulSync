@@ -65,7 +65,7 @@
 - **a public spotify or apple music playlist link** pasted into the search works without a login.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
 - **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
-- **a playlist can stay out of your library (#3121).** turn on keep out of the library in its settings, or keep a mix from discover that way. what it downloads plays from the playlist, in the player and in music apps, and stands in no artist, album or song list. like a song or press add to library and it comes in like any download. one that left the playlist is deleted a day later. plex, jellyfin and navidrome don't see them.
+- **a playlist can stay out of your library (#3121).** turn on keep out of the library in its settings, or keep a mix from discover that way. its downloads play from the playlist, in the player and in music apps, and stand in no artist, album or song list. like a song or press add to library and it comes in like any download. one that left the playlist is deleted a day later. plex, jellyfin and navidrome don't see them.
 - **watch an endless song.** a ring shows every place it can jump to, and lights up as it goes round.
 - **open in picard** from an album or a song, for admins.
 - setlists need a free setlist.fm key. an admin adds it once in settings > connections > concerts.
@@ -82,7 +82,7 @@
 
 ## friends (#3133, #3121)
 
-- **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). their artists, albums and songs that you don't have stand between yours with their name on them, in the lists, search, shuffle, playlists and in music apps. they play from their server, nothing is copied, and your own copy always comes first.
+- **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). what you don't have stands between yours with their name on it, in the lists, search, shuffle, playlists and in music apps. they play from their server, nothing is copied, and your own copy always comes first.
 - **your friend still decides.** their server checks every song, and their music never goes on to your other friends. untick it and it's gone from your lists.
 - **metasync starts with one command.** `docker compose --profile metasync up -d` with our compose file, and the dashboard's setup card offers to connect it once it runs.
 - **friends on other servers.** make a profile in the player, swap friend codes, and see what they're playing. your page has a banner, what you play now, your top artists, songs and albums, how close your tastes are, and six looks to pick from with your own accent colour. view public profile shows you what they get. it needs metasync 0.4.0, and the look reaches other servers with the version after that. everybody in your house with a profile is there without it.
@@ -134,7 +134,7 @@
 
 ## every change is written down, and can be taken back (thanks @nick2000713, #3056, #3090, #3166)
 
-- **a history of your metadata.** what a title, year, length or id was before, who changed it and from which source. undo is in the history of a song, album or artist, and for a whole run. nothing goes in without a trace anymore, whatever part of soulsync writes it. undoing a run twice no longer takes a value you typed in since.
+- **a history of your metadata.** what a title, year, length or id was before, who changed it and from which source. undo is in the history of a song, album or artist, and for a whole run. nothing goes in without a trace, whatever part of soulsync writes it. undoing a run twice no longer takes a value you typed in since.
 - **a source can't turn a song into its remix.** the scheduled re-tag gave songs the title and length of the artist's own remix or live take. the recording on your disk decides now, a source may spell a title another way but never give it another name, and an album's year doesn't move to a later one.
 - **metadata check** finds what went wrong that way before and puts it right.
 - **the metadata gap filler asks for your recording (#3166).** it took the first hit on musicbrainz, and of 58 ids it wanted to fill in 23 were a live take, a remix or another song. it goes by isrc, singer and length now, only fills what is empty, and closes the wrong findings you already have.
@@ -149,10 +149,10 @@
 
 - **a game keeps its own speed (#3128).** whatever else the server was asked for used to push an emulated game a frame ahead: in a test with busy menus a 60 fps game ran at 180. now it's 60. a quick tap between two frames counts, and a dualsense on bluetooth sends its buttons the moment they're pressed.
 - **weak networks (#3127).** a pc's stream steps down when the delay grows, not only once pictures get lost, and a game's picture comes back up as soon as a slow guest has left. what a network carries is remembered for each screen, home and away apart, and a clean minute earns a try a quarter higher the next time.
-- **a longer way isn't a slow line (#3143).** when the network takes another route the picture keeps its quality, and a line that really is slower is noticed after four seconds. on a bad connection the last two presses travel along with every new one, so a lost tap still counts. a picture that froze while the stream runs on is asked for again, and the stream is made again when that doesn't help.
+- **a longer way isn't a slow line (#3143).** when the network takes another route the picture keeps its quality, and a line that really is slower is noticed after four seconds. on a bad connection the last two presses travel with every new one, so a lost tap still counts. a picture that froze while the stream runs on is asked for again, and the stream is made again when that doesn't help.
 - **playstation (#3127, #3128).** the console hears about lost packets again, and its pictures arrive evenly spaced.
 - **somebody watching on a slow line** no longer holds the game up for the player (#3127), and has the picture up to two seconds sooner (#3143).
-- **playing together on slow lines (#3164).** every guest gets the picture at their own pace, so one that falls behind can't make the others wait. somebody joining no longer holds the live picture up, and a picture that stops is only asked for again when the host says it's still sending.
+- **playing together on slow lines (#3164).** every guest gets the picture at their own pace, so a slow one can't make the others wait. somebody joining no longer holds the live picture up, and a picture that stops is only asked for again when the host says it's still sending.
 - **f9** also says whether the stream runs direct or over a relay, how even the pictures come, and how many were dropped (#3127).
 - **how long a press takes until you see it** is measured from your press to the first picture that has it, and f9 shows how many pictures reach your screen next to how many your browser drew. somebody joining halfway gets at most six pictures of the past before the live one (#3170).
 
@@ -407,11 +407,12 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **a song that has to be converted** starts in seconds on a busy drive, one took 33 (real).
 - **a film that can play as it is** is no longer converted after three minutes or a skip, so the server does next to nothing for it.
 - **a converted show has its next three minutes ready.** a roku waited 4 to 13 seconds for them, up to 32 (real).
+- **resume and skip** on a network drive: up to 6 seconds less. four minutes of the film were read to find the spot.
 - **a film with picture subtitles** doesn't start its converter twice.
 - **two devices on one song** look at the file once, and a full cache makes room 15 times faster (#3084).
-- **a stream nobody watches anymore** is closed right away, and slow shares can't pile up read ahead (#3094).
+- **a stream nobody watches** is closed right away, and slow shares can't pile up read ahead (#3094).
 - **a slow or metered connection** can get a song in a smaller size, made once and kept.
-- **sleeping drives start when you open a movie or show**, not when you press play. an external drive that had gone to sleep made play wait 13 to 19 seconds. it can be switched off in the player's settings, under converting.
+- **sleeping drives start when you open a movie or show**, not when you press play. one that had gone to sleep made play wait 13 to 19 seconds. switch it off in the player's settings, under converting.
 - **your graphics card keeps decoding.** one broken file or one interrupted film and every film of that kind was decoded on the processor from then on, for good. the card gets a small test now before that counts, and old marks are checked once after the update.
 
 **library updates and scans**

@@ -307,7 +307,9 @@ def keyframes_between(ffprobe: str, source: str, a: float, b: float) -> Optional
                 if lo <= a and hi >= b:
                     return [k for k in cached_keys if a - 0.001 <= k <= b]
     win_lo = max(0.0, a - 1.0)
-    win_hi = max(b, a + 180.0)
+    # as far as copy_ok looks and no further: three minutes were read here, half
+    # a second more on a network drive for every start and every skip
+    win_hi = max(b, a + (COPY_LOOKAHEAD_SEGMENTS + 1) * SEGMENT_SECONDS)
     cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags",
            "-of", "csv=p=0", "-read_intervals", f"{win_lo:.3f}%{win_hi:.3f}", source]
     try:
