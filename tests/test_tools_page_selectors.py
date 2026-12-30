@@ -517,8 +517,9 @@ def test_repair_status_handler_keeps_the_orb_and_leaves_reacts_nodes() -> None:
     ):
         assert gone not in body, f"'{gone}' is React-owned; the vanilla writer is back"
     enrichment = (WEBUI / "static" / "enrichment.js").read_text(encoding="utf-8")
-    assert enrichment.count("setInterval(updateRepairStatus, 5000)") == 2, (
-        "the app-wide repair fallback poll (both readyState arms) is gone — "
+    assert ("whenPageReady(() => {\n    updateRepairStatus();\n    setInterval(updateRepairStatus, 5000);\n});"
+            in enrichment), (
+        "the app-wide repair fallback poll is gone, or waits for something: "
         "socketless clients lose live repair state on the dashboard AND tools"
     )
 
