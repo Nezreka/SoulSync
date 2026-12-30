@@ -119,8 +119,8 @@ export function MoveHistory({ stamp, undo }: { stamp: number; undo: (ids: number
 export function MovedBefore() {
   const job = useMoveJob();
   const [stamp, setStamp] = useState(0);
-  const { running, results } = job;
-  const what = job.status?.what;
+  const { running, results, status } = job;
+  const what = status?.what;
   const was = useRef(false);
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -132,10 +132,10 @@ export function MovedBefore() {
     }
     was.current = running;
   }, [running, what]);
-  if (running && what === 'undo')
+  if (running && status?.what === 'undo')
     return (
       <p className={s.box} role="status">
-        Putting back… {job.status.done} of {job.status.total}
+        Putting back… {status.done} of {status.total}
       </p>
     );
   return (

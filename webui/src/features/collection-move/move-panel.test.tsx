@@ -177,7 +177,7 @@ it('moves what was chosen the way that was chosen, says how it went, and puts it
   expect(after.mock.lastCall![0].map((c) => c.server_id)).toEqual(['1']);
   expect(changed).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Undo it' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Put it back' }));
   expect(await screen.findByText(/1 collection put back as it was/)).toBeTruthy();
   expect(posts[2]).toEqual(['/undo', { ids: [7] }]);
   expect(screen.getByText(/1 title in it left your library since/)).toBeTruthy();

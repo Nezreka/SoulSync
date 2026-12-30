@@ -1620,19 +1620,21 @@ Smart collections and empty ones (headings) are left alone. What a collection wa
 
 ## Reviewing a Kometa setup
 
-**More, Review Kometa configuration** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
+**More, Review Kometa configuration** goes from Kometa's files to SoulSync in five steps. The bar at the top shows where you are and what each step still has open. Every step says whether it only reads or can change Plex, and you can go back and forth without losing anything.
 
-**What's in it** shows which collections SoulSync can follow whole, which would lose settings, which only Kometa can run (open one to see why), and which to check because a template decides what they're made of. **Plex's own** are smart collections and headings: they go on without Kometa. Templates are filled in the way Kometa does it, and the packs Kometa ships are opened up: universes, charts, franchises, streaming, seasonal and *based on* show their collections with your own settings applied (left out, renamed, region, limits).
+1. **Files** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
+2. **What's in it** shows which collections SoulSync can follow whole, which would lose settings, which only Kometa can run (open one to see why), and which to check because a template decides what they're made of. **Plex's own** are smart collections and headings: they go on without Kometa. Templates are filled in the way Kometa does it, and the packs Kometa ships are opened up: universes, charts, franchises, streaming, seasonal and *based on* show their collections with your own settings applied (left out, renamed, region, limits).
+3. **Match with Plex** puts each one beside the Plex collection with the same title: in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: say yes to all of them at once, or open a row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing.
 
-**Compare with Plex** sorts the collections into in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: open the row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing. Up to here it's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
+Up to here it's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
 
 ### Moving from Kometa to SoulSync
 
-**Move to SoulSync** hands the collections that are in Plex already over to SoulSync, one by one or all at once. They stay the same collections: nothing is made twice and nothing is deleted. It works like **Keep collections up to date** above, with the plan first, and an undo. Each one follows the list or rules from your Kometa files, and where those say nothing SoulSync has, SoulSync looks at what's in the collection.
+The last two steps hand the collections that are in Plex already over to SoulSync, one by one or all at once. They stay the same collections: nothing is made twice and nothing is deleted. It works like **Keep collections up to date** above, with the plan first, and a way back. Each one follows the list or rules from your Kometa files, and where those say nothing SoulSync has, SoulSync looks at what's in the collection.
 
-1. Press **Compare with Plex** and confirm the titles that come from a template.
-2. Press **Check**, look at the plan, choose and press **Move**.
-3. Do what it says under **Now take them out of Kometa**: which definitions to delete from your own files, and the lines to paste for Kometa's packs. Until then both of them change the same collections.
+**Choose and move**, step 4: press **Check** to see what would change, which changes nothing. Then choose and press **Move**.
+
+**What's left**, step 5, shows how many have moved, which still need Kometa, and what to take out of Kometa's files: which definitions to delete from your own, and the lines to paste for Kometa's packs. Until that's done both of them change the same collections. **Moved before** puts any of them back to what it was.
 
 If your configuration has Kometa delete collections it has no definition for (\`delete_collections\`), it warns you to turn that off first.
 
