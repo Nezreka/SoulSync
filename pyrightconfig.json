@@ -1,0 +1,15 @@
+{
+  "include": [
+    "core/hear",
+    "core/matching",
+    "core/plugins",
+    "core/search",
+    "core/social",
+    "core/stats",
+    "core/streaming"
+  ],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic",
+  "reportMissingImports": false,
+  "reportMissingModuleSource": false
+}

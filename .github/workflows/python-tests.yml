@@ -37,6 +37,13 @@ jobs:
       - name: Lint with ruff
         run: python -m ruff check --output-format=github .
 
+      - name: Every import finds what it asks for
+        run: python scripts/check_imports.py
+
+      # the core packages in pyrightconfig.json. one that is clean joins the list
+      - name: Check types with pyright
+        run: npx --yes pyright@1.1.414
+
       - name: Build app
         run: python -m compileall -q api core database services scripts web_server.py wsgi.py beatport_unified_scraper.py
 

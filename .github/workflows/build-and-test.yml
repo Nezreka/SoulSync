@@ -51,6 +51,9 @@ jobs:
       - name: Lint and format check
         run: npm run check
 
+      - name: Files, packages and exports nobody uses
+        run: npm run unused
+
       - name: Build webui
         run: npm run build
 
