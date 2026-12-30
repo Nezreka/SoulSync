@@ -12766,45 +12766,6 @@
       "asked": true,
       "showsEndpoint": "/api/video/libraries"
     },
-    "#video-conn-plex-url": {
-      "sel": "#video-conn-plex-url",
-      "kind": "text",
-      "only": "video",
-      "sides": ["music", "video"],
-      "scenario": "video",
-      "from": "http://plex:32400",
-      "to": "http://guard.example:4321",
-      "saves": {
-        "requests": [
-          {
-            "method": "POST",
-            "url": "/api/video/server-config",
-            "body": "{\"plex\":{\"base_url\":\"http://guard.example:4321\",\"token\":\"************\"},\"jellyfin\":{\"base_url\":\"http://jf:8096\",\"api_key\":\"\"}}"
-          }
-        ]
-      },
-      "asked": "http://guard.example:4321",
-      "showsEndpoint": "/api/video/server-config"
-    },
-    "#video-conn-plex-token": {
-      "sel": "#video-conn-plex-token",
-      "kind": "text",
-      "only": "video",
-      "sides": ["music", "video"],
-      "scenario": "video",
-      "from": "************",
-      "to": "************",
-      "saves": {
-        "requests": [
-          {
-            "method": "POST",
-            "url": "/api/video/server-config",
-            "body": "{\"plex\":{\"base_url\":\"http://plex:32400\",\"token\":\"guard-secret\"},\"jellyfin\":{\"base_url\":\"http://jf:8096\",\"api_key\":\"\"}}"
-          }
-        ]
-      },
-      "asked": "guard-secret"
-    },
     "#video-conn-jellyfin-url": {
       "sel": "#video-conn-jellyfin-url",
       "kind": "text",
@@ -12818,7 +12779,7 @@
           {
             "method": "POST",
             "url": "/api/video/server-config",
-            "body": "{\"plex\":{\"base_url\":\"http://plex:32400\",\"token\":\"************\"},\"jellyfin\":{\"base_url\":\"http://guard.example:4321\",\"api_key\":\"\"}}"
+            "body": "{\"jellyfin\":{\"base_url\":\"http://guard.example:4321\"}}"
           }
         ]
       },
@@ -12838,7 +12799,7 @@
           {
             "method": "POST",
             "url": "/api/video/server-config",
-            "body": "{\"plex\":{\"base_url\":\"http://plex:32400\",\"token\":\"************\"},\"jellyfin\":{\"base_url\":\"http://jf:8096\",\"api_key\":\"guard-secret\"}}"
+            "body": "{\"jellyfin\":{\"api_key\":\"guard-secret\"}}"
           }
         ]
       },
@@ -12863,6 +12824,45 @@
       },
       "asked": "",
       "showsEndpoint": "/api/video/jellyfin/users"
+    },
+    "#video-conn-plex-url": {
+      "sel": "#video-conn-plex-url",
+      "kind": "text",
+      "only": "video",
+      "sides": ["music", "video"],
+      "scenario": "video",
+      "from": "http://plex:32400",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/server-config",
+            "body": "{\"plex\":{\"base_url\":\"http://guard.example:4321\"}}"
+          }
+        ]
+      },
+      "asked": "http://guard.example:4321",
+      "showsEndpoint": "/api/video/server-config"
+    },
+    "#video-conn-plex-token": {
+      "sel": "#video-conn-plex-token",
+      "kind": "text",
+      "only": "video",
+      "sides": ["music", "video"],
+      "scenario": "video",
+      "from": "************",
+      "to": "************",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/server-config",
+            "body": "{\"plex\":{\"token\":\"guard-secret\"}}"
+          }
+        ]
+      },
+      "asked": "guard-secret"
     },
     "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"name\"]": {
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"name\"]",
@@ -13789,7 +13789,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"billboard_autoplay\":false,\"watch_region\":\"JP\"}"
+            "body": "{\"billboard_autoplay\":false}"
           }
         ]
       },
@@ -13809,7 +13809,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"billboard_autoplay\":true,\"watch_region\":\"US\"}"
+            "body": "{\"watch_region\":\"US\"}"
           }
         ]
       },
@@ -13829,7 +13829,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"guard-secret\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"tmdb_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13849,7 +13849,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"guard-secret\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"tvdb_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13869,7 +13869,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"guard-secret\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"omdb_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13889,7 +13889,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"guard-secret\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"fanart_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13909,7 +13909,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"guard-secret\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"opensubtitles_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13929,7 +13929,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"guard-secret\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"subdl_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13949,7 +13949,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"guard-secret\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"subsource_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13969,7 +13969,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"guard-secret\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"trakt_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -13989,7 +13989,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"guard-secret\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"mdblist_api_key\":\"guard-secret\"}"
           }
         ]
       },
@@ -14009,7 +14009,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":false,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"tvmaze_enabled\":false}"
           }
         ]
       },
@@ -14029,7 +14029,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":true,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"anilist_enabled\":true}"
           }
         ]
       },
@@ -14049,7 +14049,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":false,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"wikidata_enabled\":false}"
           }
         ]
       },
@@ -14069,7 +14069,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":false,\"sponsorblock_enabled\":true,\"dearrow_enabled\":true}"
+            "body": "{\"ryd_enabled\":false}"
           }
         ]
       },
@@ -14089,7 +14089,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":false,\"dearrow_enabled\":true}"
+            "body": "{\"sponsorblock_enabled\":false}"
           }
         ]
       },
@@ -14109,7 +14109,7 @@
           {
             "method": "POST",
             "url": "/api/video/enrichment/config",
-            "body": "{\"tmdb_api_key\":\"tmdbkey\",\"tvdb_api_key\":\"\",\"omdb_api_key\":\"omdbkey\",\"fanart_api_key\":\"\",\"opensubtitles_api_key\":\"\",\"subdl_api_key\":\"\",\"subsource_api_key\":\"\",\"trakt_api_key\":\"\",\"mdblist_api_key\":\"\",\"tvmaze_enabled\":true,\"anilist_enabled\":false,\"wikidata_enabled\":true,\"ryd_enabled\":true,\"sponsorblock_enabled\":true,\"dearrow_enabled\":false}"
+            "body": "{\"dearrow_enabled\":false}"
           }
         ]
       },
@@ -14907,6 +14907,13 @@
     },
     "#video-server-sheet \"More about this setting\"": {
       "label": "More about this setting",
+      "anchor": "video-server-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-server-sheet \"Test Plex\"": {
+      "label": "Test Plex",
       "anchor": "video-server-sheet",
       "count": 1,
       "sides": ["music", "video"],
