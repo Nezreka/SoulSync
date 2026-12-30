@@ -101,8 +101,9 @@ describe('_keepWatchedBatchesAlive (hidden tab)', () => {
     });
 });
 
-test('the hidden-tab branch of the poll sends the keepalive', () => {
-    assert.ok(SOURCE.includes('if (document.hidden) { _keepWatchedBatchesAlive(); return; }'));
+// the player on top rests the poll too, and the modal under it is still open
+test('a poll that rests sends the keepalive, hidden or under the player', () => {
+    assert.ok(SOURCE.includes('if (document.hidden || window.managerCovered?.()) { _keepWatchedBatchesAlive(); return; }'));
 });
 
 test('both pollers build their query through the helper', () => {

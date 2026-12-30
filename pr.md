@@ -89,6 +89,7 @@
 - **one odd id doesn't keep your profile off metasync.** some artists held several musicbrainz ids in one, and metasync turned the whole profile down over it. they're taken off once and looked up again, and a refusal says what it was about.
 - **how close you are.** a match in percent, and the artists they play that you don't have.
 - **a blend**: one playlist from both of you. their published playlists can be followed from their page.
+- **on the phone, the tv and the roku too**, with the next version of each app: who's listening right now, your friends and their pages, a blend, the catalog with mirror and copy, and what you follow. the page is only there while your server is connected to metasync.
 - **nothing leaves until you say so.** no profile until you make one, what you're playing is its own switch and off at first, and if your plays are counted with the rest of the house they aren't sent as yours. deleting the profile takes it off metasync too.
 - **children's profiles don't have it**, and an admin can take it from anybody.
 
@@ -271,6 +272,8 @@ for phones and tvs. an older server works too, the app leaves out what it doesn'
 - **requesting a show asks which seasons.** a half finished download is skipped, it could freeze the player for good.
 - **a demo** with free films and music, without a server.
 
+**done, not released yet, comes with the next version:** social on phones and tvs, and a new hear page: a button that moves with the music around you, the song on a page in its cover's colours with the line being sung, "play from here", and a list of what you heard before.
+
 ## the roku channel, 0.3.26 to 0.3.28
 
 soulsync on a roku tv or stick.
@@ -306,6 +309,7 @@ the program beside soulsync that connects it with other people's servers: charts
 - **hear with a big library.** 0.4.0 can need seconds for an answer with a few hundred songs. the next one takes 0.15 seconds with 40,000, 2.4 for the first after a start, and one more song goes in in 0.03 (made up songs, on a hard drive).
 - **less than a quarter of the room**, about 140 kb a song and not 630. what you have is converted by itself, and checked before the old one goes.
 - a hear page that shows live what comes in and what's asked, and your profile's look and colour for friends on other servers.
+- hear says where in the song it was, so it can go on playing from there and show the line being sung.
 - without docker, run `pip install -r requirements.txt` once after that update.
 
 ## processync 0.3.2
