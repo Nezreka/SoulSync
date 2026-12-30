@@ -3,6 +3,8 @@
  * step 3). The level a line is shown with, and the stream it arrives on.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export const LOG_MAX_LINES = 2000;
 export const LOG_TAIL_LINES = 300;
 export const LOG_SEARCH_DELAY_MS = 300;
@@ -15,11 +17,41 @@ export const LOG_SOURCES = [
 ] as const;
 
 export const LOG_LEVELS = [
-  { level: '', label: 'All', className: '' },
-  { level: 'DEBUG', label: 'Debug', className: 'lvl-debug' },
-  { level: 'INFO', label: 'Info', className: 'lvl-info' },
-  { level: 'WARNING', label: 'Warn', className: 'lvl-warning' },
-  { level: 'ERROR', label: 'Error', className: 'lvl-error' },
+  {
+    level: '',
+    get label() {
+      return i18nT('settings.system.logs.level.all', { defaultValue: 'All' });
+    },
+    className: '',
+  },
+  {
+    level: 'DEBUG',
+    get label() {
+      return i18nT('settings.system.logs.level.debug', { defaultValue: 'Debug' });
+    },
+    className: 'lvl-debug',
+  },
+  {
+    level: 'INFO',
+    get label() {
+      return i18nT('settings.system.logs.level.info', { defaultValue: 'Info' });
+    },
+    className: 'lvl-info',
+  },
+  {
+    level: 'WARNING',
+    get label() {
+      return i18nT('settings.system.logs.level.warn', { defaultValue: 'Warn' });
+    },
+    className: 'lvl-warning',
+  },
+  {
+    level: 'ERROR',
+    get label() {
+      return i18nT('settings.system.logs.level.error', { defaultValue: 'Error' });
+    },
+    className: 'lvl-error',
+  },
 ] as const;
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR';

@@ -1,5 +1,7 @@
 """looks for Now Playing that people share on their server"""
 
+from types import SimpleNamespace
+
 import pytest
 from flask import Flask
 
@@ -29,7 +31,9 @@ def test_a_shared_skin_keeps_what_a_skin_has_and_nothing_else(db):
 
 def test_everyones_are_in_one_list_the_newest_first(db, monkeypatch):
     now = iter([10.0, 20.0, 30.0])
-    monkeypatch.setattr(skins.time, "time", lambda: next(now))
+    # only this module's clock: skins.time is the whole process's, and a worker another
+    # test left running takes one of the three
+    monkeypatch.setattr(skins, "time", SimpleNamespace(time=lambda: next(now)))
     skins.share(db, 1, "my-tape", SKIN)
     skins.share(db, 2, "my-tape", {**SKIN, "name": "Theirs"})
     skins.share(db, 1, "my-tape", {**SKIN, "name": "Changed"})

@@ -5,6 +5,7 @@
  * and every rule has a test.
  */
 
+import { t as i18nT } from '@/i18n';
 import { parseUtc } from '@/lib/server-time';
 
 import type { Device } from './api';
@@ -35,11 +36,23 @@ const appWords = (d: Device) =>
   (d.app || '').toLowerCase() === 'player' ? 'SoulSync Player' : d.app || '';
 
 /** the kind a device is filtered by: "Android", "Roku", "Music app" */
-export const deviceType = (d: Device) => platformWords(d) || appWords(d) || 'Other';
+export const deviceType = (d: Device) =>
+  platformWords(d) ||
+  appWords(d) ||
+  i18nT('settings.devices.list.filters.typeOther', { defaultValue: 'Other' });
 
 /** "SoulSync Player on Android" */
-export const deviceWhat = (d: Device) =>
-  [appWords(d), platformWords(d)].filter(Boolean).join(' on ');
+export const deviceWhat = (d: Device) => {
+  const app = appWords(d);
+  const platform = platformWords(d);
+  if (app && platform)
+    return i18nT('settings.devices.list.row.what', {
+      app,
+      platform,
+      defaultValue: '{{app}} on {{platform}}',
+    });
+  return app || platform;
+};
 
 /** when it was last used; one that never was counts from its pairing */
 const usedAt = (d: Device) => (parseUtc(d.last_seen_at) ?? parseUtc(d.created_at))?.getTime() ?? 0;
@@ -101,7 +114,13 @@ export function peopleChoices(devices: Device[]): Choice[] {
     const key = String(d.profile_id);
     const seen = people.get(key);
     if (seen) seen.n += 1;
-    else people.set(key, { name: d.profile_name || 'Someone', n: 1 });
+    else
+      people.set(key, {
+        name:
+          d.profile_name ||
+          i18nT('settings.devices.list.filters.someone', { defaultValue: 'Someone' }),
+        n: 1,
+      });
   }
   return [...people]
     .sort((a, b) => a[1].name.localeCompare(b[1].name))
@@ -120,7 +139,17 @@ export function typeChoices(devices: Device[]): Choice[] {
 export function namesOf(devices: Device[], most = 4): string {
   const names = devices.slice(0, most).map((d) => d.name);
   const more = devices.length - names.length;
-  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  if (more > 0)
+    return i18nT('settings.devices.list.words.andMore', {
+      names: names.join(', '),
+      more,
+      count: more,
+      defaultValue: '{{names}} and {{more}} more',
+    });
   if (names.length < 2) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return i18nT('settings.devices.list.words.and', {
+    names: names.slice(0, -1).join(', '),
+    last: names[names.length - 1],
+    defaultValue: '{{names}} and {{last}}',
+  });
 }

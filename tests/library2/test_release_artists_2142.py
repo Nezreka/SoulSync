@@ -12,6 +12,7 @@ anyone leading most of a release's tracks in, which a one-track row of a
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
@@ -934,13 +935,16 @@ def asking(legacy_db, imported_conn, monkeypatch):
     monkeypatch.setattr(provider_credits, "ONLINE_REFRESH", True)
     monkeypatch.setattr(release_credit, "MAX_LOOKUPS", 2)
     asked, answers, read, real = [], {}, [], R.rehome_track_lead_releases
+    here = threading.get_ident()
 
     def facts(provider, release_id):
         asked.append((provider, release_id))
         return answers.get(release_id)
 
     def spy(conn, **kw):
-        read.append(kw["album_ids"])
+        # a worker an earlier test left running can wake up in the middle
+        if threading.get_ident() == here:
+            read.append(kw["album_ids"])
         return real(conn, **kw)
     monkeypatch.setattr(album_versions, "fetch_release_facts", facts)
     monkeypatch.setattr(R, "rehome_track_lead_releases", spy)

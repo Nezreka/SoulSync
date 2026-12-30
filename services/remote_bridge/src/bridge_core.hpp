@@ -310,6 +310,10 @@ void forward_picture(Entry *first, size_t length, bool edit, std::vector<uint8_t
 
 class JoinBuffer {
 public:
+    // Low-motion pictures can be tiny. A byte budget alone allowed dozens
+    // of frames to hit a new decoder at once. Six frames cost at most
+    // 100 ms of decode work at 60 fps or 50 ms at 120 fps at real time.
+    static constexpr size_t kMaxPictures = 6;
     static constexpr size_t kMaxBytes = 12u << 20;
 
     // Start a new source. Keep picture numbers monotonic across a
@@ -335,12 +339,15 @@ public:
             open_ = true;
         }
         if (!open_) return number_;
-        bytes_ += size;
-        if (now_ms - since_ms_ > keep_ms_ || bytes_ > budget(source_kbps_)) {
+        if (kept_.size() >= kMaxPictures || now_ms - since_ms_ > keep_ms_ ||
+            size > kMaxBytes - bytes_ || (!whole && bytes_ + size > budget(source_kbps_))) {
+            // Never replay a suffix without its references. catch_up will
+            // request an IDR, and live peers continue receiving every frame.
             kept_.clear();
             open_ = false;
             return number_;
         }
+        bytes_ += size;
         auto p = std::make_shared<Picture>();
         p->number = number_;
         p->pts = pts;
@@ -363,7 +370,7 @@ private:
     size_t budget(int kbps) const {
         if (replay_ms_ <= 0) return kMaxBytes;
         const size_t burst = static_cast<size_t>(kbps) * replay_ms_ / 8;
-        const size_t first = kept_.empty() ? bytes_ : kept_.front()->data.size();
+        const size_t first = kept_.empty() ? 0 : kept_.front()->data.size();
         return std::min(kMaxBytes, std::max(first, burst));
     }
     int source_kbps_ = 15000;

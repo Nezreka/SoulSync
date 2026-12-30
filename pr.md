@@ -191,7 +191,7 @@
 - **update discography by a member** no longer hides new releases. they were marked as known and never downloaded. and "also download existing releases" works for a member too (#3082).
 - **a deluxe download** doesn't turn the next plain copy of that album into a "(deluxe edition)" (#3076, thanks @Randomname653).
 - "double-edged" stays one word when a file's name is read (#3083, thanks @alex00010), an audiobook with a long russian or korean title gets its folder on linux, and a playlist request says how many songs arrived, not 0.
-- **another song from a torrent you have** is fetched. a finished torrent only held the files you picked the first time, so asking for the next one ended as done without it.
+- **another song from a finished torrent comes down.** the torrent had stopped by then and nobody started it again.
 
 ## charts and discover
 

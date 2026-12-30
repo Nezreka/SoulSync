@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { confirmIdentity } from '@/platform/step-up';
 
 import {
@@ -67,7 +68,13 @@ function Field({
       <SecretField
         id={id}
         value={String(value ?? '')}
-        placeholder={field.is_set ? 'Saved. Type a new one to change it' : ''}
+        placeholder={
+          field.is_set
+            ? i18nT('settings.plugins.sheet.secretSaved', {
+                defaultValue: 'Saved. Type a new one to change it',
+              })
+            : ''
+        }
         autoComplete="off"
         onChange={onChange}
       />
@@ -77,7 +84,9 @@ function Field({
       <TextArea
         id={id}
         rows={Math.min(8, Math.max(2, Array.isArray(value) ? value.length : 2))}
-        placeholder="One on each line"
+        placeholder={i18nT('settings.plugins.sheet.tagsPlaceholder', {
+          defaultValue: 'One on each line',
+        })}
         value={Array.isArray(value) ? value.join('\n') : ''}
         onChange={(e) => onChange(e.target.value.split('\n'))}
       />
@@ -104,6 +113,7 @@ export function PluginSheet({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const id = plugin?.id ?? null;
   const [fields, setFields] = useState<PluginField[]>([]);
   const [changed, setChanged] = useState<Values>({});
@@ -161,7 +171,12 @@ export function PluginSheet({
         plugin
           ? [
               plugin.version,
-              !isOurs(plugin.source) && plugin.author && `by ${plugin.author}`,
+              !isOurs(plugin.source) &&
+                plugin.author &&
+                t('settings.plugins.sheet.byAuthor', {
+                  defaultValue: 'by {{author}}',
+                  author: plugin.author,
+                }),
               from(plugin.source),
             ]
               .filter(Boolean)
@@ -190,7 +205,7 @@ export function PluginSheet({
                 })
               }
             >
-              Test
+              {t('settings.plugins.sheet.test', { defaultValue: 'Test' })}
             </Btn>
           ) : null}
           {hasSettings ? (
@@ -198,9 +213,14 @@ export function PluginSheet({
               kind="primary"
               busy={busy}
               disabled={!Object.keys(changed).length}
-              onClick={() => void run(async () => (await save())!, 'Saved')}
+              onClick={() =>
+                void run(
+                  async () => (await save())!,
+                  t('settings.plugins.sheet.saved', { defaultValue: 'Saved' }),
+                )
+              }
             >
-              Save
+              {t('common.action.save', { defaultValue: 'Save' })}
             </Btn>
           ) : null}
         </>
@@ -212,13 +232,24 @@ export function PluginSheet({
             {plugin.description}{' '}
             {plugin.homepage ? (
               <a href={plugin.homepage} target="_blank" rel="noreferrer">
-                Its page
+                {t('settings.plugins.sheet.itsPage', { defaultValue: 'Its page' })}
               </a>
             ) : null}
           </p>
-          {plugin.error ? <p className={css.words}>Last problem: {plugin.error}</p> : null}
+          {plugin.error ? (
+            <p className={css.words}>
+              {t('settings.plugins.sheet.lastProblem', {
+                defaultValue: 'Last problem: {{error}}',
+                error: plugin.error,
+              })}
+            </p>
+          ) : null}
 
-          {fields.length ? <SheetGroup title="Settings" /> : null}
+          {fields.length ? (
+            <SheetGroup
+              title={t('settings.plugins.sheet.settingsTitle', { defaultValue: 'Settings' })}
+            />
+          ) : null}
           {fields.map((f) => (
             <SheetField
               key={f.key}
@@ -234,7 +265,9 @@ export function PluginSheet({
             </SheetField>
           ))}
 
-          <SheetGroup title="What it may do" />
+          <SheetGroup
+            title={t('settings.plugins.sheet.whatItMayDo', { defaultValue: 'What it may do' })}
+          />
           <ul className={css.wants}>
             {plugin.wants.map((w) => (
               <li key={w.what} className={css.want}>
@@ -253,36 +286,49 @@ export function PluginSheet({
             ))}
           </ul>
 
-          <SheetGroup title="Log" />
+          <SheetGroup title={t('settings.plugins.sheet.logTitle', { defaultValue: 'Log' })} />
           {log?.length ? (
             <Pre>
               {log
-                .map((l) => `${new Date(l.at * 1000).toLocaleTimeString()}  ${l.text}`)
+                .map((l) => `${new Date(l.at * 1000).toLocaleTimeString(dateLocale())}  ${l.text}`)
                 .join('\n')}
             </Pre>
           ) : (
-            <p className={css.words}>It said nothing since SoulSync started.</p>
+            <p className={css.words}>
+              {t('settings.plugins.sheet.nothingLogged', {
+                defaultValue: 'It said nothing since SoulSync started.',
+              })}
+            </p>
           )}
 
-          <SheetGroup title="Take it out" />
+          <SheetGroup
+            title={t('settings.plugins.sheet.takeOutTitle', { defaultValue: 'Take it out' })}
+          />
           <p className={css.words}>
-            Its files, its settings and what it kept for itself go. Playlists and songs it brought
-            stay.
+            {t('settings.plugins.sheet.takeOutBody', {
+              defaultValue:
+                'Its files, its settings and what it kept for itself go. Playlists and songs it brought stay.',
+            })}
           </p>
           <Btn
             kind="danger"
             busy={busy}
             onClick={async () => {
               const yes = await ask({
-                title: `Delete ${plugin.name}?`,
-                message: 'Its settings and the files it kept go with it.',
-                confirmText: 'Delete',
+                title: t('settings.plugins.sheet.deleteTitle', {
+                  defaultValue: 'Delete {{name}}?',
+                  name: plugin.name,
+                }),
+                message: t('settings.plugins.sheet.deleteMessage', {
+                  defaultValue: 'Its settings and the files it kept go with it.',
+                }),
+                confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
                 danger: true,
               });
               if (yes && (await run(() => deletePlugin(plugin.id)))) onClose();
             }}
           >
-            Delete the plugin
+            {t('settings.plugins.sheet.deleteButton', { defaultValue: 'Delete the plugin' })}
           </Btn>
         </div>
       ) : null}

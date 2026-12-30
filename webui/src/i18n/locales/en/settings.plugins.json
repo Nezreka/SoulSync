@@ -1,0 +1,114 @@
+{
+  "settings": {
+    "plugins": {
+      "api": {
+        "comesWith": "comes with SoulSync",
+        "failed": "That didn't work.",
+        "fromFile": "from a file",
+        "unreachable": "SoulSync can't be reached right now."
+      },
+      "install": {
+        "addIt": "Add it",
+        "byAuthor": "by {{author}}",
+        "files_one": "{{count}} file",
+        "files_other": "{{count}} files",
+        "goBack": "Go back to this one",
+        "newTag": "New",
+        "noAbout": "It says nothing about itself.",
+        "olderVersion": "This is {{version}}. You have {{installed}}, which is newer.",
+        "otherSource": "You already have a plugin with this name from somewhere else. This one would take its place and its settings.",
+        "readCode": "Read its code",
+        "trustNote": "This is what SoulSync gives it. The plugin itself is a program on your server, so only add it when you trust who made it.",
+        "update": "Update",
+        "whatItMayDo": "What it may do"
+      },
+      "page": {
+        "add": {
+          "addAria": "Add {{name}}",
+          "addButton": "Add",
+          "findOnGithub": "Find some on GitHub",
+          "fromFile": "From a file",
+          "hint": "Small programs that people make for SoulSync. They can add rows and pages to the player, search results, playlists from links, songs for a radio, or a source to download from. They can hear what is played, and control your players, when you allow it.",
+          "lockedNote": "Give your profile a PIN or a password first. Without one, anybody in your network could add a plugin.",
+          "lookAt": "Look at it",
+          "nothingAdded": "Nothing is added before you have seen what it wants to do.",
+          "openPeople": "Open People",
+          "readyHint": "These come with SoulSync and are kept up to date with it. Nothing is on until you add it.",
+          "readyTitle": "Ready to use",
+          "serverNote": "A plugin runs on your server and can do what any program on that computer can. Only add one from somebody you trust.",
+          "sourceAria": "GitHub address of a plugin",
+          "sourcePlaceholder": "github.com/someone/their-plugin",
+          "title": "Add one from somebody else"
+        },
+        "devKey": {
+          "addressLabel": "Address (MCP server)",
+          "end": "End the key",
+          "hint": "A plugin is two small files. The guide has a first one to copy. An AI assistant can write one too: give it the address and the key below. It can only work on plugins that are switched off, and the key ends after a day.",
+          "keyLabel": "Key. It is only shown now",
+          "makeForAi": "Make a key for an AI assistant",
+          "makeNew": "Make a new key",
+          "title": "Make your own",
+          "worksUntil": "A key works until {{date}}. A new one ends it."
+        },
+        "empty": {
+          "hint": "Add one of the ready ones, or paste an address above.",
+          "title": "No plugins yet."
+        },
+        "guide": {
+          "read": "Read the guide"
+        },
+        "list": {
+          "lookForUpdates": "Look for updates",
+          "title": "Your plugins"
+        },
+        "row": {
+          "every15m": "every 15 minutes",
+          "every1h": "every hour",
+          "every24h": "once a day",
+          "every6h": "every 6 hours",
+          "isOut": "{{version}} is out",
+          "off": "Switched off.",
+          "offError": "Switched off. {{error}}",
+          "offSafe": "Off while safe mode is on.",
+          "on": "On.",
+          "onEvery": "On. It also does something {{every}}.",
+          "onFailed": "On, but the last try didn't work. {{error}}",
+          "onNotAllowed_one": "On. {{count}} of the things it asks for is not allowed.",
+          "onNotAllowed_other": "On. {{count}} of the things it asks for are not allowed.",
+          "open": "Open",
+          "update": "Update",
+          "useAria": "Use {{name}}"
+        },
+        "safeMode": {
+          "forced": "On because SoulSync was started with SOULSYNC_SAFE_MODE.",
+          "help": "Turns every plugin off at once. Nothing is lost, they come back when you switch it off.",
+          "label": "Safe mode"
+        },
+        "toast": {
+          "ready": "{{name}} is ready",
+          "upToDate": "Everything is up to date",
+          "updatesFound_one": "{{count}} update found",
+          "updatesFound_other": "{{count}} updates found"
+        }
+      },
+      "sheet": {
+        "byAuthor": "by {{author}}",
+        "deleteButton": "Delete the plugin",
+        "deleteMessage": "Its settings and the files it kept go with it.",
+        "deleteTitle": "Delete {{name}}?",
+        "itsPage": "Its page",
+        "lastProblem": "Last problem: {{error}}",
+        "logTitle": "Log",
+        "nothingLogged": "It said nothing since SoulSync started.",
+        "saved": "Saved",
+        "secretSaved": "Saved. Type a new one to change it",
+        "settingsTitle": "Settings",
+        "tagsPlaceholder": "One on each line",
+        "takeOutBody": "Its files, its settings and what it kept for itself go. Playlists and songs it brought stay.",
+        "takeOutTitle": "Take it out",
+        "test": "Test",
+        "whatItMayDo": "What it may do"
+      }
+    }
+  }
+}

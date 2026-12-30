@@ -12,6 +12,8 @@ from flask import Blueprint, Response, jsonify, request
 from utils.logging_config import get_logger
 from core.profile_context import admin_or_api_key
 from core.permissions import signed_in
+from core.tasks_i18n import activity_error
+from core.tasks_i18n import activity_text as _a
 
 logger = get_logger("web_server")
 
@@ -45,6 +47,13 @@ def _admin_sees_server_activity():
         return None
     from core.profile_context import admin_or_api_key_refusal
     return admin_or_api_key_refusal()
+
+
+def _localize(res):
+    """Relabel the known English refusal a core helper handed back."""
+    if isinstance(res, dict) and isinstance(res.get("error"), str):
+        return {**res, "error": activity_error(res["error"])}
+    return res
 
 
 def _num(name, cast=float):
@@ -123,10 +132,12 @@ def stop_server_activity_stream():
         from core.server_activity import stop_session
         key = str(body.get("session_key") or body.get("id") or "")
         res = stop_session(key, str(body.get("message") or ""))
+        res = _localize(res)
         return jsonify(res), (200 if res.get("ok") else 400)
     except Exception:
         logger.exception("stop stream failed")
-        return jsonify({"ok": False, "error": "Failed to stop the stream."}), 500
+        return jsonify({"ok": False,
+                        "error": _a('errors.stopStreamFailed', "Failed to stop the stream.")}), 500
 
 
 @bp.route('/api/server-activity/message', methods=['POST'])
@@ -138,10 +149,12 @@ def message_server_activity_stream():
         from core.server_activity import message_session
         key = str(body.get("session_key") or body.get("id") or "")
         res = message_session(key, str(body.get("message") or ""), str(body.get("header") or ""))
+        res = _localize(res)
         return jsonify(res), (200 if res.get("ok") else 400)
     except Exception:
         logger.exception("send message failed")
-        return jsonify({"ok": False, "error": "Failed to send the message."}), 500
+        return jsonify({"ok": False,
+                        "error": _a('errors.sendMessageFailed', "Failed to send the message.")}), 500
 
 
 @bp.route('/api/server-activity/settings', methods=['GET', 'POST'])
@@ -155,10 +168,11 @@ def server_activity_settings():
     try:
         return jsonify({"ok": True, "settings": save_settings(body if isinstance(body, dict) else None)})
     except ValueError as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
+        return jsonify({"ok": False, "error": activity_error(str(e))}), 400
     except Exception:
         logger.exception("server activity settings save failed")
-        return jsonify({"ok": False, "error": "Couldn't save the settings."}), 500
+        return jsonify({"ok": False,
+                        "error": _a('errors.saveSettingsFailed', "Couldn't save the settings.")}), 500
 
 
 @bp.route('/api/server-activity/plays/clear', methods=['POST'])
@@ -170,7 +184,8 @@ def clear_server_activity_plays():
         return jsonify(clear_play_log())
     except Exception:
         logger.exception("clear play log failed")
-        return jsonify({"ok": False, "error": "Couldn't clear the play log."}), 500
+        return jsonify({"ok": False,
+                        "error": _a('errors.clearPlayLogFailed', "Couldn't clear the play log.")}), 500
 
 
 @bp.route('/api/server-activity/avatar')

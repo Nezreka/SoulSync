@@ -10,6 +10,7 @@
 
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { confirmIdentity } from '@/platform/step-up';
 
 import type { SettingsTabProps } from '../../host';
@@ -61,24 +62,55 @@ export const toast = (message: string, type = 'info') =>
   (window as Window & { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
 
 const EVERY: Record<string, string> = {
-  '15m': 'every 15 minutes',
-  '1h': 'every hour',
-  '6h': 'every 6 hours',
-  '24h': 'once a day',
+  get '15m'() {
+    return i18nT('settings.plugins.page.row.every15m', { defaultValue: 'every 15 minutes' });
+  },
+  get '1h'() {
+    return i18nT('settings.plugins.page.row.every1h', { defaultValue: 'every hour' });
+  },
+  get '6h'() {
+    return i18nT('settings.plugins.page.row.every6h', { defaultValue: 'every 6 hours' });
+  },
+  get '24h'() {
+    return i18nT('settings.plugins.page.row.every24h', { defaultValue: 'once a day' });
+  },
 };
 
 /** the one line under a plugin's name */
 export function pluginLine(p: Plugin, safe: boolean) {
-  if (safe) return 'Off while safe mode is on.';
-  if (!p.is_on) return p.error ? `Switched off. ${p.error}` : 'Switched off.';
-  if (p.error) return `On, but the last try didn't work. ${p.error}`;
+  if (safe)
+    return i18nT('settings.plugins.page.row.offSafe', {
+      defaultValue: 'Off while safe mode is on.',
+    });
+  if (!p.is_on)
+    return p.error
+      ? i18nT('settings.plugins.page.row.offError', {
+          defaultValue: 'Switched off. {{error}}',
+          error: p.error,
+        })
+      : i18nT('settings.plugins.page.row.off', { defaultValue: 'Switched off.' });
+  if (p.error)
+    return i18nT('settings.plugins.page.row.onFailed', {
+      defaultValue: "On, but the last try didn't work. {{error}}",
+      error: p.error,
+    });
   const kept = p.wants.filter((w) => !w.allowed).length;
   if (kept)
-    return `On. ${kept} of the things it asks for ${kept === 1 ? 'is' : 'are'} not allowed.`;
-  return p.every && EVERY[p.every] ? `On. It also does something ${EVERY[p.every]}.` : 'On.';
+    return i18nT('settings.plugins.page.row.onNotAllowed', {
+      count: kept,
+      defaultValue_one: 'On. {{count}} of the things it asks for is not allowed.',
+      defaultValue_other: 'On. {{count}} of the things it asks for are not allowed.',
+    });
+  return p.every && EVERY[p.every]
+    ? i18nT('settings.plugins.page.row.onEvery', {
+        defaultValue: 'On. It also does something {{every}}.',
+        every: EVERY[p.every],
+      })
+    : i18nT('settings.plugins.page.row.on', { defaultValue: 'On.' });
 }
 
 function PluginsPage({ opened }: SettingsTabProps) {
+  const { t } = useTranslation();
   const me = useViewer();
   const place = useNav();
   const here = place.tab === PLUGINS_TAB;
@@ -141,8 +173,11 @@ function PluginsPage({ opened }: SettingsTabProps) {
 
           {ready.length ? (
             <Card
-              title="Ready to use"
-              hint="These come with SoulSync and are kept up to date with it. Nothing is on until you add it."
+              title={t('settings.plugins.page.add.readyTitle', { defaultValue: 'Ready to use' })}
+              hint={t('settings.plugins.page.add.readyHint', {
+                defaultValue:
+                  'These come with SoulSync and are kept up to date with it. Nothing is on until you add it.',
+              })}
             >
               <Items className={css.pad}>
                 {ready.map((r) => (
@@ -155,12 +190,15 @@ function PluginsPage({ opened }: SettingsTabProps) {
                       <Btn
                         small
                         icon="plus"
-                        aria-label={`Add ${r.name}`}
+                        aria-label={t('settings.plugins.page.add.addAria', {
+                          defaultValue: 'Add {{name}}',
+                          name: r.name,
+                        })}
                         busy={busy === r.source}
                         disabled={!!busy}
                         onClick={() => void look(r.source, () => lookAt(r.source))}
                       >
-                        Add
+                        {t('settings.plugins.page.add.addButton', { defaultValue: 'Add' })}
                       </Btn>
                     </div>
                   </Item>
@@ -170,24 +208,35 @@ function PluginsPage({ opened }: SettingsTabProps) {
           ) : null}
 
           <Card
-            title="Add one from somebody else"
-            hint="Small programs that people make for SoulSync. They can add rows and pages to the player, search results, playlists from links, songs for a radio, or a source to download from. They can hear what is played, and control your players, when you allow it."
+            title={t('settings.plugins.page.add.title', {
+              defaultValue: 'Add one from somebody else',
+            })}
+            hint={t('settings.plugins.page.add.hint', {
+              defaultValue:
+                'Small programs that people make for SoulSync. They can add rows and pages to the player, search results, playlists from links, songs for a radio, or a source to download from. They can hear what is played, and control your players, when you allow it.',
+            })}
           >
             <div className={css.pad}>
               <Note>
-                A plugin runs on your server and can do what any program on that computer can. Only
-                add one from somebody you trust.
+                {t('settings.plugins.page.add.serverNote', {
+                  defaultValue:
+                    'A plugin runs on your server and can do what any program on that computer can. Only add one from somebody you trust.',
+                })}
               </Note>
               {locked ? (
                 <Note
                   action={
                     <Btn small onClick={() => openPeopleSettings()}>
-                      Open People
+                      {t('settings.plugins.page.add.openPeople', {
+                        defaultValue: 'Open People',
+                      })}
                     </Btn>
                   }
                 >
-                  Give your profile a PIN or a password first. Without one, anybody in your network
-                  could add a plugin.
+                  {t('settings.plugins.page.add.lockedNote', {
+                    defaultValue:
+                      'Give your profile a PIN or a password first. Without one, anybody in your network could add a plugin.',
+                  })}
                 </Note>
               ) : null}
               <form
@@ -199,8 +248,12 @@ function PluginsPage({ opened }: SettingsTabProps) {
                 <FieldLine wrap>
                   <TextField
                     id="plugins-source"
-                    aria-label="GitHub address of a plugin"
-                    placeholder="github.com/someone/their-plugin"
+                    aria-label={t('settings.plugins.page.add.sourceAria', {
+                      defaultValue: 'GitHub address of a plugin',
+                    })}
+                    placeholder={t('settings.plugins.page.add.sourcePlaceholder', {
+                      defaultValue: 'github.com/someone/their-plugin',
+                    })}
                     value={source}
                     disabled={locked}
                     autoComplete="off"
@@ -212,7 +265,7 @@ function PluginsPage({ opened }: SettingsTabProps) {
                     busy={busy === 'github'}
                     disabled={locked || !source.trim() || !!busy}
                   >
-                    Look at it
+                    {t('settings.plugins.page.add.lookAt', { defaultValue: 'Look at it' })}
                   </Btn>
                   <Btn
                     icon="folder"
@@ -220,7 +273,7 @@ function PluginsPage({ opened }: SettingsTabProps) {
                     disabled={locked || !!busy}
                     onClick={() => file.current?.click()}
                   >
-                    From a file
+                    {t('settings.plugins.page.add.fromFile', { defaultValue: 'From a file' })}
                   </Btn>
                 </FieldLine>
               </form>
@@ -238,16 +291,20 @@ function PluginsPage({ opened }: SettingsTabProps) {
               />
               {said ? <Note>{said}</Note> : null}
               <div className={itemClass.dim}>
-                Nothing is added before you have seen what it wants to do.{' '}
+                {t('settings.plugins.page.add.nothingAdded', {
+                  defaultValue: 'Nothing is added before you have seen what it wants to do.',
+                })}{' '}
                 <a className={css.link} href={MORE} target="_blank" rel="noreferrer">
-                  Find some on GitHub
+                  {t('settings.plugins.page.add.findOnGithub', {
+                    defaultValue: 'Find some on GitHub',
+                  })}
                 </a>
               </div>
             </div>
           </Card>
 
           <Card
-            title="Your plugins"
+            title={t('settings.plugins.page.list.title', { defaultValue: 'Your plugins' })}
             actions={
               plugins.some((p) => p.source && !isOurs(p.source)) ? (
                 <Btn
@@ -259,24 +316,37 @@ function PluginsPage({ opened }: SettingsTabProps) {
                     if (!r) return;
                     toast(
                       r.found
-                        ? `${r.found} update${r.found === 1 ? '' : 's'} found`
-                        : 'Everything is up to date',
+                        ? t('settings.plugins.page.toast.updatesFound', {
+                            count: r.found,
+                            defaultValue_one: '{{count}} update found',
+                            defaultValue_other: '{{count}} updates found',
+                          })
+                        : t('settings.plugins.page.toast.upToDate', {
+                            defaultValue: 'Everything is up to date',
+                          }),
                     );
                     void reload();
                   }}
                 >
-                  Look for updates
+                  {t('settings.plugins.page.list.lookForUpdates', {
+                    defaultValue: 'Look for updates',
+                  })}
                 </Btn>
               ) : undefined
             }
           >
             <Row
-              label="Safe mode"
+              label={t('settings.plugins.page.safeMode.label', { defaultValue: 'Safe mode' })}
               htmlFor="plugins-safe-mode"
               help={
                 data?.safe_mode_forced
-                  ? 'On because SoulSync was started with SOULSYNC_SAFE_MODE.'
-                  : 'Turns every plugin off at once. Nothing is lost, they come back when you switch it off.'
+                  ? t('settings.plugins.page.safeMode.forced', {
+                      defaultValue: 'On because SoulSync was started with SOULSYNC_SAFE_MODE.',
+                    })
+                  : t('settings.plugins.page.safeMode.help', {
+                      defaultValue:
+                        'Turns every plugin off at once. Nothing is lost, they come back when you switch it off.',
+                    })
               }
             >
               <Switch
@@ -291,7 +361,12 @@ function PluginsPage({ opened }: SettingsTabProps) {
             <Items className={css.pad}>
               {data && !plugins.length ? (
                 <div className={css.empty}>
-                  <b>No plugins yet.</b> Add one of the ready ones, or paste an address above.
+                  <b>
+                    {t('settings.plugins.page.empty.title', { defaultValue: 'No plugins yet.' })}
+                  </b>{' '}
+                  {t('settings.plugins.page.empty.hint', {
+                    defaultValue: 'Add one of the ready ones, or paste an address above.',
+                  })}
                 </div>
               ) : null}
               {plugins.map((p) => (
@@ -301,7 +376,12 @@ function PluginsPage({ opened }: SettingsTabProps) {
                       {p.name} <span className={itemClass.dim}>{p.version}</span>
                       {p.newer ? (
                         <span className={css.new}>
-                          <Tag accent>{p.newer} is out</Tag>
+                          <Tag accent>
+                            {t('settings.plugins.page.row.isOut', {
+                              defaultValue: '{{version}} is out',
+                              version: p.newer,
+                            })}
+                          </Tag>
                         </span>
                       ) : null}
                     </div>
@@ -321,14 +401,17 @@ function PluginsPage({ opened }: SettingsTabProps) {
                         disabled={locked && !isOurs(p.source)}
                         onClick={() => void look(`update-${p.id}`, () => lookAtUpdate(p.id))}
                       >
-                        Update
+                        {t('settings.plugins.page.row.update', { defaultValue: 'Update' })}
                       </Btn>
                     ) : null}
                     <Btn small icon="gear" onClick={() => setOpen(p.id)}>
-                      Open
+                      {t('settings.plugins.page.row.open', { defaultValue: 'Open' })}
                     </Btn>
                     <Switch
-                      aria-label={`Use ${p.name}`}
+                      aria-label={t('settings.plugins.page.row.useAria', {
+                        defaultValue: 'Use {{name}}',
+                        name: p.name,
+                      })}
                       checked={p.is_on}
                       disabled={!!busy}
                       onChange={async (e) => {
@@ -343,19 +426,34 @@ function PluginsPage({ opened }: SettingsTabProps) {
           </Card>
 
           <Card
-            title="Make your own"
-            hint="A plugin is two small files. The guide has a first one to copy. An AI assistant can write one too: give it the address and the key below. It can only work on plugins that are switched off, and the key ends after a day."
+            title={t('settings.plugins.page.devKey.title', { defaultValue: 'Make your own' })}
+            hint={t('settings.plugins.page.devKey.hint', {
+              defaultValue:
+                'A plugin is two small files. The guide has a first one to copy. An AI assistant can write one too: give it the address and the key below. It can only work on plugins that are switched off, and the key ends after a day.',
+            })}
           >
             <div className={css.pad}>
               {key ? (
                 <>
-                  <CopyValue label="Address (MCP server)" value={`${window.location.origin}/mcp`} />
-                  <CopyValue label="Key. It is only shown now" value={key} />
+                  <CopyValue
+                    label={t('settings.plugins.page.devKey.addressLabel', {
+                      defaultValue: 'Address (MCP server)',
+                    })}
+                    value={`${window.location.origin}/mcp`}
+                  />
+                  <CopyValue
+                    label={t('settings.plugins.page.devKey.keyLabel', {
+                      defaultValue: 'Key. It is only shown now',
+                    })}
+                    value={key}
+                  />
                 </>
               ) : data?.dev_key_until ? (
                 <Note info>
-                  A key works until {new Date(data.dev_key_until * 1000).toLocaleString()}. A new
-                  one ends it.
+                  {t('settings.plugins.page.devKey.worksUntil', {
+                    defaultValue: 'A key works until {{date}}. A new one ends it.',
+                    date: new Date(data.dev_key_until * 1000).toLocaleString(dateLocale()),
+                  })}
                 </Note>
               ) : null}
               <FieldLine wrap>
@@ -370,7 +468,11 @@ function PluginsPage({ opened }: SettingsTabProps) {
                     void reload();
                   }}
                 >
-                  {data?.dev_key_until ? 'Make a new key' : 'Make a key for an AI assistant'}
+                  {data?.dev_key_until
+                    ? t('settings.plugins.page.devKey.makeNew', { defaultValue: 'Make a new key' })
+                    : t('settings.plugins.page.devKey.makeForAi', {
+                        defaultValue: 'Make a key for an AI assistant',
+                      })}
                 </Btn>
                 {data?.dev_key_until ? (
                   <Btn
@@ -383,11 +485,11 @@ function PluginsPage({ opened }: SettingsTabProps) {
                       void reload();
                     }}
                   >
-                    End the key
+                    {t('settings.plugins.page.devKey.end', { defaultValue: 'End the key' })}
                   </Btn>
                 ) : null}
                 <a className={css.link} href={GUIDE} target="_blank" rel="noreferrer">
-                  Read the guide
+                  {t('settings.plugins.page.guide.read', { defaultValue: 'Read the guide' })}
                 </a>
               </FieldLine>
             </div>
@@ -401,7 +503,12 @@ function PluginsPage({ opened }: SettingsTabProps) {
         onDone={(name) => {
           setSeen(null);
           setSource('');
-          toast(`${name} is ready`);
+          toast(
+            t('settings.plugins.page.toast.ready', {
+              defaultValue: '{{name}} is ready',
+              name,
+            }),
+          );
           void reload();
         }}
       />

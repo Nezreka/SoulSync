@@ -92,6 +92,9 @@ function Page({
     <>
       <video ref={videoRef} />
       <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
+      <p data-testid="rates">
+        {s.liveTelemetry?.submittedFps}/{s.liveTelemetry?.callbackFps}
+      </p>
       <p data-testid="dualsense">{s.dualSenseConnected ? s.dualSenseName : 'none'}</p>
       <p data-testid="missed">{s.rumbleMissed ? 'yes' : 'no'}</p>
       <button onClick={() => void s.connectDualSense()}>connect</button>
@@ -171,6 +174,21 @@ it.each([
     expect(release.getUint32(30, true)).toBe(1);
     expect(release.getUint32(42, true)).toBe(release.getUint32(16, true) - 1);
   }
+});
+
+it('reports two compositor submissions per browser callback without changing the stream', async () => {
+  await playing('remote-pc');
+  act(() => {
+    for (let i = 0; i <= 60; i++) {
+      const at = (i * 1000) / 60;
+      shown
+        .splice(0)
+        .forEach((fn) => fn(at, { expectedDisplayTime: at, presentedFrames: 2 * i + 1 }));
+    }
+  });
+  await pass(1100);
+  expect(screen.getByTestId('rates').textContent).toBe('120/60');
+  expect(Peer.all).toHaveLength(1);
 });
 
 it('requests one refresh and then reconnects for a persistent live decoder stall', async () => {
