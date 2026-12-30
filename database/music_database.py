@@ -8244,14 +8244,16 @@ class MusicDatabase:
             if conn:
                 conn.close()
 
-    def update_track_play_counts(self, counts):
-        """Update play_count and last_played on the tracks table.
+    def update_track_play_counts(self, counts) -> int:
+        """Update play_count and last_played on the tracks table. Returns how
+        many songs really changed.
 
         Args:
             counts: list of dicts with {db_track_id, play_count, last_played}
         """
         if not counts:
-            return
+            return 0
+        written = 0
         # The catalogue row, not the server's id: the caller resolved the
         # server id through `lib2_tracks.server_id` (§50.4.4.25). a later
         # entry for the same row wins, as when each was applied in turn
@@ -8301,11 +8303,13 @@ class MusicDatabase:
                     WHERE id = ?
                 """, changed[start:start + _PLAY_COUNT_WRITE_BATCH])
                 conn.commit()
+                written = min(len(changed), start + _PLAY_COUNT_WRITE_BATCH)
         except Exception as e:
             logger.error(f"Error updating track play counts: {e}")
         finally:
             if conn:
                 conn.close()
+        return written
 
     LAST_PLAYED_BACKFILL_KEY = 'lib2_last_played_from_history_v1'
 
