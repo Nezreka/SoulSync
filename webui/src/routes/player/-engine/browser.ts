@@ -40,6 +40,7 @@ import {
   type EqAudioChain,
   eqHeard,
 } from './eq';
+import { comesInPieces, inPieces, wantsPieces } from './pieces';
 import { wantedKbps } from './song-size';
 
 const STORE_PREFIX = 'ss-player:';
@@ -74,8 +75,15 @@ export function screenId(): string {
 }
 
 function tagScreen(url: string): string {
-  if (!url.includes('/api/player/transcode/')) return url;
+  if (!url.includes('/api/player/transcode/') && !comesInPieces(url)) return url;
   return `${url}${url.includes('?') ? '&' : '?'}ps=${SCREEN}`;
+}
+
+/** the address to play: for safari a converted video's list of pieces. those are
+ *  behind the signed address only, which is the one a share link's visitor gets */
+function address(url: string, signed?: string): string {
+  const converted = /\/api\/player\/(token-)?transcode\//.test(url);
+  return tagScreen(appURL(converted && wantsPieces() ? inPieces(signed ?? url) : url));
 }
 
 function prepare(item: PlayItem) {
@@ -163,6 +171,9 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
         success?: boolean;
         message?: string;
         needs_choice?: FourKQuestion;
+        /** the same addresses, signed: what opens them is in the address */
+        stream_url?: string;
+        stream_fallback_url?: string;
       },
     ] as const;
   };
@@ -186,8 +197,10 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
   }
   return {
     ...body,
-    url: tagScreen(appURL(body.url)),
-    fallback_url: body.fallback_url ? tagScreen(appURL(body.fallback_url)) : undefined,
+    url: address(body.url, body.stream_url),
+    fallback_url: body.fallback_url
+      ? address(body.fallback_url, body.stream_fallback_url)
+      : undefined,
     ...(answer ? { fourK: { answer, ...(canConvert !== undefined ? { canConvert } : {}) } } : {}),
   } as Playable;
 }

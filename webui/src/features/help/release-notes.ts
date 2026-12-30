@@ -263,7 +263,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Spotify signs in again (#3060), a power cut can no longer mix an old album with its upgrade (#3142), a restart no longer loses the rest of a running download (#3140), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3142).',
+        desc: 'Spotify signs in again (#3060), films and shared links that need converting play on an iPhone, a power cut can no longer mix an old album with its upgrade (#3142), a restart no longer loses the rest of a running download (#3140), and a lot more. Thanks to everyone who sent a pull request or a report (#3004 to #3142).',
         page: 'tools',
       },
     ],
