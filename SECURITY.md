@@ -15,4 +15,4 @@ The newest release. A fix lands on `dev` first and goes out with the next releas
 - The libraries and the Docker image are looked through every week.
 - The release images on Docker Hub and GitHub have a list of what's inside (SBOM) and a record of how they were built (provenance).
 
-Running SoulSync where others can reach it? The in-app help has a page about it (Help > Remote access), and [reverse proxy notes](docs/REVERSE_PROXY_SUBPATH.md) are in the repo.
+Running SoulSync where others can reach it? The in-app help has a page about it ("Reaching SoulSync From Outside"), and [reverse proxy notes](docs/REVERSE_PROXY_SUBPATH.md) are in the repo.

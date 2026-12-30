@@ -198,6 +198,16 @@ SoulSync gives every song in your library a small fingerprint of its sound, and 
 - **Ask other servers too** is off. With it on, a song you don't have is also asked of the other SoulSyncs on the network. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song now
 - **Answer other servers** lets MetaSync name a song from your library when somebody else asks
 
+## Without opening the app
+
+From app 1.0.29 on, on Android phones:
+
+- **Identify button on the lock screen**: switch it on in the app under **Settings → Notifications**, or on the Hear page. It's a quiet notification that stays there
+- **Hear in Quick Settings**: the button beside it adds a tile to the panel you swipe down (Android 13 and newer, on older ones you add it yourself with the pencil)
+- the **SoulSync Hear** widget, and **Identify a song** when you hold the app's icon
+
+Each one opens Hear, already listening. A locked phone asks for your PIN or finger first, and nothing listens before that.
+
 ## What happens to the sound
 
 It goes from your phone to your own server and is dropped as soon as there's an answer. Nothing about it is saved or logged. A song that leaves your library is taken off MetaSync within a day.
