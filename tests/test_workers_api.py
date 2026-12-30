@@ -31,6 +31,7 @@ def _clean_workers(monkeypatch):
     """each test starts from: no workers, no claims, no jobs, and every
     track anyone seeded earlier already analyzed, so the only songs on
     offer are the ones the test itself seeds."""
+    from core import loudness
     from core.analysis.music_analysis import ensure_tables
     # the routes ask for the database by this name: another test file can have
     # left it on a file of its own, and then the two of us look at different ones
@@ -47,6 +48,12 @@ def _clean_workers(monkeypatch):
             "INSERT OR REPLACE INTO lib2_music_analysis "
             "(track_id, file_id, analyzed_at, feature_version, error) "
             "SELECT track_id, id, ?, 3, NULL FROM lib2_track_files", (time.time(),))
+        # their loudness too: enough of them with no file behind and a claim
+        # rests before it gets to the test's own song
+        loudness.ensure_schema(conn.cursor())
+        conn.execute(
+            f"INSERT OR IGNORE INTO {loudness.TABLE} (file_id, track_id, analyzer_version, source, track_gain) "
+            "SELECT id, track_id, 1, 'measured', -7.0 FROM lib2_track_files WHERE track_id IS NOT NULL")
         conn.commit()
     CFG.set("workers.enabled", True)
     service._out_of_reach.clear()
