@@ -21,6 +21,8 @@ import type { PlayerState } from '../../-engine/engine';
 
 import { current, nextIndex } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
+import { LONG_FORM } from '../../-engine/types';
+import { placesSaved, usePagesCatchUp } from '../../-lib/places-saved';
 import { NextIcon, PauseIcon, PlayIcon } from '../icons';
 import { ReportIssueButton } from '../report-issue';
 import { MomentsLayer, ReactButton, SendMomentButton, useMomentsFor } from '../social/moments';
@@ -524,12 +526,23 @@ export function VideoPlayer() {
   const queryClient = useQueryClient();
   // marked watched: the pages showing it (badges, continue watching) catch up
   useEffect(() => {
-    if (state.watchedKey) void queryClient.invalidateQueries({ queryKey: ['player'] });
+    if (state.watchedKey)
+      void placesSaved().then(() => queryClient.invalidateQueries({ queryKey: ['player'] }));
   }, [state.watchedKey, queryClient]);
+  // stopped, made small, or on to the next one: the page you're back on asks again
+  const { item } = state;
+  const keepsPlace = !!item && !state.live && LONG_FORM.has(item.type);
+  usePagesCatchUp(keepsPlace ? `${item.type}:${item.id}:${open}` : null);
   if (state.kind !== 'video' || !current(state.queue)) return null;
   return inPlayer(
     open ? (
-      <FullPlayer state={state} onLeave={() => setOpen(false)} />
+      <FullPlayer
+        state={state}
+        onLeave={() => {
+          getEngine().saveNow();
+          setOpen(false);
+        }}
+      />
     ) : (
       <MiniPlayer onOpen={() => setOpen(true)} />
     ),

@@ -16,6 +16,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { SettingsTabProps } from '../host';
 
+import { browserHref } from '../../onboarding/checklist-card';
 import {
   Btn,
   Card,
@@ -95,7 +96,7 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
   const open = /^https?:\/\//i.test(nodeUrl) ? (
     <>
       {' '}
-      <a href={nodeUrl} target="_blank" rel="noopener noreferrer">
+      <a href={browserHref(nodeUrl)} target="_blank" rel="noopener noreferrer">
         Open MetaSync
       </a>
     </>

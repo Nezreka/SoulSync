@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ChatUserCard as CardData } from '../-chat.api';
 
 import { chatApi, type ChatApi } from '../-chat.api';
@@ -43,14 +45,33 @@ function rows(d: CardData | null): [string, string][] {
   const pres =
     st.presence ??
     st.status ??
-    (st.isOnline === true ? 'Online' : st.isOnline === false ? 'Offline' : null);
-  if (pres != null) out.push(['Status', String(pres)]);
+    (st.isOnline === true
+      ? i18nT('chat.userCard.online', { defaultValue: 'Online' })
+      : st.isOnline === false
+        ? i18nT('chat.userCard.offline', { defaultValue: 'Offline' })
+        : null);
+  if (pres != null)
+    out.push([i18nT('chat.userCard.status', { defaultValue: 'Status' }), String(pres)]);
   const info = d.info ?? {};
-  if (info.description) out.push(['About', String(info.description).slice(0, 300)]);
-  if (info.uploadSlots != null) out.push(['Upload slots', String(info.uploadSlots)]);
-  if (info.queueLength != null) out.push(['Queue', String(info.queueLength)]);
+  if (info.description)
+    out.push([
+      i18nT('chat.userCard.about', { defaultValue: 'About' }),
+      String(info.description).slice(0, 300),
+    ]);
+  if (info.uploadSlots != null)
+    out.push([
+      i18nT('chat.userCard.uploadSlots', { defaultValue: 'Upload slots' }),
+      String(info.uploadSlots),
+    ]);
+  if (info.queueLength != null)
+    out.push([i18nT('chat.userCard.queue', { defaultValue: 'Queue' }), String(info.queueLength)]);
   if (info.hasFreeUploadSlot != null)
-    out.push(['Free slot', info.hasFreeUploadSlot ? 'yes' : 'no']);
+    out.push([
+      i18nT('chat.userCard.freeSlot', { defaultValue: 'Free slot' }),
+      info.hasFreeUploadSlot
+        ? i18nT('chat.userCard.yes', { defaultValue: 'yes' })
+        : i18nT('chat.userCard.no', { defaultValue: 'no' }),
+    ]);
   return out;
 }
 
@@ -79,6 +100,7 @@ export function ChatUserCard({
   /** a list changed: the page re-reads who's hidden, muted and a friend */
   onListsChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [data, setData] = useState<CardData | null>(null);
   const [failed, setFailed] = useState(false);
   const [note, setNote] = useState('');
@@ -110,10 +132,25 @@ export function ChatUserCard({
     bump((n) => n + 1);
     onListsChanged();
     const words: Record<PeopleList, [string, string]> = {
-      friends: [`${name} is a friend`, `${name} isn't a friend any more`],
-      blocked: [`${name} is blocked`, `${name} is unblocked`],
-      bookmarks: [`${name} bookmarked`, `${name} unbookmarked`],
-      ignored: [`${name} is muted`, `${name} is unmuted`],
+      friends: [
+        i18nT('chat.userCard.toastFriendOn', { defaultValue: '{{name}} is a friend', name }),
+        i18nT('chat.userCard.toastFriendOff', {
+          defaultValue: "{{name}} isn't a friend any more",
+          name,
+        }),
+      ],
+      blocked: [
+        i18nT('chat.userCard.toastBlocked', { defaultValue: '{{name}} is blocked', name }),
+        i18nT('chat.userCard.toastUnblocked', { defaultValue: '{{name}} is unblocked', name }),
+      ],
+      bookmarks: [
+        i18nT('chat.userCard.toastBookmarked', { defaultValue: '{{name}} bookmarked', name }),
+        i18nT('chat.userCard.toastUnbookmarked', { defaultValue: '{{name}} unbookmarked', name }),
+      ],
+      ignored: [
+        i18nT('chat.userCard.toastMuted', { defaultValue: '{{name}} is muted', name }),
+        i18nT('chat.userCard.toastUnmuted', { defaultValue: '{{name}} is unmuted', name }),
+      ],
     };
     (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(
       words[which][on ? 0 : 1],
@@ -127,13 +164,13 @@ export function ChatUserCard({
       .then(() => {
         setNoteDirty(false);
         (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(
-          'Note saved',
+          t('chat.userCard.toastNoteSaved', { defaultValue: 'Note saved' }),
           'success',
         );
       })
       .catch(() =>
         (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(
-          'Could not save note',
+          t('chat.api.saveNoteFailed', { defaultValue: 'Could not save note' }),
           'error',
         ),
       );
@@ -147,7 +184,7 @@ export function ChatUserCard({
       className="chat-settings-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={`${name}'s card`}
+      aria-label={t('chat.userCard.dialogAria', { defaultValue: "{{name}}'s card", name })}
       onClick={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
@@ -156,10 +193,18 @@ export function ChatUserCard({
           <Avatar user={name} av={avatar} />
           <span className="chat-card-name">{name}</span>
           <DevBadge name={name} mod="lg" />
-          {friend ? <span className="chat-friend-badge">⭐ Friend</span> : null}
+          {friend ? (
+            <span className="chat-friend-badge">
+              {t('chat.userCard.friendBadge', { defaultValue: '⭐ Friend' })}
+            </span>
+          ) : null}
         </div>
         <div className="chat-card-info">
-          {!data && !failed ? <div className="chat-card-row">Loading…</div> : null}
+          {!data && !failed ? (
+            <div className="chat-card-row">
+              {t('chat.userCard.loading', { defaultValue: 'Loading…' })}
+            </div>
+          ) : null}
           {data || failed ? (
             info.length ? (
               info.map(([k, v]) => (
@@ -169,30 +214,32 @@ export function ChatUserCard({
                 </div>
               ))
             ) : (
-              <div className="chat-card-row chat-card-none">No info available</div>
+              <div className="chat-card-row chat-card-none">
+                {t('chat.api.userInfoFailed', { defaultValue: 'No info available' })}
+              </div>
             )
           ) : null}
           {hist && hist.downloads > 0 ? (
             <div className="chat-card-hist">
               <div className="chat-card-row">
-                <span>Downloads from them</span>
+                <span>{t('chat.userCard.downloads', { defaultValue: 'Downloads from them' })}</span>
                 <b>{hist.downloads}</b>
               </div>
               {hist.success_rate != null ? (
                 <div className="chat-card-row">
-                  <span>Success rate</span>
+                  <span>{t('chat.userCard.successRate', { defaultValue: 'Success rate' })}</span>
                   <b>{hist.success_rate}%</b>
                 </div>
               ) : null}
               {hist.total_bytes ? (
                 <div className="chat-card-row">
-                  <span>Data pulled</span>
+                  <span>{t('chat.userCard.dataPulled', { defaultValue: 'Data pulled' })}</span>
                   <b>{fmtBytes(hist.total_bytes)}</b>
                 </div>
               ) : null}
               {hist.last_download ? (
                 <div className="chat-card-row">
-                  <span>Last download</span>
+                  <span>{t('chat.userCard.lastDownload', { defaultValue: 'Last download' })}</span>
                   <b>{String(hist.last_download).slice(0, 16)}</b>
                 </div>
               ) : null}
@@ -202,8 +249,14 @@ export function ChatUserCard({
             <div className="chat-card-note">
               <textarea
                 className="chat-card-note-input"
-                placeholder={`Private note about ${name}…`}
-                aria-label={`Private note about ${name}`}
+                placeholder={t('chat.userCard.notePlaceholder', {
+                  defaultValue: 'Private note about {{name}}…',
+                  name,
+                })}
+                aria-label={t('chat.userCard.noteAria', {
+                  defaultValue: 'Private note about {{name}}',
+                  name,
+                })}
                 maxLength={2000}
                 rows={2}
                 value={note}
@@ -218,7 +271,7 @@ export function ChatUserCard({
                   className="chat-fmt-btn chat-card-note-save"
                   onClick={saveNote}
                 >
-                  Save note
+                  {t('chat.userCard.saveNote', { defaultValue: 'Save note' })}
                 </button>
               ) : null}
             </div>
@@ -226,7 +279,7 @@ export function ChatUserCard({
         </div>
         <div className="chat-settings-actions">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Close
+            {t('chat.userCard.close', { defaultValue: 'Close' })}
           </button>
           {!self ? (
             <>
@@ -235,26 +288,34 @@ export function ChatUserCard({
                 className="modal-button modal-button--secondary"
                 onClick={() => flip('friends')}
               >
-                {friend ? '⭐ Remove Friend' : '⭐ Add Friend'}
+                {friend
+                  ? t('chat.userCard.removeFriend', { defaultValue: '⭐ Remove Friend' })
+                  : t('chat.userCard.addFriend', { defaultValue: '⭐ Add Friend' })}
               </button>
               <button
                 type="button"
                 className="modal-button modal-button--secondary"
                 onClick={() => flip('blocked')}
               >
-                {onList('blocked', name) ? 'Unblock' : '🚫 Block'}
+                {onList('blocked', name)
+                  ? t('chat.userCard.unblock', { defaultValue: 'Unblock' })
+                  : t('chat.userCard.block', { defaultValue: '🚫 Block' })}
               </button>
               <button
                 type="button"
                 className="modal-button modal-button--secondary"
                 title={
                   onList('ignored', name)
-                    ? 'Show their messages again'
-                    : 'Hide their messages (this browser only)'
+                    ? t('chat.userCard.unmuteTitle', { defaultValue: 'Show their messages again' })
+                    : t('chat.userCard.muteTitle', {
+                        defaultValue: 'Hide their messages (this browser only)',
+                      })
                 }
                 onClick={() => flip('ignored')}
               >
-                {onList('ignored', name) ? 'Unmute' : 'Mute'}
+                {onList('ignored', name)
+                  ? t('chat.userCard.unmute', { defaultValue: 'Unmute' })
+                  : t('chat.userCard.mute', { defaultValue: 'Mute' })}
               </button>
             </>
           ) : null}
@@ -263,7 +324,9 @@ export function ChatUserCard({
             className="modal-button modal-button--secondary"
             onClick={() => flip('bookmarks')}
           >
-            {onList('bookmarks', name) ? '★ Bookmarked' : '⭐ Bookmark'}
+            {onList('bookmarks', name)
+              ? t('chat.userCard.bookmarked', { defaultValue: '★ Bookmarked' })
+              : t('chat.userCard.bookmark', { defaultValue: '⭐ Bookmark' })}
           </button>
           {!self && onBrowse ? (
             <button
@@ -271,18 +334,20 @@ export function ChatUserCard({
               className="modal-button modal-button--secondary"
               onClick={() => onBrowse(name)}
             >
-              📁 Browse shares
+              {t('chat.userCard.browse', { defaultValue: '📁 Browse shares' })}
             </button>
           ) : null}
           {!self && onChallenge ? (
             <button
               type="button"
               className="modal-button modal-button--secondary"
-              title="Invite them to a private Arcade game"
+              title={t('chat.userCard.challengeTitle', {
+                defaultValue: 'Invite them to a private Arcade game',
+              })}
               aria-expanded={challenging}
               onClick={() => setChallenging((v) => !v)}
             >
-              ⚔ Challenge
+              {t('chat.userCard.challenge', { defaultValue: '⚔ Challenge' })}
             </button>
           ) : null}
           {!self ? (
@@ -292,23 +357,28 @@ export function ChatUserCard({
               autoFocus
               onClick={() => onMessage(name)}
             >
-              Message
+              {t('chat.userCard.message', { defaultValue: 'Message' })}
             </button>
           ) : null}
         </div>
         {challenging && onChallenge ? (
           <div className="chat-card-challenge">
             <span className="chat-card-challenge-label">
-              Pick the game: only they can take the seat
+              {t('chat.userCard.gamePick', {
+                defaultValue: 'Pick the game: only they can take the seat',
+              })}
             </span>
             <div className="chat-card-challenge-btns">
               {(
                 [
-                  ['chess', '♟ Chess'],
-                  ['connect4', '🔴 Connect 4'],
-                  ['battleship', '🚢 Battleship'],
-                  ['othello', '⚫ Othello'],
-                  ['gomoku', '⚪ Gomoku'],
+                  ['chess', t('chat.userCard.gameChess', { defaultValue: '♟ Chess' })],
+                  ['connect4', t('chat.userCard.gameConnect4', { defaultValue: '🔴 Connect 4' })],
+                  [
+                    'battleship',
+                    t('chat.userCard.gameBattleship', { defaultValue: '🚢 Battleship' }),
+                  ],
+                  ['othello', t('chat.userCard.gameOthello', { defaultValue: '⚫ Othello' })],
+                  ['gomoku', t('chat.userCard.gameGomoku', { defaultValue: '⚪ Gomoku' })],
                 ] as const
               ).map(([v, label]) => (
                 <button

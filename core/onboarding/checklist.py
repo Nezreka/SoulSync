@@ -21,6 +21,9 @@ _ITEMS = (
      "Rare releases through Prowlarr, for music and video.", "Set up"),
     ("spotify", "Connect Spotify",
      "Mirror your playlists and Discover Weekly.", "Connect"),
+    ("metasync", "Connect MetaSync",
+     "It runs next to SoulSync. Connected, you get charts, shared playlists and friends on other servers.",
+     "Connect"),
     ("extension", "Get the browser extension",
      "See what you own while browsing Spotify or Bandcamp. Ticks itself once it connects.",
      "Get it"),
@@ -75,6 +78,9 @@ def build(get: Callable, *, profile_count: int, tmdb_key: str = "",
         "games": "games" in purposes,
         "torrent": True,
         "spotify": True,
+        # only for somebody who runs it: the card looked and it answered
+        "metasync": bool(str(get("metasync.node_url", "") or "").strip()
+                         or get("setup.metasync_seen", False)),
         "extension": True,
         "invite": True,
     }
@@ -86,6 +92,7 @@ def build(get: Callable, *, profile_count: int, tmdb_key: str = "",
         "torrent": bool(str(get("prowlarr.url", "") or "").strip()
                         or str(get("jackett.url", "") or "").strip()),
         "spotify": bool(str(get("spotify.client_id", "") or "").strip()),
+        "metasync": bool(str(get("metasync.local_api_key", "") or "").strip()),
         "extension": bool(get("setup.extension_seen", False)),
         "invite": profile_count > 1,
     }

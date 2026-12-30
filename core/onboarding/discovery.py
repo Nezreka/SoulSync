@@ -28,6 +28,7 @@ SERVICES = {
     "prowlarr": ((9696,), ("prowlarr",)),
     "qbittorrent": ((8080, 8090), ("qbittorrent", "qbit")),
     "sabnzbd": ((8080, 8085), ("sabnzbd",)),
+    "metasync": ((8790,), ("metasync",)),
 }
 
 
@@ -65,6 +66,9 @@ def _fingerprint(service: str, base: str, get) -> bool:
         if service == "sabnzbd":
             r = get(f"{base}/api", params={"mode": "version", "output": "json"})
             return r.status_code == 200 and '"version"' in _text(r)
+        if service == "metasync":
+            r = get(f"{base}/health")
+            return r.status_code == 200 and "metasync-node" in _text(r)
     except Exception:
         return False
     return False

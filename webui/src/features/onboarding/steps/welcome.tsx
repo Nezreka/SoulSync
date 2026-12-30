@@ -19,6 +19,7 @@ const SERVICE_NAMES: Record<string, string> = {
   prowlarr: 'Prowlarr',
   qbittorrent: 'qBittorrent',
   sabnzbd: 'SABnzbd',
+  metasync: 'MetaSync',
 };
 
 function host(url: string): string {

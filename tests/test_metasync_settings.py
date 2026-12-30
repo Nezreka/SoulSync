@@ -447,6 +447,7 @@ def test_detect_rejects_a_responder_that_is_not_metasync(client, cfg, node):
     probed = {c["url"] for c in node.calls}
     assert probed == {"http://localhost:8790/health",
                       "http://127.0.0.1:8790/health",
+                      "http://metasync:8790/health",
                       "http://host.docker.internal:8790/health"}
     assert not cfg.get("metasync.node_url")
 

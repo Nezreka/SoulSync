@@ -85,9 +85,14 @@ export interface LiveTelemetry {
   freezeCount: number;
   /** press to screen (ms): the median and the slow end of the last 60 presses */
   inputLatencyMs?: number | null;
+  inputLatencyP95Ms?: number | null;
+  inputLatencyP99Ms?: number | null;
   inputLatencyP90Ms?: number | null;
   /** frame arrival -> displayed time (ms) from requestVideoFrameCallback */
   frameDisplayLatencyMs?: number | null;
+  decodeP95Ms?: number | null;
+  decodeP99Ms?: number | null;
+  frameDisplayP99Ms?: number | null;
   frameDisplayP95Ms?: number | null;
   bridgeFrameP95Ms?: number | null;
   bridgeFrameP99Ms?: number | null;
@@ -724,8 +729,10 @@ export function useGamesWebRtc({
           return;
         }
 
-        latency = new InputLatencyMeter(isRemote ? 240 : 60);
-        const frameDisplay = new FrameDisplayLatencyMeter();
+        latency = new InputLatencyMeter(240);
+        const frameDisplay = new FrameDisplayLatencyMeter(240);
+        const decodeTime = new FrameDisplayLatencyMeter(240);
+        let hostFrames = 0;
         const gaps = new PresentationGaps();
         const decode = new DecodePressure();
         const sound = new AudioBufferTarget();
@@ -799,6 +806,8 @@ export function useGamesWebRtc({
             shown++;
             picture.presented();
             frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
+            if (meta.processingDuration != null)
+              decodeTime.noteDuration(meta.processingDuration * 1000);
             gaps.frame(meta.expectedDisplayTime);
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
@@ -868,6 +877,7 @@ export function useGamesWebRtc({
           try {
             const parsed = JSON.parse(ev.data) as {
               type?: string;
+              frames?: number;
               strong?: number;
               source?: string;
               weak?: number;
@@ -885,6 +895,12 @@ export function useGamesWebRtc({
               g?: number;
               b?: number;
             };
+            if (parsed.type === 'video_progress') {
+              if (parsed.frames != null && Number.isSafeInteger(parsed.frames)) {
+                hostFrames = Math.max(hostFrames, parsed.frames);
+              }
+              return;
+            }
             if (parsed.type === 'eased') {
               // said a few times over: one of them may get lost
               if (parsed.n == null || parsed.n === easedN) return;
@@ -1000,6 +1016,7 @@ export function useGamesWebRtc({
                   !document.hidden &&
                   channel.readyState === 'open' &&
                   !notConnected(),
+                hostFrames,
               );
               if (action === 'refresh') sayTo(channel, { type: 'video_refresh' });
               if (action === 'reconnect' && at - lastStallRetry >= 30000) {
@@ -1010,6 +1027,7 @@ export function useGamesWebRtc({
               picture.stats(bytesReceived, framesDecoded);
               // the host sets its bitrate by these: loss this second, round trip, and jitter trend
               sayTo(channel, {
+                ...(progress.probe ? { probe_video: true } : {}),
                 type: 'net',
                 loss_pct: now.packetLossPct,
                 rtt_ms: now.rttMs,
@@ -1019,12 +1037,20 @@ export function useGamesWebRtc({
               });
               if (everLive && link.iceConnectionState !== 'disconnected')
                 setLinkQuality(quality.note({ ...now, newFreezes }));
-              const inputLatencyMs = isRemote ? null : latency.percentile(0.5);
-              const inputLatencyP90Ms = isRemote ? null : latency.percentile(0.9);
+              // Keep the existing 60-change median and p90 for telemetry.
+              const inputLatencyMs = isRemote ? null : latency.percentile(0.5, 60);
+              const inputLatencyP90Ms = isRemote ? null : latency.percentile(0.9, 60);
               const browser = {
                 ...now,
                 inputLatencyMs,
+                inputLatencyP95Ms:
+                  !isRemote && latency.count >= 20 ? latency.percentile(0.95) : null,
+                inputLatencyP99Ms:
+                  !isRemote && latency.count >= 100 ? latency.percentile(0.99) : null,
                 inputLatencyP90Ms,
+                frameDisplayP99Ms: frameDisplay.count >= 100 ? frameDisplay.percentile(0.99) : null,
+                decodeP95Ms: decodeTime.count >= 20 ? decodeTime.percentile(0.95) : null,
+                decodeP99Ms: decodeTime.count >= 100 ? decodeTime.percentile(0.99) : null,
                 frameDisplayLatencyMs: frameDisplay.medianMs(),
                 frameDisplayP95Ms: frameDisplay.count >= 20 ? frameDisplay.percentile(0.95) : null,
                 bridgeFrameP95Ms: isRemote && latency.count >= 20 ? latency.percentile(0.95) : null,

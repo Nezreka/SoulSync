@@ -41,6 +41,7 @@ export function GameHudLines({
           <span data-hud="frame">
             Frame {ms(host.frame_ms)} of {ms(host.frame_budget_ms)} · readback{' '}
             {ms(host.readback_ms)}
+            {host.audio_work_ms != null ? ` · audio ${ms(host.audio_work_ms)}` : ''}
             {host.scale_ms != null ? ` · scale ${ms(host.scale_ms)}` : ''} · encode{' '}
             {ms(host.encode_ms)}
             {host.emu_to_send_ms != null ? ` · pipeline ${ms(host.emu_to_send_ms)}` : ''}
@@ -110,15 +111,25 @@ export function GameHudLines({
       {telemetry?.inputLatencyMs != null ? (
         <span data-hud="input">
           Press to screen {ms(telemetry.inputLatencyMs)}
-          {telemetry.inputLatencyP90Ms != null
-            ? ` (slowest 10% ${ms(telemetry.inputLatencyP90Ms)})`
-            : ''}
+          {telemetry.inputLatencyP95Ms != null
+            ? ` · p95 ${ms(telemetry.inputLatencyP95Ms)}`
+            : telemetry.inputLatencyP90Ms != null
+              ? ` (slowest 10% ${ms(telemetry.inputLatencyP90Ms)})`
+              : ''}
+          {telemetry.inputLatencyP99Ms != null && ` · p99 ${ms(telemetry.inputLatencyP99Ms)}`}
+        </span>
+      ) : null}
+      {telemetry?.decodeP95Ms != null ? (
+        <span data-hud="decode-time">
+          Decode p95 {ms(telemetry.decodeP95Ms)}
+          {telemetry.decodeP99Ms != null && ` · p99 ${ms(telemetry.decodeP99Ms)}`}
         </span>
       ) : null}
       {telemetry?.frameDisplayLatencyMs != null ? (
         <span data-hud="frame-display">
           Arrival to display {ms(telemetry.frameDisplayLatencyMs)}
           {telemetry.frameDisplayP95Ms != null && ` · p95 ${ms(telemetry.frameDisplayP95Ms)}`}
+          {telemetry.frameDisplayP99Ms != null && ` · p99 ${ms(telemetry.frameDisplayP99Ms)}`}
         </span>
       ) : null}
       {telemetry?.audioBufferMs != null || telemetry?.videoBufferMs != null ? (

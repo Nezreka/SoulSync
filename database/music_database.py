@@ -30186,16 +30186,27 @@ class MusicDatabase:
                     result[pid]['library_checked'] = row['library_checked'] or 0
 
                 # Wishlist counts in one shot
+                # one look at the wishlist, not two for every playlist song: a
+                # wishlist is short and the playlists are not
                 try:
-                    cursor.execute("""
-                        SELECT mpt.playlist_id, COUNT(*) as wishlisted
-                        FROM mirrored_playlist_tracks mpt
-                        JOIN mirrored_playlists mp ON mp.id = mpt.playlist_id
-                        WHERE mp.profile_id = ?
-                          AND {_WISHLISTED}
-                        GROUP BY mpt.playlist_id
-                    """.replace("{_WISHLISTED}", self._mirror_track_wishlisted_sql()), (profile_id,))
-                    for row in cursor.fetchall():
+                    from core.wishlist.identity import wishlist_key_answers
+                    wanted = sorted({answer for (key,) in cursor.execute(
+                        "SELECT spotify_track_id FROM wishlist_tracks WHERE profile_id = ?",
+                        (profile_id,)).fetchall() for answer in wishlist_key_answers(key)})
+                    if wanted:
+                        cursor.execute("""
+                            WITH wanted(id) AS MATERIALIZED (SELECT value FROM json_each(?))
+                            SELECT mpt.playlist_id, COUNT(*) as wishlisted
+                            FROM mirrored_playlist_tracks mpt
+                            JOIN mirrored_playlists mp ON mp.id = mpt.playlist_id
+                            WHERE mp.profile_id = ?
+                              AND (mpt.source_track_id IN (SELECT id FROM wanted)
+                                   OR (json_valid(mpt.extra_data)
+                                       AND CAST(json_extract(mpt.extra_data, '$.matched_data.id') AS TEXT)
+                                           IN (SELECT id FROM wanted)))
+                            GROUP BY mpt.playlist_id
+                        """, (json.dumps(wanted), profile_id))
+                    for row in (cursor.fetchall() if wanted else ()):
                         pid = row['playlist_id']
                         if pid in result:
                             result[pid]['wishlisted'] = row['wishlisted'] or 0

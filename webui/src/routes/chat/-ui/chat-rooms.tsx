@@ -5,6 +5,8 @@
  */
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { chatApi, type ChatApi } from '../-chat.api';
 import { roomsMatching, type AvailableRoom } from '../-chat.side';
 
@@ -24,6 +26,7 @@ export function ChatRoomBrowser({
   onJoin: (name: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [all, setAll] = useState<{ rooms: AvailableRoom[]; joined: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
@@ -35,7 +38,13 @@ export function ChatRoomBrowser({
       .roomsAvailable()
       .then((r) => alive && setAll({ rooms: r.rooms ?? [], joined: r.joined ?? [] }))
       .catch(
-        (e: unknown) => alive && setError(e instanceof Error ? e.message : 'Room list unavailable'),
+        (e: unknown) =>
+          alive &&
+          setError(
+            e instanceof Error
+              ? e.message
+              : i18nT('chat.api.roomsAvailableFailed', { defaultValue: 'Room list unavailable' }),
+          ),
       );
     return () => {
       alive = false;
@@ -47,11 +56,16 @@ export function ChatRoomBrowser({
     setJoining(name);
     onJoin(name)
       .then(() => {
-        toast(`Joined # ${name}`);
+        toast(i18nT('chat.rooms.joined', { defaultValue: 'Joined # {{room}}', room: name }));
         onClose();
       })
       .catch((e: unknown) => {
-        toast(e instanceof Error ? e.message : 'Could not join', 'error');
+        toast(
+          e instanceof Error
+            ? e.message
+            : i18nT('chat.api.joinFailed', { defaultValue: 'Could not join' }),
+          'error',
+        );
         setJoining(null);
       });
   };
@@ -65,15 +79,17 @@ export function ChatRoomBrowser({
         className="chat-settings-modal chat-rooms-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Browse Soulseek rooms"
+        aria-label={t('chat.rooms.aria', { defaultValue: 'Browse Soulseek rooms' })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
-        <h3 className="chat-settings-title">Browse Soulseek Rooms</h3>
+        <h3 className="chat-settings-title">
+          {t('chat.rooms.title', { defaultValue: 'Browse Soulseek Rooms' })}
+        </h3>
         <input
           className="chat-input"
           type="text"
-          placeholder="Search rooms…"
-          aria-label="Search rooms"
+          placeholder={t('chat.rooms.searchPlaceholder', { defaultValue: 'Search rooms…' })}
+          aria-label={t('chat.rooms.searchAria', { defaultValue: 'Search rooms' })}
           autoComplete="off"
           autoFocus
           value={filter}
@@ -83,27 +99,40 @@ export function ChatRoomBrowser({
           {error ? (
             <div className="chat-gif-hint">{error}</div>
           ) : !all ? (
-            <div className="chat-gif-hint">Loading rooms…</div>
+            <div className="chat-gif-hint">
+              {t('chat.rooms.loading', { defaultValue: 'Loading rooms…' })}
+            </div>
           ) : !shown.length ? (
-            <div className="chat-gif-hint">No rooms match</div>
+            <div className="chat-gif-hint">
+              {t('chat.rooms.none', { defaultValue: 'No rooms match' })}
+            </div>
           ) : (
             shown.map((r) => (
               <div className="chat-room-row" key={r.name}>
                 <span className="chat-room-name" title={r.name}>
                   # {r.name}
                 </span>
-                <span className="chat-room-count">{r.users} online</span>
+                <span className="chat-room-count">
+                  {t('chat.rooms.online', { defaultValue: '{{count}} online', count: r.users })}
+                </span>
                 {all.joined.includes(r.name) ? (
-                  <span className="chat-room-joined">joined</span>
+                  <span className="chat-room-joined">
+                    {t('chat.rooms.joinedBadge', { defaultValue: 'joined' })}
+                  </span>
                 ) : canManage ? (
                   <button
                     type="button"
                     className="chat-room-join"
                     disabled={joining !== null}
-                    aria-label={`Join ${r.name}`}
+                    aria-label={t('chat.rooms.joinAria', {
+                      defaultValue: 'Join {{room}}',
+                      room: r.name,
+                    })}
                     onClick={() => join(r.name)}
                   >
-                    {joining === r.name ? 'Joining…' : 'Join'}
+                    {joining === r.name
+                      ? t('chat.rooms.joining', { defaultValue: 'Joining…' })
+                      : t('chat.rooms.join', { defaultValue: 'Join' })}
                   </button>
                 ) : null}
               </div>
@@ -112,7 +141,7 @@ export function ChatRoomBrowser({
         </div>
         <div className="chat-settings-actions">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Close
+            {t('common.action.close', { defaultValue: 'Close' })}
           </button>
         </div>
       </div>
