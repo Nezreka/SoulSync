@@ -2666,7 +2666,7 @@ def converting_test():
         result = hwaccel.full_test(ffmpeg, enc)
         if not result["ok"] and result.get("hw_decode"):
             # decoding on the card failed: decode on the CPU, encode on the card
-            hwaccel.mark_failed(ffmpeg, enc, ("h264", 8), result.get("reason") or "")
+            hwaccel.mark_failed(ffmpeg, enc, ("h264", 8), result.get("reason") or "", tested=True)
             again = hwaccel.full_test(ffmpeg, enc)
             if again["ok"]:
                 result = {**again, "note": "Decoding on the CPU: " + (result.get("reason") or "")}

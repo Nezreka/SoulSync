@@ -4,6 +4,9 @@ when one breaks, and the admin's settings."""
 
 from __future__ import annotations
 
+import threading
+from types import SimpleNamespace
+
 import pytest
 from flask import Flask
 
@@ -438,6 +441,86 @@ def test_testing_the_gpu_again_forgets_the_kept_decode_failures(monkeypatch, _no
     assert kept == []
     _restart(monkeypatch)
     assert H.can_decode("nvenc", "av1", 8)
+
+
+# ── a decode that failed gets a second look ─────────────────────────────
+
+@pytest.fixture
+def looks(monkeypatch):
+    """second looks run right here, and say what the test tells them to"""
+    said = {"can": True, "asked": []}
+
+    class Now:
+        def __init__(self, target, name, daemon):
+            self.start = target
+
+    monkeypatch.setattr(H, "SECOND_LOOKS", True)
+    monkeypatch.setattr(H, "threading", SimpleNamespace(Thread=Now, Event=threading.Event))
+    monkeypatch.setattr(H, "try_decode", lambda ff, enc, codec, depth:
+                        said["asked"].append((enc.key, codec, depth)) or said["can"])
+    return said
+
+
+def test_one_broken_job_doesnt_send_every_film_to_the_cpu(looks, _no_kept_gpu_decode_failures):
+    H.mark_failed("ffmpeg", H.as_hevc(H.make("nvenc")), ("h264", 8), "")
+    assert looks["asked"] == [("nvenc", "h264", 8)]
+    assert H.can_decode("nvenc", "h264", 8) and _no_kept_gpu_decode_failures == []
+    said = H.status(None)["last_fallback"]
+    assert "failed to decode one 8-bit H264 job" in said["what"] and "decode" not in said
+
+
+@pytest.mark.parametrize("can", [False, None])
+def test_a_card_that_cant_stays_marked(looks, _no_kept_gpu_decode_failures, can):
+    looks["can"] = can
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("av1", 8), "Function not implemented")
+    assert not H.can_decode("nvenc", "av1", 8) and len(_no_kept_gpu_decode_failures) == 1
+    assert "couldn't decode 8-bit AV1" in H.status(None)["last_fallback"]["what"]
+
+
+def test_a_mark_from_before_the_restart_is_looked_at_too(monkeypatch, looks, _no_kept_gpu_decode_failures):
+    kept = _no_kept_gpu_decode_failures
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    old = {"device": "", "gpu": "test-gpu", "bit_depth": 8, "reason": "ffmpeg stopped without saying why"}
+    kept[:] = [{**old, "key": "nvenc", "codec": "h264"}, {**old, "key": "gone", "codec": "hevc"},
+               {**old, "key": "nvenc", "codec": "vp9", "tested": True}]
+    _restart(monkeypatch)
+    H.can_decode("nvenc", "h264", 8)
+    assert looks["asked"] == [("nvenc", "h264", 8)]
+    assert H.can_decode("nvenc", "h264", 8) and not H.can_decode("nvenc", "vp9", 8)
+    assert [e["codec"] for e in kept] == ["hevc", "vp9"]
+
+
+def test_films_that_keep_failing_stay_on_the_cpu(looks):
+    for _ in range(H.MOST_LOOKS):
+        H.mark_failed("ffmpeg", H.make("nvenc"), ("hevc", 10), "")
+        assert H.can_decode("nvenc", "hevc", 10)
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("hevc", 10), "")
+    assert not H.can_decode("nvenc", "hevc", 10) and len(looks["asked"]) == H.MOST_LOOKS
+
+
+def test_a_failed_gpu_test_isnt_looked_at_again(looks, _no_kept_gpu_decode_failures):
+    H.mark_failed("ffmpeg", H.make("nvenc"), ("h264", 8), "Impossible to convert", tested=True)
+    assert looks["asked"] == [] and not H.can_decode("nvenc", "h264", 8)
+    assert _no_kept_gpu_decode_failures[0]["tested"] is True
+
+
+@pytest.mark.parametrize(("frame", "words", "can"), [
+    (b"x" * 256, b"", True),
+    (b"", b"", False),
+    # the CPU took over by itself, and ffmpeg is happy
+    (b"x" * 256, b"Failed setup for format cuda: hwaccel initialisation returned error.", False),
+])
+def test_trying_a_decode_believes_the_frame_and_the_words(monkeypatch, frame, words, can):
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=b"" if "libx265" in cmd else frame, stderr=b"" if "libx265" in cmd else words)
+
+    monkeypatch.setattr(H.subprocess, "run", run)
+    assert H.try_decode("ffmpeg", H.make("nvenc"), "hevc", 10) is can
+    assert "yuv420p10le" in ran[0] and ran[1][ran[1].index("-hwaccel") + 1] == "cuda"
+    assert H.try_decode("ffmpeg", H.make("nvenc"), "vc1", 8) is None
 
 
 def test_the_card_is_named_by_nvidia_smi_and_asked_once(monkeypatch):
