@@ -270,13 +270,169 @@ def test_switching_the_video_server_keeps_every_linked_row(lib):
         [{"server_source": "plex", "server_id": "p1"}]
 
 
-def test_a_title_the_new_server_already_has_a_row_for_is_left_alone(lib):
+def test_a_title_the_new_server_already_has_a_row_for_is_left_alone(lib, tmp_path):
+    _db, plex, jelly = lib
+    # jellyfin was the video server before plex was: its rows are the older ones
+    db = VideoDatabase(database_path=str(tmp_path / "older.db"))
+    db.upsert_movie("jellyfin", jelly.movies[0])
+    db.upsert_show_tree("jellyfin", jelly.shows[0])
+    for m in plex.movies:
+        db.upsert_movie("plex", m)
+    for s in plex.shows:
+        db.upsert_show_tree("plex", s)
+    sl.link_pass(db, jelly)
+    out = sl.rekey_library(db, "plex", "jellyfin")
+    assert out["skipped"] == 2 and out["movies"] == 3 and out["shows"] == 1
+    assert _q(db, "SELECT server_source FROM movies WHERE server_id='p1'") == [{"server_source": "plex"}]
+    # the episodes of a show that stayed, stay with it
+    assert {r["server_source"] for r in _q(
+        db, "SELECT e.server_source FROM episodes e JOIN shows s ON s.id=e.show_id WHERE s.server_id='ps'")} \
+        == {"plex"}
+
+
+@pytest.mark.parametrize("own", [
+    None,
+    "UPDATE movies SET monitored=0 WHERE id=?",
+    "UPDATE movies SET locked_fields='[\"title\"]' WHERE id=?",
+    "INSERT INTO video_watch_state (profile_id, kind, item_id, play_count) VALUES (2, 'movie', ?, 1)",
+    "INSERT INTO video_manual_matches (kind, tmdb_id, library_id) VALUES ('movie', 603, ?)",
+])
+def test_a_second_copy_makes_room_unless_somebody_used_it(lib, own):
+    """#3176: a read that ran on across a switch filed titles a second time, and
+    the next switch then left those behind."""
     db, plex, jelly = lib
     sl.link_pass(db, jelly)
-    db.upsert_movie("jellyfin", jelly.movies[0])          # scanned as the video server once before
+    kept = _id(db, "movies", "p1")
+    copy = db.upsert_movie("jellyfin", jelly.movies[0])
+    _x(db, "INSERT INTO video_wishlist (kind, tmdb_id, title, library_id) VALUES ('movie', 603, 'x', ?)", copy)
+    if own:
+        _x(db, own, copy)
     out = sl.rekey_library(db, "plex", "jellyfin")
-    assert out["skipped"] == 1 and out["movies"] == 3
-    assert _q(db, "SELECT server_source FROM movies WHERE server_id='p1'") == [{"server_source": "plex"}]
+    assert (out["skipped"], out["movies"]) == ((1, 3) if own else (0, 4))
+    rows = _q(db, "SELECT id FROM movies WHERE server_source='jellyfin' AND server_id='j1'")
+    assert rows == [{"id": copy if own else kept}]
+    assert _q(db, "SELECT library_id FROM video_wishlist") == [{"library_id": copy if own else kept}]
+
+
+def test_a_second_copy_of_a_show_makes_room_too(lib):
+    db, plex, jelly = lib
+    sl.link_pass(db, jelly)
+    kept = _id(db, "shows", "ps")
+    db.upsert_show_tree("jellyfin", jelly.shows[0])
+    out = sl.rekey_library(db, "plex", "jellyfin")
+    assert out["skipped"] == 0 and out["shows"] == 2 and out["episodes"] == 3
+    assert _q(db, "SELECT id FROM shows WHERE server_id='js'") == [{"id": kept}]
+    # one the person set something on is not only a copy
+    sl.rekey_library(db, "jellyfin", "plex")
+    copy = db.upsert_show_tree("jellyfin", jelly.shows[0])
+    _x(db, "UPDATE episodes SET monitored=0 WHERE show_id=? AND episode_number=1", copy)
+    assert sl.rekey_library(db, "plex", "jellyfin")["skipped"] == 1
+
+
+# ── nobody waits for a server ───────────────────────────────────────────────
+
+def _someone_else_writes(db) -> float:
+    """another part of soulsync saves one setting, in the middle of the pass"""
+    import sqlite3
+    import time
+    began = time.monotonic()
+    other = sqlite3.connect(str(db.database_path), timeout=0.2)
+    try:
+        other.execute("INSERT INTO video_settings (key, value) VALUES ('someone', '1') "
+                      "ON CONFLICT(key) DO UPDATE SET value=value || '1'")
+        other.commit()
+    finally:
+        other.close()
+    return time.monotonic() - began
+
+
+def test_the_database_is_free_while_a_server_is_asked(lib):
+    """#3174: the first mark opened a transaction and the last one closed it, with
+    every call to plex and jellyfin in between."""
+    db, plex, jelly = lib
+    asked = []
+
+    def slowly(real):
+        def ask(*a, **k):
+            _someone_else_writes(db)            # raises "database is locked" when it isn't free
+            asked.append(a)
+            return real(*a, **k)
+        return ask
+
+    def reads(real):
+        def items(**k):
+            for item in real(**k):
+                _someone_else_writes(db)
+                asked.append(item["server_id"])
+                yield item
+            _someone_else_writes(db)
+        return items
+    for m in jelly.movies:
+        m["play_count"] = 1                     # to the library and plex
+    _x(db, "UPDATE episodes SET play_count=1")  # to jellyfin
+    for s in (plex, jelly):
+        s.set_watched = slowly(s.set_watched)
+    jelly.iter_movies, jelly.iter_shows = reads(jelly.iter_movies), reads(jelly.iter_shows)
+    out = _pass(db, plex, jelly)
+    assert out["failed"] == 0 and out["to_library"] == 4 and out["to_other"] == 3
+    assert len(asked) == 5 + 4 + 7
+
+
+def test_marks_that_say_what_they_said_are_not_written_again(lib):
+    db, plex, jelly = lib
+    _pass(db, plex, jelly)
+    conn = db._get_connection()
+    try:
+        before = conn.execute("PRAGMA data_version").fetchone()[0]
+        res = {"movie": [(r["item_id"], 0, None) for r in
+                         _q(db, "SELECT item_id FROM video_server_links WHERE kind='movie'")]}
+        sl.sync_watch(db, res, jelly, primary=plex)
+        assert conn.execute("PRAGMA data_version").fetchone()[0] == before
+    finally:
+        conn.close()
+
+
+def test_a_pass_that_was_overtaken_by_a_switch_changes_nothing(lib):
+    db, plex, jelly = lib
+    res = sl.link_pass(db, jelly)
+    m1 = _id(db, "movies", "p1")
+    res["watch"]["movie"] = [(i, 1, None) for i, _n, _v in res["watch"]["movie"]]
+    sl.rekey_library(db, "plex", "jellyfin")
+    n = len(plex.pushed), len(jelly.pushed)
+    assert sl.sync_watch(db, res["watch"], jelly, primary=plex) == {"to_library": 0, "to_other": 0, "failed": 0}
+    assert (len(plex.pushed), len(jelly.pushed)) == n
+    # nor does its reading link a row to the server it is filed under now
+    sl.link_pass(db, jelly, active="jellyfin")
+    assert _q(db, "SELECT server_source FROM video_server_links WHERE item_id=? AND kind='movie'", m1) == \
+        [{"server_source": "plex"}]
+
+
+def test_another_jellyfin_user_is_no_unwatched_mark(lib, monkeypatch):
+    """#3176: the user picked in Settings changed to one who has seen nothing, and
+    every watched title was unwatched on plex."""
+    db, plex, jelly = lib
+    monkeypatch.setattr("core.video.sources.video_plex_config",
+                        lambda _db=None: {"base_url": "http://p", "token": "t"})
+    monkeypatch.setattr("core.video.sources.video_jellyfin_config",
+                        lambda _db=None: {"base_url": "http://j", "api_key": "k"})
+    db.set_setting("video_jellyfin_user", "ann")
+    for m in jelly.movies:
+        m["play_count"] = 1
+
+    def run():
+        return sl.run(db, source_for=lambda n: jelly, primary_source=lambda: plex)["watched"]
+    assert run()["to_library"] == 4
+    assert run() == {"to_library": 0, "to_other": 0, "failed": 0}
+    # somebody else, who has watched nothing
+    db.set_setting("video_jellyfin_user", "bob")
+    for m in jelly.movies:
+        m["play_count"] = 0
+    assert run() == {"to_library": 0, "to_other": 4, "failed": 0}
+    assert [r["play_count"] for r in _q(db, "SELECT play_count FROM movies WHERE server_id<>'p5'")] == [1] * 4
+    assert not [p for p in plex.pushed if p[2] is False]
+    # the same person taking a mark off is still followed
+    jelly.movies[0]["play_count"] = 0
+    assert run()["to_library"] == 1 and plex.pushed[-1] == ("movie", "p1", False)
 
 
 # ── running it, and the routes ──────────────────────────────────────────────
@@ -337,3 +493,120 @@ def test_a_scan_starts_the_pass(lib, monkeypatch):
     monkeypatch.setattr(sl, "run_async", lambda _db, **k: seen.append(k) or True)
     st = VideoLibraryScanner(db).scan_sync(lambda: plex, mode="full")
     assert st["state"] == "done" and seen == [{"incremental": False, "since": None}]
+
+
+# ── a switch in the middle of a read (#3176) ────────────────────────────────
+
+def _routes(db, monkeypatch, scanner):
+    from flask import Flask
+    import api.video as videoapi
+    from core.video import scanner as scanner_mod
+    monkeypatch.setattr(scanner_mod, "_scanner", scanner)
+    monkeypatch.setattr(videoapi, "_video_db", db)
+    monkeypatch.setattr("core.video.sources.resolve_video_server",
+                        lambda _db=None: db.get_setting("video_server") or "plex")
+    app = Flask(__name__)
+    app.register_blueprint(videoapi.create_video_blueprint(), url_prefix="/api/video")
+    return app.test_client()
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_read_that_is_running_stops_when_the_server_is_changed(lib, monkeypatch, linked):
+    db, plex, jelly = lib
+    from core.video.scanner import VideoLibraryScanner
+    sl.link_pass(db, jelly)
+    db.set_setting(sl.SETTING, "1" if linked else "0")
+    monkeypatch.setattr(sl, "run_async", lambda *a, **k: True)
+    scanner = VideoLibraryScanner(db)
+    c = _routes(db, monkeypatch, scanner)
+    assert c.post("/api/video/server", json={"server": "jellyfin"}).status_code == 200
+    kept = _id(db, "shows", "js") if linked else None
+    said = []
+
+    def shows(**_k):
+        yield jelly.shows[0]
+        said.append(c.post("/api/video/server", json={"server": "plex"}).get_json())
+        yield from jelly.shows[1:]
+    jelly.iter_shows = shows
+    st = scanner.scan_library_sync(lambda: jelly, "show", "TV")
+    assert st["state"] == "cancelled" and "server was changed" in st["error"]
+    assert said and said[0]["server"] == "plex"
+    # only what was read before the switch: no title a second time after it
+    names = [r["server_id"] for r in _q(db, "SELECT server_id FROM shows WHERE server_source='jellyfin'")]
+    assert names == ([] if linked else ["js"])
+    if linked:
+        assert _q(db, "SELECT id FROM shows WHERE server_id='ps'") == [{"id": kept}]
+        assert c.post("/api/video/server", json={"server": "jellyfin"}).get_json()["moved"]["skipped"] == 0
+
+
+def test_a_whole_scan_overtaken_by_a_switch_leaves_no_mark_for_the_next_one(lib, monkeypatch):
+    """the new server's first quick scan reads what changed since the last scan:
+    a scan of the old one that still wrote that mark would hide the library"""
+    db, plex, jelly = lib
+    from core.video.scanner import VideoLibraryScanner
+    monkeypatch.setattr(sl, "run_async", lambda *a, **k: True)
+    scanner = VideoLibraryScanner(db)
+    c = _routes(db, monkeypatch, scanner)
+    real = plex.iter_shows
+
+    def shows(**k):
+        yield from real(**k)
+        c.post("/api/video/server", json={"server": "jellyfin"})     # after the very last title
+    plex.iter_shows = shows
+    assert scanner.scan_sync(lambda: plex, mode="full")["state"] == "cancelled"
+    assert not db.get_setting("video_last_scan_at")
+    # picking the server that is in use stops nothing
+    plex.iter_shows = lambda **k: (c.post("/api/video/server", json={"server": "plex"}), real(**k))[1]
+    c.post("/api/video/server", json={"server": "plex"})
+    assert scanner.scan_sync(lambda: plex, mode="full")["state"] == "done"
+
+
+def test_a_scan_still_connecting_to_the_old_server_reads_nothing(lib, monkeypatch):
+    db, plex, jelly = lib
+    from core.video.scanner import VideoLibraryScanner
+    scanner = VideoLibraryScanner(db)
+    before = len(_q(db, "SELECT id FROM movies"))
+    plex.movies.append(_movie("p6", "New", tmdb=6))
+    st = scanner.scan_sync(lambda: (scanner.server_changed("jellyfin"), plex)[1], mode="full")
+    assert st["state"] == "cancelled" and len(_q(db, "SELECT id FROM movies")) == before
+    # one that connects to the new server goes on
+    assert scanner.scan_sync(lambda: (scanner.server_changed("plex"), plex)[1], mode="full")["state"] == "done"
+
+
+def test_the_old_servers_queue_goes_with_it(lib):
+    db, plex, jelly = lib
+    from core.video import library_scan as ls
+
+    built = []
+
+    class Scanner:
+        def get_status(self):
+            ls.server_changed()         # just as this library's turn has come
+            return {"state": "idle"}
+
+        def scan_library_sync(self, source, *_a):
+            return {"state": "done" if source() else "error"}
+    ls.reset()
+    try:
+        ls._state["show|TV"] = {"state": "queued"}
+        ls._queue.append(("movie", "Old Movies"))
+        ls.read_one(db, "show", "TV", scanner=Scanner(), wait_step=0,
+                    build=lambda *a: built.append(a) or jelly)
+        # the new server isn't searched for the old one's library
+        assert built == [] and ls.status() == {} and ls._queue == []
+        # a row of the same name on the new server isn't told how the old read ended
+        ls._state["show|TV"] = {"state": "queued"}
+        ls._set(("show", "TV"), ls._turn - 1, state="error")
+        assert ls.status()["show|TV"]["state"] == "queued"
+    finally:
+        ls.reset()
+
+
+def test_the_pick_says_what_stays_behind(lib, monkeypatch):
+    db, plex, jelly = lib
+    db.set_setting(sl.SETTING, "0")
+    c = _routes(db, monkeypatch, None)
+    d = c.post("/api/video/server", json={"server": "jellyfin"}).get_json()
+    assert d["left"] == {"server": "plex", "movies": 5, "shows": 3} and "moved" not in d
+    # nothing is said when it is picked again, or nothing was there
+    assert "left" not in c.post("/api/video/server", json={"server": "jellyfin"}).get_json()
