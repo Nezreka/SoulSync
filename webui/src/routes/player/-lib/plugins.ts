@@ -130,6 +130,26 @@ export type PluginItem =
   | (ItemBase & { kind: 'text' })
   | (ItemBase & { kind: 'action' } & PluginButton);
 
+/** where an item of ours opens. an action has no address */
+export function pluginItemHref(item: PluginItem, plugin: string): string | undefined {
+  switch (item.kind) {
+    case 'album':
+    case 'artist':
+    case 'playlist':
+      return `/player/music/${item.kind}/${item.id}`;
+    case 'movie':
+      return `/player/movies/${item.id}`;
+    case 'show':
+      return `/player/tv/${item.id}`;
+    case 'episode':
+      return `/player/tv/${item.show_id}/episode/${item.id}`;
+    case 'page':
+      return pluginHref(plugin, item.page);
+    default:
+      return undefined;
+  }
+}
+
 export interface PluginFact {
   label: string;
   value: string;

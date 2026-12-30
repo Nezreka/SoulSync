@@ -77,6 +77,7 @@ Every capability needs its function in `main.py`:
 | `radio` | `radio(ctx, songs)` | |
 | `groups` | `groups(ctx, album)` | |
 | `downloads` | `find(ctx, song)` and `download(ctx, song, folder)` | |
+| `albums` | `album(ctx, album, folder)` | |
 | `events` | `event(ctx, name, data)` | `events`: which ones |
 | `schedule` | `tick(ctx)` | `every`: `15m`, `1h`, `6h` or `24h` |
 
@@ -183,9 +184,17 @@ A `text` in a form with `"suggest": true` offers what may be meant while somebod
 
 `download(ctx, song, folder)` gets one of those back (`id`, `title`, `artist`) and puts the file into `folder`. SoulSync takes the one song that is in there, checks it like every other download, and files it. Plugins are asked after the download sources of your own. **Settings > Downloads** can put them anywhere in the order.
 
+`album(ctx, album, folder)` gets a whole album (`title`, `artist`, `year` and its `songs`, each with `title`, `artist`, `track`, `disc` and `duration_ms`) and puts all of its files into `folder`. It answers nothing when the files' names or tags say which song is which, or a list that does:
+
+```python
+[{"file": "a1.flac", "title": "Night Shift", "track": 1, "disc": 1}]
+```
+
+An empty folder means it doesn't have the album, and the next source is asked. Songs that are missing at the end are looked for one by one. Whole albums are only asked for when plugins come before any source that goes song by song, like Tidal: move them up in **Settings > Downloads** when they don't.
+
 ## By itself
 
-`event(ctx, name, data)` hears about `track_downloaded`, `download_failed`, `import_completed`, `batch_complete`, `watchlist_new_release`, `wishlist_item_added`, `mirrored_playlist_created`, `playlist_synced`, `playlist_changed` and `library_scan_completed`. `data` has names and counts, never where a file is.
+`event(ctx, name, data)` hears about `track_downloaded`, `download_failed`, `import_completed`, `batch_complete`, `watchlist_new_release`, `watchlist_artist_added`, `watchlist_artist_removed`, `wishlist_item_added`, `mirrored_playlist_created`, `playlist_synced`, `playlist_changed`, `playlist_removed`, `library_scan_completed` and `notification`, a note SoulSync has for a person (`message` and `kind`), like an answer to a request. `data` has names and counts, never where a file is.
 
 With `playing` in `asks` it can also hear what people do at their players:
 
@@ -244,7 +253,7 @@ ctx.ask("players.do", do="put", player=tv["id"], items=[{"movie": 7}])
 |---|---|
 | Answers | 4 MB |
 | Memory | 256 MB for each process |
-| Time | rows 10 s, a page 15 s, search and radio 6 s, an entry in a menu 30 s, a link 45 s, `find` 20 s, a download 30 min |
+| Time | rows 10 s, a page 15 s, search and radio 6 s, an entry in a menu 30 s, a link 45 s, `find` 20 s, a song 30 min, a whole album 4 h |
 | Breaking | three times in a row and it's switched off. `ctx.Stop` doesn't count |
 
 ## With an AI assistant

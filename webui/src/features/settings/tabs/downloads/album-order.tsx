@@ -10,7 +10,7 @@
  * through the music order.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 
@@ -18,6 +18,7 @@ import type { SettingsStore } from '../../settings-store';
 
 import { Card, Mark, OrderList, Row, SectionLabel, Switch, type OrderItem } from '../../ui';
 import s from '../../ui/settings.module.css';
+import { getPlugins } from '../plugins/api';
 import { lookOf } from './words';
 
 /** a source's logo, as the music order draws it (sources-view's SourceMark,
@@ -30,10 +31,31 @@ function Logo({ id }: { id: string }) {
 }
 
 /** sources that can fetch a whole album in one go */
-export function wholeAlbumSources(youtubeAlbums: boolean): Set<string> {
+export function wholeAlbumSources(youtubeAlbums: boolean, pluginAlbums = false): Set<string> {
   const ids = new Set(['soulseek', 'torrent', 'usenet', 'lidarr']);
   if (youtubeAlbums) ids.add('youtube');
+  if (pluginAlbums) ids.add('plugin');
   return ids;
+}
+
+/** is there a plugin that fetches whole albums. only asked when plugins are in the order */
+function usePluginAlbums(inOrder: boolean): boolean {
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    if (!inOrder) return undefined;
+    let gone = false;
+    void getPlugins().then((r) => {
+      const them = r.ok ? r.data.plugins : [];
+      const takes = them.some(
+        (p) => p.is_on && p.wants.some((w) => w.what === 'can:albums' && w.allowed),
+      );
+      if (!gone) setThere(takes);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [inOrder]);
+  return inOrder && there;
 }
 
 const canon = (id: string) => {
@@ -105,13 +127,14 @@ export function albumPlanText(lead: string[]): string {
 export function AlbumOrder({ store, music }: { store: SettingsStore; music: string[] }) {
   const { t } = useTranslation();
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
+  const pluginAlbums = usePluginAlbums(music.includes('plugin'));
   if (music.length < 2) return null;
   const source = (settings.download_source || {}) as Record<string, unknown>;
   const saved = (
     Array.isArray(source.album_hybrid_order) ? (source.album_hybrid_order as unknown[]) : []
   ).filter((id): id is string => typeof id === 'string');
   const own = saved.length > 0;
-  const whole = wholeAlbumSources(!!source.youtube_album_bundle);
+  const whole = wholeAlbumSources(!!source.youtube_album_bundle, pluginAlbums);
   const order = albumOrderOf(music, saved);
   const lead = albumLead(order, whole);
   const save = (next: string[]) => store.patch('download_source', { album_hybrid_order: next });

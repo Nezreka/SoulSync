@@ -30,7 +30,7 @@ HEARD = ("artist", "title", "album", "album_name", "album_artist", "track_number
          "reason", "track_count", "playlist_name", "playlist_id", "total_tracks", "completed_tracks", "failed_tracks",
          "matched_tracks", "synced_tracks", "added", "removed", "old_count", "new_count", "new_tracks",
          "added_to_wishlist", "server_type", "isrc", "musicbrainz_track_id", "musicbrainz_album_id",
-         "musicbrainz_artist_id")
+         "musicbrainz_artist_id", "message", "kind")
 IDS = {"lib2_track_id": "track_id", "lib2_album_id": "album_id", "lib2_artist_id": "artist_id"}
 
 _line: "queue.Queue[Tuple[str, Dict[str, Any], int]]" = queue.Queue(maxsize=LINE)
