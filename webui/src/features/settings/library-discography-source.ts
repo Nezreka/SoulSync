@@ -4,9 +4,25 @@
  * (tabs/connections-metadata.tsx, SETTINGS_PORT.md step 10a).
  */
 
+import { t as i18nT } from '@/i18n';
+
 export const LIBRARY_DISCOGRAPHY_SOURCE_OPTIONS = [
-  { value: 'primary', label: 'Use primary metadata source' },
-  { value: 'automatic', label: 'Automatic commercial catalogue' },
+  {
+    value: 'primary',
+    get label() {
+      return i18nT('settings.page.discography.optPrimary', {
+        defaultValue: 'Use primary metadata source',
+      });
+    },
+  },
+  {
+    value: 'automatic',
+    get label() {
+      return i18nT('settings.page.discography.optAutomatic', {
+        defaultValue: 'Automatic commercial catalogue',
+      });
+    },
+  },
   { value: 'itunes', label: 'iTunes' },
   { value: 'deezer', label: 'Deezer' },
   { value: 'musicbrainz', label: 'MusicBrainz' },

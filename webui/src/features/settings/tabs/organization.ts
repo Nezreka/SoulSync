@@ -5,6 +5,8 @@
  * preview's request.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SettingsPayload } from '../settings-store';
 
 type Section = Record<string, unknown>;
@@ -146,6 +148,22 @@ export const VALID_VARS = {
   sample: ['$artist', '$track', '$album', '$chop', '$stem'],
 } as const;
 
+/** the template's name as the messages call it (Album, Single, ...) */
+function templateName(name: keyof typeof VALID_VARS): string {
+  switch (name) {
+    case 'album':
+      return i18nT('settings.common.organization.templateAlbum', { defaultValue: 'Album' });
+    case 'single':
+      return i18nT('settings.common.organization.templateSingle', { defaultValue: 'Single' });
+    case 'playlist':
+      return i18nT('settings.common.organization.templatePlaylist', { defaultValue: 'Playlist' });
+    case 'podcast':
+      return i18nT('settings.common.organization.templatePodcast', { defaultValue: 'Podcast' });
+    case 'sample':
+      return i18nT('settings.common.organization.templateSample', { defaultValue: 'Sample' });
+  }
+}
+
 /** one template's problems, in validateFileOrganizationTemplates' words */
 function check(
   name: keyof typeof VALID_VARS,
@@ -155,13 +173,36 @@ function check(
   const errors: string[] = [];
   const path = value.trim();
   if (!path) return errors;
-  const Name = name[0].toUpperCase() + name.slice(1);
-  if (path.endsWith('/')) errors.push(`${Name} template cannot end with /`);
-  if (path.startsWith('/')) errors.push(`${Name} template cannot start with /`);
+  const Name = templateName(name);
+  if (path.endsWith('/'))
+    errors.push(
+      i18nT('settings.common.organization.checkEndSlash', {
+        defaultValue: '{{name}} template cannot end with /',
+        name: Name,
+      }),
+    );
+  if (path.startsWith('/'))
+    errors.push(
+      i18nT('settings.common.organization.checkStartSlash', {
+        defaultValue: '{{name}} template cannot start with /',
+        name: Name,
+      }),
+    );
   if (needsFolder && !path.includes('/')) {
-    errors.push(`${Name} template must include at least one folder (use / separator)`);
+    errors.push(
+      i18nT('settings.common.organization.checkNeedsFolder', {
+        defaultValue: '{{name}} template must include at least one folder (use / separator)',
+        name: Name,
+      }),
+    );
   }
-  if (path.includes('//')) errors.push(`${Name} template cannot have consecutive slashes //`);
+  if (path.includes('//'))
+    errors.push(
+      i18nT('settings.common.organization.checkDoubleSlash', {
+        defaultValue: '{{name}} template cannot have consecutive slashes //',
+        name: Name,
+      }),
+    );
   const valid: readonly string[] = VALID_VARS[name];
   for (const v of path.match(/\$\{([a-zA-Z]+)\}|\$([a-zA-Z]+)/g) || []) {
     // ${var} is checked as $var; case is checked separately
@@ -169,10 +210,21 @@ function check(
     const lower = normalized.toLowerCase();
     if (!valid.some((ok) => ok.toLowerCase() === lower)) {
       errors.push(
-        `Invalid variable "${normalized}" in ${name} template. Valid: ${valid.join(', ')}`,
+        i18nT('settings.common.organization.checkInvalidVar', {
+          defaultValue: 'Invalid variable "{{var}}" in {{name}} template. Valid: {{valid}}',
+          var: normalized,
+          name: Name.toLowerCase(),
+          valid: valid.join(', '),
+        }),
       );
     } else if (normalized !== lower && valid.includes(lower)) {
-      errors.push(`Variable "${normalized}" should be lowercase: "${lower}"`);
+      errors.push(
+        i18nT('settings.common.organization.checkLowerVar', {
+          defaultValue: 'Variable "{{var}}" should be lowercase: "{{lower}}"',
+          var: normalized,
+          lower,
+        }),
+      );
     }
   }
   return errors;
@@ -218,18 +270,26 @@ export function playlistItemError(settings: SettingsPayload): string | null {
   const item = templatesOf(settings).playlist_item.trim();
   if (!item) return null;
   if (item.includes('/') || item.includes('\\'))
-    return "Playlist File Naming can't contain a folder separator ( / or \\ ): it names the file, not a path.";
+    return i18nT('settings.common.organization.playlistSeparator', {
+      defaultValue:
+        "Playlist File Naming can't contain a folder separator ( / or \\ ): it names the file, not a path.",
+    });
   if (!item.includes('$title'))
-    return 'Playlist File Naming must include $title so every file has a name.';
+    return i18nT('settings.common.organization.playlistNeedsTitle', {
+      defaultValue: 'Playlist File Naming must include $title so every file has a name.',
+    });
   return null;
 }
 
 /** LIBRARY_SUMMARIES['library-music-org'] */
 export function musicOrgSummary(enabled: boolean, album: string): string {
-  if (!enabled) return 'organizing off';
+  if (!enabled)
+    return i18nT('settings.common.organization.summaryOff', { defaultValue: 'organizing off' });
   const tpl = album.trim();
   // the template is what is being decided here, but it is long: its shape
-  return tpl ? tpl.split('/').slice(-2).join('/') : 'organizing on';
+  return tpl
+    ? tpl.split('/').slice(-2).join('/')
+    : i18nT('settings.common.organization.summaryOn', { defaultValue: 'organizing on' });
 }
 
 /** the preview's fields, by the key the server answers under */
@@ -243,13 +303,32 @@ export const PREVIEW_FIELDS = [
   ['disc-label', 'disc_label'],
 ] as const;
 
+/** a scenario row: the label resolves in the current language when it is read */
+function scenario<T extends string>(value: T, label: () => string): [T, string] {
+  const row = [value, ''] as [T, string];
+  Object.defineProperty(row, 1, { get: label, enumerable: true });
+  return row;
+}
+
 export const PREVIEW_SCENARIOS = [
-  ['standard', 'Standard'],
-  ['explicit', 'Explicit'],
-  ['multidisc', 'Multi-disc'],
-  ['samename', 'Shared artist name'],
-  ['symbols', 'Symbols'],
-] as const;
+  scenario('standard', () =>
+    i18nT('settings.common.organization.scenarioStandard', { defaultValue: 'Standard' }),
+  ),
+  scenario('explicit', () =>
+    i18nT('settings.common.organization.scenarioExplicit', { defaultValue: 'Explicit' }),
+  ),
+  scenario('multidisc', () =>
+    i18nT('settings.common.organization.scenarioMultidisc', { defaultValue: 'Multi-disc' }),
+  ),
+  scenario('samename', () =>
+    i18nT('settings.common.organization.scenarioSamename', {
+      defaultValue: 'Shared artist name',
+    }),
+  ),
+  scenario('symbols', () =>
+    i18nT('settings.common.organization.scenarioSymbols', { defaultValue: 'Symbols' }),
+  ),
+];
 export type Scenario = (typeof PREVIEW_SCENARIOS)[number][0];
 export const SCENARIO_KEY = 'soulsync.pathPreviewScenario';
 

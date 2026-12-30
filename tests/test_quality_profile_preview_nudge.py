@@ -85,6 +85,33 @@ def _handler_after(tab: str, control_id: str) -> str:
     return tab[at:at + 700]
 
 
+def _control_element(tab: str, control_id: str) -> str:
+    """The opening tag of the JSX element that owns this id: from its '<' to its
+    closing '>' / '/>' at brace depth 0. A wrapped handler (an element carrying
+    an options array past any fixed window) is still inside the element."""
+    at = tab.rindex(f'id="{control_id}"')
+    start = tab.rfind("<", 0, at)
+    depth, quote, i = 0, None, start
+    while i < len(tab):
+        ch = tab[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif depth == 0 and ch == ">":
+            return tab[start:i + 1]
+        i += 1
+    raise AssertionError(f"no end for {control_id}")
+
+
 @pytest.mark.parametrize("control_id", BUNDLE_CONTROLS)
 def test_every_profile_captured_control_is_in_the_bundle_set(tab, control_id):
     """A control missing here edits silently again — the exact bug."""
@@ -100,7 +127,7 @@ def test_the_bundle_set_matches_what_the_profile_actually_captures(logic, contro
 
 @pytest.mark.parametrize("control_id", LADDER_CONTROLS)
 def test_every_ladder_control_routes_to_profile_autosave(tab, control_id):
-    handler = _handler_after(tab, control_id)
+    handler = _control_element(tab, control_id)
     assert "editLadder(" in handler or "onChange={onChange}" in handler
 
 
@@ -185,6 +212,8 @@ def test_conversion_copy_distinguishes_acquisition_from_retained_output(tab, log
     flat = re.sub(r"\s+", " ", tab)
     assert "One profile, two decisions" in flat
     assert "acquired quality is remembered" in flat
-    assert "lossless + ${codec} companion" in logic
-    assert "retain ${codec} only (acquisition remembered)" in logic
+    assert "i18nT('settings.quality.model.summaryLosslessPlusCompanion'" in logic
+    assert "defaultValue: 'lossless + {{codec}} companion'" in logic
+    assert "i18nT('settings.quality.model.summaryRetainCodecOnly'" in logic
+    assert "defaultValue: 'retain {{codec}} only (acquisition remembered)'" in logic
     assert "Blasphemy Mode" not in tab

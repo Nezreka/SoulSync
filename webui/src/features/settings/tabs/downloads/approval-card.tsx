@@ -17,6 +17,7 @@ import type {
   AcquisitionModes,
 } from '@/routes/requests/-requests.types';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { invalidateMusicRequests, saveAcquisitionModes } from '@/routes/requests/-requests.api';
 import { ACQUISITION_ROWS, ApprovalModeRows } from '@/routes/requests/-ui/approval-settings';
 
@@ -32,22 +33,37 @@ const SCOPES: Record<ApprovalScope, { id: string; kinds: AcquisitionKind[]; hint
   music: {
     id: 'stg-approval-music',
     kinds: ['music'],
-    hint: 'What happens next for music requests. Saves with the page.',
+    get hint() {
+      return i18nT('settings.downloads.approval.hintMusic', {
+        defaultValue: 'What happens next for music requests. Saves with the page.',
+      });
+    },
   },
   video: {
     id: 'stg-approval-video',
     kinds: ['movie', 'tv'],
-    hint: 'What happens next for movie and TV requests. Saves at once.',
+    get hint() {
+      return i18nT('settings.downloads.approval.hintVideo', {
+        defaultValue: 'What happens next for movie and TV requests. Saves at once.',
+      });
+    },
   },
   audiobooks: {
     id: 'stg-approval-audiobooks',
     kinds: ['audiobook'],
-    hint: 'What happens next for audiobook requests. Saves with the page.',
+    get hint() {
+      return i18nT('settings.downloads.approval.hintAudiobooks', {
+        defaultValue: 'What happens next for audiobook requests. Saves with the page.',
+      });
+    },
   },
 };
 
 /** the Video card's hint while it carries the anime row */
-const ANIME_VIDEO_HINT = 'What happens next for movie, TV and anime requests. Saves at once.';
+const animeVideoHint = () =>
+  i18nT('settings.downloads.approval.hintAnimeVideo', {
+    defaultValue: 'What happens next for movie, TV and anime requests. Saves at once.',
+  });
 
 /** the store key a kind's change waits under until the page saves */
 export const extraKey = (kind: AcquisitionKind) => `requests.acquisition.${kind}`;
@@ -66,6 +82,7 @@ export function ApprovalCard({
   kinds?: AcquisitionKind[];
   hint?: string;
 }) {
+  const { t } = useTranslation();
   const { modes, mayChange, animeSide } = useApprovalModes();
   // the page's settings loaded again: so is this
   const loads = useSyncExternalStore(store.subscribe, () => store.getState().loads);
@@ -119,7 +136,9 @@ export function ApprovalCard({
       (window as ToastWindow).showToast?.(
         error instanceof Error && error.message
           ? error.message
-          : 'Could not save the approval settings',
+          : t('settings.downloads.approval.saveFailed', {
+              defaultValue: 'Could not save the approval settings',
+            }),
         'error',
       );
     } finally {
@@ -150,8 +169,10 @@ export function ApprovalCard({
   return (
     <Card
       id={def.id}
-      title="When you approve a request"
-      hint={hint ?? (scope === 'video' && animeSide ? ANIME_VIDEO_HINT : def.hint)}
+      title={t('settings.downloads.approval.title', {
+        defaultValue: 'When you approve a request',
+      })}
+      hint={hint ?? (scope === 'video' && animeSide ? animeVideoHint() : def.hint)}
       data-approval-scope={scope}
     >
       <div className={s.cardPad}>

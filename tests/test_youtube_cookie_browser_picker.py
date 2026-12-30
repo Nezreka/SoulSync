@@ -137,7 +137,9 @@ def test_the_help_text_points_at_something_that_works(js):
     # up to the paste field
     # the help is the field's own (its first line, the rest behind the "i"),
     # written above the select in the source
-    block = panel.split('label="Browser cookies"', 1)[1].split('id="youtube-cookies-paste-group"', 1)[0]
+    block = panel.split(
+        'settings.common.sourcePanelsMore.youtube.browserCookiesLabel', 1
+    )[1].split('id="youtube-cookies-paste-group"', 1)[0]
     low = block.lower()
     assert "firefox" in low
     assert "paste cookies.txt" in low

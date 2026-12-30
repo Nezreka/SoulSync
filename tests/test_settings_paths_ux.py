@@ -83,7 +83,8 @@ def test_podcast_path_template_field_present():
     # Library > Naming, Podcasts (settings-bic phase 4)
     card = (Path(__file__).resolve().parent.parent / "webui/src/features/settings/tabs"
             / "library-organization.tsx").read_text(encoding="utf-8")
-    assert 'label="Podcast path template"' in card
+    assert "label={t('settings.common.libraryOrg.podcastPathLabel', {" in card
+    assert "defaultValue: 'Podcast path template'" in card
     assert 'id="template-podcast-path"' in card
     assert 'placeholder="$show/Season $season/$title"' in card
 

@@ -12,6 +12,8 @@
 
 import type { ComponentType } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { nav, resolveTab } from './nav';
 import { settingsStore, type SettingsPayload, type SettingsStore } from './settings-store';
 import { landHit } from './shell/search';
@@ -36,11 +38,31 @@ import {
 
 /** a template's name, as its field says it */
 const TEMPLATE_NAMES: Partial<Record<TemplateKey, string>> = {
-  album_path: 'The album path template',
-  single_path: 'The single path template',
-  playlist_path: 'The old playlist path template',
-  podcast_path: 'The podcast path template',
-  sample_path: 'The sample path template',
+  get album_path() {
+    return i18nT('settings.page.host.templateAlbumPath', {
+      defaultValue: 'The album path template',
+    });
+  },
+  get single_path() {
+    return i18nT('settings.page.host.templateSinglePath', {
+      defaultValue: 'The single path template',
+    });
+  },
+  get playlist_path() {
+    return i18nT('settings.page.host.templatePlaylistPath', {
+      defaultValue: 'The old playlist path template',
+    });
+  },
+  get podcast_path() {
+    return i18nT('settings.page.host.templatePodcastPath', {
+      defaultValue: 'The podcast path template',
+    });
+  },
+  get sample_path() {
+    return i18nT('settings.page.host.templateSamplePath', {
+      defaultValue: 'The sample path template',
+    });
+  },
 };
 import { PeopleTab, openPeopleSettings } from './tabs/people/people-tab';
 import { PluginsTab } from './tabs/plugins/plugins-tab';
@@ -161,7 +183,11 @@ export function createSettingsHost({
   });
   /** said after a template's problem when its new value waits, unsaved */
   const unsaved = (key: TemplateKey) =>
-    templateWaits(store, key) ? ' It is not saved until it is fixed.' : '';
+    templateWaits(store, key)
+      ? i18nT('settings.page.host.unsavedTemplate', {
+          defaultValue: ' It is not saved until it is fixed.',
+        })
+      : '';
   // nor would a MusicBrainz server address that does not work
   const mbError = () => (tabs.connections ? musicbrainzError() : null);
   store.block(() => !!mbError());
@@ -196,9 +222,15 @@ export function createSettingsHost({
       for (const [key, problems] of Object.entries(
         templateFieldErrors(store.getState().settings),
       )) {
-        const name = TEMPLATE_NAMES[key as TemplateKey] ?? 'A naming template';
+        const name =
+          TEMPLATE_NAMES[key as TemplateKey] ??
+          i18nT('settings.page.host.namingTemplate', { defaultValue: 'A naming template' });
         found.push({
-          message: `${name} would not work: ${(problems ?? []).join('. ')}.${unsaved(key as TemplateKey)}`,
+          message: `${i18nT('settings.page.host.templateBroken', {
+            defaultValue: '{{name}} would not work: {{problems}}.',
+            name,
+            problems: (problems ?? []).join('. '),
+          })}${unsaved(key as TemplateKey)}`,
           tab: 'library',
           view: 'naming',
           kind: key === 'podcast_path' ? 'podcasts' : 'music',

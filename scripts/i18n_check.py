@@ -216,7 +216,11 @@ def defaults_in_code(src: Path) -> dict[str, str]:
                 raw = default.group(2) if default.group(2) is not None else default.group(3)
                 name = key + (default.group(1) or "")
                 found.setdefault(
-                    name, raw.replace("\\'", "'").replace('\\"', '"').replace("\\n", "\n")
+                    name,
+                    raw.replace("\\'", "'")
+                    .replace('\\"', '"')
+                    .replace("\\n", "\n")
+                    .replace("\\\\", "\\"),
                 )
 
     # The classic scripts carry the English as the second positional argument:

@@ -1,0 +1,49 @@
+{
+  "ui": {
+    "orderList": {
+      "addedAt": "{{name}} added at position {{position}} of {{total}}.",
+      "atPosition": "{{name}} is at position {{position}} of {{total}}.",
+      "cancelled": "Cancelled. {{name}} was not moved.",
+      "cancelledBack": "Cancelled. {{name}} is back at position {{position}} of {{total}}.",
+      "dragHint": "Drag to reorder. Space picks up, arrows move.",
+      "droppedAfter": "Dropped. {{rest}}",
+      "droppedAt": "Dropped. {{name}} is at position {{position}} of {{total}}.",
+      "droppedBack": "Dropped. {{name}} is back at position {{position}} of {{total}}.",
+      "droppedUnused": "Dropped. {{name}} is no longer used.",
+      "itemAction": "{{action}} {{name}}",
+      "keepAtLeastOne": "Keep at least one",
+      "moreFor": "More for {{name}}",
+      "moveDown": "Move down",
+      "moveOrChange": "{{name}}: move or change",
+      "moveUp": "Move up",
+      "movedTo": "{{name}}, moved to position {{position}} of {{total}}",
+      "movingNow": "Moving. Now {{position}} of {{total}}.",
+      "noLongerUsed": "{{name}} is no longer used.",
+      "pickedUp": "Picked up {{name}}",
+      "pickedUpAt": "Picked up {{name}}, position {{position}} of {{total}}",
+      "pickedUpKeys": "Picked up {{name}}, position {{position}} of {{total}}. Arrow keys move it, Space drops it, Escape puts it back.",
+      "reorder": "Reorder {{name}}, {{position}} of {{total}}",
+      "stopUsing": "Stop using",
+      "use": "Use"
+    },
+    "parts": {
+      "add": "Add",
+      "copied": "Copied",
+      "copy": "Copy",
+      "hideTyped": "Hide what you typed",
+      "itemLabel": "Item {{count}}",
+      "lock": "Lock",
+      "moreAboutSetting": "More about this setting",
+      "moreOptions": "More options",
+      "needsLook": "Needs a look",
+      "notSavedYet": "Not saved yet",
+      "removeItem": "Remove {{name}}",
+      "saved": "Saved",
+      "showTyped": "Show what you typed",
+      "testConnection": "Test connection",
+      "testing": "Testing…",
+      "unlock": "Unlock",
+      "whatsThis": "What's this?"
+    }
+  }
+}

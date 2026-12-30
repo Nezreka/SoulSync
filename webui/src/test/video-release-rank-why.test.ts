@@ -139,6 +139,9 @@ describe('preferred size setting', () => {
     expect(SETTINGS).toContain('id="vq-episode-pref"');
     expect(SETTINGS).toContain('change((cur) => ({ ...cur, preferred_movie_gb: v }))');
     expect(SETTINGS).toContain('change((cur) => ({ ...cur, preferred_episode_gb: v }))');
-    expect(SETTINGS).toContain("const prefLabel = (v: number) => (v ? `Around ${v} GB` : 'Off');");
+    // the slider's words come from the catalog now
+    expect(SETTINGS).toContain("('settings.quality.video.prefAround'");
+    expect(SETTINGS).toContain("defaultValue: 'Around {{value}} GB'");
+    expect(SETTINGS).toContain("('settings.quality.video.prefOff'");
   });
 });

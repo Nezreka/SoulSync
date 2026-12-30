@@ -333,7 +333,7 @@ def test_the_summary_toast_carries_a_reason_not_just_a_count():
     assert "j.message || j.error" in conn, "the reason is still discarded on failure"
     # filed under the tile's id: torrent's words sat under torrent_client (#2453)
     assert "said[id] = msg" in conn
-    toast = model.split("const parts = [`sources", 1)[1].split("toast(", 1)[1]
+    toast = model.split("const parts = [", 1)[1].split("toast(", 1)[1]
     assert "detail" in toast
 
 

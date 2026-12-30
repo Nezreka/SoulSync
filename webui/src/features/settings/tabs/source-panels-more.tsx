@@ -15,6 +15,8 @@
 
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../host';
 import type { SettingsStore } from '../settings-store';
 
@@ -80,9 +82,21 @@ async function saveFirst() {
  *  that reads it; the sheet's head says the same thing in words */
 type Dot = 'unknown' | 'connected' | 'error';
 const DOT_TITLE: Record<Dot, string> = {
-  unknown: 'Not tested',
-  connected: 'Connected',
-  error: 'Connection failed',
+  get unknown() {
+    return i18nT('settings.common.sourcePanelsMore.status.notTested', {
+      defaultValue: 'Not tested',
+    });
+  },
+  get connected() {
+    return i18nT('settings.common.sourcePanelsMore.status.connected', {
+      defaultValue: 'Connected',
+    });
+  },
+  get error() {
+    return i18nT('settings.common.sourcePanelsMore.status.failed', {
+      defaultValue: 'Connection failed',
+    });
+  },
 };
 function StatusDot({ id, dot }: { id: string; dot: Dot }) {
   return (
@@ -115,15 +129,34 @@ function useConnectionTest(service: string) {
         body: JSON.stringify({ service }),
       });
       if (data.success) {
-        setStatus({ text: text(data.message) || 'Connected', tone: 'ok' });
+        setStatus({
+          text:
+            text(data.message) ||
+            i18nT('settings.common.sourcePanelsMore.status.connected', {
+              defaultValue: 'Connected',
+            }),
+          tone: 'ok',
+        });
         setDot('connected');
         after?.();
       } else {
-        setStatus({ text: text(data.error) || 'Connection failed', tone: 'bad' });
+        setStatus({
+          text:
+            text(data.error) ||
+            i18nT('settings.common.sourcePanelsMore.status.failed', {
+              defaultValue: 'Connection failed',
+            }),
+          tone: 'bad',
+        });
         setDot('error');
       }
     } catch {
-      setStatus({ text: 'Connection error', tone: 'bad' });
+      setStatus({
+        text: i18nT('settings.common.sourcePanelsMore.status.error', {
+          defaultValue: 'Connection error',
+        }),
+        tone: 'bad',
+      });
       setDot('error');
     }
   }
@@ -159,8 +192,13 @@ interface Indexer {
 /** "14:05", or "tomorrow 09:30" past midnight */
 export function restingClock(unixSeconds: number, now: Date = new Date()): string {
   const when = new Date(unixSeconds * 1000);
-  const clock = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return when.toDateString() === now.toDateString() ? clock : `tomorrow ${clock}`;
+  const clock = when.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  return when.toDateString() === now.toDateString()
+    ? clock
+    : i18nT('settings.common.sourcePanelsMore.resting.tomorrow', {
+        clock,
+        defaultValue: 'tomorrow {{clock}}',
+      });
 }
 
 export function ProwlarrPanel({
@@ -175,6 +213,7 @@ export function ProwlarrPanel({
   /** when true, renders directly as Cards on the Downloads > Indexers pill */
   inline?: boolean;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const p = (settings.prowlarr || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('prowlarr', key, value);
@@ -222,7 +261,14 @@ export function ProwlarrPanel({
     try {
       const data = await json('/api/prowlarr/indexers');
       if (!data.success) {
-        setList({ state: 'error', text: text(data.error) || 'Prowlarr not configured.' });
+        setList({
+          state: 'error',
+          text:
+            text(data.error) ||
+            t('settings.common.sourcePanelsMore.prowlarr.notConfigured', {
+              defaultValue: 'Prowlarr not configured.',
+            }),
+        });
         return;
       }
       const rows = Array.isArray(data.indexers) ? (data.indexers as Indexer[]) : [];
@@ -232,7 +278,10 @@ export function ProwlarrPanel({
     } catch (error) {
       setList({
         state: 'error',
-        text: `Failed to load indexers: ${error instanceof Error ? error.message : String(error)}`,
+        text: t('settings.common.sourcePanelsMore.prowlarr.loadFailed', {
+          error: error instanceof Error ? error.message : String(error),
+          defaultValue: 'Failed to load indexers: {{error}}',
+        }),
       });
     }
   }
@@ -247,7 +296,12 @@ export function ProwlarrPanel({
     const value = Number(raw);
     if (!Number.isInteger(value) || value === (was ?? 25)) return;
     if (value < 1 || value > 50) {
-      toast('Priority is a number from 1 to 50', 'error');
+      toast(
+        t('settings.common.sourcePanelsMore.prowlarr.priorityRange', {
+          defaultValue: 'Priority is a number from 1 to 50',
+        }),
+        'error',
+      );
       return;
     }
     try {
@@ -259,7 +313,13 @@ export function ProwlarrPanel({
       if (!data.success) {
         toast(
           text(data.error) ||
-            (source === 'jackett' ? "Couldn't save the priority" : 'Prowlarr refused the change'),
+            (source === 'jackett'
+              ? t('settings.common.sourcePanelsMore.prowlarr.prioritySaveFailed', {
+                  defaultValue: "Couldn't save the priority",
+                })
+              : t('settings.common.sourcePanelsMore.prowlarr.priorityRefused', {
+                  defaultValue: 'Prowlarr refused the change',
+                })),
           'error',
         );
         return;
@@ -272,9 +332,24 @@ export function ProwlarrPanel({
             }
           : cur,
       );
-      toast(source === 'jackett' ? 'Priority saved' : 'Priority saved in Prowlarr', 'success');
+      toast(
+        source === 'jackett'
+          ? t('settings.common.sourcePanelsMore.prowlarr.prioritySaved', {
+              defaultValue: 'Priority saved',
+            })
+          : t('settings.common.sourcePanelsMore.prowlarr.prioritySavedProwlarr', {
+              defaultValue: 'Priority saved in Prowlarr',
+            }),
+        'success',
+      );
     } catch (error) {
-      toast(`Couldn't save: ${error instanceof Error ? error.message : String(error)}`, 'error');
+      toast(
+        t('settings.common.sourcePanelsMore.prowlarr.saveFailed', {
+          error: error instanceof Error ? error.message : String(error),
+          defaultValue: "Couldn't save: {{error}}",
+        }),
+        'error',
+      );
     }
   }
 
@@ -293,7 +368,12 @@ export function ProwlarrPanel({
       ? effectiveRows
           .map((r) => ({
             id: Number(r.id),
-            name: text(r.name) || `Indexer ${text(r.id)}`,
+            name:
+              text(r.name) ||
+              t('settings.common.sourcePanelsMore.prowlarr.indexerFallback', {
+                id: text(r.id),
+                defaultValue: 'Indexer {{id}}',
+              }),
             protocol: text(r.protocol),
           }))
           .filter((r) => Number.isFinite(r.id) && r.id > 0)
@@ -302,12 +382,20 @@ export function ProwlarrPanel({
 
   let indexers: ReactNode;
   if (list?.state === 'loading') {
-    indexers = <FieldNote>Loading…</FieldNote>;
+    indexers = (
+      <FieldNote>
+        {t('settings.common.sourcePanelsMore.prowlarr.loading', { defaultValue: 'Loading…' })}
+      </FieldNote>
+    );
   } else if (list?.state === 'error') {
     indexers = <StatusWords tone="bad">{list.text}</StatusWords>;
   } else if (list?.state === 'empty') {
     indexers = (
-      <FieldNote>No indexers in Prowlarr or Jackett yet. Add some there, under Indexers.</FieldNote>
+      <FieldNote>
+        {t('settings.common.sourcePanelsMore.prowlarr.empty', {
+          defaultValue: 'No indexers in Prowlarr or Jackett yet. Add some there, under Indexers.',
+        })}
+      </FieldNote>
     );
   } else if (effectiveRows && effectiveRows.length) {
     // Prowlarr's order (#2858): priority 1 first, then the name
@@ -320,6 +408,12 @@ export function ProwlarrPanel({
       const numId = Number(idx.id);
       const allowed = !restricted || globalSet.has(numId);
       const usedBy = Number.isFinite(numId) ? librariesUsingIndexer(numId, routing.libraries) : [];
+      const displayName =
+        text(idx.name) ||
+        t('settings.common.sourcePanelsMore.prowlarr.indexerFallback', {
+          id: numId,
+          defaultValue: 'Indexer {{id}}',
+        });
       return (
         <Item key={`${text(idx.id)}-${i}`} off={!idx.enable || !allowed} data-indexer="">
           {inline && Number.isFinite(numId) && numId > 0 ? (
@@ -327,14 +421,25 @@ export function ProwlarrPanel({
               type="checkbox"
               checked={allowed}
               disabled={!idx.enable}
-              aria-label={`Allow ${text(idx.name) || `Indexer ${numId}`} globally`}
+              aria-label={t('settings.common.sourcePanelsMore.prowlarr.allowGloballyAria', {
+                name: displayName,
+                defaultValue: 'Allow {{name}} globally',
+              })}
               onChange={() => toggleGlobalIndexer(numId, effectiveRows)}
             />
           ) : null}
           <span className={itemClass.dim}>#{text(idx.id)}</span>
           <span className={itemClass.main}>{text(idx.name)}</span>
           {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
-          <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
+          <span className={itemClass.dim}>
+            {idx.protocol === 'usenet'
+              ? t('settings.common.sourcePanelsMore.prowlarr.protocolUsenet', {
+                  defaultValue: 'Usenet',
+                })
+              : t('settings.common.sourcePanelsMore.prowlarr.protocolTorrent', {
+                  defaultValue: 'Torrent',
+                })}
+          </span>
           {idx.source === 'jackett' ? (
             <span className={itemClass.dim} data-indexer-source="jackett">
               Jackett
@@ -346,18 +451,29 @@ export function ProwlarrPanel({
               data-indexer-priority=""
               title={
                 idx.source === 'jackett'
-                  ? 'Priority: 1 is searched first, and wins a tie between two equal releases. Jackett has no priority of its own, so SoulSync keeps it.'
-                  : "Prowlarr's priority: 1 is searched first, and wins a tie between two equal releases. Saved in Prowlarr."
+                  ? t('settings.common.sourcePanelsMore.prowlarr.priorityTitleJackett', {
+                      defaultValue:
+                        'Priority: 1 is searched first, and wins a tie between two equal releases. Jackett has no priority of its own, so SoulSync keeps it.',
+                    })
+                  : t('settings.common.sourcePanelsMore.prowlarr.priorityTitleProwlarr', {
+                      defaultValue:
+                        "Prowlarr's priority: 1 is searched first, and wins a tie between two equal releases. Saved in Prowlarr.",
+                    })
               }
             >
-              Priority{' '}
+              {t('settings.common.sourcePanelsMore.prowlarr.priorityLabel', {
+                defaultValue: 'Priority',
+              })}{' '}
               <input
                 key={`${numId}-${idx.priority ?? 25}`}
                 type="number"
                 min={1}
                 max={50}
                 defaultValue={idx.priority ?? 25}
-                aria-label={`Priority of ${text(idx.name) || `Indexer ${numId}`}`}
+                aria-label={t('settings.common.sourcePanelsMore.prowlarr.priorityAria', {
+                  name: displayName,
+                  defaultValue: 'Priority of {{name}}',
+                })}
                 style={{ width: '4.5em' }}
                 onBlur={(event) =>
                   void savePriority(numId, event.currentTarget.value, idx.priority, idx.source)
@@ -379,9 +495,15 @@ export function ProwlarrPanel({
             <span
               className={itemClass.dim}
               data-indexer-resting=""
-              title="It turned down a download (too many for now). SoulSync asks the other indexers until then."
+              title={t('settings.common.sourcePanelsMore.prowlarr.restingTitle', {
+                defaultValue:
+                  'It turned down a download (too many for now). SoulSync asks the other indexers until then.',
+              })}
             >
-              resting until {restingClock(idx.resting_until)}
+              {t('settings.common.sourcePanelsMore.prowlarr.restingUntil', {
+                defaultValue: 'resting until',
+              })}{' '}
+              {restingClock(idx.resting_until)}
             </span>
           ) : null}
         </Item>
@@ -390,7 +512,10 @@ export function ProwlarrPanel({
   } else {
     indexers = (
       <FieldNote>
-        Test and load indexers to see the indexers SoulSync can search through Prowlarr and Jackett.
+        {t('settings.common.sourcePanelsMore.prowlarr.testToSee', {
+          defaultValue:
+            'Test and load indexers to see the indexers SoulSync can search through Prowlarr and Jackett.',
+        })}
       </FieldNote>
     );
   }
@@ -398,15 +523,24 @@ export function ProwlarrPanel({
   const connectionFields = (
     <>
       <SheetField
-        label="Prowlarr URL"
+        label={t('settings.common.sourcePanelsMore.prowlarr.urlLabel', {
+          defaultValue: 'Prowlarr URL',
+        })}
         htmlFor="prowlarr-url"
-        help="The full address of your Prowlarr, for example http://192.168.1.100:9696."
+        help={t('settings.common.sourcePanelsMore.prowlarr.urlHelp', {
+          defaultValue: 'The full address of your Prowlarr, for example http://192.168.1.100:9696.',
+        })}
         more={
           <>
-            Prowlarr keeps your usenet and torrent indexers in one place. SoulSync searches every
-            indexer at once through it, for the Torrent and Usenet sources. No Prowlarr yet? Get it
-            from <code>prowlarr.com</code> (or your *arr stack), point it at your indexers, then
-            point SoulSync at Prowlarr.
+            {t('settings.common.sourcePanelsMore.prowlarr.aboutLead', {
+              defaultValue:
+                'Prowlarr keeps your usenet and torrent indexers in one place. SoulSync searches every indexer at once through it, for the Torrent and Usenet sources. No Prowlarr yet? Get it from',
+            })}{' '}
+            <code>prowlarr.com</code>{' '}
+            {t('settings.common.sourcePanelsMore.prowlarr.aboutRest', {
+              defaultValue:
+                '(or your *arr stack), point it at your indexers, then point SoulSync at Prowlarr.',
+            })}
           </>
         }
       >
@@ -419,22 +553,37 @@ export function ProwlarrPanel({
         />
       </SheetField>
       <SheetField
-        label="API key"
+        label={t('settings.common.sourcePanelsMore.apiKey', { defaultValue: 'API key' })}
         htmlFor="prowlarr-api-key"
-        help={secretNote(key, 'In Prowlarr: Settings, General, Security, API Key.')}
+        help={secretNote(
+          key,
+          t('settings.common.sourcePanelsMore.prowlarr.apiKeyHelp', {
+            defaultValue: 'In Prowlarr: Settings, General, Security, API Key.',
+          }),
+        )}
       >
         <SecretField
           id="prowlarr-api-key"
-          placeholder="Your Prowlarr API key"
+          placeholder={t('settings.common.sourcePanelsMore.prowlarr.apiKeyPlaceholder', {
+            defaultValue: 'Your Prowlarr API key',
+          })}
           value={key}
           onChange={(value) => set('api_key', value)}
         />
       </SheetField>
       <SheetField
-        label="FlareSolverr URL"
+        label={t('settings.common.sourcePanelsMore.prowlarr.flaresolverrUrlLabel', {
+          defaultValue: 'FlareSolverr URL',
+        })}
         htmlFor="flaresolverr-url"
-        help="For the sites behind a browser check: EXT.to (Fresh Releases and its search) and Beatport when it blocks."
-        more="FlareSolverr, or a compatible solver such as Byparr, opens those pages in a real browser. Often the same one your Prowlarr uses for its Cloudflare-protected indexers."
+        help={t('settings.common.sourcePanelsMore.prowlarr.flaresolverrHelp', {
+          defaultValue:
+            'For the sites behind a browser check: EXT.to (Fresh Releases and its search) and Beatport when it blocks.',
+        })}
+        more={t('settings.common.sourcePanelsMore.prowlarr.flaresolverrMore', {
+          defaultValue:
+            'FlareSolverr, or a compatible solver such as Byparr, opens those pages in a real browser. Often the same one your Prowlarr uses for its Cloudflare-protected indexers.',
+        })}
       >
         <TextField
           full
@@ -452,10 +601,18 @@ export function ProwlarrPanel({
   const jackettFields = (
     <>
       <SheetField
-        label="Jackett URL"
+        label={t('settings.common.sourcePanelsMore.jackett.urlLabel', {
+          defaultValue: 'Jackett URL',
+        })}
         htmlFor="jackett-url"
-        help="The full address of your Jackett, for example http://192.168.1.100:9117. Use it instead of Prowlarr, or as well."
-        more="Jackett's torrent indexers are searched next to Prowlarr's, with the same pacing and the same indexer picks below. Jackett has no usenet, so usenet stays Prowlarr's."
+        help={t('settings.common.sourcePanelsMore.jackett.urlHelp', {
+          defaultValue:
+            'The full address of your Jackett, for example http://192.168.1.100:9117. Use it instead of Prowlarr, or as well.',
+        })}
+        more={t('settings.common.sourcePanelsMore.jackett.urlMore', {
+          defaultValue:
+            "Jackett's torrent indexers are searched next to Prowlarr's, with the same pacing and the same indexer picks below. Jackett has no usenet, so usenet stays Prowlarr's.",
+        })}
       >
         <TextField
           full
@@ -466,18 +623,32 @@ export function ProwlarrPanel({
         />
       </SheetField>
       <SheetField
-        label="Jackett API key"
+        label={t('settings.common.sourcePanelsMore.jackett.apiKeyLabel', {
+          defaultValue: 'Jackett API key',
+        })}
         htmlFor="jackett-api-key"
-        help={secretNote(jackettKey, 'At the top of the Jackett page, API Key.')}
+        help={secretNote(
+          jackettKey,
+          t('settings.common.sourcePanelsMore.jackett.apiKeyHelp', {
+            defaultValue: 'At the top of the Jackett page, API Key.',
+          }),
+        )}
       >
         <SecretField
           id="jackett-api-key"
-          placeholder="Your Jackett API key"
+          placeholder={t('settings.common.sourcePanelsMore.jackett.apiKeyPlaceholder', {
+            defaultValue: 'Your Jackett API key',
+          })}
           value={jackettKey}
           onChange={(value) => setJackett('api_key', value)}
         />
       </SheetField>
-      <ActionRow label="Connection" help="Tests Jackett, then lists its indexers below.">
+      <ActionRow
+        label={t('settings.common.sourcePanelsMore.connection', { defaultValue: 'Connection' })}
+        help={t('settings.common.sourcePanelsMore.jackett.connectionHelp', {
+          defaultValue: 'Tests Jackett, then lists its indexers below.',
+        })}
+      >
         <StatusWords id="jackett-connection-status" tone={jackettTest.status.tone} live>
           {jackettTest.status.text}
         </StatusWords>
@@ -486,7 +657,9 @@ export function ProwlarrPanel({
           small
           onClick={() => void jackettTest.run(() => void loadIndexers())}
         >
-          Test and load Jackett indexers
+          {t('settings.common.sourcePanelsMore.jackett.testAndLoad', {
+            defaultValue: 'Test and load Jackett indexers',
+          })}
         </Btn>
       </ActionRow>
     </>
@@ -495,13 +668,24 @@ export function ProwlarrPanel({
   const indexersBlock = (
     <>
       <ActionRow
-        label="Indexers"
+        label={t('settings.common.sourcePanelsMore.indexers', { defaultValue: 'Indexers' })}
         help={
           inline
             ? restricted
-              ? `Restricted globally to ${globalIds.length} indexer${globalIds.length === 1 ? '' : 's'}. Tick or untick indexers below by name.`
-              : 'Searching all enabled indexers. Untick any indexer below to restrict globally.'
-            : 'Tests the connection, then lists what Prowlarr searches.'
+              ? t('settings.common.sourcePanelsMore.prowlarr.restrictedGlobally', {
+                  count: globalIds.length,
+                  defaultValue_one:
+                    'Restricted globally to {{count}} indexer. Tick or untick indexers below by name.',
+                  defaultValue_other:
+                    'Restricted globally to {{count}} indexers. Tick or untick indexers below by name.',
+                })
+              : t('settings.common.sourcePanelsMore.prowlarr.searchingAll', {
+                  defaultValue:
+                    'Searching all enabled indexers. Untick any indexer below to restrict globally.',
+                })
+            : t('settings.common.sourcePanelsMore.prowlarr.testsThenLists', {
+                defaultValue: 'Tests the connection, then lists what Prowlarr searches.',
+              })
         }
       >
         <StatusWords id="prowlarr-connection-status" tone={test.status.tone} live>
@@ -509,11 +693,15 @@ export function ProwlarrPanel({
         </StatusWords>
         {inline && restricted ? (
           <Btn small kind="ghost" onClick={() => set('indexer_ids', '')}>
-            Allow all
+            {t('settings.common.sourcePanelsMore.prowlarr.allowAll', {
+              defaultValue: 'Allow all',
+            })}
           </Btn>
         ) : null}
         <Btn id="prowlarr-test-btn" small onClick={() => void test.run(() => void loadIndexers())}>
-          Test and load indexers
+          {t('settings.common.sourcePanelsMore.prowlarr.testAndLoad', {
+            defaultValue: 'Test and load indexers',
+          })}
         </Btn>
         <Btn
           id="prowlarr-refresh-indexers-btn"
@@ -521,14 +709,31 @@ export function ProwlarrPanel({
           kind="ghost"
           onClick={() => void loadIndexers()}
         >
-          Refresh Indexer List
+          {t('settings.common.sourcePanelsMore.prowlarr.refreshList', {
+            defaultValue: 'Refresh Indexer List',
+          })}
         </Btn>
       </ActionRow>
       {inline && conflicts.length > 0 ? (
         <Note>
-          <strong>Global restriction blocks library indexers:</strong>{' '}
-          {conflicts.map((c) => `${c.libraryName} selects ${c.blockedNames.join(', ')}`).join('; ')}
-          . Allow those indexers above or update the library in Library Downloads.
+          <strong>
+            {t('settings.common.sourcePanelsMore.prowlarr.conflictLead', {
+              defaultValue: 'Global restriction blocks library indexers:',
+            })}
+          </strong>{' '}
+          {conflicts
+            .map((c) =>
+              t('settings.common.sourcePanelsMore.prowlarr.conflictItem', {
+                library: c.libraryName,
+                indexers: c.blockedNames.join(', '),
+                defaultValue: '{{library}} selects {{indexers}}',
+              }),
+            )
+            .join('; ')}
+          {t('settings.common.sourcePanelsMore.prowlarr.conflictRest', {
+            defaultValue:
+              '. Allow those indexers above or update the library in Library Downloads.',
+          })}
         </Note>
       ) : null}
       <Items id="prowlarr-indexer-list">{indexers}</Items>
@@ -541,14 +746,19 @@ export function ProwlarrPanel({
           no way to turn it down for a strict tracker. ?? not ||: 0 is off */}
       <Row
         field
-        label="Seconds between searches"
+        label={t('settings.common.sourcePanelsMore.prowlarr.minGapLabel', {
+          defaultValue: 'Seconds between searches',
+        })}
         htmlFor="prowlarr-search-min-gap"
-        help="The shortest wait between two searches sent to Prowlarr, music and video together. Default 2. Raise it if a tracker answers 429 Too Many Requests or Prowlarr marks an indexer unhealthy: a tracker that asks for 11 seconds wants 12 or more here. 0 turns the wait off."
+        help={t('settings.common.sourcePanelsMore.prowlarr.minGapHelp', {
+          defaultValue:
+            'The shortest wait between two searches sent to Prowlarr, music and video together. Default 2. Raise it if a tracker answers 429 Too Many Requests or Prowlarr marks an indexer unhealthy: a tracker that asks for 11 seconds wants 12 or more here. 0 turns the wait off.',
+        })}
       >
         <DraftNumber
           store={store}
           id="prowlarr-search-min-gap"
-          unit="seconds"
+          unit={t('settings.common.sourcePanelsMore.unit.seconds', { defaultValue: 'seconds' })}
           min="0"
           max="600"
           step="0.5"
@@ -559,14 +769,21 @@ export function ProwlarrPanel({
       </Row>
       <Row
         field
-        label="Searches per minute, at most"
+        label={t('settings.common.sourcePanelsMore.prowlarr.maxPerMinuteLabel', {
+          defaultValue: 'Searches per minute, at most',
+        })}
         htmlFor="prowlarr-max-searches-per-minute"
-        help="A ceiling on top of the wait above, so a long Wishlist run cannot keep up a fast pace for hours. Default 20. 0 turns the ceiling off. A search you start by hand waits its turn behind background searches."
+        help={t('settings.common.sourcePanelsMore.prowlarr.maxPerMinuteHelp', {
+          defaultValue:
+            'A ceiling on top of the wait above, so a long Wishlist run cannot keep up a fast pace for hours. Default 20. 0 turns the ceiling off. A search you start by hand waits its turn behind background searches.',
+        })}
       >
         <DraftNumber
           store={store}
           id="prowlarr-max-searches-per-minute"
-          unit="a minute"
+          unit={t('settings.common.sourcePanelsMore.unit.perMinute', {
+            defaultValue: 'a minute',
+          })}
           min="0"
           max="600"
           step="1"
@@ -575,16 +792,28 @@ export function ProwlarrPanel({
           save={(raw) => set('max_searches_per_minute', integer(raw, 20))}
         />
       </Row>
-      <More count={1} names="global indexer ID allowlist">
+      <More
+        count={1}
+        names={t('settings.common.sourcePanelsMore.prowlarr.moreNames', {
+          defaultValue: 'global indexer ID allowlist',
+        })}
+      >
         <SheetField
-          label="Restrict to indexer IDs (optional)"
+          label={t('settings.common.sourcePanelsMore.prowlarr.idsLabel', {
+            defaultValue: 'Restrict to indexer IDs (optional)',
+          })}
           htmlFor="prowlarr-indexer-ids"
-          help="Comma-separated Prowlarr indexer IDs. Synced with the checkboxes above. Leave blank to search every enabled indexer."
+          help={t('settings.common.sourcePanelsMore.prowlarr.idsHelp', {
+            defaultValue:
+              'Comma-separated Prowlarr indexer IDs. Synced with the checkboxes above. Leave blank to search every enabled indexer.',
+          })}
         >
           <TextField
             full
             id="prowlarr-indexer-ids"
-            placeholder="e.g. 1,3,7 (blank = all enabled indexers)"
+            placeholder={t('settings.common.sourcePanelsMore.prowlarr.idsPlaceholder', {
+              defaultValue: 'e.g. 1,3,7 (blank = all enabled indexers)',
+            })}
             value={str(p.indexer_ids)}
             onChange={(event) => set('indexer_ids', event.target.value)}
           />
@@ -599,50 +828,90 @@ export function ProwlarrPanel({
       {inline ? (
         <>
           <Card
-            title="Prowlarr connection"
-            hint="Shared indexer hub searched by Torrent and Usenet across Music, Video and Audiobooks"
+            title={t('settings.common.sourcePanelsMore.prowlarr.cardTitle', {
+              defaultValue: 'Prowlarr connection',
+            })}
+            hint={t('settings.common.sourcePanelsMore.prowlarr.cardHint', {
+              defaultValue:
+                'Shared indexer hub searched by Torrent and Usenet across Music, Video and Audiobooks',
+            })}
           >
             {connectionFields}
           </Card>
           <Card
-            title="Jackett connection"
-            hint="Optional: torrent indexers from Jackett, searched alongside Prowlarr's"
+            title={t('settings.common.sourcePanelsMore.jackett.cardTitle', {
+              defaultValue: 'Jackett connection',
+            })}
+            hint={t('settings.common.sourcePanelsMore.jackett.cardHint', {
+              defaultValue:
+                "Optional: torrent indexers from Jackett, searched alongside Prowlarr's",
+            })}
           >
             {jackettFields}
           </Card>
           <Card
-            title="Available indexers"
-            hint="Pick indexers by name to restrict globally, and see which libraries target each one"
+            title={t('settings.common.sourcePanelsMore.prowlarr.availableTitle', {
+              defaultValue: 'Available indexers',
+            })}
+            hint={t('settings.common.sourcePanelsMore.prowlarr.availableHint', {
+              defaultValue:
+                'Pick indexers by name to restrict globally, and see which libraries target each one',
+            })}
           >
             {indexersBlock}
           </Card>
           <Card
-            title="Search pacing and restrictions"
-            hint="Shared rate limits across all media types, plus the distinction between indexer IDs and category IDs"
+            title={t('settings.common.sourcePanelsMore.prowlarr.pacingTitle', {
+              defaultValue: 'Search pacing and restrictions',
+            })}
+            hint={t('settings.common.sourcePanelsMore.prowlarr.pacingHint', {
+              defaultValue:
+                'Shared rate limits across all media types, plus the distinction between indexer IDs and category IDs',
+            })}
           >
             {searchingBlock}
             <Row
               stack
-              label="Indexer IDs vs Search Category IDs"
-              help="Indexer IDs (like #3) choose which sites Prowlarr queries. Search Category IDs (Newznab codes like 2000 Movies, 3000 Music, 3030 Audiobooks, 5000 TV) choose which section of those sites is searched and are set per library under Library Downloads."
+              label={t('settings.common.sourcePanelsMore.prowlarr.idsVsCategoriesLabel', {
+                defaultValue: 'Indexer IDs vs Search Category IDs',
+              })}
+              help={t('settings.common.sourcePanelsMore.prowlarr.idsVsCategoriesHelp', {
+                defaultValue:
+                  'Indexer IDs (like #3) choose which sites Prowlarr queries. Search Category IDs (Newznab codes like 2000 Movies, 3000 Music, 3030 Audiobooks, 5000 TV) choose which section of those sites is searched and are set per library under Library Downloads.',
+              })}
             >
               <Note info>
-                Global indexer restrictions above apply to every library. If a library picks
-                specific indexers under <strong>Library Downloads</strong>, only indexers permitted
-                by both lists are searched.
+                {t('settings.common.sourcePanelsMore.prowlarr.idsNoteLead', {
+                  defaultValue:
+                    'Global indexer restrictions above apply to every library. If a library picks specific indexers under',
+                })}{' '}
+                <strong>
+                  {t('settings.common.sourcePanelsMore.libraryDownloads', {
+                    defaultValue: 'Library Downloads',
+                  })}
+                </strong>
+                {t('settings.common.sourcePanelsMore.prowlarr.idsNoteRest', {
+                  defaultValue: ', only indexers permitted by both lists are searched.',
+                })}
               </Note>
             </Row>
           </Card>
         </>
       ) : (
         <>
-          <SheetGroup title="Connection" />
+          <SheetGroup
+            title={t('settings.common.sourcePanelsMore.connection', { defaultValue: 'Connection' })}
+          />
           {connectionFields}
           <SheetGroup title="Jackett" />
           {jackettFields}
-          <SheetGroup title="Indexers" />
+          <SheetGroup
+            title={t('settings.common.sourcePanelsMore.indexers', { defaultValue: 'Indexers' })}
+          />
           {indexersBlock}
-          <SheetGroup title="Searching" />
+          <SheetGroup
+            title={t('settings.common.sourcePanelsMore.searching', { defaultValue: 'Searching' })}
+          />
           {searchingBlock}
         </>
       )}
@@ -687,39 +956,52 @@ export function TorrentPanel({
   store: SettingsStore;
   model?: SourcesModel;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
-  const t = (settings.torrent_client || {}) as Record<string, unknown>;
+  const tc = (settings.torrent_client || {}) as Record<string, unknown>;
   const d = (settings.download_source || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('torrent_client', key, value);
   const setSource = (key: string, value: unknown) => store.set('download_source', key, value);
   const dot = useModelDot(model, 'torrent');
-  const password = str(t.password);
+  const password = str(tc.password);
 
   return (
     <Panel id="torrent-client-settings-container">
       <StatusDot id="torrent-client-status-dot" dot={dot} />
-      <SheetGroup title="Connection" />
+      <SheetGroup
+        title={t('settings.common.sourcePanelsMore.connection', { defaultValue: 'Connection' })}
+      />
       <SheetField
-        label="Name"
+        label={t('settings.common.sourcePanelsMore.torrent.nameLabel', { defaultValue: 'Name' })}
         htmlFor="torrent-client-name"
-        help="Optional descriptive name for your default torrent client, such as Main qBittorrent."
+        help={t('settings.common.sourcePanelsMore.torrent.nameHelp', {
+          defaultValue:
+            'Optional descriptive name for your default torrent client, such as Main qBittorrent.',
+        })}
       >
         <TextField
           full
           id="torrent-client-name"
-          placeholder="Default torrent client"
-          value={str(t.name)}
+          placeholder={t('settings.common.sourcePanelsMore.torrent.namePlaceholder', {
+            defaultValue: 'Default torrent client',
+          })}
+          value={str(tc.name)}
           onChange={(event) => set('name', event.target.value)}
         />
       </SheetField>
       <SheetField
-        label="Client"
+        label={t('settings.common.sourcePanelsMore.torrent.clientLabel', {
+          defaultValue: 'Client',
+        })}
         htmlFor="torrent-client-type"
-        more="Where SoulSync sends torrents once Prowlarr finds them. Add the address of the client's WebUI, sign in if it asks, and Test connection."
+        more={t('settings.common.sourcePanelsMore.torrent.clientMore', {
+          defaultValue:
+            "Where SoulSync sends torrents once Prowlarr finds them. Add the address of the client's WebUI, sign in if it asks, and Test connection.",
+        })}
       >
         <Select
           id="torrent-client-type"
-          value={str(t.type, 'qbittorrent')}
+          value={str(tc.type, 'qbittorrent')}
           onChange={(event) => set('type', event.target.value || 'qbittorrent')}
           options={[
             { value: 'qbittorrent', label: 'qBittorrent' },
@@ -729,81 +1011,135 @@ export function TorrentPanel({
           ]}
         />
         <FieldNote id="torrent-client-help">
-          qBittorrent: WebUI port (default 8080). Transmission: RPC port (default 9091). Deluge:
-          WebUI port (default 8112). Aria2: RPC port (default 6800); leave Username blank and put
-          your <code>--rpc-secret</code> in Password.
+          {t('settings.common.sourcePanelsMore.torrent.portsNoteLead', {
+            defaultValue:
+              'qBittorrent: WebUI port (default 8080). Transmission: RPC port (default 9091). Deluge: WebUI port (default 8112). Aria2: RPC port (default 6800); leave Username blank and put your ',
+          })}
+          <code>--rpc-secret</code>
+          {t('settings.common.sourcePanelsMore.torrent.portsNoteRest', {
+            defaultValue: ' in Password.',
+          })}
         </FieldNote>
       </SheetField>
-      <SheetField label="WebUI URL" htmlFor="torrent-client-url">
+      <SheetField
+        label={t('settings.common.sourcePanelsMore.torrent.webuiUrlLabel', {
+          defaultValue: 'WebUI URL',
+        })}
+        htmlFor="torrent-client-url"
+      >
         <TextField
           full
           id="torrent-client-url"
           placeholder="http://localhost:8080"
-          value={str(t.url)}
+          value={str(tc.url)}
           onChange={(event) => set('url', event.target.value)}
         />
       </SheetField>
       <SheetField
-        label="Username"
+        label={t('settings.common.sourcePanelsMore.torrent.usernameLabel', {
+          defaultValue: 'Username',
+        })}
         htmlFor="torrent-client-username"
         id="torrent-client-username-group"
-        help="qBittorrent and Transmission use a username and password. Deluge uses the password only."
+        help={t('settings.common.sourcePanelsMore.torrent.usernameHelp', {
+          defaultValue:
+            'qBittorrent and Transmission use a username and password. Deluge uses the password only.',
+        })}
       >
         <TextField
           full
           id="torrent-client-username"
-          placeholder="leave blank if WebUI doesn't require auth"
-          value={str(t.username)}
+          placeholder={t('settings.common.sourcePanelsMore.torrent.usernamePlaceholder', {
+            defaultValue: "leave blank if WebUI doesn't require auth",
+          })}
+          value={str(tc.username)}
           onChange={(event) => set('username', event.target.value)}
         />
       </SheetField>
-      <SheetField label="Password" htmlFor="torrent-client-password" help={secretNote(password)}>
+      <SheetField
+        label={t('settings.common.sourcePanelsMore.torrent.passwordLabel', {
+          defaultValue: 'Password',
+        })}
+        htmlFor="torrent-client-password"
+        help={secretNote(password)}
+      >
         <SecretField
           id="torrent-client-password"
-          placeholder="WebUI password"
+          placeholder={t('settings.common.sourcePanelsMore.torrent.passwordPlaceholder', {
+            defaultValue: 'WebUI password',
+          })}
           value={password}
           onChange={(value) => set('password', value)}
         />
       </SheetField>
 
-      <SheetGroup title="Where it puts things" />
+      <SheetGroup
+        title={t('settings.common.sourcePanelsMore.whereItPutsThings', {
+          defaultValue: 'Where it puts things',
+        })}
+      />
       <SheetField
-        label="Category or label"
+        label={t('settings.common.sourcePanelsMore.torrent.categoryLabel', {
+          defaultValue: 'Category or label',
+        })}
         htmlFor="torrent-client-category"
-        help="Default category/label for torrents unless a library overrides it in Library Downloads. Deluge needs the Label plugin."
+        help={t('settings.common.sourcePanelsMore.torrent.categoryHelp', {
+          defaultValue:
+            'Default category/label for torrents unless a library overrides it in Library Downloads. Deluge needs the Label plugin.',
+        })}
       >
         <CategoryInput
           id="torrent-client-category"
           store={store}
-          value={str(t.category, 'soulsync')}
+          value={str(tc.category, 'soulsync')}
           save={(value) => set('category', value)}
         />
       </SheetField>
       <SheetField
-        label="Save path (optional)"
+        label={t('settings.common.sourcePanelsMore.torrent.savePathLabel', {
+          defaultValue: 'Save path (optional)',
+        })}
         htmlFor="torrent-client-save-path"
-        help="Where the torrent client writes downloads, as the client sees it. Empty uses the client's own default."
+        help={t('settings.common.sourcePanelsMore.torrent.savePathHelp', {
+          defaultValue:
+            "Where the torrent client writes downloads, as the client sees it. Empty uses the client's own default.",
+        })}
       >
         <TextField
           full
           mono
           id="torrent-client-save-path"
-          placeholder="leave blank to use the client's default"
-          value={str(t.save_path)}
+          placeholder={t('settings.common.sourcePanelsMore.torrent.savePathPlaceholder', {
+            defaultValue: "leave blank to use the client's default",
+          })}
+          value={str(tc.save_path)}
           onChange={(event) => set('save_path', event.target.value)}
         />
       </SheetField>
       <SheetField
-        label="Completed downloads folder, as SoulSync sees it (optional)"
+        label={t('settings.common.sourcePanelsMore.torrent.completedLabel', {
+          defaultValue: 'Completed downloads folder, as SoulSync sees it (optional)',
+        })}
         htmlFor="torrent-download-path"
-        help="Where SoulSync reads finished torrents in its own container path when different from the client's path."
+        help={t('settings.common.sourcePanelsMore.torrent.completedHelp', {
+          defaultValue:
+            "Where SoulSync reads finished torrents in its own container path when different from the client's path.",
+        })}
         more={
           <>
-            Where <strong>SoulSync</strong> can read finished torrents, in its own in-container
-            path. Set it when your client saves to a category folder (a &ldquo;Music&rdquo; category
-            at <code>/data/downloads/music</code>) that is mounted here at a different path.
-            SoulSync finds the release by name under this folder. Blank uses the Soulseek download
-            folder and the music library folder.
+            {t('settings.common.sourcePanelsMore.torrent.completedMoreLead', {
+              defaultValue: 'Where ',
+            })}
+            <strong>SoulSync</strong>
+            {t('settings.common.sourcePanelsMore.torrent.completedMoreMid', {
+              defaultValue:
+                ' can read finished torrents, in its own in-container path. Set it when your client saves to a category folder (a “Music” category at ',
+            })}
+            <code>/data/downloads/music</code>
+            {t('settings.common.sourcePanelsMore.torrent.completedMoreRest', {
+              defaultValue:
+                ') that is mounted here at a different path. SoulSync finds the release by name under this folder. Blank uses the Soulseek download folder and the music library folder.',
+            })}
           </>
         }
       >
@@ -811,25 +1147,45 @@ export function TorrentPanel({
           full
           mono
           id="torrent-download-path"
-          placeholder="leave blank for the shared-volume default"
+          placeholder={t('settings.common.sourcePanelsMore.torrent.completedPlaceholder', {
+            defaultValue: 'leave blank for the shared-volume default',
+          })}
           value={str(d.torrent_download_path)}
           onChange={(event) => setSource('torrent_download_path', event.target.value)}
         />
       </SheetField>
       <Row
-        label="Start the torrents SoulSync adds"
+        label={t('settings.common.sourcePanelsMore.torrent.startTorrentsLabel', {
+          defaultValue: 'Start the torrents SoulSync adds',
+        })}
         htmlFor="torrent-client-start-torrents"
-        help="qBittorrent only. Turn it on if your qBittorrent adds torrents stopped, or stops them once the metadata is in. SoulSync's torrents then start anyway, and what other apps add keeps your qBittorrent setting."
+        help={t('settings.common.sourcePanelsMore.torrent.startTorrentsHelp', {
+          defaultValue:
+            "qBittorrent only. Turn it on if your qBittorrent adds torrents stopped, or stops them once the metadata is in. SoulSync's torrents then start anyway, and what other apps add keeps your qBittorrent setting.",
+        })}
       >
         <Switch
           id="torrent-client-start-torrents"
-          checked={t.start_torrents === true}
+          checked={tc.start_torrents === true}
           onChange={(event) => set('start_torrents', event.target.checked)}
         />
       </Row>
       <FieldNote>
-        Seeding goals, minimum seeders, and stall rules live under <strong>Policies</strong>.
-        Per-library categories and paths live under <strong>Library Downloads</strong>.
+        {t('settings.common.sourcePanelsMore.torrent.policiesNoteLead', {
+          defaultValue: 'Seeding goals, minimum seeders, and stall rules live under ',
+        })}
+        <strong>
+          {t('settings.common.sourcePanelsMore.policies', { defaultValue: 'Policies' })}
+        </strong>
+        {t('settings.common.sourcePanelsMore.torrent.policiesNoteMid', {
+          defaultValue: '. Per-library categories and paths live under ',
+        })}
+        <strong>
+          {t('settings.common.sourcePanelsMore.libraryDownloads', {
+            defaultValue: 'Library Downloads',
+          })}
+        </strong>
+        .
       </FieldNote>
     </Panel>
   );
@@ -839,6 +1195,7 @@ export function TorrentPanel({
 
 /** Shared torrent safety rules: minimum seeders, stall timeout & action */
 export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const d = (settings.download_source || {}) as Record<string, unknown>;
   const setSource = (key: string, value: unknown) => store.set('download_source', key, value);
@@ -849,9 +1206,14 @@ export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
     <>
       <Row
         field
-        label="Minimum seeders"
+        label={t('settings.common.sourcePanelsMore.torrentSafety.minSeedersLabel', {
+          defaultValue: 'Minimum seeders',
+        })}
         htmlFor="torrent-min-seeders"
-        help="Skip a release with fewer seeders than this instead of waiting on something nobody is serving. A release that reports no seeder count (usenet, and indexers that leave it out) is never skipped. 0 turns it off."
+        help={t('settings.common.sourcePanelsMore.torrentSafety.minSeedersHelp', {
+          defaultValue:
+            'Skip a release with fewer seeders than this instead of waiting on something nobody is serving. A release that reports no seeder count (usenet, and indexers that leave it out) is never skipped. 0 turns it off.',
+        })}
       >
         <DraftNumber
           store={store}
@@ -869,22 +1231,42 @@ export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
       </Row>
       <Row
         field
-        label="Stalled torrent timeout"
+        label={t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutLabel', {
+          defaultValue: 'Stalled torrent timeout',
+        })}
         htmlFor="torrent-stall-timeout"
-        help="Give up on a torrent that makes no download progress for this long."
+        help={t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutHelp', {
+          defaultValue: 'Give up on a torrent that makes no download progress for this long.',
+        })}
         more={
           <>
-            Give up on a torrent that makes <strong>no download progress</strong> for this long: a
-            dead magnet stuck on &ldquo;downloading metadata&rdquo;, or a swarm with no seeders.
-            Without it, a dud torrent holds a download slot for the full 6-hour limit.{' '}
-            <strong>0 turns it off</strong> (wait the full limit).
+            {t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutMoreLead', {
+              defaultValue: 'Give up on a torrent that makes ',
+            })}
+            <strong>
+              {t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutMoreNoProgress', {
+                defaultValue: 'no download progress',
+              })}
+            </strong>
+            {t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutMoreMid', {
+              defaultValue:
+                ' for this long: a dead magnet stuck on “downloading metadata”, or a swarm with no seeders. Without it, a dud torrent holds a download slot for the full 6-hour limit.',
+            })}{' '}
+            <strong>
+              {t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutMoreOff', {
+                defaultValue: '0 turns it off',
+              })}
+            </strong>
+            {t('settings.common.sourcePanelsMore.torrentSafety.stallTimeoutMoreRest', {
+              defaultValue: ' (wait the full limit).',
+            })}
           </>
         }
       >
         <DraftNumber
           store={store}
           id="torrent-stall-timeout"
-          unit="minutes"
+          unit={t('settings.common.sourcePanelsMore.unit.minutes', { defaultValue: 'minutes' })}
           min="0"
           step="1"
           placeholder="10"
@@ -901,17 +1283,32 @@ export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
       </Row>
       <Row
         field
-        label="When a torrent stalls"
+        label={t('settings.common.sourcePanelsMore.torrentSafety.stallActionLabel', {
+          defaultValue: 'When a torrent stalls',
+        })}
         htmlFor="torrent-stall-action"
-        help="Abandon frees the slot so the next source can try; it and its partial data are removed and the download fails. Pause keeps the torrent in your client so you can look at it or resume it yourself."
+        help={t('settings.common.sourcePanelsMore.torrentSafety.stallActionHelp', {
+          defaultValue:
+            'Abandon frees the slot so the next source can try; it and its partial data are removed and the download fails. Pause keeps the torrent in your client so you can look at it or resume it yourself.',
+        })}
       >
         <Select
           id="torrent-stall-action"
           value={str(d.torrent_stall_action, 'abandon')}
           onChange={(event) => setSource('torrent_stall_action', event.target.value || 'abandon')}
           options={[
-            { value: 'abandon', label: 'Abandon and remove it' },
-            { value: 'pause', label: 'Pause it in the client' },
+            {
+              value: 'abandon',
+              label: t('settings.common.sourcePanelsMore.torrentSafety.stallActionAbandon', {
+                defaultValue: 'Abandon and remove it',
+              }),
+            },
+            {
+              value: 'pause',
+              label: t('settings.common.sourcePanelsMore.torrentSafety.stallActionPause', {
+                defaultValue: 'Pause it in the client',
+              }),
+            },
           ]}
         />
       </Row>
@@ -921,17 +1318,23 @@ export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
 
 /** Music torrent seeding & retention goals */
 export function MusicSeedingPolicies({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
-  const t = (settings.torrent_client || {}) as Record<string, unknown>;
+  const tc = (settings.torrent_client || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('torrent_client', key, value);
 
   return (
     <div id="music-seeding-goals">
       <Row
         field
-        label="Seed until a ratio of"
+        label={t('settings.common.sourcePanelsMore.seeding.seedRatioLabel', {
+          defaultValue: 'Seed until a ratio of',
+        })}
         htmlFor="music-seed-ratio"
-        help="Remove a finished music torrent once it reaches this ratio or the hours below, whichever comes first."
+        help={t('settings.common.sourcePanelsMore.seeding.musicRatioHelp', {
+          defaultValue:
+            'Remove a finished music torrent once it reaches this ratio or the hours below, whichever comes first.',
+        })}
         more={SEED_MORE}
       >
         <DraftNumber
@@ -940,33 +1343,53 @@ export function MusicSeedingPolicies({ store }: { store: SettingsStore }) {
           min="0"
           step="0.1"
           placeholder="0"
-          value={text(t.seed_ratio_goal ?? 0)}
+          value={text(tc.seed_ratio_goal ?? 0)}
           save={(raw) => set('seed_ratio_goal', float(raw, 0))}
         />
       </Row>
-      <Row field sub label="Or hours seeded" htmlFor="music-seed-hours">
+      <Row
+        field
+        sub
+        label={t('settings.common.sourcePanelsMore.seeding.hoursSeededLabel', {
+          defaultValue: 'Or hours seeded',
+        })}
+        htmlFor="music-seed-hours"
+      >
         <DraftNumber
           store={store}
           id="music-seed-hours"
-          unit="hours"
+          unit={t('settings.common.sourcePanelsMore.unit.hours', { defaultValue: 'hours' })}
           min="0"
           step="1"
           placeholder="0"
-          value={text(t.seed_time_goal_hours ?? 0)}
+          value={text(tc.seed_time_goal_hours ?? 0)}
           save={(raw) => set('seed_time_goal_hours', integer(raw, 0))}
         />
       </Row>
-      <Row sub label="Also delete the client's copy" htmlFor="music-seed-remove-data">
+      <Row
+        sub
+        label={t('settings.common.sourcePanelsMore.seeding.deleteClientCopyLabel', {
+          defaultValue: "Also delete the client's copy",
+        })}
+        htmlFor="music-seed-remove-data"
+      >
         <Switch
           id="music-seed-remove-data"
-          checked={t.seed_remove_data !== false}
+          checked={tc.seed_remove_data !== false}
           onChange={(event) => set('seed_remove_data', event.target.checked)}
         />
       </Row>
-      <Row field sub label="Enforced by" htmlFor="music-seed-mode">
+      <Row
+        field
+        sub
+        label={t('settings.common.sourcePanelsMore.seeding.enforcedByLabel', {
+          defaultValue: 'Enforced by',
+        })}
+        htmlFor="music-seed-mode"
+      >
         <Select
           id="music-seed-mode"
-          value={str(t.seed_mode, 'soulsync')}
+          value={str(tc.seed_mode, 'soulsync')}
           onChange={(event) => set('seed_mode', event.target.value || 'soulsync')}
           options={SEED_MODES}
         />
@@ -977,6 +1400,7 @@ export function MusicSeedingPolicies({ store }: { store: SettingsStore }) {
 
 /** Music Usenet post-import cleanup */
 export function MusicUsenetPolicy({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const u = (settings.usenet_client || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('usenet_client', key, value);
@@ -985,9 +1409,14 @@ export function MusicUsenetPolicy({ store }: { store: SettingsStore }) {
     <Row
       field
       id="music-usenet-remove-completed-group"
-      label="When a download has imported"
+      label={t('settings.common.sourcePanelsMore.usenet.whenImportedLabel', {
+        defaultValue: 'When a download has imported',
+      })}
       htmlFor="music-usenet-remove-completed"
-      help="Music grabs copy the audio out, so without this the whole release stays in your client's completed folder. Only downloads SoulSync has imported are touched: an album goes once every track in it imported, and a failed or unmatched download stays for you."
+      help={t('settings.common.sourcePanelsMore.usenet.musicRemoveHelp', {
+        defaultValue:
+          "Music grabs copy the audio out, so without this the whole release stays in your client's completed folder. Only downloads SoulSync has imported are touched: an album goes once every track in it imported, and a failed or unmatched download stays for you.",
+      })}
     >
       <Select
         id="music-usenet-remove-completed"
@@ -1001,6 +1430,7 @@ export function MusicUsenetPolicy({ store }: { store: SettingsStore }) {
 
 /** Audiobook torrent seeding & retention policies (#2415) */
 export function AudiobookSeedingPolicies({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const ab = (settings.audiobooks || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('audiobooks', key, value);
@@ -1009,9 +1439,14 @@ export function AudiobookSeedingPolicies({ store }: { store: SettingsStore }) {
     <div id="audiobook-seeding-goals">
       <Row
         field
-        label="Seed until a ratio of"
+        label={t('settings.common.sourcePanelsMore.seeding.seedRatioLabel', {
+          defaultValue: 'Seed until a ratio of',
+        })}
         htmlFor="audiobook-seed-ratio"
-        help="Default 0 (seed indefinitely) to protect private audiobook trackers with strict hit-and-run rules."
+        help={t('settings.common.sourcePanelsMore.seeding.audiobookRatioHelp', {
+          defaultValue:
+            'Default 0 (seed indefinitely) to protect private audiobook trackers with strict hit-and-run rules.',
+        })}
         more={SEED_MORE}
       >
         <DraftNumber
@@ -1024,11 +1459,18 @@ export function AudiobookSeedingPolicies({ store }: { store: SettingsStore }) {
           save={(raw) => set('seed_ratio_goal', float(raw, 0))}
         />
       </Row>
-      <Row field sub label="Or hours seeded" htmlFor="audiobook-seed-hours">
+      <Row
+        field
+        sub
+        label={t('settings.common.sourcePanelsMore.seeding.hoursSeededLabel', {
+          defaultValue: 'Or hours seeded',
+        })}
+        htmlFor="audiobook-seed-hours"
+      >
         <DraftNumber
           store={store}
           id="audiobook-seed-hours"
-          unit="hours"
+          unit={t('settings.common.sourcePanelsMore.unit.hours', { defaultValue: 'hours' })}
           min="0"
           step="1"
           placeholder="0"
@@ -1036,14 +1478,27 @@ export function AudiobookSeedingPolicies({ store }: { store: SettingsStore }) {
           save={(raw) => set('seed_time_goal_hours', integer(raw, 0))}
         />
       </Row>
-      <Row sub label="Also delete the client's copy" htmlFor="audiobook-seed-remove-data">
+      <Row
+        sub
+        label={t('settings.common.sourcePanelsMore.seeding.deleteClientCopyLabel', {
+          defaultValue: "Also delete the client's copy",
+        })}
+        htmlFor="audiobook-seed-remove-data"
+      >
         <Switch
           id="audiobook-seed-remove-data"
           checked={ab.seed_remove_data !== false}
           onChange={(event) => set('seed_remove_data', event.target.checked)}
         />
       </Row>
-      <Row field sub label="Enforced by" htmlFor="audiobook-seed-mode">
+      <Row
+        field
+        sub
+        label={t('settings.common.sourcePanelsMore.seeding.enforcedByLabel', {
+          defaultValue: 'Enforced by',
+        })}
+        htmlFor="audiobook-seed-mode"
+      >
         <Select
           id="audiobook-seed-mode"
           value={str(ab.seed_mode, 'soulsync')}
@@ -1057,6 +1512,7 @@ export function AudiobookSeedingPolicies({ store }: { store: SettingsStore }) {
 
 /** Audiobook Usenet post-import cleanup (#2415) */
 export function AudiobookUsenetPolicy({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const ab = (settings.audiobooks || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('audiobooks', key, value);
@@ -1065,9 +1521,14 @@ export function AudiobookUsenetPolicy({ store }: { store: SettingsStore }) {
     <Row
       field
       id="audiobook-usenet-remove-completed-group"
-      label="When a book has imported"
+      label={t('settings.common.sourcePanelsMore.usenet.audiobookImportedLabel', {
+        defaultValue: 'When a book has imported',
+      })}
       htmlFor="audiobook-usenet-remove-completed"
-      help="Audiobooks are copied into your library on import. Leave this off to keep jobs in your client, or clean them up once imported cleanly."
+      help={t('settings.common.sourcePanelsMore.usenet.audiobookRemoveHelp', {
+        defaultValue:
+          'Audiobooks are copied into your library on import. Leave this off to keep jobs in your client, or clean them up once imported cleanly.',
+      })}
     >
       <Select
         id="audiobook-usenet-remove-completed"
@@ -1088,6 +1549,7 @@ export function UsenetPanel({
   store: SettingsStore;
   model?: SourcesModel;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const u = (settings.usenet_client || {}) as Record<string, unknown>;
   const d = (settings.download_source || {}) as Record<string, unknown>;
@@ -1100,25 +1562,37 @@ export function UsenetPanel({
   return (
     <Panel id="usenet-client-settings-container">
       <StatusDot id="usenet-client-status-dot" dot={dot} />
-      <SheetGroup title="Connection" />
+      <SheetGroup
+        title={t('settings.common.sourcePanelsMore.connection', { defaultValue: 'Connection' })}
+      />
       <SheetField
-        label="Name"
+        label={t('settings.common.sourcePanelsMore.usenet.nameLabel', { defaultValue: 'Name' })}
         htmlFor="usenet-client-name"
-        help="Optional descriptive name for your default usenet client, such as Main SABnzbd."
+        help={t('settings.common.sourcePanelsMore.usenet.nameHelp', {
+          defaultValue:
+            'Optional descriptive name for your default usenet client, such as Main SABnzbd.',
+        })}
       >
         <TextField
           full
           id="usenet-client-name"
-          placeholder="Default usenet client"
+          placeholder={t('settings.common.sourcePanelsMore.usenet.namePlaceholder', {
+            defaultValue: 'Default usenet client',
+          })}
           value={str(u.name)}
           onChange={(event) => set('name', event.target.value)}
         />
       </SheetField>
       <SheetField
-        label="Client"
+        label={t('settings.common.sourcePanelsMore.usenet.clientLabel', { defaultValue: 'Client' })}
         htmlFor="usenet-client-type"
-        help="SABnzbd: default WebUI port 8080. NZBGet: default WebUI port 6789."
-        more="Where SoulSync sends NZBs once Prowlarr finds them. Pick one usenet downloader. SABnzbd signs in with an API key; NZBGet with a username and password."
+        help={t('settings.common.sourcePanelsMore.usenet.clientHelp', {
+          defaultValue: 'SABnzbd: default WebUI port 8080. NZBGet: default WebUI port 6789.',
+        })}
+        more={t('settings.common.sourcePanelsMore.usenet.clientMore', {
+          defaultValue:
+            'Where SoulSync sends NZBs once Prowlarr finds them. Pick one usenet downloader. SABnzbd signs in with an API key; NZBGet with a username and password.',
+        })}
       >
         <Select
           id="usenet-client-type"
@@ -1130,7 +1604,12 @@ export function UsenetPanel({
           ]}
         />
       </SheetField>
-      <SheetField label="WebUI URL" htmlFor="usenet-client-url">
+      <SheetField
+        label={t('settings.common.sourcePanelsMore.usenet.webuiUrlLabel', {
+          defaultValue: 'WebUI URL',
+        })}
+        htmlFor="usenet-client-url"
+      >
         <TextField
           full
           id="usenet-client-url"
@@ -1141,21 +1620,30 @@ export function UsenetPanel({
       </SheetField>
       {/* SABnzbd signs in with a key, NZBGet with a login */}
       <SheetField
-        label="API key"
+        label={t('settings.common.sourcePanelsMore.apiKey', { defaultValue: 'API key' })}
         htmlFor="usenet-client-api-key"
         id="usenet-apikey-group"
         hidden={type !== 'sabnzbd'}
-        help={secretNote(key, 'In SABnzbd: Config, General, API Key. SABnzbd only.')}
+        help={secretNote(
+          key,
+          t('settings.common.sourcePanelsMore.usenet.apiKeyHelp', {
+            defaultValue: 'In SABnzbd: Config, General, API Key. SABnzbd only.',
+          }),
+        )}
       >
         <SecretField
           id="usenet-client-api-key"
-          placeholder="SABnzbd API key"
+          placeholder={t('settings.common.sourcePanelsMore.usenet.apiKeyPlaceholder', {
+            defaultValue: 'SABnzbd API key',
+          })}
           value={key}
           onChange={(value) => set('api_key', value)}
         />
       </SheetField>
       <SheetField
-        label="Username"
+        label={t('settings.common.sourcePanelsMore.usenet.usernameLabel', {
+          defaultValue: 'Username',
+        })}
         htmlFor="usenet-client-username"
         id="usenet-username-group"
         hidden={type === 'sabnzbd'}
@@ -1163,13 +1651,17 @@ export function UsenetPanel({
         <TextField
           full
           id="usenet-client-username"
-          placeholder="NZBGet WebUI username"
+          placeholder={t('settings.common.sourcePanelsMore.usenet.usernamePlaceholder', {
+            defaultValue: 'NZBGet WebUI username',
+          })}
           value={str(u.username)}
           onChange={(event) => set('username', event.target.value)}
         />
       </SheetField>
       <SheetField
-        label="Password"
+        label={t('settings.common.sourcePanelsMore.usenet.passwordLabel', {
+          defaultValue: 'Password',
+        })}
         htmlFor="usenet-client-password"
         id="usenet-password-group"
         hidden={type === 'sabnzbd'}
@@ -1177,17 +1669,28 @@ export function UsenetPanel({
       >
         <SecretField
           id="usenet-client-password"
-          placeholder="NZBGet WebUI password"
+          placeholder={t('settings.common.sourcePanelsMore.usenet.passwordPlaceholder', {
+            defaultValue: 'NZBGet WebUI password',
+          })}
           value={password}
           onChange={(value) => set('password', value)}
         />
       </SheetField>
 
-      <SheetGroup title="Where it puts things" />
+      <SheetGroup
+        title={t('settings.common.sourcePanelsMore.whereItPutsThings', {
+          defaultValue: 'Where it puts things',
+        })}
+      />
       <SheetField
-        label="Category or label"
+        label={t('settings.common.sourcePanelsMore.usenet.categoryLabel', {
+          defaultValue: 'Category or label',
+        })}
         htmlFor="usenet-client-category"
-        help="Default category for NZBs unless a library overrides it in Library Downloads."
+        help={t('settings.common.sourcePanelsMore.usenet.categoryHelp', {
+          defaultValue:
+            'Default category for NZBs unless a library overrides it in Library Downloads.',
+        })}
       >
         <CategoryInput
           id="usenet-client-category"
@@ -1197,16 +1700,29 @@ export function UsenetPanel({
         />
       </SheetField>
       <SheetField
-        label="Completed downloads folder, as SoulSync sees it (optional)"
+        label={t('settings.common.sourcePanelsMore.usenet.completedLabel', {
+          defaultValue: 'Completed downloads folder, as SoulSync sees it (optional)',
+        })}
         htmlFor="usenet-download-path"
-        help="Where SoulSync reads finished NZB downloads in its own container path when different from the client's path."
+        help={t('settings.common.sourcePanelsMore.usenet.completedHelp', {
+          defaultValue:
+            "Where SoulSync reads finished NZB downloads in its own container path when different from the client's path.",
+        })}
         more={
           <>
-            Where <strong>SoulSync</strong> can read finished NZB downloads, in its own in-container
-            path. Set it when SABnzbd or NZBGet writes that category to a folder (
-            <code>/data/downloads/music</code>) mounted here at a different path. SoulSync finds the
-            release by name under this folder. Blank uses the Soulseek download folder and the music
-            library folder.
+            {t('settings.common.sourcePanelsMore.usenet.completedMoreLead', {
+              defaultValue: 'Where ',
+            })}
+            <strong>SoulSync</strong>
+            {t('settings.common.sourcePanelsMore.usenet.completedMoreMid', {
+              defaultValue:
+                ' can read finished NZB downloads, in its own in-container path. Set it when SABnzbd or NZBGet writes that category to a folder (',
+            })}
+            <code>/data/downloads/music</code>
+            {t('settings.common.sourcePanelsMore.usenet.completedMoreRest', {
+              defaultValue:
+                ') mounted here at a different path. SoulSync finds the release by name under this folder. Blank uses the Soulseek download folder and the music library folder.',
+            })}
           </>
         }
       >
@@ -1214,7 +1730,9 @@ export function UsenetPanel({
           full
           mono
           id="usenet-download-path"
-          placeholder="leave blank for the shared-volume default"
+          placeholder={t('settings.common.sourcePanelsMore.usenet.completedPlaceholder', {
+            defaultValue: 'leave blank for the shared-volume default',
+          })}
           value={str(d.usenet_download_path)}
           onChange={(event) =>
             store.set('download_source', 'usenet_download_path', event.target.value)
@@ -1222,8 +1740,21 @@ export function UsenetPanel({
         />
       </SheetField>
       <FieldNote>
-        Post-import cleanup rules live under <strong>Policies</strong>. Per-library categories and
-        paths live under <strong>Library Downloads</strong>.
+        {t('settings.common.sourcePanelsMore.usenet.policiesNoteLead', {
+          defaultValue: 'Post-import cleanup rules live under ',
+        })}
+        <strong>
+          {t('settings.common.sourcePanelsMore.policies', { defaultValue: 'Policies' })}
+        </strong>
+        {t('settings.common.sourcePanelsMore.usenet.policiesNoteMid', {
+          defaultValue: '. Per-library categories and paths live under ',
+        })}
+        <strong>
+          {t('settings.common.sourcePanelsMore.libraryDownloads', {
+            defaultValue: 'Library Downloads',
+          })}
+        </strong>
+        .
       </FieldNote>
     </Panel>
   );
@@ -1234,15 +1765,29 @@ export function UsenetPanel({
 /** Chromium browsers seal their cookies with App-Bound Encryption on
  *  Windows, which yt-dlp cannot read (yt-dlp issue 10927) */
 const ABE_BROWSERS = ['chrome', 'edge', 'brave', 'opera', 'vivaldi', 'chromium'];
-const COOKIE_BROWSERS: Array<[string, string]> = [
-  ['', 'None (No cookies)'],
-  ['chrome', 'Chrome'],
-  ['firefox', 'Firefox'],
-  ['edge', 'Edge'],
-  ['brave', 'Brave'],
-  ['opera', 'Opera'],
-  ['safari', 'Safari'],
-  ['custom', 'Paste cookies.txt (server / Docker)'],
+const COOKIE_BROWSERS: Array<{ value: string; label: string }> = [
+  {
+    value: '',
+    get label() {
+      return i18nT('settings.common.sourcePanelsMore.youtube.cookieNone', {
+        defaultValue: 'None (No cookies)',
+      });
+    },
+  },
+  { value: 'chrome', label: 'Chrome' },
+  { value: 'firefox', label: 'Firefox' },
+  { value: 'edge', label: 'Edge' },
+  { value: 'brave', label: 'Brave' },
+  { value: 'opera', label: 'Opera' },
+  { value: 'safari', label: 'Safari' },
+  {
+    value: 'custom',
+    get label() {
+      return i18nT('settings.common.sourcePanelsMore.youtube.cookiePaste', {
+        defaultValue: 'Paste cookies.txt (server / Docker)',
+      });
+    },
+  },
 ];
 
 interface YtdlpState {
@@ -1256,9 +1801,17 @@ interface YtdlpState {
 }
 
 const YTDLP_LOADING: YtdlpState = {
-  installed: 'Loading...',
+  get installed() {
+    return i18nT('settings.common.sourcePanelsMore.youtube.ytdlpLoading', {
+      defaultValue: 'Loading...',
+    });
+  },
   installedWarn: false,
-  latest: 'Loading...',
+  get latest() {
+    return i18nT('settings.common.sourcePanelsMore.youtube.ytdlpLoading', {
+      defaultValue: 'Loading...',
+    });
+  },
   latestWarn: false,
   staged: '',
   badge: { hidden: true, title: '' },
@@ -1275,6 +1828,7 @@ export function YoutubePanel({
   opened: number;
   active: boolean;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const y = (settings.youtube || {}) as Record<string, unknown>;
   const d = (settings.download_source || {}) as Record<string, unknown>;
@@ -1299,7 +1853,10 @@ export function YoutubePanel({
   const loads = useSyncExternalStore(store.subscribe, () => store.getState().loads);
 
   async function loadYtdlp() {
-    setYtdlp((s) => ({ ...s, installed: 'Loading...', latest: 'Loading...' }));
+    const loading = t('settings.common.sourcePanelsMore.youtube.ytdlpLoading', {
+      defaultValue: 'Loading...',
+    });
+    setYtdlp((s) => ({ ...s, installed: loading, latest: loading }));
     try {
       const data = await json('/api/ytdlp/status?channel=' + encodeURIComponent(channel));
       // after an update the running yt-dlp and the one on disk differ until a
@@ -1307,28 +1864,50 @@ export function YoutubePanel({
       const pending = !!data.restart_pending;
       setYtdlp({
         installed: pending
-          ? `${text(data.installed)} running, ${text(data.on_disk)} installed. Restart to finish.`
-          : text(data.installed) || 'Not installed',
+          ? t('settings.common.sourcePanelsMore.youtube.ytdlpPending', {
+              running: text(data.installed),
+              installed: text(data.on_disk),
+              defaultValue: '{{running}} running, {{installed}} installed. Restart to finish.',
+            })
+          : text(data.installed) ||
+            t('settings.common.sourcePanelsMore.youtube.ytdlpNotInstalled', {
+              defaultValue: 'Not installed',
+            }),
         installedWarn: pending,
         // a PyPI outage is not "up to date"
         latest:
           text(data.latest) ||
-          (data.lookup_error ? "Couldn't check: no connection to PyPI" : 'Unknown'),
+          (data.lookup_error
+            ? t('settings.common.sourcePanelsMore.youtube.ytdlpLookupError', {
+                defaultValue: "Couldn't check: no connection to PyPI",
+              })
+            : t('settings.common.sourcePanelsMore.youtube.ytdlpUnknown', {
+                defaultValue: 'Unknown',
+              })),
         latestWarn: !!data.behind,
         staged: text(data.staged),
         badge: {
           hidden: !(data.behind || pending),
           title: pending
-            ? 'yt-dlp is updated on disk. Restart SoulSync to use it'
+            ? t('settings.common.sourcePanelsMore.youtube.ytdlpBadgePending', {
+                defaultValue: 'yt-dlp is updated on disk. Restart SoulSync to use it',
+              })
             : data.staged
-              ? 'A newer yt-dlp is ready. Restart SoulSync to use it'
+              ? t('settings.common.sourcePanelsMore.youtube.ytdlpBadgeStaged', {
+                  defaultValue: 'A newer yt-dlp is ready. Restart SoulSync to use it',
+                })
               : data.behind
-                ? 'A newer yt-dlp is available'
+                ? t('settings.common.sourcePanelsMore.youtube.ytdlpBadgeBehind', {
+                    defaultValue: 'A newer yt-dlp is available',
+                  })
                 : '',
         },
       });
     } catch (error) {
-      setYtdlp((s) => ({ ...s, installed: 'Unknown', latest: 'Unknown' }));
+      const unknown = t('settings.common.sourcePanelsMore.youtube.ytdlpUnknown', {
+        defaultValue: 'Unknown',
+      });
+      setYtdlp((s) => ({ ...s, installed: unknown, latest: unknown }));
       console.error('yt-dlp status failed:', error);
     }
   }
@@ -1344,7 +1923,10 @@ export function YoutubePanel({
     setUpdating(true);
     setDetail('');
     setUpdate({
-      text: 'Installing the newest ' + channel + ' build. This can take a minute...',
+      text: t('settings.common.sourcePanelsMore.youtube.updateInstalling', {
+        channel,
+        defaultValue: 'Installing the newest {{channel}} build. This can take a minute...',
+      }),
       tone: 'idle',
     });
     try {
@@ -1354,7 +1936,13 @@ export function YoutubePanel({
         body: JSON.stringify({ channel }),
       });
       setUpdate({
-        text: text(data.message) || (data.success ? 'Done.' : 'Update failed.'),
+        text:
+          text(data.message) ||
+          (data.success
+            ? t('settings.common.sourcePanelsMore.youtube.updateDone', { defaultValue: 'Done.' })
+            : t('settings.common.sourcePanelsMore.youtube.updateFailed', {
+                defaultValue: 'Update failed.',
+              })),
         tone: data.success ? (data.restart_required ? 'warn' : 'ok') : 'bad',
       });
       // pip's own words: each failure needs a different fix, and they say which
@@ -1362,17 +1950,38 @@ export function YoutubePanel({
       if (data.success) {
         toast(
           data.restart_required
-            ? 'yt-dlp updated. Restart SoulSync to use it'
-            : text(data.message) || 'Already up to date',
+            ? t('settings.common.sourcePanelsMore.youtube.updateToastRestart', {
+                defaultValue: 'yt-dlp updated. Restart SoulSync to use it',
+              })
+            : text(data.message) ||
+                t('settings.common.sourcePanelsMore.youtube.upToDate', {
+                  defaultValue: 'Already up to date',
+                }),
           data.restart_required ? 'info' : 'success',
         );
       } else {
-        toast('yt-dlp update failed. See Settings for details', 'error');
+        toast(
+          t('settings.common.sourcePanelsMore.youtube.updateFailedToast', {
+            defaultValue: 'yt-dlp update failed. See Settings for details',
+          }),
+          'error',
+        );
       }
       void loadYtdlp();
     } catch (error) {
-      setUpdate({ text: 'Update request failed: ' + String(error), tone: 'bad' });
-      toast('yt-dlp update failed', 'error');
+      setUpdate({
+        text: t('settings.common.sourcePanelsMore.youtube.updateRequestFailed', {
+          error: String(error),
+          defaultValue: 'Update request failed: {{error}}',
+        }),
+        tone: 'bad',
+      });
+      toast(
+        t('settings.common.sourcePanelsMore.youtube.updateFailedShort', {
+          defaultValue: 'yt-dlp update failed',
+        }),
+        'error',
+      );
     } finally {
       setUpdating(false);
     }
@@ -1382,23 +1991,56 @@ export function YoutubePanel({
   useEffect(() => setPaste(''), [loads]);
 
   const abe = windows && ABE_BROWSERS.includes(browser);
-  const browserLabel = COOKIE_BROWSERS.find(([v]) => v === browser)?.[1] || browser;
+  const browserLabel = COOKIE_BROWSERS.find((item) => item.value === browser)?.label || browser;
 
   return (
     <Panel id="youtube-settings-container" model={model}>
-      <SheetGroup title="Cookies" />
+      <SheetGroup
+        title={t('settings.common.sourcePanelsMore.youtube.cookiesTitle', {
+          defaultValue: 'Cookies',
+        })}
+      />
       <SheetField
-        label="Browser cookies"
+        label={t('settings.common.sourcePanelsMore.youtube.browserCookiesLabel', {
+          defaultValue: 'Browser cookies',
+        })}
         htmlFor="youtube-cookies-browser"
-        help="Only needed for private playlists, your Liked Music, age-gated videos and Premium audio. Public videos download fine with None."
+        help={t('settings.common.sourcePanelsMore.youtube.browserCookiesHelp', {
+          defaultValue:
+            'Only needed for private playlists, your Liked Music, age-gated videos and Premium audio. Public videos download fine with None.',
+        })}
         more={
           <>
-            Only needed for private playlists, your Liked Music, age-gated videos and Premium audio
-            qualities. Public videos download fine with <strong>None</strong>. Reading a browser
-            only works when that browser is on the same machine as SoulSync, so on a server or in
-            Docker choose <strong>Paste cookies.txt</strong>. On Windows, Chrome and the other
-            Chromium browsers seal their cookies in a way yt-dlp cannot read at all: use{' '}
-            <strong>Firefox</strong> or <strong>Paste cookies.txt</strong>.
+            {t('settings.common.sourcePanelsMore.youtube.browserCookiesMoreLead', {
+              defaultValue:
+                'Only needed for private playlists, your Liked Music, age-gated videos and Premium audio qualities. Public videos download fine with ',
+            })}
+            <strong>
+              {t('settings.common.sourcePanelsMore.youtube.noneBold', { defaultValue: 'None' })}
+            </strong>
+            {t('settings.common.sourcePanelsMore.youtube.browserCookiesMoreMid', {
+              defaultValue:
+                '. Reading a browser only works when that browser is on the same machine as SoulSync, so on a server or in Docker choose ',
+            })}
+            <strong>
+              {t('settings.common.sourcePanelsMore.youtube.pasteCookiesLabel', {
+                defaultValue: 'Paste cookies.txt',
+              })}
+            </strong>
+            {t('settings.common.sourcePanelsMore.youtube.browserCookiesMoreMid2', {
+              defaultValue:
+                '. On Windows, Chrome and the other Chromium browsers seal their cookies in a way yt-dlp cannot read at all: use ',
+            })}
+            <strong>Firefox</strong>
+            {t('settings.common.sourcePanelsMore.youtube.browserCookiesMoreOr', {
+              defaultValue: ' or ',
+            })}
+            <strong>
+              {t('settings.common.sourcePanelsMore.youtube.pasteCookiesLabel', {
+                defaultValue: 'Paste cookies.txt',
+              })}
+            </strong>
+            .
           </>
         }
       >
@@ -1407,12 +2049,15 @@ export function YoutubePanel({
           value={browser}
           onChange={(event) => set('cookies_browser', event.target.value)}
         >
-          {COOKIE_BROWSERS.map(([value, label]) => (
+          {COOKIE_BROWSERS.map(({ value, label }) => (
             <option key={value} value={value}>
               {/* marked, not disabled: a selected disabled option reads as ''
                   and the next save would wipe the setting */}
               {windows && ABE_BROWSERS.includes(value)
-                ? `${label} (not supported on Windows)`
+                ? t('settings.common.sourcePanelsMore.youtube.cookieWindowsUnsupported', {
+                    label,
+                    defaultValue: '{{label}} (not supported on Windows)',
+                  })
                 : label}
             </option>
           ))}
@@ -1421,23 +2066,49 @@ export function YoutubePanel({
       <div id="youtube-cookie-abe-warning" role="status" hidden={!abe}>
         {abe ? (
           <Note>
-            {`${browserLabel} seals its cookies with App-Bound Encryption on Windows, which yt-dlp cannot read. This will not work. Choose "Paste cookies.txt" instead, or "None" if you only download public videos.`}
+            {t('settings.common.sourcePanelsMore.youtube.abeWarning', {
+              browser: browserLabel,
+              defaultValue:
+                '{{browser}} seals its cookies with App-Bound Encryption on Windows, which yt-dlp cannot read. This will not work. Choose "Paste cookies.txt" instead, or "None" if you only download public videos.',
+            })}
           </Note>
         ) : null}
       </div>
       <SheetField
-        label="Paste cookies.txt"
+        label={t('settings.common.sourcePanelsMore.youtube.pasteCookiesLabel', {
+          defaultValue: 'Paste cookies.txt',
+        })}
         htmlFor="youtube-cookies-paste"
         id="youtube-cookies-paste-group"
         hidden={browser !== 'custom'}
-        help="For a server or Docker install with no browser on it. Paste the whole Netscape cookies.txt file."
+        help={t('settings.common.sourcePanelsMore.youtube.pasteCookiesHelp', {
+          defaultValue:
+            'For a server or Docker install with no browser on it. Paste the whole Netscape cookies.txt file.',
+        })}
         more={
           <>
-            For server and Docker installs with no local browser. Paste a Netscape/Mozilla{' '}
-            <code>cookies.txt</code>. Export it with a "Get cookies.txt LOCALLY" extension and paste
-            the whole file: the <code># Netscape HTTP Cookie File</code> header alone is not enough.
-            Needed for private playlists like your <strong>Liked Music</strong>, and for Premium
-            audio. Cookies expire now and then: paste again if YouTube stops working.
+            {t('settings.common.sourcePanelsMore.youtube.pasteMoreLead', {
+              defaultValue:
+                'For server and Docker installs with no local browser. Paste a Netscape/Mozilla ',
+            })}
+            <code>cookies.txt</code>
+            {t('settings.common.sourcePanelsMore.youtube.pasteMoreMid1', {
+              defaultValue:
+                '. Export it with a "Get cookies.txt LOCALLY" extension and paste the whole file: the ',
+            })}
+            <code># Netscape HTTP Cookie File</code>
+            {t('settings.common.sourcePanelsMore.youtube.pasteMoreMid2', {
+              defaultValue: ' header alone is not enough. Needed for private playlists like your ',
+            })}
+            <strong>
+              {t('settings.common.sourcePanelsMore.youtube.likedMusic', {
+                defaultValue: 'Liked Music',
+              })}
+            </strong>
+            {t('settings.common.sourcePanelsMore.youtube.pasteMoreMid3', {
+              defaultValue:
+                ', and for Premium audio. Cookies expire now and then: paste again if YouTube stops working.',
+            })}
           </>
         }
       >
@@ -1449,7 +2120,10 @@ export function YoutubePanel({
           // one is there, so a blank save is not mistaken for a wipe
           placeholder={
             y.cookies_file
-              ? 'A cookies.txt is saved. Paste again to replace it, or leave blank to keep it.'
+              ? t('settings.common.sourcePanelsMore.youtube.pastePlaceholderSaved', {
+                  defaultValue:
+                    'A cookies.txt is saved. Paste again to replace it, or leave blank to keep it.',
+                })
               : '# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t...\tNAME\tVALUE'
           }
           value={paste}
@@ -1460,17 +2134,26 @@ export function YoutubePanel({
         />
       </SheetField>
 
-      <SheetGroup title="Downloading" />
+      <SheetGroup
+        title={t('settings.common.sourcePanelsMore.youtube.downloadingTitle', {
+          defaultValue: 'Downloading',
+        })}
+      />
       <Row
         field
-        label="Download delay"
+        label={t('settings.common.sourcePanelsMore.youtube.downloadDelayLabel', {
+          defaultValue: 'Download delay',
+        })}
         htmlFor="youtube-download-delay"
-        help="Time between YouTube downloads, so YouTube does not take SoulSync for a bot. Default 3."
+        help={t('settings.common.sourcePanelsMore.youtube.downloadDelayHelp', {
+          defaultValue:
+            'Time between YouTube downloads, so YouTube does not take SoulSync for a bot. Default 3.',
+        })}
       >
         <DraftNumber
           store={store}
           id="youtube-download-delay"
-          unit="seconds"
+          unit={t('settings.common.sourcePanelsMore.unit.seconds', { defaultValue: 'seconds' })}
           min="0"
           max="30"
           step="1"
@@ -1480,9 +2163,14 @@ export function YoutubePanel({
         />
       </Row>
       <Row
-        label="Download whole albums from YouTube Music"
+        label={t('settings.common.sourcePanelsMore.youtube.albumBundleLabel', {
+          defaultValue: 'Download whole albums from YouTube Music',
+        })}
         htmlFor="youtube-album-bundle"
-        help="For an album, find the album itself on YouTube Music and download its playlist, instead of searching for each song. Helps with albums whose songs never show up in a song search. The artist and album title must both match; if they don't, SoulSync searches track by track as usual. Some albums need YouTube Music Premium cookies. Off by default."
+        help={t('settings.common.sourcePanelsMore.youtube.albumBundleHelp', {
+          defaultValue:
+            "For an album, find the album itself on YouTube Music and download its playlist, instead of searching for each song. Helps with albums whose songs never show up in a song search. The artist and album title must both match; if they don't, SoulSync searches track by track as usual. Some albums need YouTube Music Premium cookies. Off by default.",
+        })}
       >
         {/* #1851: it lives in download_source because the album flow reads it */}
         <Switch
@@ -1494,9 +2182,14 @@ export function YoutubePanel({
         />
       </Row>
       <Row
-        label="Re-encode YouTube audio"
+        label={t('settings.common.sourcePanelsMore.youtube.transcodeLabel', {
+          defaultValue: 'Re-encode YouTube audio',
+        })}
         htmlFor="youtube-transcode"
-        help="YouTube serves Opus or AAC, not FLAC or MP3. With this on, the quality list must include the converted format (default MP3 320). With it off, add Opus or AAC to the list, or turn Fallback on."
+        help={t('settings.common.sourcePanelsMore.youtube.transcodeHelp', {
+          defaultValue:
+            'YouTube serves Opus or AAC, not FLAC or MP3. With this on, the quality list must include the converted format (default MP3 320). With it off, add Opus or AAC to the list, or turn Fallback on.',
+        })}
       >
         <Switch
           id="youtube-transcode"
@@ -1505,7 +2198,14 @@ export function YoutubePanel({
         />
       </Row>
       <div id="youtube-transcode-options" hidden={!transcode}>
-        <Row field sub label="Codec" htmlFor="youtube-transcode-codec">
+        <Row
+          field
+          sub
+          label={t('settings.common.sourcePanelsMore.youtube.codecLabel', {
+            defaultValue: 'Codec',
+          })}
+          htmlFor="youtube-transcode-codec"
+        >
           <Select
             id="youtube-transcode-codec"
             value={codec}
@@ -1525,7 +2225,14 @@ export function YoutubePanel({
             ]}
           />
         </Row>
-        <Row field sub label="Bitrate" htmlFor="youtube-transcode-bitrate">
+        <Row
+          field
+          sub
+          label={t('settings.common.sourcePanelsMore.youtube.bitrateLabel', {
+            defaultValue: 'Bitrate',
+          })}
+          htmlFor="youtube-transcode-bitrate"
+        >
           <Select
             id="youtube-transcode-bitrate"
             value={bitrate}
@@ -1548,39 +2255,73 @@ export function YoutubePanel({
           hidden={ytdlp.badge.hidden}
           title={ytdlp.badge.title || undefined}
         >
-          <StatusWords tone="warn">{ytdlp.badge.title ? 'Needs a look' : ''}</StatusWords>
+          <StatusWords tone="warn">
+            {ytdlp.badge.title
+              ? t('settings.common.sourcePanelsMore.youtube.needsLook', {
+                  defaultValue: 'Needs a look',
+                })
+              : ''}
+          </StatusWords>
         </span>
       </SheetGroup>
-      <Row label="Installed">
+      <Row
+        label={t('settings.common.sourcePanelsMore.youtube.installedLabel', {
+          defaultValue: 'Installed',
+        })}
+      >
         <Value id="ytdlp-installed" tone={ytdlp.installedWarn ? 'warn' : undefined}>
           {ytdlp.installed}
         </Value>
       </Row>
-      <Row label="Newest available">
+      <Row
+        label={t('settings.common.sourcePanelsMore.youtube.newestAvailableLabel', {
+          defaultValue: 'Newest available',
+        })}
+      >
         <Value id="ytdlp-latest" tone={ytdlp.latestWarn ? 'warn' : undefined}>
           {ytdlp.latest}
         </Value>
       </Row>
       <Row
         field
-        label="Release channel"
+        label={t('settings.common.sourcePanelsMore.youtube.releaseChannelLabel', {
+          defaultValue: 'Release channel',
+        })}
         htmlFor="ytdlp-channel"
-        help="YouTube changes how it serves video far more often than yt-dlp cuts a stable release, so nightly is what actually keeps downloads working. Stable is there if you'd rather move slowly."
+        help={t('settings.common.sourcePanelsMore.youtube.releaseChannelHelp', {
+          defaultValue:
+            "YouTube changes how it serves video far more often than yt-dlp cuts a stable release, so nightly is what actually keeps downloads working. Stable is there if you'd rather move slowly.",
+        })}
       >
         <Select
           id="ytdlp-channel"
           value={channel}
           onChange={(event) => set('ytdlp_channel', event.target.value)}
           options={[
-            { value: 'nightly', label: 'Nightly (recommended)' },
-            { value: 'stable', label: 'Stable' },
+            {
+              value: 'nightly',
+              label: t('settings.common.sourcePanelsMore.youtube.channelNightly', {
+                defaultValue: 'Nightly (recommended)',
+              }),
+            },
+            {
+              value: 'stable',
+              label: t('settings.common.sourcePanelsMore.youtube.channelStable', {
+                defaultValue: 'Stable',
+              }),
+            },
           ]}
         />
       </Row>
       <Row
-        label="Keep yt-dlp up to date"
+        label={t('settings.common.sourcePanelsMore.youtube.autoUpdateLabel', {
+          defaultValue: 'Keep yt-dlp up to date',
+        })}
         htmlFor="ytdlp-auto-update"
-        help="Looks for a newer build once a day and gets it ready. It's used after the next restart, and SoulSync goes back to the one you have if the new one doesn't start. Off by default."
+        help={t('settings.common.sourcePanelsMore.youtube.autoUpdateHelp', {
+          defaultValue:
+            "Looks for a newer build once a day and gets it ready. It's used after the next restart, and SoulSync goes back to the one you have if the new one doesn't start. Off by default.",
+        })}
       >
         <Switch
           id="ytdlp-auto-update"
@@ -1590,12 +2331,21 @@ export function YoutubePanel({
       </Row>
       <Say id="ytdlp-staged" hidden={!ytdlp.staged} tone="ok">
         {ytdlp.staged
-          ? `A newer version is ready (${ytdlp.staged}). It's used after the next restart.`
+          ? t('settings.common.sourcePanelsMore.youtube.stagedReady', {
+              version: ytdlp.staged,
+              defaultValue:
+                "A newer version is ready ({{version}}). It's used after the next restart.",
+            })
           : null}
       </Say>
       <ActionRow
-        label="Update yt-dlp"
-        help="When YouTube downloads start failing with 403 Forbidden, an out-of-date yt-dlp is nearly always why. An update takes effect only after you restart SoulSync: the running process keeps the version it loaded at startup."
+        label={t('settings.common.sourcePanelsMore.youtube.updateLabel', {
+          defaultValue: 'Update yt-dlp',
+        })}
+        help={t('settings.common.sourcePanelsMore.youtube.updateHelp', {
+          defaultValue:
+            'When YouTube downloads start failing with 403 Forbidden, an out-of-date yt-dlp is nearly always why. An update takes effect only after you restart SoulSync: the running process keeps the version it loaded at startup.',
+        })}
       >
         <Btn
           id="ytdlp-update-btn"
@@ -1604,7 +2354,13 @@ export function YoutubePanel({
           disabled={updating}
           onClick={() => void runUpdate()}
         >
-          {updating ? 'Updating...' : 'Update yt-dlp'}
+          {updating
+            ? t('settings.common.sourcePanelsMore.youtube.updating', {
+                defaultValue: 'Updating...',
+              })
+            : t('settings.common.sourcePanelsMore.youtube.updateLabel', {
+                defaultValue: 'Update yt-dlp',
+              })}
         </Btn>
       </ActionRow>
       <Say id="ytdlp-status" hidden={!update} tone={update?.tone}>

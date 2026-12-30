@@ -8,6 +8,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 export const VIDEO_SETTINGS_PAGE = 'video-settings';
 
 let shown = 0;
@@ -64,7 +66,9 @@ if (typeof document !== 'undefined')
       if (!(event.target as Element | null)?.closest?.('#save-settings')) return;
       Promise.all([...savers].map((save) => save())).catch(() =>
         (window as Window & { showToast?: (m: string, t: string) => void }).showToast?.(
-          'Some video settings could not be saved',
+          i18nT('settings.common.videoShown.toastSaveFailed', {
+            defaultValue: 'Some video settings could not be saved',
+          }),
           'error',
         ),
       );
