@@ -51,6 +51,8 @@ def _clean_workers(monkeypatch):
     CFG.set("workers.enabled", True)
     service._out_of_reach.clear()
     service._resting.clear()
+    service._places.clear()
+    service._wanted.update(db=None)
     yield
     CFG.set("workers.enabled", True)
     CFG.set("music_analysis.enabled", True)
@@ -2433,3 +2435,96 @@ def test_only_a_paired_worker_may_send_something_big(admin, monkeypatch):
     a = pair(admin, "a-pc", enable=True)
     r = client.post(path, headers=signed(a[0], a[1], "POST", path, blob), data=blob)
     assert r.status_code == 403 and r.get_json()["error"] == "not_your_job"
+
+
+# ── from where it stopped ─────────────────────────────────────────────
+
+def _claim(who, kind="analysis"):
+    r = call(who[0], who[1], "POST", "/api/workers/jobs/claim", {"types": [kind], "max": 1})
+    return r.get_json() if r.status_code == 200 else None
+
+
+def _finish(who, doc):
+    r = call(who[0], who[1], "POST", f"/api/workers/jobs/{doc['job_id']}/result", analysis_body())
+    assert r.status_code == 200, r.get_data(as_text=True)
+
+
+def test_the_next_song_is_looked_for_from_where_it_stopped(admin, tmp_path, monkeypatch):
+    """every ask began at the newest song and went past all the finished ones:
+    1 to 36 seconds for each of 312,000 songs"""
+    from core.analysis import worker as analysis
+    files = [seed_song(tmp_path, f"song{i}")[1] for i in range(4)]
+    a = pair(admin, "a-pc", enable=True)
+    walks, histories = [], []
+    find, wanted = analysis.next_file, analysis.wanted_files
+    monkeypatch.setattr(analysis, "next_file", lambda conn, **k: walks.append((k.get("above"), k.get("below"))) or find(conn, **k))
+    monkeypatch.setattr(analysis, "wanted_files", lambda conn, **k: histories.append(1) or wanted(conn, **k))
+
+    first = _claim(a)
+    assert first["item"]["file_id"] == files[3] and walks == [(None, None)]
+    _finish(a, first)
+    walks.clear()
+    assert _claim(a)["item"]["file_id"] == files[2]
+    assert walks == [(files[3], None), (None, files[3] + 1)]
+    assert histories == [1]                 # the whole history was read once
+
+
+def test_a_new_song_still_comes_before_the_old_ones(admin, tmp_path):
+    seed_song(tmp_path, "old0")
+    seed_song(tmp_path, "old1")
+    a = pair(admin, "a-pc", enable=True)
+    _finish(a, _claim(a))
+    fresh = seed_song(tmp_path, "fresh")[1]
+    assert _claim(a)["item"]["file_id"] == fresh
+
+
+def test_what_was_passed_over_gets_its_turn_at_the_end(admin, tmp_path):
+    """a song another machine held when the walk went by, and gave back"""
+    files = [seed_song(tmp_path, f"song{i}")[1] for i in range(3)]
+    a, b = pair(admin, "a-pc", enable=True), pair(admin, "b-pc", enable=True)
+    held = _claim(a)
+    assert held["item"]["file_id"] == files[2]
+    doc = _claim(b)
+    assert doc["item"]["file_id"] == files[1]
+    _finish(b, doc)
+    with DB._get_connection() as conn:
+        conn.execute("UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?", (time.time() - 1, held["job_id"]))
+        conn.commit()
+    doc = _claim(b)
+    assert doc["item"]["file_id"] == files[0]
+    _finish(b, doc)
+    assert _claim(b)["item"]["file_id"] == files[2]
+
+
+def test_the_walk_begins_at_the_top_again_after_a_while(admin, tmp_path):
+    files = [seed_song(tmp_path, f"song{i}")[1] for i in range(4)]
+    a = pair(admin, "a-pc", enable=True)
+    _finish(a, _claim(a))
+    _finish(a, _claim(a))
+    with DB._get_connection() as conn:      # its analysis is gone, so it needs one again
+        conn.execute("DELETE FROM lib2_music_analysis WHERE file_id = ?", (files[3],))
+        conn.commit()
+    doc = _claim(a)
+    assert doc["item"]["file_id"] == files[1]
+    _finish(a, doc)
+    service._places[store.JOB_ANALYSIS]["until"] = time.time() - 1
+    assert _claim(a)["item"]["file_id"] == files[3]
+
+
+def test_loudness_goes_on_from_where_it_stopped_too(admin, tmp_path, monkeypatch):
+    from core.library2 import loudness_worker as lw
+    files = [seed_song(tmp_path, f"song{i}")[1] for i in range(3)]
+    a = pair(admin, "a-pc", enable=True)
+    asked = []
+    find = lw.next_backlog_file
+    monkeypatch.setattr(lw, "next_backlog_file", lambda conn, after, *x, **k: asked.append(after) or find(conn, after, *x, **k))
+    before = _claim(a, "loudness")
+    first = before["item"]["file_id"]
+    with DB._get_connection() as conn:
+        conn.execute("UPDATE worker_jobs SET state = 'done' WHERE id = ?", (before["job_id"],))
+        conn.execute("INSERT OR REPLACE INTO lib2_track_analysis (file_id, track_id, analyzer_version, source, track_gain) "
+                     "VALUES (?, ?, 1, 'measured', -7.0)", (first, before["item"]["track_id"]))
+        conn.commit()
+    asked.clear()
+    assert _claim(a, "loudness")["item"]["file_id"] > first
+    assert asked[0] == first - 1 and files

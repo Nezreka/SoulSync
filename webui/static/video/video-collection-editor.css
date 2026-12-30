@@ -514,9 +514,6 @@ textarea.vce-input { resize: vertical; min-height: 58px; }
     .vce-pack, .vce-toast, .vce-btn, .vce-prog-fill { transition: none; }
 }
 
-/* Admin-only launcher (parity with the overlay studio card). */
-body:not(.video-admin) [data-video-collection-studio] { display: none !important; }
-
 /* ── Mobile / tablet (<=768px): make the Studio usable on phones ───────────
    The fixed 60px topbar couldn't hold brand + section nav + actions + close
    on a phone — the pieces overlapped and the action cluster (Sync all / New

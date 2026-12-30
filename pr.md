@@ -72,6 +72,7 @@
 - **it's worked out at home.** a map of 73,000 artists, drawn from listenbrainz's public domain statistics, comes down once a month (5 mb). nothing about what you play is sent anywhere.
 - **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
 - **a page with no genres or label** shows what metasync knows, marked as such.
+- **artists you don't know yet** hit more often. we tried the suggestions on 2,000 listenbrainz listeners the map had never seen, with their last weeks hidden: of the first ten, 24% more are ones they went on to play, and twice as many as with a list of what's popular. the dial for how adventurous still takes you further out. `scripts/measure_picks.py` does the measuring.
 
 ## friends (#3133, #3121)
 
@@ -240,7 +241,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 **pages**
 
-- **every page is lighter.** each one brought all the words of the interface along, about 410 kb packed in english and 530 in russian. a browser keeps them now, so from the second page on it's 64 kb.
+- **every page is lighter.** each one brought all the words of the interface along, about 410 kb packed in english and 530 in russian. a browser keeps them now, so from the second page on it's 64 kb. the overlay and collection studios come when you open them, not with every page.
 - **a genre row on the music page** opens in 0.1 seconds, it was 2 to 5 (real). search and the letter bar ask the library once instead of twice.
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
@@ -303,6 +304,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **a 45 minute episode** needs 168 mb instead of 364 while its recap is looked for (#3072), and 7 instead of 228 for its loudness (#2936).
 - **thumbnails and chapter pictures.** seeing that nothing is left takes 0.3 seconds instead of 2.7 with 20,000 films (#3072), and the library isn't listed again every minute while somebody watches.
 - **the video workers** find what's next in 0.14 seconds instead of 1.4 on 9,000 films (real).
+- **a song for another computer** is found right away. it took 1 to 36 seconds each on 312,000 songs (real), because the search began at the newest one every time and went past all that were done.
 
 **maintenance and backups**
 
@@ -324,6 +326,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - beatport saves each track once instead of twice, and you choose how long the discovery pool keeps a song. a shorter time makes backups smaller too, thanks @savemosca (#3068, #3069).
 
 **to see it yourself**, the debug info has timings for playing, the guide and the database, a slow database names who waited, and `docs/server-performance.md` says how to measure (#3084, #3091, #3102).
+- **your graphics card keeps decoding.** one broken file or one interrupted film and every film of that kind was decoded on the processor from then on, for good. the card gets a small test now before that counts, and old marks are checked once after the update.
 
 ## thanks
 

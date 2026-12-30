@@ -58,6 +58,18 @@ _feeder_lock = threading.Lock()
 _REST_S = 60
 _caught_up: dict[str, Any] = {"db": None, "top": None, "until": 0.0}
 
+# where the walk past the finished songs stopped, for each kind of work. every
+# ask began at the top again: with 95,000 songs done that was 1 to 36 seconds
+# for each one handed out. it begins there again now and then, for the ones
+# that failed and are due another go
+_FROM_THE_TOP_S = 1800
+_places: dict[str, dict[str, Any]] = {}
+
+# the played and playlist songs are read out of the whole history, so not on
+# every ask either
+_WANTED_AGAIN_S = 300
+_wanted: dict[str, Any] = {"db": None, "until": 0.0, "ids": []}
+
 # the workers a song is being looked for right now. a machine that stopped
 # waiting asks again, and a second search next to the first slows both down
 _looking: set[int] = set()
@@ -224,6 +236,44 @@ def _video_db():
 
 # ── the feeder ────────────────────────────────────────────────────────
 
+def _place(kind: str, db, version: int, now: float) -> Optional[dict[str, Any]]:
+    """where the walk stopped, or None to begin at the top"""
+    with _feeder_lock:
+        here = _places.get(kind)
+        if here and here["db"] is db and here["version"] == version and now < here["until"]:
+            return dict(here)
+        _places.pop(kind, None)
+        return None
+
+
+def _stopped_at(kind: str, db, version: int, now: float, **where: int) -> None:
+    with _feeder_lock:
+        here = _places.get(kind)
+        if here is None:
+            _places[kind] = {"db": db, "version": version, "until": now + _FROM_THE_TOP_S, **where}
+        else:
+            here.update(where)
+
+
+def _begin_again(kind: str) -> None:
+    with _feeder_lock:
+        _places.pop(kind, None)
+
+
+def _wanted_songs(db, now: float, taken: set[int]) -> list[int]:
+    from core.analysis import worker as analysis
+    with _feeder_lock:
+        if _wanted["db"] is db and now < _wanted["until"]:
+            left = [fid for fid in _wanted["ids"] if fid not in taken]
+            # a full list that ran out has more behind it
+            if left or len(_wanted["ids"]) < analysis.WANTED_BATCH:
+                return left
+    with closing(db._get_connection()) as conn:
+        ids = analysis.wanted_files(conn, skip=taken)
+    with _feeder_lock:
+        _wanted.update(db=db, until=now + _WANTED_AGAIN_S, ids=list(ids))
+    return ids
+
 def _candidates(db, *, now: float) -> Iterator[dict]:
     """backlog rows in offer order, looked up one at a time: most asks take
     the first. left out: what a worker holds, what the local worker is busy
@@ -244,17 +294,39 @@ def _candidates(db, *, now: float) -> Iterator[dict]:
             conn.commit()
         taken.update(store.live_claimed_file_ids(conn, now=now))
         taken.update(analysis.busy_with())
-        wanted = analysis.wanted_files(conn, skip=taken)
-    for file_id in wanted:
+        newest = int(conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0)
+    for file_id in _wanted_songs(db, now, taken):
         with closing(db._get_connection()) as conn:
             row = analysis.MusicAnalysisWorker._if_needed(conn, int(file_id))
         if row is not None:
             taken.add(int(row["id"]))
             yield row
-    below = None
+    version = analysis._version()
+    here = _place(store.JOB_ANALYSIS, db, version, now)
+    if here is not None and newest < here["top"]:
+        _begin_again(store.JOB_ANALYSIS)    # not the library it was
+        here = None
+    if here is not None:
+        # what came in since, then on from where it stopped
+        for row in _down(db, taken, above=here["top"]):
+            taken.add(int(row["id"]))
+            yield row
+        for row in _down(db, taken, below=here["at"] + 1):
+            _stopped_at(store.JOB_ANALYSIS, db, version, now, top=here["top"], at=int(row["id"]))
+            taken.add(int(row["id"]))
+            yield row
+        _begin_again(store.JOB_ANALYSIS)
+    for row in _down(db, taken):
+        _stopped_at(store.JOB_ANALYSIS, db, version, now, top=newest, at=int(row["id"]))
+        yield row
+
+
+def _down(db, taken: set[int], *, above: Optional[int] = None, below: Optional[int] = None) -> Iterator[dict]:
+    """the songs that need work, newest first, looked up one at a time"""
+    from core.analysis import worker as analysis
     while True:
         with closing(db._get_connection()) as conn:
-            row = analysis.next_file(conn, below=below, skip=taken)
+            row = analysis.next_file(conn, above=above, below=below, skip=taken)
         if row is None:
             return
         below = int(row["id"])
@@ -841,11 +913,21 @@ def _find_loudness(db, config_manager, worker_row, now: float) -> tuple[Optional
     with closing(db._get_connection()) as conn:
         skip |= store.live_claimed_file_ids(conn, now=now, job_type=store.JOB_LOUDNESS)
     here = lw.busy_album()
-    after = passed = 0
+    place = _place(store.JOB_LOUDNESS, db, L.ANALYZER_VERSION, now)
+    after = place["at"] - 1 if place else 0
+    passed, first = 0, True
     give_up = time.monotonic() + _LOOK_S
     while passed < _MAX_PASSED and time.monotonic() < give_up:
         with closing(db._get_connection()) as conn:
             row = lw.next_backlog_file(conn, after, now, skip=skip)
+            if row is None and place is not None:
+                # to the end. the ones before that place get a look too
+                _begin_again(store.JOB_LOUDNESS)
+                place, first = None, True
+                row = lw.next_backlog_file(conn, 0, now, skip=skip)
+            if row is not None and first:
+                _stopped_at(store.JOB_LOUDNESS, db, L.ANALYZER_VERSION, now, at=int(row["id"]))
+                first = False
             while row is not None and here is not None and row["album_id"] == here:
                 after = int(row["id"])
                 row = lw.next_backlog_file(conn, after, now, skip=skip)
