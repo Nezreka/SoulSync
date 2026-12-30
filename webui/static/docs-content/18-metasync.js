@@ -86,9 +86,9 @@ Nothing else to set up. The system automation **Refresh MetaSync Charts** runs o
         {
             id: 'ms-shared',
             title: 'What Gets Shared',
-            lede: 'Exactly eight yes/no signals per album or artist per week, keyed by MusicBrainz IDs. Two of them are off unless you switch them on.',
+            lede: 'Exactly nine yes/no signals per album, artist or song per week, keyed by MusicBrainz IDs. Three of them are off unless you switch them on.',
             body: `
-## The eight signals
+## The nine signals
 
 Each weekly report covers the **last full week** (Monday to Monday, UTC) and lists that week's events. It never lists your library or your wishlist.
 
@@ -104,15 +104,17 @@ Each weekly report covers the **last full week** (Monday to Monday, UTC) and lis
 | \`download_grab\` | You re-grabbed, upgraded or gap-filled an album you already had | On |
 | \`download_churn\` | Downloaded 14+ days ago, then removed, confirmed by two weekly checks | **Off**: "Share drop signals" |
 | \`listen_album\` | You played 3+ different songs from this album this week (your 50 most-played at most) | **Off**: "Share listening signals" |
+| \`listen_track\` | You played this song on 2+ different days this week (your 50 most-played at most) | **Off**: "Share track listening signals" |
 
-Each signal is one bit: per album, per week, your install says **yes or nothing**. "Played it 40 times" and "played it 3 times" look exactly the same.
+Each signal is one bit: per album or song, per week, your install says **yes or nothing**. "Played it 40 times" and "played it 3 times" look exactly the same.
 
-## The two switches
+## The three switches
 
-Both live on the MetaSync dashboard and both start **off**:
+They live on the MetaSync dashboard and all start **off**:
 
 - **Share drop signals** reports albums you deleted after downloading. It helps rank **Loved & Kept** by subtracting albums people got rid of.
 - **Share listening signals** feeds **On Repeat**. With it off, MetaSync does not read your listening history at all. With it on, SoulSync gives the node per-album counts for the one week, from the shared listening history only; a profile that keeps its own listening history is never included. The node reduces those counts to the one-bit signal above.
+- **Share track listening signals** is a switch of its own and feeds **Top Tracks**, from the same shared history. A song needs 15 installs before it shows up.
 
 ## Big weeks are held back
 

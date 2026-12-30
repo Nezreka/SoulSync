@@ -6,7 +6,6 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { SyncPage } from './-ui/sync-page';
 import { Route } from './route';
 
 vi.mock('@/platform/shell/route-guard', () => ({
@@ -16,12 +15,12 @@ vi.mock('@/platform/shell/route-guard', () => ({
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
 describe('the sync route', () => {
-  it('renders the page component', () => {
-    // The PATH is not asserted here: createFileRoute takes it from the file
-    // location and the router plugin writes it into routeTree.gen.ts, so it is
-    // undefined on the route object itself. The build regenerating that tree
-    // with a /sync entry is what proves the binding.
-    expect(Route.options.component).toBe(SyncPage);
+  it('takes one playlist to open from its address, and nothing else', () => {
+    // another page's link: ?playlist= is a mirrored one, ?mine= your own
+    const read = Route.options.validateSearch as (raw: Record<string, unknown>) => object;
+    expect(read({ playlist: '44' })).toEqual({ playlist: 44 });
+    expect(read({ mine: 7, tab: 'x' })).toEqual({ mine: 7 });
+    expect(read({ playlist: '../1', mine: -2 })).toEqual({});
   });
 
   it('guards the page id — not some other page id', () => {

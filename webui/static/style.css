@@ -69607,6 +69607,7 @@ body.src-modal-open { overflow: hidden; }
 .mm-pill { height: 42px; padding: 0 18px; background: var(--elev-a10); border-color: var(--line-a14); font-size: 13.5px; }
 .mm-pill:hover:not(:disabled) { background: var(--elev-a16); }
 .mm-pill--quiet { background: var(--well-a28); }
+.mm-pill > svg { flex: none; width: 16px; height: 16px; margin-left: -3px; }
 .mm-round { width: 42px; height: 42px; }
 .mm-round--on { background: var(--elev-a14); color: var(--text-1); }
 

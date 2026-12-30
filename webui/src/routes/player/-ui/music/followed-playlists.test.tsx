@@ -363,10 +363,7 @@ describe('a setlist or a drive', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make the playlist' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(sent[1][1]).toBe('/api/player/music/playlists/from-link/k1/make');
-    expect(navigate).toHaveBeenCalledWith({
-      to: '/player/music/playlist/$playlistId',
-      params: { playlistId: '12' },
-    });
+    expect(navigate).toHaveBeenCalledWith({ to: '/player/music/playlist/12' });
   });
 
   it('sends a link to the plugin that reads it', async () => {

@@ -39,15 +39,11 @@ export const ACCENT_PALETTE: Record<PlayerAccentColor, { rgb: string; lightRgb: 
 };
 import { AddToVideoPlaylistHost } from './add-to-video-playlist';
 import { PlayerBootOverlay } from './boot-loader';
-import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
-import { ItemInfoHost } from './item-info';
 import { ManagerLink } from './manager-link';
+import { MenuHosts } from './menu-hosts';
 import { AddByLinkHost } from './music/add-by-link-host';
-import { AddToPlaylistHost } from './music/add-to-playlist';
-import { PicardHost } from './music/picard-sheet';
 import { FolderHost } from './music/playlist-folders';
-import { AdventureHost } from './music/sonic-adventure';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
@@ -65,19 +61,15 @@ import { ChannelBanner } from './playback/tuner';
 import { getEngine } from './playback/use-player';
 import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
-import { PluginActionHost } from './plugins/action-sheet';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
-import { RateSheetHost } from './ratings/rate-sheet';
 import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
 import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
-import { ShareLinkHost } from './share-link';
 import { Sheet } from './sheet';
 import { SIDE_PLAYLISTS, SidePlaylists } from './side-playlists';
 import { JukeboxBar, useJukebox } from './social/jukebox-bar';
 import { ListenTogetherHost } from './social/listen-together';
-import { SendSheetHost } from './social/send-sheet';
 import { useShownPath } from './use-shown-path';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
 
@@ -670,21 +662,13 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <ServerOrderHost />
       <FourKAskHost />
       <ReminderBell />
-      <AddToPlaylistHost />
       <AddByLinkHost />
-      <AdventureHost />
       <AddToVideoPlaylistHost />
-      <SendSheetHost />
       <ListenTogetherHost />
       <OtherBrowserHost />
-      <ShareLinkHost />
-      <PicardHost />
       <FolderHost />
       <RatePromptHost />
-      <RateSheetHost />
-      <PluginActionHost />
-      <ContextMenuHost />
-      <ItemInfoHost />
+      <MenuHosts />
       {gate && profiles ? (
         <WhoGate profiles={profiles} currentId={profileId} onDone={() => setGate(false)} />
       ) : null}

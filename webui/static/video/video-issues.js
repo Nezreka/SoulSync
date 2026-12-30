@@ -970,7 +970,8 @@
             refreshBadge();
             if (onIssuesPage()) { loadStats(); loadList(true); }
         });
-        setInterval(function () { if (!document.hidden) refreshBadge(); }, BADGE_REFRESH_MS);
+        setInterval(function () { if (!document.hidden && !window.managerCovered?.()) refreshBadge(); }, BADGE_REFRESH_MS);
+        window.addEventListener('ss:manager-covered', function (e) { if (!e.detail) refreshBadge(); });
         refreshBadge();
     }
 

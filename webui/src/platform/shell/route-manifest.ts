@@ -20,6 +20,8 @@ export const shellPageIds = [
   'help',
   'hydrabase',
   'chat',
+  // friends, the playlist catalog and your links (/social)
+  'social',
   'podcasts',
   'audiobooks',
   'sample-studio',
@@ -71,6 +73,7 @@ export const shellRouteManifest: readonly ShellRouteDefinition[] = [
   { pageId: 'help', path: '/help', kind: 'legacy' },
   { pageId: 'hydrabase', path: '/hydrabase', kind: 'legacy' },
   { pageId: 'chat', path: '/chat', kind: 'react' },
+  { pageId: 'social', path: '/social', kind: 'react' },
   { pageId: 'podcasts', path: '/podcasts', kind: 'react' },
   { pageId: 'audiobooks', path: '/audiobooks', kind: 'react' },
   { pageId: 'sample-studio', path: '/sample-studio', kind: 'react' },

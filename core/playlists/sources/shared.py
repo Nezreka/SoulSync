@@ -65,8 +65,11 @@ class SharedPlaylistSource(PlaylistSource):
 
 def detail(key: str, found: Mapping[str, Any]) -> PlaylistDetail:
     """follow_origin.read_list's answer as a playlist"""
+    from core.player.shared_covers import address
     songs = found["songs"]
+    cover = found.get("cover")
     return PlaylistDetail(
         meta=PlaylistMeta(source=SOURCE_SHARED, source_playlist_id=key, name=found["name"], track_count=len(songs),
-                          description=found["description"] or None),
+                          description=found["description"] or None,
+                          image_url=address(key, cover) if cover else None),
         tracks=[_track(s, n) for n, s in enumerate(songs)])

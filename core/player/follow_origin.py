@@ -152,14 +152,14 @@ def _session(home: bool):
 
 
 def _open(method: str, url: str, *, headers: Optional[Mapping[str, str]] = None, body: Optional[bytes] = None,
-          home: bool = False):
+          home: bool = False, timeout: Tuple[float, float] = TIMEOUT):
     """the answer, its body not read yet. close it"""
     import requests
     _check(url, home)
     try:
         with _session(home) as session:
             return session.request(method, url, headers={"Accept-Encoding": "identity", **(headers or {})}, data=body,
-                                   timeout=TIMEOUT, allow_redirects=False, stream=True)
+                                   timeout=timeout, allow_redirects=False, stream=True)
     except requests.RequestException as e:
         raise NotRead(UNREACHABLE, type(e).__name__) from e
 
@@ -230,7 +230,30 @@ def read_list(origin: str, token: str, *, identity=None, home: bool = False) -> 
     songs = [s for s in (_song(t) for t in said["tracks"][:MAX_SONGS]) if s]
     return {"name": _text(said.get("name"), 200) or "Playlist", "mode": said["mode"], "songs": songs,
             "description": _text(said.get("description"), 2000), "source": _text(said.get("source"), 40) or None,
-            "server": _text(said.get("server"), 12) or None}
+            "server": _text(said.get("server"), 12) or None, "cover": _text(said.get("cover"), 16) or None}
+
+
+MAX_COVER = 6 * 1024 * 1024
+
+
+def read_cover(origin: str, token: str, *, home: bool = False) -> Optional[bytes]:
+    """the playlist's picture as that server hands it out, None when it has
+    none. whoever gets it makes sure it is one. raises NotRead"""
+    import requests
+    resp = _open("GET", f"{origin}/api/shared/{token}/cover", home=home, timeout=(4, 10))
+    until, raw = time.monotonic() + 15, bytearray()
+    try:
+        if resp.status_code != 200 or not str(resp.headers.get("Content-Type") or "").lower().startswith("image/"):
+            return None
+        for chunk in resp.iter_content(64 * 1024):
+            raw += chunk
+            if len(raw) > MAX_COVER or time.monotonic() > until:
+                return None
+    except requests.RequestException as e:
+        raise NotRead(UNREACHABLE, type(e).__name__) from e
+    finally:
+        resp.close()
+    return bytes(raw) or None
 
 
 MUSIC = ("album", "track", "playlist")

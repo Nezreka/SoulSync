@@ -154,6 +154,8 @@ declare global {
     updateWishlistCount?: () => void;
     /** Discover inbox nav badge (src/shell/discover-inbox-badge.ts). */
     refreshDiscoverInboxBadge?: () => void;
+    /** shell/manager-rest.ts: the player lies over the manager right now. */
+    managerCovered?: () => boolean;
     /** Requests waiting on this profile, per side (src/shell/nav-badges.ts). */
     reportRequestsPending?: (side: 'music' | 'video' | 'games', n: number) => void;
     /**

@@ -150,6 +150,8 @@ describe('an address opens on its own side', () => {
       ['/settings?media=video&tab=quality', 'video-settings'],
       ['/wishlist?media=tv', 'video-wishlist'],
       ['/calendar', 'video-calendar'],
+      ['/social?media=video', 'video-social'],
+      ['/social/owl?media=video', 'video-social'],
     ])(`%s is video's, with ${last} used last`, (path, page) => {
       open(path, last);
       expect(side()).toBe('video');
@@ -165,6 +167,8 @@ describe('an address opens on its own side', () => {
       '/active-downloads?media=games',
       '/settings?media=games',
       '/automations?media=games',
+      '/social?media=games',
+      '/social/owl?media=games',
     ])(`%s is games', with ${last} used last`, (path) => {
       open(path, last);
       expect(side()).toBe('games');

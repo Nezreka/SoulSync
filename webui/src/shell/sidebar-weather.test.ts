@@ -397,6 +397,24 @@ describe('the particle scene', () => {
     expect(raf.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it('stops drawing while the player lies over the manager', async () => {
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => fake2dContext()) as never;
+    let nextId = 1;
+    const raf = vi.fn(() => nextId++);
+    const caf = vi.fn();
+    Object.defineProperty(window, 'requestAnimationFrame', { configurable: true, value: raf });
+    Object.defineProperty(window, 'cancelAnimationFrame', { configurable: true, value: caf });
+    await bootSidebarWeather();
+    const scheduled = raf.mock.results[0].value as number;
+    document.documentElement.classList.add('ss-player-boot');
+    window.dispatchEvent(new CustomEvent('ss:manager-covered', { detail: true }));
+    expect(caf).toHaveBeenCalledWith(scheduled);
+    const before = raf.mock.calls.length;
+    document.documentElement.classList.remove('ss-player-boot');
+    window.dispatchEvent(new CustomEvent('ss:manager-covered', { detail: false }));
+    expect(raf.mock.calls.length).toBe(before + 1);
+  });
+
   it('stops drawing while the sidebar is off screen (a phone with its menu closed)', async () => {
     HTMLCanvasElement.prototype.getContext = vi.fn(() => fake2dContext()) as never;
     let nextId = 1;

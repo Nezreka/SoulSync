@@ -244,6 +244,21 @@ const A = {
     title: 'Chat Rooms',
     lede: 'Soulseek rooms and the community room',
   },
+  friends: {
+    id: 'psocial-friends',
+    title: 'Friends on Other Servers',
+    lede: 'A profile of your own, friends with a SoulSync of theirs, and what you both like.',
+  },
+  followPlaylist: {
+    id: 'psocial-follow-playlist',
+    title: 'Playlists from Other Servers',
+    lede: 'Someone sent you a playlist link from their SoulSync. Follow it here.',
+  },
+  shareLink: {
+    id: 'psocial-share-link',
+    title: 'One-Time Share Links',
+    lede: 'Give someone with no account one title, once, for a day.',
+  },
   podcasts: {
     id: 'pod-overview',
     title: 'Podcasts: Overview',
@@ -501,6 +516,14 @@ registerPageHelp({
   summary: 'Soulseek rooms, private messages and the community room.',
   articles: [A.chatRooms],
 });
+for (const id of ['social', 'video-social', 'games-social'])
+  registerPageHelp({
+    id,
+    icon: 'user',
+    title: 'Social',
+    summary: 'Friends on other servers, the playlist catalog, and the links you share.',
+    articles: [A.friends, A.followPlaylist, A.shareLink],
+  });
 registerPageHelp({
   id: 'podcasts',
   icon: 'mic',

@@ -517,6 +517,7 @@ def playlist_metadata(db, row: Mapping[str, Any], *, for_server: bool = False) -
     ``for_server``: with what another server needs to follow it, the ids the
     music services know them by, and on a link that plays, the id each song
     plays by (none: the maker can't play it either)"""
+    from core.player.share_cover import stamp
     from core.playlists.naming import effective_mirrored_name
     from core.playlists.track_status import parse_extra
     playlist = playlist_row(db, row)
@@ -534,7 +535,7 @@ def playlist_metadata(db, row: Mapping[str, Any], *, for_server: bool = False) -
                 song["id"] = plays.get(n)
         tracks.append(song)
     return {"name": effective_mirrored_name(playlist), "description": playlist.get("description") or "",
-            "source": playlist.get("source"), "count": len(tracks), "tracks": tracks}
+            "source": playlist.get("source"), "count": len(tracks), "tracks": tracks, "cover": stamp(playlist)}
 
 
 def live_items(db, row: Mapping[str, Any]) -> List[Dict[str, Any]]:

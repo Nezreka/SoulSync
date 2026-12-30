@@ -3975,6 +3975,7 @@ function npVizFrameDue(which) {
 // The sidebar visualizer is hidden on a phone (mobile.css), and asked to be
 // off by reduced motion: its loop has nothing to draw into.
 function sidebarVizAllowed() {
+    if (window.managerCovered?.()) return false; // under the player
     const mq = (q) => !!(window.matchMedia && window.matchMedia(q).matches);
     return !mq('(max-width: 768px)') && !mq('(prefers-reduced-motion: reduce)');
 }
@@ -4388,6 +4389,7 @@ if (window.matchMedia) {
         else if (typeof isPlaying !== 'undefined' && isPlaying) { npInitVisualizer(); startSidebarVisualizer(); }
     };
     if (_vizWidth.addEventListener) _vizWidth.addEventListener('change', _onVizWidth);
+    window.addEventListener('ss:manager-covered', _onVizWidth);
 }
 
 // Listen for visualizer type changes in settings — use isPlaying (not wasRunning)

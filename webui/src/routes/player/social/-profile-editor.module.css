@@ -388,7 +388,8 @@
   justify-content: space-between;
   gap: calc(var(--u) * 0.8);
   margin-top: calc(var(--u) * 1.4);
-  padding: calc(var(--u) * 0.9) 0;
+  /* a manager page has its bell and help button over this corner */
+  padding: calc(var(--u) * 0.9) var(--pl-corner, 0px) calc(var(--u) * 0.9) 0;
   border-top: 1px solid var(--pl-line);
   background: var(--pl-bg);
 }

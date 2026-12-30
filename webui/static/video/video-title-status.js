@@ -185,7 +185,7 @@
         if (liveTimer) return;
         liveTimer = setTimeout(function () {
             liveTimer = null;
-            if (document.hidden) { scheduleLive(); return; }
+            if (document.hidden || window.managerCovered?.()) { scheduleLive(); return; }
             Object.keys(cache).forEach(function (k) { if (isLive(cache[k].v)) delete cache[k]; });
             hydrate(document);
         }, LIVE_MS);

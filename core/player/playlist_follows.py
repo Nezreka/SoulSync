@@ -70,6 +70,11 @@ def by_key(db, profile_id: int, follow_key: str) -> Optional[Dict[str, Any]]:
     return rows[0] if rows else None
 
 
+def by_link(db, follow_key: str) -> List[Dict[str, Any]]:
+    """everybody's here who follows this link"""
+    return _rows(db, "WHERE follow_key = ? ORDER BY id", (str(follow_key),))
+
+
 def add(db, profile_id: int, *, origin: str, token: str, found: Mapping[str, Any], claimed: bool) -> Dict[str, Any]:
     """``found``: what the link said (follow_origin.read_list). adding the same
     link again is the follow there already is, up to date"""
@@ -106,6 +111,9 @@ def _heard(db, follow_key: str, state: str, found: Optional[Mapping[str, Any]] =
                          (state, found["name"], found["source"], found["server"], len(found["songs"]), time.time(),
                           follow_key))
         conn.commit()
+    if found is not None:
+        from core.player import shared_covers
+        shared_covers.changed(follow_key, found.get("cover"))
 
 
 def remove(db, follow: Mapping[str, Any]) -> None:
@@ -248,5 +256,5 @@ def sound(db, follow: Mapping[str, Any], song_id: str, range_header: Optional[st
     return None
 
 
-__all__ = ["SOURCE", "STATES", "UNREADABLE", "ensure_tables", "get", "for_profile", "by_key", "add", "set_playlist",
+__all__ = ["SOURCE", "STATES", "UNREADABLE", "ensure_tables", "get", "for_profile", "by_key", "by_link", "add", "set_playlist",
            "remove", "playlist_deleted", "may_ask_home", "read", "read_mirror", "song", "sound"]

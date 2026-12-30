@@ -2458,7 +2458,8 @@ function startGlobalDownloadPolling() {
     console.log('🔄 [Global Polling] Starting batched download status polling');
 
     globalDownloadStatusPoller = setInterval(async () => {
-        if (document.hidden) { _keepWatchedBatchesAlive(); return; } // no full poll while hidden
+        // no full poll while nobody sees it (tab in the back, or the player on top)
+        if (document.hidden || window.managerCovered?.()) { _keepWatchedBatchesAlive(); return; }
         // Get all active processes that need polling
         const activeBatchIds = [];
         const batchToPlaylistMap = {};
@@ -5538,12 +5539,15 @@ let _taskPollTimer = null;
 function _ensureTaskPolling() {
     const active = _adminTasksActive() || _musicTasksActive() || _activityTasksActive();
     if (active && !_taskPollTimer) {
-        _taskPollTimer = setInterval(_seedNotifTasks, 12000);
+        _taskPollTimer = setInterval(() => { if (!window.managerCovered?.()) _seedNotifTasks(); }, 12000);
     } else if (!active && _taskPollTimer) {
         clearInterval(_taskPollTimer);
         _taskPollTimer = null;
     }
 }
+
+// the player was on top: what ended meanwhile is asked for once
+window.addEventListener('ss:manager-covered', (e) => { if (!e.detail && _taskPollTimer) _seedNotifTasks(); });
 
 // ── Active artwork-refresh task ('collections:artwork' socket event) ───────────
 let _colArtTask = null;

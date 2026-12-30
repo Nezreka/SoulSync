@@ -30,18 +30,20 @@ import { StartOverIcon } from './playback/icons';
 import { usePlayCard } from './playback/play-card';
 import s from './player.module.css';
 import { usePreview } from './preview';
+import { useStage } from './stage';
 
 // ── links ──────────────────────────────────────────────────────────────
 
 /**
  * a router link to a player path built at runtime (cards carry their href as
- * data). every href the player makes starts with /player.
+ * data). every href the player makes starts with /player, and on the manager's
+ * Social page some of them have a page there (stage.tsx).
  */
 export function PlayerLink({
   href,
   ...props
 }: Omit<ComponentProps<typeof Link>, 'to'> & { href: string }) {
-  return <Link {...props} to={href as '/player'} />;
+  return <Link {...props} to={useStage().href(href) as '/player'} />;
 }
 
 // ── artwork ────────────────────────────────────────────────────────────

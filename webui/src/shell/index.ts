@@ -48,6 +48,7 @@ import {
   playLibraryTrack,
   setLibraryArtistBreadcrumb,
 } from './library-globals';
+import { installManagerRest, managerCovered } from './manager-rest';
 import {
   _mlmClose,
   _mlmDeleteMatch,
@@ -70,6 +71,8 @@ import { installMyPermissions } from './my-permissions';
 import { installNavBadges, reportRequestsPending } from './nav-badges';
 import { initOidcOnlyAdmin, refreshOidcOnlySettingsStatus } from './oidc-only';
 import { initOidcAdminStatus, initOidcSignIn } from './oidc-signin';
+import './download-modal-library';
+import './library-switch';
 import {
   closeDownloadOriginsModal,
   deleteSelectedOriginEntries,
@@ -80,8 +83,6 @@ import {
   toggleOriginEntry,
   toggleOriginGroup,
 } from './origin-history';
-import './download-modal-library';
-import './library-switch';
 import './server-activity';
 import { initPlexSignIn } from './plex-signin';
 import { initProxyLink } from './proxy-link';
@@ -168,6 +169,8 @@ export const SHELL_WINDOW_EXPORTS = {
   // server-activity.js (ported aug 26): self-assigns window.ServerActivity
   // the Discover inbox badge (sept 26)
   refreshDiscoverInboxBadge,
+  // is the player lying over the manager? every poll and clock asks (dec 30)
+  managerCovered,
   // the sidebar's count badges: requests waiting on you go amber (#2821)
   reportRequestsPending,
   // the sidebar weather line + particle scene (oct 6)
@@ -200,6 +203,8 @@ export const SHELL_WINDOW_EXPORTS = {
 } as const;
 
 Object.assign(window, SHELL_WINDOW_EXPORTS);
+// ss:manager-covered: the player opened over the manager, or closed
+installManagerRest();
 // window.SoulSyncFeatures (#1909): what this profile chose to see
 installFeatures();
 // window.SoulSyncStepUp: confirm it's you before the big actions, then retry

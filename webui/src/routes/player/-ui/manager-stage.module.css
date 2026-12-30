@@ -1,0 +1,48 @@
+/* the tokens the player's components ask for, on a manager page. the accent and
+   the text are the manager's own; a theme's surfaces come from static/style.css
+   the way the player gets them (:root[data-theme] [data-player-root]) */
+
+.root {
+  --u: 0.875rem;
+  --pl-ink-rgb: 7, 7, 10;
+  --pl-raise-rgb: 20, 20, 28;
+  --pl-bg: var(--bg-surface);
+  --pl-panel: var(--elev-a05);
+  --pl-panel-solid: rgba(var(--pl-raise-rgb), 1);
+  --pl-line: var(--line-a08);
+  --pl-text: var(--text-1);
+  --pl-text-2: var(--fg-a70);
+  --pl-text-3: var(--fg-a50);
+  --pl-focus: var(--accent);
+  --pl-ring:
+    0 0 0 calc(var(--u) * 0.19) var(--pl-focus),
+    0 0 0 calc(var(--u) * 0.45) rgba(var(--accent-rgb), 0.28);
+  --pl-gutter: 0px;
+  --pl-bar-now: 0px;
+  --pl-corner: 6rem;
+  --pl-card-scale: 1;
+  --pl-card-poster: calc(var(--u) * 10);
+  --pl-card-square: calc(var(--u) * 10.5);
+  --pl-card-wide: calc(var(--u) * 16);
+  --pl-ease: var(--ease-emphasized);
+
+  min-width: 0;
+  color: var(--pl-text);
+  font-family: var(--font-sans);
+  font-size: var(--u);
+}
+
+.root :focus-visible {
+  outline: none;
+  box-shadow: var(--pl-ring);
+}
+
+/* takes no room: only what opens in it is seen */
+.layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-dialog);
+  width: 0;
+  height: 0;
+}

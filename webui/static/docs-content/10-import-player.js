@@ -857,7 +857,7 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
             body: `
 Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
 
-A playlist is different: **Share a link** on one of yours makes a link that keeps working until you end it. **List only** shows the songs and plays nothing; **Play from here** lets them play it from your server, 24 hours each time they open it. **New link** in Shared links swaps the address for a new one, and the old one stops.
+A playlist is different: **Share a link** on one of yours, here or on the manager's **Playlists** page, makes a link that keeps working until you end it. It has the picture you gave the playlist. **List only** shows the songs and plays nothing; **Play from here** lets them play it from your server, 24 hours each time they open it. **New link** in Shared links swaps the address for a new one, and the old one stops.
 
 A listening party has a link of its own, made in the party: see **Listen together**.
 
@@ -879,7 +879,7 @@ Someone with a SoulSync of their own can follow that playlist from there: see **
             title: 'Playlists from Other Servers',
             lede: 'Someone sent you a playlist link from their SoulSync. Follow it here.',
             body: `
-Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste it. You see what it is before anything is added.
+Open **Playlists** in the player and pick **Shared**, or open **Social** in the manager's sidebar. Press **Add by link** and paste it. You see what it is before anything is added.
 
 - **A list only link** becomes a playlist here. Its songs are matched to your library, it refreshes every day with your other mirrored playlists, and it can download what you don't have, like any of them.
 - **A link that plays** keeps nothing here. The songs play from their server, in this player and its queue, for as long as the link works. You need the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. It plays in the web player only for now.
@@ -889,7 +889,7 @@ Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste i
 - **Stop following** in a card's \u22ef menu lets go of the link. A copied playlist stays as one of your own.
 - An admin can follow a server at home or on the same Tailscale network. Everyone else needs an address that works from outside.
 
-**The catalog.** With MetaSync connected (a version that has the catalog), **Music \u2192 Playlists \u2192 Catalog** finds playlists other servers published: search by playlist, person, artist or song, tap a genre or a tag to see only those, look through the songs, and follow. To put one of yours in, share it and tick **Publish to the MetaSync catalog**. Give it tags of your own there (workout, christmas); its main genres are added for you. Up to 10 playlists of one server can be in it. It's public then: people see its songs, your name here, and this server's name and address, and a **Play from here** link lets them listen from your server. Untick it or end the link and it's taken out.
+**The catalog.** With MetaSync connected (a version that has the catalog) you can take playlists other servers published. It's **Catalog** on the manager's **Social** page, and in the player's **Playlists**, right after **Shared**. The newest are there when you open it. Search by playlist, person, artist or song, tap a genre or a tag to see only those, or pick **Fits your library** to have the ones with artists you know first. Open one to see all its songs; the ones you have are ticked. **Mirror it** makes it a playlist here that changes when they change it, **Copy it** makes one of your own with the songs as they are now, and one that plays from their server has **Follow**. To put one of yours in, share it and tick **Publish to the MetaSync catalog**. Give it tags of your own there (workout, christmas); its main genres are added for you. Up to 10 playlists of one server can be in it. It's public then: people see its songs, your name here, and this server's name and address, and a **Play from here** link lets them listen from your server. Untick it or end the link and it's taken out.
 `
         },
         {
@@ -897,7 +897,7 @@ Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste i
             title: 'Friends on Other Servers',
             lede: 'A profile of your own, friends with a SoulSync of theirs, and what you both like.',
             body: `
-Open **Friends** in the player. With MetaSync connected (a version that has profiles) you can be friends with people on other SoulSync servers. Everybody in your house with a profile shows up without it.
+Open **Friends** in the player, or **Social** in the manager's sidebar: it's on the music, video and games side. With MetaSync connected (a version that has profiles) you can be friends with people on other SoulSync servers. Everybody in your house with a profile shows up without it.
 
 **Your profile.** Pick a name others find you by, a picture, and who can see your page: everybody, people with your friend code, or only friends. Nothing is shared until **Show my profile** is on and saved. **View public profile** then opens it the way others see it, with a card that says who that is.
 

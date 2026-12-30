@@ -1,10 +1,10 @@
 /** shared bits of the Social pages: a person's circle, the match badge, Now Playing */
 
-import { Link } from '@tanstack/react-router';
 import { useEffect, useState, type CSSProperties } from 'react';
 
 import type { FriendCard, PublicCard, SocialPresence } from './-social.types';
 
+import { PlayerLink } from '../-ui/kit';
 import { dressOf, LOOKS, templateOf } from './-looks';
 import s from './-social.module.css';
 
@@ -88,9 +88,8 @@ export function PresenceLine({ presence }: { presence: SocialPresence | null | u
 export function FriendCardView({ friend }: { friend: FriendCard }) {
   const look = LOOKS[templateOf(friend.template_id)];
   return (
-    <Link
-      to="/player/social/$handle"
-      params={{ handle: friend.handle }}
+    <PlayerLink
+      href={`/player/social/${encodeURIComponent(friend.handle)}`}
       className={`${s.card} ${s.friend}`}
       data-nav
     >
@@ -109,6 +108,6 @@ export function FriendCardView({ friend }: { friend: FriendCard }) {
       </span>
       {friend.bio ? <span className={s.bio}>{friend.bio}</span> : null}
       <PresenceLine presence={friend.presence} />
-    </Link>
+    </PlayerLink>
   );
 }

@@ -219,9 +219,14 @@ class Session:
         # the library's word, not MetaSync's: a song that was deleted since, or
         # one this profile may not play, has a name and nothing to press play on
         found = self._in_library(result) if self._in_library is not None else None
-        result.pop("track_id", None)
+        asked_id = result.pop("track_id", None)
         result["in_library"] = bool(found)
         result.update(found or {})
+        # where the song was when the phone began to listen: "play from here"
+        # and the line that's sung now. another copy of it can start elsewhere
+        began = answer.get("at_s")
+        if found and isinstance(began, (int, float)) and str(asked_id) == str(found.get("track_id")):
+            result["song_at_s"] = float(began)
         # liked or wished for already: what the buttons under it start as
         result.update(self._standing(result) if self._standing is not None else {})
         self.result = result
@@ -343,10 +348,11 @@ def library_lookup(db: Any, result: Dict[str, Any], *, scope: Any = None,
                 track_id = next((i for i in ids if i in ok), None)
                 if track_id is None:
                     return None
-                album_id, artist_id = tuple(conn.execute(
-                    "SELECT al.id, al.primary_artist_id FROM lib2_tracks t "
+                album_id, artist_id, length = tuple(conn.execute(
+                    "SELECT al.id, al.primary_artist_id, t.duration FROM lib2_tracks t "
                     "JOIN lib2_albums al ON al.id = t.album_id WHERE t.id = ?", (track_id,)).fetchone())
-                return {"track_id": track_id, "album_id": album_id, "artist_id": artist_id}
+                return {"track_id": track_id, "album_id": album_id, "artist_id": artist_id,
+                        "duration_ms": int(length or 0) or None}
 
             if result.get("track_id") is not None:
                 found = first([(result["track_id"],)])

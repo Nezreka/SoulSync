@@ -40,6 +40,7 @@ import { longPress } from '../long-press';
 import { notify } from '../notice';
 import { ConfirmSheet, Sheet } from '../sheet';
 import sh from '../sheet.module.css';
+import { useStage } from '../stage';
 import f from './followed-playlists.module.css';
 import { LinkCopies } from './link-copies';
 import { BeforeLook, LookResult, useLook } from './link-look';
@@ -73,6 +74,7 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
   const changed = useFollowsChanged();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const stage = useStage();
   const [url, setUrl] = useState(start);
   const [started, setStarted] = useState<LinkLook | null>(null);
   const { look: linked, lost } = useLook(started);
@@ -122,10 +124,7 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
       await changed();
       notify(`Made ${made.name}`);
       onClose();
-      void navigate({
-        to: '/player/music/playlist/$playlistId',
-        params: { playlistId: String(made.playlist_id) },
-      });
+      void navigate({ to: stage.playlist(made.playlist_id, true) as '/player' });
     }, "Couldn't make that playlist. Try again.");
   const looking = linked?.state === 'working' && !lost;
   const failed = lost
@@ -146,7 +145,14 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
       void queryClient.invalidateQueries({ queryKey: linkCopiesQuery().queryKey });
       notify(`Copying ${made.title}`, 'info', {
         label: 'Show',
-        run: () => void navigate({ to: '/player/music/playlists', search: { kind: 'shared' } }),
+        run: () =>
+          void navigate({
+            to: stage.href(
+              stage.manager
+                ? '/player/social?tab=following'
+                : '/player/music/playlists?kind=shared',
+            ) as '/player',
+          }),
       });
       onClose();
     }, "Couldn't copy from that link.");
@@ -246,7 +252,7 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
       {seen || card ? (
         <div className={f.found}>
           <PlaylistCover
-            playlist={{ name, image_url: null, cover_tiles: [], liked: false }}
+            playlist={{ name, image_url: seen?.cover ?? null, cover_tiles: [], liked: false }}
             size="thumb"
           />
           <div className={f.foundText}>
@@ -392,7 +398,12 @@ function FollowCard({ follow, onStop }: { follow: PlaylistFollow; onStop: () => 
       <PlayerLink href={href} className={k.card} data-nav>
         <div className={k.art}>
           <PlaylistCover
-            playlist={{ name: follow.name, image_url: null, cover_tiles: [], liked: false }}
+            playlist={{
+              name: follow.name,
+              image_url: follow.cover ?? null,
+              cover_tiles: [],
+              liked: false,
+            }}
           />
         </div>
         <div className={k.cardText}>

@@ -1,6 +1,5 @@
-import type { ReactNode } from 'react';
-
 import clsx from 'clsx';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 /**
  * The page frame: one width, one header, one row of pills, one kind of
@@ -108,8 +107,28 @@ export function PagePills<T extends string>({
   value: T;
 }) {
   const tabs = kind === 'tabs';
+  // on a phone the row is swiped, and the one you're on can be out of sight.
+  // only the row moves: scrollIntoView would move the page too
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const show = () => {
+      const on = el.querySelector<HTMLElement>('[aria-selected="true"], [aria-pressed="true"]');
+      if (!on || el.scrollWidth <= el.clientWidth) return;
+      const left = on.getBoundingClientRect().left - el.getBoundingClientRect().left;
+      el.scrollLeft += left - (el.clientWidth - on.offsetWidth) / 2;
+    };
+    show();
+    // a page that is still hidden has no width yet
+    if (typeof ResizeObserver === 'undefined') return;
+    const seen = new ResizeObserver(show);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [value]);
   return (
     <div
+      ref={row}
       className={clsx('pgf-pills', className)}
       role={tabs ? 'tablist' : 'group'}
       aria-label={ariaLabel}

@@ -72,6 +72,7 @@ NOT_ASKS = frozenset({
     ("POST", "/api/player/offline/wishes"),
     ("GET", "/api/player/offline/wishes"),
     ("GET", "/api/video/requests/options"),
+    ("POST", "/api/social/friends/request"),     # a friend, not a song
 })
 
 # never for a profile key, whatever its scope (except admin, which goes

@@ -229,11 +229,19 @@
            <body> too ([data-base-ui-portal]): hidden, it opened invisible. so
            did "confirm it's you" (#step-up-overlay): approving a device in the
            player waited on a password box nobody could see. and the manager's
-           now playing, for its music that's still on */
+           now playing, for its music that's still on.
+           content-visibility: what nobody sees isn't laid out, painted or
+           animated either, and the tab key can't wander into it. a browser
+           that doesn't know it just hides it */
         html.ss-player-boot body > *:not([data-player-root]):not(#launch-pin-overlay):not(#login-overlay):not(#profile-picker-overlay):not(.pf-layer):not(#toast-container):not(#step-up-overlay):not(#np-modal-overlay):not([data-base-ui-portal]) {
             opacity: 0;
             pointer-events: none;
+            content-visibility: hidden;
         }
+        /* the glow and the breathing mark are for the wait. they went on
+           under the open player for as long as it was open */
+        html.ss-player-boot body[data-player-open]::before,
+        html.ss-player-boot body[data-player-open]::after { display: none; }
         html.ss-player-boot body::before {
             content: '';
             position: fixed;
@@ -713,6 +721,16 @@
                         <span class="nav-text">{{ t('nav.chat.title') }}</span>
                         <span class="issues-nav-badge hidden" id="chat-nav-badge">0</span>
                     </a>
+                    <a class="nav-button" data-page="social" href="/social">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M16 21v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V21" />
+                                <circle cx="9" cy="7.5" r="3.5" />
+                                <path d="M22 21v-1.5a4 4 0 0 0-3-3.87" />
+                                <path d="M15.5 4.13a3.5 3.5 0 0 1 0 6.74" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.social.title') }}</span>
+                    </a>
                     <a class="nav-button" data-page="tools" href="/tools">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -967,6 +985,16 @@
                         <span class="nav-text">{{ t('nav.video.chat.title') }}</span>
                         <span class="issues-nav-badge hidden" id="video-chat-nav-badge">0</span>
                     </a>
+                    <a class="nav-button" data-video-page="video-social" href="/video-social">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M16 21v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V21" />
+                                <circle cx="9" cy="7.5" r="3.5" />
+                                <path d="M22 21v-1.5a4 4 0 0 0-3-3.87" />
+                                <path d="M15.5 4.13a3.5 3.5 0 0 1 0 6.74" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.video.social.title') }}</span>
+                    </a>
                     <a class="nav-button" data-video-page="video-tools" href="/video-tools">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1159,6 +1187,16 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.games.issues.title') }}</span>
                         <span class="dl-nav-badge hidden" data-games-badge="issues">0</span>
+                    </a>
+                    <a class="nav-button" data-games-page="games-social" data-games-path="/social?media=games" href="/social?media=games">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M16 21v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V21" />
+                                <circle cx="9" cy="7.5" r="3.5" />
+                                <path d="M22 21v-1.5a4 4 0 0 0-3-3.87" />
+                                <path d="M15.5 4.13a3.5 3.5 0 0 1 0 6.74" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.games.social.title') }}</span>
                     </a>
                     <a class="nav-button" data-games-page="games-settings" data-games-path="/settings?media=games" href="/settings?media=games">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
