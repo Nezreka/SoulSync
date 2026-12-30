@@ -589,12 +589,43 @@ static void a_join_never_replays_a_long_burst() {
         for (int i = 0; i < 90; ++i) {
             j.add(pic.data(), pic.size(), i * 1500, i == 0, i * 1000 / 60);
             const auto count = j.since_whole(i * 1000 / 60).size();
-            CHECK(count == (i < ms * 60 / 1000 ? static_cast<size_t>(i + 1) : 0));
+            CHECK(count == (i < 6 ? static_cast<size_t>(i + 1) : 0));
             if (i == 2) CHECK(j.since_whole(34, 2000).empty());
         }
         j.add(pic.data(), pic.size(), 0, true, 1600);
         CHECK(j.since_whole(1600, 100).size() == 1);
     }
+}
+
+static void startup_respects_both_decode_work_and_wire_time() {
+    JoinBuffer j;
+    const uint8_t tiny[] = {1};
+    for (int hz : {60, 120}) {
+        j.keep_for(1500, 15000, 300);
+        for (int i = 0; i < 60; ++i) {
+            j.add(tiny, 1, i * 90000 / hz, i == 0, i * 1000 / hz);
+            CHECK(j.since_whole(i * 1000 / hz).size() == (i < 6 ? size_t(i + 1) : 0));
+        }
+        // An oversized GOP must not cost the next randomly accessible frame.
+        j.add(tiny, 1, 90000, true, 1000);
+        CHECK(j.since_whole(1000).size() == 1);
+    }
+    // Byte limits still win on busy scenes. 8 Mbps for 120 ms is 120 kB.
+    std::vector<uint8_t> picture(120001);
+    j.keep_for(400, 8000, 120);
+    j.add(picture.data(), 60000, 0, true, 0);
+    j.add(picture.data(), 60000, 1500, false, 16);
+    CHECK(j.since_whole(16).size() == 2);
+    CHECK(j.since_whole(16, 7999).empty());
+    j.add(tiny, 1, 3000, false, 33);
+    CHECK(j.since_whole(33).empty());
+    j.add(picture.data(), picture.size(), 4500, true, 50);
+    CHECK(j.since_whole(50, 100).size() == 1);
+    j.add(tiny, 1, 6000, false, 67);
+    CHECK(j.since_whole(67).empty());
+    // Fail the hard size check before accessing the buffer.
+    j.add(tiny, JoinBuffer::kMaxBytes + 1, 7500, true, 83);
+    CHECK(j.since_whole(83).empty());
 }
 
 static void a_stalled_listener_cannot_hold_the_sound_thread() {
@@ -728,6 +759,7 @@ int main() {
     replay_yields_to_live_video();
     simultaneous_guests_share_one_picture();
     a_stalled_listener_cannot_hold_the_sound_thread();
+    startup_respects_both_decode_work_and_wire_time();
     a_join_never_replays_a_long_burst();
     pad_loss_and_reordering();
     stale_viewer_frame_is_discarded_without_another_push();

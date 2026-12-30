@@ -164,21 +164,56 @@ export class AudioBufferTarget {
   }
 }
 
-// Keep only the last second of presentation gaps. expectedDisplayTime
-// measures the browser's display schedule, independent of callback jitter.
+// A compositor can accept several pictures between two JS callbacks.
+// Count submissions with presentedFrames, preserving callback cadence as
+// a separate measurement. Neither counter proves physical scanout.
 export class PresentationGaps {
-  private last = 0;
+  private first = 0;
+  private last?: number;
+  private firstCount?: number;
+  private lastCount?: number;
   private samples: number[] = [];
 
-  frame(at: number) {
-    if (at > this.last && this.last && this.samples.length < 256) this.samples.push(at - this.last);
+  frame(at: number, presented?: number) {
+    if (!Number.isFinite(at)) return;
+    if (
+      this.samples.length >= 256 ||
+      (this.last != null && (at < this.last || at - this.last > 2500)) ||
+      (presented != null && this.lastCount != null && presented < this.lastCount)
+    )
+      this.reset();
+    if (this.last === undefined) {
+      this.first = at;
+      this.firstCount = presented;
+    } else if (at > this.last) {
+      this.samples.push(at - this.last);
+    }
     this.last = at;
+    this.lastCount = presented;
   }
 
-  read() {
+  private reset() {
+    this.samples.length = 0;
+    this.firstCount = undefined;
+    this.lastCount = undefined;
+    this.last = undefined;
+  }
+
+  read(visible = true) {
     const gaps = this.samples.sort((a, b) => a - b);
-    this.samples = [];
-    return gaps.length ? round1(gaps[Math.ceil(gaps.length * 0.95) - 1]) : null;
+    const span = (this.last ?? this.first) - this.first;
+    const enough = visible && span >= 250 && span <= 2500;
+    const rates = {
+      frameGapP95Ms:
+        visible && gaps.length ? round1(gaps[Math.ceil(gaps.length * 0.95) - 1]) : null,
+      callbackFps: enough ? round1((gaps.length * 1000) / span) : null,
+      submittedFps:
+        enough && this.lastCount != null && this.firstCount != null
+          ? round1(((this.lastCount - this.firstCount) * 1000) / span)
+          : null,
+    };
+    this.reset();
+    return rates;
   }
 }
 
