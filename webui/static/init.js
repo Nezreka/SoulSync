@@ -998,9 +998,9 @@ async function pfFinishRemovals() {
 
 async function soulsyncLogout() {
     let next = null;
-    await pfFinishRemovals();
     // the pages' last answers (src/app/kept-answers.ts)
     try { indexedDB.deleteDatabase('soulsync-kept'); } catch (e) { /* none kept */ }
+    await pfFinishRemovals();
     try {
         const res = await fetch('/api/auth/logout', { method: 'POST' });
         const data = await res.json().catch(() => ({}));
