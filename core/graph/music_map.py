@@ -12,7 +12,6 @@ for each island the artists who belong there and aren't in the library.
 
 from __future__ import annotations
 
-import json
 import math
 import time
 from collections import Counter, defaultdict
@@ -21,8 +20,9 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 import numpy as np
 
 from core.graph import atlas
-from core.graph.genres import RECORDS, genre_of, pick, places
+from core.graph.genres import RECORDS, pick, places
 from core.graph.neighbours import Artist, Links, filed_under, fill_in, link, named_alike, on_the_taste_map
+from core.graph.who import FAR_OFF, Who, describe, tags_of
 from core.text.normalize import artist_name_key
 from utils.logging_config import get_logger
 
@@ -36,15 +36,6 @@ Tell = Callable[[float], None]
 
 
 # ── the library ─────────────────────────────────────────────────────────────
-
-def _tags(raw: Any) -> List[str]:
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return []
-    return [g.strip() for g in raw if isinstance(g, str) and g.strip()] if isinstance(raw, list) else []
-
 
 def read_library(conn: Any) -> Library:
     """the artists of the library in scope with a release of their own on
@@ -60,7 +51,7 @@ def read_library(conn: Any) -> Library:
             f"a.image_url IS NOT NULL AND a.image_url <> '', {count} FROM lib2_artists a "
             "WHERE a.canonical_artist_id IS NULL AND a.name IS NOT NULL AND a.name <> '' "
             f"AND {owned_sql('release_artist', 'a')} ORDER BY a.id"):
-        artist = Artist(row[0], str(row[1]).strip(), _tags(row[2]),
+        artist = Artist(row[0], str(row[1]).strip(), tags_of(row[2]),
                         filed_under({"spotify_id": row[3], "musicbrainz_id": row[4], "external_ids": row[5]}), row[4])
         releases = int(row[7] or 0)
         if artist.key and (artist.key not in best or releases > best[artist.key][0]):
@@ -116,10 +107,8 @@ def build(conn: Any, *, library: Optional[Library] = None, profiles: Sequence[in
         # nobody to say who's known: whoever fills more of the shelf
         size = .3 + .6 * (np.minimum(releases, 20) / 20) ** .6
     last = _last(before, artists)
-    alone = atlas.groups(n, links.a, links.b, links.w, before=last["near"]["start"] if last else None)
-    near, near_loose = _join_by_genre(alone, genres)
-    tell(.55)
-    at_near = _lay(near, size, links, last and last["near"], tell, .55, .7)
+    tell(.5)
+    near = by_the_company(genres, size, links, last and last["near"], tell)
     into = places(genres)
     order = [g for g, _ in Counter(g for g in into if g).most_common()]
     by_genre = np.array([order.index(g) if g else len(order) for g in into], dtype=np.int64)
@@ -136,16 +125,24 @@ def build(conn: Any, *, library: Optional[Library] = None, profiles: Sequence[in
             "known": [int(c) if c >= 0 else -1 for c in charted],
         },
         # "loose" is the island of those who fit nowhere, -1 when there are none
-        "near": {**at_near, "loose": near_loose},
+        "near": near,
         "genre": {**at_genre, "loose": len(order) if None in into else -1},
         "links": {"a": links.a.tolist(), "b": links.b.tolist(),
                   "w": np.round(links.w * 10).clip(1, 99).astype(int).tolist()},
     }
     name_islands(out)
     tell(1.0)
-    logger.info("music map: %s artists, %s links, %s islands in %.1f s", n, len(links.a), len(at_near["islands"]),
+    logger.info("music map: %s artists, %s links, %s islands in %.1f s", n, len(links.a), len(near["islands"]),
                 time.monotonic() - started)
     return out
+
+
+def by_the_company(genres: Sequence[Optional[str]], size: Any, links: Links,
+                   before: Optional[Mapping[str, Any]] = None, tell: Tell = lambda part: None) -> Dict[str, Any]:
+    """who belongs together going by who sounds like whom, and where they all sit"""
+    alone = atlas.groups(len(genres), links.a, links.b, links.w, before=before["start"] if before else None)
+    group, loose = _join_by_genre(alone, genres)
+    return {**_lay(group, size, links, before, tell, .55, .7), "loose": loose}
 
 
 def _short(numbers: Any, places_: int = 2) -> List[float]:
@@ -160,7 +157,7 @@ def _cached_tags(conn: Any, untagged: Sequence[Artist]) -> None:
                     "SELECT genres FROM metadata_cache_entities WHERE entity_type = 'artist' "
                     "AND name = ? COLLATE NOCASE AND genres IS NOT NULL AND genres NOT IN ('', '[]') LIMIT 1",
                     (artist.name,)):
-                artist.tags = _tags(raw)
+                artist.tags = tags_of(raw)
     except Exception as exc:  # noqa: BLE001 - no cache: they stay untagged
         logger.debug("cached genres unreadable: %s", exc)
 
@@ -254,7 +251,7 @@ def _hues(k: int, match: Mapping[int, int], before: Optional[Mapping[str, Any]])
     return [kept[g] if g in kept else next(free) for g in range(k)]
 
 
-def name_islands(found: Dict[str, Any]) -> None:
+def name_islands(found: Dict[str, Any], ways: Sequence[str] = ("near", "genre")) -> None:
     """what each island is called: its genre, and who to know it by. a genre
     counts by how known its artists are and by how much more of it there is
     here than elsewhere. done again whenever artists are taken off a map, so
@@ -265,7 +262,7 @@ def name_islands(found: Dict[str, Any]) -> None:
     genre = np.asarray(artists["genre"], dtype=np.int64)
     known = genre >= 0
     overall = np.bincount(genre[known], weight[known], minlength=len(names)) / max(weight[known].sum(), 1e-9)
-    for way in ("near", "genre"):
+    for way in ways:
         group = np.asarray(found[way]["group"], dtype=np.int64)
         for g, island in enumerate(found[way]["islands"]):
             inside = np.flatnonzero(group == g)
@@ -319,18 +316,24 @@ def find_missing(conn: Any, found: Mapping[str, Any], *, library: Optional[Libra
     if chart is not None:
         _ask_the_chart(chart, artists, at, group, size, mine, wants)
     out = []
+    everybody: List[Tuple[Dict[str, Any], Who]] = []
     for here in wants:
         # somebody only one artist leads to is a guess; the more agree the better
         best = sorted(here.items(), key=lambda kv: (-kv[1]["score"] * (1 + .35 * (len(kv[1]["by"]) - 1)), kv[0]))[:pool]
-        out.append([{"name": who["name"], "key": key, "row": who.get("row"), "mbid": who.get("mbid"),
-                     "score": round(who["score"], 2), "by": [i for i, _ in who["by"].most_common(6)]}
-                    for key, who in best])
-    _describe(conn, out, chart)
-    named_genres = [found["genres"][g] if g >= 0 else None for g in found["artists"]["genre"]]
-    for who in (who for here in out for who in here):
-        if not who["genre"]:
-            near = Counter(named_genres[i] for i in who["by"] if named_genres[i])
-            who["genre"] = near.most_common(1)[0][0] if near else None
+        out.append([])
+        for key, one in best:
+            who = Who(one["name"], key, {"musicbrainz": one["mbid"]} if one.get("mbid") else {}, row=one.get("row"))
+            out[-1].append({"name": who.name, "key": key, "score": round(one["score"], 2),
+                            "by": [i for i, _ in one["by"].most_common(6)]})
+            everybody.append((out[-1][-1], who))
+    describe(conn, [who for _one, who in everybody], chart)
+    genres = [found["genres"][g] if g >= 0 else None for g in found["artists"]["genre"]]
+    for one, who in everybody:
+        genre = who.genre
+        if not genre:
+            near = Counter(genres[i] for i in one["by"] if genres[i])
+            genre = near.most_common(1)[0][0] if near else None
+        one.update(image=who.image, ids=who.ids, tags=who.tags[:5], genre=genre, known=who.known)
     return {"v": VERSION, "built": found["built"], "islands": out}
 
 
@@ -348,7 +351,7 @@ def _ask_the_chart(chart: Any, artists: Sequence[Artist], at: Sequence[int], gro
         top = picks[0].score if picks else 0
         for turn, found in enumerate(picks):
             key = artist_name_key(found.name)
-            if not key or key in mine or not top:
+            if not key or key in mine or found.score < top * FAR_OFF:
                 continue
             who = here.setdefault(key, {"name": found.name, "score": 0.0, "by": Counter()})
             who["mbid"] = found.mbid
@@ -363,55 +366,6 @@ def other_names(conn: Any) -> Set[str]:
     """the other spellings the library knows its artists by"""
     return {artist_name_key(str(name)) for (name,) in conn.execute(
         "SELECT name FROM lib2_artists WHERE canonical_artist_id IS NOT NULL AND name IS NOT NULL")} - {""}
-
-
-_IDS = (("spotify", "similar_artist_spotify_id"), ("deezer", "similar_artist_deezer_id"),
-        ("itunes", "similar_artist_itunes_id"), ("musicbrainz", "similar_artist_musicbrainz_id"))
-
-
-def _describe(conn: Any, islands: Sequence[List[Dict[str, Any]]], chart: Any) -> None:
-    """picture, genre and ids for the few that were picked. their own row in
-    similar_artists has nearly all of it; the metadata cache knows most of the others"""
-    everybody = [who for here in islands for who in here]
-    rows = {who["row"]: who for who in everybody if who.get("row")}
-    columns = ", ".join(column for _source, column in _IDS)
-    wanted = list(rows)
-    for start in range(0, len(wanted), 500):
-        some = wanted[start:start + 500]
-        for row in conn.execute(f"SELECT id, image_url, genres, {columns} FROM similar_artists "
-                                f"WHERE id IN ({','.join('?' * len(some))})", some):
-            who = rows[row[0]]
-            who["image"], who["tags"] = row[1] or None, _tags(row[2])
-            who["ids"] = [[source, str(value)] for (source, _c), value in zip(_IDS, row[3:], strict=True) if value]
-    for who in everybody:
-        who.pop("row", None)
-        mbid = who.pop("mbid", None)
-        who.setdefault("ids", [])
-        if mbid and not any(source == "musicbrainz" for source, _ in who["ids"]):
-            who["ids"].append(["musicbrainz", mbid])
-        if not who.get("image") or not any(source != "musicbrainz" for source, _ in who["ids"]):
-            _from_the_cache(conn, who)
-        who["genre"] = pick(who.pop("tags", None))
-        place = chart.find(who["name"], mbid) if chart is not None else None
-        who["known"] = -1 if place is None else int(place)
-
-
-def _from_the_cache(conn: Any, who: Dict[str, Any]) -> None:
-    try:
-        rows = conn.execute("SELECT source, entity_id, image_url, genres FROM metadata_cache_entities "
-                            "WHERE entity_type = 'artist' AND name = ? COLLATE NOCASE LIMIT 6", (who["name"],)).fetchall()
-    except Exception as exc:  # noqa: BLE001 - no cache: they stay without a picture
-        logger.debug("metadata cache unreadable: %s", exc)
-        return
-    have = {source for source, _ in who["ids"]}
-    for source, entity, image, genres in rows:
-        if source in ("spotify", "deezer", "itunes") and source not in have:
-            who["ids"].append([source, str(entity)])
-            have.add(source)
-        if not who.get("image") and str(image or "").startswith("http"):
-            who["image"] = image
-        if not who.get("tags"):
-            who["tags"] = _tags(genres)
 
 
 def on_the_shore(found: Mapping[str, Any], islands: Sequence[Sequence[Mapping[str, Any]]], *,
@@ -476,5 +430,18 @@ def only(found: Mapping[str, Any], seen: Set[int]) -> Dict[str, Any]:
     return out
 
 
-__all__ = ["VERSION", "build", "find_missing", "genre_of", "name_islands", "on_the_shore", "only", "other_names",
-           "read_library", "signature"]
+def only_missing(found: Mapping[str, Any], islands: Sequence[Sequence[Mapping[str, Any]]], seen: Set[int],
+                 ) -> List[List[Dict[str, Any]]]:
+    """the missing ones for ``only(found, seen)``: islands and artists have
+    other numbers there, and somebody only hidden artists lead to isn't shown"""
+    keep = [i for i, artist in enumerate(found["artists"]["id"]) if artist in seen]
+    at = {i: k for k, i in enumerate(keep)}
+    out = []
+    for g in sorted({found["near"]["group"][i] for i in keep}):
+        here = [{**who, "by": [at[b] for b in who["by"] if b in at]} for who in (islands[g] if g < len(islands) else ())]
+        out.append([who for who in here if who["by"]])
+    return out
+
+
+__all__ = ["VERSION", "build", "by_the_company", "dot_sizes", "find_missing", "name_islands", "on_the_shore", "only",
+           "only_missing", "other_names", "read_library", "signature"]

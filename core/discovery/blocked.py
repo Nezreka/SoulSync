@@ -267,26 +267,7 @@ def _work_artists(item: dict) -> Iterable[Any]:
 
 # ---- payload filtering -----------------------------------------------------
 
-ARTISTS, WORKS, NAMES, GRAPH = 'artists', 'works', 'names', 'graph'
-
-
-def _hide_graph(payload: dict, key: str, blocked: BlockedArtists) -> int:
-    """An artist map: drop blocked nodes and every edge touching them. The
-    center is whoever the person asked to explore, so it stays."""
-    nodes = payload.get(key)
-    if not isinstance(nodes, list):
-        return 0
-    gone = {n.get('id') for n in nodes
-            if isinstance(n, dict) and n.get('type') != 'center'
-            and (blocked.blocks_artist(n) or blocked.blocks_genre(n))}
-    if not gone:
-        return 0
-    payload[key] = [n for n in nodes if not (isinstance(n, dict) and n.get('id') in gone)]
-    edges = payload.get('edges')
-    if isinstance(edges, list):
-        payload['edges'] = [e for e in edges if not (
-            isinstance(e, dict) and (e.get('source') in gone or e.get('target') in gone))]
-    return len(gone)
+ARTISTS, WORKS, NAMES = 'artists', 'works', 'names'
 
 
 def _walk(node: Any, path: List[str], owner=None) -> List[Tuple[Any, Any, Any]]:
@@ -335,11 +316,6 @@ def hide_blocked(payload: Any, spec: Dict[str, str], blocked: BlockedArtists,
     removed = 0
     top_level_removed = 0
     for path, kind in sorted(spec.items(), key=lambda kv: -kv[0].count('.')):
-        if kind == GRAPH:
-            gone = _hide_graph(payload, path, blocked)
-            removed += gone
-            top_level_removed += gone
-            continue
         test: Callable[[Any], bool] = {
             ARTISTS: lambda i: blocked.blocks_artist(i) or blocked.blocks_genre(i),
             WORKS: blocked.hides,

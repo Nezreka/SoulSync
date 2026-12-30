@@ -322,7 +322,7 @@ def _run_db_only(track, fake_db):
     fake_cm.get_active_media_server.return_value = "soulsync"
     with patch("database.music_database.MusicDatabase", return_value=fake_db), \
          patch("core.settings.config_manager", fake_cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1):
+         patch("core.profile_context.get_current_profile_id", return_value=1):
         return asyncio.run(discovery_sync._database_only_find_track(track, candidate_pool={}))
 
 
@@ -420,7 +420,7 @@ def test_db_only_matcher_rejection_check_failure_fails_closed():
     fake_cm.get_active_media_server.return_value = "soulsync"
     with patch("database.music_database.MusicDatabase", return_value=db), \
          patch("core.settings.config_manager", fake_cm), \
-         patch("core.artists.map.get_current_profile_id", side_effect=RuntimeError("no profile")):
+         patch("core.profile_context.get_current_profile_id", side_effect=RuntimeError("no profile")):
         result = asyncio.run(discovery_sync._database_only_find_track(track, candidate_pool={}))
     assert result == (None, 0.0)
 
@@ -529,7 +529,7 @@ def _run_media(track, db):
     cm = MagicMock(); cm.get_active_media_server.return_value = "jellyfin"
     with patch("database.music_database.MusicDatabase", return_value=db), \
          patch("core.settings.config_manager", cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1):
+         patch("core.profile_context.get_current_profile_id", return_value=1):
         return asyncio.run(_service()._find_track_in_media_server(track, candidate_pool={}))
 
 
@@ -610,7 +610,7 @@ def test_media_matcher_cancelled_sync_never_reaches_the_provider_path():
     cm = MagicMock(); cm.get_active_media_server.return_value = "jellyfin"
     with patch("database.music_database.MusicDatabase", return_value=db), \
          patch("core.settings.config_manager", cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1):
+         patch("core.profile_context.get_current_profile_id", return_value=1):
         result = asyncio.run(svc._find_track_in_media_server(track, candidate_pool={}))
     assert result == (None, 0.0)
     db.get_tracks_by_spotify_id.assert_not_called()
@@ -643,7 +643,7 @@ def _run_media_plex(track, db, rescued):
     cm = MagicMock(); cm.get_active_media_server.return_value = "plex"
     with patch("database.music_database.MusicDatabase", return_value=db), \
          patch("core.settings.config_manager", cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1), \
+         patch("core.profile_context.get_current_profile_id", return_value=1), \
          patch("services.sync_service.rescue_stale_plex_track", return_value=rescued):
         return asyncio.run(_plex_service()._find_track_in_media_server(track, candidate_pool={}))
 
@@ -883,7 +883,7 @@ def test_media_matcher_end_to_end_against_a_real_database(real_db):
     fake_cm.get_active_media_server.return_value = "jellyfin"
     with patch("database.music_database.MusicDatabase", return_value=real_db), \
          patch("core.settings.config_manager", fake_cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1):
+         patch("core.profile_context.get_current_profile_id", return_value=1):
         match, conf = asyncio.run(svc._find_track_in_media_server(track, candidate_pool={}))
     assert conf == 1.0 and str(match.ratingKey) == "lib-1"
 
@@ -898,7 +898,7 @@ def test_db_only_matcher_end_to_end_against_a_real_database(real_db):
     fake_cm.get_active_media_server.return_value = "soulsync"
     with patch("database.music_database.MusicDatabase", return_value=real_db), \
          patch("core.settings.config_manager", fake_cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1):
+         patch("core.profile_context.get_current_profile_id", return_value=1):
         match, conf = asyncio.run(
             discovery_sync._database_only_find_track(track, candidate_pool={}))
     assert conf == 1.0 and match.id == "lib-1"
@@ -960,7 +960,7 @@ def _run_media_real(real_db, track):
     fake_cm.get_active_media_server.return_value = "jellyfin"
     with patch("database.music_database.MusicDatabase", return_value=real_db), \
          patch("core.settings.config_manager", fake_cm), \
-         patch("core.artists.map.get_current_profile_id", return_value=1):
+         patch("core.profile_context.get_current_profile_id", return_value=1):
         return asyncio.run(_service()._find_track_in_media_server(track, candidate_pool={}))
 
 

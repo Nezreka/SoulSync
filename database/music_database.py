@@ -22438,7 +22438,7 @@ class MusicDatabase:
         """The source ids in similar_artists that trace back to nothing you chose.
 
         the artist map caches a browse into this table under the browsed artist's id
-        (core/artists/map.py), and the download path has been seen writing under the
+        (api/artist_graph.py), and the download path has been seen writing under the
         'from_sync_modal' placeholder. neither is a preference, so neither may seed
         discovery. returned as the set to EXCLUDE because it is small — a few dozen
         against the tens of thousands of ids a real library owns."""
@@ -22558,7 +22558,7 @@ class MusicDatabase:
                     order_params = (_dial, _dial)
 
                 # only the artists you actually chose may seed a recommendation.
-                # browsing the artist map caches rows here too (core/artists/map.py),
+                # browsing the artist map caches rows here too (api/artist_graph.py),
                 # keyed by whoever you just looked up — curiosity, not intent. we drop
                 # the rows whose source artist is neither in your library nor on your
                 # watchlist. done by EXCLUSION: the strays are a handful, the owned ids

@@ -89,11 +89,10 @@ def _read(kept: _Map, scope: Scope) -> None:
     if kept.read:
         return
     try:
-        packed = _file(scope, "").read_bytes()
-        found = json.loads(gzip.decompress(packed))
+        found = json.loads(gzip.decompress(_file(scope, "").read_bytes()))
         missing = json.loads(gzip.decompress(_file(scope, "-missing").read_bytes()))
         if found.get("v") == VERSION and missing.get("v") == VERSION:
-            kept.packed, kept.found, kept.missing = packed, found, missing
+            kept.packed, kept.found, kept.missing = _pack(found), found, missing
     except FileNotFoundError:
         pass
     except (OSError, ValueError, EOFError) as exc:
@@ -144,8 +143,7 @@ def make(database: Any, scope: Scope, *, kept: Optional[_Map] = None) -> Dict[st
         missing = music_map.find_missing(conn, found, library=library, profiles=_profiles(scope), chart=chart)
     kept.missing = missing
     try:
-        _put(_file(scope, ""), gzip.compress(json.dumps(
-            {"state": "ready", **found}, separators=(",", ":")).encode(), 6, mtime=0))
+        _put(_file(scope, ""), gzip.compress(json.dumps(found, separators=(",", ":")).encode(), 6, mtime=0))
         _put(_file(scope, "-missing"), gzip.compress(json.dumps(missing, separators=(",", ":")).encode(), 6, mtime=0))
     except OSError as exc:
         logger.warning("the music map couldn't be kept on disk: %s", exc)
@@ -212,6 +210,14 @@ def ask(database: Any, scope: Scope) -> Tuple[str, _Map]:
     return "building", kept
 
 
+def at_hand(scope: Scope) -> Optional[Dict[str, Any]]:
+    """the map if it's there already, for whoever would only like to have it"""
+    kept = _map_for(scope)
+    with kept.lock:
+        _read(kept, scope)
+    return kept.found
+
+
 def forget() -> None:
     """drop what's in memory (tests)"""
     with _maps_lock:
@@ -228,4 +234,4 @@ def genres_of(found: Dict[str, Any]) -> List[Tuple[str, int]]:
     return sorted(zip(names, counts, strict=True), key=lambda x: (-x[1], x[0]))
 
 
-__all__ = ["ask", "folder", "forget", "genres_of", "make", "scope_name"]
+__all__ = ["ask", "at_hand", "folder", "forget", "genres_of", "make", "scope_name"]
