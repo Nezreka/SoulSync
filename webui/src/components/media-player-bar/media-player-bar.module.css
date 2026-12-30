@@ -161,7 +161,7 @@
   height: 4px;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--elev-a15);
+  background: var(--line-a15);
   border-radius: 2px;
   outline: none;
   cursor: pointer;
@@ -224,7 +224,7 @@
   height: 4px;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--elev-a15);
+  background: var(--line-a15);
   border-radius: 2px;
   outline: none;
   cursor: pointer;

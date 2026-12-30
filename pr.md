@@ -113,11 +113,11 @@
 
 ## movies, shows and live tv
 
-- **an episode you finished shows as watched** when you're back on its list, and one you left part way shows how far you got. the page kept what it knew from before until you opened it again.
+- **an episode you finished shows as watched** when you're back on its list, and one you left part way shows how far you got.
 - **a season you picked stays just that season (#3082).** soulsync watched every show you had a part of, so the next seasons came by themselves. the dialog asks now, also when somebody requests a show.
 - **grab a whole show (#3006)** as one pack, else season by season, and grab season takes the pack when you prefer packs (#3005).
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
-- **continue watching** has one card a show again. a title you left in its credits is finished, and doesn't sit there for good.
+- **continue watching** has one card a show again. a title you left in its credits is finished.
 - **plex and jellyfin know where you stopped.** stop a film or episode halfway in the player and your place goes to the server, on your own account, so its other apps go on from there.
 - **plex and jellyfin side by side, thanks @PapaBearDoes.** connect the second one without switching to it. both hear about new and deleted files (#3177), and comparing what's watched no longer holds up everything that wants to save (#3174). a switch stops a library read first instead of filing shows twice and says what stays behind, and another jellyfin user takes no marks off plex (#3176).
 - **move from kometa (#2966).** five steps, from your config.yml to what's left to take out of kometa. each says whether it only reads or can change plex. it pairs every collection on your plex with something soulsync can follow and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
@@ -126,8 +126,9 @@
 - **christmas music has a channel**, and so do hanukkah, new year's, valentine's, st. patrick's, the fourth of july and halloween when you have 12 songs for them. every holiday film channel has one for kids, pg and under.
 - **a film that's also in your 4k library** doesn't stop its collection from syncing.
 - episode counts leave the specials out (#3031), and converted films show picture subtitles from the first second.
-- **tvdb fills in what tmdb doesn't have yet.** its background worker stopped with an error at every season of every show, so titles and descriptions of new episodes only came when you opened the show.
+- **tvdb fills in what tmdb doesn't have yet.** its worker stopped with an error at every season, so titles and descriptions of new episodes only came when you opened the show.
 - **a show tmdb and tvdb cut at different places** comes in as one, not half one way and half the other. tvdb's own orders are in the list (#3036).
+- **live tv is in server activity**, from the apps, the roku and the browser, and heavy background work steps aside for it.
 - **an advert that's gone** no longer stops its channel, and old ones aren't deleted while the guide still plans to show them.
 - **subtitles nobody has** no longer hold up the search for newer ones (#3067, thanks @Randomname653).
 - **a show that ended** keeps looking for the last episodes you wished for (#3082).
@@ -355,7 +356,7 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - **libraries with known holes are out.** pillow, which opens every cover, aiohttp, brotli, cryptography and three smaller ones are on versions without them. from now on they're looked through every week, a pull request that brings one in is stopped, and every outside step of our builds is one exact version. found something yourself? [SECURITY.md](https://github.com/Nezreka/SoulSync/blob/main/SECURITY.md) says how to tell us in private.
 - **old release images stay on github's registry.** the weekly cleanup of dev builds took the oldest images whatever they were, 2.33 went that way. docker hub was never touched.
 - **the diagnostics file** hides where you live, your account names and open sign-in links. it gets posted in public.
-- on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
+- on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes switches, picked tabs, thin bars, the dock and the main buttons can be seen.
 - **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, issues, tools, automations, sample studio and chat pages and all of settings, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163, #3168, #3169, #3171). the job list on tools fits a phone now: names don't break or run under the switch.
 - **the chat shows everybody's face again.** the rebuilt page only knew somebody's picture while one of their messages was on screen. yours comes from your settings now, others keep theirs once seen, also in the member list, on their card and in the @ list.
 - **the health check** says when saved logins can't be unlocked anymore because their key file is lost. and keys belong in settings: our docker and unraid guides named config.json, which is only read on the very first start (#3060).

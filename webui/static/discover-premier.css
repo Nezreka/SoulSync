@@ -4531,7 +4531,7 @@ a.dsc-now-artist:hover {
     width: 170px;
     height: 6px;
     border-radius: var(--radius-pill);
-    background: var(--elev-a10);
+    background: var(--line-a10);
     overflow: hidden;
 }
 

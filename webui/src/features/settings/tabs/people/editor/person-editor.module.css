@@ -283,7 +283,7 @@
   cursor: pointer;
 }
 .seg button[aria-pressed='true'] {
-  background: var(--elev-a12);
+  background: var(--line-a12);
   color: var(--text-1);
 }
 .seg button:disabled {
@@ -359,7 +359,7 @@
   color: var(--text-1);
 }
 .railB[aria-selected='true'] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
   color: var(--text-1);
   font-weight: 500;
 }
@@ -386,7 +386,7 @@
 .railSep {
   height: 1px;
   margin: 8px 10px;
-  background: var(--elev-a06);
+  background: var(--line-a06);
 }
 
 .railNote {

@@ -5,6 +5,8 @@ still hidden from members when the profile doesn't share."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from flask import Flask
 
@@ -99,6 +101,27 @@ def test_an_episode_a_track_and_a_live_channel():
     assert n["link"]["track_id"] == 5 and n["link"]["album_id"] == 9
 
 
+LIVE = {"session": "tv1", "item_type": "live_tv", "item_id": "ch5", "position": 90, "playing": True,
+        "channel": {"id": "livetv:ch5", "number": 5, "name": "News 5"},
+        "meta": {"title": "The Late Show", "artwork": "/logos/5.png"}}
+
+
+@pytest.mark.parametrize("relay, method", [
+    ({"transcode": True, "encoder": "NVENC", "bitrate_kbps": 4200}, "transcode"),
+    ({"transcode": False, "encoder": "copy", "bitrate_kbps": 9000}, "direct_stream"),
+    (None, None)])
+def test_a_tv_channel_is_live_tv(monkeypatch, relay, method):
+    from core.player.live import relay as live_relay
+    presence._sessions.clear()
+    monkeypatch.setattr(live_relay, "get_supervisor", lambda: SimpleNamespace(diagnostics=lambda cid: relay))
+    s = presence.beat(2, LIVE, now=T)
+    n = ss.normalize(s, facts=ss._facts("live_tv", "ch5", None, T))
+    assert (n["kind"], n["activity"], n["title"]) == ("live", "watching", "The Late Show")
+    assert n["subtitle"] == "Live on channel 5 News 5"
+    assert n["playback"]["method"] == method and n["bandwidth_kbps"] == (relay or {}).get("bitrate_kbps", 0)
+    assert n["transcoder"] is None and n["link"] is None
+
+
 # ── the poll ────────────────────────────────────────────────────────────────
 
 def test_the_player_shows_with_no_plex_or_jellyfin(sa_env, monkeypatch):
@@ -164,6 +187,20 @@ def client(tmp_path, monkeypatch):
 def _as(client, profile_id):
     with client.session_transaction() as sess:
         sess["profile_id"] = profile_id
+
+
+def test_the_admin_sees_live_tv_and_a_members_list_leaves_it_out(sa_env, client):
+    """the apps have always said so, and every one of those beats was refused:
+    nobody saw it, and background work took the house for empty"""
+    _as(client, 2)
+    assert client.post("/api/player/presence", json=LIVE).status_code == 200
+    assert client.get("/api/player/presence").get_json()["sessions"] == []
+    _as(client, 3)
+    assert client.get("/api/player/presence").get_json()["sessions"] == []
+    (s,) = live.get_activity(max_age=0)["sessions"]
+    assert s["kind"] == "live" and s["title"] == "The Late Show"
+    from core.background_work import governor
+    assert governor._default_sample(set(), 0.0).playing == 1
 
 
 def test_a_stop_rides_back_on_the_next_beat(sa_env, client, monkeypatch):

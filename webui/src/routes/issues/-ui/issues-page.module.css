@@ -296,7 +296,7 @@
 }
 
 .issuesScopeButton[aria-pressed='true'] {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--text-1);
 }
 

@@ -86,7 +86,7 @@
   height: 4px;
   margin: 2px 0 12px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .bar i {

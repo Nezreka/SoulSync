@@ -2363,7 +2363,7 @@
         transition: background var(--dur-fast);
     }
     .enhanced-mobile-actions-popover button:active {
-        background: var(--elev-a08);
+        background: var(--line-a08);
     }
     .enhanced-mobile-actions-popover button .popover-icon {
         font-size: 16px;

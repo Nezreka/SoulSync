@@ -32,7 +32,7 @@
 
 .navLinkActive {
   color: var(--text-1);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 /* ── dashboard ─────────────────────────────────────────────────── */

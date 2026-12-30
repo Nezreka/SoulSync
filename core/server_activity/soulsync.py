@@ -31,7 +31,7 @@ PREFIX = "soulsync:"
 _METHOD_LABEL = {"direct_play": "Direct Play", "direct_stream": "Direct Stream", "transcode": "Transcode"}
 # the player's item types -> the activity kinds
 KINDS = {"movie": "movie", "episode": "episode", "track": "track", "audiobook": "audiobook",
-         "podcast_episode": "podcast", "youtube": "clip"}
+         "podcast_episode": "podcast", "youtube": "clip", "live_tv": "live"}
 WATCH_KINDS = {"movie", "episode", "clip", "live"}
 # the converter's tallest picture for each quality (core/player/transcode.QUALITIES)
 _MAX_HEIGHT = {"original": 1080, "1080p": 1080, "720p": 720, "480p": 480}
@@ -149,9 +149,25 @@ def _track_facts(item_id: str) -> Dict[str, Any]:
     return out
 
 
+def _live_facts(channel_id: str) -> Dict[str, Any]:
+    """what the relay does with a tv channel right now (not cached): passes it
+    on as it is, or converts it. {} when nobody's tuned to it here"""
+    try:
+        from core.player.live import relay
+        d = relay.get_supervisor().diagnostics(channel_id)
+    except Exception:   # noqa: BLE001 - it shows without how it plays
+        logger.debug("live tv relay unavailable", exc_info=True)
+        d = None
+    if not d:
+        return {}
+    return {"relay": {k: d.get(k) for k in ("transcode", "encoder", "bitrate_kbps", "speed")}}
+
+
 def _facts(item_type: str, item_id: str, file_id: Optional[int], now: float) -> Dict[str, Any]:
     """what the libraries say about the item, cached 10 minutes. {} when
     they can't say."""
+    if item_type == "live_tv":
+        return _live_facts(item_id)
     if item_type not in ("movie", "episode", "track"):
         return {}
     key = (item_type, item_id, file_id)
@@ -173,6 +189,19 @@ def _facts(item_type: str, item_id: str, file_id: Optional[int], now: float) -> 
 
 # ── how it plays ────────────────────────────────────────────────────────────
 
+def _live_playback(relay: Optional[Dict[str, Any]]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], int]:
+    """a tv channel: the relay cuts it into pieces for every screen at once,
+    as it is or converted"""
+    method = None if relay is None else "transcode" if relay.get("transcode") else "direct_stream"
+    kbps = (relay or {}).get("bitrate_kbps")
+    return {
+        "method": method, "method_label": _METHOD_LABEL.get(method or ""),
+        "video": None, "audio": None, "subtitles": None,
+        "container": {"source": None, "stream": "HLS" if relay else None, "changed": False},
+        "bitrate_kbps": {"source": None, "stream": kbps},
+    }, None, int(kbps or 0)
+
+
 def _playback(kind: str, stream: Dict[str, Any], facts: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]],
                                                                                  int]:
     """(playback, reason, bandwidth). the method is what the screen said:
@@ -180,6 +209,8 @@ def _playback(kind: str, stream: Dict[str, Any], facts: Dict[str, Any]) -> Tuple
     either is a transcode, no converter is direct play. music, books,
     podcasts and youtube are never converted. a video whose screen didn't
     say has no method."""
+    if kind == "live":
+        return _live_playback(facts.get("relay"))
     f = facts.get("file") or {}
     t = stream.get("transcode") if stream else None
     is_video = kind in ("movie", "episode")

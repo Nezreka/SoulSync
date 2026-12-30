@@ -80,6 +80,16 @@ function payload(state: PlayerState, session: string) {
   };
 }
 
+/** what a live tv screen says about itself */
+export interface LiveSaid {
+  item_id: string;
+  position: number;
+  duration: null;
+  playing: boolean;
+  channel: { id: string; name: string; number: number | null };
+  meta: { title: string; artwork?: string };
+}
+
 export interface BeatAnswer {
   stop?: { message?: string };
   message?: { header?: string; text?: string };
@@ -92,10 +102,13 @@ let driven: ReturnType<typeof takeOrders> | null = null;
 const STOPPED = 'The server administrator stopped this stream.';
 
 /** the admin's orders for this screen: stop and say why, or just say */
-export function actOn(answer: BeatAnswer | null | undefined) {
+export function actOn(
+  answer: BeatAnswer | null | undefined,
+  stop: () => void = () => getEngine().stop(),
+) {
   if (!answer) return;
   if (answer.stop) {
-    getEngine().stop();
+    stop();
     showServerOrder({
       kind: 'stop',
       title: 'Stream stopped',
@@ -113,7 +126,7 @@ export function actOn(answer: BeatAnswer | null | undefined) {
   }
 }
 
-function beat(body: unknown) {
+function beat(body: unknown, answered = engineAnswered) {
   void fetch(appURL('/api/player/presence'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -122,11 +135,13 @@ function beat(body: unknown) {
     credentials: 'same-origin',
   })
     .then((res) => (res.ok ? (res.json() as Promise<BeatAnswer>) : null))
-    .then((answer) => {
-      actOn(answer);
-      driven?.answered(answer?.remote);
-    })
+    .then(answered)
     .catch(() => undefined);
+}
+
+function engineAnswered(answer: BeatAnswer | null) {
+  actOn(answer);
+  driven?.answered(answer?.remote);
 }
 
 function goodbye(session: string) {
@@ -135,6 +150,35 @@ function goodbye(session: string) {
     keepalive: true,
     credentials: 'same-origin',
   }).catch(() => undefined);
+}
+
+/**
+ * live tv has a player of its own (-ui/live-player.tsx). it says the same while a
+ * channel plays: the admin sees it, can stop it or send a message, and heavy
+ * background work steps aside for it.
+ */
+export function useLivePresence(on: boolean, say: () => LiveSaid, close: () => void) {
+  const latest = useRef({ say, close });
+  useEffect(() => {
+    latest.current = { say, close };
+  });
+  useEffect(() => {
+    if (!on) return;
+    const session = `${screenId()}-tv`;
+    const tell = () =>
+      beat({ ...latest.current.say(), session, item_type: 'live_tv', live: true }, (answer) =>
+        actOn(answer, () => latest.current.close()),
+      );
+    tell();
+    const t = window.setInterval(tell, BEAT_MS);
+    const gone = () => goodbye(session);
+    window.addEventListener('pagehide', gone);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('pagehide', gone);
+      gone();
+    };
+  }, [on]);
 }
 
 export function usePlayerSync() {

@@ -57,7 +57,7 @@
 }
 
 .alphabet button.letterActive {
-  background: var(--elev-a14);
+  background: var(--line-a14);
   color: var(--text-1);
   font-weight: 750;
 }
@@ -193,7 +193,7 @@
 }
 
 .segmented button[aria-pressed='true'] {
-  background: var(--elev-a14);
+  background: var(--line-a14);
   color: var(--text-1);
 }
 

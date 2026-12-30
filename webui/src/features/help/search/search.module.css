@@ -157,7 +157,7 @@
 }
 
 .pr[data-active] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .prIcon {

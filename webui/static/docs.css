@@ -198,7 +198,7 @@
     left: 24px;
     top: 4px; bottom: 4px;
     width: 1px;
-    background: var(--elev-a09);
+    background: var(--line-a09);
 }
 .docs-nav-child:hover {
     background: var(--elev-a05);
@@ -537,7 +537,7 @@
     position: absolute;
     left: 15px; top: 36px; bottom: 2px;
     width: 1px;
-    background: var(--elev-a09);
+    background: var(--line-a09);
 }
 .dd-steps > li:last-child::after { display: none; }
 .dd-steps > li strong { color: var(--fg-a93); }

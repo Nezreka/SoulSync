@@ -2148,7 +2148,7 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
     margin-top: 9px;
     border-radius: 3px;
     overflow: hidden;
-    background: var(--elev-a08);
+    background: var(--line-a08);
 }
 #dashboard-page.dash-room .dash-sync-mix i {
     display: block;
@@ -2288,7 +2288,7 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
     cursor: pointer;
 }
 #dashboard-page.dash-room .dash-sync-sort[aria-pressed='true'] {
-    background: var(--elev-a16);
+    background: var(--line-a16);
     color: var(--text-1);
 }
 #dashboard-page.dash-room .dash-sync-rows {
@@ -2427,7 +2427,7 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
     top: 9px;
     height: 2px;
     border-radius: 1px;
-    background: var(--elev-a16);
+    background: var(--line-a16);
 }
 #dashboard-page.dash-room .dash-autom-mark {
     position: absolute;
@@ -2585,7 +2585,7 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
     white-space: nowrap;
 }
 #dashboard-page.dash-room .dash-band-tab.active {
-    background: var(--elev-a16);
+    background: var(--line-a16);
     color: var(--text-1);
 }
 /* every card on a shelf is the same size. the first one used to be larger,

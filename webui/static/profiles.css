@@ -436,7 +436,7 @@ select.pf-input { appearance: auto; }
     cursor: pointer;
 }
 
-.pf-step[aria-selected="true"] { background: var(--elev-a09); color: var(--text-bright); }
+.pf-step[aria-selected="true"] { background: var(--line-a09); color: var(--text-bright); }
 .pf-step[disabled] { cursor: default; }
 .pf-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -465,7 +465,7 @@ select.pf-input { appearance: auto; }
     cursor: pointer;
 }
 
-.pf-seg button[aria-pressed="true"] { background: var(--elev-a10); color: var(--text-bright); }
+.pf-seg button[aria-pressed="true"] { background: var(--line-a10); color: var(--text-bright); }
 .pf-seg button:focus-visible { outline: 2px solid var(--accent); }
 
 .pf-swatches { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -862,7 +862,7 @@ select.pf-input { appearance: auto; }
 }
 
 .pf-key:hover { background: var(--elev-a14); }
-.pf-key:active { transform: scale(0.94); background: var(--elev-a20); }
+.pf-key:active { transform: scale(0.94); background: var(--line-a20); }
 .pf-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .pf-key[disabled] { opacity: 0.35; cursor: default; }
 .pf-key--quiet { background: transparent; font-size: 15px; color: rgba(var(--text-bright-rgb), 0.62); }

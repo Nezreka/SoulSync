@@ -353,7 +353,7 @@ opened from Add) ---------- */
 }
 .menuSep {
   height: 1px;
-  background: var(--elev-a08);
+  background: var(--line-a08);
   margin: 6px 8px;
 }
 .menuScrim {

@@ -52,7 +52,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a30);
+  background: var(--line-a30);
 }
 
 .state[data-state='running'] i,
@@ -111,7 +111,7 @@
   height: 5px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .bar span {

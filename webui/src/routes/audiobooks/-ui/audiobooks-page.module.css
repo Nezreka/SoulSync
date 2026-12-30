@@ -1076,7 +1076,7 @@
   flex: 1;
   height: 7px;
   border-radius: var(--radius-xs);
-  background: var(--elev-a08);
+  background: var(--line-a08);
   overflow: hidden;
 }
 
@@ -1348,7 +1348,7 @@
   width: 1px;
   height: 13px;
   margin-right: 18px;
-  background: var(--elev-a16);
+  background: var(--line-a16);
 }
 
 .factLabel {
@@ -1698,7 +1698,7 @@
   width: 1px;
   height: 13px;
   margin-right: 18px;
-  background: var(--elev-a16);
+  background: var(--line-a16);
 }
 
 .personGenreLine {

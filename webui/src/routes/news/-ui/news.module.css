@@ -457,7 +457,7 @@ a.chip:hover {
 }
 
 .dot[data-state='off'] {
-  background: var(--elev-a12);
+  background: var(--line-a12);
 }
 
 .feedText {

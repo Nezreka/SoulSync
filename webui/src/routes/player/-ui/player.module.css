@@ -196,7 +196,7 @@
 }
 
 .navLink[data-current='true'] {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--pl-text);
 }
 
@@ -3013,7 +3013,7 @@
   bottom: 0;
   z-index: 0;
   width: 1px;
-  background: var(--elev-a06);
+  background: var(--line-a06);
   pointer-events: none;
 }
 
@@ -3121,7 +3121,7 @@
 }
 
 .timeNav .btn[aria-pressed='true'] {
-  background: var(--elev-a20);
+  background: var(--line-a20);
 }
 
 .onNow {

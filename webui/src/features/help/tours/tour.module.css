@@ -204,7 +204,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a15);
+  background: var(--line-a15);
   transition:
     width var(--dur-moderate) var(--ease-emphasized),
     background var(--dur-moderate) var(--ease-standard);

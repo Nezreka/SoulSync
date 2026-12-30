@@ -318,7 +318,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--elev-a07);
+  background: var(--line-a07);
 }
 
 .rbar i {

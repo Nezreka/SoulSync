@@ -290,7 +290,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .sysBarFill {
