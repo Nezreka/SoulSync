@@ -11,6 +11,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { refusalText } from '@/app/api-client';
 
 import {
+  answerItems,
   type PluginAnswer,
   pluginHref,
   PLUGINS_KEY,
@@ -20,8 +21,9 @@ import {
 } from '../../-lib/plugins';
 import { styles as k } from '../kit';
 import { notify } from '../notice';
+import { getEngine, playItems } from '../playback/use-player';
 import { Sheet } from '../sheet';
-import { PluginFields, type Values } from './fields';
+import { lacks, PluginFields, type Values } from './fields';
 import s from './plugins.module.css';
 
 type Asked = {
@@ -59,6 +61,10 @@ export function PluginActionHost() {
   const queryClient = useQueryClient();
 
   const follow = async (plugin: string, r: PluginAnswer) => {
+    const items = answerItems(r);
+    if (items.length && r.play?.how === 'next') getEngine().playNext(items);
+    else if (items.length && r.play?.how === 'last') getEngine().append(items);
+    else if (items.length) playItems(items);
     const url = r.url
       ? {
           label: 'Open',
@@ -122,7 +128,7 @@ function AskSheet({ ask }: { ask: Asked }) {
           <button
             type="button"
             className={k.btnPrimary}
-            disabled={busy}
+            disabled={busy || lacks(ask.what.form, form)}
             onClick={() => void go()}
             data-nav
           >

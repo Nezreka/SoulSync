@@ -14,6 +14,7 @@ import type { ItemType, PlayItem } from '../-engine/types';
 import { screenId } from '../-engine/browser';
 import { REMOTE_EVENT, type RemoteNews } from '../-engine/driven';
 import { deviceKey } from '../-engine/queue-sync';
+import { type QueueItem, toPlayItem } from './queue-items';
 
 export interface OtherBrowser {
   session: string;
@@ -39,13 +40,6 @@ export interface OtherBrowser {
   };
 }
 
-interface QueueItem {
-  item_type: ItemType;
-  item_id: string;
-  duration: number | null;
-  missing: boolean;
-  meta: Record<string, string | undefined>;
-}
 export interface OtherQueue {
   items: QueueItem[];
   /** the one that plays, in the whole queue */
@@ -137,18 +131,7 @@ export async function tellBrowser(qc: QueryClient, session: string, order: Order
 /** its queue as this player plays it, and where in it to start */
 export function queueToTake(q: OtherQueue): { items: PlayItem[]; index: number } {
   return {
-    items: q.items.map((x) => ({
-      type: x.item_type,
-      id: x.item_id,
-      title: x.meta.title ?? '',
-      subtitle: x.meta.subtitle,
-      artwork: x.meta.artwork ?? null,
-      href: x.meta.href,
-      parentId: x.meta.parent_id,
-      parentTitle: x.meta.parent_title,
-      duration: x.duration,
-      ...(x.missing ? { missing: true } : {}),
-    })),
+    items: q.items.map(toPlayItem),
     index: Math.max(0, q.index - q.first),
   };
 }

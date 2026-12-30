@@ -10,22 +10,38 @@ import { apiClient } from '@/app/api-client';
 import { currentPlace } from '@/platform/place';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
+import type { PlayItem } from '../-engine/types';
 import type { ContextMenuTarget } from '../-ui/context-menu';
 import type { PlayableSong } from './playlists';
 
+import { type QueueItem, toPlayItem } from './queue-items';
 import { radioSetOf } from './radio';
 
-export type PluginPlace = 'home' | 'artist' | 'album' | 'playlist' | 'explore';
+export type PluginPlace =
+  | 'home'
+  | 'artist'
+  | 'album'
+  | 'playlist'
+  | 'explore'
+  | 'movies'
+  | 'movie'
+  | 'shows'
+  | 'show';
+
+export type PluginValue = string | number | boolean | string[] | null;
 
 /** one field of a form or of somebody's settings */
 export interface PluginField {
   key: string;
-  type: 'text' | 'number' | 'switch' | 'secret' | 'choice';
+  type: 'text' | 'number' | 'switch' | 'secret' | 'choice' | 'tags';
   label: string;
   help?: string;
-  default?: string | number | boolean;
+  default?: PluginValue;
   choices?: string[];
-  value?: string | number | boolean;
+  min?: number;
+  max?: number;
+  required?: boolean;
+  value?: PluginValue;
   is_set?: boolean;
 }
 
@@ -47,8 +63,8 @@ export interface MyPlugin {
   links: string[];
   actions: PluginAction[];
   settings: boolean;
-  /** it's told of this profile's downloads and playlists */
-  hears?: boolean;
+  /** it's told of this profile's downloads and playlists, or of what it plays */
+  hears?: ('events' | 'playing')[];
   /** switched off by this profile, for itself: nothing else of it is here */
   off?: boolean;
 }
@@ -84,6 +100,9 @@ export type PluginItem =
       artist_id?: number | null;
     })
   | (ItemBase & { kind: 'album' | 'artist' | 'playlist'; id: number })
+  /** here: there is a file to play */
+  | (ItemBase & { kind: 'movie' | 'show'; id: number; here: boolean })
+  | (ItemBase & { kind: 'episode'; id: number; show_id: number; show: string })
   | (ItemBase & { kind: 'page'; page: string })
   | (ItemBase & { kind: 'url'; url: string })
   | (ItemBase & { kind: 'text' })
@@ -112,7 +131,13 @@ export interface PluginAnswer {
   url: string;
   playlist: number | null;
   refresh: boolean;
+  /** played in the player it was pressed in */
+  play?: { how: 'now' | 'next' | 'last'; items: QueueItem[] } | null;
 }
+
+/** what an answer plays, as this player's queue has it */
+export const answerItems = (answer: PluginAnswer): PlayItem[] =>
+  (answer.play?.items ?? []).map(toPlayItem);
 
 /** a plugin may take longer than a page does */
 const PATIENCE = 20_000;
@@ -234,13 +259,15 @@ export const pluginHref = (plugin: string, path = '') =>
   `/player/plugins/${encodeURIComponent(plugin)}${path ? `?path=${encodeURIComponent(path)}` : ''}`;
 
 /** which of our things a menu is on, as a plugin knows them */
-export function pressedOn(
-  target: Pick<ContextMenuTarget, 'kind' | 'id' | 'href' | 'owned'>,
-): { kind: 'song' | 'album' | 'artist' | 'playlist'; id: number } | null {
+export function pressedOn(target: Pick<ContextMenuTarget, 'kind' | 'id' | 'href' | 'owned'>): {
+  kind: 'song' | 'album' | 'artist' | 'playlist' | 'movie' | 'show' | 'episode';
+  id: number;
+} | null {
   if (target.owned === false) return null;
   const id = /^\d+$/.test(target.id ?? '') ? Number(target.id) : 0;
   if (target.kind === 'track') return id ? { kind: 'song', id } : null;
-  if (target.kind === 'album') return id ? { kind: 'album', id } : null;
+  if (['album', 'movie', 'show', 'episode'].includes(target.kind))
+    return id ? { kind: target.kind as 'album' | 'movie' | 'show' | 'episode', id } : null;
   if (target.kind !== 'other') return null;
   const set = radioSetOf(target.href);
   return set ? { kind: set.kind, id: Number(set.id) } : null;

@@ -4726,21 +4726,22 @@ How to write one is in [PLUGINS.md](PLUGINS.md). These are web UI routes; the `/
 
 For admins:
 
-- `GET /api/plugins`: `{plugins, safe_mode, safe_mode_forced, needs_pin, dev_key_until}`. Each plugin has `id`, `name`, `version`, `source`, `newer`, `is_on`, `running`, `error` and `wants` (`[{what, text, allowed}]`).
-- `POST /api/plugins/look` `{source: "github.com/name/plugin"}` or a zip as `file`: what it is and what it wants, nothing is installed. `{look, manifest, wants, installed, older, other_source, had}`.
-- `POST /api/plugins/install` `{look, allow: ["can:page", "asks:library"]}`: installs exactly what was looked at. Asks for the PIN or password again; `409` with `needs_pin` when the profile has neither.
+- `GET /api/plugins`: `{plugins, ready, safe_mode, safe_mode_forced, needs_pin, dev_key_until}`. Each plugin has `id`, `name`, `version`, `source`, `newer`, `is_on`, `running`, `error`, `test` and `wants` (`[{what, text, allowed}]`). `ready`: the ones that come with SoulSync and aren't in yet, `{id, name, description, source, wants}`.
+- `POST /api/plugins/look` `{source: "github.com/name/plugin"}`, `{source: "soulsync:lights"}` for one that comes with SoulSync, or a zip as `file`: what it is and what it wants, nothing is installed. `{look, manifest, wants, installed, older, other_source, had}`.
+- `POST /api/plugins/install` `{look, allow: ["can:page", "asks:library"]}`: installs exactly what was looked at. Asks for the PIN or password again; `409` with `needs_pin` when the profile has neither. One that comes with SoulSync needs neither.
 - `PUT /api/plugins/<id>/on` `{on}`, `PUT /api/plugins/<id>/allow` `{allow}`, `GET/PUT /api/plugins/<id>/settings`, `GET /api/plugins/<id>/log`, `DELETE /api/plugins/<id>`.
+- `POST /api/plugins/<id>/test`: runs the test a plugin brings, with the settings that are saved. `{message}`.
 - `POST /api/plugins/<id>/look`: look at the newer version. `POST /api/plugins/newer`: is there a newer one of any?
 - `PUT /api/plugins/safe-mode` `{on}`: no plugin runs at all. `SOULSYNC_SAFE_MODE=1` does the same from outside.
 - `POST /api/plugins/dev-key`: the key for an AI app, shown once. `DELETE` ends it.
 
 For everybody who may use plugins:
 
-- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off}`. `hears`: it's told of this profile's downloads and playlists. `off`: this profile switched it off for itself, and nothing else of it is there.
-- `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
+- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off}`. `hears`: a list, `events` when it's told of this profile's downloads and playlists, `playing` when it's told what this profile plays. `off`: this profile switched it off for itself, and nothing else of it is there.
+- `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist|movies|movie|shows|show&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
 - `GET /api/player/plugins/search?q=`: the same for a search.
 - `GET /api/player/plugins/<id>/page?path=`: a plugin's page.
-- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh}`.
+- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh, play}`. `kind` is `song`, `album`, `artist`, `playlist`, `movie`, `show` or `episode`. `play` is `{how, items}`: what the player it was pressed in plays, `now`, `next` or `last`.
 - `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again.
 
 ## The other SoulSync projects (web UI route)

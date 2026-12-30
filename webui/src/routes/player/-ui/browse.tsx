@@ -40,6 +40,7 @@ import {
 import { extraCard, ownedByTmdb, ownedId, type OwnedTitles } from './detail';
 import { Art, Empty, Tabs, styles as s } from './kit';
 import { StyledRow, usePageRows } from './page-rows';
+import { PluginRows } from './plugins/sections';
 
 export const TAB_OPTIONS: { value: BrowseTab; label: string }[] = [
   { value: 'foryou', label: 'For you' },
@@ -476,6 +477,7 @@ export function VideoForYou({
   return (
     <>
       {drawn}
+      <PluginRows place={kind === 'movie' ? 'movies' : 'shows'} />
       {customize}
       {editor}
     </>

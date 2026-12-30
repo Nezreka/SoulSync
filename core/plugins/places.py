@@ -100,7 +100,7 @@ def _item(raw: Any, plugin: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         return named and {**out, "kind": "song", "id": None, "song": {
             "title": named["track_name"], "artist": named["artist_name"], "album": named["album_name"],
             "duration_ms": named["duration_ms"]}}
-    for kind in ("album", "artist", "playlist"):
+    for kind in ("album", "artist", "playlist", "movie", "show", "episode"):
         if _ident(raw.get(kind)):
             return {**out, "kind": kind, "id": raw[kind]}
     if not out["title"]:
@@ -139,9 +139,45 @@ def _sections(raw: Any, plugin: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 # ── what this profile may see of it ──────────────────────────────────────
 
+def _videos(db: Any, profile: int, items: List[Dict[str, Any]]) -> Dict[Tuple[str, int], Dict[str, Any]]:
+    from core.plugins import videos
+    wanted = {kind: [i["id"] for i in items if i["kind"] == kind] for kind in ("movie", "show", "episode")}
+    if not any(wanted.values()):
+        return {}
+    try:
+        eyes = videos.eyes(db, profile)
+    except videos.Nothing:
+        return {}
+    found = {("episode", i): e for i, e in videos.episodes(eyes, wanted["episode"]).items()}
+    for kind in ("movie", "show"):
+        found.update({(kind, i): t for i, t in videos.titles(eyes, kind, wanted[kind]).items()})
+    return found
+
+
+def _a_video(item: Dict[str, Any], known: Mapping[str, Any]) -> Dict[str, Any]:
+    if item["kind"] == "episode":
+        return {**item, "title": item["title"] or known["title"], "show_id": known["show_id"], "show": known["show"],
+                "subtitle": item["subtitle"] or f"{known['show']} · S{known['season']} E{known['episode']}"}
+    return {**item, "title": item["title"] or known["title"], "here": known["here"],
+            "subtitle": item["subtitle"] or str(known["year"] or "")}
+
+
 def _settle(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """names, covers and lengths of what's here. a song that isn't stays, without
     an id. an id this profile may not see is gone"""
+    items = [i for s in sections for i in s["items"]]
+    if films := _videos(db, profile, items):
+        for section in sections:
+            section["items"] = [_a_video(i, films[(i["kind"], i["id"])]) if (i["kind"], i.get("id")) in films else i
+                                for i in section["items"]]
+    # what isn't known of these is a title this person doesn't see
+    for section in sections:
+        section["items"] = [i for i in section["items"]
+                            if i["kind"] not in ("movie", "show", "episode") or (i["kind"], i["id"]) in films]
+    return _settle_music(db, profile, sections)
+
+
+def _settle_music(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     from core.library_scope import library_scope_for_profile, reset_library_scope, set_library_scope
     from core.permission_store import music_rights
     from core.player.playlists import _facts, playable_ids
@@ -149,7 +185,7 @@ def _settle(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List[Dict[
     from core.subsonic.library import Library
     items = [i for s in sections for i in s["items"]]
     if not any(i["kind"] in ("song", "album", "artist", "playlist") for i in items):
-        return sections
+        return [s for s in sections if s["items"] or s["text"] or s["buttons"]]
     scope = library_scope_for_profile(profile)
     clean = bool(music_rights(db, db.get_profile(profile)).get("hide_explicit"))
     token = set_library_scope(scope)
@@ -219,6 +255,15 @@ def _signed(plugin: Mapping[str, Any], more: Mapping[str, Any]) -> Dict[str, Any
 
 # ── what there is ────────────────────────────────────────────────────────
 
+def _hears(plugin: Mapping[str, Any]) -> List[str]:
+    """what it's told of this person: their downloads and playlists, what they play"""
+    from core.plugins import background
+    if "can:events" not in plugin["allowed"]:
+        return []
+    about_playing = {e in M.PLAYBACK for e in background.hears(plugin)}
+    return [*(["events"] if False in about_playing else []), *(["playing"] if True in about_playing else [])]
+
+
 def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
     """the plugins this profile has something of. the player asks this once, and
     nothing else as long as it's empty"""
@@ -232,7 +277,7 @@ def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
         if p["id"] in off:
             # only named, to switch it on again
             out.append({"id": p["id"], "name": m["name"], "description": m["description"], "off": True, "places": [],
-                        "page": False, "search": False, "links": [], "actions": [], "settings": False, "hears": False,
+                        "page": False, "search": False, "links": [], "actions": [], "settings": False, "hears": [],
                         "radio": False})
             continue
         out.append({"id": p["id"], "name": m["name"], "description": m["description"],
@@ -241,7 +286,7 @@ def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
                     "links": m.get("links", []) if "can:playlists" in yes else [],
                     "actions": m.get("actions", []) if "can:actions" in yes else [],
                     "settings": bool(m["personal_settings"]), "off": False,
-                    "hears": "can:events" in yes, "radio": "can:radio" in yes})
+                    "hears": _hears(p), "radio": "can:radio" in yes})
     return [p for p in out if any(v for k, v in p.items() if k not in ("id", "name", "description"))]
 
 
@@ -326,8 +371,10 @@ def about(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, An
     """what a page or a menu is about, for the plugin: names and our id. None
     when this profile doesn't see that"""
     from core.plugins import asks
-    if kind == "home" or kind == "explore":
+    if kind in ("home", "explore", "movies", "shows"):
         return {}
+    if kind in ("movie", "show", "episode"):
+        return _about_video(db, kind, ident, profile)
     who = asks._who(db, profile)
     from core.library_scope import library_scope_for_profile, reset_library_scope, set_library_scope
     token = set_library_scope(library_scope_for_profile(profile))
@@ -348,6 +395,17 @@ def about(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, An
         return None
     finally:
         reset_library_scope(token)
+
+
+def _about_video(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, Any]]:
+    from core.plugins import videos
+    try:
+        eyes, ident = videos.eyes(db, profile), int(ident)
+    except (videos.Nothing, TypeError, ValueError):
+        return None
+    found = videos.episodes(eyes, [ident]) if kind == "episode" else videos.titles(eyes, kind, [ident])
+    # the text of a whole page is more than an entry in a menu needs
+    return {k: v for k, v in found[ident].items() if k not in ("kind", "overview")} if ident in found else None
 
 
 def rows(db: Any, profile: int, place: str, ident: Any = None) -> Dict[str, Any]:
@@ -386,8 +444,8 @@ def page(db: Any, profile: int, ident: str, path: str) -> Dict[str, Any]:
 
 
 def act(db: Any, profile: int, ident: str, name: str, on: Mapping[str, Any], form: Mapping[str, Any]) -> Dict[str, Any]:
-    """``on``: {"kind", "id"} of a song, album, artist or playlist, or
-    {"about"}, what the entry on the plugin's own page or row gave"""
+    """``on``: {"kind", "id"} of a song, album, artist, playlist, movie, show or
+    episode, or {"about"}, what the entry on the plugin's own page or row gave"""
     plugin = _one(db, profile, ident, "actions")
     action = next((a for a in plugin["manifest"].get("actions", []) if a["name"] == name), None)
     if action is None:
@@ -403,17 +461,33 @@ def act(db: Any, profile: int, ident: str, name: str, on: Mapping[str, Any], for
     else:
         what = _small(on.get("about"))
     given = {f["key"]: M.clean_value(f, form.get(f["key"])) for f in action["form"]}
+    if missing := next((f["label"] for f in action["form"] if f.get("required") and given[f["key"]] in ("", None, [])),
+                       None):
+        raise host.Stopped(f"{missing} is missing")
 
     def check(raw: Any) -> Dict[str, Any]:
         said = raw if isinstance(raw, Mapping) else {"message": raw}
         return {"message": _text(said.get("message"), 300), "page": _page(said.get("page")), "url": _web(said.get("url")),
-                "playlist": _ident(said.get("playlist")), "refresh": said.get("refresh") is True}
+                "playlist": _ident(said.get("playlist")), "refresh": said.get("refresh") is True,
+                "play": said.get("play") if isinstance(said.get("play"), Mapping) else None}
     out = host.call(db, plugin, "action", [name, what, given], profile=profile, seconds=SECONDS["action"], check=check)
     if out["refresh"]:
         forget(ident, profile)
     if out["playlist"] and about(db, "playlist", out["playlist"], profile) is None:
         out["playlist"] = None
+    out["play"] = _to_play(db, profile, out["play"]) if out["play"] else None
     return _signed(plugin, out)
+
+
+def _to_play(db: Any, profile: int, raw: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """{"items": [{"song": 12}, {"movie": 3}], "how": "now", "next" or "last"}, for
+    the player it was pressed in"""
+    from core.plugins import asks, players
+    how = raw.get("how") if raw.get("how") in players.HOW else players.HOW[0]
+    try:
+        return {"how": how, "items": asks.put_on(asks._who(db, profile), raw.get("items"))}
+    except asks.No as exc:
+        raise host.Stopped(str(exc)) from None
 
 
 # ── links and radio ──────────────────────────────────────────────────────

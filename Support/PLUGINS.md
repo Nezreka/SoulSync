@@ -2,7 +2,19 @@
 
 A plugin is a small program that adds something to SoulSync: rows on the player's pages, a page of its own, entries in menus, results in search, playlists out of links, songs for a radio, a source to download from, or something that happens by itself.
 
-An admin installs one in **Settings > Plugins**, from a GitHub address or a zip file. SoulSync shows what the plugin wants to do first, and it only gets what the admin says yes to.
+An admin adds one in **Settings > Plugins**. Some come with SoulSync and need one click, any other comes from a GitHub address or a zip file. SoulSync shows what the plugin wants to do first, and it only gets what the admin says yes to. Everybody can switch one off for themselves, under **Plugins** in the player's settings.
+
+## The ones that come with SoulSync
+
+| | |
+|---|---|
+| **Artist news** | what music magazines write about the artists you play, on Home and on an artist's page |
+| **Film music** | the soundtrack on the page of a movie or show, and the movie on the page of its soundtrack. What isn't here can be asked for |
+| **Lights and webhooks** | tells Home Assistant, or anything that takes a webhook, when something starts, pauses and ends |
+| **Movie night** | picks a movie or show you haven't seen, by what you feel like and how long it may be |
+| **Album birthdays** | albums that turn 10, 20, 25, 30, 40, 50 or 60 this year |
+
+They are updated together with SoulSync, and none of them needs an account or a key. Their code is in [`core/plugins/ready`](../core/plugins/ready), and is a good place to start from.
 
 > **A plugin is a program that runs on your server.** SoulSync keeps it in a process of its own, away from its databases and keys, and switches it off when it keeps breaking. That protects against mistakes, not against bad intentions: a plugin can do what any program on that computer can do. Only install plugins from people you trust.
 
@@ -38,7 +50,7 @@ def section(ctx, place, about):
     }
 ```
 
-Zip the folder and upload it, or put it on GitHub. From GitHub, SoulSync takes the newest release, or the newest commit of a repository without releases, and looks once a day whether there is a newer one. It never updates by itself.
+Zip the folder and upload it, or put it on GitHub. From GitHub, SoulSync takes the newest release, or the newest commit of a repository without releases, and looks once a day whether there is a newer one. It never updates by itself. Give the repository the topic `soulsync-plugin`, so others [find it](https://github.com/topics/soulsync-plugin).
 
 ## plugin.json
 
@@ -47,16 +59,17 @@ Zip the folder and upload it, or put it on GitHub. From GitHub, SoulSync takes t
 | `id` | 2 to 40 small letters, digits, `-` or `_`. It stays the same for good |
 | `name`, `version` | the version looks like `1.0.0` |
 | `can` | what it does, see the next table |
-| `asks` | what it asks SoulSync for: `library`, `plays`, `playlists`, `wishlist` |
+| `asks` | what it asks SoulSync for: `library`, `videos`, `plays`, `playing`, `players`, `playlists`, `wishlist` |
 | `description`, `author`, `homepage` | shown to the admin. `homepage` starts with `https://` |
 | `settings` | fields the admin fills in |
 | `personal_settings` | fields everybody fills in for themselves |
+| `test` | `true`: the admin gets a **Test** button, which runs `test(ctx)`. A text it answers is shown |
 
 Every capability needs its function in `main.py`:
 
 | `can` | Function | Also in plugin.json |
 |---|---|---|
-| `sections` | `section(ctx, place, about)` | `places`: `home`, `explore`, `artist`, `album`, `playlist` |
+| `sections` | `section(ctx, place, about)` | `places`: `home`, `explore`, `artist`, `album`, `playlist`, `movies`, `movie`, `shows`, `show` |
 | `page` | `page(ctx, path)` | |
 | `search` | `search(ctx, words)` | |
 | `actions` | `action(ctx, name, about, form)` | `actions`, see below |
@@ -72,7 +85,7 @@ A field in `settings`, `personal_settings` or a `form`:
 {"key": "token", "type": "secret", "label": "Your token", "help": "From your account page"}
 ```
 
-`type` is `text`, `number`, `switch`, `secret` or `choice` (with `"choices": ["a", "b"]`). All but `secret` can have a `default`. A secret is stored encrypted, only the plugin ever gets it back.
+`type` is `text`, `number` (with `min` and `max` when you like), `switch`, `secret`, `choice` (with `"choices": ["a", "b"]`) or `tags`, a list of words. All but `secret` can have a `default`, and a form doesn't go without the ones that are `"required": true`. A secret is stored encrypted, only the plugin ever gets it back.
 
 ## ctx
 
@@ -108,14 +121,14 @@ An item has a `title`, a `subtitle` and an `image` (`https://`), and one of thes
 | | |
 |---|---|
 | `"song": {"title": ..., "artist": ..., "album": ...}` | plays when it's in the library, can be requested when it isn't. A number is a song's id |
-| `"album": 12`, `"artist": 5`, `"playlist": 3` | the page of that one, by its id. The title and cover come by themselves |
+| `"album": 12`, `"artist": 5`, `"playlist": 3`, `"movie": 7`, `"show": 4`, `"episode": 61` | the page of that one, by its id. The title and picture come by themselves |
 | `"page": "shows/5"` | a place on its own page: `page(ctx, "shows/5")` |
 | `"url": "https://..."` | a link to the outside |
 | `"action": "save", "about": {...}` | runs one of its actions |
 
 `page(ctx, path)` answers `{"title": ..., "subtitle": ..., "sections": [...]}`. `path` is empty for the first page.
 
-`section` gets `about`: `{}` on `home` and `explore`, otherwise the artist, album or playlist the page is about (`id`, `name` or `title`, `artist`...).
+`section` gets `about`: `{}` on `home`, `explore`, `movies` and `shows`, otherwise what the page is about (`id`, `name` or `title`, `artist`, `year`...).
 
 A page waits four seconds for all plugins together. Whoever needs longer shows up a moment later, so a slow one holds nobody up.
 
@@ -129,13 +142,14 @@ A page waits four seconds for all plugins together. Whoever needs longer shows u
 }]
 ```
 
-`on` takes `song`, `album`, `artist` and `playlist`. `action(ctx, name, about, form)` gets what it was pressed on (`about["kind"]` says what that is) and what was typed. It can answer:
+`on` takes `song`, `album`, `artist`, `playlist`, `movie`, `show` and `episode`. Leave it out for a button that is only in the plugin's own rows and pages. `action(ctx, name, about, form)` gets what it was pressed on (`about["kind"]` says what that is) and what was typed. It can answer:
 
 ```python
-{"message": "Saved", "page": "list", "url": "https://...", "playlist": 12, "refresh": True}
+{"message": "Saved", "page": "list", "url": "https://...", "playlist": 12, "refresh": True,
+ "play": {"items": [{"song": 12}, {"movie": 7}, {"episode": 61}], "how": "now"}}
 ```
 
-All of it is optional: a few words, a page of the plugin, a link or a playlist to open, and `refresh` when its rows are different now.
+All of it is optional: a few words, a page of the plugin, a link or a playlist to open, `refresh` when its rows are different now, and something to play in the player it was pressed in. `how` is `now`, `next` or `last`.
 
 ## Playlists, radio, downloads
 
@@ -156,6 +170,21 @@ All of it is optional: a few words, a page of the plugin, a link or a playlist t
 
 `event(ctx, name, data)` hears about `track_downloaded`, `download_failed`, `import_completed`, `batch_complete`, `watchlist_new_release`, `wishlist_item_added`, `mirrored_playlist_created`, `playlist_synced`, `playlist_changed` and `library_scan_completed`. `data` has names and counts, never where a file is.
 
+With `playing` in `asks` it can also hear what people do at their players:
+
+| | |
+|---|---|
+| `playback_changed` | something started, paused, went on or stopped, a second or two after it happens |
+| `played` | a song was heard, or a movie, episode, book or podcast finished |
+
+```python
+{"state": "started",          # paused, resumed, stopped. not in "played"
+ "kind": "episode", "id": 61, "title": "Pilot", "subtitle": "S1 E1", "of": "Harbor", "show_id": 4,
+ "player": "Living Room TV", "position_s": 0, "duration_s": 1800, "playing": True}
+```
+
+`kind` is `song` (with `artist` and `album`), `movie`, `episode`, `video` (YouTube), `home_video`, `book` or `podcast`. `ctx.profile` is who plays it. A private session, a playlist somebody keeps out of their history, a guest and everybody who switched the plugin off are never told.
+
 `tick(ctx)` runs as often as `every` says, for up to five minutes. A text it answers goes to its log.
 
 ## What it can ask
@@ -165,17 +194,32 @@ Every answer is what the person the plugin works for may see. For events and the
 | | Answers |
 |---|---|
 | `library.search`, `words`, `limit` | `{artists, albums, songs}` |
+| `library.albums`, `year` or `genre`, `sort`: `new`, `random`, `title`, `artist`, `limit`, `skip` | up to 200 albums at a time |
 | `library.artist`, `id` | the artist with its albums |
 | `library.album`, `id` | the album with its `tracks` |
 | `library.has`, `songs` | the id of each song, or `None` when it isn't here |
 | `plays.top`, `of`: `artists`, `albums`, `songs`, `since`: `7d`, `30d`, `12m`, `all` | names with a `play_count` |
 | `plays.recent`, `limit` | the last songs played |
+| `plays.watched`, `limit` | the last movies and episodes watched to the end |
+| `videos.search`, `words`, `limit` | `{movies, shows}` |
+| `videos.list`, `kind`: `movie` or `show`, `genre`, `year`, `minutes` (at most), `rating` (at least), `unwatched`: `True`, `sort`: `added`, `title`, `year`, `rating`, `random`, `limit` | titles with `year`, `rating`, `minutes`, `genres` and `here`, whether there is a file |
+| `videos.movie`, `videos.show`, `id` | one of them. A show has its `seasons` with their episodes |
+| `playing.now` | what this person's players play |
+| `players.all` | their players: `id`, `name`, `now`, `volume`, and what each `can` do |
+| `players.do`, `do`, `player` | see below |
 | `playlists.all`, `playlists.songs`, `id` | the person's playlists and their songs |
 | `playlists.make`, `name`, `songs` | a new playlist: `{id, songs}` |
 | `playlists.add`, `id`, `songs` | adds to one of theirs |
 | `wishlist.add`, `songs` | asks for songs. Where this person's requests need a yes, they wait for it |
 
 `songs` is always a list of `{"title": ..., "artist": ..., "album": ...}`, up to 500. A question SoulSync can't answer raises `ctx.Stop`, so you only catch it when you want to go on without it.
+
+`players.do` tells one of the person's own players what to do, never somebody else's. `do` is `play`, `pause`, `toggle`, `next`, `prev`, `stop`, `seek` (with `seconds`), `volume` (with `percent`) or `put` (with `items` and `how`, as in the answer of an action). Without a `player` it's the one that plays. A TV that plays nothing takes `put`:
+
+```python
+tv = next(p for p in ctx.ask("players.all") if p["name"] == "Living Room TV")
+ctx.ask("players.do", do="put", player=tv["id"], items=[{"movie": 7}])
+```
 
 ## Limits
 
@@ -188,4 +232,4 @@ Every answer is what the person the plugin works for may see. For events and the
 
 ## With an AI assistant
 
-**Settings > Plugins > Write one with AI** makes a key that is good for a day. It opens SoulSync's MCP address (`/mcp`) with six tools and nothing else: read this guide, see the plugins, read and write files of one that is switched off, try its functions, and read its log. A plugin written that way stays off until you switch it on.
+**Settings > Plugins > Make your own** makes a key that is good for a day. It opens SoulSync's MCP address (`/mcp`) with six tools and nothing else: read this guide, see the plugins, read and write files of one that is switched off, try its functions, and read its log. A plugin written that way stays off until you switch it on.

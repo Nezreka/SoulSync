@@ -294,7 +294,7 @@ const PLUGINS: SectionInfo = {
   title: 'Plugins',
   inside: 'On or off for you, and what they need to know',
   description:
-    'Switch one off and it is gone for you: its rows, its page, its entries in menus and search. It doesn’t hear about your downloads and playlists either. Others keep it.',
+    'Switch one off and it is gone for you: its rows, its page, its entries in menus and search. It doesn’t hear about your downloads, your playlists or what you play either. Others keep it.',
   scope: 'This profile',
 };
 

@@ -37,6 +37,11 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
     event["profile_id"] = owner
     event["context"] = context_of(context)
     play_id = db.record_web_player_play(event)
+    if play_id:
+        from core.plugins import players
+        players.played(db, owner if profile_id is None else profile_id, "track", track.get("lib2_track_id"), {
+            "title": track.get("title"), "subtitle": track.get("artist"), "parent_title": track.get("album")},
+            context=context)
     if eligible and play_id:
         try:
             if db.mark_play_scrobble_eligible(play_id, profile_id=owner) and flush is not None:

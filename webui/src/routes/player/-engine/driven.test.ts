@@ -61,7 +61,9 @@ function player(items: PlayItem[], index = 0) {
     },
   };
   const on: Record<string, ReturnType<typeof vi.fn>> = {};
-  for (const k of 'resume pause toggle next previous stop seek setVolume jump'.split(' '))
+  for (const k of 'resume pause toggle next previous stop seek setVolume jump playItems playNext append'.split(
+    ' ',
+  ))
     on[k] = vi.fn();
   return {
     engine: { ...engine, ...on } as unknown as PlayerEngine,
@@ -109,6 +111,19 @@ describe('an order', () => {
 });
 
 describe('what it says about itself', () => {
+  it('plays what it is given, now, next or last', () => {
+    const { engine, on } = player([track('1')]);
+    const items = [
+      { item_type: 'track' as const, item_id: '5', duration: 9, meta: { title: 'A' } },
+    ];
+    for (const how of ['now', 'next', 'last'] as const) obey(engine, order('put', { how, items }));
+    obey(engine, order('put', { how: 'now', items: [] }));
+    for (const k of ['playItems', 'playNext', 'append'])
+      expect(on[k].mock.calls, k).toEqual([
+        [[expect.objectContaining({ type: 'track', id: '5', title: 'A' })]],
+      ]);
+  });
+
   it('how loud it is, and never for a visitor of a shared link', () => {
     const { engine } = player([track('1')]);
     const state = { ...engine.getState(), volume: 1.6, muted: true };

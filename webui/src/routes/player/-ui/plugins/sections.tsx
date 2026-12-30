@@ -8,7 +8,14 @@ import { useQuery } from '@tanstack/react-query';
 
 import type { RailCard } from '../../-lib/rails';
 
-import { albumArtwork, remoteImage } from '../../-lib/images';
+import {
+  albumArtwork,
+  CARD_SIZES,
+  posterSet,
+  remoteImage,
+  stillSet,
+  WIDE_SIZES,
+} from '../../-lib/images';
 import { usePlaysMissing } from '../../-lib/missing-songs';
 import { songPlays, playlistItems, songFromRow } from '../../-lib/playlists';
 import {
@@ -38,11 +45,37 @@ function hrefOf(item: PluginItem, plugin: string): string | undefined {
     case 'artist':
     case 'playlist':
       return `/player/music/${item.kind}/${item.id}`;
+    case 'movie':
+      return `/player/movies/${item.id}`;
+    case 'show':
+      return `/player/tv/${item.id}`;
+    case 'episode':
+      return `/player/tv/${item.show_id}/episode/${item.id}`;
     case 'page':
       return pluginHref(plugin, item.page);
     default:
       return undefined;
   }
+}
+
+/** a movie, show or episode looks the way it does on its own page */
+function videoCard(item: PluginItem): Partial<RailCard> | null {
+  if (item.kind === 'episode') {
+    const still = stillSet(item.id);
+    return { art: still.src, artSet: still.srcSet, artSizes: WIDE_SIZES, shape: 'wide' };
+  }
+  if (item.kind !== 'movie' && item.kind !== 'show') return null;
+  const poster = posterSet(item.kind, item.id);
+  return {
+    art: poster.src,
+    artSet: poster.srcSet,
+    artSizes: CARD_SIZES,
+    shape: 'poster',
+    muted: item.here ? undefined : 'Not in your library',
+    preview: { kind: item.kind, id: item.id },
+    play: item.here ? { kind: item.kind, id: item.id } : undefined,
+    source: { itemType: item.kind, itemId: String(item.id) },
+  };
 }
 
 /** playlistItems leaves out the ones that can't play: where a song is in what's left */
@@ -99,6 +132,7 @@ function Cards({ section, back }: { section: PluginSection; back: string }) {
             null,
           href: hrefOf(item, section.plugin),
           shape: 'square',
+          ...videoCard(item),
         };
         const open =
           item.kind === 'action'
@@ -113,7 +147,9 @@ function Cards({ section, back }: { section: PluginSection; back: string }) {
 }
 
 function Line({ item, plugin }: { item: Exclude<PluginItem, SongItem>; plugin: string }) {
-  const art = remoteImage(item.image) ?? (item.kind === 'album' ? albumArtwork(item.id) : null);
+  const art =
+    remoteImage(item.image) ??
+    (item.kind === 'album' ? albumArtwork(item.id) : (videoCard(item)?.art ?? null));
   const inside = (
     <>
       {art ? <img className={s.rowArt} src={art} alt="" loading="lazy" /> : null}
@@ -262,11 +298,19 @@ function Rows({ place, id, back }: { place: PluginPlace; id?: number; back: stri
   );
 }
 
+const BACK: Partial<Record<PluginPlace, string>> = {
+  movie: '/player/movies',
+  movies: '/player/movies',
+  show: '/player/tv',
+  shows: '/player/tv',
+};
+
 /** the rows plugins add to a page. without one that does, nothing is asked */
 export function PluginRows({ place, id }: { place: PluginPlace; id?: number }) {
   const wanted = useMyPlugins().some((p) => p.places.includes(place));
   if (!wanted) return null;
-  const back = id ? `/player/music/${place}/${id}` : '/player/music';
+  const at = BACK[place] ?? (id ? `/player/music/${place}` : '/player/music');
+  const back = id ? `${at}/${id}` : at;
   return <Rows place={place} id={id} back={back} />;
 }
 

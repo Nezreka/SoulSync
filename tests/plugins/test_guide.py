@@ -4,7 +4,10 @@ import json
 import re
 from pathlib import Path
 
-from core.plugins import places
+import pytest
+
+from core.plugins import asks, installer, places, players
+from core.plugins import manifest as M
 
 GUIDE = Path(__file__).resolve().parents[2] / "Support" / "PLUGINS.md"
 
@@ -21,3 +24,14 @@ def test_the_guides_first_plugin_works(db, plugin, library, monkeypatch):
     (row,) = places.rows(db, 1, "home")["sections"]
     assert (row["title"], row["plugin_name"]) == ("On repeat", "Night Owl")
     assert [x["id"] for x in row["items"]] == [library["shift"], None]
+
+
+@pytest.mark.parametrize("what", [
+    *asks.ALL, *M.PLACES, *M.ABOUT, *M.EVENTS, *M.FIELDS, *M.EVERY, *asks.ALBUM_SORTS, *players.DO, *players.HOW])
+def test_the_guide_knows_everything_there_is(what):
+    assert f"`{what}`" in GUIDE.read_text(encoding="utf-8")
+
+
+def test_the_guide_names_the_ones_that_come_with_it():
+    told = re.findall(r"^\| \*\*(.+?)\*\* \|", GUIDE.read_text(encoding="utf-8"), re.M)
+    assert sorted(told) == sorted(m["name"] for m in installer.ready())

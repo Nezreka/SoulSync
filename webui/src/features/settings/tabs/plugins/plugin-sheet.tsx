@@ -15,21 +15,26 @@ import {
   SheetGroup,
   StatusWords,
   Switch,
+  TextArea,
   TextField,
 } from '../../ui';
 import {
   allowPlugin,
   deletePlugin,
+  type FieldValue,
+  from,
   getFields,
   getLog,
   type LogLine,
   type Plugin,
   type PluginField,
+  isOurs,
   saveFields,
+  testPlugin,
 } from './api';
 import css from './plugins.module.css';
 
-type Values = Record<string, string | number | boolean>;
+type Values = Record<string, FieldValue>;
 
 const ask = (options: Record<string, unknown>) =>
   (
@@ -42,8 +47,8 @@ function Field({
   onChange,
 }: {
   field: PluginField;
-  value: string | number | boolean | undefined;
-  onChange: (value: string | number | boolean) => void;
+  value: FieldValue | undefined;
+  onChange: (value: FieldValue) => void;
 }) {
   const id = `plugin-field-${field.key}`;
   if (field.type === 'switch')
@@ -67,10 +72,23 @@ function Field({
         onChange={onChange}
       />
     );
+  if (field.type === 'tags')
+    return (
+      <TextArea
+        id={id}
+        rows={Math.min(8, Math.max(2, Array.isArray(value) ? value.length : 2))}
+        placeholder="One on each line"
+        value={Array.isArray(value) ? value.join('\n') : ''}
+        onChange={(e) => onChange(e.target.value.split('\n'))}
+      />
+    );
   return (
     <TextField
       id={id}
+      full={field.type === 'text'}
       type={field.type === 'number' ? 'number' : 'text'}
+      min={field.min}
+      max={field.max}
       value={String(value ?? '')}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -110,14 +128,15 @@ export function PluginSheet({
   }, [id, hasSettings]);
 
   const run = async (
-    what: () => Promise<{ ok: true } | { ok: false; message: string }>,
+    what: () => Promise<{ ok: true; words?: string } | { ok: false; message: string }>,
     words?: string,
   ) => {
     if (busy) return false;
     setBusy(true);
     const r = await what();
     setBusy(false);
-    setSaid(r.ok ? (words ? { text: words } : null) : { text: r.message, bad: true });
+    const done = r.ok ? (r.words ?? words) : null;
+    setSaid(r.ok ? (done ? { text: done } : null) : { text: r.message, bad: true });
     if (r.ok) onChanged();
     return r.ok;
   };
@@ -140,7 +159,11 @@ export function PluginSheet({
       titleId="plugin-sheet-title"
       sub={
         plugin
-          ? [plugin.version, plugin.author && `by ${plugin.author}`, plugin.source ?? 'from a file']
+          ? [
+              plugin.version,
+              !isOurs(plugin.source) && plugin.author && `by ${plugin.author}`,
+              from(plugin.source),
+            ]
               .filter(Boolean)
               .join(' · ')
           : ''
@@ -154,6 +177,22 @@ export function PluginSheet({
               </StatusWords>
             ) : null}
           </SheetFootSay>
+          {plugin?.test && plugin.is_on ? (
+            <Btn
+              busy={busy}
+              onClick={() =>
+                void run(async () => {
+                  // what is typed is what should be tried
+                  const kept = Object.keys(changed).length ? await save() : null;
+                  if (kept && !kept.ok) return kept;
+                  const r = await testPlugin(plugin.id);
+                  return r.ok ? { ...r, words: r.data.message } : r;
+                })
+              }
+            >
+              Test
+            </Btn>
+          ) : null}
           {hasSettings ? (
             <Btn
               kind="primary"

@@ -57,6 +57,11 @@ function Fields({ plugin }: { plugin: MyPlugin }) {
   );
 }
 
+const HEARS = {
+  events: 'It hears about your downloads and playlists.',
+  playing: 'It hears what you play, but nothing of a private session.',
+};
+
 function One({ plugin }: { plugin: MyPlugin }) {
   const saved = useSaved();
   const queryClient = useQueryClient();
@@ -69,7 +74,7 @@ function One({ plugin }: { plugin: MyPlugin }) {
     },
     onError: notifyError("Couldn't change that. Try again."),
   });
-  const help = [plugin.description, plugin.hears && 'It hears about your downloads and playlists.'];
+  const help = [plugin.description, ...(plugin.hears ?? []).map((what) => HEARS[what])];
   return (
     <Card label={plugin.name}>
       <Row label={plugin.name} help={help.filter(Boolean).join(' ')}>

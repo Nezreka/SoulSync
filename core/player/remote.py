@@ -35,6 +35,8 @@ _ARG_KEYS = {
     # browsers only (core/player/browsers.py): a paired screen isn't sent these
     "volume": ("percent",),
     "jump": ("index", "item_id"),
+    # what to put on comes beside these (browsers.put)
+    "put": ("how",),
 }
 _NUMBERS = ("ms", "position_ms", "percent", "index")
 
@@ -83,11 +85,12 @@ def _clean_args(action: str, args: Any) -> Dict[str, Any]:
 
 
 def send(device_id: str, action: str, args: Any = None, *, now: Optional[float] = None,
-         actions: frozenset = ACTIONS) -> Dict[str, Any]:
-    """put a command in ``device_id``'s inbox and wake its wait"""
+         actions: frozenset = ACTIONS, more: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """put a command in ``device_id``'s inbox and wake its wait. ``more``: args
+    of ours, already clean"""
     if action not in actions:
         raise RemoteError(f"unknown action {action!r}")
-    cmd = {"id": uuid.uuid4().hex[:12], "action": action, "args": _clean_args(action, args),
+    cmd = {"id": uuid.uuid4().hex[:12], "action": action, "args": {**_clean_args(action, args), **(more or {})},
            "at": now if now is not None else time.time()}
     with _cond:
         q = _inbox.setdefault(str(device_id), deque(maxlen=MAX_QUEUE))

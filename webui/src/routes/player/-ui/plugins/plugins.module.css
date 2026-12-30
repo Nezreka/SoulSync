@@ -153,3 +153,56 @@ button.row {
   gap: 16px;
   padding: 16px;
 }
+
+/* words of a field that takes several, each with its own x */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 36px;
+  padding-left: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tagText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tagOff {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-2);
+  cursor: pointer;
+}
+
+.tagOff:hover,
+.tagOff:focus-visible {
+  color: var(--pl-text);
+}
+
+.tagOff svg {
+  width: 14px;
+  height: 14px;
+}

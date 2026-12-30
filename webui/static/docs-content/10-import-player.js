@@ -922,11 +922,11 @@ An admin can take **Friends on other servers** from a profile in **Settings > Pe
             body: `
 When an admin added plugins (see [Plugins](#docs/set-plugins)), what they do stands where it belongs:
 
-- **Rows** on Music, Explore and the pages of artists, albums and playlists, with the plugin's name under the title.
-- **Menu entries** when you right-click or long-press a song, album, artist or playlist. Some ask something first.
+- **Rows** on Music, Explore, Movies and TV, and on the pages of artists, albums, playlists, movies and shows, with the plugin's name under the title.
+- **Menu entries** when you right-click or long-press a song, album, artist, playlist, movie, show or episode. Some ask something first.
 - **Search** shows what a plugin found under its own name.
 - **Plugins** in the sidebar lists the ones that have a page.
-- **Settings > Plugins** in the player lists them. Switch one off and it's gone for you alone: its rows, its page, its entries in menus and search, and it doesn't hear about your downloads and playlists. If one wants something from you, like a city or a name, that's there too. Only you see what you type.
+- **Settings > Plugins** in the player lists them. Switch one off and it's gone for you alone: its rows, its page, its entries in menus and search, and it doesn't hear about your downloads, your playlists or what you play. If one wants something from you, like a city or a name, that's there too. Only you see what you type.
 
 Songs a plugin names that aren't in the library say so, and can be asked for like any other.
 `

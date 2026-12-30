@@ -317,9 +317,21 @@ A plugin can add rows to the player's pages, a page of its own, entries in menus
 > [!WARNING]
 > **A plugin is a program that runs on your server**, and it can do what any program there can do. Asking what it wants and keeping it in a process of its own protects against mistakes, not against bad intentions. Only install plugins from people you trust.
 
-## Adding one
+## Ready to use
 
-Under **Add a plugin**, type a GitHub address or pick a zip file. You see its name, who made it and everything it wants to do, each with a switch. Only what you leave on is allowed. Your profile needs a PIN or a password first, because without one anybody in your network could install some.
+These come with SoulSync. **Add** shows what one wants to do, and it's in. They need no account and no key, and are updated together with SoulSync.
+
+- **Artist news**: what music magazines write about the artists you play, on Home and on an artist's page. Its settings have the list of magazines. Any address of an RSS feed works.
+- **Film music**: the soundtrack on the page of a movie or show, and the movie on the page of its soundtrack. One you don't have can be asked for.
+- **Lights and webhooks**: tells Home Assistant, or anything else that takes a webhook, when something starts, pauses and ends. In Home Assistant, make an automation with the trigger **Webhook** and put its address into the settings. **Test** sends one, so you see whether it arrives.
+- **Movie night**: say what you feel like and how long it may be, and it picks a movie or show you haven't seen.
+- **Album birthdays**: albums of your library that turn 10, 20, 25, 30, 40, 50 or 60 this year.
+
+## Adding one from somebody else
+
+Under **Add one from somebody else**, type a GitHub address or pick a zip file. You see its name, who made it and everything it wants to do, each with a switch. Only what you leave on is allowed. Your profile needs a PIN or a password first, because without one anybody in your network could install some.
+
+**Find some on GitHub** lists the ones people marked as a plugin for SoulSync. Nobody checks those, so the warning above counts for them too.
 
 SoulSync looks once a day whether there is a newer version and says so on the plugin. It never updates by itself, and what a new version wants for the first time starts switched off.
 
@@ -331,7 +343,7 @@ SoulSync looks once a day whether there is a newer version and says so on the pl
 
 ## Who can use them
 
-**Plugins** is a permission in **Settings > People**. Children's profiles and guests start without it. A plugin only gets to know what the person using it may see, and what somebody asks a plugin to download becomes a request where their profile needs approval.
+**Plugins** is a permission in **Settings > People**. Children's profiles and guests start without it. A plugin only gets to know what the person using it may see. Hearing what people play is a switch of its own when you add one: private sessions, guests and playlists kept out of the history are never told. It can only control the players of the person using it, and what somebody asks a plugin to download becomes a request where their profile needs approval.
 
 ## Writing one
 

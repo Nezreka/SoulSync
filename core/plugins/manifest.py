@@ -27,7 +27,7 @@ CAPABILITIES: Dict[str, Tuple[str, str]] = {
     "sections": ("section", "Show its own rows on pages of the player"),
     "page": ("page", "Have a page of its own in the player"),
     "search": ("search", "Answer searches in the player: it sees what is typed"),
-    "actions": ("action", "Add entries to the menus of songs, albums, artists and playlists"),
+    "actions": ("action", "Add entries to the menus of songs, albums, artists, playlists, movies and shows"),
     "playlists": ("playlist", "Turn links into playlists"),
     "downloads": ("find", "Be a source that songs are downloaded from"),
     "radio": ("radio", "Suggest songs for a radio"),
@@ -41,15 +41,22 @@ ASKS: Dict[str, str] = {
     "plays": "Read what the person has played",
     "playlists": "Read and make playlists of the person",
     "wishlist": "Ask for songs, the way the person can",
+    "videos": "Read the library of movies and TV shows",
+    "playing": "See what the person is playing, and hear when it starts, pauses and ends",
+    "players": "Control what's playing: pause, skip, volume, put something on",
 }
 
-PLACES = ("home", "artist", "album", "playlist", "explore")
-ABOUT = ("song", "album", "artist", "playlist")
-EVENTS = ("track_downloaded", "download_failed", "import_completed", "batch_complete", "watchlist_new_release",
+# movies and shows are the two pages that list them, movie and show one of them
+PLACES = ("home", "artist", "album", "playlist", "explore", "movies", "movie", "shows", "show")
+ABOUT = ("song", "album", "artist", "playlist", "movie", "show", "episode")
+# somebody at a player. a plugin only hears these when it was allowed "playing"
+PLAYBACK = ("playback_changed", "played")
+EVENTS = (*PLAYBACK, "track_downloaded", "download_failed", "import_completed", "batch_complete", "watchlist_new_release",
           "wishlist_item_added", "mirrored_playlist_created", "playlist_synced", "playlist_changed",
           "library_scan_completed")
 EVERY = {"15m": 15 * 60, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
-FIELDS = ("text", "number", "switch", "secret", "choice")
+FIELDS = ("text", "number", "switch", "secret", "choice", "tags")
+TAGS = 100                       # words in one field of the type tags
 
 
 class ManifestError(ValueError):
@@ -99,6 +106,11 @@ def _fields(raw: Any, what: str) -> List[Dict[str, Any]]:
             if not isinstance(choices, list) or not 1 <= len(choices) <= 50:
                 raise ManifestError(f"{what}.{key} needs 1 to 50 'choices'")
             field["choices"] = [_text(c, 80) for c in choices]
+        if kind == "number":
+            field.update({end: clean_value({"type": "number"}, one.get(end)) for end in ("min", "max")
+                          if one.get(end) is not None})
+        if one.get("required") is True:
+            field["required"] = True
         if kind != "secret":
             field["default"] = clean_value(field, one.get("default"))
         out.append(field)
@@ -117,13 +129,19 @@ def clean_value(field: Mapping[str, Any], raw: Any) -> Any:
             return None
         if value != value or value in (float("inf"), float("-inf")):
             return None
-        return int(value) if value.is_integer() else value
+        low, high = field.get("min"), field.get("max")
+        value = max(value, low) if low is not None else value
+        value = min(value, high) if high is not None else value
+        return int(value) if float(value).is_integer() else value
+    if kind == "tags":
+        many = raw if isinstance(raw, list) else str(raw or "").split(",")
+        return list(dict.fromkeys(t for t in (_text(one, 200) for one in many[:TAGS]) if t))
     if kind == "choice":
         return raw if raw in field["choices"] else field.get("default") or field["choices"][0]
     return str(raw if raw is not None else "")[:4000]
 
 
-def _actions(raw: Any) -> List[Dict[str, Any]]:
+def _actions(raw: Any, can: List[str]) -> List[Dict[str, Any]]:
     if not isinstance(raw, list) or not 1 <= len(raw) <= 10:
         raise ManifestError("'actions' has to list 1 to 10 of them")
     out = []
@@ -131,7 +149,8 @@ def _actions(raw: Any) -> List[Dict[str, Any]]:
         if not isinstance(one, Mapping) or not _NAME.fullmatch(str(one.get("name") or "")):
             raise ManifestError("every action needs a 'name' of small letters, digits and _")
         about = _some(one.get("on"), ABOUT, "actions.on")
-        if not about:
+        # without one it's only a button in its own rows or on its page
+        if not about and not {"sections", "page", "search"} & set(can):
             raise ManifestError(f"the action {one['name']!r} says nowhere it's for: 'on' takes {', '.join(ABOUT)}")
         label = _text(one.get("label"), 40)
         if not label:
@@ -188,19 +207,23 @@ def read(raw: Any) -> Dict[str, Any]:
         "homepage": _web(raw.get("homepage")), "can": can, "asks": _some(raw.get("asks"), tuple(ASKS), "asks"),
         "settings": _fields(raw.get("settings"), "settings"),
         "personal_settings": _fields(raw.get("personal_settings"), "personal_settings"),
+        # main.py has a test(ctx): the settings get a button for it
+        "test": raw.get("test") is True,
     }
     if "sections" in can:
         out["places"] = _some(raw.get("places"), PLACES, "places")
         if not out["places"]:
             raise ManifestError(f"'places' says where its rows go: {', '.join(PLACES)}")
     if "actions" in can:
-        out["actions"] = _actions(raw.get("actions"))
+        out["actions"] = _actions(raw.get("actions"), can)
     if "playlists" in can:
         out["links"] = _links(raw.get("links"))
     if "events" in can:
         out["events"] = _some(raw.get("events"), EVENTS, "events")
         if not out["events"]:
             raise ManifestError(f"'events' says which ones it wants: {', '.join(EVENTS)}")
+        if set(PLAYBACK) & set(out["events"]) and "playing" not in out["asks"]:
+            raise ManifestError(f"{' and '.join(PLAYBACK)} are about people: 'asks' needs 'playing' for them")
     if "schedule" in can:
         if raw.get("every") not in EVERY:
             raise ManifestError(f"'every' says how often: {', '.join(EVERY)}")

@@ -14,13 +14,21 @@ import { visiting } from '@/platform/share-visit';
 
 import type { PlayerEngine, PlayerState } from './engine';
 
+import { type QueueItem, toPlayItem } from '../-lib/queue-items';
 import { screenId } from './browser';
 import { deviceKey } from './queue-sync';
 
 export interface RemoteOrder {
   id: string;
   action: string;
-  args: { ms?: number; percent?: number; index?: number; item_id?: string };
+  args: {
+    ms?: number;
+    percent?: number;
+    index?: number;
+    item_id?: string;
+    items?: QueueItem[];
+    how?: 'now' | 'next' | 'last';
+  };
 }
 /** what a beat's answer says to a browser that can be driven */
 export interface RemoteAnswer {
@@ -78,6 +86,12 @@ export function obey(engine: PlayerEngine, { action, args }: RemoteOrder) {
       return engine.seek((args.ms ?? 0) / 1000);
     case 'volume':
       return engine.setVolume((args.percent ?? 0) / 100);
+    case 'put': {
+      const items = (args.items ?? []).map(toPlayItem);
+      if (!items.length) return;
+      if (args.how === 'next') return engine.playNext(items);
+      return args.how === 'last' ? engine.append(items) : engine.playItems(items);
+    }
     case 'jump': {
       // the queue may have moved since it was shown there
       const at = args.index ?? -1;

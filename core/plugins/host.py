@@ -38,8 +38,9 @@ START_S = 20.0
 MEMORY_MB = 256
 MOST = 4 * 1024 * 1024 + 4096       # bytes in one line from a plugin
 LOG_LINES = 200
-# what somebody waits for, a download, and what it does by itself: one doesn't hold the other
-QUICK, LONG, ASIDE = "quick", "long", "aside"
+# what somebody waits for, a download, what it does by itself, and what is played
+# right now (lights that follow a movie): one doesn't hold the other
+QUICK, LONG, ASIDE, LIVE = "quick", "long", "aside", "live"
 
 # what it gets to know of the server's surroundings. no key and no path of ours
 _ENVIRONMENT = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ",

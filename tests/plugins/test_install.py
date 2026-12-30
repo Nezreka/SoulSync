@@ -140,7 +140,7 @@ def test_a_zip_that_lies_or_is_too_much(monkeypatch):
 ])
 def test_what_is_wrong_is_said_at_the_install(files, words):
     with pytest.raises(installer.InstallError, match=words):
-        installer.read(zipped(files))
+        installer.checked(installer.unpack(zipped(files)))
 
 
 @pytest.mark.parametrize("more, words", [

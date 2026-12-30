@@ -108,6 +108,7 @@ export const RELEASES: Release[] = [
       "Christmas and other holidays have a music channel when you own 12 songs for them, and every holiday film channel has one for kids. An artist's tag no longer makes a song holiday music.",
       'A history of every metadata change: what was there before, who changed it and from which source, with Undo for a song, an album, an artist or a whole run, thanks to @nick2000713 (#3056).',
       "A re-tag can't give a song the title and length of its remix or live take, a source can't give anything another name, and Metadata Check puts right what went wrong before (#3056, #3090).",
+      "The Metadata Gap Filler no longer proposes the ID of a live take or another song: it goes by ISRC, singer and length, and closes the wrong findings you have, thanks to @nick2000713 (#3166).",
       'One rule everywhere for whether two recordings are the same length, three seconds, and artist pages are matched by their releases, not by the name.',
       "Downloads: artist and length don't make up for another title, a finished Soulseek download says how it ended (#3058), and files AcoustID couldn't be asked about are held when only verified ones may come in.",
       "An album's files are matched to its songs all at once, so a bonus track or another edition no longer moves the others, and a Soulseek folder of silent fake files is passed over (#3112). A switch takes only folders with every song of the album.",
@@ -130,6 +131,7 @@ export const RELEASES: Release[] = [
       "Music apps: a big artist's albums have their songs on the next visit (#3129), and an artist nobody has a picture of isn't searched for on every look (#3130).",
       "Music apps: a song you own is recognised when its title names the guest (#3132) or the artists are joined with & (#3137), and a search no longer waits for each song's album in turn (#3136).",
       "Music apps: albums and songs you don't own have their genres and their guests (#3162), and the log says which album or search was slow (#3161).",
+      "Five plugins come with SoulSync, one click each: artist news from music magazines, the soundtrack on a movie's page, lights that follow the movie through Home Assistant or a webhook, a picker for movie night, and album birthdays (#3138).",
       'Plugins: small programs that add rows, pages, menu entries, search results, playlists or a download source. An admin puts one in from GitHub or a zip and says what it may do. It runs apart from your keys and is switched off when it keeps breaking, but only add ones from people you trust. Anybody can switch one off just for themselves (#3138).',
       'The desktop app for Windows, Mac and Linux opens the SoulSync you have, at home and away, or runs a whole one right there without Docker or Python. It plays on beside the clock with a small player and a search, and shows your song on Discord by itself (#3141).',
       'An AI client can look after your library over MCP with an admin key: it says what it would do first, never sees a password, and only deletes a file if you allow it, thanks to @nick2000713 (#3086).',
@@ -251,7 +253,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Plugins',
         icon: 'gear',
-        desc: 'Small programs that add rows, pages or a download source. You say what each one may do (#3138).',
+        desc: 'Artist news, lights that follow the movie, a picker for movie night: five are ready to add, and anybody can write more. You say what each one may do (#3138).',
         page: 'settings',
       },
       {
