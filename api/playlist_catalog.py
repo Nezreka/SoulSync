@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, g, jsonify, request
 
+from core.connect.device_access import device_playback
 from core.permissions import requires
 from core.player import follow_origin as O
 from core.player import playlist_catalog as CAT
@@ -278,6 +279,7 @@ def publish():
 
 @bp.route("/api/playlist-catalog/search", methods=["GET"])
 @requires("music.access")
+@device_playback
 def search():
     if not CAT.configured(config_manager):
         return jsonify({"success": True, "configured": False, "results": []})
@@ -323,6 +325,7 @@ def search():
 
 @bp.route("/api/playlist-catalog/entries/<key>", methods=["GET"])
 @requires("music.access")
+@device_playback
 def entry_songs(key):
     """everything on one that was just found, and which of it is here"""
     with _kept:

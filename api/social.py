@@ -22,8 +22,9 @@ import re
 from contextlib import closing
 from typing import Any, Dict, List, Optional, Tuple
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
+from core.connect.device_access import device_playback
 from core.permissions import requires
 from core.social import metasync_social as MS
 from core.social import looks, page, snapshots, telemetry
@@ -92,6 +93,10 @@ def _actor(raw: Any):
     (None, (response, status)) with the social error shape"""
     from api.helpers import target_profile_or_error
 
+    if getattr(g, "device_auth", False):
+        # an admin's phone too: whoever picks it up is that one profile
+        from core.profile_context import get_current_profile_id
+        return int(get_current_profile_id()), None
     pid, err = target_profile_or_error(request, raw)
     if err is not None:
         response, status = err
@@ -347,6 +352,7 @@ def _played_artist_keys(snapshot: Optional[Dict[str, Any]]) -> List[str]:
 
 @bp.route("/api/social/overview", methods=["GET"])
 @requires(PERMISSION)
+@device_playback
 def overview():
     pid, err = _actor(request.args.get("profile_id"))
     if err is not None:
@@ -395,6 +401,7 @@ def overview():
 
 @bp.route("/api/social/view/<handle>", methods=["GET"])
 @requires(PERMISSION)
+@device_playback
 def view(handle: str):
     pid, err = _actor(request.args.get("profile_id"))
     if err is not None:
@@ -640,6 +647,7 @@ def profile_delete():
 
 @bp.route("/api/social/friends/request", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def friends_request():
     body = _body()
     pid, err = _actor(body.get("profile_id"))
@@ -660,6 +668,7 @@ def friends_request():
 
 @bp.route("/api/social/friends/respond", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def friends_respond():
     body = _body()
     pid, err = _actor(body.get("profile_id"))
@@ -672,6 +681,7 @@ def friends_respond():
 
 @bp.route("/api/social/friends/remove", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def friends_remove():
     body = _body()
     pid, err = _actor(body.get("profile_id"))
@@ -685,6 +695,7 @@ def friends_remove():
 
 @bp.route("/api/social/search", methods=["GET"])
 @requires(PERMISSION)
+@device_playback
 def search():
     pid, err = _actor(request.args.get("profile_id"))
     if err is not None:
@@ -744,6 +755,7 @@ def _save_blend(music_db, profile_id: int, name: str, items: List[Dict[str, Any]
 
 @bp.route("/api/social/blend", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def blend():
     body = _body()
     pid, err = _actor(body.get("profile_id"))

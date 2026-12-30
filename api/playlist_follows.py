@@ -134,6 +134,7 @@ def list_follows():
 
 @bp.route("/api/playlist-follows/preview", methods=["POST"])
 @requires("music.access")
+@device_playback
 def preview_follow():
     try:
         seen = _look()
@@ -153,6 +154,7 @@ def preview_follow():
 
 @bp.route("/api/playlist-follows", methods=["POST"])
 @requires("music.access")
+@device_playback
 def create_follow():
     db, pid = get_database(), int(get_current_profile_id())
     try:
@@ -184,6 +186,7 @@ def create_follow():
 
 @bp.route("/api/playlist-follows/copy", methods=["POST"])
 @requires("music.access")
+@device_playback
 def copy_list():
     from core.playlists import user_playlists as UP
     from core.playlists.auto_identify import request_if_unmatched
@@ -255,6 +258,7 @@ def _make_playlist(db, pid, key, found):
 
 @bp.route("/api/playlist-follows/<int:follow_id>/sync", methods=["POST"])
 @requires("music.access")
+@device_playback
 def sync_follow(follow_id):
     """an answer either way: the follow says itself how it went (state)"""
     row = _mine(follow_id)
@@ -283,6 +287,7 @@ def sync_follow(follow_id):
 
 @bp.route("/api/playlist-follows/<int:follow_id>", methods=["DELETE"])
 @requires("music.access")
+@device_playback
 def remove_follow(follow_id):
     row = _mine(follow_id)
     if row is None:
