@@ -31,6 +31,29 @@ export type SectionOutcome<T> =
   /** The request threw: HTTP not-ok, network, bad JSON. NOT `success: false`. */
   | { kind: 'error'; error: unknown };
 
+/** a failed shelf, or one that's still being made, isn't worth a second look */
+function worthKeeping(answer: unknown): unknown {
+  const outcome = answer as { kind?: string; data?: unknown } | null | undefined;
+  const said = (outcome?.kind ? outcome.data : outcome) as { stale?: unknown } | null | undefined;
+  return said && outcome?.kind !== 'error' && !said.stale ? answer : undefined;
+}
+
+/** dealt again by the server every half hour */
+const DEALT = new Set([
+  'hero',
+  'popular-picks',
+  'hidden-gems',
+  'discovery-shuffle',
+  'listening-mix',
+]);
+
+/** the next visit starts with this shelf's last answer (app/kept-answers.ts),
+ *  as long as the server would most likely say the same again */
+export const keptShelf = (key: string) => ({
+  keep: worthKeeping,
+  keepFor: (DEALT.has(key) ? 0.5 : 12) * 3600_000,
+});
+
 export type SectionPhase = 'loading' | 'rendered' | 'empty' | 'stale' | 'error';
 
 export interface SectionConfig {

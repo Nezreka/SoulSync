@@ -191,6 +191,12 @@ import core.child_processes  # noqa: E402
 
 core.child_processes._programs = lambda: []
 
+# "last seen" is written behind the answer (utils/behind.py). a test looks at
+# the row right after, and no thread may write to a database that's gone
+import utils.behind  # noqa: E402
+
+utils.behind.RIGHT_AWAY = True
+
 
 @pytest.fixture(autouse=True)
 def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):

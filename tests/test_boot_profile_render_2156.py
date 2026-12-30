@@ -67,3 +67,23 @@ def test_signed_out_in_login_mode_knows_nobody(video_member, monkeypatch):
     monkeypatch.setattr(web_server.config_manager, 'get',
                         lambda k, d=None: True if k == 'security.require_login' else real_get(k, d))
     assert _boot_profile(_client(profile_id=video_member)) is None
+
+
+def test_the_page_says_whose_answers_the_browser_may_keep(video_member):
+    """a stamp for the last answers it shows on the next visit
+    (webui/src/app/kept-answers.ts): the same one while nothing changed"""
+    first = _boot_profile(_client(profile_id=video_member))['keep']
+    assert first and first == _boot_profile(_client(profile_id=video_member))['keep']
+    assert first != _boot_profile(_client(profile_id=1))['keep']
+
+
+def test_other_rights_are_another_stamp(video_member):
+    first = _boot_profile(_client(profile_id=video_member))['keep']
+    web_server.get_database().update_profile(video_member, max_rating='PG')
+    assert _boot_profile(_client(profile_id=video_member))['keep'] != first
+
+
+def test_a_guest_keeps_nothing(video_member, monkeypatch):
+    import core.guest
+    monkeypatch.setattr(core.guest, 'is_guest', lambda pid, db=None: int(pid) == video_member)
+    assert _boot_profile(_client(profile_id=video_member))['keep'] is None

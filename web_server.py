@@ -34,6 +34,10 @@ if _DIRECT_RUN:
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
+# every new encrypted connection read the whole certificate list again, up to
+# 0.4s of cpu each (utils/certificate_list.py)
+from utils.certificate_list import install as _keep_certificate_list
+_keep_certificate_list()
 # a temp file in a write-protected folder fails instead of trying two billion
 # names (utils/windows_tempfile.py). before anything writes one
 from utils.windows_tempfile import install as _cap_tempfile_tries
@@ -779,6 +783,12 @@ def _inject_boot_profile():
     boot = boot_profile(getattr(g, 'profile_id', None),
                         lambda pid: get_database().get_profile(pid),
                         can=lambda perm: _can(None, perm))
+    if boot:
+        from core.guest import is_guest
+        from core.security.session_profile import keep_stamp
+        boot['keep'] = keep_stamp(boot['id'], getattr(g, 'perms', None), guest=is_guest(boot['id']),
+                                  sides_off=sides.off_sides(), build=_current_commit_sha or _SOULSYNC_BASE_VERSION,
+                                  secret=app.secret_key)
     return {'boot_profile': boot,
             # the player starts ahead of the manager's scripts when nothing has
             # to be asked first (webui/src/app/player-first.ts)
@@ -1861,8 +1871,9 @@ def _set_profile_context():
                 g.perms, g.perms_source = None, 'none'
                 return
         # /api/profiles/me/* is held to the caller's permissions too
-        # (account.connect), so the map is loaded here as on every other api
-        if path.startswith('/api/profiles') and g.profile_id is not None:
+        # (account.connect), so the map is loaded here as on every other api.
+        # and the page at / says what may be asked early, like every other page
+        if (path == '/' or path.startswith('/api/profiles')) and g.profile_id is not None:
             _load_request_perms(g.profile_id, _skip_profile)
         return
 

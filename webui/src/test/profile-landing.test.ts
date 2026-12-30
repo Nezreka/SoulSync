@@ -159,8 +159,9 @@ function shell(profile: Profile, spies: Spies, bootPath = '/'): Shell {
      let navigationEpoch = 0;
      let currentPage = 'dashboard';
      let _optimisticNavPageId = null;
-     const hydrateArtistBubblesFromSnapshot = async () => {};
-     const hydrateSearchBubblesFromSnapshot = async () => {};
+     // never there: the page doesn't wait for yesterday's downloads
+     const hydrateArtistBubblesFromSnapshot = () => new Promise(() => {});
+     const hydrateSearchBubblesFromSnapshot = () => new Promise(() => {});
      const _getPageFromPath = () => 'dashboard';
      const isPageAccessAllowed = (pageId) => isPageAllowed(pageId);
      const setActivePageChrome = () => {};

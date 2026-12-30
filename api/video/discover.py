@@ -24,6 +24,15 @@ from utils.logging_config import get_logger
 logger = get_logger("video_api.discover")
 
 
+def _recommended(eng, seeds) -> list:
+    """TMDB's recommendations for each of these, in their order. asked at the
+    same time: one after another the page waited for all of them in a row"""
+    if len(seeds) < 2:
+        return [eng.recommendations(s["kind"], s["tmdb_id"]) for s in seeds]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(seeds))) as ex:
+        return list(ex.map(lambda s: eng.recommendations(s["kind"], s["tmdb_id"]), seeds))
+
+
 def _kids_items(items):
     """kids profiles: tmdb cards the library can't vouch for stay off discover."""
     from . import get_video_db
@@ -115,9 +124,8 @@ def register_routes(bp):
                 if shows and len(ordered) < 3:
                     ordered.append(shows.pop(0))
             rails = []
-            for s in ordered:
-                items = [it for it in eng.recommendations(s["kind"], s["tmdb_id"])
-                         if it.get("tmdb_id") != s["tmdb_id"]]
+            for s, found in zip(ordered, _recommended(eng, ordered), strict=True):
+                items = [it for it in found if it.get("tmdb_id") != s["tmdb_id"]]
                 if len(items) >= 4:
                     rails.append({"title": "More like " + s["title"], "items": items[:30]})
             return jsonify({"rails": _kids_rails(rails)})
@@ -142,8 +150,7 @@ def register_routes(bp):
         try:
             seeds = db.random_owned_titles(6, srv)   # up to 6 movies + 6 shows
             seed_ids = [s["tmdb_id"] for s in seeds if s.get("tmdb_id")]
-            rec_lists = [eng.recommendations(s["kind"], s["tmdb_id"])
-                         for s in seeds if s.get("tmdb_id")]
+            rec_lists = _recommended(eng, [s for s in seeds if s.get("tmdb_id")])
             items = blend_recommendations(rec_lists, exclude_ids=seed_ids, limit=40)
             return jsonify({"items": _kids_items(items)})
         except Exception:

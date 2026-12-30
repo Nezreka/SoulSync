@@ -8244,14 +8244,16 @@ class MusicDatabase:
             if conn:
                 conn.close()
 
-    def update_track_play_counts(self, counts):
-        """Update play_count and last_played on the tracks table.
+    def update_track_play_counts(self, counts) -> int:
+        """Update play_count and last_played on the tracks table. Returns how
+        many songs really changed.
 
         Args:
             counts: list of dicts with {db_track_id, play_count, last_played}
         """
         if not counts:
-            return
+            return 0
+        written = 0
         # The catalogue row, not the server's id: the caller resolved the
         # server id through `lib2_tracks.server_id` (§50.4.4.25). a later
         # entry for the same row wins, as when each was applied in turn
@@ -8301,11 +8303,13 @@ class MusicDatabase:
                     WHERE id = ?
                 """, changed[start:start + _PLAY_COUNT_WRITE_BATCH])
                 conn.commit()
+                written = min(len(changed), start + _PLAY_COUNT_WRITE_BATCH)
         except Exception as e:
             logger.error(f"Error updating track play counts: {e}")
         finally:
             if conn:
                 conn.close()
+        return written
 
     LAST_PLAYED_BACKFILL_KEY = 'lib2_last_played_from_history_v1'
 
@@ -13830,9 +13834,10 @@ class MusicDatabase:
             logger.error(f"Error searching tracks with title='{title}', artist='{artist}': {e}")
             return []
 
-    # (database file, library scope) -> (stamp, built at, artist name map, credit map)
-    _quarantine_name_maps: Dict[tuple, tuple] = {}
-    _QUARANTINE_NAME_MAPS_TTL = 300.0
+    # database file -> core.imports.name_tables.NameTables. made again twice an
+    # hour, for names that changed
+    _quarantine_name_maps: Dict[str, Any] = {}
+    _QUARANTINE_NAME_MAPS_TTL = 1800.0
 
     def get_quarantine_library_candidates(self, title, artists, identifiers, server_source=None, *, lookup_cache=None):
         """Read actual v2 files in the import's library; errors propagate.
@@ -13843,18 +13848,13 @@ class MusicDatabase:
         """
         from core.library_scope import current_library_scope
         from core.library2.sql_util import owner_clause
+        from core.imports.name_tables import name_key, name_tables
         from core.library2.guest_versions import album_has_both
-        from core.text.normalize import normalize_key
         from core.wishlist.library_match import _same_title
 
         scope = current_library_scope()
         lookup_cache = (lookup_cache if lookup_cache is not None else {}).setdefault(scope, {})
         owner = owner_clause(scope, column='f.owner_profile_id')
-
-        def credit_keys(credit):
-            parts = re.split(r'\s*(?:[,;&]|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bvs\.?\b)\s*', credit or '', flags=re.I)
-            names = [credit or '', *parts, *(name for part in parts for name in re.split(r'\s+x\s+', part, flags=re.I))]
-            return {key for name in names if (key := normalize_key(re.sub(r'^the\s+', '', name.strip(), flags=re.I)))}
 
         conn = self._get_connection()
         try:
@@ -13869,41 +13869,14 @@ class MusicDatabase:
             # Resolve names once per list request, including punctuation and
             # compilation credits. Subsequent targets use indexed artist/album
             # and artist/track joins, never a title UDF over the whole catalogue.
-            # the two name maps below read every artist and every credited
-            # track (~3s of cpu on a 30k-artist library) and were rebuilt for
-            # each open of the quarantine list. kept per database and library
-            # while no artist or file was added, five minutes at most
-            stamp = None
-            if 'artist_keys' not in lookup_cache:
-                stamp = (cursor.execute("SELECT MAX(id), COUNT(*) FROM lib2_artists").fetchone()[:2],
-                         cursor.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0])
-                stamp = (tuple(stamp[0]), stamp[1])
-                kept = self._quarantine_name_maps.get((str(self.database_path), scope))
-                if kept and kept[0] == stamp and time.monotonic() - kept[1] < self._QUARANTINE_NAME_MAPS_TTL:
-                    lookup_cache['artist_keys'], lookup_cache['credit_keys'] = kept[2], kept[3]
-            if 'artist_keys' not in lookup_cache:
-                by_name, by_credit = {}, {}
-                for row in cursor.execute('SELECT id,name FROM lib2_artists'):
-                    for key in credit_keys(row['name']):
-                        by_name.setdefault(key, set()).add(row['id'])
-                for row in cursor.execute(f"""
-                    SELECT DISTINCT t.id,t.track_artist FROM lib2_track_files f
-                    JOIN lib2_tracks t ON t.id=f.track_id
-                    WHERE f.file_state='active' AND f.import_status='imported'{owner}
-                      AND t.track_artist IS NOT NULL AND t.track_artist<>''
-                """):
-                    for key in credit_keys(row['track_artist']):
-                        by_credit.setdefault(key, set()).add(row['id'])
-                lookup_cache['artist_keys'] = by_name
-                lookup_cache['credit_keys'] = by_credit
-                if self._QUARANTINE_NAME_MAPS_TTL > 0:
-                    self._quarantine_name_maps[(str(self.database_path), scope)] = (
-                        stamp, time.monotonic(), by_name, by_credit)
+            if 'names' not in lookup_cache:
+                lookup_cache['names'] = name_tables(
+                    self._quarantine_name_maps, str(self.database_path), cursor, self._QUARANTINE_NAME_MAPS_TTL)
             artist_ids = set()
             for artist in artists:
-                key = normalize_key(re.sub(r'^the\s+', '', artist.strip(), flags=re.I))
-                artist_ids.update(lookup_cache['artist_keys'].get(key, ()))
-                track_ids.update(lookup_cache['credit_keys'].get(key, ()))
+                key = name_key(artist)
+                artist_ids.update(lookup_cache['names'].artists.get(key, ()))
+                track_ids.update(lookup_cache['names'].credits.get(key, ()))
             artist_key = tuple(sorted(artist_ids))
             if artist_key and artist_key not in lookup_cache:
                 indexed = set()

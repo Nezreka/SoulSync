@@ -19,6 +19,9 @@ pure so the matrix is unit-testable without the app.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import logging
 from typing import Optional
 
@@ -193,7 +196,7 @@ def client_gate_rules() -> dict:
 
 
 __all__ = ['resolve_session_profile', 'no_profile_request_is_blocked', 'is_open_profile_path',
-           'client_gate_rules']
+           'client_gate_rules', 'keep_stamp']
 
 
 # what the page shell needs to draw the sidebar before the profile fetch
@@ -244,6 +247,22 @@ def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:
                 granted[perm] = False
         out['can'] = granted
     return out
+
+
+def keep_stamp(profile_id, perms, *, guest: bool, sides_off=(), build='', secret='') -> Optional[str]:
+    """whose the answers are that a browser keeps for its next visit
+    (webui/src/app/kept-answers.ts), or None when it may keep nothing.
+
+    another profile, other rights, a side turned off, another server or another
+    build (its answers may look different) gives another stamp, and the browser
+    throws away what it has. a guest's screen is anybody's, and rights that
+    couldn't be read are no rights.
+    """
+    if not profile_id or guest or perms is None:
+        return None
+    said = json.dumps([int(profile_id), perms, sorted(sides_off), str(build)], sort_keys=True, default=sorted)
+    key = secret if isinstance(secret, bytes) else str(secret or '').encode()
+    return hmac.new(key, said.encode(), hashlib.sha256).hexdigest()[:24]
 
 
 def counted_profiles(profiles, *, setup_done: bool = True) -> int:

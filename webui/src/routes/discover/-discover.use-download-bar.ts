@@ -159,7 +159,8 @@ async function hydrate(): Promise<void> {
     if (!data.success) return;
     const { state: next, toMonitor } = hydrateState(data.downloads);
     if (Object.keys(next).length === 0) return;
-    state = next;
+    // the page doesn't wait for this one: what was started meanwhile is newer
+    state = { ...next, ...state };
     emit();
     // Only in-progress entries get a monitor restarted (12295).
     for (const id of toMonitor) startMonitor(id);

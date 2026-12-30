@@ -80,6 +80,10 @@ class ListeningStatsWorker:
         # cadence too (core.listening_import.mbid_enrichment): background
         # only, a bounded batch per pass, never in a request path.
         self.enrich_interval = 20 * 60  # 20 minutes
+        # what the stored stats were made of, and when (_stats_due)
+        self._stats_from = None
+        self._stats_at = 0.0
+        self._health_at = None
 
         logger.info("Listening stats worker initialized")
 
@@ -479,6 +483,7 @@ class ListeningStatsWorker:
         # plays. before this poll inserts, so new plays meet repaired rows
         self._repair_history_once()
 
+        changed = 0
         client = self._engine.client(active_server) if self._engine else None
         # Only a server that declares play history contributes (the
         # standalone library and, for now, Music Assistant do not).
@@ -539,6 +544,7 @@ class ListeningStatsWorker:
             self._link_events(events)
             inserted = self.db.insert_listening_events(events)
             self.stats['events_added'] += inserted
+            changed += inserted or 0
             logger.info(f"Inserted {inserted} new listening events (of {len(events)} total)")
 
         if active_server == 'jellyfin':
@@ -550,10 +556,10 @@ class ListeningStatsWorker:
         self._tag_old_plays_once(client, active_server)
         try:
             from core.listening_scope import reattribute_media_plays
-            reattribute_media_plays(self.db, active_server)
+            changed += reattribute_media_plays(self.db, active_server) or 0
             if active_server == 'jellyfin':
                 from core.listening_import.jellyfin_reporting import SOURCE
-                reattribute_media_plays(self.db, active_server, written_as=SOURCE)
+                changed += reattribute_media_plays(self.db, active_server, written_as=SOURCE) or 0
         except Exception as e:
             logger.warning(f"Re-filing plays by account failed: {e}")
 
@@ -570,9 +576,10 @@ class ListeningStatsWorker:
             # Map server track IDs to DB track IDs and update
             updates = self._map_play_counts_to_db(server_counts, active_server)
             if updates:
-                self.db.update_track_play_counts(updates)
-                self.stats['tracks_updated'] += len(updates)
-                logger.info(f"Updated play counts for {len(updates)} tracks")
+                written = self.db.update_track_play_counts(updates) or 0
+                changed += written
+                self.stats['tracks_updated'] += written
+                logger.info(f"Play counts: {written} new of {len(updates)} songs")
         self._backfill_last_played_once()
 
         # Step 2b: Per-user curation signals (favourites / ratings / playlist
@@ -609,8 +616,30 @@ class ListeningStatsWorker:
         # Step 3: Pre-compute stats cache for all time ranges
         # (scrobbling moved out: it runs in _run() on its own cadence,
         # independent of the stats toggle.)
-        self.current_item = "Building stats cache..."
-        self._build_stats_cache()
+        if self._stats_due(changed):
+            self.current_item = "Building stats cache..."
+            self._build_stats_cache()
+
+    #: with nothing new played the stored stats are only made again after this
+    #: (songs you added or took away). library health never sooner than this
+    STATS_KEEP_SECONDS = 3 * 3600.0
+
+    def _stats_stamp(self):
+        """what the stats are counted from: the plays, and today. None: can't tell"""
+        try:
+            with closing(self.db._get_connection()) as conn:
+                plays = conn.execute("SELECT COUNT(*), MAX(id) FROM listening_history").fetchone()
+            return plays[0], plays[1], time.strftime("%Y-%m-%d")
+        except Exception as e:  # noqa: BLE001 - then they're made every time, as before
+            logger.debug(f"Plays not countable: {e}")
+            return None
+
+    def _stats_due(self, changed) -> bool:
+        """every half hour the whole library was read for the same numbers, all
+        night long: minutes of disk each time, and whoever used it waited"""
+        if changed or self._stats_from is None or time.monotonic() - self._stats_at >= self.STATS_KEEP_SECONDS:
+            return True
+        return self._stats_stamp() != self._stats_from
 
     def _build_stats_cache(self, owners=None):
         """Pre-compute stats for all time ranges, enrich with images/IDs, and store.
@@ -619,16 +648,23 @@ class ListeningStatsWorker:
         only needs its own pile rebuilt."""
         from core.listening_scope import listening_owners
         try:
+            # read first: a play that comes in meanwhile is one for next time
+            before, whole = self._stats_stamp(), True
             for owner in (owners if owners is not None else listening_owners(self.db)):
                 # one pile failing mustn't leave everyone else's stale
                 try:
                     self._build_owner_stats_cache(owner)
                 except Exception as e:
                     logger.error(f"Failed to build stats cache for pile {owner}: {e}")
+                    whole = False
 
-            health = self.db.get_library_health()
-            self._publish_stats([("stats_cache_health", json.dumps(health))])
+            if self._health_at is None or time.monotonic() - self._health_at >= self.STATS_KEEP_SECONDS:
+                health = self.db.get_library_health()
+                self._publish_stats([("stats_cache_health", json.dumps(health))])
+                self._health_at = time.monotonic() if health else None
 
+            if owners is None:
+                self._stats_from, self._stats_at = before if whole else None, time.monotonic()
             logger.info("Stats cache rebuilt for all time ranges")
         except Exception as e:
             logger.error(f"Failed to build stats cache: {e}")

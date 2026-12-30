@@ -982,12 +982,45 @@ def test_seek_point_caches_keyframe_window_across_scrubbing(monkeypatch):
     # First seek probes once
     s1, k1 = T.seek_point("ffprobe", "/m/movie.mkv", 62.0)
     assert s1 == 60.0 and len(calls) == 1
-    # Scrubbing to a DIFFERENT timestamp inside the cached 4-minute window spawns NO subprocess
-    s2, k2 = T.seek_point("ffprobe", "/m/movie.mkv", 83.0)
-    assert s2 == 80.0 and len(calls) == 1
+    # Scrubbing to a DIFFERENT timestamp inside the cached window spawns NO subprocess
+    s2, k2 = T.seek_point("ffprobe", "/m/movie.mkv", 71.0)
+    assert s2 == 70.0 and len(calls) == 1
     # Resume at original point also hits cache
     s3, _ = T.seek_point("ffprobe", "/m/movie.mkv", 62.0)
     assert s3 == 60.0 and len(calls) == 1
+    # only the seconds around it are read: a network drive took 2 to 8 seconds for four minutes
+    assert _interval(calls[0]) == (57.0, 77.0)
+
+
+def _interval(cmd):
+    lo, hi = cmd[cmd.index("-read_intervals") + 1].split("%")
+    return float(lo), float(hi)
+
+
+def test_seek_point_looks_further_only_when_no_keyframe_came_before(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(_interval(cmd))
+        return type("R", (), {"stdout": "205.0\n" if len(calls) == 1 else "150.0\n190.0\n205.0\n"})()
+
+    monkeypatch.setattr(T.subprocess, "run", fake_run)
+    assert T.seek_point("ffprobe", "/m/odd.mkv", 200.0)[0] == 190.0
+    assert calls == [(195.0, 215.0), (140.0, 380.0)]
+    # the short look is kept too, and doesn't answer for what it didn't see
+    assert T.seek_point("ffprobe", "/m/odd.mkv", 201.0)[0] == 190.0 and len(calls) == 2
+
+
+def test_seek_point_starts_where_asked_when_nothing_answers(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        raise T.subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(T.subprocess, "run", fake_run)
+    # a drive that doesn't answer isn't asked a second time
+    assert T.seek_point("ffprobe", "/m/gone.mkv", 200.0) == (200.0, 200.0) and len(calls) == 1
 
 
 def test_cpu_thread_budget_scales_with_slots(monkeypatch):

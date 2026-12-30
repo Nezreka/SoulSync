@@ -130,9 +130,11 @@ def arrivals(conn, now: _dt.datetime) -> List[Dict[str, Any]]:
     floor = (since - _dt.timedelta(days=1)).strftime("%Y-%m-%d")
     out: List[Dict[str, Any]] = []
     seen: set = set()
+    # the + keeps sqlite off video_id's own index: it took all the files from
+    # there and sorted them, 200 ms for the newest 600 of 125,000
     for r in conn.execute(
             "SELECT episode_id, movie_id, added_at, runtime_seconds FROM media_files "
-            "WHERE video_id IS NULL ORDER BY added_at DESC LIMIT ?", (RECENT_FILES,)):
+            "WHERE +video_id IS NULL ORDER BY added_at DESC LIMIT ?", (RECENT_FILES,)):
         at = _parse_utc(r[2])
         if at is None or at < since:
             continue
