@@ -2616,7 +2616,8 @@ def converting_settings_put():
         video = {
             k: body[k]
             for k in ("slots", "gpu", "device", "four_k", "speed", "segment_cache_gb",
-                      "remote_bitrate_mbps", "browser_remux", "hls_throttle", "cast_declarations")
+                      "remote_bitrate_mbps", "browser_remux", "hls_throttle", "cast_declarations",
+                      "wake_drives")
             if k in body
         }
         if "song_cache_gb" in body:

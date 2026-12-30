@@ -796,6 +796,8 @@ def register_routes(bp):
         cap = video_cap()
         if cap is not None and not library_title_allowed(get_video_db(), kind, item_id, cap):
             return restricted_response()
+        from core.player import wake
+        wake.page_opened(get_video_db(), kind, item_id)
         try:
             from core.video.enrichment.engine import get_video_enrichment_engine
             from core.video.watch_scope import current_watcher

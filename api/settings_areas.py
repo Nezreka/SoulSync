@@ -315,7 +315,7 @@ AREAS: Tuple[Area, ...] = (
     Area("player_converting", "Converting video for playback: graphics card, how many at once, speed, caches.",
          "/api/player/converting/settings",
          names=("slots", "gpu", "device", "four_k", "speed", "segment_cache_gb", "remote_bitrate_mbps", "browser_remux",
-                "hls_throttle", "cast_declarations"), save="PUT /api/player/converting/settings"),
+                "hls_throttle", "cast_declarations", "wake_drives"), save="PUT /api/player/converting/settings"),
     Area("player_song_cache", "Space for converted songs, in GB.", "/api/player/converting/settings",
          at=lambda a: {"song_cache_gb": a["song_cache"]["gb"]}, save="PUT /api/player/converting/settings"),
     Area("player_offline", "Downloads for offline playback: converting and the space they get.",
