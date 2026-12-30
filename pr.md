@@ -4,11 +4,11 @@
 
 ## before you update
 
-- **anime.** if you've set an anime folder, anime is a library of its own now, with its own tab, counts, approval and quality. it starts with exactly the settings it used before, and a member's tv access is copied to it once, so nothing changes until you change it.
+- **anime.** if you've set an anime folder, anime is a library of its own now, with its own tab, counts, approval and quality. it starts with the settings it used before, and a member's tv access is copied once, so nothing changes until you do.
 - **your listening history is cleaned once.** plays that came back from listenbrainz or last.fm as a second play are put into the first one at the first start. both listening tables are backed up before that.
 - **if you ever gave somebody a settings export "without credentials", make new keys.** up to 3.7.5 it could still hold the video side's plex token and metadata keys, and a few on the music side (ticketmaster, the chat's). a file from this version has none.
 - **if you only let files in that acoustid confirmed**, one it couldn't be asked about, because it was down or too busy, waits in quarantine now instead of coming in unchecked. the next try of the song asks again.
-- **what belongs together:** android app 1.0.29, roku 0.3.28, metasync 0.4.0 and processync 0.3.2. what's new in each is further down.
+- **what belongs together:** android app 1.0.29, roku 0.3.28, metasync 0.4.0 and processync 0.3.2.
 
 ## skins for now playing
 
@@ -27,7 +27,7 @@
 - **follow a playlist from someone else's soulsync.** paste its link under playlists > shared. a list becomes a playlist here that refreshes every day and can get what you don't have. one that plays from the other server keeps nothing on yours.
 - **a catalog of shared playlists (#3107, #3110).** tick publish when you share one, and other soulsync servers find it by playlist, person, artist, song, genre or your own tags. it opens on the newest ones, with their covers, and shows every song before you take it. **mirror it** and it stays up to date here, **copy it** and it's yours to change, all of it or the songs you tick. it needs metasync 0.4.0, joined to the network.
 - **the picture you gave a playlist goes along** with its link: on the link's page, in the preview a chat shows, in the catalog and for everybody who follows it.
-- **a social page beside chat**, on the music, video and games side: friends, the catalog, what you follow, the links you gave out and your profile. all of that was only in the player before. and a playlist's own window on the playlists page has "share a link".
+- **a social page beside chat**, on the music, video and games side: friends, the catalog, what you follow, the links you gave out and your profile. all of that was only in the player before. a playlist's own window has "share a link" too.
 - **songs you don't own count for metasync's charts too (#3113).** listenbrainz and last.fm send which recording a play was, soulsync keeps it now, and looks up the missing ones on musicbrainz in the background. only while you're connected to metasync, and only ids and counts leave your server.
 - **invite more people** while a party is on.
 - **hear (#3126).** hold your phone up to a song and your server says what it is, from your own library first, without asking another company. like it or put it on your wishlist right there: soulsync looks up the exact recording and its album first, and adds nothing when it isn't sure. it needs the android app (1.0.29 for the two buttons) and metasync, better its next version with a big library.
@@ -78,7 +78,7 @@
 - **it's worked out at home.** a map of 73,000 artists, drawn from listenbrainz's public domain statistics, comes down once a month (5 mb). nothing about what you play is sent anywhere.
 - **the same map** says who an artist is like for the mixes, so it no longer waits for last.fm or anybody else.
 - **a page with no genres or label** shows what metasync knows, marked as such.
-- **artists you don't know yet** hit more often. we tried the suggestions on 2,000 listenbrainz listeners the map had never seen, with their last weeks hidden: of the first ten, 24% more are ones they went on to play, and twice as many as with a list of what's popular. the dial for how adventurous still takes you further out. `scripts/measure_picks.py` does the measuring.
+- **artists you don't know yet** hit more often. tried on 2,000 listenbrainz listeners the map had never seen, with their last weeks hidden: of the first ten, 24% more are ones they went on to play, twice as many as with a list of what's popular. the dial for how adventurous takes you further out.
 
 ## friends (#3133, #3121)
 
@@ -109,7 +109,7 @@
 - **its own permissions**: access, age limit, how many somebody may ask for, and whether an admin approves it.
 - on the way he found that a wish with no profile of its own was judged by the wrong one, and a member with tv or movies off still saw request. both are fixed for everybody.
 - **counted apart everywhere**: server activity, scans, what automations report and the public stats too. the health check watches the anime folder like the others.
-- also from him, for everybody: a title your profile can't have says why, not "isn't in your library any more". the library only shows tabs you can use (#3018). somebody without music starts on movies & tv, not on help (#3019). and the approval settings are in downloads > policies too, so you find them with no request waiting (#3020).
+- also from him: a title your profile can't have says why, not "isn't in your library any more". the library only shows tabs you can use (#3018). somebody without music starts on movies & tv, not on help (#3019). and the approval settings are in downloads > policies too, so you find them with no request waiting (#3020).
 
 ## movies, shows and live tv
 
@@ -381,16 +381,18 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **your list of playlists** counts what's on the wishlist three times faster: 42 ms instead of 126 (real, on 312,000 songs).
 - **requests** reads how far the searches are for the whole page at once, 45 ms instead of 125 for 300 requests (#3103).
 - **the games pages** ask the database once a page, not once a game (#3109). on a catalog of 74,000 titles a page of 200 games takes 76 ms instead of 155, the dashboard 197 instead of 344, and matching 100 igdb results 4 instead of 296.
-- **every page while the server is busy.** each row a page read could wait its turn behind background work. next to two busy jobs 300 rows took 4 seconds on linux and up to 16 on windows, now it's about half a second. pc installs and the desktop app get the most out of it.
+- **every page while the server is busy.** each row could wait its turn behind background work. next to two busy jobs 300 rows took 4 seconds on linux and up to 16 on windows, now it's about half a second. pc installs and the desktop app get the most out of it.
 - **hidden gems** no longer keep the first visitor after a restart waiting. on 1.2 million files that was 27 to 48 seconds, thanks @SeadogsBooty (#2816).
 - **the release calendar** reads one list a day instead of asking musicbrainz artist by artist. for 5,800 artists that's 1 request, not 146 or more (#3120).
 - **playlists on the web** only redraw the row that changed (#3102), and a cover that several devices ask for at once is made once.
 - **a picture server that's down** no longer slows the rest. every picture waited up to 50 seconds for it by itself. it's asked once now and left alone for 30 seconds, and pictures you already had stay.
-- **the bell** shows what was counted last at once and counts behind it. on a big library somebody waited 2 to 16 seconds for it every minute.
+- **the bell** shows the last count at once and counts behind it. on a big library somebody waited 2 to 16 seconds for it every minute.
 - **the discover shelf** on the music page and the tv's home took 2 to 5 seconds on a big library, half a minute right after a restart. it looks up only the cards it shows now, and nobody waits for the list of everything you own.
 - **the manager rests while the player is open.** it went on under it: its animations, its clocks, its own questions every few seconds, and up to twenty messages a second from the server about workers and tools nobody could see. all of that stops now, and the numbers are right again as soon as you're back. when every open tab shows the player the server doesn't count them either.
 - **no page waits for your media server.** every change of page asked how it's doing first.
-- **podcasts in the apps** ask for the newest episodes only. on a real library the page read 56 mb at once.
+- **every question to another server** is 0.4 seconds shorter (real): film and artist pages, pictures, all workers. each one read a list of 113 certificates from the disk first.
+- **the quarantine list** computed for 4 to 6 seconds, now 1.6 once and then nothing (real).
+- **podcasts in the apps** ask for the newest episodes only. the page read 56 mb at once (real).
 
 **the guide and music channels**
 

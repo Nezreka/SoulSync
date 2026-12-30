@@ -34,6 +34,10 @@ if _DIRECT_RUN:
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
+# every new encrypted connection read the whole certificate list again, up to
+# 0.4s of cpu each (utils/certificate_list.py)
+from utils.certificate_list import install as _keep_certificate_list
+_keep_certificate_list()
 # a temp file in a write-protected folder fails instead of trying two billion
 # names (utils/windows_tempfile.py). before anything writes one
 from utils.windows_tempfile import install as _cap_tempfile_tries
