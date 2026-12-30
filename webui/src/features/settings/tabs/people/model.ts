@@ -75,8 +75,6 @@ export function numberWord(n: number, capital = false): string {
   return capital ? word.charAt(0).toUpperCase() + word.slice(1) : word;
 }
 
-export const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-
 export function listWords(items: string[]): string {
   if (items.length <= 1) return items.join('');
   const head = items.slice(0, -1).join(', ');
