@@ -159,7 +159,8 @@ def resolve_video_server(db=None):
     INDEPENDENTLY of the music 'active server' pointer (so e.g. Navidrome-for-music
     + Plex-for-video works, and music-only servers never apply here). Returns
     'plex' | 'jellyfin' | None. Order: explicit video pick → the single configured
-    one → Plex when both → None. 'Configured' means video's EFFECTIVE config
+    one → with both, the one the library was read from → Plex → None. 'Configured'
+    means video's EFFECTIVE config
     (its own creds, or inherited from music) has a base_url."""
     db = _vdb(db)
     plex_ok = bool(video_plex_config(db).get("base_url"))
@@ -187,11 +188,24 @@ def resolve_video_server(db=None):
     if jelly_ok and not plex_ok:
         return "jellyfin"
     if plex_ok and jelly_ok:
-        return "plex"
+        return "jellyfin" if _library_is_jellyfins(db) else "plex"
     # no media server at all: soulsync's own folder scan is the library, when
     # there are folders to scan and no server's library is already here (an
     # install whose server is only unconfigured for now keeps its rows as is)
     return "soulsync" if _standalone_ready(db) else None
+
+
+def _library_is_jellyfins(db) -> bool:
+    """nobody picked a server, jellyfin was the only one and its library was read.
+    connecting plex as well (here or on the music side) doesn't make plex the
+    video server: the library would look empty (#3176)"""
+    try:
+        def has(server):
+            return any(db.titles_on_server(server).values())
+        return db is not None and has("jellyfin") and not has("plex")
+    except Exception:   # noqa: BLE001 - plex stays the guess
+        logger.debug("video sources: could not tell whose the library is", exc_info=True)
+        return False
 
 
 def _standalone_ready(db) -> bool:

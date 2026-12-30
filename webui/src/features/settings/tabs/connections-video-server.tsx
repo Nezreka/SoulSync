@@ -14,6 +14,8 @@ import { t as i18nT, useTranslation } from '@/i18n';
 import {
   Btn,
   Card,
+  FieldNote,
+  Note,
   Row,
   Select,
   SheetField,
@@ -26,7 +28,9 @@ import s from '../ui/settings.module.css';
 import { useCommit } from './commit';
 import {
   type ConnField,
+  type MediaServer,
   type Server,
+  leftWords,
   libWords,
   linksWords,
   otherMovies,
@@ -392,7 +396,7 @@ function LinkServers() {
 /** the card on the Connections page (video side) */
 export function VideoServerConnection({ onView }: { onView?: () => void }) {
   const { t } = useTranslation();
-  const { active, status } = useVideoServer();
+  const { active, status, left } = useVideoServer();
   const state = useVideoServerState();
   const standalone = active === 'soulsync';
   return (
@@ -448,6 +452,11 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
           </button>
         ))}
       </div>
+      {left ? (
+        <div className={s.cardPad} data-video-left={left.server}>
+          <Note info>{leftWords(left)}</Note>
+        </div>
+      ) : null}
       {standalone ? (
         <p className={s.cardFoot} data-video-standalone="">
           {t('settings.connections.videoServer.standaloneNote', {
@@ -478,94 +487,174 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
   );
 }
 
-/** the chosen server's fields, for the side sheet */
-export function VideoServerFields() {
+/** the second server's own Test, and what it said: the sheet's foot is the
+ *  video server's */
+function SecondTest({ server }: { server: MediaServer }) {
+  const { t } = useTranslation();
+  const { said } = useVideoServer();
+  return (
+    <Row
+      label={
+        said[server] ? (
+          <StatusWords tone={said[server].tone} live>
+            {said[server].text}
+          </StatusWords>
+        ) : (
+          t('settings.connections.videoServer.notTested', { defaultValue: 'Not tested yet' })
+        )
+      }
+      field
+    >
+      <Btn
+        small
+        icon="refresh"
+        data-video-second-test={server}
+        onClick={() => void videoServer.test(server)}
+      >
+        {t('settings.connections.videoServer.testNamed', {
+          server: videoServerName(server),
+          defaultValue: 'Test {{server}}',
+        })}
+      </Btn>
+    </Row>
+  );
+}
+
+/** one server's connection. `second`: not the video server, so what it is for
+ *  is said over its fields (#3176) */
+function ServerFields({ server, second }: { server: MediaServer; second: boolean }) {
   const { t } = useTranslation();
   const { active, users, notes } = useVideoServer();
   return (
-    <div data-ui="" data-video-only="" data-video-server-fields="">
-      <div data-video-server-config="plex" hidden={active !== 'plex'}>
-        <SheetGroup
-          title={t('settings.connections.videoServer.connection', { defaultValue: 'Connection' })}
-        />
-        <SheetField
-          label={t('settings.connections.videoServer.plexUrlLabel', {
-            defaultValue: 'Plex server URL',
+    <div data-video-server-config={server} data-second={second ? '' : undefined}>
+      <SheetGroup
+        title={
+          second
+            ? t('settings.connections.videoServer.secondServer', {
+                server: videoServerName(server),
+                defaultValue: '{{server}} as well',
+              })
+            : t('settings.connections.videoServer.connection', { defaultValue: 'Connection' })
+        }
+      />
+      {second ? (
+        <FieldNote>
+          {t('settings.connections.videoServer.secondServerHint', {
+            server: videoServerName(server),
+            active: videoServerName(active),
+            defaultValue:
+              'Only if you use both. {{active}} stays your video server. Once {{server}} is connected, the page can keep the two in step: watched marks, new files, and your library when you switch.',
           })}
-          htmlFor="video-conn-plex-url"
-        >
-          <ConnInput field="plex-url" type="text" placeholder="http://localhost:32400" />
-        </SheetField>
-        <SheetField
-          label={t('settings.connections.videoServer.plexTokenLabel', {
-            defaultValue: 'Plex token',
-          })}
-          htmlFor="video-conn-plex-token"
-          help={<span data-video-conn-note="plex">{notes.plex}</span>}
-        >
-          <ConnInput field="plex-token" type="password" placeholder="X-Plex-Token" />
-        </SheetField>
-      </div>
-      <div data-video-server-config="jellyfin" hidden={active !== 'jellyfin'}>
-        <SheetGroup
-          title={t('settings.connections.videoServer.connection', { defaultValue: 'Connection' })}
-        />
-        <SheetField
-          label={t('settings.connections.videoServer.jellyfinUrlLabel', {
-            defaultValue: 'Jellyfin server URL',
-          })}
-          htmlFor="video-conn-jellyfin-url"
-        >
-          <ConnInput field="jellyfin-url" type="text" placeholder="http://localhost:8096" />
-        </SheetField>
-        <SheetField
-          label={t('settings.connections.videoServer.apiKey', { defaultValue: 'API key' })}
-          htmlFor="video-conn-jellyfin-key"
-          help={<span data-video-conn-note="jellyfin">{notes.jellyfin}</span>}
-        >
-          <ConnInput
-            field="jellyfin-key"
-            type="password"
-            placeholder={t('settings.connections.videoServer.jellyfinKeyPlaceholder', {
-              defaultValue: 'Jellyfin API Key',
+        </FieldNote>
+      ) : null}
+      {server === 'plex' ? (
+        <>
+          <SheetField
+            label={t('settings.connections.videoServer.plexUrlLabel', {
+              defaultValue: 'Plex server URL',
             })}
-          />
-        </SheetField>
-        <div data-video-jellyfin-user-wrap="" hidden={!users}>
-          <Row
-            label={t('settings.connections.videoServer.jellyfinUserLabel', {
-              defaultValue: 'Jellyfin user',
-            })}
-            htmlFor="video-jellyfin-user"
-            field
-            help={t('settings.connections.videoServer.jellyfinUserHelp', {
-              defaultValue:
-                'Whose libraries are scanned. The library lists follow this user: pick an admin to see everything.',
-            })}
+            htmlFor="video-conn-plex-url"
           >
-            <Select
-              id="video-jellyfin-user"
-              data-video-jellyfin-user=""
-              value={users?.selected ?? ''}
-              onChange={(event) => void videoServer.pickUser(event.target.value)}
+            <ConnInput field="plex-url" type="text" placeholder="http://localhost:32400" />
+          </SheetField>
+          <SheetField
+            label={t('settings.connections.videoServer.plexTokenLabel', {
+              defaultValue: 'Plex token',
+            })}
+            htmlFor="video-conn-plex-token"
+            help={<span data-video-conn-note="plex">{notes.plex}</span>}
+          >
+            <ConnInput field="plex-token" type="password" placeholder="X-Plex-Token" />
+          </SheetField>
+        </>
+      ) : (
+        <>
+          <SheetField
+            label={t('settings.connections.videoServer.jellyfinUrlLabel', {
+              defaultValue: 'Jellyfin server URL',
+            })}
+            htmlFor="video-conn-jellyfin-url"
+          >
+            <ConnInput field="jellyfin-url" type="text" placeholder="http://localhost:8096" />
+          </SheetField>
+          <SheetField
+            label={t('settings.connections.videoServer.apiKey', { defaultValue: 'API key' })}
+            htmlFor="video-conn-jellyfin-key"
+            help={<span data-video-conn-note="jellyfin">{notes.jellyfin}</span>}
+          >
+            <ConnInput
+              field="jellyfin-key"
+              type="password"
+              placeholder={t('settings.connections.videoServer.jellyfinKeyPlaceholder', {
+                defaultValue: 'Jellyfin API Key',
+              })}
+            />
+          </SheetField>
+          <div data-video-jellyfin-user-wrap="" hidden={!users}>
+            <Row
+              label={t('settings.connections.videoServer.jellyfinUserLabel', {
+                defaultValue: 'Jellyfin user',
+              })}
+              htmlFor="video-jellyfin-user"
+              field
+              help={
+                second
+                  ? t('settings.connections.videoServer.jellyfinUserHelpSecond', {
+                      defaultValue:
+                        'Whose watched marks are kept in step, and whose libraries are read.',
+                    })
+                  : t('settings.connections.videoServer.jellyfinUserHelp', {
+                      defaultValue:
+                        'Whose libraries are scanned. The library lists follow this user: pick an admin to see everything.',
+                    })
+              }
             >
-              <option value="">
-                {t('settings.connections.videoServer.selectUser', { defaultValue: 'Select User' })}
-              </option>
-              {users?.list.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name +
-                    (u.admin
-                      ? t('settings.connections.videoServer.adminSuffix', {
-                          defaultValue: ' (admin)',
-                        })
-                      : '')}
+              <Select
+                id="video-jellyfin-user"
+                data-video-jellyfin-user=""
+                value={users?.selected ?? ''}
+                onChange={(event) => void videoServer.pickUser(event.target.value)}
+              >
+                <option value="">
+                  {t('settings.connections.videoServer.selectUser', {
+                    defaultValue: 'Select User',
+                  })}
                 </option>
-              ))}
-            </Select>
-          </Row>
-        </div>
-      </div>
+                {users?.list.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name +
+                      (u.admin
+                        ? t('settings.connections.videoServer.adminSuffix', {
+                            defaultValue: ' (admin)',
+                          })
+                        : '')}
+                  </option>
+                ))}
+              </Select>
+            </Row>
+          </div>
+        </>
+      )}
+      {second ? <SecondTest server={server} /> : null}
+    </div>
+  );
+}
+
+/** the sheet's fields: the video server's own, then the other server's, so it
+ *  can be connected without switching to it first */
+export function VideoServerFields() {
+  const { active } = useVideoServer();
+  const order: MediaServer[] = active === 'jellyfin' ? ['jellyfin', 'plex'] : ['plex', 'jellyfin'];
+  return (
+    <div
+      data-ui=""
+      data-video-only=""
+      data-video-server-fields=""
+      hidden={!active || active === 'soulsync'}
+    >
+      {order.map((server) => (
+        <ServerFields key={server} server={server} second={server !== active} />
+      ))}
     </div>
   );
 }

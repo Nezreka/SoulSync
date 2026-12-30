@@ -124,8 +124,16 @@ describe('the video media server', () => {
     render(<VideoServerConnection />);
     await shown();
     expect(q('[data-video-server-toggle="jellyfin"]').getAttribute('aria-checked')).toBe('true');
-    expect(q<HTMLElement>('[data-video-server-config="plex"]').hidden).toBe(true);
-    expect(q<HTMLElement>('[data-video-server-config="jellyfin"]').hidden).toBe(false);
+    // its own fields first, the other server's under them
+    expect(
+      [...document.querySelectorAll('[data-video-server-config]')].map((d) => [
+        d.getAttribute('data-video-server-config'),
+        d.hasAttribute('data-second'),
+      ]),
+    ).toEqual([
+      ['jellyfin', false],
+      ['plex', true],
+    ]);
     expect(q('[data-video-conn="plex-token"]').value).toBe('tok');
     expect(q('[data-video-conn-note="plex"]').textContent).toBe(
       'Inherited from your music Plex connection. Change it to use a different server for video.',
@@ -380,6 +388,85 @@ describe('the video media server', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-testid="state"]')!.textContent).toBe('bad: refused'),
     );
+  });
+
+  it('the other server is connected and tested without switching to it (#3176)', async () => {
+    answers['GET /api/video/server'] = { server: 'plex' };
+    answers['GET /api/video/server-config'] = {
+      plex: { base_url: 'http://plex:32400', has_token: true, token: 'tok' },
+      jellyfin: { base_url: '', has_key: false },
+    };
+    answers['GET /api/video/server/links'] = { success: true, enabled: false, other: null };
+    answers['POST /api/video/server-config/test'] = { success: true, message: 'Connected to JF' };
+    render(<VideoServerConnection />);
+    await shown();
+    const second = q<HTMLElement>('[data-second]');
+    expect(second.getAttribute('data-video-server-config')).toBe('jellyfin');
+    expect(second.querySelector('h4')!.textContent).toBe('Jellyfin as well');
+    expect(second.textContent).toContain('Plex stays your video server');
+    // nothing is asked of a jellyfin that isn't set up
+    expect(calls.filter((c) => c.url === '/api/video/jellyfin/users')).toHaveLength(0);
+    for (const [name, value] of [
+      ['jellyfin-url', 'http://jf:8096'],
+      ['jellyfin-key', 'jk'],
+    ])
+      fireEvent.input(q(`[data-video-conn="${name}"]`), { target: { value } });
+    answers['GET /api/video/server-config'] = {
+      plex: { base_url: 'http://plex:32400', has_token: true, token: 'tok' },
+      jellyfin: { base_url: 'http://jf:8096', has_key: true, api_key: 'jk' },
+    };
+    answers['GET /api/video/server/links'] = {
+      success: true,
+      enabled: false,
+      other: 'jellyfin',
+      last: {},
+    };
+    calls = [];
+    fireEvent.click(q('[data-video-second-test="jellyfin"]'));
+    await waitFor(() => expect(second.textContent).toContain('Connected to JF'));
+    expect(posts('/api/video/server-config')).toEqual([
+      { jellyfin: { base_url: 'http://jf:8096', api_key: 'jk' } },
+    ]);
+    // its user can be picked, the two can be linked, and plex is still the one
+    await waitFor(() => expect(q('[data-video-links-switch]')).not.toBeNull());
+    await waitFor(() =>
+      expect(q<HTMLElement>('[data-video-jellyfin-user-wrap]').hidden).toBe(false),
+    );
+    expect(posts('/api/video/server')).toHaveLength(0);
+    expect(q('[data-video-server-toggle="plex"]').getAttribute('aria-checked')).toBe('true');
+    // the libraries listed are plex's: they are not read again for jellyfin
+    expect(calls.filter((c) => c.url === '/api/video/libraries')).toHaveLength(0);
+  });
+
+  it('a switch says what stays behind, and how to take it along (#3176)', async () => {
+    answers['POST /api/video/server'] = {
+      status: 'saved',
+      left: { server: 'jellyfin', movies: 1204, shows: 39 },
+    };
+    render(<VideoServerConnection />);
+    await shown();
+    expect(q('[data-video-left]')).toBeNull();
+    fireEvent.click(q('[data-video-server-toggle="plex"]'));
+    await waitFor(() => expect(q('[data-video-left="jellyfin"]')).not.toBeNull());
+    const said = q('[data-video-left]').textContent!;
+    expect(said).toContain('1,204 movies and 39 shows are filed under Jellyfin');
+    expect(said).toContain('switch on Keep Plex in step');
+    // linked: only what the new server doesn't have
+    answers['POST /api/video/server'] = {
+      moved: { movies: 1200, shows: 39 },
+      left: { server: 'plex', movies: 4, shows: 0 },
+    };
+    fireEvent.click(q('[data-video-server-toggle="jellyfin"]'));
+    await waitFor(() =>
+      expect(q('[data-video-left="plex"]')?.textContent).toContain(
+        "4 movies and 0 shows of Plex aren't on Jellyfin",
+      ),
+    );
+    // nothing stayed: nothing is said
+    answers['POST /api/video/server'] = { status: 'saved' };
+    fireEvent.click(q('[data-video-server-toggle="soulsync"]'));
+    await waitFor(() => expect(posts('/api/video/server')).toHaveLength(3));
+    expect(q('[data-video-left]')).toBeNull();
   });
 
   it('a user picked saves and reads its libraries', async () => {

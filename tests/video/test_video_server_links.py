@@ -687,3 +687,40 @@ def test_a_download_the_video_server_has_is_still_news_to_the_other(both, has):
         server_has_item=lambda _t, _i: True, linked_refresh=_default_linked_refresh)
     assert refreshed == [] and jelly.told == ([] if has else ["show"])
     assert any("Jellyfin looks for it too" in x for x in lines)
+
+
+# ── connecting the second one ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("read", [True, False])
+def test_a_second_connection_does_not_become_the_video_server(tmp_path, monkeypatch, read):
+    """#3176: jellyfin was the only one, so nobody ever picked it. plex connected as
+    well took over by itself, and the library looked empty"""
+    from flask import Flask
+    import api.video as videoapi
+    from core.settings import config_manager
+    from core.video import sources
+    monkeypatch.setattr(config_manager, "get_plex_config", lambda: {})
+    monkeypatch.setattr(config_manager, "get_jellyfin_config", lambda: {})
+    db = VideoDatabase(database_path=str(tmp_path / "second.db"))
+    monkeypatch.setattr(videoapi, "_video_db", db)
+    monkeypatch.setattr(sources, "_vdb", lambda _db=None: _db or db)
+    app = Flask(__name__)
+    app.register_blueprint(videoapi.create_video_blueprint(), url_prefix="/api/video")
+    c = app.test_client()
+    c.post("/api/video/server-config", json={"jellyfin": {"base_url": "http://jf", "api_key": "k"}})
+    assert sources.resolve_video_server(db) == "jellyfin" and not db.get_setting("video_server")
+    if read:
+        db.upsert_movie("jellyfin", _movie("j1", "Alien", tmdb=348))
+        # connected on the music side, nothing is saved here
+        db.set_setting("video_plex_url", "http://plex")
+        db.set_setting("video_plex_token", "t")
+    else:
+        c.post("/api/video/server-config", json={"plex": {"base_url": "http://plex", "token": "t"}})
+    assert sources.configured_video_servers(db) == ["plex", "jellyfin"]
+    assert sources.resolve_video_server(db) == "jellyfin"
+    # a pick still counts, and so does pointing the fields at the other server only
+    c.post("/api/video/server", json={"server": "plex"})
+    assert sources.resolve_video_server(db) == "plex"
+    db.set_setting("video_server", "")
+    c.post("/api/video/server-config", json={"jellyfin": {"base_url": "", "api_key": ""}})
+    assert sources.resolve_video_server(db) == "plex"

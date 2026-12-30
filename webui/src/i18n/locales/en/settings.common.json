@@ -1765,13 +1765,16 @@
         "errorServerAnswered": "the server answered {{status}}"
       },
       "videoServer": {
+        "connNotRead": "Couldn't read the saved connection. What is saved stays as it is, only a field you change is saved.",
         "connNoteAddSecret": "Add the {{secret}} to finish this connection.",
         "connNoteAddUrl": "Add the server URL to finish this connection.",
-        "connNotRead": "Couldn't read the saved connection. What is saved stays as it is, only a field you change is saved.",
         "connNoteCustom": "Custom video connection.",
         "connNoteInherited": "Inherited from your music {{server}} connection. Change it to use a different server for video.",
         "connNoteNotConnected": "Not connected: add a server URL and {{secret}}.",
         "connNoteUsingMusic": "Using your music {{server}} connection until this one has both a server URL and a {{secret}}.",
+        "leftBehind": "{{movies}} movies and {{shows}} shows are filed under {{server}} and don't show now. To take them along with everything set on them, pick {{server}} again, switch on Keep {{now}} in step, and pick {{now}} once it has been read.",
+        "leftKept": "{{movies}} movies and {{shows}} shows are filed under {{server}} and don't show now. They are kept: pick {{server}} again to see them.",
+        "leftNotThere": "{{movies}} movies and {{shows}} shows of {{server}} aren't on {{now}}, so they don't show now. They are kept: pick {{server}} again to see them.",
         "libAddedMovies_one": "Added · {{formatted}} movie",
         "libAddedMovies_other": "Added · {{formatted}} movies",
         "libAddedShows_one": "Added · {{formatted}} show",

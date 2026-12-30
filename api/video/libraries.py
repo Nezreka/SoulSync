@@ -418,6 +418,8 @@ def register_routes(bp):
                 return  # unchanged masked secret — keep what's stored
             db.set_setting(key, (val or "").strip())
 
+        from core.video.sources import configured_video_servers, resolve_video_server
+        was = resolve_video_server(db)
         plex = body.get("plex") or {}
         jelly = body.get("jellyfin") or {}
         if "base_url" in plex:
@@ -428,6 +430,11 @@ def register_routes(bp):
             put("video_jellyfin_url", jelly.get("base_url"))
         if "api_key" in jelly:
             put("video_jellyfin_key", jelly.get("api_key"))
+        if (not db.get_setting("video_server") and was in configured_video_servers(db)
+                and resolve_video_server(db) != was):
+            # nobody picked one, it was the only one: a second connection doesn't
+            # make itself the video server (#3176)
+            db.set_setting("video_server", was)
         return jsonify({"status": "saved"})
 
     @bp.route("/server-config/test", methods=["POST"])

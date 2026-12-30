@@ -184,6 +184,44 @@ export function linksWords(l: Links): string {
   });
 }
 
+/** titles that stayed filed under the server that was the video server before:
+ *  they don't show now. `linked`: the switch took along what is on both */
+export interface Left {
+  server: Server;
+  now: Server;
+  movies: number;
+  shows: number;
+  linked: boolean;
+}
+
+/** what a switch left behind, and how to take it along */
+export function leftWords(l: Left) {
+  const n = (v: number) => v.toLocaleString('en-US');
+  const words = {
+    movies: n(l.movies),
+    shows: n(l.shows),
+    server: NAME[l.server],
+    now: NAME[l.now],
+  };
+  if (l.linked)
+    return i18nT('settings.common.videoServer.leftNotThere', {
+      defaultValue:
+        "{{movies}} movies and {{shows}} shows of {{server}} aren't on {{now}}, so they don't show now. They are kept: pick {{server}} again to see them.",
+      ...words,
+    });
+  if (l.server === 'soulsync' || l.now === 'soulsync')
+    return i18nT('settings.common.videoServer.leftKept', {
+      defaultValue:
+        "{{movies}} movies and {{shows}} shows are filed under {{server}} and don't show now. They are kept: pick {{server}} again to see them.",
+      ...words,
+    });
+  return i18nT('settings.common.videoServer.leftBehind', {
+    defaultValue:
+      "{{movies}} movies and {{shows}} shows are filed under {{server}} and don't show now. To take them along with everything set on them, pick {{server}} again, switch on Keep {{now}} in step, and pick {{now}} once it has been read.",
+    ...words,
+  });
+}
+
 export interface User {
   id: string;
   name: string;
@@ -206,6 +244,8 @@ interface State {
   said: Partial<Record<Server, { tone: 'ok' | 'bad'; text: string }>>;
   /** libraries being read after they were switched on, by scanKey */
   scans: Record<string, LibScan>;
+  /** what the last switch of the video server left behind */
+  left: Left | null;
 }
 
 const NAME: Record<Server, string> = {
@@ -317,6 +357,7 @@ function createVideoServer() {
     links: null,
     said: {},
     scans: {},
+    left: null,
   };
   const listeners = new Set<() => void>();
   const set = (next: Partial<State>) => {
@@ -376,6 +417,9 @@ function createVideoServer() {
           jellyfin: connNote('jellyfin', !!j.base_url, !!j.has_key, !!j.inherited, usingMusic(j)),
         },
       });
+      // as the second server its user is picked here too (as the video server
+      // it was asked for with the pick)
+      if (state.active === 'plex' && ((j.base_url && j.has_key) || usingMusic(j))) void loadUsers();
     } catch {
       connNotRead();
     }
@@ -413,8 +457,9 @@ function createVideoServer() {
         i18nT('settings.common.videoServer.toastConnSaved', { defaultValue: 'Connection saved' }),
         'success',
       );
-    // the notes once the save has landed
+    // the notes once the save has landed, and whether there are two to link now
     await loadConn();
+    if (body) void loadLinks();
     return true;
   }
 
@@ -672,9 +717,12 @@ function createVideoServer() {
     /** pickServer: show its fields now, and make it the video server */
     pick: async (server: Server) => {
       const was = state.active;
-      set({ active: server });
+      set({ active: server, left: null });
       if (server === 'jellyfin') void loadUsers();
-      const error = await postSettings(SERVER_URL, { server });
+      const { error, data } = await sendSettings<{
+        moved?: unknown;
+        left?: { server: Server; movies: number; shows: number };
+      }>(SERVER_URL, { server });
       if (error !== null) {
         // the pick goes back: the server still uses the one it had (#2847)
         set({ active: was });
@@ -687,6 +735,7 @@ function createVideoServer() {
         );
         return;
       }
+      if (data?.left) set({ left: { ...data.left, now: server, linked: Boolean(data.moved) } });
       void loadLibs();
       void loadLinks();
       toast(
@@ -731,11 +780,10 @@ function createVideoServer() {
               }),
             'success',
           );
-          // its user and libraries
-          if (server === 'jellyfin') {
-            void loadUsers();
-            void loadLibs();
-          }
+          // its user and libraries, and whether there are two to link now
+          if (server === 'jellyfin') void loadUsers();
+          if (server === state.active) void loadLibs();
+          void loadLinks();
         } else {
           said(
             'bad',
@@ -824,6 +872,7 @@ function createVideoServer() {
         links: null,
         said: {},
         scans: {},
+        left: null,
       };
     },
   };

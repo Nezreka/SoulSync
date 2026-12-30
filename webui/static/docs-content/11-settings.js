@@ -235,6 +235,7 @@ Quality profiles are checked during downloads and auto-import. The Library evalu
 - **A growing wait.** A track that found nothing better is not asked for again for *Upgrade retry days* (default 7), then twice that, up to 90 days. A new file starts the count over.
 - **A short stay.** An upgrade search that found nothing in 12 hours leaves the Wishlist until its next turn.
 - **Only a better copy is downloaded.** A candidate whose quality is known and no better than your file is skipped, and so is the streaming source that just delivered that file, which can only deliver it again. Whatever does arrive is measured against the profile before it replaces anything.
+- **An album is fetched once to find out.** A Usenet or torrent release is usually a whole album, and its title often doesn't say how good it is. What it measured is remembered for 90 days, for the album's other songs and for reposts of about the same size.
 - **A file that cannot be measured is left alone**, since nothing can be shown to be better than it.
 
 **Enhance Quality** asks for chosen tracks right away, without the wait. The **Quality Profile Audit** repair job flags library files below their profile for review; the old Quality Upgrade Finder is retired.
