@@ -94,7 +94,7 @@ export const RELEASES: Release[] = [
       'Paste a setlist.fm show or tour and it becomes a playlist. Paste driving directions from Google Maps and get music by artists from the towns on the way, as long as the drive (#3114).',
       'The Endless ring draws a song that never ends as a circle, with every place it can jump to (#3114).',
       'MetaSync starts with one command from our Docker compose file (docker compose --profile metasync up -d), and the dashboard then offers to connect it.',
-      'Hear is getting ready: hold your phone up to a song and your own library says what it is. It opens with the next app and the next MetaSync (#3126).',
+      'Hear is getting ready: hold your phone up to a song and your own library says what it is. Like it or put it on your wishlist right there. It opens with the next app and the next MetaSync (#3126).',
       "The manager and the player share one sound: a film in the player stops the manager's music, and going back to SoulSync doesn't.",
       'On an iPhone music goes on with the screen locked, with previous and next on the lock screen, thanks to @edy80 (#3071).',
       'Films and shows start in your language, English until you pick another one, with subtitles when you need them. A track you pick is kept for that film or show on every device.',

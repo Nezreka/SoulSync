@@ -105,6 +105,7 @@ class Session:
                  extract: Optional[Callable[[np.ndarray], tuple]] = None,
                  heard: Optional[Callable[[np.ndarray], bool]] = None,
                  in_library: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
+                 standing: Optional[Callable[[Dict[str, Any]], Dict[str, bool]]] = None,
                  now: float = 0.0, profile_id: int = 0):
         self.id = session_id
         self.profile_id = int(profile_id)
@@ -117,6 +118,7 @@ class Session:
         self._hearable = False
         self._nobody_there = False
         self._in_library = in_library
+        self._standing = standing
         self.created_at = now or time.time()
         self.expires_at = self.created_at + SESSION_TTL_S
         self.state = STATE_LISTENING
@@ -220,6 +222,8 @@ class Session:
         result.pop("track_id", None)
         result["in_library"] = bool(found)
         result.update(found or {})
+        # liked or wished for already: what the buttons under it start as
+        result.update(self._standing(result) if self._standing is not None else {})
         self.result = result
         self.state = STATE_MATCHED
 

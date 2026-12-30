@@ -64,6 +64,7 @@ _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 ASKS = frozenset({
     ("POST", "/api/video/requests"),
     ("POST", "/api/player/music/request-track"),
+    ("POST", "/api/hear/wishlist"),
 })
 # device routes that look like asking but aren't: offline wishes put
 # things you can already play on your own device
