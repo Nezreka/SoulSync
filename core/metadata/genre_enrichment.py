@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 
 from core.genre_filter import DEFAULT_GENRES, _normalize_for_match
 from core.metadata.cache import MetadataCache
@@ -60,7 +60,7 @@ def translate_genre(raw: str, whitelist: list[str], cache=None, run_cache=None) 
         scored = []
         for candidate in whitelist:
             cn = _normalize_for_match(candidate)
-            char = SequenceMatcher(None, normalized, cn).ratio()
+            char = sequence_ratio(normalized, cn)
             ct = set(cn.split())
             overlap = len(tokens & ct) / max(1, len(tokens | ct))
             score = .7 * char + .3 * overlap

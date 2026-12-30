@@ -31,7 +31,7 @@ this module only scores.
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.matching.recording_length import SAME_RECORDING_MS
@@ -111,7 +111,7 @@ def _title_fit(
     matched = 0
     for ft in f_titles:
         if ft in r_set or any(
-            SequenceMatcher(None, ft, rt).ratio() >= _TITLE_FUZZY_THRESHOLD
+            sequence_ratio(ft, rt) >= _TITLE_FUZZY_THRESHOLD
             for rt in r_titles
         ):
             matched += 1

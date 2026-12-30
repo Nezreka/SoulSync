@@ -21,7 +21,6 @@ sheet must never receive Flask's HTML error page.
 from __future__ import annotations
 
 import asyncio
-import difflib
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +31,7 @@ from typing import Any
 from flask import Blueprint, jsonify, request
 from werkzeug.exceptions import HTTPException
 
+from core.acceleration import ratio as sequence_ratio
 from core.permissions import requires
 from utils.logging_config import get_logger
 
@@ -303,15 +303,15 @@ def _best_row(ident, rows):
 
     best, best_score = None, 0.0
     for row in rows or []:
-        title_ratio = difflib.SequenceMatcher(None, want_title, normalize_key(row.get("name") or "")).ratio()
+        title_ratio = sequence_ratio(want_title, normalize_key(row.get("name") or ""))
         score = title_ratio
         if want_artist:
-            score += 0.5 * difflib.SequenceMatcher(None, want_artist, normalize_key(row.get("artist") or "")).ratio()
+            score += 0.5 * sequence_ratio(want_artist, normalize_key(row.get("artist") or ""))
         if score > best_score:
             best, best_score = row, score
     if best is None:
         return None
-    if difflib.SequenceMatcher(None, want_title, normalize_key(best.get("name") or "")).ratio() < MIN_TITLE_RATIO:
+    if sequence_ratio(want_title, normalize_key(best.get("name") or "")) < MIN_TITLE_RATIO:
         return None
     return best
 

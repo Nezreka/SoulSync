@@ -28,7 +28,7 @@ The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Iterable, List
 
 NAME, LISTED, CLOSE, STRANGER = "name", "listed", "close", ""
@@ -103,7 +103,7 @@ def _is_close(name: Any, other: Any) -> bool:
     if _is_part_of(name, other) or _is_part_of(other, name):
         return True
     a, b = "".join(_words(name)), "".join(_words(other))
-    return bool(a and b) and SequenceMatcher(None, a, b).ratio() >= _ALIKE
+    return bool(a and b) and sequence_ratio(a, b) >= _ALIKE
 
 
 def one_word_of(name: Any, whole: Any) -> bool:

@@ -1,7 +1,7 @@
 import json
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from types import SimpleNamespace
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
@@ -734,7 +734,7 @@ class iTunesWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return 1.0 if raw_q and raw_q == raw_r else 0.0
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity
 

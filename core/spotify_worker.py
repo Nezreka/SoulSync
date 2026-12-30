@@ -1,7 +1,7 @@
 import json
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from types import SimpleNamespace
 from typing import Optional, Dict, Any, List
 from datetime import datetime, date, timedelta
@@ -975,7 +975,7 @@ class SpotifyWorker:
             raw_query = (query_name or '').strip().lower()
             raw_result = (result_name or '').strip().lower()
             return 1.0 if raw_query and raw_query == raw_result else 0.0
-        return SequenceMatcher(None, norm_query, norm_result).ratio()
+        return sequence_ratio(norm_query, norm_result)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         similarity = self._name_similarity(query_name, result_name)

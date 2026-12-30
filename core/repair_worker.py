@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -463,7 +463,7 @@ def _album_fill_artist_names_match_direct(expected_artist: str, candidate_artist
 
     if not expected_norm or not candidate_norm:
         return False
-    return expected_norm == candidate_norm or SequenceMatcher(None, expected_norm, candidate_norm).ratio() >= 0.82
+    return expected_norm == candidate_norm or sequence_ratio(expected_norm, candidate_norm) >= 0.82
 
 
 def _album_fill_target_artist_allows_track(album_artist: str, track_artists: List[str]) -> bool:

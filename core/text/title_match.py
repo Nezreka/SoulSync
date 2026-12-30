@@ -27,6 +27,7 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from typing import Generic, TypeVar
 
+from core import acceleration
 from core.acceleration import ratio as _ratio
 
 T = TypeVar("T")
@@ -814,6 +815,8 @@ def bounded_ratio(threshold: float, matchers: dict | None = None) -> Callable[[s
         # every character of ``right`` and is most of the cost)
         if not total or 2.0 * min(len(left), len(right)) / total < threshold:
             return 1.0 if not total else 0.0
+        if acceleration.native is not None and total < 200:
+            return _ratio(left, right)
         sm = matchers.get(right)
         if sm is None:
             sm = matchers[right] = SequenceMatcher(None, right, right)

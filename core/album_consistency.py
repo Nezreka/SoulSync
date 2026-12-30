@@ -7,7 +7,7 @@ import os
 import re
 import threading
 from collections import Counter
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Dict, List, Optional
 
 from mutagen import File as MutagenFile
@@ -433,7 +433,7 @@ def _match_files_to_tracklist(file_infos, release):
             mb_title = _normalize_title(recording.get('title', ''))
             if not mb_title:
                 continue
-            score = SequenceMatcher(None, norm_title, mb_title).ratio()
+            score = sequence_ratio(norm_title, mb_title)
             if score > best_score:
                 best_score = score
                 best_entry = mb_track
