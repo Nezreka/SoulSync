@@ -64,7 +64,12 @@ function FollowedPlaylistPage() {
   const queue = followedItems(follow, songs);
   const total = songs.reduce((n, x) => n + x.duration_ms, 0);
   const away = songs.length - queue.length;
-  const cover = { name: follow.name, image_url: null, cover_tiles: [], liked: false };
+  const cover = {
+    name: follow.name,
+    image_url: follow.cover ?? null,
+    cover_tiles: [],
+    liked: false,
+  };
 
   // the queue has the songs that play, in the same order
   const items = queue.values();

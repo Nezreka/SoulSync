@@ -277,6 +277,7 @@ OPTED_IN = {
     "playlist_follows.follow_songs": A.PLAYBACK,
     "playlist_follows.follow_song": A.PLAYBACK,
     "playlist_follows.follow_sound": A.PLAYBACK,
+    "playlist_follows.cover": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,

@@ -32,6 +32,8 @@ export interface PlaylistFollow {
   /** how the last look at it went */
   state: FollowState;
   track_count: number;
+  /** its picture, from the other server */
+  cover?: string | null;
   /** seconds since 1970 */
   last_synced_at: number | null;
   created_at: number;
@@ -47,6 +49,8 @@ export interface FollowPreview {
   origin_fingerprint: string | null;
   /** the follow there already is */
   following: number | null;
+  /** its picture, from the other server */
+  cover?: string | null;
   /** may this profile follow it: one that plays is for who may play songs from elsewhere */
   allowed: boolean;
 }
@@ -113,6 +117,17 @@ export const createFollow = async (url: string, claim: boolean, fromCatalog = fa
       }),
     )
   ).follow;
+
+/** its songs as a playlist of your own, once. nothing is followed */
+export const copyPlaylist = async (url: string, fromCatalog = false) =>
+  (
+    await readJson<{ playlist: { id: number; name: string; track_count: number } }>(
+      apiClient.post('playlist-follows/copy', {
+        json: { url, ...(fromCatalog ? { from_catalog: true } : {}) },
+        timeout: 60_000,
+      }),
+    )
+  ).playlist;
 
 /** read it again now. ``problem``: why it couldn't be */
 export const syncFollow = (id: number) =>

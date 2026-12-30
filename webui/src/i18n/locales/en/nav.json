@@ -53,6 +53,9 @@
       "settings": {
         "title": "Settings"
       },
+      "social": {
+        "title": "Social"
+      },
       "tools": {
         "title": "Tools"
       },
@@ -121,6 +124,9 @@
       "taglineVideo": "Movies, TV & YouTube",
       "video": "Video"
     },
+    "social": {
+      "title": "Social"
+    },
     "stats": {
       "title": "Stats"
     },
@@ -169,6 +175,9 @@
       },
       "settings": {
         "title": "Settings"
+      },
+      "social": {
+        "title": "Social"
       },
       "tools": {
         "title": "Tools"

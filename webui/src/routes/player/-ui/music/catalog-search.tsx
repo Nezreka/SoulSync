@@ -1,27 +1,26 @@
 /**
- * the catalog tab: playlists other SoulSync servers have published to
- * the MetaSync catalog. everything shown is another server's say-so,
- * rendered as plain text. following one is the ordinary follow flow on
- * its share link, and a catalog follow never claims the link: the
- * entry's mode is the publisher's say-so, not consent to claim.
- * claiming stays in Add by link, where a person chooses it.
+ * the catalog: playlists other SoulSync servers have published to the MetaSync
+ * network. it opens on the newest ones. search by name, band or mood, pick a
+ * genre or somebody's own tag, or put the ones closest to your library first.
+ * the cards and the window they open are catalog-cards.tsx.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 
-import { durationWords, searchCatalog, type CatalogEntry } from '../../-lib/playlist-catalog';
-import { createFollow } from '../../-lib/playlist-follows';
-import { songCount } from '../../-lib/playlists';
-import { Empty } from '../kit';
-import { notify, notifyError } from '../notice';
-import f from './catalog-search.module.css';
+import { CATALOG_PAGE, searchCatalog, type CatalogEntry } from '../../-lib/playlist-catalog';
+import { SearchIcon, XIcon } from '../icons';
+import { Empty, styles as k } from '../kit';
+import { CatalogCards } from './catalog-cards';
+import f from './catalog.module.css';
 
 /** one browse filter at a time: a genre, or one of a maker's own tags */
-export interface CatalogFilter {
+interface CatalogFilter {
   kind: 'genre' | 'tag';
   value: string;
 }
+
+type Order = 'newest' | 'fits';
 
 /** one server's Rock is another's rock, and the catalog matches both */
 const same = (a: CatalogFilter | null, b: CatalogFilter) =>
@@ -32,248 +31,186 @@ const chipsOf = (entry: CatalogEntry): CatalogFilter[] => [
   ...(entry.user_tags ?? []).map((value) => ({ kind: 'tag' as const, value })),
 ];
 
-function TagChips({
-  entry,
-  filter,
-  onPick,
-}: {
-  entry: CatalogEntry;
-  filter: CatalogFilter | null;
-  onPick: (next: CatalogFilter) => void;
-}) {
-  const chips = chipsOf(entry);
-  if (!chips.length) return null;
-  return (
-    <div className={f.tags}>
-      {chips.map((chip) => {
-        const on = same(filter, chip);
-        return (
-          <button
-            key={`${chip.kind}:${chip.value}`}
-            type="button"
-            className={f.tag}
-            data-on={on ? 'true' : undefined}
-            aria-pressed={on}
-            onClick={() => onPick(chip)}
-            data-nav
-          >
-            {chip.value}
-          </button>
-        );
-      })}
-    </div>
-  );
+const fit = (x: CatalogEntry) => (x.artists ? (x.artists_here ?? 0) / x.artists : 0);
+
+/** the most common first, so what's on show doesn't reorder the row by chance */
+function browseRow(entries: CatalogEntry[], filter: CatalogFilter | null): CatalogFilter[] {
+  const seen: { chip: CatalogFilter; n: number }[] = [];
+  for (const entry of entries)
+    for (const chip of chipsOf(entry)) {
+      const known = seen.find((x) => same(x.chip, chip));
+      if (known) known.n += 1;
+      else seen.push({ chip, n: 1 });
+    }
+  const row = seen.sort((a, b) => b.n - a.n).slice(0, 24);
+  // the active one stays, when the results under it no longer carry it (or there are none)
+  if (filter && !row.some((x) => same(filter, x.chip))) return [filter, ...row.map((x) => x.chip)];
+  return row.map((x) => x.chip);
 }
 
-/** a published playlist: what's on it, and following it */
-export function EntryRow({
-  entry,
-  filter = null,
-  onPick,
-}: {
-  entry: CatalogEntry;
-  filter?: CatalogFilter | null;
-  /** a genre or tag was picked to search by; without it they aren't shown */
-  onPick?: (next: CatalogFilter) => void;
-}) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const follow = useMutation({
-    mutationFn: () => createFollow(entry.share_url, false, true),
-    onSuccess: async () => {
-      notify(`Following ${entry.name}.`);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['player', 'playlist-follows'] }),
-        queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] }),
-        queryClient.invalidateQueries({ queryKey: ['player', 'playlist-catalog'] }),
-        queryClient.invalidateQueries({ queryKey: ['player', 'social', 'view'] }),
-      ]);
-    },
-    onError: notifyError("Couldn't follow that playlist"),
-  });
-  const when = entry.updated_at ?? entry.published_at;
-  return (
-    <div className={f.row}>
-      <div className={f.head}>
-        <span className={f.name}>{entry.name}</span>
-        <span className={f.about}>
-          {entry.owner_name ? `${entry.owner_name} · ` : ''}
-          {entry.server_name ? `${entry.server_name} · ` : ''}
-          {entry.mode === 'stream' ? 'plays from their server' : 'list only'} ·{' '}
-          {songCount(entry.track_count)}
-          {when
-            ? ` · updated ${new Date(when * 1000).toLocaleDateString(undefined, {
-                month: 'short',
-                day: 'numeric',
-                year: 'numeric',
-              })}`
-            : ''}
-        </span>
-        <span className={f.actions}>
-          {entry.tracks.length ? (
-            <button type="button" className={f.act} onClick={() => setOpen((o) => !o)} data-nav>
-              {open ? 'Hide songs' : 'Show songs'}
-            </button>
-          ) : null}
-          {entry.from_here ? (
-            <span className={f.state}>From this server</span>
-          ) : entry.already_followed ? (
-            <span className={f.state}>Following</span>
-          ) : (
-            <button
-              type="button"
-              className={f.act}
-              disabled={follow.isPending}
-              onClick={() => follow.mutate()}
-              data-nav
-            >
-              {follow.isPending ? 'Following…' : 'Follow'}
-            </button>
-          )}
-        </span>
-      </div>
-      {entry.description ? <p className={f.desc}>{entry.description}</p> : null}
-      {onPick ? <TagChips entry={entry} filter={filter} onPick={onPick} /> : null}
-      {open ? (
-        <div className={f.tracks}>
-          {entry.tracks.map((t, i) => (
-            <div key={i} className={f.track}>
-              <span className={f.trackText}>
-                <span className={f.trackTitle}>{t.title}</span>
-                <span className={f.trackSub}>
-                  {t.artist}
-                  {t.album ? ` · ${t.album}` : ''}
-                </span>
-              </span>
-              {t.duration_ms ? <span className={f.dur}>{durationWords(t.duration_ms)}</span> : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/** the catalog tab of the playlists page: search, then follow */
 export function CatalogSearch() {
   const [text, setText] = useState('');
   const [asked, setAsked] = useState('');
   const [filter, setFilter] = useState<CatalogFilter | null>(null);
-  const found = useQuery({
+  const [order, setOrder] = useState<Order>('newest');
+  const found = useInfiniteQuery({
     queryKey: ['player', 'playlist-catalog', asked, filter?.kind ?? '', filter?.value ?? ''],
-    queryFn: () =>
+    queryFn: ({ pageParam }) =>
       searchCatalog(
         asked,
         filter?.kind === 'genre' ? filter.value : '',
         filter?.kind === 'tag' ? filter.value : '',
+        pageParam,
       ),
-    enabled: asked !== '',
-    // a tap on a genre keeps the list up till the shorter one is here
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.more ? pages.length * CATALOG_PAGE : undefined),
+    // a tap on a genre keeps the covers up till the shorter list is here
     placeholderData: (before, query) => (query?.queryKey[2] === asked ? before : undefined),
+    staleTime: 60_000,
   });
+  const first = found.data?.pages[0];
+  const entries = useMemo(() => {
+    // the newest move down when something is published between two pages
+    const out = new Map<string, CatalogEntry>();
+    for (const page of found.data?.pages ?? [])
+      for (const x of page.results) if (!out.has(x.key)) out.set(x.key, x);
+    return [...out.values()];
+  }, [found.data]);
+  const shown = useMemo(
+    () => (order === 'fits' ? [...entries].sort((a, b) => fit(b) - fit(a)) : entries),
+    [entries, order],
+  );
+  const row = browseRow(entries, filter);
   const pick = (next: CatalogFilter) => setFilter((cur) => (same(cur, next) ? null : next));
-  // the genres and tags on show, plus the active filter when the results
-  // under it no longer carry it (or there are none)
-  const browse: CatalogFilter[] = [];
-  for (const entry of found.data?.results ?? [])
-    for (const chip of chipsOf(entry)) if (!browse.some((b) => same(b, chip))) browse.push(chip);
-  if (filter && !browse.some((b) => same(b, filter))) browse.push(filter);
+  const clear = () => {
+    setText('');
+    setAsked('');
+    setFilter(null);
+  };
+  const up = !!first?.configured && !first.error;
+
   return (
-    <div>
-      <form
-        className={f.search}
-        onSubmit={(e) => {
-          e.preventDefault();
-          setFilter(null);
-          setAsked(text.trim());
-        }}
-      >
-        <label className={f.field}>
-          Search the catalog
+    <div className={f.catalog}>
+      <div className={f.bar}>
+        <form
+          className={f.search}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter(null);
+            setAsked(text.trim());
+          }}
+        >
+          <SearchIcon />
           <input
-            className={f.input}
             type="search"
+            enterKeyHint="search"
             value={text}
-            placeholder="A playlist name, a band, a mood"
+            placeholder="Search by name, band or mood"
             aria-label="Search the catalog"
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              // emptied is asking for the newest again
+              if (!e.target.value) clear();
+            }}
           />
-        </label>
-        <button type="submit" className={f.act} disabled={!text.trim()} data-nav>
-          Search
-        </button>
-      </form>
-      {asked === '' ? (
-        <Empty title="Playlists other servers share">
-          Search the MetaSync catalog for a playlist someone else has published, and follow it from
-          here.
-        </Empty>
-      ) : found.isLoading ? (
-        <div style={{ height: '30vh' }} aria-busy="true" />
+          {text ? (
+            <button type="button" className={f.clear} aria-label="Clear" onClick={clear} data-nav>
+              <XIcon />
+            </button>
+          ) : null}
+          <button type="submit" className={f.go} disabled={!text.trim()} data-nav>
+            Search
+          </button>
+        </form>
+        {up && entries.length > 1 ? (
+          <div className={f.order} role="group" aria-label="Order">
+            {(
+              [
+                ['newest', 'Newest'],
+                ['fits', 'Fits your library'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={f.tag}
+                aria-pressed={order === id}
+                onClick={() => setOrder(id)}
+                data-nav
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {found.isLoading ? (
+        <div className={f.grid} aria-busy="true">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className={`${k.skeleton} ${f.waiting}`} />
+          ))}
+        </div>
       ) : found.isError ? (
-        <Empty title="Couldn't search the catalog">Try again in a moment.</Empty>
-      ) : found.data && !found.data.configured ? (
+        <Empty title="Couldn't open the catalog">Try again in a moment.</Empty>
+      ) : first && !first.configured ? (
         <Empty title="MetaSync isn't set up yet">
           The catalog comes through MetaSync. An admin can connect it in Settings, under
           Connections, MetaSync.
         </Empty>
-      ) : found.data?.error === 'no_catalog' ? (
+      ) : first?.error === 'no_catalog' ? (
         <Empty title="Your MetaSync doesn't have the catalog yet">
           It comes with a newer version of MetaSync. An admin can update it.
         </Empty>
-      ) : found.data?.error ? (
+      ) : first?.error ? (
         <Empty title="Couldn't reach the catalog">
           The MetaSync node didn't answer, so nothing could be searched. Try again in a moment.
         </Empty>
       ) : (
         <>
-          {browse.length ? (
-            <div className={f.chips}>
-              {filter ? (
-                <button type="button" className={f.tag} onClick={() => setFilter(null)} data-nav>
-                  {filter.kind === 'genre' ? 'All genres' : 'All tags'}
+          {row.length ? (
+            <div className={f.tags}>
+              {row.map((chip) => (
+                <button
+                  key={`${chip.kind}:${chip.value}`}
+                  type="button"
+                  className={f.tag}
+                  aria-pressed={same(filter, chip)}
+                  onClick={() => pick(chip)}
+                  data-nav
+                >
+                  {chip.value}
                 </button>
-              ) : null}
-              {browse.map((chip) => {
-                const on = same(filter, chip);
-                return (
-                  <button
-                    key={`${chip.kind}:${chip.value}`}
-                    type="button"
-                    className={f.tag}
-                    data-on={on ? 'true' : undefined}
-                    aria-pressed={on}
-                    onClick={() => pick(chip)}
-                    data-nav
-                  >
-                    {chip.value}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-          {!found.data?.results.length ? (
-            filter ? (
-              <Empty title="Nothing in the catalog matches that">
-                {filter.kind === 'genre'
-                  ? `No playlist here is tagged with the ${filter.value} genre. Pick another genre, or clear the filter.`
-                  : `No playlist here carries the ${filter.value} tag. Pick another tag, or clear the filter.`}
-              </Empty>
-            ) : (
-              <Empty title="Nothing in the catalog by that name">Try part of its name.</Empty>
-            )
-          ) : (
-            <div className={f.list}>
-              {found.data.results.map((entry) => (
-                <EntryRow
-                  key={`${entry.publisher_fingerprint}:${entry.entry_key}:${entry.share_url}`}
-                  entry={entry}
-                  filter={filter}
-                  onPick={pick}
-                />
               ))}
             </div>
+          ) : null}
+          {shown.length ? (
+            <CatalogCards entries={shown} />
+          ) : filter ? (
+            <Empty title="Nothing in the catalog matches that">
+              {filter.kind === 'genre'
+                ? `No playlist here is tagged with the ${filter.value} genre. Pick another genre, or clear the filter.`
+                : `No playlist here carries the ${filter.value} tag. Pick another tag, or clear the filter.`}
+            </Empty>
+          ) : asked ? (
+            <Empty title="Nothing in the catalog by that name">Try part of its name.</Empty>
+          ) : (
+            <Empty title="Nobody has published a playlist yet">
+              Be the first: open a playlist of yours, pick Share a link, and switch on the public
+              catalog.
+            </Empty>
           )}
+          {found.hasNextPage ? (
+            <button
+              type="button"
+              className={`${k.btn} ${f.more}`}
+              disabled={found.isFetchingNextPage}
+              onClick={() => void found.fetchNextPage()}
+              data-nav
+            >
+              {found.isFetchingNextPage ? 'Loading…' : 'Show more'}
+            </button>
+          ) : null}
         </>
       )}
     </div>

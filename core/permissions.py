@@ -783,7 +783,9 @@ PAGE_OWNER: Dict[str, str] = {pg: r.id for r in PAGE_ROWS for pg in r.pages}
 UNGATED_PAGES = frozenset({"help", "issues", "settings", "artist-detail", "label-detail", "requests",
                            "video-help", "video-issues", "video-requests", "video-settings",
                            "video-import", "video-automations", "games-import", "games-settings",
-                           "games-automations"})
+                           "games-automations",
+                           # goes with music access: friends, the catalog, shared playlists
+                           "social", "video-social", "games-social"})
 # old rows still carry retired page ids (webui/static/profile-nav.js ALIASES)
 PAGE_ALIASES = {"downloads": "search", "artists": "search", "library-v2": "library"}
 

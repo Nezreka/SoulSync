@@ -369,7 +369,8 @@ body[data-side="video"][data-video-page="video-automations"]:not(.vauto-building
    one page for the whole app (Soulseek rooms and PMs are side-neutral), the
    React /chat page on ?media=video since its handover */
 body[data-side="video"][data-video-page="video-settings"] #webui-react-root,
-body[data-side="video"][data-video-page="video-chat"] #webui-react-root {
+body[data-side="video"][data-video-page="video-chat"] #webui-react-root,
+body[data-side="video"][data-video-page="video-social"] #webui-react-root {
     display: block !important;
 }
 body[data-side="video"][data-video-page="video-downloads"] #video-page-host,
@@ -379,7 +380,8 @@ body[data-side="video"][data-video-page="video-calendar"] #video-page-host,
 body[data-side="video"][data-video-page="video-dashboard"] #video-page-host,
 body[data-side="video"][data-video-page="video-automations"]:not(.vauto-building) #video-page-host,
 body[data-side="video"][data-video-page="video-settings"] #video-page-host,
-body[data-side="video"][data-video-page="video-chat"] #video-page-host {
+body[data-side="video"][data-video-page="video-chat"] #video-page-host,
+body[data-side="video"][data-video-page="video-social"] #video-page-host {
     display: none !important;
 }
 /* Video-only additions inside the shared settings page (e.g. the Movies/TV

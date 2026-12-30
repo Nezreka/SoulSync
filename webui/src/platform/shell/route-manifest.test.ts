@@ -88,6 +88,7 @@ describe('shellRouteManifest', () => {
       'issues',
       'requests',
       'chat',
+      'social',
       'podcasts',
       'audiobooks',
       'sample-studio',

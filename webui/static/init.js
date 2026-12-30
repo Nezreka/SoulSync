@@ -759,6 +759,11 @@ function isPageAllowed(pageId) {
     if (currentProfile.id === 1) return true;
     const normalizedPageId = normalizeProfilePageId(pageId);
     if (normalizedPageId === 'help' || normalizedPageId === 'issues') return true;
+    // friends and shared playlists: profile-nav.js holds the rule
+    if (/^(video-|games-)?social$/.test(normalizedPageId)) {
+        const nav = window.SoulSyncProfileNav;
+        return !nav || !nav.navButtonVisible || nav.navButtonVisible(currentProfile, 'social', false);
+    }
     // the player app gates each section by its own media access
     if (normalizedPageId === 'player') return true;
     // the games section is its own side, like the player: it is not one
@@ -2221,6 +2226,8 @@ const SHARED_VIDEO_VIEWS = {
     automations: { media: ['video'], videoPage: 'video-automations', adminOnly: true },
     // /chat?media=video is the one chat page, opened from the video side
     chat: { media: ['video'], videoPage: 'video-chat' },
+    // /social?media=video, the same for friends and shared playlists
+    social: { media: ['video'], videoPage: 'video-social' },
 };
 
 function isPageAccessAllowed(pageId, search) {
@@ -4768,7 +4775,7 @@ const _DEEPLINK_VALID_PAGES = new Set([
     // miss and unreliable to depend on.
     'library', 'library-v2', 'import', 'settings', 'help', 'issues', 'stats', 'watchlist',
     'wishlist', 'active-downloads', 'artist-detail', 'playlist-explorer',
-    'hydrabase', 'tools', 'chat', 'podcasts', 'audiobooks', 'requests',
+    'hydrabase', 'tools', 'chat', 'social', 'podcasts', 'audiobooks', 'requests',
     'sample-studio', 'calendar'
 ]);
 

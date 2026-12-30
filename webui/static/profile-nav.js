@@ -88,6 +88,15 @@
         return (s === 'video' || s === 'both') ? s : 'music';
     }
 
+    /** friends, the catalog and your links are about music, whichever side
+     *  they're opened from: they go with it, and each part of the page asks
+     *  for its own right */
+    function socialVisible(profile) {
+        if (!profile || profile.is_admin || isRoot(profile)) return true;
+        var p = livePerms(profile);
+        return p ? p.on('music.access') : allowedSides(profile) !== 'video';
+    }
+
     function gamesAllowed(profile) {
         if (!profile || profile.is_admin || isRoot(profile)) return true;
         var p = livePerms(profile);
@@ -100,6 +109,7 @@
      *  is the real gate, this only keeps the nav honest. */
     function navButtonVisible(profile, pageId, video) {
         if (!profile) return true;
+        if (/^(video-|games-)?social$/.test(pageId)) return socialVisible(profile);
         if (video === 'games') {
             if (GAMES_ADMIN_ONLY.indexOf(pageId) > -1) return !!profile.is_admin;
             if (isRoot(profile) || profile.is_admin) return true;
@@ -232,7 +242,7 @@
     // MUSIC_PAGES in core/ui_features.py
     var MUSIC_PAGES = ['dashboard', 'search', 'discover', 'charts', 'news', 'shows', 'releases', 'sync',
         'playlist-explorer', 'library', 'artist-detail', 'label-detail', 'import', 'stats',
-        'sample-studio', 'hydrabase'];
+        'sample-studio', 'hydrabase', 'social', 'video-social', 'games-social'];
 
     /** not a preference like the rest of the hidden pages: nothing lands here */
     function pageGone(pageId) {

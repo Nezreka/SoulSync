@@ -95,6 +95,9 @@ FEATURES: List[Dict[str, Any]] = [
     {"id": "chat", "label": "Chat & Arcade",
      "desc": "Talk with other SoulSync users and play games.",
      "group": "more", "pages": ["chat", "video-chat"]},
+    {"id": "social", "label": "Social",
+     "desc": "Friends on other servers, the public playlist catalog and your shared links.",
+     "group": "more", "pages": ["social", "video-social", "games-social"]},
     {"id": "games", "label": "Games",
      "desc": "The whole games side: retro library, wishlist, downloads and server-hosted play.",
      "group": "more", "pages": [
@@ -986,7 +989,7 @@ def background_state(db, asking: Optional[int] = None) -> Dict[str, Dict[str, An
 # or audiobooks: watchlist, wishlist, downloads, requests and the like
 MUSIC_PAGES = ("dashboard", "search", "discover", "charts", "news", "shows", "releases", "sync",
                "playlist-explorer", "library", "artist-detail", "label-detail", "import", "stats",
-               "sample-studio", "hydrabase")
+               "sample-studio", "hydrabase", "social", "video-social", "games-social")
 
 
 def audio_menu(off: Iterable[str], offered: Iterable[str]) -> bool:
