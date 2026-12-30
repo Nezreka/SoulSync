@@ -311,6 +311,8 @@ Browse discovery pool content by **decade** — a **Decades** shelf of mix cards
             title: 'Artist Map & Artist Web',
             lede: 'Your library as a map of who sounds like whom, in six views.',
             body: `
+![The cards for the Artist Map and the Artist Web on Discover](disc-artist-map.jpg)
+
 The cards under **Artist Map** and **Artist Web** on the Discover page open one full-screen map. Every circle is an artist, the bigger the better known, and a ring marks who's on your Watchlist. Switch between the views at the top:
 
 - **Taste Map**: your library by genre. Artists who sound alike stand close together
@@ -320,7 +322,7 @@ The cards under **Artist Map** and **Artist Web** on the Discover page open one 
 - **Genres**: everybody SoulSync knows who plays one genre, in your library or not
 - **Explorer**: one artist in the middle, who sounds like them around, and who those lead on to
 
-![The cards for the Artist Map and the Artist Web on Discover](disc-artist-map.jpg)
+![An artist picked on the Communities map, with who they sound like (made-up artists)](disc-artist-map-open.jpg)
 
 **Click an artist** for their songs in your library, who's closest to them and who else sounds like them. From there you can watch them, start their radio, hear a preview, open their page, or make them the middle of the Explorer. A right-click (hold on a phone) has the same in a menu. **Connect to…** shows who lies between two artists.
 
