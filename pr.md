@@ -82,15 +82,16 @@
 
 ## friends (#3133, #3121)
 
-- **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). what you don't have stands between yours with their name on it, in the lists, search, shuffle, playlists and in music apps. they play from their server, nothing is copied, and your own copy always comes first.
-- **your friend still decides.** their server checks every song, and their music never goes on to your other friends. untick it and it's gone from your lists.
+- **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). what you don't have stands between yours with their name on it, in lists, search, shuffle, playlists and music apps. it plays from their server, nothing is copied, and your own copy comes first.
+- **your friend still decides.** their server checks every song, and it never goes on to your other friends.
 - **metasync starts with one command.** `docker compose --profile metasync up -d` with our compose file, and the dashboard's setup card offers to connect it once it runs.
-- **friends on other servers.** make a profile in the player, swap friend codes, and see what they're playing. your page has a banner, what you play now, your top artists, songs and albums, how close your tastes are, and six looks with your own accent colour. view public profile shows what they get. it needs metasync 0.4.0, and the look reaches other servers with the version after that. everybody in your house is there without it.
-- **one odd id doesn't keep your profile off metasync.** some artists held several musicbrainz ids in one, and metasync turned the whole profile down over it. they're taken off once and looked up again, and a refusal says what it was about.
+- **friends on other servers.** make a profile, swap friend codes, and see what they're playing. your page has a banner, your top artists, songs and albums, how close your tastes are, and six looks with your own accent colour. view public profile shows what they get. it needs metasync 0.4.0, the look the version after that. everybody in your house is there without it.
+- **messages between friends**, sealed on your server and opened on theirs, so nobody in between can read them. sent, delivered, read, unread numbers in every menu, and a safety code to compare. your history stays on your server. needs metasync's next version on both sides.
+- **one odd id doesn't keep your profile off metasync.** some artists held several musicbrainz ids in one. they're taken off once and looked up again.
 - **how close you are.** a match in percent, and the artists they play that you don't have.
 - **a blend**: one playlist from both of you. their published playlists can be followed from their page.
 - **on the phone, the tv and the roku too**, with the next version of each app: who's listening right now, your friends and their pages, a blend, the catalog with mirror and copy, and what you follow. the page is only there while your server is connected to metasync.
-- **nothing leaves until you say so.** no profile until you make one, what you're playing is its own switch and off at first, and if your plays are counted with the rest of the house they aren't sent as yours. deleting the profile takes it off metasync too.
+- **nothing leaves until you say so.** no profile until you make one, what you're playing is off at first, and plays counted with the rest of the house aren't sent as yours. deleting the profile takes it off metasync too.
 - **children's profiles don't have it**, and an admin can take it from anybody.
 
 ## films and shows start in your language
