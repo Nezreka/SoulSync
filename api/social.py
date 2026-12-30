@@ -662,7 +662,7 @@ def friends_request():
             (code and code == str(me.get("friend_code") or "").upper()):
         return _no("that's you", 400)
     result = MS.friend_request(get_player_database(), config_manager, pid, target_handle=handle or None,
-                               target_code=str(body["target_code"]) if body.get("target_code") else None)
+                               target_code=code or None)
     return _said(result)
 
 

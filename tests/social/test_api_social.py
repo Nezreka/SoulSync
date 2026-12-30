@@ -426,6 +426,19 @@ def test_a_friend_request_says_what_metasync_said(rig, monkeypatch):
     assert "friend code" in said.get_json()["message"]
 
 
+def test_a_friend_code_typed_small_is_the_same_code(rig, monkeypatch):
+    # metasync only knows it in capitals, and a phone's keyboard starts small
+    me, = _joined(rig, "Mee")
+    node = _Node(monkeypatch)
+    sent = []
+    from core.player import playlist_catalog as CAT
+    monkeypatch.setattr(CAT, "_call", lambda config, method, path, **kw:
+                        sent.append((kw.get("json") or {}).get("target_code")) or node._call(config, method, path, **kw))
+    rig["app"].test_client().post("/api/social/friends/request",
+                                  json={"profile_id": me, "target_code": " ss-7kq2-m9xd "})
+    assert "SS-7KQ2-M9XD" in sent
+
+
 def test_metasync_being_away_is_told_and_the_house_still_shows(rig, monkeypatch):
     me, mate = _joined(rig, "Mee", "Mate")
     rig["player_db"].update_social_profile(me, sin_profile_id="sin-1")
