@@ -1187,7 +1187,7 @@ Home videos (clips from a camera or a phone, never looked up on TMDB; `scrap/HOM
 - Admin: `GET /api/player/home/sources` (`{server, libraries: [{title, count, on, root, videos}], folders: [{path, root, videos}], scan}`), `PUT /api/player/home/sources` with `{home_more?: [library name], folders?: [path]}` (saved, then what's new is read at once), `GET` / `POST /api/player/home/scan` (`{root?}`), `POST /api/player/home/folder-check` with `{path}`.
 - A Video is `{id, title, filmed_at, duration_s, width, height, album, album_key, thumb_url, progress: {position_s, watched}, missing}`. It plays through the playback routes as item type `home`, and downloads as `home` or a whole album as `home_album`.
 
-The sidebar's order is two of the profile's player settings (`GET` / `PUT /api/player/settings`): `sidebar_order` and `sidebar_hidden`, each a list of places, a page (`/player/movies`) or a library with its own page (`lib:<id>`). Places stay in their section; one the order doesn't name keeps its usual spot after the ones it does. Home can't be hidden.
+The sidebar's order is two of the profile's player settings (`GET` / `PUT /api/player/settings`): `sidebar_order` and `sidebar_hidden`, each a list of places, a page (`/player/movies`), a library with its own page (`lib:<id>`) or a plugin's page (`plug:<id>`). `sidebar_plugins` lists the plugins whose page is there at all. Places stay in their section; one the order doesn't name keeps its usual spot after the ones it does. Home can't be hidden.
 
 ### Playback
 
@@ -4737,12 +4737,12 @@ For admins:
 
 For everybody who may use plugins:
 
-- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off}`. `hears`: a list, `events` when it's told of this profile's downloads and playlists, `playing` when it's told what this profile plays. `off`: this profile switched it off for itself, and nothing else of it is there.
+- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off, spots}`. `hears`: a list, `events` when it's told of this profile's downloads and playlists, `playing` when it's told what this profile plays. `off`: this profile switched it off for itself, and nothing else of it is there. `spots`: every place it can turn up in (its `places`, `search`, `actions`, `radio`) and what it hears (`events`, `playing`), each with whether this profile wants that.
 - `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist|movies|movie|shows|show&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
 - `GET /api/player/plugins/search?q=`: the same for a search.
 - `GET /api/player/plugins/<id>/page?path=`: a plugin's page.
 - `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh, play}`. `kind` is `song`, `album`, `artist`, `playlist`, `movie`, `show` or `episode`. `play` is `{how, items}`: what the player it was pressed in plays, `now`, `next` or `last`.
-- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again.
+- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again. `PUT {"spots": {"home": false, "playing": false}}` leaves it out there, or stops telling it, for this profile.
 
 ## The other SoulSync projects (web UI route)
 

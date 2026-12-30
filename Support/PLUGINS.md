@@ -2,7 +2,7 @@
 
 A plugin is a small program that adds something to SoulSync: rows on the player's pages, a page of its own, entries in menus, results in search, playlists out of links, songs for a radio, a source to download from, or something that happens by itself.
 
-An admin adds one in **Settings > Plugins**. Some come with SoulSync and need one click, any other comes from a GitHub address or a zip file. SoulSync shows what the plugin wants to do first, and it only gets what the admin says yes to. Everybody can switch one off for themselves, under **Plugins** in the player's settings.
+An admin adds one in **Settings > Plugins**. Some come with SoulSync and need one click, any other comes from a GitHub address or a zip file. SoulSync shows what the plugin wants to do first, and it only gets what the admin says yes to. Everybody can switch one off for themselves, or only in some places, under **Plugins** in the player's settings.
 
 ## The ones that come with SoulSync
 

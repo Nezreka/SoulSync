@@ -67,7 +67,11 @@ export interface MyPlugin {
   hears?: ('events' | 'playing')[];
   /** switched off by this profile, for itself: nothing else of it is here */
   off?: boolean;
+  /** where it turns up and what it hears, each with whether this profile wants that */
+  spots?: Partial<Record<PluginSpot, boolean>>;
 }
+
+export type PluginSpot = PluginPlace | 'search' | 'actions' | 'radio' | 'events' | 'playing';
 
 export interface PluginButton {
   action: string;
@@ -246,6 +250,11 @@ export const saveMySettings = (plugin: string, settings: Record<string, unknown>
 /** for this profile only */
 export const switchMyPlugin = (plugin: string, on: boolean) =>
   apiClient.put(`player/plugins/${encodeURIComponent(plugin)}/settings`, { json: { on } }).json();
+
+export const wantPlugin = (plugin: string, spots: Partial<Record<PluginSpot, boolean>>) =>
+  apiClient
+    .put(`player/plugins/${encodeURIComponent(plugin)}/settings`, { json: { spots } })
+    .json();
 
 /** what an entry was pressed on: something of ours, or what the plugin gave it */
 export type PressedOn = { kind: string; id: number } | { about: unknown };

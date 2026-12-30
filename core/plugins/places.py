@@ -264,12 +264,21 @@ def _hears(plugin: Mapping[str, Any]) -> List[str]:
     return [*(["events"] if False in about_playing else []), *(["playing"] if True in about_playing else [])]
 
 
+def spots_of(plugin: Mapping[str, Any]) -> List[str]:
+    """where it can turn up for a person, and what it hears of them. each can be
+    switched off on its own"""
+    m, yes = plugin["manifest"], set(plugin["allowed"])
+    return [*(m.get("places", []) if "can:sections" in yes else []), *(["search"] if "can:search" in yes else []),
+            *(["actions"] if "can:actions" in yes and any(a.get("on") for a in m.get("actions", [])) else []),
+            *(["radio"] if "can:radio" in yes else []), *_hears(plugin)]
+
+
 def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
     """the plugins this profile has something of. the player asks this once, and
     nothing else as long as it's empty"""
     if host.safe_mode() or not allowed(db, profile):
         return []
-    out, off = [], store.off_for(db, profile)
+    out, off, less = [], store.off_for(db, profile), store.less(db, profile)
     for p in store.every(db):
         if not p["is_on"]:
             continue
@@ -278,15 +287,17 @@ def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
             # only named, to switch it on again
             out.append({"id": p["id"], "name": m["name"], "description": m["description"], "off": True, "places": [],
                         "page": False, "search": False, "links": [], "actions": [], "settings": False, "hears": [],
-                        "radio": False})
+                        "radio": False, "spots": {}})
             continue
+        spots = {s: (p["id"], s) not in less for s in spots_of(p)}
         out.append({"id": p["id"], "name": m["name"], "description": m["description"],
-                    "places": m.get("places", []) if "can:sections" in yes else [],
-                    "page": "can:page" in yes, "search": "can:search" in yes,
+                    "places": [s for s in m.get("places", []) if spots.get(s)],
+                    "page": "can:page" in yes, "search": spots.get("search", False),
                     "links": m.get("links", []) if "can:playlists" in yes else [],
-                    "actions": m.get("actions", []) if "can:actions" in yes else [],
+                    "actions": m.get("actions", []) if spots.get("actions") else [],
                     "settings": bool(m["personal_settings"]), "off": False,
-                    "hears": _hears(p), "radio": "can:radio" in yes})
+                    "hears": [s for s in ("events", "playing") if spots.get(s)], "radio": spots.get("radio", False),
+                    "spots": spots})
     return [p for p in out if any(v for k, v in p.items() if k not in ("id", "name", "description"))]
 
 
@@ -360,11 +371,12 @@ def forget(ident: str, profile: Optional[int] = None) -> None:
             _CACHE.pop(key)
 
 
-def _those(db: Any, profile: int, what: str) -> List[Dict[str, Any]]:
+def _those(db: Any, profile: int, what: str, spot: str = "") -> List[Dict[str, Any]]:
+    """``spot``: left out where this person doesn't want it there"""
     if host.safe_mode() or not allowed(db, profile):
         return []
-    off = store.off_for(db, profile)
-    return [p for p in store.that_can(db, what) if p["id"] not in off]
+    off, less = store.off_for(db, profile), store.less(db, profile) if spot else set()
+    return [p for p in store.that_can(db, what) if p["id"] not in off and (p["id"], spot) not in less]
 
 
 def about(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, Any]]:
@@ -409,14 +421,14 @@ def _about_video(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[
 
 
 def rows(db: Any, profile: int, place: str, ident: Any = None) -> Dict[str, Any]:
-    them = [p for p in _those(db, profile, "sections") if place in p["manifest"].get("places", [])]
+    them = [p for p in _those(db, profile, "sections", place) if place in p["manifest"].get("places", [])]
     what = about(db, place, ident, profile) if them else None
     return _together(db, them, profile, "section", [place, what]) if what is not None else {"sections": [], "later": []}
 
 
 def search(db: Any, profile: int, words: str) -> Dict[str, Any]:
     words = " ".join(str(words or "").split())[:200]
-    return _together(db, _those(db, profile, "search"), profile, "search", [words], keep=False) if words else {
+    return _together(db, _those(db, profile, "search", "search"), profile, "search", [words], keep=False) if words else {
         "sections": [], "later": []}
 
 
@@ -519,7 +531,7 @@ def songs_of_link(db: Any, profile: int, plugin: Mapping[str, Any], url: str) ->
 def radio(db: Any, profile: int, songs: List[Dict[str, Any]], find: Callable[[List[Tuple[str, str, str]]], List[Any]],
           ) -> List[int]:
     """library songs plugins would play after these, best first, one of each in turn"""
-    them = _those(db, profile, "radio")
+    them = _those(db, profile, "radio", "radio")
     if not them or not songs:
         return []
     found: Dict[str, List[Tuple[str, str, str]]] = {}

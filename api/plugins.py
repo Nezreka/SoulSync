@@ -271,9 +271,14 @@ def _settings(ident: str, profile: int):
     if plugin is None or (profile and not plugin["is_on"]):
         return _no("That plugin isn't here", 404)
     if request.method == "PUT":
-        changes, on = _body().get("settings"), _body().get("on")
+        changes, on, spots = (_body().get(k) for k in ("settings", "on", "spots"))
         if profile and isinstance(on, bool) and changes is None:
             store.switch_for(db, ident, profile, on)
+        elif profile and isinstance(spots, dict) and changes is None:
+            there = places.spots_of(plugin)
+            if not all(s in there and isinstance(yes, bool) for s, yes in spots.items()):
+                return _no(f"spots has to say true or false for some of: {', '.join(there)}")
+            store.want(db, ident, profile, spots)
         elif isinstance(changes, dict):
             store.put(db, plugin, changes, profile)
         else:

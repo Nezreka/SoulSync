@@ -297,6 +297,44 @@ def test_a_schedule_runs_when_it_is_time(db, plugin):
     assert background.due(p, now - 86400) is True, "a clock that was put back"
 
 
+def test_somebody_wants_one_only_in_some_places(db, plugin, library, kid, monkeypatch):
+    monkeypatch.setattr(places, "allowed", lambda _db, _p: True)
+    monkeypatch.setattr(background, "start", lambda: None)
+    p = plugin(ROWS % library + """
+    def search(ctx, words):
+        return {"items": [{"title": words}]}
+    def radio(ctx, songs):
+        return [{"title": "Night Shift", "artist": "June Reed"}]
+    def action(ctx, name, about, form):
+        return {"message": "done"}
+    def event(ctx, name, data):
+        print(name, "for", ctx.profile)
+""", can=["sections", "search", "radio", "actions", "events"], places=["home", "artist"], asks=["playing"],
+               actions=[{"name": "do", "label": "Do", "on": ["song"]}], events=["track_downloaded", "playback_changed"])
+    every = ["home", "artist", "search", "actions", "radio", "events", "playing"]
+    assert places.spots_of(p or store.get(db, "demo")) == every
+    assert places.mine(db, kid)[0]["spots"] == dict.fromkeys(every, True)
+    store.want(db, "demo", kid, {k: False for k in ("home", "search", "actions", "radio", "playing")})
+    [now] = places.mine(db, kid)
+    assert (now["places"], now["search"], now["actions"], now["radio"], now["hears"]) == (["artist"], False, [], False,
+                                                                                          ["events"])
+    assert places.rows(db, kid, "home")["sections"] == [] and places.search(db, kid, "june")["sections"] == []
+    assert places.rows(db, kid, "artist", library["june"])["sections"]
+    assert places.radio(db, kid, [{"title": "River Lights"}], lambda _songs: [library["shift"]]) == []
+    # a button in its own rows still works
+    assert places.act(db, kid, "demo", "do", {"about": 1}, {})["message"] == "done"
+    for event, owner in (("track_downloaded", kid), ("playback_changed", kid), ("playback_changed", 1)):
+        background._tell(db, event, {}, owner)
+    time.sleep(0.3)
+    heard = [x["text"] for x in host.log("demo") if " for " in x["text"]]
+    assert heard == [f"track_downloaded for {kid}", "playback_changed for 1"]
+    assert places.rows(db, 1, "home")["sections"], "nobody else notices"
+    store.want(db, "demo", kid, {"home": True})
+    assert places.rows(db, kid, "home")["sections"]
+    store.forget(db, "demo")
+    assert store.less(db, kid) == set()
+
+
 def test_somebody_switches_one_off_for_themselves(db, plugin, library, kid, monkeypatch):
     monkeypatch.setattr(places, "allowed", lambda _db, _p: True)
     monkeypatch.setattr(background, "start", lambda: None)

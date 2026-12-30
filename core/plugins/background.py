@@ -104,9 +104,10 @@ def heard(event: str, data: Mapping[str, Any], owner: Any = None) -> None:
 def _tell(db: Any, event: str, data: Dict[str, Any], owner: int, *, lane: str = host.ASIDE,
           seconds: float = EVENT_S) -> None:
     """``owner``: whose event it is. 0: the server's own, and nobody's to keep back"""
-    off = store.off_for(db, owner) if owner else set()
+    off, less = (store.off_for(db, owner), store.less(db, owner)) if owner else (set(), set())
+    kind = "playing" if event in M.PLAYBACK else "events"
     for plugin in _listeners(db, event):
-        if plugin["id"] in off:
+        if plugin["id"] in off or (plugin["id"], kind) in less:
             continue
         try:
             host.call(db, plugin, "event", [event, data], profile=owner or 1, seconds=seconds, check=lambda _out: None,

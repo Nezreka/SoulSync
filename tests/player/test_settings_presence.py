@@ -78,7 +78,7 @@ def test_settings_default_then_save_per_profile(db):
         "loudness_prevent_clipping": True,
         "video_loudness": False,
         "sidebar_order": [],
-        "sidebar_hidden": [],
+        "sidebar_hidden": [], "sidebar_plugins": [],
     }
     settings.put(db, 2, {"share_activity": False, "still_watching_after": 0})
     assert settings.get(db, 2)["share_activity"] is False

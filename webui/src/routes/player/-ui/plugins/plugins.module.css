@@ -130,6 +130,12 @@ button.row {
   margin-bottom: 18px;
 }
 
+.headButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .pageTitle {
   margin: 0;
   color: var(--pl-text);
@@ -205,4 +211,37 @@ button.row {
 .tagOff svg {
   width: 14px;
   height: 14px;
+}
+
+/* where somebody wants a plugin: each place is on or off */
+.spots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-3);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.spot[aria-pressed='true'] {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--pl-text);
+}
+
+.spot:hover,
+.spot:focus-visible {
+  border-color: var(--pl-text-3);
 }

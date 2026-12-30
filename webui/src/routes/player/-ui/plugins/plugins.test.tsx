@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MyPlugin, PluginItem, PluginSection } from '../../-lib/plugins';
 
 import { pressedOn } from '../../-lib/plugins';
+import { NAV } from '../sections';
 import { PluginsSection } from '../settings/plugins';
+import { navPlaces } from '../shell';
 import { PluginActionHost, pressPlugin } from './action-sheet';
 import { PluginButton, PluginRows, Section } from './sections';
 
@@ -186,6 +188,39 @@ describe('switching one off for yourself', () => {
     expect(screen.queryByRole('heading', { name: 'Tonight' })).toBeNull();
     expect(asked('player/plugins/owl/settings')).toEqual([
       expect.objectContaining({ method: 'PUT', body: { on: false } }),
+    ]);
+  });
+});
+
+describe('only in some places', () => {
+  it('each place and what it hears has a switch', async () => {
+    plugins = [{ ...OWL, spots: { home: true, actions: false, playing: true } }];
+    show(<PluginsSection />);
+    const menus = await screen.findByRole('button', { name: 'Menus' });
+    expect(menus.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+    fireEvent.click(menus);
+    await waitFor(() => expect(asked('player/plugins/owl/settings')).toHaveLength(1));
+    const hears = screen.getByRole('switch', { name: 'Night Owl: Hears what you play' });
+    await waitFor(() => expect(hears.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(hears);
+    await waitFor(() => expect(asked('player/plugins/owl/settings')).toHaveLength(2));
+    expect(asked('player/plugins/owl/settings').map((x) => x.body)).toEqual([
+      { spots: { actions: true } },
+      { spots: { playing: false } },
+    ]);
+  });
+
+  it('a pinned page is a place of its own after Plugins', () => {
+    const at = navPlaces(
+      NAV.filter((e) => e.to === '/player/plugins' || e.to === '/player/games'),
+      [],
+      [OWL],
+    );
+    expect(at.map((p) => [p.id, p.label])).toEqual([
+      ['/player/plugins', 'Plugins'],
+      ['plug:owl', 'Night Owl'],
+      ['/player/games', 'Games'],
     ]);
   });
 });
