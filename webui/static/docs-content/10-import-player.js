@@ -551,7 +551,7 @@ Clips play the file as it is. One that would need converting is skipped (the pic
             body: `
 It starts by itself after 5 minutes without a key, a click or the mouse, or at once with the moon at the top of the web player. It never covers a video. Any key, a click on the picture or a button on a controller takes it away again.
 
-- **SoulSync City** (Soul City on the TVs): a drive through six districts, with a harbour, a steam railway, lit windows and what you're watching on its billboards. It has your local daylight, the real moon, and your weather when it's set up for the sidebar. Snow and autumn leaves come with the season, and Halloween, Thanksgiving, Christmas and New Year get two weeks each.
+- **SoulSync City** (Soul City on the TVs): a drive through six districts, with a harbour, a steam railway, lit windows and what you're watching on its billboards. It has your local daylight, the real moon, and your weather when it's set up for the sidebar. Snow and autumn leaves come with the season, and the Fourth of July, Halloween, Thanksgiving and Christmas get two weeks each.
 - **Toybox '98**: a ride at the height of a toy, along the shelves of a handmade bedroom. About eight minutes, with a marble run, a puppet duet and a tiny arcade.
 
 Move the mouse for its bar at the bottom. The arrows change the scene, the speaker turns its sound on (it's off to start with), the note picks the music or **Rotate all**, and the moon says how soon it starts by itself: 2, 5, 10 or 15 minutes, or **Never**. Each browser keeps its own choice.
