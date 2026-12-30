@@ -27756,6 +27756,10 @@ app.register_blueprint(_bp_friends())
 from api.social import configure as _cfg_social, create_blueprint as _bp_social
 _cfg_social(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_social())
+# messages between friends (api/social_messages.py), sealed on the way
+from api.social_messages import configure as _cfg_messages, create_blueprint as _bp_messages
+_cfg_messages(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_messages())
 # a friend's place, for the people here (api/friend_place.py)
 from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
 _cfg_place(get_database=get_database, config_manager=config_manager)
@@ -29214,6 +29218,13 @@ def start_runtime_services():
             discord_status.start(get_player_database, get_database, config_manager)
         except Exception as e:  # noqa: BLE001
             logger.warning("discord status not started: %s", e)
+
+        # messages from friends: picked up while a profile here has them on
+        try:
+            from api import social_messages
+            social_messages.start()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("messages from friends are not picked up: %s", e)
 
         # folders a killed server left in the temp folder
         from core import child_processes, temp_leftovers
