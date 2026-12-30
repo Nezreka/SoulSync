@@ -303,6 +303,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **a 45 minute episode** needs 168 mb instead of 364 while its recap is looked for (#3072), and 7 instead of 228 for its loudness (#2936).
 - **thumbnails and chapter pictures.** seeing that nothing is left takes 0.3 seconds instead of 2.7 with 20,000 films (#3072), and the library isn't listed again every minute while somebody watches.
 - **the video workers** find what's next in 0.14 seconds instead of 1.4 on 9,000 films (real).
+- **a song for another computer** is found right away. it took 1 to 36 seconds each on 312,000 songs (real), because the search began at the newest one every time and went past all that were done.
 
 **maintenance and backups**
 
