@@ -262,7 +262,7 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
             # sticking across auto-syncs instead of being re-matched from scratch (#895
             # follow-up). Self-heals a stale library id via the stored file path.
             try:
-                from core.artists.map import get_current_profile_id
+                from core.profile_context import get_current_profile_id
                 m = db.find_manual_library_match_by_source_track_id(
                     get_current_profile_id(), str(_match_id), active_server)
                 if m:
@@ -317,7 +317,7 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
         # exact spotify id (#1885), same as the media matcher. not cached,
         # see the note there
         try:
-            from core.artists.map import get_current_profile_id
+            from core.profile_context import get_current_profile_id
             from itertools import chain
             from core.sync.provider_match import honorable_isrc_rows, honorable_provider_rows
             # this matcher is patched onto sync_service, so the sync's own

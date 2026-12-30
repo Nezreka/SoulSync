@@ -138,7 +138,10 @@ export async function waitForShellContext(): Promise<ShellContext> {
   });
 }
 
-export function bindWindowWebRouter(router: AnyRouter) {
+/** `begun`: the app is on the page. asked to go somewhere before that, it goes then */
+export function bindWindowWebRouter(router: AnyRouter, begun?: Promise<void>) {
+  let waiting = begun;
+  void begun?.then(() => (waiting = undefined));
   window.SoulSyncWebRouter = {
     routeManifest: [...shellRouteManifest],
     getCurrentPath() {
@@ -192,6 +195,7 @@ export function bindWindowWebRouter(router: AnyRouter) {
         }
       }
 
+      if (waiting) await waiting;
       await router.navigate({ href: appURL(href), replace: options?.replace === true });
       return true;
     },
@@ -200,6 +204,7 @@ export function bindWindowWebRouter(router: AnyRouter) {
       if (!href.startsWith('/') || href.startsWith('//')) return false;
       const pageId = resolveShellPageFromPath(new URL(href, window.location.origin).pathname);
       if (!pageId || getShellRouteByPageId(pageId)?.kind !== 'react') return false;
+      if (waiting) await waiting;
       await router.navigate({ href: href as `/${string}`, replace: options?.replace === true });
       return true;
     },

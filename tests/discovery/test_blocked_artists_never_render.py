@@ -12,7 +12,7 @@ import json
 import pytest
 
 from core.discovery.blocked import (
-    ARTISTS, GRAPH, NAMES, WORKS, BlockedArtists, hide_blocked,
+    ARTISTS, NAMES, WORKS, BlockedArtists, hide_blocked,
     hide_blocked_in_response,
 )
 from database.music_database import MusicDatabase
@@ -148,18 +148,6 @@ def test_a_station_whose_with_list_empties_still_stands():
     payload = {'stations': [{'name': 'Tool', 'with': ['Nickelback']}]}
     hide_blocked(payload, {'stations': ARTISTS, 'stations[].with': NAMES}, B)
     assert payload['stations'] == [{'name': 'Tool', 'with': []}]
-
-
-def test_artist_map_drops_nodes_and_their_edges_but_keeps_the_center():
-    payload = {
-        'nodes': [{'id': 0, 'name': 'Nickelback', 'type': 'center'},
-                  {'id': 1, 'name': 'Creed', 'spotify_id': 'sp-creed'},
-                  {'id': 2, 'name': 'Tool'}],
-        'edges': [{'source': 0, 'target': 1}, {'source': 0, 'target': 2}, {'source': 1, 'target': 2}],
-    }
-    hide_blocked(payload, {'nodes': GRAPH}, B)
-    assert [n['id'] for n in payload['nodes']] == [0, 2]
-    assert payload['edges'] == [{'source': 0, 'target': 2}]
 
 
 def test_nothing_blocked_touches_nothing():
@@ -305,7 +293,6 @@ NOT_A_SURFACE = {
     '/api/discover/your-artists/sources',
     '/api/discover/your-albums/sources',
     '/api/discover/your-artists/info/<artist_id>',  # details for an artist already on screen
-    '/api/discover/artist-map/genre-list',   # genre names + counts
     '/api/discover/decades/available',
     '/api/discover/genres/available',
     '/api/discover/genre-blocks',           # this profile's blocked genre names
@@ -349,7 +336,6 @@ NOT_A_SURFACE = {
     '/api/discover/recipes',
     '/api/discover/recipes/<int:recipe_id>/keep',  # returns a playlist id, no rows
     '/api/discover/recipes/<int:recipe_id>/playlist',  # the same
-    '/api/discover/artist-map/perf',  # 204 debug sink for the map's render timings
     '/api/discover/your-artists/refresh',  # "refresh started" ack for a background refresh
     '/api/discover/your-albums/refresh',  # "refresh started" ack for a background refresh
     '/api/discover_downloads/snapshot',  # persists the caller's download bubbles; save ack only

@@ -27299,6 +27299,10 @@ _cfg_hb(
 )
 app.register_blueprint(_bp_hb())
 
+# the artist map
+from api.artist_graph import create_blueprint as _bp_graph
+app.register_blueprint(_bp_graph())
+
 # artist detail family
 from api.artist_detail import configure as _cfg_ad, create_blueprint as _bp_ad
 _cfg_ad(

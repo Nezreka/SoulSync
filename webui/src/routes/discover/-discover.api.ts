@@ -4,8 +4,7 @@
  * 74 endpoints are reachable from live discover.js code. This file covers the
  * CORE page — hero, your-albums, your-artists, personalized shelves, seasonal,
  * the cache-backed browse shelves, the blacklist and the adventurousness dial.
- * The two graph subsystems own their own clients (`artist-map` / `graph/*`),
- * because they are effectively separate apps and land in their own phases.
+ * The artist map has its own (`graph/*`, see ./-map/map-api.ts).
  *
  * Three endpoints are deliberately ABSENT — they are only reachable from code
  * that Discover 2.0 orphaned, so porting them would resurrect dead surface:

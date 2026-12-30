@@ -286,13 +286,23 @@
         return window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname;
     }
 
+    // the app itself isn't there (its files didn't come): the browser goes.
+    // never to the address it is at or came in on, that only starts the same
+    // page again, and that one the next (#3181)
+    function loadAddress(href, instead) {
+        if (href === bareAddress() + window.location.search || href === BOOT_PATH + BOOT_SEARCH) return;
+        var to = window.SoulSyncURL ? window.SoulSyncURL.resolve(href) : href;
+        if (instead) window.location.replace(to);
+        else window.location.assign(to);
+    }
+
     function openAddress(href) {
         var router = window.SoulSyncWebRouter;
         if (router && typeof router.navigateToHref === 'function') {
             router.navigateToHref(href, { replace: true });
             return;
         }
-        window.location.replace(window.SoulSyncURL ? window.SoulSyncURL.resolve(href) : href);
+        loadAddress(href, true);
     }
 
     function audioGone() {
@@ -549,8 +559,7 @@
             }
         } catch (e) { /* fall through to a real redirect */ }
         var href = '/active-downloads?media=video' + (extra && extra.open ? '&open=' + extra.open : '');
-        try { window.location.assign(href); }
-        catch (e2) { window.location.href = href; }
+        loadAddress(href);
     }
 
     // The video wishlist is the React /wishlist page on its video tabs (movies,
@@ -619,8 +628,7 @@
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/wishlist?media=' + media); }
-        catch (e2) { window.location.href = '/wishlist?media=' + media; }
+        loadAddress('/wishlist?media=' + media);
     }
 
     // the video tools page is the React /tools page on ?media=video: same
@@ -642,8 +650,7 @@
             }
         } catch (e) { /* fall through to a real redirect */ }
         var href = '/tools?media=video' + (job ? '&job=' + encodeURIComponent(job) : '');
-        try { window.location.assign(href); }
-        catch (e2) { window.location.href = href; }
+        loadAddress(href);
     }
 
     // the video calendar is the React /calendar page: the same hand-off as tools.
@@ -668,8 +675,7 @@
             }
         } catch (e) { /* fall through to a real redirect */ }
         var href = '/calendar?' + new URLSearchParams(query).toString();
-        try { window.location.assign(href); }
-        catch (e2) { window.location.href = href; }
+        loadAddress(href);
     }
     window.videoOpenCalendar = function (opts) { gotoUnifiedCalendar('push', opts); };
     // #2128: the video Library's recycle bin button
@@ -689,8 +695,7 @@
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/dashboard?media=video'); }
-        catch (e2) { window.location.href = '/dashboard?media=video'; }
+        loadAddress('/dashboard?media=video');
     }
 
     // the video automations are the React /automations page on ?media=video:
@@ -720,8 +725,7 @@
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/settings?media=video'); }
-        catch (e2) { window.location.href = '/settings?media=video'; }
+        loadAddress('/settings?media=video');
     }
 
     // chat is one page for the whole app: the React /chat page, on
@@ -741,8 +745,7 @@
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/chat?media=video'); }
-        catch (e2) { window.location.href = '/chat?media=video'; }
+        loadAddress('/chat?media=video');
     }
 
     // friends, the catalog and shared links: one page for the whole app too
@@ -765,8 +768,7 @@
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/social?media=video'); }
-        catch (e2) { window.location.href = '/social?media=video'; }
+        loadAddress('/social?media=video');
     }
 
     function gotoUnifiedAutomations(mode) {
@@ -788,8 +790,7 @@
                 return;
             }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/automations?media=video'); }
-        catch (e2) { window.location.href = '/automations?media=video'; }
+        loadAddress('/automations?media=video');
     }
 
     // a React page on its video view (/tools?media=video, /active-downloads?media=video...)
@@ -983,9 +984,7 @@
                     return;
                 }
             } catch (e) { /* fall through to a real redirect */ }
-            var gamesPath = window.SoulSyncURL && typeof window.SoulSyncURL.resolve === 'function'
-                ? window.SoulSyncURL.resolve('/games') : '/games';
-            try { window.location.assign(gamesPath); } catch (e2) { window.location.href = gamesPath; }
+            loadAddress('/games');
             return;
         }
         if (side !== 'music' && side !== 'video') return;
@@ -1038,7 +1037,7 @@
             var wsr = window.SoulSyncWebRouter;
             if (wsr && typeof wsr.navigateToPage === 'function') { wsr.navigateToPage(home); return; }
         } catch (e) { /* fall through to a real redirect */ }
-        try { window.location.assign('/'); } catch (e2) { window.location.href = '/'; }
+        loadAddress('/');
     }
     // init.js's profile-apply uses this to land single-side profiles on their side.
     window._switchAppSide = switchSide;
@@ -1102,9 +1101,7 @@
                             return;
                         }
                     } catch (err) { /* fall through to location.assign */ }
-                    var full = window.SoulSyncURL && typeof window.SoulSyncURL.resolve === 'function'
-                        ? window.SoulSyncURL.resolve(href) : href;
-                    try { window.location.assign(full); } catch (e2) { window.location.href = full; }
+                    loadAddress(href);
                 });
             })(gamesButtons[g]);
         }

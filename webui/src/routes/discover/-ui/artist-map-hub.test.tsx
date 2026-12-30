@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ArtistMapHub } from './artist-map-hub';
+import { server } from '@/test/msw';
+
+import { ArtistMapHub, ArtistWebHub } from './artist-map-hub';
 
 /**
  * The hub is three cards and nothing else, so what matters is that the copy and
@@ -16,17 +20,9 @@ afterEach(cleanup);
 
 describe('ArtistMapHub', () => {
   function setup() {
-    const onOpenWatchlist = vi.fn();
-    const onOpenGenre = vi.fn();
-    const onOpenExplorer = vi.fn();
-    render(
-      <ArtistMapHub
-        onOpenWatchlist={onOpenWatchlist}
-        onOpenGenre={onOpenGenre}
-        onOpenExplorer={onOpenExplorer}
-      />,
-    );
-    return { onOpenWatchlist, onOpenGenre, onOpenExplorer };
+    const onOpen = vi.fn();
+    const { container } = render(<ArtistMapHub onOpen={onOpen} />);
+    return { onOpen, container };
   }
 
   it('keeps the heading and subtitle', () => {
@@ -51,9 +47,7 @@ describe('ArtistMapHub', () => {
   });
 
   it('keeps the class names style.css targets', () => {
-    const { container } = render(
-      <ArtistMapHub onOpenWatchlist={vi.fn()} onOpenGenre={vi.fn()} onOpenExplorer={vi.fn()} />,
-    );
+    const { container } = setup();
     for (const cls of [
       'artmap-hub',
       'artmap-hub-bg',
@@ -76,17 +70,10 @@ describe('ArtistMapHub', () => {
     }
   });
 
-  it('routes each card to its own opener', () => {
-    const { onOpenWatchlist, onOpenGenre, onOpenExplorer } = setup();
-    const [watchlist, genres, explorer] = screen.getAllByRole('button');
-    fireEvent.click(watchlist);
-    expect(onOpenWatchlist).toHaveBeenCalledTimes(1);
-    expect(onOpenGenre).not.toHaveBeenCalled();
-    expect(onOpenExplorer).not.toHaveBeenCalled();
-    fireEvent.click(genres);
-    expect(onOpenGenre).toHaveBeenCalledTimes(1);
-    fireEvent.click(explorer);
-    expect(onOpenExplorer).toHaveBeenCalledTimes(1);
+  it('opens the view on the card', () => {
+    const { onOpen } = setup();
+    for (const card of screen.getAllByRole('button')) fireEvent.click(card);
+    expect(onOpen.mock.calls).toEqual([['watchlist'], ['genres'], ['explore']]);
   });
 
   it('makes the cards real buttons, which the vanilla divs were not', () => {
@@ -94,5 +81,41 @@ describe('ArtistMapHub', () => {
     // and invisible to a screen reader. Buttons cost nothing and fix both.
     setup();
     expect(screen.getAllByRole('button')).toHaveLength(3);
+  });
+});
+
+describe('ArtistWebHub', () => {
+  it('opens the view on the card, and fetches the map before anybody clicks', async () => {
+    let asked = 0;
+    server.use(
+      http.get('*/api/graph/map', () => {
+        asked++;
+        return HttpResponse.json({ state: 'empty' });
+      }),
+    );
+    let seen: (entries: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(tell: typeof seen) {
+          seen = tell;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onOpen = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ArtistWebHub onOpen={onOpen} />
+      </QueryClientProvider>,
+    );
+    seen([{ isIntersecting: false }]);
+    expect(asked).toBe(0);
+    seen([{ isIntersecting: true }]);
+    await waitFor(() => expect(asked).toBe(1));
+    for (const card of screen.getAllByRole('button')) fireEvent.click(card);
+    expect(onOpen.mock.calls).toEqual([['genre'], ['near'], ['new']]);
+    vi.unstubAllGlobals();
   });
 });

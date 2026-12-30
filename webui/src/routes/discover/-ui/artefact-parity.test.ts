@@ -141,7 +141,7 @@ const DELETED_MARKUP_IDS = [
   // which makes it a KNOWN_ID via the stylesheet scan.
   'your-artists-section',
 ];
-const DELETED_MARKUP_CLASSES = ['artweb-size-btn', 'watch-all-text'];
+const DELETED_MARKUP_CLASSES = ['watch-all-text'];
 
 /**
  * Classes the port introduces because the vanilla styled that element INLINE.
@@ -179,7 +179,7 @@ export function literalArtefacts(source: string): { ids: string[]; classes: stri
     .filter(Boolean);
   // Ternary classNames — className={cond ? 'a b' : 'c'} — where BOTH branches
   // are plain string literals. The quoted-only scan above missed these, which
-  // is how four classes (artmap-panel--sheet among them) never reached the
+  // is how four classes never reached the
   // allowlist at all until #258's CSS cross-check caught them. Template-string
   // classNames stay out of scope: their literals mix with expression text and
   // matching them loosely would flag comparison strings as classes.

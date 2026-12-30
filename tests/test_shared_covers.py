@@ -305,6 +305,29 @@ def test_an_opened_entry_says_which_songs_are_here(shelf, member, catalog):
     assert _as(member).get("/api/playlist-catalog/entries/" + "c" * 32).status_code == 404
 
 
+def test_the_apps_see_every_picture_in_the_catalog(shelf, member, catalog, monkeypatch):
+    """an app sends its token along with a picture too, and your own playlist
+    was a letter on a colour there"""
+    import web_server
+    from core.connect import device_tokens as T
+    _give_picture(shelf["mine"], RED)
+    shared = _share_playlist(shelf["mine"])
+    catalog["results"] = [_entry(_token(shared)), _entry()]
+    monkeypatch.setattr(O, "read_cover", lambda *a, **k: None)
+    token, device = T.create(_db(), name="the living room")
+    assert T.pick_profile(_db(), device, member)
+    app = web_server.app.test_client()
+
+    def ask(path):
+        return app.get(path, headers={"X-Device-Token": token})
+    own, theirs = [e["cover"] for e in ask("/api/playlist-catalog/search").get_json()["results"]]
+    picture = ask(own)
+    assert picture.status_code == 200 and _near(_colour(picture.data), RED)
+    # theirs has none, which isn't the same as being turned away
+    assert ask(theirs).get_json()["error"] == "no_cover"
+    T.revoke(_db(), device)
+
+
 def test_your_own_entry_leads_to_your_playlist(shelf, member, catalog):
     shared = _share_playlist(shelf["mine"])
     catalog["results"] = [_entry(_token(shared))]
