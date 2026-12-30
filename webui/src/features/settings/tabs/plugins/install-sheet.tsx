@@ -6,7 +6,7 @@ import { formatBytes } from '@/features/help/format';
 import { confirmIdentity } from '@/platform/step-up';
 
 import { Btn, Note, Sheet, SheetFootSay, SheetGroup, StatusWords, Switch, Tag } from '../../ui';
-import { install, type Seen } from './api';
+import { from, install, isOurs, type Seen } from './api';
 import css from './plugins.module.css';
 
 /** what is switched on when the sheet opens: everything the first time, and at
@@ -35,6 +35,7 @@ export function InstallSheet({
   const allow = !seen ? [] : picked?.look === seen.look ? picked.allow : startWith(seen);
   const m = seen?.manifest;
   const update = !!seen?.installed;
+  const ours = isOurs(seen?.source ?? null);
   const fresh = (what: string) => update && !seen?.other_source && !seen?.had.includes(what);
 
   const go = async () => {
@@ -55,7 +56,7 @@ export function InstallSheet({
       titleId="plugin-install-title"
       sub={
         m
-          ? [m.version, m.author && `by ${m.author}`, seen?.source ?? 'from a file']
+          ? [m.version, !ours && m.author && `by ${m.author}`, from(seen?.source ?? null)]
               .filter(Boolean)
               .join(' · ')
           : ''
@@ -113,25 +114,29 @@ export function InstallSheet({
               </li>
             ))}
           </ul>
-          <Note>
-            This is what SoulSync gives it. The plugin itself is a program on your server, so only
-            add it when you trust who made it.
-          </Note>
-          <p className={css.words}>
-            {seen.files} file{seen.files === 1 ? '' : 's'}, {formatBytes(seen.bytes)}
-            {seen.source ? (
-              <>
-                {'. '}
-                <a
-                  href={`https://github.com/${seen.source}/tree/${encodeURIComponent(seen.ref ?? '')}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Read its code
-                </a>
-              </>
-            ) : null}
-          </p>
+          {ours ? null : (
+            <Note>
+              This is what SoulSync gives it. The plugin itself is a program on your server, so only
+              add it when you trust who made it.
+            </Note>
+          )}
+          {ours ? null : (
+            <p className={css.words}>
+              {seen.files} file{seen.files === 1 ? '' : 's'}, {formatBytes(seen.bytes)}
+              {seen.source ? (
+                <>
+                  {'. '}
+                  <a
+                    href={`https://github.com/${seen.source}/tree/${encodeURIComponent(seen.ref ?? '')}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Read its code
+                  </a>
+                </>
+              ) : null}
+            </p>
+          )}
         </div>
       ) : null}
     </Sheet>

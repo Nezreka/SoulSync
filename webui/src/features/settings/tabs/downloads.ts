@@ -4,18 +4,44 @@
  * here: it moves with the Sources tab.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SettingsPayload } from '../settings-store';
 
 export const STREAM_SOURCES = [
-  { value: 'youtube', label: 'YouTube (Instant)' },
-  { value: 'active', label: 'Active Download Source' },
-  { value: 'deezer_preview', label: 'Deezer 30s Preview (Instant)' },
+  {
+    value: 'youtube',
+    get label() {
+      return i18nT('settings.downloads.tab.streamYoutube', { defaultValue: 'YouTube (Instant)' });
+    },
+  },
+  {
+    value: 'active',
+    get label() {
+      return i18nT('settings.downloads.tab.streamActive', {
+        defaultValue: 'Active Download Source',
+      });
+    },
+  },
+  {
+    value: 'deezer_preview',
+    get label() {
+      return i18nT('settings.downloads.tab.streamDeezerPreview', {
+        defaultValue: 'Deezer 30s Preview (Instant)',
+      });
+    },
+  },
 ] as const;
 
 export const CONCURRENCY = [
   { value: '1', label: '1' },
   { value: '2', label: '2' },
-  { value: '3', label: '3 (Default)' },
+  {
+    value: '3',
+    get label() {
+      return i18nT('settings.downloads.tab.concurrentDefault', { defaultValue: '3 (Default)' });
+    },
+  },
   { value: '4', label: '4' },
   { value: '5', label: '5' },
   { value: '6', label: '6' },
@@ -24,14 +50,62 @@ export const CONCURRENCY = [
 ] as const;
 
 export const PREFERRED_VERSIONS = [
-  { value: '', label: 'Off — take what the source asked for' },
-  { value: 'extended', label: 'Extended mix / long version' },
-  { value: 'radio', label: 'Radio edit / radio version' },
-  { value: 'remix', label: 'Remix' },
-  { value: 'live', label: 'Live' },
-  { value: 'acoustic', label: 'Acoustic' },
-  { value: 'instrumental', label: 'Instrumental' },
-  { value: 'demo', label: 'Demo' },
+  {
+    value: '',
+    get label() {
+      return i18nT('settings.downloads.tab.versionOff', {
+        defaultValue: 'Off — take what the source asked for',
+      });
+    },
+  },
+  {
+    value: 'extended',
+    get label() {
+      return i18nT('settings.downloads.tab.versionExtended', {
+        defaultValue: 'Extended mix / long version',
+      });
+    },
+  },
+  {
+    value: 'radio',
+    get label() {
+      return i18nT('settings.downloads.tab.versionRadio', {
+        defaultValue: 'Radio edit / radio version',
+      });
+    },
+  },
+  {
+    value: 'remix',
+    get label() {
+      return i18nT('settings.downloads.tab.versionRemix', { defaultValue: 'Remix' });
+    },
+  },
+  {
+    value: 'live',
+    get label() {
+      return i18nT('settings.downloads.tab.versionLive', { defaultValue: 'Live' });
+    },
+  },
+  {
+    value: 'acoustic',
+    get label() {
+      return i18nT('settings.downloads.tab.versionAcoustic', { defaultValue: 'Acoustic' });
+    },
+  },
+  {
+    value: 'instrumental',
+    get label() {
+      return i18nT('settings.downloads.tab.versionInstrumental', {
+        defaultValue: 'Instrumental',
+      });
+    },
+  },
+  {
+    value: 'demo',
+    get label() {
+      return i18nT('settings.downloads.tab.versionDemo', { defaultValue: 'Demo' });
+    },
+  },
 ] as const;
 
 export interface DownloadsValues {
@@ -110,8 +184,15 @@ export function resolveDownloads(settings: SettingsPayload): DownloadsValues {
 
 /** the Filtering hint settings.js wrote once the settings had loaded */
 export function filteringSummary(values: DownloadsValues): string {
-  const bits = [values.allowExplicit ? 'explicit allowed' : 'explicit blocked'];
-  if (values.genreWhitelist) bits.push('genre whitelist on');
+  const bits = [
+    values.allowExplicit
+      ? i18nT('settings.downloads.tab.explicitAllowed', { defaultValue: 'explicit allowed' })
+      : i18nT('settings.downloads.tab.explicitBlocked', { defaultValue: 'explicit blocked' }),
+  ];
+  if (values.genreWhitelist)
+    bits.push(
+      i18nT('settings.downloads.tab.genreWhitelistOn', { defaultValue: 'genre whitelist on' }),
+    );
   return bits.join(' · ');
 }
 

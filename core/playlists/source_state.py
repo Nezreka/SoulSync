@@ -27,7 +27,7 @@ NAMES = {
     'spotify': 'Spotify', 'spotify_public': 'Spotify', 'tidal': 'Tidal',
     'deezer': 'Deezer', 'qobuz': 'Qobuz', 'youtube': 'YouTube',
     'ytmusic': 'YouTube Music', 'itunes_link': 'Apple Music',
-    'shared': 'SoulSync', 'setlistfm': 'setlist.fm',
+    'shared': 'SoulSync', 'setlistfm': 'setlist.fm', 'plugin': 'Plugin',
 }
 
 # days until a run reads a missing one again: soon at first, a service can be
@@ -111,6 +111,8 @@ def words(kind: str, source: Any) -> Dict[str, str]:
         # a link from another soulsync server: it ended, or another server claimed it
         said = 'linkEnded' if kind == GONE else 'linkTaken'
         return {'text': tr(f'common.sourceProblem.{said}'), 'detail': tr(f'common.sourceProblem.{said}Detail')}
+    if source == 'plugin':
+        return {'text': tr('common.sourceProblem.pluginOff'), 'detail': tr('common.sourceProblem.pluginOffDetail')}
     name = NAMES.get(str(source or '')) or tr('common.sourceProblem.itsService')
     again = tr('common.sourceProblem.againDetail')
     if kind == GONE:

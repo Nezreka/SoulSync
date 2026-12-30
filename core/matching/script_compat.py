@@ -20,6 +20,8 @@ Hebrew, Thai, …) count as "non-Latin".
 
 from __future__ import annotations
 
+import re
+
 # Unicode ranges for non-Latin writing systems we treat as a "hard"
 # script difference. Latin (incl. Latin-1 Supplement / Extended with
 # diacritics) is intentionally absent — accented Latin is still Latin.
@@ -44,12 +46,7 @@ _NONLATIN_RANGES = (
 )
 
 
-def _is_nonlatin_char(c: str) -> bool:
-    """True when ``c`` belongs to a non-Latin writing system."""
-    for lo, hi in _NONLATIN_RANGES:
-        if lo <= c <= hi:
-            return True
-    return False
+_NONLATIN_RE = re.compile("[" + "".join(f"{lo}-{hi}" for lo, hi in _NONLATIN_RANGES) + "]")
 
 
 def has_strong_nonlatin(text: str) -> bool:
@@ -58,9 +55,7 @@ def has_strong_nonlatin(text: str) -> bool:
     Accented Latin (``Beyoncé``, ``Sigur Rós``, ``Mötley Crüe``) returns
     False — those are Latin. ``久石譲``, ``Дмитрий``, ``방탄소년단`` return True.
     """
-    if not text:
-        return False
-    return any(_is_nonlatin_char(c) for c in text)
+    return bool(text) and not text.isascii() and _NONLATIN_RE.search(text) is not None
 
 
 def _has_latin_letter(text: str) -> bool:

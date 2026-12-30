@@ -94,6 +94,7 @@ const SERVICE_NAMES: Record<string, string> = {
   songlink: 'song.link',
   setlistfm: 'setlist.fm',
   road_trip: 'Google Maps',
+  plugin: 'Plugin',
 };
 
 export function formatServiceName(service?: string): string {

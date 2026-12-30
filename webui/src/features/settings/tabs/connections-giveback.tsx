@@ -16,6 +16,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../host';
 
 import {
@@ -65,7 +67,13 @@ async function gbApi<T>(method: string, path: string, body?: unknown): Promise<T
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = (await resp.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!resp.ok || !data) throw new Error(data?.error || 'SoulSync did not answer');
+  if (!resp.ok || !data)
+    throw new Error(
+      data?.error ||
+        i18nT('settings.connections.giveback.noAnswer', {
+          defaultValue: 'SoulSync did not answer',
+        }),
+    );
   return data;
 }
 
@@ -119,6 +127,7 @@ export function GiveBackSection({
   const [linking, setLinking] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState('');
+  const { t } = useTranslation();
 
   async function load() {
     try {
@@ -175,7 +184,12 @@ export function GiveBackSection({
       setData(await gbApi<GiveBack>('POST', '/musicbrainz/code', { code: code.trim() }));
       setLinking(false);
       setCode('');
-      toast('MusicBrainz account connected', 'success');
+      toast(
+        t('settings.connections.giveback.toastConnected', {
+          defaultValue: 'MusicBrainz account connected',
+        }),
+        'success',
+      );
     } catch (e) {
       toast(errText(e), 'error');
     } finally {
@@ -198,7 +212,12 @@ export function GiveBackSection({
     setBusy('run');
     try {
       await gbApi('POST', '/run');
-      toast('A batch goes out in the background', 'success');
+      toast(
+        t('settings.connections.giveback.toastBatchQueued', {
+          defaultValue: 'A batch goes out in the background',
+        }),
+        'success',
+      );
     } catch (e) {
       toast(errText(e), 'error');
     } finally {
@@ -217,30 +236,44 @@ export function GiveBackSection({
   if (!data)
     return (
       <div className={s.cards}>
-        <StatusWords tone={error ? 'warn' : 'busy'}>{error || 'Loading...'}</StatusWords>
+        <StatusWords tone={error ? 'warn' : 'busy'}>
+          {error || t('settings.connections.giveback.loading', { defaultValue: 'Loading...' })}
+        </StatusWords>
       </div>
     );
 
   const mb = data.musicbrainz;
   const fp = data.counts.acoustid;
   const isrc = data.counts.isrc;
+  const mbWho =
+    mb.username || t('settings.connections.giveback.yourAccount', { defaultValue: 'your account' });
 
   return (
     <div className={s.cards} id="giveback">
       <Note info>
-        SoulSync names your music with MusicBrainz and AcoustID, two open databases people build
-        together. These send back what SoulSync has worked out, under your own accounts, a little at
-        a time. Everything here is off until you turn it on, and nothing is sent twice.
+        {t('settings.connections.giveback.noteIntro', {
+          defaultValue:
+            'SoulSync names your music with MusicBrainz and AcoustID, two open databases people build together. These send back what SoulSync has worked out, under your own accounts, a little at a time. Everything here is off until you turn it on, and nothing is sent twice.',
+        })}
       </Note>
 
       <Card
-        title="AcoustID fingerprints"
-        hint="Helps AcoustID recognise songs, for everyone who uses it"
+        title={t('settings.connections.giveback.acoustidTitle', {
+          defaultValue: 'AcoustID fingerprints',
+        })}
+        hint={t('settings.connections.giveback.acoustidHint', {
+          defaultValue: 'Helps AcoustID recognise songs, for everyone who uses it',
+        })}
       >
         <Row
-          label="Send fingerprints"
+          label={t('settings.connections.giveback.sendFingerprints', {
+            defaultValue: 'Send fingerprints',
+          })}
           htmlFor="giveback-acoustid"
-          help="Only for songs SoulSync is sure of: matched by fingerprint or by MusicBrainz tags, and the file's length agrees with the song's. A small batch every 15 minutes or so, under your linked AcoustID account."
+          help={t('settings.connections.giveback.fingerprintsHelp', {
+            defaultValue:
+              "Only for songs SoulSync is sure of: matched by fingerprint or by MusicBrainz tags, and the file's length agrees with the song's. A small batch every 15 minutes or so, under your linked AcoustID account.",
+          })}
           warn={data.switches.acoustid && !data.acoustid.ready ? data.acoustid.message : undefined}
         >
           <Switch
@@ -249,19 +282,36 @@ export function GiveBackSection({
             onChange={(e) => void flip('acoustid', e.currentTarget.checked)}
           />
         </Row>
-        <Row label="Given so far">
-          <Value id="giveback-acoustid-count">{many(fp.submitted, 'fingerprint')}</Value>
+        <Row
+          label={t('settings.connections.giveback.givenSoFar', { defaultValue: 'Given so far' })}
+        >
+          <Value id="giveback-acoustid-count">
+            {t('settings.connections.giveback.fingerprintsGiven', {
+              count: fp.submitted,
+              formatted: fp.submitted.toLocaleString(),
+              defaultValue_one: '{{formatted}} fingerprint',
+              defaultValue_other: '{{formatted}} fingerprints',
+            })}
+          </Value>
         </Row>
       </Card>
 
       <Card
-        title="ISRCs to MusicBrainz"
-        hint="The recording codes in your files' tags, added where MusicBrainz lacks them"
+        title={t('settings.connections.giveback.isrcTitle', {
+          defaultValue: 'ISRCs to MusicBrainz',
+        })}
+        hint={t('settings.connections.giveback.isrcHint', {
+          defaultValue:
+            "The recording codes in your files' tags, added where MusicBrainz lacks them",
+        })}
       >
         <Row
-          label="Send ISRCs"
+          label={t('settings.connections.giveback.sendIsrcs', { defaultValue: 'Send ISRCs' })}
           htmlFor="giveback-isrc"
-          help="When a file SoulSync is sure of carries an ISRC its MusicBrainz recording doesn't have, it is added under your MusicBrainz account, the same way taggers like Picard do. One request a second at most."
+          help={t('settings.connections.giveback.isrcHelp', {
+            defaultValue:
+              "When a file SoulSync is sure of carries an ISRC its MusicBrainz recording doesn't have, it is added under your MusicBrainz account, the same way taggers like Picard do. One request a second at most.",
+          })}
           off={!mb.available}
         >
           <Switch
@@ -274,7 +324,15 @@ export function GiveBackSection({
         {!mb.available ? (
           <Note info>{mb.message}</Note>
         ) : mb.connected ? (
-          <Row label="MusicBrainz account" help={`Connected as ${mb.username || 'your account'}`}>
+          <Row
+            label={t('settings.connections.giveback.mbAccount', {
+              defaultValue: 'MusicBrainz account',
+            })}
+            help={t('settings.connections.giveback.connectedAs', {
+              name: mbWho,
+              defaultValue: 'Connected as {{name}}',
+            })}
+          >
             <Btn
               small
               kind="ghost"
@@ -282,14 +340,19 @@ export function GiveBackSection({
               id="giveback-mb-disconnect"
               onClick={() => void disconnect()}
             >
-              Disconnect
+              {t('settings.connections.giveback.disconnect', { defaultValue: 'Disconnect' })}
             </Btn>
           </Row>
         ) : (
           <>
             <Row
-              label="MusicBrainz account"
-              help="Connect opens MusicBrainz. Allow SoulSync there, and the page it sends you to shows a code: paste it here."
+              label={t('settings.connections.giveback.mbAccount', {
+                defaultValue: 'MusicBrainz account',
+              })}
+              help={t('settings.connections.giveback.connectHelp', {
+                defaultValue:
+                  'Connect opens MusicBrainz. Allow SoulSync there, and the page it sends you to shows a code: paste it here.',
+              })}
             >
               <Btn
                 small
@@ -298,11 +361,18 @@ export function GiveBackSection({
                 id="giveback-mb-connect"
                 onClick={() => void connect()}
               >
-                Connect
+                {t('settings.connections.giveback.connect', { defaultValue: 'Connect' })}
               </Btn>
             </Row>
             {linking ? (
-              <Row label="Code from MusicBrainz" htmlFor="giveback-mb-code" field sub>
+              <Row
+                label={t('settings.connections.giveback.codeLabel', {
+                  defaultValue: 'Code from MusicBrainz',
+                })}
+                htmlFor="giveback-mb-code"
+                field
+                sub
+              >
                 <TextField
                   id="giveback-mb-code"
                   mono
@@ -317,28 +387,49 @@ export function GiveBackSection({
                   disabled={!code.trim()}
                   onClick={() => void finish()}
                 >
-                  Finish
+                  {t('settings.connections.giveback.finish', { defaultValue: 'Finish' })}
                 </Btn>
               </Row>
             ) : null}
           </>
         )}
-        <Row label="Given so far">
+        <Row
+          label={t('settings.connections.giveback.givenSoFar', { defaultValue: 'Given so far' })}
+        >
           <Value id="giveback-isrc-count">
-            {many(isrc.submitted, 'ISRC')}
-            {isrc.present ? `, ${isrc.present.toLocaleString()} already there` : ''}
+            {t('settings.connections.giveback.isrcsGiven', {
+              count: isrc.submitted,
+              formatted: isrc.submitted.toLocaleString(),
+              defaultValue_one: '{{formatted}} ISRC',
+              defaultValue_other: '{{formatted}} ISRCs',
+            })}
+            {isrc.present
+              ? t('settings.connections.giveback.alreadyThere', {
+                  formatted: isrc.present.toLocaleString(),
+                  defaultValue: ', {{formatted}} already there',
+                })
+              : ''}
           </Value>
         </Row>
       </Card>
 
       <Card
-        title="Albums MusicBrainz doesn't have"
-        hint="Found on Spotify, Deezer and others, missing from MusicBrainz"
+        title={t('settings.connections.giveback.albumsTitle', {
+          defaultValue: "Albums MusicBrainz doesn't have",
+        })}
+        hint={t('settings.connections.giveback.albumsHint', {
+          defaultValue: 'Found on Spotify, Deezer and others, missing from MusicBrainz',
+        })}
       >
         <Row
-          label="Show albums to add"
+          label={t('settings.connections.giveback.showAlbums', {
+            defaultValue: 'Show albums to add',
+          })}
           htmlFor="giveback-releases"
-          help="Add to MusicBrainz opens MusicBrainz's add release form already filled in from the source. You check it, fix what is wrong and submit it yourself; SoulSync never adds anything on its own."
+          help={t('settings.connections.giveback.albumsHelp', {
+            defaultValue:
+              "Add to MusicBrainz opens MusicBrainz's add release form already filled in from the source. You check it, fix what is wrong and submit it yourself; SoulSync never adds anything on its own.",
+          })}
         >
           <Switch
             id="giveback-releases"
@@ -355,7 +446,10 @@ export function GiveBackSection({
                     {r.title}{' '}
                     <span className={itemClass.dim}>
                       {r.artist}
-                      {r.year ? `, ${r.year}` : ''}, from{' '}
+                      {r.year ? `, ${r.year}` : ''}
+                      {t('settings.connections.giveback.fromSource', {
+                        defaultValue: ', from',
+                      })}{' '}
                       <a href={r.source_url} target="_blank" rel="noopener noreferrer">
                         {r.source}
                       </a>
@@ -363,22 +457,36 @@ export function GiveBackSection({
                   </span>
                   <span className={itemClass.cells}>
                     <Btn small icon="plus" onClick={() => void addRelease(r.id)}>
-                      Add to MusicBrainz
+                      {t('settings.connections.giveback.addToMusicBrainz', {
+                        defaultValue: 'Add to MusicBrainz',
+                      })}
                     </Btn>
                   </span>
                 </Item>
               ))}
             </Items>
           ) : (
-            <Row label="Nothing to add" help="Every album SoulSync checked is on MusicBrainz." />
+            <Row
+              label={t('settings.connections.giveback.nothingToAdd', {
+                defaultValue: 'Nothing to add',
+              })}
+              help={t('settings.connections.giveback.nothingToAddHelp', {
+                defaultValue: 'Every album SoulSync checked is on MusicBrainz.',
+              })}
+            />
           )
         ) : null}
       </Card>
 
       {data.switches.acoustid || data.switches.isrc ? (
         <Row
-          label="Send a batch now"
-          help="Instead of waiting for the next turn. It still goes at the same gentle pace."
+          label={t('settings.connections.giveback.sendBatchNow', {
+            defaultValue: 'Send a batch now',
+          })}
+          help={t('settings.connections.giveback.sendBatchHelp', {
+            defaultValue:
+              'Instead of waiting for the next turn. It still goes at the same gentle pace.',
+          })}
         >
           <Btn
             small
@@ -386,7 +494,7 @@ export function GiveBackSection({
             busy={busy === 'run' || data.running}
             onClick={() => void runNow()}
           >
-            Send now
+            {t('settings.connections.giveback.sendNow', { defaultValue: 'Send now' })}
           </Btn>
         </Row>
       ) : null}

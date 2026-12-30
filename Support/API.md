@@ -813,14 +813,14 @@ Person invites are the same as Settings > People > Invites: `GET/POST /api/profi
 
 ### Workers: background work on another computer (`/api/workers`)
 
-A worker is a program on another computer (Processync) that takes song analysis, loudness, intro marker and preview thumbnail jobs. It has its own Ed25519 key, and pairing it is the owner's yes in Settings > Devices > Workers.
+A worker is a program on another computer (Processync) that takes song analysis, loudness, intro marker, preview thumbnail and Hear fingerprint jobs. It has its own Ed25519 key, and pairing it is the owner's yes in Settings > Devices > Workers.
 
 Every request but the first is signed. The signature is over `METHOD`, the path, a unix timestamp, a nonce and the lowercase hex SHA-256 of the raw body, one per line:
 
 - `X-Worker-Id`: the SHA-256 hex of the public key. `X-Worker-Pubkey`: the key, base64url without padding.
 - `X-Worker-Timestamp`, `X-Worker-Nonce`, `X-Worker-Signature` (base64url).
 
-The clock may be 5 minutes off, a signed request counts once (`401 replayed_request`), and a body may be 1 MB (`413`), a thumbnail sheet 32 MB. A worker's key reaches the routes below and nothing else (`403 worker_not_allowed`).
+The clock may be 5 minutes off, a signed request counts once (`401 replayed_request`), and a body may be 1 MB (`413`), a result 4 MB, a thumbnail sheet 32 MB. A worker's key reaches the routes below and nothing else (`403 worker_not_allowed`).
 
 Pairing:
 
@@ -830,8 +830,8 @@ Pairing:
 Work:
 
 - `POST /api/workers/heartbeat` `{worker_version, capabilities}`: `{enabled, server_time}`. `enabled` is false while the owner has it or all workers switched off, or every kind of work it does. `capabilities` says what it can do: `job_types` (the kinds it takes, `["analysis"]` when missing), `ffmpeg`, `fpcalc`, and `video_codecs` `{hevc: false, ...}`, where `false` means it's given no films in that format.
-- `POST /api/workers/jobs/claim` `{types: ["analysis", "loudness", "markers", "thumbnails"]}`: `{job_id, type, version, lease_seconds, item, input: {url, size_bytes}, params}`, the first of those types with something to do, or `204`. `item` is `{file_id, track_id}` for a song, `{media_file_id}` for a film or episode. The job is this worker's for 10 minutes, one at a time: asking again before it's done gives the same job.
-- `GET /api/workers/jobs/<job_id>/input`: the file, ranges work. Films are sent slower while a stream is struggling.
+- `POST /api/workers/jobs/claim` `{types: ["analysis", "loudness", "markers", "thumbnails", "hear"], max_jobs?}`: `{job_id, type, version, lease_seconds, item, input: {url, size_bytes}, params}`, the first of those types with something to do, or `204`. `item` is `{file_id, track_id}` for a song, `{media_file_id}` for a film or episode. The job is this worker's for 10 minutes, one at a time: asking again before it's done gives the same job. A fingerprint is a second or two of work, so with `max_jobs` over 1 a `hear` answer is `{jobs: [...]}`, up to 8 of them.
+- `GET /api/workers/jobs/<job_id>/input`: the file, ranges work. Films are sent slower while somebody plays something.
 - `POST /api/workers/jobs/<job_id>/heartbeat`: 10 more minutes.
 - `POST /api/workers/jobs/<job_id>/result-file/<name>`: one thumbnail sheet, the raw jpeg, named `0.jpg`, `1.jpg` and so on. All of them go up before the result. `400 sheet_refused` for a bad name, `413` for one that's too big.
 - `POST /api/workers/jobs/<job_id>/result`: `400 invalid_result` when it doesn't check out. Five of those or failed jobs in an hour, and the worker gets no jobs for an hour. By type:
@@ -839,13 +839,14 @@ Work:
   - loudness: `{loudness: {integrated_lufs, true_peak_db, analyzer_version}}`. The server works out the gain.
   - markers: `{markers: {duration, algo, prints: {head, tail, body}, visual}}`. A print is `{fp_b64, env_b64, offset}`, or left out when there's no sound. `body` only when `params.recaps` asks for it. A film has no prints, only `visual` `{start, end, confidence}` for its credits, or `null`.
   - thumbnails: `{thumbnails: {duration_s, total_bytes, sheets: [{name, size_bytes, sha256}]}}`.
+  - hear: `{hear: {format_version, blob}}`, `blob` being the fingerprint in base64, of the kind `params.format_version` names. The server hands it to MetaSync.
 - `POST /api/workers/jobs/<job_id>/fail` `{error}`: gives the file back. It isn't offered to that worker again for a week, the server and other workers still take it. An error that starts with `the worker's channel failed` or `the result couldn't be delivered` counts against nobody, and the file comes back to the same worker after an hour.
 
 The owner (admin):
 
-- `GET /api/workers`: `{enabled, analysis_on, loudness_enabled, markers_enabled, thumbnails_enabled, workers: [{id, name, fingerprint, platform, worker_version, enabled, revoked, flagged, flagged_reason, flagged_until, jobs_completed, jobs_failed, last_seen_at, created_at}]}`. `analysis_on` is whether song analysis runs on this server at all.
+- `GET /api/workers`: `{enabled, analysis_on, loudness_enabled, markers_enabled, thumbnails_enabled, hear_enabled, workers: [{id, name, fingerprint, platform, worker_version, enabled, revoked, flagged, flagged_reason, flagged_until, jobs_completed, jobs_failed, last_seen_at, created_at}]}`. `analysis_on` is whether song analysis runs on this server at all.
 - `PATCH /api/workers/<id>` `{enabled?, name?}`, `DELETE /api/workers/<id>`: revoke it, for good.
-- `PATCH /api/workers/settings` `{enabled?, loudness_enabled?, markers_enabled?, thumbnails_enabled?}`: all workers on or off, or one kind of work.
+- `PATCH /api/workers/settings` `{enabled?, loudness_enabled?, markers_enabled?, thumbnails_enabled?, hear_enabled?}`: all workers on or off, or one kind of work.
 - `GET /api/workers/claims`, `POST /api/workers/claims/<claim_id>/approve`, `POST /api/workers/claims/<claim_id>/deny`.
 
 ### Soul City for the TV apps (`/static/screensaver/roku/`)
@@ -1187,7 +1188,7 @@ Home videos (clips from a camera or a phone, never looked up on TMDB; `scrap/HOM
 - Admin: `GET /api/player/home/sources` (`{server, libraries: [{title, count, on, root, videos}], folders: [{path, root, videos}], scan}`), `PUT /api/player/home/sources` with `{home_more?: [library name], folders?: [path]}` (saved, then what's new is read at once), `GET` / `POST /api/player/home/scan` (`{root?}`), `POST /api/player/home/folder-check` with `{path}`.
 - A Video is `{id, title, filmed_at, duration_s, width, height, album, album_key, thumb_url, progress: {position_s, watched}, missing}`. It plays through the playback routes as item type `home`, and downloads as `home` or a whole album as `home_album`.
 
-The sidebar's order is two of the profile's player settings (`GET` / `PUT /api/player/settings`): `sidebar_order` and `sidebar_hidden`, each a list of places, a page (`/player/movies`) or a library with its own page (`lib:<id>`). Places stay in their section; one the order doesn't name keeps its usual spot after the ones it does. Home can't be hidden.
+The sidebar's order is two of the profile's player settings (`GET` / `PUT /api/player/settings`): `sidebar_order` and `sidebar_hidden`, each a list of places, a page (`/player/movies`), a library with its own page (`lib:<id>`) or a plugin's page (`plug:<id>`). `sidebar_plugins` lists the plugins whose page is there at all. Places stay in their section; one the order doesn't name keeps its usual spot after the ones it does. Home can't be hidden.
 
 ### Playback
 
@@ -4726,22 +4727,25 @@ How to write one is in [PLUGINS.md](PLUGINS.md). These are web UI routes; the `/
 
 For admins:
 
-- `GET /api/plugins`: `{plugins, safe_mode, safe_mode_forced, needs_pin, dev_key_until}`. Each plugin has `id`, `name`, `version`, `source`, `newer`, `is_on`, `running`, `error` and `wants` (`[{what, text, allowed}]`).
-- `POST /api/plugins/look` `{source: "github.com/name/plugin"}` or a zip as `file`: what it is and what it wants, nothing is installed. `{look, manifest, wants, installed, older, other_source, had}`.
-- `POST /api/plugins/install` `{look, allow: ["can:page", "asks:library"]}`: installs exactly what was looked at. Asks for the PIN or password again; `409` with `needs_pin` when the profile has neither.
+- `GET /api/plugins`: `{plugins, ready, safe_mode, safe_mode_forced, needs_pin, dev_key_until}`. Each plugin has `id`, `name`, `version`, `source`, `newer`, `is_on`, `running`, `error`, `test` and `wants` (`[{what, text, allowed}]`). `ready`: the ones that come with SoulSync and aren't in yet, `{id, name, description, source, wants}`.
+- `POST /api/plugins/look` `{source: "github.com/name/plugin"}`, `{source: "soulsync:lights"}` for one that comes with SoulSync, or a zip as `file`: what it is and what it wants, nothing is installed. `{look, manifest, wants, installed, older, other_source, had}`.
+- `POST /api/plugins/install` `{look, allow: ["can:page", "asks:library"]}`: installs exactly what was looked at. Asks for the PIN or password again; `409` with `needs_pin` when the profile has neither. One that comes with SoulSync needs neither.
 - `PUT /api/plugins/<id>/on` `{on}`, `PUT /api/plugins/<id>/allow` `{allow}`, `GET/PUT /api/plugins/<id>/settings`, `GET /api/plugins/<id>/log`, `DELETE /api/plugins/<id>`.
+- `POST /api/plugins/<id>/test`: runs the test a plugin brings, with the settings that are saved. `{message}`.
 - `POST /api/plugins/<id>/look`: look at the newer version. `POST /api/plugins/newer`: is there a newer one of any?
 - `PUT /api/plugins/safe-mode` `{on}`: no plugin runs at all. `SOULSYNC_SAFE_MODE=1` does the same from outside.
 - `POST /api/plugins/dev-key`: the key for an AI app, shown once. `DELETE` ends it.
 
 For everybody who may use plugins:
 
-- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off}`. `hears`: it's told of this profile's downloads and playlists. `off`: this profile switched it off for itself, and nothing else of it is there.
-- `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
+- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, groups, hears, off, spots}`. `hears`: a list, `events` when it's told of this profile's downloads and playlists, `playing` when it's told what this profile plays. `off`: this profile switched it off for itself, and nothing else of it is there. `spots`: every place it can turn up in (its `places`, `search`, `actions`, `radio`) and what it hears (`events`, `playing`), each with whether this profile wants that.
+- `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist|movies|movie|shows|show&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
 - `GET /api/player/plugins/search?q=`: the same for a search.
-- `GET /api/player/plugins/<id>/page?path=`: a plugin's page.
-- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh}`.
-- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again.
+- `GET /api/player/plugins/<id>/page?path=`: a plugin's page: `{title, subtitle, image, play, facts, buttons, sections}`.
+- `GET /api/player/plugins/groups?id=`: an album's songs under headings: `{groups: [{title, subtitle, page, songs, plugin}]}`. Only worth asking when a plugin says `groups`.
+- `GET /api/player/plugins/<id>/suggest?action=&field=&q=`: what may be meant in a field of a form that says `suggest`: `{suggestions}`.
+- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh, play}`. `kind` is `song`, `album`, `artist`, `playlist`, `movie`, `show` or `episode`, or `on` is `{kind: "songs", ids}`. `play` is `{how, items}`: what the player it was pressed in plays, `now`, `next` or `last`.
+- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again. `PUT {"spots": {"home": false, "playing": false}}` leaves it out there, or stops telling it, for this profile.
 
 ## The other SoulSync projects (web UI route)
 

@@ -9,6 +9,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { postSettings, sendSettings } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
@@ -53,14 +55,66 @@ export function libWords(
   scan?: LibScan,
 ): string {
   const n = (v: number) => v.toLocaleString('en-US');
-  const noun = (v: number) =>
-    kind === 'movie' ? (v === 1 ? 'movie' : 'movies') : v === 1 ? 'show' : 'shows';
-  if (scan?.state === 'queued') return `Waiting to read ${lib.title}…`;
-  if (scan?.state === 'running')
-    return `Reading ${lib.title}…${scan.found ? ` ${n(scan.found)} found` : ''}`;
-  if (scan?.state === 'done') return `Added · ${n(scan.found ?? 0)} ${noun(scan.found ?? 0)}`;
-  if (scan?.state === 'error') return `Couldn't read it: ${scan.error || 'no answer'}`;
-  if (lib.count != null) return `${n(lib.count)} ${noun(lib.count)}`;
+  const noAnswer = () =>
+    i18nT('settings.common.videoServer.noAnswer', { defaultValue: 'no answer' });
+  if (scan?.state === 'queued')
+    return i18nT('settings.common.videoServer.libWaiting', {
+      defaultValue: 'Waiting to read {{title}}…',
+      title: lib.title,
+    });
+  if (scan?.state === 'running') {
+    const reading = i18nT('settings.common.videoServer.libReading', {
+      defaultValue: 'Reading {{title}}…',
+      title: lib.title,
+    });
+    if (!scan.found) return reading;
+    return (
+      reading +
+      ' ' +
+      i18nT('settings.common.videoServer.libFound', {
+        count: scan.found,
+        formatted: n(scan.found),
+        defaultValue: '{{formatted}} found',
+      })
+    );
+  }
+  if (scan?.state === 'done') {
+    const found = scan.found ?? 0;
+    return kind === 'movie'
+      ? i18nT('settings.common.videoServer.libAddedMovies', {
+          count: found,
+          formatted: n(found),
+          defaultValue_one: 'Added · {{formatted}} movie',
+          defaultValue_other: 'Added · {{formatted}} movies',
+        })
+      : i18nT('settings.common.videoServer.libAddedShows', {
+          count: found,
+          formatted: n(found),
+          defaultValue_one: 'Added · {{formatted}} show',
+          defaultValue_other: 'Added · {{formatted}} shows',
+        });
+  }
+  if (scan?.state === 'error') {
+    const error = scan.error || noAnswer();
+    return i18nT('settings.common.videoServer.libReadError', {
+      defaultValue: "Couldn't read it: {{error}}",
+      error,
+    });
+  }
+  if (lib.count != null)
+    return kind === 'movie'
+      ? i18nT('settings.common.videoServer.libMovies', {
+          count: lib.count,
+          formatted: n(lib.count),
+          defaultValue_one: '{{formatted}} movie',
+          defaultValue_other: '{{formatted}} movies',
+        })
+      : i18nT('settings.common.videoServer.libShows', {
+          count: lib.count,
+          formatted: n(lib.count),
+          defaultValue_one: '{{formatted}} show',
+          defaultValue_other: '{{formatted}} shows',
+        });
   return '';
 }
 export interface Libraries {
@@ -94,12 +148,40 @@ export interface Links {
 /** linksWords: how much of the library the other server has too, in words */
 export function linksWords(l: Links): string {
   const other = l.other === 'plex' ? 'Plex' : 'Jellyfin';
-  if (l.last?.state === 'running') return `Reading ${other}…`;
-  if (l.last?.state === 'error') return `Couldn't read ${other}: ${l.last.error || 'no answer'}`;
-  if (!l.enabled) return `Off. ${other} is connected too.`;
-  if (!l.movies && !l.shows) return `Nothing linked yet. Link now reads ${other}.`;
+  if (l.last?.state === 'running')
+    return i18nT('settings.common.videoServer.linksReading', {
+      defaultValue: 'Reading {{server}}…',
+      server: other,
+    });
+  if (l.last?.state === 'error') {
+    const error =
+      l.last.error || i18nT('settings.common.videoServer.noAnswer', { defaultValue: 'no answer' });
+    return i18nT('settings.common.videoServer.linksReadError', {
+      defaultValue: "Couldn't read {{server}}: {{error}}",
+      server: other,
+      error,
+    });
+  }
+  if (!l.enabled)
+    return i18nT('settings.common.videoServer.linksOff', {
+      defaultValue: 'Off. {{server}} is connected too.',
+      server: other,
+    });
+  if (!l.movies && !l.shows)
+    return i18nT('settings.common.videoServer.linksNothing', {
+      defaultValue: 'Nothing linked yet. Link now reads {{server}}.',
+      server: other,
+    });
   const n = (v: number) => v.toLocaleString('en-US');
-  return `${n(l.movies)} of ${n(l.movies_total)} movies and ${n(l.shows)} of ${n(l.shows_total)} shows are on ${other} too.`;
+  return i18nT('settings.common.videoServer.linksCount', {
+    defaultValue:
+      '{{movies}} of {{moviesTotal}} movies and {{shows}} of {{showsTotal}} shows are on {{server}} too.',
+    movies: n(l.movies),
+    moviesTotal: n(l.movies_total),
+    shows: n(l.shows),
+    showsTotal: n(l.shows_total),
+    server: other,
+  });
 }
 
 export interface User {
@@ -126,7 +208,13 @@ interface State {
   scans: Record<string, LibScan>;
 }
 
-const NAME: Record<Server, string> = { plex: 'Plex', jellyfin: 'Jellyfin', soulsync: 'Standalone' };
+const NAME: Record<Server, string> = {
+  plex: 'Plex',
+  jellyfin: 'Jellyfin',
+  get soulsync() {
+    return i18nT('settings.common.videoServer.serverStandalone', { defaultValue: 'Standalone' });
+  },
+};
 
 /** the server says the connection in use is whole and it is music's */
 const usingMusic = (c: Record<string, unknown>) => {
@@ -143,16 +231,41 @@ export function connNote(
   /** the connection video really uses is whole (its own, or music's) */
   usingMusic = false,
 ) {
-  const secret = server === 'plex' ? 'token' : 'API key';
+  const secret =
+    server === 'plex'
+      ? i18nT('settings.common.videoServer.secretToken', { defaultValue: 'token' })
+      : i18nT('settings.common.videoServer.secretApiKey', { defaultValue: 'API key' });
   // a half-filled video connection is ignored: video keeps using music's
   if ((!hasUrl || !hasSecret) && (hasUrl || hasSecret) && usingMusic)
-    return `Using your music ${NAME[server]} connection until this one has both a server URL and a ${secret}.`;
-  if (!hasUrl && !hasSecret) return `Not connected: add a server URL and ${secret}.`;
-  if (!hasSecret) return `Add the ${secret} to finish this connection.`;
-  if (!hasUrl) return 'Add the server URL to finish this connection.';
+    return i18nT('settings.common.videoServer.connNoteUsingMusic', {
+      defaultValue:
+        'Using your music {{server}} connection until this one has both a server URL and a {{secret}}.',
+      server: NAME[server],
+      secret,
+    });
+  if (!hasUrl && !hasSecret)
+    return i18nT('settings.common.videoServer.connNoteNotConnected', {
+      defaultValue: 'Not connected: add a server URL and {{secret}}.',
+      secret,
+    });
+  if (!hasSecret)
+    return i18nT('settings.common.videoServer.connNoteAddSecret', {
+      defaultValue: 'Add the {{secret}} to finish this connection.',
+      secret,
+    });
+  if (!hasUrl)
+    return i18nT('settings.common.videoServer.connNoteAddUrl', {
+      defaultValue: 'Add the server URL to finish this connection.',
+    });
   if (inherited)
-    return `Inherited from your music ${NAME[server]} connection. Change it to use a different server for video.`;
-  return 'Custom video connection.';
+    return i18nT('settings.common.videoServer.connNoteInherited', {
+      defaultValue:
+        'Inherited from your music {{server}} connection. Change it to use a different server for video.',
+      server: NAME[server],
+    });
+  return i18nT('settings.common.videoServer.connNoteCustom', {
+    defaultValue: 'Custom video connection.',
+  });
 }
 
 /** the other TV libraries (the main pick is always scanned) */
@@ -255,10 +368,20 @@ function createVideoServer() {
     });
     // a refused save says why, even a quiet one (#2847)
     if (error !== null) {
-      toast(`Couldn't save the connection: ${error}`, 'error');
+      toast(
+        i18nT('settings.common.videoServer.toastSaveConnFailed', {
+          defaultValue: "Couldn't save the connection: {{error}}",
+          error,
+        }),
+        'error',
+      );
       return false;
     }
-    if (!silent) toast('Connection saved', 'success');
+    if (!silent)
+      toast(
+        i18nT('settings.common.videoServer.toastConnSaved', { defaultValue: 'Connection saved' }),
+        'success',
+      );
     // the notes once the save has landed
     await loadConn();
     return true;
@@ -283,7 +406,9 @@ function createVideoServer() {
   }
 
   async function loadLibs() {
-    set({ status: 'Loading…' });
+    set({
+      status: i18nT('settings.common.videoServer.statusLoading', { defaultValue: 'Loading…' }),
+    });
     try {
       const r = await fetch(LIBS_URL, { headers: { Accept: 'application/json' } });
       const d = r.ok
@@ -304,7 +429,11 @@ function createVideoServer() {
           } | null)
         : null;
       if (!d || d.error) {
-        set({ status: 'Could not load libraries' });
+        set({
+          status: i18nT('settings.common.videoServer.statusLoadLibsFailed', {
+            defaultValue: 'Could not load libraries',
+          }),
+        });
         return;
       }
       const sel = d.selected || {};
@@ -324,13 +453,22 @@ function createVideoServer() {
       if (!libs.tv.some((l) => l.title === libs.show)) libs.show = '';
       let status = '';
       if (!libs.movies.length && !libs.tv.length)
-        status =
-          'No movie or TV libraries found. Check the server connection and that the user above can see them.';
-      else if (!sel.movies && !sel.tv) status = 'Pick a library or the scan has nothing to read.';
+        status = i18nT('settings.common.videoServer.statusNoLibs', {
+          defaultValue:
+            'No movie or TV libraries found. Check the server connection and that the user above can see them.',
+        });
+      else if (!sel.movies && !sel.tv)
+        status = i18nT('settings.common.videoServer.statusPick', {
+          defaultValue: 'Pick a library or the scan has nothing to read.',
+        });
       set({ libs, status });
       takeScans(d.scans);
     } catch {
-      set({ status: 'Could not load libraries' });
+      set({
+        status: i18nT('settings.common.videoServer.statusLoadLibsFailed', {
+          defaultValue: 'Could not load libraries',
+        }),
+      });
     }
   }
 
@@ -376,17 +514,34 @@ function createVideoServer() {
         started?: boolean;
       };
       if (!d.success) {
-        toast(d.error || 'Could not change linking', 'error');
+        toast(
+          d.error ||
+            i18nT('settings.common.videoServer.statusChangeLinkingFailed', {
+              defaultValue: 'Could not change linking',
+            }),
+          'error',
+        );
         return;
       }
       set({ links: d.other ? d : null });
       if (d.started) {
-        toast(`Reading ${d.other === 'plex' ? 'Plex' : 'Jellyfin'} to link it`, 'info');
+        toast(
+          i18nT('settings.common.videoServer.toastLinkReading', {
+            defaultValue: 'Reading {{server}} to link it',
+            server: d.other === 'plex' ? 'Plex' : 'Jellyfin',
+          }),
+          'info',
+        );
         clearTimeout(linksTimer);
         linksTimer = setTimeout(() => void loadLinks(), 2000);
       }
     } catch {
-      toast('Could not change linking', 'error');
+      toast(
+        i18nT('settings.common.videoServer.statusChangeLinkingFailed', {
+          defaultValue: 'Could not change linking',
+        }),
+        'error',
+      );
     }
   }
 
@@ -404,7 +559,10 @@ function createVideoServer() {
       ...shown.filter((t) => l.anime.includes(t)),
       ...(l.show && l.anime.includes(l.show) ? [l.show] : []),
     ];
-    set({ libs: { ...l, moviesMore, tvMore, anime }, status: 'Saving…' });
+    set({
+      libs: { ...l, moviesMore, tvMore, anime },
+      status: i18nT('settings.common.videoServer.statusSaving', { defaultValue: 'Saving…' }),
+    });
     {
       const { error, data: d } = await sendSettings<{ scans?: Record<string, LibScan> }>(LIBS_URL, {
         movies: l.movie,
@@ -419,13 +577,29 @@ function createVideoServer() {
       });
       if (error !== null) {
         // a refused save says why, even a quiet one (#2847)
-        set({ status: 'Save failed' });
-        toast(`Couldn't save the libraries: ${error}`, 'error');
+        set({
+          status: i18nT('settings.common.videoServer.statusSaveFailed', {
+            defaultValue: 'Save failed',
+          }),
+        });
+        toast(
+          i18nT('settings.common.videoServer.toastSaveLibsFailed', {
+            defaultValue: "Couldn't save the libraries: {{error}}",
+            error,
+          }),
+          'error',
+        );
         return false;
       }
-      set({ status: 'Saved' });
+      set({ status: i18nT('settings.common.videoServer.statusSaved', { defaultValue: 'Saved' }) });
       takeScans(d?.scans);
-      if (!silent) toast('Library selection saved', 'success');
+      if (!silent)
+        toast(
+          i18nT('settings.common.videoServer.toastLibsSaved', {
+            defaultValue: 'Library selection saved',
+          }),
+          'success',
+        );
       return true;
     }
   }
@@ -464,22 +638,39 @@ function createVideoServer() {
       if (error !== null) {
         // the pick goes back: the server still uses the one it had (#2847)
         set({ active: was });
-        toast(`Couldn't change the video server: ${error}`, 'error');
+        toast(
+          i18nT('settings.common.videoServer.toastChangeServerFailed', {
+            defaultValue: "Couldn't change the video server: {{error}}",
+            error,
+          }),
+          'error',
+        );
         return;
       }
       void loadLibs();
       void loadLinks();
       toast(
         server === 'soulsync'
-          ? 'Video library set to Standalone: SoulSync scans your folders'
-          : `Video server set to ${NAME[server]}`,
+          ? i18nT('settings.common.videoServer.toastStandalone', {
+              defaultValue: 'Video library set to Standalone: SoulSync scans your folders',
+            })
+          : i18nT('settings.common.videoServer.toastServerSet', {
+              defaultValue: 'Video server set to {{server}}',
+              server: NAME[server],
+            }),
         'success',
       );
     },
     /** testConn: save quietly, then ask the server */
     test: async (server: MediaServer) => {
       const name = NAME[server];
-      toast(`Testing ${name} connection…`, 'info');
+      toast(
+        i18nT('settings.common.videoServer.toastTesting', {
+          defaultValue: 'Testing {{name}} connection…',
+          name,
+        }),
+        'info',
+      );
       try {
         await saveConn(true);
         const r = await fetch(`${CONN_URL}/test`, json({ server }));
@@ -487,22 +678,63 @@ function createVideoServer() {
         const said = (tone: 'ok' | 'bad', text: string) =>
           set({ said: { ...state.said, [server]: { tone, text } } });
         if (res && res.success) {
-          said('ok', res.message || 'Connected');
-          toast(res.message || `${name} connection successful`, 'success');
+          said(
+            'ok',
+            res.message ||
+              i18nT('settings.common.videoServer.saidConnected', { defaultValue: 'Connected' }),
+          );
+          toast(
+            res.message ||
+              i18nT('settings.common.videoServer.toastConnOk', {
+                defaultValue: '{{name}} connection successful',
+                name,
+              }),
+            'success',
+          );
           // its user and libraries
           if (server === 'jellyfin') {
             void loadUsers();
             void loadLibs();
           }
         } else {
-          said('bad', (res && res.error) || 'Connection failed');
-          toast(`${name} connection failed: ${(res && res.error) || 'unknown'}`, 'error');
+          said(
+            'bad',
+            (res && res.error) ||
+              i18nT('settings.common.videoServer.saidFailed', {
+                defaultValue: 'Connection failed',
+              }),
+          );
+          const why =
+            (res && res.error) ||
+            i18nT('settings.common.videoServer.unknown', { defaultValue: 'unknown' });
+          toast(
+            i18nT('settings.common.videoServer.toastConnFailed', {
+              defaultValue: '{{name}} connection failed: {{error}}',
+              name,
+              error: why,
+            }),
+            'error',
+          );
         }
       } catch {
         set({
-          said: { ...state.said, [server]: { tone: 'bad', text: 'Could not reach SoulSync' } },
+          said: {
+            ...state.said,
+            [server]: {
+              tone: 'bad',
+              text: i18nT('settings.common.videoServer.saidUnreachable', {
+                defaultValue: 'Could not reach SoulSync',
+              }),
+            },
+          },
         });
-        toast(`Failed to test ${name} connection`, 'error');
+        toast(
+          i18nT('settings.common.videoServer.toastTestFailed', {
+            defaultValue: 'Failed to test {{name}} connection',
+            name,
+          }),
+          'error',
+        );
       }
     },
     /** selectJellyfinUser: its libraries next */
@@ -512,11 +744,23 @@ function createVideoServer() {
       const error = await postSettings('/api/video/jellyfin/user', { user: id });
       if (error !== null) {
         if (state.users && was != null) set({ users: { ...state.users, selected: was } });
-        toast(`Couldn't change the Jellyfin user: ${error}`, 'error');
+        toast(
+          i18nT('settings.common.videoServer.toastChangeUserFailed', {
+            defaultValue: "Couldn't change the Jellyfin user: {{error}}",
+            error,
+          }),
+          'error',
+        );
         return;
       }
       void loadLibs();
-      if (id) toast('Jellyfin user updated', 'success');
+      if (id)
+        toast(
+          i18nT('settings.common.videoServer.toastUserUpdated', {
+            defaultValue: 'Jellyfin user updated',
+          }),
+          'success',
+        );
     },
     /** a library picked or ticked: saved at once */
     setLibs: (next: Partial<Libraries>) => {

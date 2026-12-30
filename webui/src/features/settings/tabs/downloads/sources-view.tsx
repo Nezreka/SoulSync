@@ -11,6 +11,7 @@
 
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useSidesOff } from '@/platform/features';
 
 import type { SettingsTabProps } from '../../host';
@@ -93,7 +94,9 @@ export function SourceMark({ id, size }: { id: string; size?: 'sm' | 'lg' }) {
 
 const KIND_OPTIONS = (Object.keys(CHAIN_KINDS) as ChainKind[]).map((kind) => ({
   value: kind,
-  label: CHAIN_KINDS[kind].label,
+  get label() {
+    return CHAIN_KINDS[kind].label;
+  },
 }));
 
 /** the orders of the sides this server runs (a chain is labelled as its side) */
@@ -101,13 +104,29 @@ const chainsOn = <T extends { label: string }>(chains: T[], off: string[]) =>
   chains.filter((chain) => !off.includes(chain.label.toLowerCase()));
 
 const ORDER_HINT: Record<ChainKind, string> = {
-  music: 'Tried from the top. The next one only runs when the one above finds nothing.',
-  video:
-    'Tried from the top. The next one only runs when the one above finds nothing. This order saves at once.',
-  audiobooks:
-    'Asked from the top. A book is fetched as a whole folder, so this decides who is asked first.',
-  games:
-    'Tried from the top. Every acquired ROM enters the DAT hash-verification gate before filing. This order saves at once.',
+  get music() {
+    return i18nT('settings.downloads.sources.orderHintMusic', {
+      defaultValue: 'Tried from the top. The next one only runs when the one above finds nothing.',
+    });
+  },
+  get video() {
+    return i18nT('settings.downloads.sources.orderHintVideo', {
+      defaultValue:
+        'Tried from the top. The next one only runs when the one above finds nothing. This order saves at once.',
+    });
+  },
+  get audiobooks() {
+    return i18nT('settings.downloads.sources.orderHintAudiobooks', {
+      defaultValue:
+        'Asked from the top. A book is fetched as a whole folder, so this decides who is asked first.',
+    });
+  },
+  get games() {
+    return i18nT('settings.downloads.sources.orderHintGames', {
+      defaultValue:
+        'Tried from the top. Every acquired ROM enters the DAT hash-verification gate before filing. This order saves at once.',
+    });
+  },
 };
 
 /** how many sources in the music order the server will skip until they are set up */
@@ -143,6 +162,7 @@ export function SourceSheet({
   store: SettingsStore;
   model?: SourcesModel;
 }) {
+  const { t } = useTranslation();
   const state = useModel(model);
   // where a source is used follows the settings too (the audiobook order)
   useSyncExternalStore(store.subscribe, () => store.getState().settings);
@@ -186,7 +206,12 @@ export function SourceSheet({
   async function test() {
     if (!id) return;
     if (!model.canTest(id)) {
-      setAnswer({ tone: 'idle', text: 'This source has no connection test.' });
+      setAnswer({
+        tone: 'idle',
+        text: t('settings.downloads.sources.noConnectionTest', {
+          defaultValue: 'This source has no connection test.',
+        }),
+      });
       return;
     }
     setTesting(true);
@@ -197,7 +222,13 @@ export function SourceSheet({
     const good = dot === 'ok' || dot === 'warn';
     setAnswer({
       tone: said.tone,
-      text: model.getState().said[id] ? said.text : good ? 'Connected.' : 'Connection failed.',
+      text: model.getState().said[id]
+        ? said.text
+        : good
+          ? t('settings.downloads.sources.connected', { defaultValue: 'Connected.' })
+          : t('settings.downloads.sources.connectionFailed', {
+              defaultValue: 'Connection failed.',
+            }),
     });
     setTesting(false);
   }
@@ -207,10 +238,12 @@ export function SourceSheet({
   const sub = !id
     ? ''
     : id === 'prowlarr'
-      ? 'Searched by Torrent and Usenet'
+      ? t('settings.downloads.sources.prowlarrSub', {
+          defaultValue: 'Searched by Torrent and Usenet',
+        })
       : uses.length
         ? usedIn(uses).replaceAll(', ', ' · ')
-        : 'Not in an order yet';
+        : t('settings.downloads.sources.notInOrder', { defaultValue: 'Not in an order yet' });
   const status = id ? statusOf(id, state, { inOrder: state.music.includes(id) }) : null;
 
   return (
@@ -218,7 +251,11 @@ export function SourceSheet({
       open={!!id}
       onClose={close}
       id="source-config-modal"
-      title={id ? lookOf(id).name : 'Source'}
+      title={
+        id
+          ? lookOf(id).name
+          : t('settings.downloads.sources.sheetFallbackTitle', { defaultValue: 'Source' })
+      }
       titleId="src-modal-title"
       sub={<span id="src-modal-sub">{sub}</span>}
       mark={
@@ -244,15 +281,21 @@ export function SourceSheet({
             hidden={!!id && !model.canTest(id)}
             onClick={() => void test()}
           >
-            {testing ? 'Testing…' : 'Test connection'}
+            {testing
+              ? t('settings.downloads.sources.testing', { defaultValue: 'Testing…' })
+              : t('settings.downloads.sources.testConnection', {
+                  defaultValue: 'Test connection',
+                })}
           </Btn>
           <SheetFootSay>
             <StatusWords id="src-modal-result" tone={testing ? 'busy' : answer.tone} live>
-              {testing ? 'Testing…' : answer.text}
+              {testing
+                ? t('settings.downloads.sources.testing', { defaultValue: 'Testing…' })
+                : answer.text}
             </StatusWords>
           </SheetFootSay>
           <Btn kind="primary" onClick={close}>
-            Done
+            {t('settings.downloads.sources.btnDone', { defaultValue: 'Done' })}
           </Btn>
         </>
       }
@@ -284,6 +327,7 @@ export function SourcesView({
   active,
   model = sourcesModel,
 }: SettingsTabProps & { model?: SourcesModel }) {
+  const { t } = useTranslation();
   const state = useModel(model);
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
   const loads = useSyncExternalStore(store.subscribe, () => store.getState().loads);
@@ -321,14 +365,19 @@ export function SourcesView({
   function change(next: string[], what: OrderChange) {
     // a friend can be away for days: never the only place to look
     if (next.length && next.every((id) => id === 'friend')) {
-      shell().showToast?.('Keep one source of your own beside friend servers.', 'info');
+      shell().showToast?.(
+        t('settings.downloads.sources.toastKeepOwnSource', {
+          defaultValue: 'Keep one source of your own beside friend servers.',
+        }),
+        'info',
+      );
       return;
     }
     const previous = full.slice();
     model.commit([...next, ...unknown]);
     shell().showToast?.(changeText(kind, what, next), 'success', null, {
       action: {
-        label: 'Undo',
+        label: t('common.action.undo', { defaultValue: 'Undo' }),
         // the same save, with the order it had
         run: () => {
           if (model.getState().kind !== kind) model.switchChain(kind);
@@ -345,10 +394,13 @@ export function SourcesView({
           kind="ghost"
           small
           icon="gear"
-          aria-label={`${lookOf(id).name} settings`}
+          aria-label={t('settings.downloads.sources.ariaSourceSettings', {
+            defaultValue: '{{name}} settings',
+            name: lookOf(id).name,
+          })}
           onClick={() => nav.go(id === 'friend' ? 'devices' : 'plugins')}
         >
-          Settings
+          {t('settings.downloads.sources.btnSettings', { defaultValue: 'Settings' })}
         </Btn>
       );
     if (!hasPanel(id)) return null;
@@ -357,10 +409,13 @@ export function SourcesView({
         kind="primary"
         small
         data-open-source={id}
-        aria-label={`Set up ${lookOf(id).name}`}
+        aria-label={t('settings.downloads.sources.ariaSetUpSource', {
+          defaultValue: 'Set up {{name}}',
+          name: lookOf(id).name,
+        })}
         onClick={() => model.openModal(id)}
       >
-        Set up
+        {t('settings.downloads.sources.btnSetUp', { defaultValue: 'Set up' })}
       </Btn>
     ) : (
       <Btn
@@ -368,10 +423,13 @@ export function SourcesView({
         small
         icon="gear"
         data-open-source={id}
-        aria-label={`${lookOf(id).name} settings`}
+        aria-label={t('settings.downloads.sources.ariaSourceSettings', {
+          defaultValue: '{{name}} settings',
+          name: lookOf(id).name,
+        })}
         onClick={() => model.openModal(id)}
       >
-        Settings
+        {t('settings.downloads.sources.btnSettings', { defaultValue: 'Settings' })}
       </Btn>
     );
   };
@@ -388,7 +446,9 @@ export function SourcesView({
         ? [
             {
               key: 'settings',
-              label: unready[id] ? 'Set up' : 'Settings',
+              label: unready[id]
+                ? t('settings.downloads.sources.btnSetUp', { defaultValue: 'Set up' })
+                : t('settings.downloads.sources.btnSettings', { defaultValue: 'Settings' }),
               icon: 'gear' as const,
               onSelect: () => model.openModal(id),
             },
@@ -398,7 +458,7 @@ export function SourcesView({
         ? [
             {
               key: 'test',
-              label: 'Test',
+              label: t('settings.downloads.sources.btnTest', { defaultValue: 'Test' }),
               icon: 'refresh' as const,
               onSelect: () => void model.testOne(id),
             },
@@ -419,9 +479,14 @@ export function SourcesView({
       mark: <SourceMark id={id} size="sm" />,
       line:
         id === 'friend'
-          ? 'Asked last by itself once you search a friend. Add it to ask sooner.'
+          ? t('settings.downloads.sources.poolFriendLine', {
+              defaultValue: 'Asked last by itself once you search a friend. Add it to ask sooner.',
+            })
           : id === 'plugin'
-            ? 'Asked last by itself once a plugin finds downloads. Add it to ask sooner.'
+            ? t('settings.downloads.sources.poolPluginLine', {
+                defaultValue:
+                  'Asked last by itself once a plugin finds downloads. Add it to ask sooner.',
+              })
             : `${look.group} · ${elsewhere.length ? usedIn(elsewhere) : statusOf(id, state).text}`,
       action: hasPanel(id) ? (
         <Btn
@@ -430,7 +495,10 @@ export function SourcesView({
           iconOnly
           icon="gear"
           data-open-source={id}
-          aria-label={`${look.name} settings`}
+          aria-label={t('settings.downloads.sources.ariaSourceSettings', {
+            defaultValue: '{{name}} settings',
+            name: look.name,
+          })}
           onClick={() => model.openModal(id)}
         />
       ) : null,
@@ -448,7 +516,9 @@ export function SourcesView({
         <KindBar>
           <KindSwitch
             id="dlchain-tabs"
-            label="Which downloads this order is for"
+            label={t('settings.downloads.sources.orderSwitchLabel', {
+              defaultValue: 'Which downloads this order is for',
+            })}
             value={kind}
             options={KIND_OPTIONS}
             panel="dlchain-panel"
@@ -456,24 +526,45 @@ export function SourcesView({
           />
           <KindSay>
             {shownKinds(KIND_OPTIONS, kind, off).length > 1
-              ? 'Each has its own order. Accounts and clients are shared.'
+              ? t('settings.downloads.sources.kindSayShared', {
+                  defaultValue: 'Each has its own order. Accounts and clients are shared.',
+                })
               : null}
           </KindSay>
           <Btn
             id="test-all-sources-btn"
             icon="refresh"
             busy={state.testingAll}
-            title="Checks every source in use and every configured connection"
+            title={t('settings.downloads.sources.testAllTitle', {
+              defaultValue: 'Checks every source in use and every configured connection',
+            })}
             onClick={() => void model.testAll()}
           >
-            {state.testingAll ? 'Testing…' : 'Test all sources'}
+            {state.testingAll
+              ? t('settings.downloads.sources.testing', { defaultValue: 'Testing…' })
+              : t('settings.downloads.sources.testAllSources', {
+                  defaultValue: 'Test all sources',
+                })}
           </Btn>
         </KindBar>
 
-        <div id="dlchain-panel" role="tabpanel" aria-label={`${spec.label} download order`}>
-          <SectionLabel title="Download order" hint={ORDER_HINT[kind]} />
+        <div
+          id="dlchain-panel"
+          role="tabpanel"
+          aria-label={t('settings.downloads.sources.orderPanelAria', {
+            defaultValue: '{{label}} download order',
+            label: spec.label,
+          })}
+        >
+          <SectionLabel
+            title={t('settings.page.headings.downloadOrder', { defaultValue: 'Download order' })}
+            hint={ORDER_HINT[kind]}
+          />
           <OrderList
-            label={`Download order for ${word}`}
+            label={t('settings.downloads.sources.orderListLabel', {
+              defaultValue: 'Download order for {{word}}',
+              word,
+            })}
             items={items}
             role={(id, index, live) => roleText(kind, id, index, live, unready)}
             dropText={(id, index) => dropText(kind, id, index)}
@@ -482,13 +573,27 @@ export function SourcesView({
             pool={pool}
             poolHead={
               <SectionLabel
-                title={`Not used for ${word}`}
-                hint="Set one up any time. It only downloads once you add it to the order."
+                title={t('settings.downloads.sources.notUsedTitle', {
+                  defaultValue: 'Not used for {{word}}',
+                  word,
+                })}
+                hint={t('settings.downloads.sources.notUsedHint', {
+                  defaultValue:
+                    'Set one up any time. It only downloads once you add it to the order.',
+                })}
               />
             }
-            poolEmpty={`Every source is in the ${word} order.`}
-            removeLabel={`Stop using for ${word}`}
-            keepText="Keep at least one source"
+            poolEmpty={t('settings.downloads.sources.poolEmpty', {
+              defaultValue: 'Every source is in the {{word}} order.',
+              word,
+            })}
+            removeLabel={t('settings.downloads.sources.removeLabel', {
+              defaultValue: 'Stop using for {{word}}',
+              word,
+            })}
+            keepText={t('settings.downloads.sources.keepOneSource', {
+              defaultValue: 'Keep at least one source',
+            })}
             menuBodyClass="stg-menu-open"
           />
         </div>
@@ -501,30 +606,54 @@ export function SourcesView({
 
       {/* Audible marketplace storefront: where audiobook catalogues come from */}
       <div hidden={kind !== 'audiobooks'}>
-        <SectionLabel title="Audiobook catalogue" hint="Only books use this" />
+        <SectionLabel
+          title={t('settings.downloads.sources.audiobookCatalogTitle', {
+            defaultValue: 'Audiobook catalogue',
+          })}
+          hint={t('settings.downloads.sources.audiobookCatalogHint', {
+            defaultValue: 'Only books use this',
+          })}
+        />
         <AudiobookMarketplaceCard store={store} />
       </div>
 
       <SectionLabel
-        title="Shared download infrastructure"
-        hint="Clients, indexers, and per-library overrides are configured once and shared across Music, Video, Audiobooks, and Games"
+        title={t('settings.downloads.sources.sharedInfraTitle', {
+          defaultValue: 'Shared download infrastructure',
+        })}
+        hint={t('settings.downloads.sources.sharedInfraHint', {
+          defaultValue:
+            'Clients, indexers, and per-library overrides are configured once and shared across Music, Video, Audiobooks, and Games',
+        })}
       />
       <Card>
         <Row
           field
           mark={<SourceMark id="torrent" size="sm" />}
-          label="Download clients"
-          help="Manage all default and additional Torrent & Usenet client connections in one place."
+          label={t('settings.downloads.sources.downloadClientsLabel', {
+            defaultValue: 'Download clients',
+          })}
+          help={t('settings.downloads.sources.downloadClientsHelp', {
+            defaultValue:
+              'Manage all default and additional Torrent & Usenet client connections in one place.',
+          })}
         >
           <Btn small kind="ghost" onClick={() => nav.go('downloads', 'clients')}>
-            Open Clients
+            {t('settings.downloads.sources.btnOpenClients', { defaultValue: 'Open Clients' })}
           </Btn>
         </Row>
         <Row
           field
           mark={<SourceMark id="prowlarr" size="sm" />}
-          label="Indexers (Prowlarr)"
-          help={prowlarrUrl || 'Not set up yet, searched by Torrent and Usenet'}
+          label={t('settings.downloads.sources.indexersLabel', {
+            defaultValue: 'Indexers (Prowlarr)',
+          })}
+          help={
+            prowlarrUrl ||
+            t('settings.downloads.sources.indexersNotSetUp', {
+              defaultValue: 'Not set up yet, searched by Torrent and Usenet',
+            })
+          }
         >
           <StatusWords tone={prowlarr.tone}>{prowlarr.text}</StatusWords>
           <Btn
@@ -532,19 +661,28 @@ export function SourcesView({
             small
             icon="gear"
             data-open-source="prowlarr"
-            aria-label="Open Indexers settings"
+            aria-label={t('settings.downloads.sources.ariaOpenIndexers', {
+              defaultValue: 'Open Indexers settings',
+            })}
             onClick={() => nav.go('downloads', 'indexers')}
           >
-            Open Indexers
+            {t('settings.downloads.sources.btnOpenIndexers', { defaultValue: 'Open Indexers' })}
           </Btn>
         </Row>
         <Row
           field
-          label="Per-library source and client overrides"
-          help="Override source priority, client assignments, indexers, categories, and save paths for individual libraries."
+          label={t('settings.downloads.sources.perLibraryLabel', {
+            defaultValue: 'Per-library source and client overrides',
+          })}
+          help={t('settings.downloads.sources.perLibraryHelp', {
+            defaultValue:
+              'Override source priority, client assignments, indexers, categories, and save paths for individual libraries.',
+          })}
         >
           <Btn small kind="ghost" onClick={() => nav.go('downloads', 'libraries')}>
-            Open Library Downloads
+            {t('settings.downloads.sources.btnOpenLibraryDownloads', {
+              defaultValue: 'Open Library Downloads',
+            })}
           </Btn>
         </Row>
       </Card>

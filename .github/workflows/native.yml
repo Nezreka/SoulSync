@@ -14,6 +14,8 @@ on:
       - "core/audio_files.py"
       - "tests/library2/test_folder_watch.py"
       - "core/matching_engine.py"
+      - "core/text/normalize.py"
+      - "core/tag_writer.py"
       - "core/matching/audio_verification.py"
       - "core/library2/duplicate_review.py"
       - "core/sample/analyze.py"
@@ -58,7 +60,7 @@ jobs:
           cargo test --locked
           maturin build --locked --release --out wheels
           python -m pip install --no-index --find-links wheels soulsync-native
-          python -c "import soulsync_native as n; assert n.API_VERSION == 1 and n.normalize_batch(['A-B']) == ['a b'] and n.ratios('tide', ['diet']) == [0.25] and n.stereo_peaks(bytes(8), 2, 2) == ([0.0], [0.0]) and n.marker_runs(bytes(8), bytes(8), 8, 2, 6, 0) == []"
+          python -c "import soulsync_native as n; assert n.API_VERSION == 1 and n.normalize_batch(['A-B']) == ['a b'] and n.ratios('tide', ['diet']) == [0.25] and n.stereo_peaks(bytes(8), 2, 2) == ([0.0], [0.0]) and n.marker_runs(bytes(8), bytes(8), 8, 2, 6, 0) == [] and n.artist_name_key('A ,B') == 'a, b' and n.flac_tags('missing') is None"
       - name: Check Rust and the native Python paths
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -66,7 +68,7 @@ jobs:
           cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           python -m pip install -r requirements-dev.txt
-          python -c "from core.acceleration import native; assert native is not None and native.key_scores and native.tempo_lag and native.poll_directory"
+          python -c "from core.acceleration import native; assert native is not None and native.key_scores and native.tempo_lag and native.poll_directory and native.artist_name_key and native.flac_tags"
           python -m pytest -q tests/test_native_acceleration.py tests/test_analysis_memory_2936.py tests/sample/test_analyze.py tests/library2/test_native_duplicate_review.py tests/matching
           python -m pytest -q tests/library2/test_folder_watch.py tests/library2/test_standalone_refresh_contract.py tests/library2/test_rescan_writes_only_changes.py tests/test_song_analysis_isolated.py
           SOULSYNC_NATIVE=0 python -m pytest -q tests/test_native_acceleration.py tests/sample/test_analyze.py

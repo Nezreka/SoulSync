@@ -25,6 +25,7 @@ from core.playlists.sources.base import (
     PlaylistMeta,
     to_mirror_track_dict,
 )
+from core.playlists.sources.plugin import read as read_plugin
 from utils.logging_config import get_logger
 
 logger = get_logger("playlists.from_link")
@@ -60,24 +61,19 @@ def _plugin_for(profile_id: int, url: str) -> Optional[Dict[str, Any]]:
 def _from_plugin(profile_id: int, plugin: Dict[str, Any]):
     """a reader like the ones below, for this plugin and this person"""
     def read(url: str, step) -> PlaylistDetail:
-        from core.plugins import host, places
+        from core.plugins import host
         from database.music_database import get_database
         name = plugin["manifest"]["name"]
         step(f"Asking {name}")
         try:
-            found = places.songs_of_link(get_database(), profile_id, plugin, url)
+            found = read_plugin(get_database(), profile_id, plugin, url)
         except host.Stopped as exc:
             raise LinkError(f"{name}: {exc}") from None
         except host.Broken:
             raise LinkError(f"{name} has a problem with that link.") from None
-        if not found["songs"]:
+        if not found.tracks:
             raise LinkError(f"{name} found no songs behind that link.")
-        return PlaylistDetail(tracks=[
-            NormalizedTrack(position=at, track_name=s["track_name"], artist_name=s["artist_name"],
-                            album_name=s["album_name"], duration_ms=s["duration_ms"], source_track_id="", extra={})
-            for at, s in enumerate(found["songs"], start=1)],
-            meta=PlaylistMeta(source="plugin", source_playlist_id=url, name=found["name"],
-                              track_count=len(found["songs"]), description=found["about"], extra={}))
+        return found
     return read
 
 
@@ -167,8 +163,8 @@ def _view(look: Dict[str, Any]) -> Dict[str, Any]:
     if found:
         out["found"] = {
             "name": found.meta.name, "count": len(found.tracks),
-            "about": found.meta.description if look["kind"] != "setlist" else None,
-            "refreshes": look["kind"] == "setlist",
+            "about": found.meta.description if look["kind"] == "trip" else (found.meta.extra or {}).get("about") or None,
+            "refreshes": look["kind"] != "trip",
             "duration_ms": sum(t.duration_ms for t in found.tracks) or None,
             "songs": [{"title": t.track_name, "artist": t.artist_name, "why": (t.extra or {}).get("why") or None}
                       for t in found.tracks[:SHOWN]]}
@@ -196,15 +192,6 @@ def make(db, profile_id: int, look_id: str) -> Optional[Dict[str, Any]]:
         return None
     from core.playlists.auto_identify import request_if_unmatched
     meta = found.meta
-    if look["kind"] == "plugin":
-        # an ordinary playlist of theirs: nobody keeps it in step with anything
-        from core.playlists import user_playlists as U
-        playlist_id = U.create_playlist(db, int(profile_id), meta.name)
-        U.add_tracks(db, db.get_mirrored_playlist(playlist_id, profile_id=int(profile_id)), [
-            {"track_name": t.track_name, "artist_name": t.artist_name, "album_name": t.album_name,
-             "duration_ms": t.duration_ms} for t in found.tracks], actor=int(profile_id))
-        request_if_unmatched(playlist_id, db.get_mirrored_playlist_tracks(playlist_id, profile_id=int(profile_id)))
-        return {"playlist_id": playlist_id, "name": meta.name, "source": "user", "count": len(found.tracks)}
     playlist_id = db.mirror_playlist(
         source=meta.source, source_playlist_id=meta.source_playlist_id, name=meta.name, profile_id=int(profile_id),
         tracks=[to_mirror_track_dict(t) for t in found.tracks], description=meta.description, owner=meta.owner or "")

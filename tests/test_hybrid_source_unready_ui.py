@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.source_i18n import read_react
+
 _ROOT = Path(__file__).resolve().parent.parent
 # the loader and the tiles are React now (SETTINGS_PORT.md step 7a)
 _TABS = _ROOT / "webui" / "src" / "features" / "settings" / "tabs"
@@ -33,9 +35,9 @@ def test_unready_row_explains_itself():
     # (settings-bic) the place it shows now is the order itself: the row says
     # it is skipped, its status says "Needs setup", it is drawn as a warning,
     # and its one coloured button is "Set up"
-    words = (_TABS / "downloads" / "words.ts").read_text(encoding="utf-8")
-    assert "if (unready[id]) return 'Skipped until it is set up';" in words
-    assert "if (inOrder && state.unready[id]) return { tone: 'warn', text: 'Needs setup' };" in words
+    words = read_react(_TABS / "downloads" / "words.ts")
+    assert "if (unready[id]) { return 'Skipped until it is set up'; }" in words
+    assert "if (inOrder && state.unready[id]) { return { tone: 'warn', text: 'Needs setup' }; }" in words
     assert "set up yet" in words  # and the sentence at the top names it
     assert "warn: !!unready[id]," in _TILES
     assert "Set up" in _TILES.split("const settingsButton", 1)[1].split("};", 1)[0]

@@ -83,12 +83,20 @@ def _card(db: Any, plugin: Dict[str, Any], running) -> Dict[str, Any]:
     m = plugin["manifest"]
     return {"id": plugin["id"], "name": m["name"], "version": m["version"], "description": m["description"],
             "author": m["author"], "homepage": m["homepage"] or (
-                f"https://github.com/{plugin['source']}" if plugin["source"] else ""),
+                f"https://github.com/{plugin['source']}" if plugin["source"] and ":" not in plugin["source"] else ""),
             "source": plugin["source"], "newer": plugin["newer"], "is_on": plugin["is_on"],
             "running": plugin["id"] in running, "error": plugin["error"], "installed_at": plugin["installed_at"],
             "every": m.get("every"), "ran_at": plugin["ran_at"] or None,
             "wants": [{**w, "allowed": w["what"] in plugin["allowed"]} for w in installer.wants(m)],
-            "settings": bool(m["settings"])}
+            "settings": bool(m["settings"]), "test": bool(m.get("test"))}
+
+
+def _ready(db: Any) -> list:
+    """the ones that come with SoulSync and aren't in yet"""
+    here = {p["id"] for p in store.every(db)}
+    return [{"id": m["id"], "name": m["name"], "description": m["description"],
+             "source": installer.FROM_US + m["id"], "wants": installer.wants(m)}
+            for m in installer.ready() if m["id"] not in here]
 
 
 @bp.route("/api/plugins", methods=["GET"])
@@ -98,7 +106,7 @@ def list_plugins():
     return jsonify({"success": True, "safe_mode": host.safe_mode(), "needs_pin": _behind_a_door() is not None,
                     # switched off from outside: the button here can't change that
                     "safe_mode_forced": bool(os.environ.get("SOULSYNC_SAFE_MODE")) and host.safe_mode(),
-                    "dev_key_until": plugin_dev.until(db),
+                    "dev_key_until": plugin_dev.until(db), "ready": _ready(db),
                     "plugins": [_card(db, p, running) for p in store.every(db)]})
 
 
@@ -120,7 +128,8 @@ def look_at_plugin():
 @recent_auth
 def install_plugin():
     body = _body()
-    if refused := _behind_a_door():
+    # what comes with SoulSync isn't anybody's code: no door needed for it
+    if not installer.comes_with_us(body.get("look")) and (refused := _behind_a_door()):
         return refused
     allow = body.get("allow")
     if not isinstance(allow, list):
@@ -232,6 +241,24 @@ def look_at_update(ident):
     return jsonify({"success": True, **seen})
 
 
+@bp.route("/api/plugins/<ident>/test", methods=["POST"])
+@admin_only
+def test_plugin(ident):
+    """its own test(ctx), with the settings that are saved"""
+    db = get_database()
+    plugin = store.get(db, ident)
+    if plugin is None or not plugin["manifest"].get("test"):
+        return _no("There is nothing to test", 404)
+    try:
+        said = host.call(db, plugin, "test", [], profile=int(get_current_profile_id() or 1), seconds=30.0,
+                         lane=host.ASIDE, trial=True, check=lambda out: str(out)[:300] if out else "It works")
+    except host.Stopped as exc:
+        return _no(exc)
+    except host.Broken as exc:
+        return _no(f"It doesn't work: {exc}")
+    return jsonify({"success": True, "message": said})
+
+
 @bp.route("/api/plugins/<ident>/log", methods=["GET"])
 @admin_only
 def plugin_log(ident):
@@ -244,9 +271,14 @@ def _settings(ident: str, profile: int):
     if plugin is None or (profile and not plugin["is_on"]):
         return _no("That plugin isn't here", 404)
     if request.method == "PUT":
-        changes, on = _body().get("settings"), _body().get("on")
+        changes, on, spots = (_body().get(k) for k in ("settings", "on", "spots"))
         if profile and isinstance(on, bool) and changes is None:
             store.switch_for(db, ident, profile, on)
+        elif profile and isinstance(spots, dict) and changes is None:
+            there = places.spots_of(plugin)
+            if not all(s in there and isinstance(yes, bool) for s, yes in spots.items()):
+                return _no(f"spots has to say true or false for some of: {', '.join(there)}")
+            store.want(db, ident, profile, spots)
         elif isinstance(changes, dict):
             store.put(db, plugin, changes, profile)
         else:
@@ -300,6 +332,25 @@ def plugin_rows():
 @requires(places.RIGHT)
 def plugin_search():
     return _ask(lambda: places.search(get_database(), get_current_profile_id(), request.args.get("q", "")))
+
+
+@bp.route("/api/player/plugins/groups", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_groups():
+    """?id= of an album: its songs under headings, [{title, subtitle, page, songs: [ids], plugin}]"""
+    return _ask(lambda: {"groups": places.groups(get_database(), get_current_profile_id(),
+                                                 request.args.get("id", type=int))})
+
+
+@bp.route("/api/player/plugins/<ident>/suggest", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_suggest(ident):
+    """what ?q= may mean in ?field= of the form of ?action="""
+    asked = request.args
+    return _ask(lambda: {"suggestions": places.suggest(get_database(), get_current_profile_id(), ident,
+                                                       asked.get("action", ""), asked.get("field", ""), asked.get("q", ""))})
 
 
 @bp.route("/api/player/plugins/<ident>/page", methods=["GET"])

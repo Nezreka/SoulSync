@@ -25,6 +25,8 @@ import {
   useState,
 } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { REDACTED_SECRET_SENTINEL, helpFirstLine, helpRest } from '../tabs/parts';
 import { Icon, type IconName } from './icons';
 import s from './settings.module.css';
@@ -221,7 +223,12 @@ export function Pills({
         >
           {item.label}
           {item.count !== undefined ? <span className={s.pillCount}>{item.count}</span> : null}
-          {item.dot ? <span className={s.pillDot} title="Needs a look" /> : null}
+          {item.dot ? (
+            <span
+              className={s.pillDot}
+              title={i18nT('ui.parts.needsLook', { defaultValue: 'Needs a look' })}
+            />
+          ) : null}
         </button>
       ))}
     </div>
@@ -380,7 +387,12 @@ export function Row({
         {mark}
         <div>
           <div className={s.rowLabel}>
-            {changed ? <span className={s.changed} title="Not saved yet" /> : null}
+            {changed ? (
+              <span
+                className={s.changed}
+                title={i18nT('ui.parts.notSavedYet', { defaultValue: 'Not saved yet' })}
+              />
+            ) : null}
             {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
             {rest ? (
               <button
@@ -388,7 +400,9 @@ export function Row({
                 className={s.helpBtn}
                 aria-expanded={open}
                 aria-controls={moreId}
-                aria-label="More about this setting"
+                aria-label={i18nT('ui.parts.moreAboutSetting', {
+                  defaultValue: 'More about this setting',
+                })}
                 onClick={() => setOpen((o) => !o)}
               >
                 i
@@ -396,7 +410,7 @@ export function Row({
             ) : null}
             {saved ? (
               <span className={s.rowSaved} role="status">
-                Saved
+                {i18nT('ui.parts.saved', { defaultValue: 'Saved' })}
               </span>
             ) : null}
           </div>
@@ -422,7 +436,7 @@ export function Row({
 /** the rare settings at the foot of a card: closed until asked for, and it
  *  says how many and which. What is inside stays mounted while closed */
 export function More({
-  label = 'More options',
+  label,
   names,
   count,
   defaultOpen = false,
@@ -437,6 +451,7 @@ export function More({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = useId();
+  const shown = label ?? i18nT('ui.parts.moreOptions', { defaultValue: 'More options' });
   return (
     <>
       <button
@@ -450,7 +465,7 @@ export function More({
         <span className={s.moreChev}>
           <Icon name="chev" size={14} />
         </span>
-        {label}
+        {shown}
         {count !== undefined || names ? (
           <span className={s.moreCount}>
             {[count !== undefined ? `· ${count}` : '', names ? `· ${names}` : '']
@@ -722,7 +737,11 @@ export function SecretField({
         <button
           type="button"
           className={s.fieldBtn}
-          aria-label={shown ? 'Hide what you typed' : 'Show what you typed'}
+          aria-label={
+            shown
+              ? i18nT('ui.parts.hideTyped', { defaultValue: 'Hide what you typed' })
+              : i18nT('ui.parts.showTyped', { defaultValue: 'Show what you typed' })
+          }
           aria-pressed={shown}
           onClick={() => setShown((v) => !v)}
         >
@@ -826,7 +845,9 @@ export function PathField({
               onClick={() => onLock(!locked)}
             >
               <Icon name={locked ? 'lock' : 'unlock'} size={13} />
-              {locked ? 'Unlock' : 'Lock'}
+              {locked
+                ? i18nT('ui.parts.unlock', { defaultValue: 'Unlock' })
+                : i18nT('ui.parts.lock', { defaultValue: 'Lock' })}
             </button>
           ) : null
         }
@@ -1017,7 +1038,8 @@ export function ChipList({
   id,
   items,
   onRemove,
-  removeLabel = (item) => `Remove ${item}`,
+  removeLabel = (item) =>
+    i18nT('ui.parts.removeItem', { name: item, defaultValue: 'Remove {{name}}' }),
   empty,
   itemAttr = 'data-item',
 }: {
@@ -1062,10 +1084,11 @@ export function ListEditor({
   items,
   onChange,
   placeholder,
-  addLabel = 'Add',
+  addLabel,
   empty,
   mono,
-  itemLabel = (index) => `Item ${index + 1}`,
+  itemLabel = (index) =>
+    i18nT('ui.parts.itemLabel', { count: index + 1, defaultValue: 'Item {{count}}' }),
   tagFor,
 }: {
   id?: string;
@@ -1114,7 +1137,10 @@ export function ListEditor({
               small
               iconOnly
               icon="x"
-              aria-label={`Remove ${item || itemLabel(index)}`}
+              aria-label={i18nT('ui.parts.removeItem', {
+                name: item || itemLabel(index),
+                defaultValue: 'Remove {{name}}',
+              })}
               onClick={() => onChange(items.filter((_, i) => i !== index))}
             />
           </div>
@@ -1122,7 +1148,7 @@ export function ListEditor({
       })}
       <div>
         <Btn small icon="plus" onClick={add}>
-          {addLabel}
+          {addLabel ?? i18nT('ui.parts.add', { defaultValue: 'Add' })}
         </Btn>
       </div>
     </div>
@@ -1244,7 +1270,7 @@ export function Note({
 
 /** one Test and its answer beside it, in words */
 export function TestAction({
-  label = 'Test connection',
+  label,
   buttonId,
   statusId,
   tone,
@@ -1264,10 +1290,12 @@ export function TestAction({
   return (
     <>
       <Btn id={buttonId} icon="refresh" busy={busy} onClick={onTest}>
-        {busy ? 'Testing…' : label}
+        {busy
+          ? i18nT('ui.parts.testing', { defaultValue: 'Testing…' })
+          : (label ?? i18nT('ui.parts.testConnection', { defaultValue: 'Test connection' }))}
       </Btn>
       <StatusWords id={statusId} tone={busy ? 'busy' : tone} live>
-        {busy ? 'Testing…' : said}
+        {busy ? i18nT('ui.parts.testing', { defaultValue: 'Testing…' }) : said}
       </StatusWords>
     </>
   );
@@ -1504,8 +1532,16 @@ export function CopyButton({ value }: { value: string }) {
     <button
       type="button"
       className={s.fieldBtn}
-      aria-label={copied ? 'Copied' : 'Copy'}
-      title={copied ? 'Copied' : 'Copy'}
+      aria-label={
+        copied
+          ? i18nT('ui.parts.copied', { defaultValue: 'Copied' })
+          : i18nT('ui.parts.copy', { defaultValue: 'Copy' })
+      }
+      title={
+        copied
+          ? i18nT('ui.parts.copied', { defaultValue: 'Copied' })
+          : i18nT('ui.parts.copy', { defaultValue: 'Copy' })
+      }
       data-copy-btn=""
       onClick={copy}
     >

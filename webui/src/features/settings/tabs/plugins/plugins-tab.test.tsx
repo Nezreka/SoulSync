@@ -28,6 +28,7 @@ const PLUGIN: Plugin = {
   ran_at: null,
   wants: [{ what: 'can:sections', text: 'Show rows in the player', allowed: true }],
   settings: true,
+  test: false,
 };
 const SEEN: Seen = {
   look: 'look1',
@@ -58,6 +59,7 @@ beforeEach(() => {
     needs_pin: false,
     dev_key_until: null,
     plugins: [PLUGIN],
+    ready: [],
   };
   calls = [];
   answers = { 'GET /api/plugins/owl/settings': { fields: [] } };
@@ -110,6 +112,50 @@ describe('Settings > Plugins', () => {
       }),
     );
     expect(confirmIdentity).toHaveBeenCalled();
+  });
+
+  it('one that comes with SoulSync goes in without a PIN', async () => {
+    state.needs_pin = true;
+    state.plugins = [];
+    state.ready = [
+      {
+        id: 'lights',
+        name: 'Lights',
+        description: 'Dims them',
+        source: 'soulsync:lights',
+        wants: [],
+      },
+    ];
+    answers['POST /api/plugins/look'] = { ...SEEN, source: 'soulsync:lights' };
+    await page();
+    fireEvent.click(await screen.findByLabelText('Add Lights'));
+    const sheet = await screen.findByRole('dialog', { name: 'Night Owl' });
+    expect(sent('POST', '/api/plugins/look')?.body).toEqual({ source: 'soulsync:lights' });
+    expect(within(sheet).getByText(/comes with SoulSync/)).toBeTruthy();
+    expect(within(sheet).queryByText('Read its code')).toBeNull();
+    expect(within(sheet).queryByText(/when you trust who made it/)).toBeNull();
+  });
+
+  it('tries one with what is typed, and says what came of it', async () => {
+    const fields = [
+      { key: 'address', type: 'text', label: 'Address', value: '' },
+      { key: 'who', type: 'tags', label: 'Players', value: ['Den'] },
+    ];
+    state.plugins = [{ ...PLUGIN, test: true }];
+    answers['GET /api/plugins/owl/settings'] = { fields };
+    answers['PUT /api/plugins/owl/settings'] = { fields };
+    answers['POST /api/plugins/owl/test'] = { message: 'It took the test' };
+    await page();
+    fireEvent.click(await screen.findByText('Open'));
+    const sheet = within(await screen.findByRole('dialog', { name: 'Night Owl' }));
+    const who = await sheet.findByLabelText('Players');
+    expect(who).toHaveValue('Den');
+    fireEvent.change(who, { target: { value: 'Den\nKitchen' } });
+    fireEvent.click(sheet.getByText('Test'));
+    expect(await sheet.findByText('It took the test')).toBeTruthy();
+    expect(sent('PUT', '/api/plugins/owl/settings')?.body).toEqual({
+      settings: { who: ['Den', 'Kitchen'] },
+    });
   });
 
   it('installs nothing when they cancel who they are', async () => {

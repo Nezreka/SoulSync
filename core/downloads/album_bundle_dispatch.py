@@ -7,7 +7,8 @@ can be unit-tested in isolation.
 The gate fires only when ALL conditions hold:
 
 - Batch is an album-context download (``is_album_download`` flag).
-- Active download source is ``torrent``, ``usenet``, ``soulseek`` or ``lidarr``.
+- Active download source is ``torrent``, ``usenet``, ``soulseek``, ``lidarr`` or
+  a plugin that fetches whole albums.
   In hybrid mode the caller may pass one source from the consecutive
   release-capable prefix as an override; the caller preserves source order.
 - Both album-name and artist-name are populated in batch context.
@@ -117,9 +118,13 @@ def per_track_exclusions(batch: Optional[dict], config_get: Callable[..., Any], 
 
 def album_bundle_sources(config_get: Callable[..., Any]) -> frozenset:
     """The sources that may run the album-bundle flow right now."""
+    from core.download_plugins.plugins import NAME, take_albums
+    out = _ALBUM_BUNDLE_SOURCES
     if config_get('download_source.youtube_album_bundle', False):
-        return _ALBUM_BUNDLE_SOURCES | {'youtube'}
-    return _ALBUM_BUNDLE_SOURCES
+        out = out | {'youtube'}
+    if take_albums():
+        out = out | {NAME}
+    return out
 
 
 def is_eligible(
@@ -135,7 +140,8 @@ def is_eligible(
     the gate logic without standing up a plugin."""
     if not is_album:
         return False
-    capable = _ALBUM_BUNDLE_SOURCES | {'youtube'} if youtube_album_bundle else _ALBUM_BUNDLE_SOURCES
+    # a plugin only gets here when one of them takes albums (album_bundle_sources)
+    capable = _ALBUM_BUNDLE_SOURCES | {'plugin'} | ({'youtube'} if youtube_album_bundle else set())
     if (mode or '').lower() not in capable:
         return False
     if not (album_name or '').strip():

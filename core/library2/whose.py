@@ -262,11 +262,12 @@ def answers(conn: Any, track_id: int) -> Dict[str, Any]:
     """what each source says its match for a song is: its answer on the song
     (``enrichment``), else the one in the cache. a match found by name leaves
     nothing but its id on the song, and would never be looked at"""
-    from core.library2.worker_support import stored_provider_id
+    from core.library2.worker_support import stored_provider_ids
     claims, ids = map(json_object, conn.execute(
         "SELECT enrichment, external_ids FROM lib2_tracks WHERE id=?", (track_id,)).fetchone())
+    stored = stored_provider_ids(conn, "track", track_id)
     for service in {*ids, "musicbrainz"}:
-        its_id, claim = stored_provider_id(conn, "track", track_id, service), claims.get(service)
+        its_id, claim = stored(service), claims.get(service)
         if its_id and not (isinstance(claim, dict) and (claim.get("title") or claim.get("duration_ms"))):
             claims[service] = {**cached_answer(conn, service, its_id), "provider_entity_id": its_id}
     return claims
@@ -277,14 +278,15 @@ def length_at_sources(conn: Any, track_id: int, length: Any) -> int:
     the one nearest to ``length``, 0 when none says. The matches were picked by
     the file's length, so this speaks against a file, never for it"""
     from core.library2.version_words import names_another_version
-    from core.library2.worker_support import stored_provider_id
+    from core.library2.worker_support import stored_provider_ids
     row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
     if row is None:
         return 0
+    stored = stored_provider_ids(conn, "track", track_id)
     lengths = [number(claim["duration_ms"]) for service, claim in answers(conn, track_id).items()
                if isinstance(claim, dict) and number(claim.get("duration_ms"))
                and str(claim.get("provider_entity_id") or "") == str(
-                   stored_provider_id(conn, "track", track_id, service) or "none")
+                   stored(service) or "none")
                and not names_another_version(row[0], claim.get("title"))]
     return min(lengths, key=lambda one: abs(one - number(length)), default=0)
 

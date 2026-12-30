@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -108,7 +110,7 @@ def test_one_that_breaks_leaves_the_others(db, plugin):
     plugin("def section(ctx, place, about):\n    return [{'items': [{'title': 'here'}]}]\n", ident="good",
            can=["sections"], places=["home"])
     assert [s["plugin"] for s in places.rows(db, 1, "home")["sections"]] == ["good"]
-    assert store.get(db, "bad")["strikes"] == 1 and "lists" in store.get(db, "bad")["error"]
+    assert store.get(db, "bad")["strikes"] == 1 and "a list" in store.get(db, "bad")["error"]
 
 
 def test_its_page_and_what_can_be_pressed(db, plugin, library):
@@ -138,6 +140,101 @@ def test_its_page_and_what_can_be_pressed(db, plugin, library):
     store.allow(db, p, "can:actions", False)
     with pytest.raises(host.Off):
         places.act(db, 1, "demo", "save", {}, {})
+
+
+def test_a_page_with_a_header_facts_a_form_and_whole_works(db, plugin, library, kid, monkeypatch):
+    p = plugin("""
+        def page(ctx, path):
+            songs = [%(river)d, %(loud)d, {"title": "Not Here", "artist": "Nobody"}, 999999]
+            return {"title": "Works", "image": "https://example.com/a.jpg", "play": True,
+                    "facts": [{"label": "Written", "value": 1808}, {"label": "Key"}, "x"],
+                    "buttons": [{"action": "find"}, {"action": "nope"}],
+                    "sections": [
+                        {"title": "Recordings", "items": [{"title": "By June Reed", "songs": songs},
+                                                         {"title": "None of it", "songs": [999999]}, {"songs": songs}]},
+                        {"form": {"action": "find", "values": {"town": "Graz", "key": "sk", "other": 1}}},
+                        {"form": {"action": "plain"}},
+                        {"facts": [{"label": "Only", "value": "facts"}]}]}
+        def action(ctx, name, about, form):
+            return form["town"]
+    """ % library, can=["page", "actions"], actions=[
+        {"name": "find", "label": "Find", "form": [{"key": "town", "type": "text", "placeholder": "A town"},
+                                                   {"key": "key", "type": "secret"}]},
+        {"name": "plain", "label": "Plain"}])
+    out = places.page(db, 1, "demo", "")
+    assert (out["image"], out["play"], out["facts"]) == (
+        "https://example.com/a.jpg", True, [{"label": "Written", "value": "1808"}])
+    assert [b["action"] for b in out["buttons"]] == ["find"]
+    works, form, facts = out["sections"]
+    [one] = works["items"]
+    assert (one["kind"], one["title"]) == ("set", "By June Reed")
+    assert [(x["id"], x["song"]["title"]) for x in one["songs"]] == [
+        (library["river"], "River Lights"), (library["loud"], one["songs"][1]["song"]["title"]), (None, "Not Here")]
+    assert [(f["key"], f.get("default"), f.get("placeholder")) for f in form["form"]["form"]] == [
+        ("town", "Graz", "A town"), ("key", None, None)], "a page can't fill in a secret"
+    assert form["items"] == [] and facts["facts"][0]["value"] == "facts"
+    assert places.act(db, 1, "demo", "find", {}, {"town": "Linz"})["message"] == "Linz"
+    monkeypatch.setattr(places, "allowed", lambda _db, _p: True)
+    theirs = places.page(db, kid, "demo", "")["sections"][0]["items"][0]["songs"]
+    assert [x["id"] for x in theirs] == [library["river"], None], "an explicit one isn't in it, nor said to be missing"
+    store.allow(db, p, "can:actions", False)
+    out = places.page(db, 1, "demo", "")
+    assert out["buttons"] == [] and [s["title"] for s in out["sections"]] == ["Recordings", ""]
+
+
+def test_a_page_looks_for_no_more_songs_than_a_playlist_has(db, plugin, monkeypatch):
+    monkeypatch.setattr(places, "SONGS", 5)
+    plugin("""
+        def page(ctx, path):
+            work = {"title": "W", "songs": [{"title": "a", "artist": "b"}] * 3}
+            return {"sections": [{"items": [work, work, {"title": "Said"}]}, {"items": [{"song": 1}]}]}
+    """, can=["page"])
+    [s] = places.page(db, 1, "demo", "")["sections"]
+    assert [i["kind"] for i in s["items"]] == ["set", "text"]
+
+
+def test_a_playlist_to_look_at_first(db, plugin):
+    plugin("""
+        def search(ctx, words):
+            return {"items": [{"title": "Good", "link": "https://lists.example.com/1"},
+                              {"title": "Not its own", "link": "https://elsewhere.com/1", "url": "https://elsewhere.com/1"}]}
+        def playlist(ctx, url):
+            return None
+    """, can=["search", "playlists"], links=["example.com"])
+    items = places.search(db, 1, "x")["sections"][0]["items"]
+    assert [(i["kind"], i["url"]) for i in items] == [
+        ("link", "https://lists.example.com/1"), ("url", "https://elsewhere.com/1")]
+
+
+def test_headings_in_an_album(db, plugin, library):
+    plugin("""
+        def groups(ctx, album):
+            ids = [t["id"] for t in album["tracks"]]
+            return [{"title": "Symphony", "subtitle": "June Reed", "page": "works/1", "songs": [ids[0], ids[0], 999999]},
+                    {"title": "Again", "songs": [ids[0]]}, {"songs": ids}, {"title": "The rest", "songs": ids}]
+    """, can=["groups"])
+    first, rest = places.groups(db, 1, library["paper"])
+    assert (first["title"], first["page"], first["plugin"], len(first["songs"])) == ("Symphony", "", "demo", 1)
+    assert rest["title"] == "The rest" and first["songs"][0] not in rest["songs"], "a song stands under one heading"
+    assert places.mine(db, 1)[0]["groups"] is True and places.groups(db, 1, 424242) == []
+    store.want(db, "demo", 1, {"groups": False})
+    assert places.groups(db, 1, library["paper"]) == [] and places.mine(db, 1)[0]["groups"] is False
+    store.want(db, "demo", 1, {"groups": True})
+    store.switch(db, "demo", False)
+    assert places.groups(db, 1, library["paper"]) == []
+
+
+def test_words_while_somebody_types(db, plugin):
+    plugin("""
+        def suggest(ctx, action, field, words):
+            return [words + "burg", words + "burg", "", 5, words + "stadt"]
+        def action(ctx, name, about, form):
+            return "ok"
+    """, can=["actions"], actions=[{"name": "go", "label": "Go", "on": ["song"], "form": [
+        {"key": "town", "type": "text", "suggest": True}, {"key": "free", "type": "text"}]}])
+    assert places.suggest(db, 1, "demo", "go", "town", " Salz ") == ["Salzburg", "5", "Salzstadt"]
+    assert places.suggest(db, 1, "demo", "go", "free", "x") == [] == places.suggest(db, 1, "demo", "go", "town", " ")
+    assert places.suggest(db, 1, "demo", "other", "town", "x") == []
 
 
 def test_search_and_what_the_player_is_told(db, plugin):
@@ -190,16 +287,53 @@ def test_a_link_becomes_a_playlist(db, plugin, library):
     assert [s["track_name"] for s in songs] == ["River Lights", "Night Shift"] and made["name"] == "From there"
     assert _look("https://example.com/no")["error"] == "Demo: That list is private"
     assert "no songs" in _look("https://example.com/empty")["error"]
+    again = from_link.make(db, 1, _look("https://music.example.com/list/1")["id"])
+    assert again["playlist_id"] == made["playlist_id"], "the same link is the same playlist"
     for other in ("https://notexample.com/1", "http://example.com/1", "https://example.com@evil.com/"):
         with pytest.raises(from_link.LinkError):
             from_link.start(1, other)
+
+
+def test_a_playlist_from_a_link_is_kept_up_to_date(db, plugin, library):
+    """each person's own plugin settings read it, and one that's off says so"""
+    from core.automation.handlers.refresh_mirrored import _fetch_detail
+    from core.playlists import from_link, source_state
+    from core.playlists.sources.bootstrap import build_playlist_source_registry
+    plugin("""
+        def playlist(ctx, url):
+            return {"name": "There", "songs": [{"title": f"Song {n}", "artist": ctx.mine["who"]} for n in (1, 2)]}
+    """, can=["playlists"], links=["example.com"],
+           personal_settings=[{"key": "who", "label": "Who", "type": "text", "default": "Nobody"}])
+    made = from_link.make(db, 1, _look("https://example.com/list")["id"])
+    mine = db.get_mirrored_playlist(made["playlist_id"], profile_id=1)
+    assert (mine["source"], mine["description"], mine["owner"]) == ("plugin", "https://example.com/list", "Demo")
+    nobody = lambda: None       # noqa: E731
+    deps = SimpleNamespace(playlist_source_registry=build_playlist_source_registry(
+        spotify_client_getter=nobody, tidal_client_getter=nobody, qobuz_client_getter=nobody,
+        deezer_client_getter=nobody), logger=logging.getLogger("test"))
+    store.put(db, store.get(db, "demo"), {"who": "June Reed"}, 1)
+    read = _fetch_detail("plugin", mine["source_playlist_id"], mine, deps, None)
+    assert [(t.track_name, t.artist_name) for t in read.tracks] == [("Song 1", "June Reed"), ("Song 2", "June Reed")]
+    assert read.meta.source_playlist_id == mine["source_playlist_id"]
+    store.switch(db, "demo", False)
+    with source_state.watch() as why:
+        assert _fetch_detail("plugin", mine["source_playlist_id"], mine, deps, None) is None
+    assert source_state.words(why["kind"], "plugin")["text"] == "The plugin that reads it is off"
+
+
+def test_search_says_a_plugin_reads_the_link(db, plugin):
+    from api.links import _a_plugin_reads_it
+    plugin(LINKS, can=["playlists"], links=["example.com"])
+    found = _a_plugin_reads_it("https://example.com/list")
+    assert found["from_link"] and found["message"].startswith("Demo reads this link")
+    assert _a_plugin_reads_it("https://elsewhere.com/list") is None
 
 
 def test_the_radio_takes_what_is_here(db, plugin, library):
     from core.player import radio
     plugin("""
         def radio(ctx, songs):
-            assert songs[0]["title"] == "River Lights"
+            assert "River Lights" in [s["title"] for s in songs]
             return [{"title": "Night Shift", "artist": "June Reed"}, {"title": "Not Here", "artist": "Nobody"},
                     {"title": "River Lights", "artist": "Halden Vale"}]
     """, can=["radio"])
@@ -207,6 +341,9 @@ def test_the_radio_takes_what_is_here(db, plugin, library):
         out = radio.track_radio(conn, db, library["river"], scope="shared", hide_explicit=False)
     assert library["shift"] in [t["track_id"] for t in out["tracks"]]
     assert library["river"] not in [t["track_id"] for t in out["tracks"]]
+    with db._get_connection() as conn:
+        out = radio.set_radio(conn, db, "artist", library["halden"], scope="shared", hide_explicit=True)
+    assert library["shift"] in [t["track_id"] for t in out["tracks"]], "a radio of an artist asks them too"
     store.switch(db, "demo", False)
     with db._get_connection() as conn:
         out = radio.track_radio(conn, db, library["river"], scope="shared", hide_explicit=False)
@@ -233,6 +370,21 @@ def test_events_say_names_and_never_where_a_file_is(db, plugin, monkeypatch):
     assert background._line.empty()
 
 
+def test_a_deleted_playlist_and_a_note_are_heard_for_their_person(db, plugin, monkeypatch):
+    from core import profile_notify
+    from core.playlists import user_playlists
+    monkeypatch.setattr(background, "start", lambda: None)
+    monkeypatch.setattr(profile_notify, "_journal", lambda *a: None)
+    plugin("def event(ctx, name, data):\n    pass\n", can=["events"], events=["playlist_removed", "notification"])
+    background.changed()
+    pid = user_playlists.create_playlist(db, 1, "Night Bus")
+    user_playlists.delete_playlist(db, db.get_mirrored_playlist(pid, profile_id=1), None)
+    profile_notify.notify_profile(3, "Your request was approved", "success", link="requests")
+    assert [background._line.get_nowait() for _ in range(2)] == [
+        ("playlist_removed", {"playlist_name": "Night Bus", "playlist_id": str(pid)}, 1),
+        ("notification", {"message": "Your request was approved", "kind": "success"}, 3)]
+
+
 def test_the_server_passes_its_events_on(monkeypatch):
     from core.automation_engine import AutomationEngine
     heard = []
@@ -253,6 +405,44 @@ def test_a_schedule_runs_when_it_is_time(db, plugin):
     assert any("did it for 1" in x["text"] for x in host.log("demo")) and p["ran_at"] >= now
     assert background.due(p, now + 60) is False and background.due(p, now + 3700) is True
     assert background.due(p, now - 86400) is True, "a clock that was put back"
+
+
+def test_somebody_wants_one_only_in_some_places(db, plugin, library, kid, monkeypatch):
+    monkeypatch.setattr(places, "allowed", lambda _db, _p: True)
+    monkeypatch.setattr(background, "start", lambda: None)
+    p = plugin(ROWS % library + """
+    def search(ctx, words):
+        return {"items": [{"title": words}]}
+    def radio(ctx, songs):
+        return [{"title": "Night Shift", "artist": "June Reed"}]
+    def action(ctx, name, about, form):
+        return {"message": "done"}
+    def event(ctx, name, data):
+        print(name, "for", ctx.profile)
+""", can=["sections", "search", "radio", "actions", "events"], places=["home", "artist"], asks=["playing"],
+               actions=[{"name": "do", "label": "Do", "on": ["song"]}], events=["track_downloaded", "playback_changed"])
+    every = ["home", "artist", "search", "actions", "radio", "events", "playing"]
+    assert places.spots_of(p or store.get(db, "demo")) == every
+    assert places.mine(db, kid)[0]["spots"] == dict.fromkeys(every, True)
+    store.want(db, "demo", kid, {k: False for k in ("home", "search", "actions", "radio", "playing")})
+    [now] = places.mine(db, kid)
+    assert (now["places"], now["search"], now["actions"], now["radio"], now["hears"]) == (["artist"], False, [], False,
+                                                                                          ["events"])
+    assert places.rows(db, kid, "home")["sections"] == [] and places.search(db, kid, "june")["sections"] == []
+    assert places.rows(db, kid, "artist", library["june"])["sections"]
+    assert places.radio(db, kid, [{"title": "River Lights"}], lambda _songs: [library["shift"]]) == []
+    # a button in its own rows still works
+    assert places.act(db, kid, "demo", "do", {"about": 1}, {})["message"] == "done"
+    for event, owner in (("track_downloaded", kid), ("playback_changed", kid), ("playback_changed", 1)):
+        background._tell(db, event, {}, owner)
+    time.sleep(0.3)
+    heard = [x["text"] for x in host.log("demo") if " for " in x["text"]]
+    assert heard == [f"track_downloaded for {kid}", "playback_changed for 1"]
+    assert places.rows(db, 1, "home")["sections"], "nobody else notices"
+    store.want(db, "demo", kid, {"home": True})
+    assert places.rows(db, kid, "home")["sections"]
+    store.forget(db, "demo")
+    assert store.less(db, kid) == set()
 
 
 def test_somebody_switches_one_off_for_themselves(db, plugin, library, kid, monkeypatch):

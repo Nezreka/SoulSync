@@ -608,6 +608,8 @@ export interface PlayerSettings {
   sidebar_order?: string[];
   /** places left out of the sidebar */
   sidebar_hidden?: string[];
+  /** plugins whose page has a place of its own in the sidebar */
+  sidebar_plugins?: string[];
   /** volume levelling for music (smart: album gain while an album plays in order) */
   loudness_mode?: 'off' | 'track' | 'album' | 'smart';
   /** the loudness levelled music plays at, LUFS */

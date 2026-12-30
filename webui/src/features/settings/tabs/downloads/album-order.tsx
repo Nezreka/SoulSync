@@ -10,12 +10,15 @@
  * through the music order.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { SettingsStore } from '../../settings-store';
 
 import { Card, Mark, OrderList, Row, SectionLabel, Switch, type OrderItem } from '../../ui';
 import s from '../../ui/settings.module.css';
+import { getPlugins } from '../plugins/api';
 import { lookOf } from './words';
 
 /** a source's logo, as the music order draws it (sources-view's SourceMark,
@@ -28,10 +31,31 @@ function Logo({ id }: { id: string }) {
 }
 
 /** sources that can fetch a whole album in one go */
-export function wholeAlbumSources(youtubeAlbums: boolean): Set<string> {
+export function wholeAlbumSources(youtubeAlbums: boolean, pluginAlbums = false): Set<string> {
   const ids = new Set(['soulseek', 'torrent', 'usenet', 'lidarr']);
   if (youtubeAlbums) ids.add('youtube');
+  if (pluginAlbums) ids.add('plugin');
   return ids;
+}
+
+/** is there a plugin that fetches whole albums. only asked when plugins are in the order */
+function usePluginAlbums(inOrder: boolean): boolean {
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    if (!inOrder) return undefined;
+    let gone = false;
+    void getPlugins().then((r) => {
+      const them = r.ok ? r.data.plugins : [];
+      const takes = them.some(
+        (p) => p.is_on && p.wants.some((w) => w.what === 'can:albums' && w.allowed),
+      );
+      if (!gone) setThere(takes);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [inOrder]);
+  return inOrder && there;
 }
 
 const canon = (id: string) => {
@@ -80,51 +104,91 @@ export function startingAlbumOrder(music: string[], whole: Set<string>): string[
 function names(ids: string[]): string {
   const words = ids.map((id) => lookOf(id).name);
   if (words.length < 2) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  return i18nT('settings.downloads.albumOrder.listAnd', {
+    defaultValue: '{{head}} and {{last}}',
+    head: words.slice(0, -1).join(', '),
+    last: words[words.length - 1],
+  });
 }
 
 export function albumPlanText(lead: string[]): string {
   return lead.length
-    ? `An album tries ${names(lead)} for the whole album first, then gets any missing tracks one at a time through your music order.`
-    : 'No source at the top of this order fetches whole albums, so albums download track by track through your music order.';
+    ? i18nT('settings.downloads.albumOrder.planLead', {
+        defaultValue:
+          'An album tries {{names}} for the whole album first, then gets any missing tracks one at a time through your music order.',
+        names: names(lead),
+      })
+    : i18nT('settings.downloads.albumOrder.planNoLead', {
+        defaultValue:
+          'No source at the top of this order fetches whole albums, so albums download track by track through your music order.',
+      });
 }
 
 export function AlbumOrder({ store, music }: { store: SettingsStore; music: string[] }) {
+  const { t } = useTranslation();
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
+  const pluginAlbums = usePluginAlbums(music.includes('plugin'));
   if (music.length < 2) return null;
   const source = (settings.download_source || {}) as Record<string, unknown>;
   const saved = (
     Array.isArray(source.album_hybrid_order) ? (source.album_hybrid_order as unknown[]) : []
   ).filter((id): id is string => typeof id === 'string');
   const own = saved.length > 0;
-  const whole = wholeAlbumSources(!!source.youtube_album_bundle);
+  const whole = wholeAlbumSources(!!source.youtube_album_bundle, pluginAlbums);
   const order = albumOrderOf(music, saved);
   const lead = albumLead(order, whole);
   const save = (next: string[]) => store.patch('download_source', { album_hybrid_order: next });
 
   const role = (id: string, _index: number, live: string[]) => {
-    if (albumLead(live, whole).includes(id)) return 'Whole album';
+    if (albumLead(live, whole).includes(id))
+      return t('settings.downloads.albumOrder.roleWholeAlbum', { defaultValue: 'Whole album' });
     if (whole.has(canon(id)))
-      return 'Can fetch whole albums: move it above the track-by-track sources';
-    return 'Track by track';
+      return t('settings.downloads.albumOrder.roleCanFetchWhole', {
+        defaultValue: 'Can fetch whole albums: move it above the track-by-track sources',
+      });
+    return t('settings.downloads.albumOrder.roleTrackByTrack', {
+      defaultValue: 'Track by track',
+    });
   };
   const items: OrderItem[] = order.map((id) => ({
     id,
     name: lookOf(id).name,
     mark: <Logo id={id} />,
     status: lead.includes(id)
-      ? { tone: 'ok', text: 'Whole album' }
-      : { tone: 'idle', text: whole.has(canon(id)) ? 'Not reached for albums' : 'Track by track' },
+      ? {
+          tone: 'ok',
+          text: t('settings.downloads.albumOrder.roleWholeAlbum', { defaultValue: 'Whole album' }),
+        }
+      : {
+          tone: 'idle',
+          text: whole.has(canon(id))
+            ? t('settings.downloads.albumOrder.statusNotReached', {
+                defaultValue: 'Not reached for albums',
+              })
+            : t('settings.downloads.albumOrder.roleTrackByTrack', {
+                defaultValue: 'Track by track',
+              }),
+        },
   }));
 
   return (
     <div data-album-order="">
-      <SectionLabel title="Album order" hint="Only whole albums use this" />
+      <SectionLabel
+        title={t('settings.downloads.albumOrder.title', { defaultValue: 'Album order' })}
+        hint={t('settings.downloads.albumOrder.titleHint', {
+          defaultValue: 'Only whole albums use this',
+        })}
+      />
       <Card>
         <Row
-          label="Albums use their own order"
+          label={t('settings.downloads.albumOrder.ownLabel', {
+            defaultValue: 'Albums use their own order',
+          })}
           htmlFor="dlchain-album-own"
-          help="The same sources as music, in another order. Singles keep the order above."
+          help={t('settings.downloads.albumOrder.ownHelp', {
+            defaultValue:
+              'The same sources as music, in another order. Singles keep the order above.',
+          })}
         >
           <Switch
             id="dlchain-album-own"
@@ -134,12 +198,17 @@ export function AlbumOrder({ store, music }: { store: SettingsStore; music: stri
         </Row>
         {own ? (
           <OrderList
-            label="Download order for albums"
+            label={t('settings.downloads.albumOrder.orderLabel', {
+              defaultValue: 'Download order for albums',
+            })}
             items={items}
             role={role}
             onChange={(next) => save(next)}
             minItems={order.length}
-            keepText="Albums use every music source; take one out of the music order instead"
+            keepText={t('settings.downloads.albumOrder.keepText', {
+              defaultValue:
+                'Albums use every music source; take one out of the music order instead',
+            })}
           />
         ) : null}
         <p className={s.cardFoot} data-album-plan="">

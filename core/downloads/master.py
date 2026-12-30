@@ -31,7 +31,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
@@ -75,7 +75,7 @@ def _similarity(left: Any, right: Any) -> float:
         return 1.0
     if a in b or b in a:
         return min(len(a), len(b)) / max(len(a), len(b))
-    return SequenceMatcher(None, a, b).ratio()
+    return sequence_ratio(a, b)
 
 
 def _album_title_similarity(expected: str, artist: str, year: str,
@@ -659,7 +659,8 @@ def _resolve_album_bundle_sources(config_manager: Any) -> list[str]:
     capable = _album_bundle_dispatch.album_bundle_sources(config_manager.get)
     mode = (config_manager.get('download_source.mode', 'soulseek') or 'soulseek').lower()
     if mode in capable:
-        return [mode]
+        # after a source of songs, plugins come next by themselves (place_friends)
+        return [mode, *_plugins_come_next(capable)] if mode in ('soulseek', 'youtube') else [mode]
     if mode != 'hybrid':
         return []
 
@@ -680,7 +681,24 @@ def _resolve_album_bundle_sources(config_manager: Any) -> list[str]:
         if source and source not in seen:
             sources.append(source)
             seen.add(source)
+    else:
+        if 'plugin' not in seen:
+            sources += _plugins_come_next(capable)
     return sources
+
+
+def _plugins_come_next(capable) -> list[str]:
+    """a plugin that fetches whole albums is asked after your own sources, unless
+    a friend's server, which goes song by song, comes before it"""
+    from core.acquisition.catalog import _searched
+    return ['plugin'] if 'plugin' in capable and not _searched('friend') else []
+
+
+def _batch_stopped(batch_id: str) -> bool:
+    """cancelled or cleared while a whole album was being fetched"""
+    with tasks_lock:
+        row = download_batches.get(batch_id)
+        return row is None or row.get('phase') == 'cancelled'
 
 
 @dataclass
@@ -718,12 +736,14 @@ class _BatchStateAccessImpl:
         with tasks_lock:
             row = download_batches.get(batch_id)
             if row is not None:
-                row.update(fields)
+                # a cancelled one stays cancelled, whatever its source reports later
+                row.update({k: v for k, v in fields.items() if k != 'phase'}
+                           if row.get('phase') == 'cancelled' else fields)
 
     def mark_failed(self, batch_id: str, error: str) -> None:
         with tasks_lock:
             row = download_batches.get(batch_id)
-            if row is not None:
+            if row is not None and row.get('phase') != 'cancelled':
                 row['phase'] = 'failed'
                 row['error'] = error
                 row['album_bundle_state'] = 'failed'
@@ -1424,6 +1444,10 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                 _type = bundle_release_type_of(tracks_json)
                 if _type:
                     kwargs['release_type'] = _type
+            if source == 'plugin':
+                kwargs['expected_tracks'] = tracks_json
+                kwargs['release_year'] = bundle_release_year_of(tracks_json)
+                kwargs['still_wanted'] = lambda: not _batch_stopped(batch_id)
             return kwargs or None
 
         def _stamp_terminal_bundle_failure():
@@ -1467,7 +1491,11 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                     source_override=source,
                     plugin_kwargs=_bundle_plugin_kwargs(source),
                 ):
-                    _stamp_terminal_bundle_failure()
+                    if not _batch_stopped(batch_id):
+                        _stamp_terminal_bundle_failure()
+                    return True
+                if _batch_stopped(batch_id):
+                    logger.info("[Album Bundle] Batch %s was cancelled, stopping", batch_id)
                     return True
 
                 with tasks_lock:
@@ -1736,7 +1764,11 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                     ),
                 } or None,
             ):
-                _stamp_terminal_bundle_failure()
+                if not _batch_stopped(batch_id):
+                    _stamp_terminal_bundle_failure()
+                return
+            if _batch_stopped(batch_id):
+                logger.info("[Album Bundle] Batch %s was cancelled, stopping", batch_id)
                 return
 
             with tasks_lock:

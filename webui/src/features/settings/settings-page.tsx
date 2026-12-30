@@ -24,6 +24,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useSidesOff } from '@/platform/features';
 
 import type { SettingsTabProps } from './host';
@@ -115,6 +116,7 @@ function TabStrip({
   admin: boolean;
   counts: Partial<Record<string, number>>;
 }) {
+  const { t } = useTranslation();
   const side = useSide();
   const off = useSidesOff();
   const strip = useRef<HTMLDivElement>(null);
@@ -125,7 +127,11 @@ function TabStrip({
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [state.tab]);
   return (
-    <nav className={s.tabsWrap} aria-label="Settings categories" data-ui="">
+    <nav
+      className={s.tabsWrap}
+      aria-label={t('settings.page.page.ariaCategories', { defaultValue: 'Settings categories' })}
+      data-ui=""
+    >
       <div className={clsx(s.tabs, 'stg-tabbar')} ref={strip}>
         {TABS.map((tab) => {
           const on = tab.key === state.tab;
@@ -148,7 +154,13 @@ function TabStrip({
               </span>
               <span className="stg-tab-label">{tab.label}</span>
               {count ? (
-                <span className={s.tabCount} title={`${count} to look at`}>
+                <span
+                  className={s.tabCount}
+                  title={t('settings.page.page.countToLookAt', {
+                    defaultValue: '{{count}} to look at',
+                    count,
+                  })}
+                >
                   {count}
                 </span>
               ) : null}
@@ -180,6 +192,7 @@ function useSaveNote(): SaveNote {
 }
 
 function SaveStatus({ hidden }: { hidden: boolean }) {
+  const { t } = useTranslation();
   const said = useSaveNote();
   const waiting = said.state === 'pending' || said.state === 'error' || said.state === 'blocked';
   return (
@@ -194,13 +207,15 @@ function SaveStatus({ hidden }: { hidden: boolean }) {
           id="save-settings"
           data-state="rest"
           aria-live="polite"
-          title="Settings save as you go. Click to save again now."
+          title={t('settings.page.page.saveHint', {
+            defaultValue: 'Settings save as you go. Click to save again now.',
+          })}
           onClick={() => void saveSettings(false)}
         >
           <span className={s.saveIcon}>
             <Icon name="check" size={14} />
           </span>
-          <span>All changes saved</span>
+          <span>{t('settings.page.page.saveAllSaved', { defaultValue: 'All changes saved' })}</span>
         </button>
         {/* why a save is held, or what the server said when one failed */}
         <div className={s.saveNote} id="stg-save-note" role="status" hidden={!said.note}>
@@ -213,15 +228,27 @@ function SaveStatus({ hidden }: { hidden: boolean }) {
         <div className={s.saveBar} data-save-bar="" data-ui="">
           <span className={s.saveBarText}>
             {said.state === 'blocked'
-              ? said.note || 'Something needs fixing before this can save'
+              ? said.note ||
+                t('settings.page.page.saveBlockedNote', {
+                  defaultValue: 'Something needs fixing before this can save',
+                })
               : said.state === 'error'
-                ? said.note || 'Some settings did not save'
-                : said.count > 1
-                  ? `${said.count} changes not saved`
-                  : '1 change not saved'}
+                ? said.note ||
+                  t('settings.page.page.saveErrorNote', {
+                    defaultValue: 'Some settings did not save',
+                  })
+                : t('settings.page.page.unsavedChanges', {
+                    count: said.count,
+                    defaultValue_one: '{{count}} change not saved',
+                    defaultValue_other: '{{count}} changes not saved',
+                  })}
           </span>
           <Btn kind="primary" small onClick={() => void saveSettings(false)}>
-            {said.state === 'blocked' ? 'Show me' : said.state === 'error' ? 'Retry' : 'Save now'}
+            {said.state === 'blocked'
+              ? t('settings.page.page.showMe', { defaultValue: 'Show me' })
+              : said.state === 'error'
+                ? t('common.action.retry', { defaultValue: 'Retry' })
+                : t('settings.page.page.saveNow', { defaultValue: 'Save now' })}
           </Btn>
         </div>
       ) : null}
@@ -232,17 +259,21 @@ function SaveStatus({ hidden }: { hidden: boolean }) {
 /** the settings did not load: said where they would be, with a way to try
  *  again. Until a good load the page shows defaults and saves nothing (#879) */
 function LoadFailed() {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
   useEffect(() => {
     const onLoad = (event: Event) => {
       const detail = (event as CustomEvent<{ failed: boolean; message?: string }>).detail;
-      setFailed(detail.failed ? detail.message || 'The server did not answer.' : null);
+      setFailed(detail.failed ? detail.message || '' : null);
     };
     window.addEventListener('ss:settings-load', onLoad);
     return () => window.removeEventListener('ss:settings-load', onLoad);
   }, []);
   if (failed === null) return null;
+  const reason =
+    failed ||
+    t('settings.page.page.serverNoAnswer', { defaultValue: 'The server did not answer.' });
   return (
     <Note
       action={
@@ -257,12 +288,18 @@ function LoadFailed() {
               .finally(() => setTrying(false));
           }}
         >
-          Try again
+          {t('settings.page.page.tryAgain', { defaultValue: 'Try again' })}
         </Btn>
       }
     >
-      <strong>Your settings did not load.</strong> What you see here are defaults, and nothing will
-      be saved until they load. Your saved settings are untouched. ({failed})
+      <strong>
+        {t('settings.page.page.loadFailedTitle', { defaultValue: 'Your settings did not load.' })}
+      </strong>{' '}
+      {t('settings.page.page.loadFailedBody', {
+        defaultValue:
+          'What you see here are defaults, and nothing will be saved until they load. Your saved settings are untouched. ({{error}})',
+        error: reason,
+      })}
     </Note>
   );
 }
@@ -283,6 +320,7 @@ export function SettingsPage({
   store?: SettingsStore;
   tabs?: Tabs;
 }) {
+  const { t } = useTranslation();
   const state = useNav();
   const side = useSide();
   // People and Devices are for admins only (the page is too, but a member
@@ -339,7 +377,7 @@ export function SettingsPage({
     <div id="settings-page" className="active" data-tab={state.tab}>
       <div className={s.panel}>
         <div className={s.top} data-ui="">
-          <h1 className={s.title}>Settings</h1>
+          <h1 className={s.title}>{t('settings.page.page.title', { defaultValue: 'Settings' })}</h1>
           <SettingsSearch side={side === 'video' ? 'video' : 'music'} />
         </div>
 
@@ -361,7 +399,10 @@ export function SettingsPage({
 
         {pills.length > 1 ? (
           <Pills
-            label={`${def.label} sections`}
+            label={t('settings.page.page.pillsLabel', {
+              defaultValue: '{{label}} sections',
+              label: def.label,
+            })}
             idPrefix={`stg-pill-${def.key}`}
             items={pills.map((view) => ({
               key: view.key,

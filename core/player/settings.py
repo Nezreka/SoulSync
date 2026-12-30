@@ -138,8 +138,9 @@ def _subtitles(v: Any) -> str:
 
 
 # a place in the player's sidebar: one of its pages ("/player/movies") or a
-# library with a page of its own ("lib:5")
-_NAV_ID = re.compile(r"^(?:/player(?:/[a-z][a-z-]{0,30}){0,3}|lib:\d{1,9})$")
+# library with a page of its own ("lib:5"), or a plugin's page ("plug:artist-news")
+_PLUGIN = r"[a-z0-9][a-z0-9_-]{1,39}"
+_NAV_ID = re.compile(rf"^(?:/player(?:/[a-z][a-z-]{{0,30}}){{0,3}}|lib:\d{{1,9}}|plug:{_PLUGIN})$")
 MAX_NAV_IDS = 80
 
 
@@ -152,7 +153,7 @@ def _nav_ids(v: Any) -> list:
     out, seen = [], set()
     for item in v:
         if not isinstance(item, str) or not _NAV_ID.match(item):
-            raise SettingsError("expected sidebar places like /player/movies or lib:5")
+            raise SettingsError("expected sidebar places like /player/movies, lib:5 or plug:artist-news")
         if item not in seen:
             seen.add(item)
             out.append(item)
@@ -164,6 +165,12 @@ def _nav_hidden(v: Any) -> list:
     if "/player" in out:
         raise SettingsError("Home can't be hidden")
     return out
+
+
+def _plugin_ids(v: Any) -> list:
+    if not isinstance(v, list) or len(v) > 20 or not all(isinstance(x, str) and re.fullmatch(_PLUGIN, x) for x in v):
+        raise SettingsError("expected a list of at most 20 plugins")
+    return list(dict.fromkeys(v))
 
 
 # key: (default, cleaner, what it does)
@@ -234,6 +241,7 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                       "the order of the places in the sidebar; any not listed keep their usual place"),
     "sidebar_hidden": ([], _nav_hidden,
                        "places left out of the sidebar (they still open from a link or search)"),
+    "sidebar_plugins": ([], _plugin_ids, "plugins whose page has a place of its own in the sidebar"),
 }
 
 

@@ -8,6 +8,8 @@
 
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../../settings-store';
 
 import {
@@ -31,10 +33,21 @@ export async function resetGenres(store: SettingsStore) {
     };
     if (data.genres) {
       store.set('genre_whitelist', 'genres', data.genres);
-      window.showToast?.(`Loaded ${data.genres.length} default genres`, 'success');
+      window.showToast?.(
+        i18nT('settings.downloads.filtering.toastLoadedGenres', {
+          count: data.genres.length,
+          defaultValue: 'Loaded {{count}} default genres',
+        }),
+        'success',
+      );
     }
   } catch {
-    window.showToast?.('Failed to load defaults', 'error');
+    window.showToast?.(
+      i18nT('settings.downloads.filtering.toastLoadDefaultsFailed', {
+        defaultValue: 'Failed to load defaults',
+      }),
+      'error',
+    );
   }
 }
 
@@ -47,6 +60,7 @@ function Genres({
   enabled: boolean;
   genres: string[];
 }) {
+  const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const save = (next: string[]) => store.set('genre_whitelist', 'genres', next);
   const needle = search.toLowerCase();
@@ -56,15 +70,21 @@ function Genres({
       <Row
         stack
         sub
-        label="Genres that are kept"
+        label={t('settings.downloads.filtering.genresKeptLabel', {
+          defaultValue: 'Genres that are kept',
+        })}
         htmlFor="genre-whitelist-search"
-        help="Type to find one. Press Enter to add what you typed."
+        help={t('settings.downloads.filtering.genresKeptHelp', {
+          defaultValue: 'Type to find one. Press Enter to add what you typed.',
+        })}
       >
         <TextField
           id="genre-whitelist-search"
           wide
           icon="search"
-          placeholder="Search or add genre..."
+          placeholder={t('settings.downloads.filtering.genreSearchPlaceholder', {
+            defaultValue: 'Search or add genre...',
+          })}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {
@@ -76,10 +96,17 @@ function Genres({
           }}
         />
         <Btn small onClick={() => void resetGenres(store)}>
-          Reset to defaults
+          {t('settings.downloads.filtering.btnResetDefaults', {
+            defaultValue: 'Reset to defaults',
+          })}
         </Btn>
         <span id="genre-whitelist-count">
-          {enabled && genres.length ? `${genres.length} genres` : ''}
+          {enabled && genres.length
+            ? t('settings.downloads.filtering.genreCount', {
+                count: genres.length,
+                defaultValue: '{{count}} genres',
+              })
+            : ''}
         </span>
       </Row>
       <Row stack sub label="">
@@ -90,10 +117,19 @@ function Genres({
             items={genres.length ? shown : []}
             empty={
               genres.length
-                ? 'Nothing matches that.'
-                : 'No genres yet. "Reset to defaults" loads the default list.'
+                ? t('settings.downloads.filtering.genresNoMatch', {
+                    defaultValue: 'Nothing matches that.',
+                  })
+                : t('settings.downloads.filtering.genresEmpty', {
+                    defaultValue: 'No genres yet. "Reset to defaults" loads the default list.',
+                  })
             }
-            removeLabel={(genre) => `Remove ${genre}`}
+            removeLabel={(genre) =>
+              t('settings.downloads.filtering.removeGenre', {
+                defaultValue: 'Remove {{name}}',
+                name: genre,
+              })
+            }
             onRemove={(genre) => save(genres.filter((x) => x !== genre))}
           />
         ) : (
@@ -105,6 +141,7 @@ function Genres({
 }
 
 export function FilteringView({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { values } = useValues(store);
   const maxMb = useNumber(store, values.maxMbPerMinute, (raw) =>
     store.set('download_source', 'max_mb_per_minute', Math.max(0, toFloat(raw, 0))),
@@ -115,12 +152,22 @@ export function FilteringView({ store }: { store: SettingsStore }) {
   const versionChanged = useChanged(store, 'soulseek', 'preferred_version');
   return (
     <>
-      <Card title="Explicit content" hint="What is done with tracks marked explicit">
+      <Card
+        title={t('settings.page.headings.explicitContent', { defaultValue: 'Explicit content' })}
+        hint={t('settings.downloads.filtering.explicitHint', {
+          defaultValue: 'What is done with tracks marked explicit',
+        })}
+      >
         <Row
-          label="Allow explicit content in downloads"
+          label={t('settings.downloads.filtering.allowExplicitLabel', {
+            defaultValue: 'Allow explicit content in downloads',
+          })}
           htmlFor="allow-explicit"
           changed={cf('allow_explicit')}
-          help="When off, tracks marked as explicit on Spotify are skipped during matched downloads. Manual Soulseek searches are not affected."
+          help={t('settings.downloads.filtering.allowExplicitHelp', {
+            defaultValue:
+              'When off, tracks marked as explicit on Spotify are skipped during matched downloads. Manual Soulseek searches are not affected.',
+          })}
         >
           <Switch
             id="allow-explicit"
@@ -134,11 +181,19 @@ export function FilteringView({ store }: { store: SettingsStore }) {
         <Row
           sub
           off={blocked}
-          label="Prefer explicit versions when matching"
+          label={t('settings.downloads.filtering.preferExplicitLabel', {
+            defaultValue: 'Prefer explicit versions when matching',
+          })}
           htmlFor="prefer-explicit"
           changed={cf('prefer_explicit')}
-          help="Files marked Explicit or Uncensored rank higher, and Clean, Censored or Radio Edit files rank lower."
-          more="Nothing is ever skipped: if only a clean version exists, it still downloads. Needs explicit content to be allowed."
+          help={t('settings.downloads.filtering.preferExplicitHelp', {
+            defaultValue:
+              'Files marked Explicit or Uncensored rank higher, and Clean, Censored or Radio Edit files rank lower.',
+          })}
+          more={t('settings.downloads.filtering.preferExplicitMore', {
+            defaultValue:
+              'Nothing is ever skipped: if only a clean version exists, it still downloads. Needs explicit content to be allowed.',
+          })}
         >
           <Switch
             id="prefer-explicit"
@@ -153,11 +208,19 @@ export function FilteringView({ store }: { store: SettingsStore }) {
         <Row
           sub
           off={blocked}
-          label="Never download clean versions"
+          label={t('settings.downloads.filtering.neverCleanLabel', {
+            defaultValue: 'Never download clean versions',
+          })}
           htmlFor="exclude-clean"
           changed={cf('exclude_clean')}
-          help="Files marked Clean, Censored, Edited or Radio Edit are never picked for a track that is not that cut itself."
-          more="If only a clean version exists, the track waits on your Wishlist until a real one turns up. Needs explicit content to be allowed."
+          help={t('settings.downloads.filtering.neverCleanHelp', {
+            defaultValue:
+              'Files marked Clean, Censored, Edited or Radio Edit are never picked for a track that is not that cut itself.',
+          })}
+          more={t('settings.downloads.filtering.neverCleanMore', {
+            defaultValue:
+              'If only a clean version exists, the track waits on your Wishlist until a real one turns up. Needs explicit content to be allowed.',
+          })}
         >
           <Switch
             id="exclude-clean"
@@ -168,41 +231,60 @@ export function FilteringView({ store }: { store: SettingsStore }) {
         </Row>
       </Card>
 
-      <Card title="Size and version" hint="Which file wins when there is a choice">
+      <Card
+        title={t('settings.downloads.filtering.sizeVersionTitle', {
+          defaultValue: 'Size and version',
+        })}
+        hint={t('settings.downloads.filtering.sizeVersionHint', {
+          defaultValue: 'Which file wins when there is a choice',
+        })}
+      >
         <Row
           field
-          label="Maximum music download size"
+          label={t('settings.downloads.filtering.maxSizeLabel', {
+            defaultValue: 'Maximum music download size',
+          })}
           htmlFor="music-max-mb-per-minute"
           changed={maxChanged}
-          help="0 turns the limit off. At 10 MB/min, a 3:30 track may be up to 35 MB."
-          more="1 MB is 1,000,000 bytes. Oversized candidates are skipped before download. It uses the advertised duration, or the requested track length when there is none. Album releases use the album length. Sources without size or duration information cannot be checked. This does not resize existing files or limit post-processing output."
+          help={t('settings.downloads.filtering.maxSizeHelp', {
+            defaultValue: '0 turns the limit off. At 10 MB/min, a 3:30 track may be up to 35 MB.',
+          })}
+          more={t('settings.downloads.filtering.maxSizeMore', {
+            defaultValue:
+              '1 MB is 1,000,000 bytes. Oversized candidates are skipped before download. It uses the advertised duration, or the requested track length when there is none. Album releases use the album length. Sources without size or duration information cannot be checked. This does not resize existing files or limit post-processing output.',
+          })}
         >
           <NumberField
             id="music-max-mb-per-minute"
             min="0"
             step="0.1"
-            unit="MB/min"
+            unit={t('settings.downloads.filtering.unitMbPerMin', { defaultValue: 'MB/min' })}
             value={maxMb.value}
             onChange={(event) => maxMb.onChange(event.target.value)}
           />
         </Row>
         <Row
           field
-          label="Prefer a version when one exists"
+          label={t('settings.downloads.filtering.preferredVersionLabel', {
+            defaultValue: 'Prefer a version when one exists',
+          })}
           htmlFor="preferred-version"
           changed={versionChanged}
-          help="Spotify often only carries one cut of a track."
+          help={t('settings.downloads.filtering.preferredVersionHelp', {
+            defaultValue: 'Spotify often only carries one cut of a track.',
+          })}
           more={
             <>
-              With a version picked here, a matching file wins over the plain one when both turn up
-              in the same Soulseek search. Nothing is ever skipped: if that version isn&apos;t out
-              there, the normal one downloads exactly as it does now. Off by default.
+              {t('settings.downloads.filtering.preferredVersionMoreLead', {
+                defaultValue:
+                  "With a version picked here, a matching file wins over the plain one when both turn up in the same Soulseek search. Nothing is ever skipped: if that version isn't out there, the normal one downloads exactly as it does now. Off by default.",
+              })}
               <br />
               <br />
-              Live, remix, acoustic and instrumental files are normally thrown out on sight when the
-              source didn&apos;t ask for one. Picking any of those four here lifts that for the
-              version you picked, so a live take of a similarly titled song can be accepted when the
-              real track is nowhere to be found.
+              {t('settings.downloads.filtering.preferredVersionMoreRest', {
+                defaultValue:
+                  "Live, remix, acoustic and instrumental files are normally thrown out on sight when the source didn't ask for one. Picking any of those four here lifts that for the version you picked, so a live take of a similarly titled song can be accepted when the real track is nowhere to be found.",
+              })}
             </>
           }
         >
@@ -227,16 +309,24 @@ export function FilteringView({ store }: { store: SettingsStore }) {
  * artwork (DESIGN 3.3).
  */
 export function GenresCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { values } = useValues(store);
   const genreChanged = useChanged(store, 'genre_whitelist', 'enabled', 'genres');
   return (
     <Card>
       <Row
-        label="Enable strict genre filtering"
+        label={t('settings.downloads.filtering.strictGenresLabel', {
+          defaultValue: 'Enable strict genre filtering',
+        })}
         htmlFor="genre-whitelist-enabled"
         changed={genreChanged}
-        help="When on, only genres on the list below are kept during enrichment."
-        more="Junk tags (artist names, radio shows, playlist names) are dropped without a word. When off, all genres pass through unchanged."
+        help={t('settings.downloads.filtering.strictGenresHelp', {
+          defaultValue: 'When on, only genres on the list below are kept during enrichment.',
+        })}
+        more={t('settings.downloads.filtering.strictGenresMore', {
+          defaultValue:
+            'Junk tags (artist names, radio shows, playlist names) are dropped without a word. When off, all genres pass through unchanged.',
+        })}
       >
         <Switch
           id="genre-whitelist-enabled"
@@ -269,6 +359,7 @@ export const GENRE_SOURCES = [
 
 /** #2487: one genre vocabulary: whose genres an album keeps, one spelling */
 function GenreSource({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { state } = useValues(store);
   const gw = (state.settings.genre_whitelist || {}) as Record<string, unknown>;
   const preferred = typeof gw.preferred_source === 'string' ? gw.preferred_source : '';
@@ -277,27 +368,45 @@ function GenreSource({ store }: { store: SettingsStore }) {
   return (
     <>
       <Row
-        label="Preferred genre source"
+        label={t('settings.downloads.filtering.preferredSourceLabel', {
+          defaultValue: 'Preferred genre source',
+        })}
         htmlFor="genre-source-preferred"
         changed={orderChanged}
-        help="Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source."
-        more="Off, the last source that has genres wins, as before. With a source picked, another source only replaces genres from one it ranks above: the one you pick first, then Discogs, Spotify, Deezer, Last.fm, iTunes and TheAudioDB. Genres from before this was set can be replaced once."
+        help={t('settings.downloads.filtering.preferredSourceHelp', {
+          defaultValue:
+            "Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source.",
+        })}
+        more={t('settings.downloads.filtering.preferredSourceMore', {
+          defaultValue:
+            'Off, the last source that has genres wins, as before. With a source picked, another source only replaces genres from one it ranks above: the one you pick first, then Discogs, Spotify, Deezer, Last.fm, iTunes and TheAudioDB. Genres from before this was set can be replaced once.',
+        })}
       >
         <Select
           id="genre-source-preferred"
           value={preferred}
           onChange={(event) => store.set('genre_whitelist', 'preferred_source', event.target.value)}
           options={[
-            { value: '', label: 'Whichever runs last (as before)' },
+            {
+              value: '',
+              label: t('settings.downloads.filtering.sourceLastPlaceholder', {
+                defaultValue: 'Whichever runs last (as before)',
+              }),
+            },
             ...GENRE_SOURCES.map((o) => ({ value: o.value, label: o.label })),
           ]}
         />
       </Row>
       <Row
-        label="One spelling per genre"
+        label={t('settings.downloads.filtering.unifyNamesLabel', {
+          defaultValue: 'One spelling per genre',
+        })}
         htmlFor="genre-unify-names"
         changed={unifyChanged}
-        help="Writes the same genre one way whichever source named it: Electro as Electronic, Film Scores and Game Scores as Soundtrack, Hip Hop and Rap/Hip Hop as Hip-Hop, R&B/Soul and RnB as R&B."
+        help={t('settings.downloads.filtering.unifyNamesHelp', {
+          defaultValue:
+            'Writes the same genre one way whichever source named it: Electro as Electronic, Film Scores and Game Scores as Soundtrack, Hip Hop and Rap/Hip Hop as Hip-Hop, R&B/Soul and RnB as R&B.',
+        })}
       >
         <Switch
           id="genre-unify-names"
@@ -311,6 +420,7 @@ function GenreSource({ store }: { store: SettingsStore }) {
 
 /** #2373: roll-up, your own parents, and the one Max genres */
 function GenreRollUp({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { values } = useValues(store);
   const off = !values.genreWhitelist;
   const rollChanged = useChanged(store, 'genre_whitelist', 'roll_up');
@@ -337,11 +447,19 @@ function GenreRollUp({ store }: { store: SettingsStore }) {
       <Row
         sub
         off={off}
-        label="Roll up instead of drop"
+        label={t('settings.downloads.filtering.rollUpLabel', {
+          defaultValue: 'Roll up instead of drop',
+        })}
         htmlFor="genre-roll-up"
         changed={rollChanged}
-        help="A genre that isn't on the list becomes its nearest parent that is: Pop Punk becomes Punk Rock, Deep House becomes House."
-        more="Only when there's no parent on the list is it dropped. The family tree is beets' genre tree, with your own lines below on top."
+        help={t('settings.downloads.filtering.rollUpHelp', {
+          defaultValue:
+            "A genre that isn't on the list becomes its nearest parent that is: Pop Punk becomes Punk Rock, Deep House becomes House.",
+        })}
+        more={t('settings.downloads.filtering.rollUpMore', {
+          defaultValue:
+            "Only when there's no parent on the list is it dropped. The family tree is beets' genre tree, with your own lines below on top.",
+        })}
       >
         <Switch
           id="genre-roll-up"
@@ -353,11 +471,19 @@ function GenreRollUp({ store }: { store: SettingsStore }) {
       <Row
         sub
         off={off || !values.genreRollUp}
-        label="Genre parents"
+        label={t('settings.downloads.filtering.genreParentsLabel', {
+          defaultValue: 'Genre parents',
+        })}
         htmlFor="genre-parents"
         changed={parentsChanged}
-        help="Your own family tree lines, one per line: child -> parent. They win over the built-in tree."
-        more="For example: Hyperpop -> Pop. Leave it empty to use the built-in tree as it is."
+        help={t('settings.downloads.filtering.genreParentsHelp', {
+          defaultValue:
+            'Your own family tree lines, one per line: child -> parent. They win over the built-in tree.',
+        })}
+        more={t('settings.downloads.filtering.genreParentsMore', {
+          defaultValue:
+            'For example: Hyperpop -> Pop. Leave it empty to use the built-in tree as it is.',
+        })}
       >
         <TextArea
           id="genre-parents"
@@ -365,17 +491,25 @@ function GenreRollUp({ store }: { store: SettingsStore }) {
           rows={4}
           value={parents}
           disabled={off || !values.genreRollUp}
-          placeholder={'Hyperpop -> Pop\nPhonk -> Hip Hop'}
+          placeholder={t('settings.downloads.filtering.genreParentsPlaceholder', {
+            defaultValue: 'Hyperpop -> Pop\nPhonk -> Hip Hop',
+          })}
           onChange={(event) => setParents(event.target.value)}
           onBlur={saveParents}
         />
       </Row>
       <Row
-        label="Max genres"
+        label={t('settings.downloads.filtering.maxGenresLabel', { defaultValue: 'Max genres' })}
         htmlFor="max-genres"
         changed={maxChanged}
-        help="How many genres a song or album keeps, on downloads, Write Tags, Genre Enrichment and Genre Tag Cleanup."
-        more="Counted after roll-up and duplicates, so it never cuts a genre that rolled into one already kept. Holiday is added after the limit."
+        help={t('settings.downloads.filtering.maxGenresHelp', {
+          defaultValue:
+            'How many genres a song or album keeps, on downloads, Write Tags, Genre Enrichment and Genre Tag Cleanup.',
+        })}
+        more={t('settings.downloads.filtering.maxGenresMore', {
+          defaultValue:
+            'Counted after roll-up and duplicates, so it never cuts a genre that rolled into one already kept. Holiday is added after the limit.',
+        })}
       >
         <NumberField
           id="max-genres"

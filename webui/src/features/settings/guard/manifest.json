@@ -12547,6 +12547,25 @@
       "asked": false,
       "showsEndpoint": "/api/workers"
     },
+    "#workers-hear_enabled": {
+      "sel": "#workers-hear_enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PATCH",
+            "url": "/api/workers/settings",
+            "body": "{\"hear_enabled\":false}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/workers"
+    },
     "#plugins-source": {
       "sel": "#plugins-source",
       "kind": "text",
@@ -12558,8 +12577,8 @@
       "asked": "guard-probe",
       "noSave": "Add a plugin: the GitHub repo, read only when Look is pressed; nothing is saved before Install is"
     },
-    "[data-card=\"Add a plugin\"] input[type=\"file\"]": {
-      "sel": "[data-card=\"Add a plugin\"] input[type=\"file\"]",
+    "[data-card=\"Add one from somebody else\"] input[type=\"file\"]": {
+      "sel": "[data-card=\"Add one from somebody else\"] input[type=\"file\"]",
       "weak": "context",
       "kind": "file",
       "sides": ["music", "video"],
@@ -19229,7 +19248,7 @@
     "#stg-view-devices-workers \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-devices-workers",
-      "count": 1,
+      "count": 2,
       "sides": ["music", "video"],
       "scenario": "music"
     },

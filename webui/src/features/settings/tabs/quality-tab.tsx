@@ -17,6 +17,8 @@
 import clsx from 'clsx';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../host';
 
 import {
@@ -95,6 +97,7 @@ function RenameInput({
   onCommit: (value: string) => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLInputElement>(null);
   const settled = useRef(false);
   useEffect(() => {
@@ -111,7 +114,7 @@ function RenameInput({
       ref={ref}
       type="text"
       className={clsx(s.input, s.qpRename)}
-      aria-label="New name"
+      aria-label={t('settings.quality.page.ariaNewName', { defaultValue: 'New name' })}
       defaultValue={name}
       // the name sits in the row's clickable text: typing here must not open it
       onClick={(event) => event.stopPropagation()}
@@ -139,6 +142,7 @@ function NewProfileInput({
   onCommit: (name: string) => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLInputElement>(null);
   const settled = useRef(false);
   useEffect(() => ref.current?.focus(), []);
@@ -163,9 +167,13 @@ function NewProfileInput({
         ref={ref}
         type="text"
         className={s.input}
-        aria-label="New profile name"
+        aria-label={t('settings.quality.page.ariaNewProfileName', {
+          defaultValue: 'New profile name',
+        })}
         id="qp-profile-new-input"
-        placeholder="Profile name"
+        placeholder={t('settings.quality.page.placeholderProfileName', {
+          defaultValue: 'Profile name',
+        })}
         autoComplete="off"
         spellCheck={false}
         onKeyDown={(event) => {
@@ -189,6 +197,7 @@ export function QualityTab(props: SettingsTabProps) {
 }
 
 export function MusicQualityTab({ store }: SettingsTabProps) {
+  const { t } = useTranslation();
   const state = useSyncExternalStore(store.subscribe, store.getState);
 
   const [ladder, setLadderState] = useState<Ladder>(EMPTY_LADDER);
@@ -359,7 +368,13 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         const presets = data.presets as Record<string, ServerProfile> | undefined;
         const preset = data.success ? presets?.[name] : null;
         if (!preset) {
-          toast(`Failed to load '${name}' preset`, 'error');
+          toast(
+            t('settings.quality.page.toastPresetLoadFailed', {
+              name,
+              defaultValue: "Failed to load '{{name}}' preset",
+            }),
+            'error',
+          );
           return;
         }
         // the search strategy and upgrade rules are not part of a preset
@@ -377,10 +392,21 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           false,
         );
         queueSave();
-        toast(`Applied '${label}' to this profile`, 'success');
+        toast(
+          t('settings.quality.page.toastPresetApplied', {
+            label,
+            defaultValue: "Applied '{{label}}' to this profile",
+          }),
+          'success',
+        );
       } catch (error) {
         console.error('Error loading quality preset:', error);
-        toast('Failed to load preset', 'error');
+        toast(
+          t('settings.quality.page.toastPresetLoadError', {
+            defaultValue: 'Failed to load preset',
+          }),
+          'error',
+        );
       }
       return;
     }
@@ -389,13 +415,30 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
       if (data.success) {
         show(data.profile as ServerProfile, false);
         await loadRows();
-        toast(`Switched to '${label}'`, 'success');
+        toast(
+          t('settings.quality.page.toastPresetSwitched', {
+            label,
+            defaultValue: "Switched to '{{label}}'",
+          }),
+          'success',
+        );
       } else {
-        toast(`Failed to apply preset: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastPresetApplyFailed', {
+            error: data.error,
+            defaultValue: 'Failed to apply preset: {{error}}',
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error applying quality preset:', error);
-      toast('Failed to apply preset', 'error');
+      toast(
+        t('settings.quality.page.toastPresetApplyError', {
+          defaultValue: 'Failed to apply preset',
+        }),
+        'error',
+      );
     }
   }
 
@@ -404,14 +447,22 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
     // always writes the live default
     if (editingOther()) {
       toast(
-        'Reset to defaults only applies to the live default profile — this one has no factory preset to reset to',
+        t('settings.quality.page.toastResetDefaultOnly', {
+          defaultValue:
+            'Reset to defaults only applies to the live default profile — this one has no factory preset to reset to',
+        }),
         'info',
       );
       return;
     }
     const name = now.current.ladder.preset;
     if (!name || !(name in PRESET_LABELS)) {
-      toast('No preset selected to reset', 'info');
+      toast(
+        t('settings.quality.page.toastResetNoPreset', {
+          defaultValue: 'No preset selected to reset',
+        }),
+        'info',
+      );
       return;
     }
     store.dropExtras(SAVE_KEY);
@@ -420,13 +471,28 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
       if (data.success) {
         show(data.profile as ServerProfile, false);
         await loadRows();
-        toast(`Reset '${PRESET_LABELS[name] || name}' to defaults`, 'success');
+        toast(
+          t('settings.quality.page.toastResetDone', {
+            name: PRESET_LABELS[name] || name,
+            defaultValue: "Reset '{{name}}' to defaults",
+          }),
+          'success',
+        );
       } else {
-        toast(`Failed to reset preset: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastResetFailed', {
+            error: data.error,
+            defaultValue: 'Failed to reset preset: {{error}}',
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error resetting quality preset:', error);
-      toast('Failed to reset preset', 'error');
+      toast(
+        t('settings.quality.page.toastResetError', { defaultValue: 'Failed to reset preset' }),
+        'error',
+      );
     }
   }
 
@@ -436,7 +502,13 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
     try {
       const data = await call(`/api/quality-profile/custom/${id}`);
       if (!data.success) {
-        toast(`Failed to load profile: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastProfileLoadFailed', {
+            error: data.error,
+            defaultValue: 'Failed to load profile: {{error}}',
+          }),
+          'error',
+        );
         return;
       }
       const profile = data.profile as ServerProfile;
@@ -444,15 +516,24 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
       show(profile, true);
     } catch (error) {
       console.error('Error previewing quality profile:', error);
-      toast('Failed to load profile', 'error');
+      toast(
+        t('settings.quality.page.toastProfileLoadError', {
+          defaultValue: 'Failed to load profile',
+        }),
+        'error',
+      );
     }
   }
 
   async function setDefault(id: number, name: string) {
     const yes = await confirm({
-      title: 'Set Active Profile',
-      message: `Make '${name}' the active default profile? New downloads and anything without its own profile follow it immediately — existing Wishlist items keep the profile they were queued with.`,
-      confirmText: 'Set Active',
+      title: t('settings.quality.page.confirmActiveTitle', { defaultValue: 'Set Active Profile' }),
+      message: t('settings.quality.page.confirmActiveMessage', {
+        name,
+        defaultValue:
+          "Make '{{name}}' the active default profile? New downloads and anything without its own profile follow it immediately — existing Wishlist items keep the profile they were queued with.",
+      }),
+      confirmText: t('settings.quality.page.confirmActiveButton', { defaultValue: 'Set Active' }),
     });
     if (!yes) return;
     try {
@@ -461,13 +542,30 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         setEditingId(null);
         show(data.profile as ServerProfile, true);
         await loadRows();
-        toast(`Now using '${name}' (all Quality-page settings updated)`, 'success');
+        toast(
+          t('settings.quality.page.toastActiveSet', {
+            name,
+            defaultValue: "Now using '{{name}}' (all Quality-page settings updated)",
+          }),
+          'success',
+        );
       } else {
-        toast(`Failed to apply profile: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastProfileApplyFailed', {
+            error: data.error,
+            defaultValue: 'Failed to apply profile: {{error}}',
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error applying custom quality profile:', error);
-      toast('Failed to apply profile', 'error');
+      toast(
+        t('settings.quality.page.toastProfileApplyError', {
+          defaultValue: 'Failed to apply profile',
+        }),
+        'error',
+      );
     }
   }
 
@@ -483,15 +581,27 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
       if (data.success) {
         setRows(data.profiles);
         setRenaming(null);
-        toast(`Renamed to '${name}'`, 'success');
+        toast(
+          t('settings.quality.page.toastRenamed', { name, defaultValue: "Renamed to '{{name}}'" }),
+          'success',
+        );
       } else {
-        toast(`Failed to rename: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastRenameFailed', {
+            error: data.error,
+            defaultValue: 'Failed to rename: {{error}}',
+          }),
+          'error',
+        );
         setRenaming(null);
         await loadRows();
       }
     } catch (error) {
       console.error('Error renaming quality profile:', error);
-      toast('Failed to rename profile', 'error');
+      toast(
+        t('settings.quality.page.toastRenameError', { defaultValue: 'Failed to rename profile' }),
+        'error',
+      );
       setRenaming(null);
       await loadRows();
     }
@@ -505,22 +615,43 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         setRows(data.profiles);
         // the page already shows what was saved: it is the profile on screen now
         setEditingId(typeof data.id === 'number' ? data.id : null);
-        toast(`Saved profile '${name}'`, 'success');
+        toast(
+          t('settings.quality.page.toastProfileSaved', {
+            name,
+            defaultValue: "Saved profile '{{name}}'",
+          }),
+          'success',
+        );
       } else {
-        toast(`Failed to save profile: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastProfileSaveFailed', {
+            error: data.error,
+            defaultValue: 'Failed to save profile: {{error}}',
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error saving custom quality profile:', error);
-      toast('Failed to save profile', 'error');
+      toast(
+        t('settings.quality.page.toastProfileSaveError', {
+          defaultValue: 'Failed to save profile',
+        }),
+        'error',
+      );
     }
     setAdding(false);
   }
 
   async function saveNow(id: number, name: string) {
     const yes = await confirm({
-      title: 'Update Profile',
-      message: `Update '${name}' with the current page settings? This overwrites what was saved before.`,
-      confirmText: 'Update',
+      title: t('settings.quality.page.confirmUpdateTitle', { defaultValue: 'Update Profile' }),
+      message: t('settings.quality.page.confirmUpdateMessage', {
+        name,
+        defaultValue:
+          "Update '{{name}}' with the current page settings? This overwrites what was saved before.",
+      }),
+      confirmText: t('settings.quality.page.confirmUpdateButton', { defaultValue: 'Update' }),
     });
     if (!yes) return;
     try {
@@ -528,21 +659,42 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
       const data = await postJson(`/api/quality-profile/custom/${id}/update`, bundle);
       if (data.success) {
         setRows(data.profiles);
-        toast(`Updated '${name}'`, 'success');
+        toast(
+          t('settings.quality.page.toastProfileUpdated', {
+            name,
+            defaultValue: "Updated '{{name}}'",
+          }),
+          'success',
+        );
       } else {
-        toast(`Failed to update profile: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastProfileUpdateFailed', {
+            error: data.error,
+            defaultValue: 'Failed to update profile: {{error}}',
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error updating custom quality profile:', error);
-      toast('Failed to update profile', 'error');
+      toast(
+        t('settings.quality.page.toastProfileUpdateError', {
+          defaultValue: 'Failed to update profile',
+        }),
+        'error',
+      );
     }
   }
 
   async function remove(id: number, name: string) {
     const yes = await confirm({
-      title: 'Delete Profile',
-      message: `Delete '${name}'? This cannot be undone. Anything still assigned to it (Wishlist items, Auto-Import) automatically falls back to your active profile.`,
-      confirmText: 'Delete',
+      title: t('settings.quality.page.confirmDeleteTitle', { defaultValue: 'Delete Profile' }),
+      message: t('settings.quality.page.confirmDeleteMessage', {
+        name,
+        defaultValue:
+          "Delete '{{name}}'? This cannot be undone. Anything still assigned to it (Wishlist items, Auto-Import) automatically falls back to your active profile.",
+      }),
+      confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
       destructive: true,
     });
     if (!yes) return;
@@ -557,13 +709,25 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         // deleting may have cleared Auto-Import or made another profile the
         // default: both show on the rows, so they come from the server
         await loadRows();
-        toast(`Deleted '${name}'`, 'success');
+        toast(
+          t('settings.quality.page.toastDeleted', { name, defaultValue: "Deleted '{{name}}'" }),
+          'success',
+        );
       } else {
-        toast(`Failed to delete profile: ${data.error}`, 'error');
+        toast(
+          t('settings.quality.page.toastDeleteFailed', {
+            error: data.error,
+            defaultValue: 'Failed to delete profile: {{error}}',
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error deleting custom quality profile:', error);
-      toast('Failed to delete profile', 'error');
+      toast(
+        t('settings.quality.page.toastDeleteError', { defaultValue: 'Failed to delete profile' }),
+        'error',
+      );
     }
   }
 
@@ -578,12 +742,23 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
       now.current.autoImportId = next;
       setAutoImportId(next);
       toast(
-        assigned ? 'Auto-Import now uses the default profile' : 'Auto-Import profile updated',
+        assigned
+          ? t('settings.quality.page.toastAutoImportDefault', {
+              defaultValue: 'Auto-Import now uses the default profile',
+            })
+          : t('settings.quality.page.toastAutoImportUpdated', {
+              defaultValue: 'Auto-Import profile updated',
+            }),
         'success',
       );
     } catch (error) {
       console.error('Error updating Auto-Import quality profile:', error);
-      toast('Failed to update Auto-Import profile', 'error');
+      toast(
+        t('settings.quality.page.toastAutoImportError', {
+          defaultValue: 'Failed to update Auto-Import profile',
+        }),
+        'error',
+      );
     }
   }
 
@@ -618,7 +793,13 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
     editingId === null ? rows.find((p) => p.is_default) : rows.find((p) => p.id === editingId);
   const editingRow =
     editingId === null ? undefined : rows.find((p) => p.id === editingId && !p.is_default);
-  const profileName = onScreen?.name ?? (rowsLoaded ? 'This profile' : '');
+  const profileName =
+    onScreen?.name ??
+    (rowsLoaded
+      ? t('settings.quality.page.profileNameFallback', { defaultValue: 'This profile' })
+      : '');
+  const profileLabel =
+    profileName || t('settings.quality.page.thisProfileLower', { defaultValue: 'this profile' });
 
   const closeMenu = () => setMenu(null);
   const menuItem = (
@@ -667,8 +848,14 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             aria-pressed={isOnScreen}
             title={
               profile.is_default
-                ? "View this profile's settings (it's already the active default)"
-                : `View and edit '${profile.name}'. Opening it does not make it the active one.`
+                ? t('settings.quality.page.cardTitleDefault', {
+                    defaultValue: "View this profile's settings (it's already the active default)",
+                  })
+                : t('settings.quality.page.cardTitleOther', {
+                    name: profile.name,
+                    defaultValue:
+                      "View and edit '{{name}}'. Opening it does not make it the active one.",
+                  })
             }
             onClick={() => void previewProfile(profile.id)}
           >
@@ -680,12 +867,20 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               <span className={s.qpCardTags}>
                 {profile.is_default ? (
                   <Tag accent>
-                    <span title="Used by normal downloads and Wishlist items right now">
-                      Downloads
+                    <span
+                      title={t('settings.quality.page.tagDownloadsTitle', {
+                        defaultValue: 'Used by normal downloads and Wishlist items right now',
+                      })}
+                    >
+                      {t('settings.quality.page.tagDownloads', { defaultValue: 'Downloads' })}
                     </span>
                   </Tag>
                 ) : null}
-                {isAutoImport ? <Tag>Auto-Import</Tag> : null}
+                {isAutoImport ? (
+                  <Tag>
+                    {t('settings.quality.page.tagAutoImport', { defaultValue: 'Auto-Import' })}
+                  </Tag>
+                ) : null}
               </span>
             ) : null}
           </button>
@@ -696,7 +891,10 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             small
             iconOnly
             icon="more"
-            aria-label={`More for ${profile.name}`}
+            aria-label={t('settings.quality.page.ariaMoreFor', {
+              name: profile.name,
+              defaultValue: 'More for {{name}}',
+            })}
             aria-haspopup="menu"
             aria-expanded={menu === profile.id}
             onClick={() => setMenu(menu === profile.id ? null : profile.id)}
@@ -707,7 +905,10 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               <div
                 className={s.menu}
                 role="menu"
-                aria-label={`${profile.name}: what to do`}
+                aria-label={t('settings.quality.page.ariaProfileMenu', {
+                  name: profile.name,
+                  defaultValue: '{{name}}: what to do',
+                })}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') {
                     event.stopPropagation();
@@ -717,22 +918,43 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               >
                 <div className={s.menuGrab} aria-hidden="true" />
                 {menuItem(
-                  profile.is_default ? 'The active default' : 'Set as default',
+                  profile.is_default
+                    ? t('settings.quality.page.menuActiveDefault', {
+                        defaultValue: 'The active default',
+                      })
+                    : t('settings.quality.page.menuSetDefault', { defaultValue: 'Set as default' }),
                   () => void setDefault(profile.id, profile.name),
                   { disabled: !!profile.is_default },
                 )}
                 {menuItem(
-                  isAutoImport ? 'Stop using for Auto-Import' : 'Use for Auto-Import',
+                  isAutoImport
+                    ? t('settings.quality.page.menuAutoImportStop', {
+                        defaultValue: 'Stop using for Auto-Import',
+                      })
+                    : t('settings.quality.page.menuAutoImportUse', {
+                        defaultValue: 'Use for Auto-Import',
+                      }),
                   () => void toggleAutoImport(profile.id),
                 )}
-                {menuItem('Rename', () => setRenaming(profile.id))}
-                {menuItem('Save this page to it now', () => void saveNow(profile.id, profile.name))}
+                {menuItem(t('settings.quality.page.menuRename', { defaultValue: 'Rename' }), () =>
+                  setRenaming(profile.id),
+                )}
+                {menuItem(
+                  t('settings.quality.page.menuSaveNow', {
+                    defaultValue: 'Save this page to it now',
+                  }),
+                  () => void saveNow(profile.id, profile.name),
+                )}
                 {rows.length > 1 ? (
                   <>
                     <hr className={s.menuHr} />
-                    {menuItem('Delete', () => void remove(profile.id, profile.name), {
-                      danger: true,
-                    })}
+                    {menuItem(
+                      t('common.action.delete', { defaultValue: 'Delete' }),
+                      () => void remove(profile.id, profile.name),
+                      {
+                        danger: true,
+                      },
+                    )}
                   </>
                 ) : null}
               </div>
@@ -758,14 +980,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
   return (
     <div data-music-quality="">
       <SectionLabel
-        title="Quality profiles"
-        hint="Click one to edit it. Editing never makes it the active one."
+        title={t('settings.page.headings.qualityProfiles', { defaultValue: 'Quality profiles' })}
+        hint={t('settings.quality.page.profilesHint', {
+          defaultValue: 'Click one to edit it. Editing never makes it the active one.',
+        })}
       />
       <div className={s.qpCards} id="qp-profile-list">
         {!rowsLoaded ? null : rows.length ? (
           rows.map(profileCard)
         ) : (
-          <p className={s.listEmpty}>No profiles yet.</p>
+          <p className={s.listEmpty}>
+            {t('settings.quality.page.emptyProfiles', { defaultValue: 'No profiles yet.' })}
+          </p>
         )}
         <div className={s.qpCardNew} id="qp-profile-new">
           {adding ? (
@@ -778,40 +1004,76 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               type="button"
               className={s.qpNewBtn}
               id="qp-profile-new-btn"
-              title="Save what is on this page as a new profile"
+              title={t('settings.quality.page.newProfileTitle', {
+                defaultValue: 'Save what is on this page as a new profile',
+              })}
               onClick={() => setAdding(true)}
             >
               <Icon name="plus" size={15} />
-              New profile
+              {t('settings.quality.page.newProfile', { defaultValue: 'New profile' })}
             </button>
           )}
         </div>
       </div>
       <div id="qp-editing-banner" hidden={!editingRow}>
         <Note info>
-          Editing <strong>{editingRow?.name ?? 'this profile'}</strong>, not the active default.
-          Changes autosave to this profile; the save status at the top saves it right away too.
+          {t('settings.quality.page.editingBannerPrefix', { defaultValue: 'Editing ' })}
+          <strong>
+            {editingRow?.name ??
+              t('settings.quality.page.thisProfileLower', { defaultValue: 'this profile' })}
+          </strong>
+          {t('settings.quality.page.editingBannerSuffix', {
+            defaultValue:
+              ', not the active default. Changes autosave to this profile; the save status at the top saves it right away too.',
+          })}
         </Note>
       </div>
 
-      <SectionLabel title="Quality priority" hint="First is most preferred. Drag to reorder." />
+      <SectionLabel
+        title={t('settings.quality.page.priorityTitle', { defaultValue: 'Quality priority' })}
+        hint={t('settings.quality.page.priorityHint', {
+          defaultValue: 'First is most preferred. Drag to reorder.',
+        })}
+      />
       <Card
         id="quality-profile-section"
-        title={`What ${profileName || 'this profile'} accepts`}
-        hint="Quick presets replace this list. Edits are kept per preset."
+        title={t('settings.quality.page.cardAcceptsTitle', {
+          profile: profileLabel,
+          defaultValue: 'What {{profile}} accepts',
+        })}
+        hint={t('settings.quality.page.cardAcceptsHint', {
+          defaultValue: 'Quick presets replace this list. Edits are kept per preset.',
+        })}
         actions={
           <>
-            {presetButton('audiophile', 'FLAC only, strict size constraints')}
-            {presetButton('balanced', 'FLAC preferred, MP3 fallback')}
-            {presetButton('space_saver', 'MP3 preferred, smaller sizes')}
+            {presetButton(
+              'audiophile',
+              t('settings.quality.page.presetAudiophileHint', {
+                defaultValue: 'FLAC only, strict size constraints',
+              }),
+            )}
+            {presetButton(
+              'balanced',
+              t('settings.quality.page.presetBalancedHint', {
+                defaultValue: 'FLAC preferred, MP3 fallback',
+              }),
+            )}
+            {presetButton(
+              'space_saver',
+              t('settings.quality.page.presetSpaceSaverHint', {
+                defaultValue: 'MP3 preferred, smaller sizes',
+              }),
+            )}
             <Btn
               small
               kind="ghost"
               icon="undo"
-              title="Restore the selected preset's factory settings"
+              title={t('settings.quality.page.presetResetTitle', {
+                defaultValue: "Restore the selected preset's factory settings",
+              })}
               onClick={() => void resetPreset()}
             >
-              Reset to defaults
+              {t('settings.quality.page.presetResetLabel', { defaultValue: 'Reset to defaults' })}
             </Btn>
           </>
         }
@@ -819,53 +1081,94 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         <div className={s.cardPad} id="ranked-targets-list" data-ui="">
           {!ready ? null : targets.length === 0 ? (
             <p className={s.listEmpty}>
-              No targets yet. Add one below. With off-list quality not accepted, this would reject
-              every download.
+              {t('settings.quality.page.emptyTargets', {
+                defaultValue:
+                  'No targets yet. Add one below. With off-list quality not accepted, this would reject every download.',
+              })}
             </p>
           ) : (
             <OrderList
-              label={`Quality priority for ${profileName || 'this profile'}`}
-              items={targets.map((t) => ({
-                id: targetId(t),
-                name: rtLabel(t),
+              label={t('settings.quality.page.orderListLabel', {
+                profile: profileLabel,
+                defaultValue: 'Quality priority for {{profile}}',
+              })}
+              items={targets.map((target) => ({
+                id: targetId(target),
+                name: rtLabel(target),
                 mark: null,
               }))}
               role={(id, index) => {
-                const t = byId.get(id);
-                const kind = t && RT_LOSSLESS_FORMATS.includes(t.format) ? 'Lossless' : 'Lossy';
-                if (index === 0) return `${kind} · most preferred`;
+                const target = byId.get(id);
+                const kind =
+                  target && RT_LOSSLESS_FORMATS.includes(target.format)
+                    ? t('settings.quality.page.kindLossless', { defaultValue: 'Lossless' })
+                    : t('settings.quality.page.kindLossy', { defaultValue: 'Lossy' });
+                if (index === 0)
+                  return t('settings.quality.page.roleMostPreferred', {
+                    kind,
+                    defaultValue: '{{kind}} · most preferred',
+                  });
                 if (untilCutoff && index > cutoff)
-                  return `${kind} · kept until a better one turns up`;
+                  return t('settings.quality.page.roleKept', {
+                    kind,
+                    defaultValue: '{{kind}} · kept until a better one turns up',
+                  });
                 return kind;
               }}
-              dropText={(_id, index) => `Drop here: ${ordinal(index + 1)}`}
-              afterText={(order) =>
-                `${byId.get(order[0]) ? rtLabel(byId.get(order[0])!) : ''} is first.`
+              dropText={(_id, index) =>
+                t('settings.quality.page.dropHere', {
+                  ordinal: ordinal(index + 1),
+                  defaultValue: 'Drop here: {{ordinal}}',
+                })
               }
-              marker={untilCutoff ? { after: cutoff, text: 'Upgrades stop here' } : null}
+              afterText={(order) => {
+                const first = byId.get(order[0]);
+                return t('settings.quality.page.afterText', {
+                  name: first ? rtLabel(first) : '',
+                  defaultValue: '{{name}} is first.',
+                });
+              }}
+              marker={
+                untilCutoff
+                  ? {
+                      after: cutoff,
+                      text: t('settings.quality.page.markerStops', {
+                        defaultValue: 'Upgrades stop here',
+                      }),
+                    }
+                  : null
+              }
               onChange={(next) => reorderTargets(next)}
-              removeLabel="Remove"
+              removeLabel={t('settings.quality.page.removeLabel', { defaultValue: 'Remove' })}
               minItems={0}
             />
           )}
         </div>
         <div className={s.rtAdd}>
-          <span className={s.rtAddLabel}>Add a target</span>
+          <span className={s.rtAddLabel}>
+            {t('settings.quality.page.addTargetLabel', { defaultValue: 'Add a target' })}
+          </span>
           <Select
             id="rt-add-format"
-            aria-label="Format to add"
+            aria-label={t('settings.quality.page.ariaFormatToAdd', {
+              defaultValue: 'Format to add',
+            })}
             value={add.format}
             onChange={(event) => setAdd({ ...add, format: event.target.value })}
           >
-            <optgroup label="Lossless">
-              <option value="group:lossless">All lossless</option>
+            <optgroup label={t('settings.quality.page.kindLossless', { defaultValue: 'Lossless' })}>
+              <option value="group:lossless">
+                {t('settings.quality.page.optAllLossless', { defaultValue: 'All lossless' })}
+              </option>
               <option value="flac">FLAC</option>
               <option value="alac">ALAC</option>
               <option value="wav">WAV / AIFF</option>
               <option value="dsf">DSD (DSF / DFF)</option>
             </optgroup>
-            <optgroup label="Lossy">
-              <option value="group:lossy">All lossy</option>
+            <optgroup label={t('settings.quality.page.kindLossy', { defaultValue: 'Lossy' })}>
+              <option value="group:lossy">
+                {t('settings.quality.page.optAllLossy', { defaultValue: 'All lossy' })}
+              </option>
               <option value="mp3">MP3</option>
               <option value="aac">AAC</option>
               <option value="ogg">OGG (Vorbis)</option>
@@ -876,24 +1179,42 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           <span className={s.rtAddFields} hidden={!lossless}>
             <Select
               id="rt-add-bitdepth"
-              aria-label="Minimum bit depth"
-              title="Minimum bit depth"
+              aria-label={t('settings.quality.page.fieldMinBitDepth', {
+                defaultValue: 'Minimum bit depth',
+              })}
+              title={t('settings.quality.page.fieldMinBitDepth', {
+                defaultValue: 'Minimum bit depth',
+              })}
               value={add.bitDepth}
               onChange={(event) => setAdd({ ...add, bitDepth: event.target.value })}
               options={[
-                { value: '', label: 'Any bit depth' },
+                {
+                  value: '',
+                  label: t('settings.quality.page.optAnyBitDepth', {
+                    defaultValue: 'Any bit depth',
+                  }),
+                },
                 { value: '16', label: '16-bit' },
                 { value: '24', label: '24-bit' },
               ]}
             />
             <Select
               id="rt-add-samplerate"
-              aria-label="Minimum sample rate"
-              title="Minimum sample rate"
+              aria-label={t('settings.quality.page.fieldMinSampleRate', {
+                defaultValue: 'Minimum sample rate',
+              })}
+              title={t('settings.quality.page.fieldMinSampleRate', {
+                defaultValue: 'Minimum sample rate',
+              })}
               value={add.sampleRate}
               onChange={(event) => setAdd({ ...add, sampleRate: event.target.value })}
               options={[
-                { value: '', label: 'Any sample rate' },
+                {
+                  value: '',
+                  label: t('settings.quality.page.optAnySampleRate', {
+                    defaultValue: 'Any sample rate',
+                  }),
+                },
                 { value: '44100', label: '≥ 44.1 kHz' },
                 { value: '48000', label: '≥ 48 kHz' },
                 { value: '96000', label: '≥ 96 kHz' },
@@ -902,38 +1223,65 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             />
             <Select
               id="rt-add-maxsamplerate"
-              aria-label="Highest sample rate"
-              title="Highest sample rate: a copy above it doesn't match this target"
+              aria-label={t('settings.quality.page.ariaMaxSampleRate', {
+                defaultValue: 'Highest sample rate',
+              })}
+              title={t('settings.quality.page.maxSampleRateTitle', {
+                defaultValue: "Highest sample rate: a copy above it doesn't match this target",
+              })}
               value={add.maxSampleRate}
               onChange={(event) => setAdd({ ...add, maxSampleRate: event.target.value })}
               options={[
-                { value: '', label: 'No upper limit' },
-                { value: '48000', label: 'up to 48 kHz' },
-                { value: '96000', label: 'up to 96 kHz' },
+                {
+                  value: '',
+                  label: t('settings.quality.page.optNoUpperLimit', {
+                    defaultValue: 'No upper limit',
+                  }),
+                },
+                {
+                  value: '48000',
+                  label: t('settings.quality.page.optUpTo48Khz', { defaultValue: 'up to 48 kHz' }),
+                },
+                {
+                  value: '96000',
+                  label: t('settings.quality.page.optUpTo96Khz', { defaultValue: 'up to 96 kHz' }),
+                },
               ]}
             />
           </span>
           <span className={s.rtAddFields} hidden={lossless}>
             <Select
               id="rt-add-bitrate"
-              aria-label="Minimum bitrate"
-              title="Minimum bitrate"
+              aria-label={t('settings.quality.page.fieldMinBitrate', {
+                defaultValue: 'Minimum bitrate',
+              })}
+              title={t('settings.quality.page.fieldMinBitrate', {
+                defaultValue: 'Minimum bitrate',
+              })}
               value={add.bitrate}
               onChange={(event) => setAdd({ ...add, bitrate: event.target.value })}
               options={[
-                { value: '', label: 'Any bitrate' },
+                {
+                  value: '',
+                  label: t('settings.quality.page.optAnyBitrate', { defaultValue: 'Any bitrate' }),
+                },
                 { value: '96', label: '≥ 96 kbps' },
                 { value: '128', label: '≥ 128 kbps' },
                 { value: '192', label: '≥ 192 kbps' },
                 { value: '256', label: '≥ 256 kbps' },
                 { value: '320', label: '≥ 320 kbps' },
-                { value: 'custom', label: 'Custom…' },
+                {
+                  value: 'custom',
+                  label: t('settings.quality.page.optCustomBitrate', { defaultValue: 'Custom…' }),
+                },
               ]}
             />
             <span id="rt-add-bitrate-custom-wrap" hidden={add.bitrate !== 'custom'}>
               <NumberField
                 id="rt-add-bitrate-custom"
-                aria-label="Minimum bitrate"
+                aria-label={t('settings.quality.page.fieldMinBitrate', {
+                  defaultValue: 'Minimum bitrate',
+                })}
                 min="0"
                 max="5000"
                 step="1"
@@ -952,20 +1300,46 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             icon="plus"
             onClick={() => editLadder((l) => withTargets(l, addTargets(l.targets, add)))}
           >
-            Add target
+            {t('settings.quality.page.addTargetButton', { defaultValue: 'Add target' })}
           </Btn>
         </div>
         <Row
-          label="Accept off-list quality when nothing in the list is available"
+          label={t('settings.quality.page.fallbackLabel', {
+            defaultValue: 'Accept off-list quality when nothing in the list is available',
+          })}
           htmlFor="quality-fallback-enabled"
-          help="Off means a track with none of the above is not downloaded."
+          help={t('settings.quality.page.fallbackHelp', {
+            defaultValue: 'Off means a track with none of the above is not downloaded.',
+          })}
           more={
             <>
-              This does <strong>not</strong> mean "walk down my list": the list already does that.
-              When <strong>on</strong>, a file that matches <em>none</em> of your targets (a 16-bit
-              FLAC, or an MP3 when you only listed 24-bit) is <strong>accepted anyway</strong> as a
-              last resort. Turn it <strong>off</strong> to enforce the list: anything off-list is
-              quarantined instead of completed.
+              {t('settings.quality.page.fallbackMoreDoes', { defaultValue: 'This does ' })}
+              <strong>{t('settings.quality.page.fallbackMoreNot', { defaultValue: 'not' })}</strong>
+              {t('settings.quality.page.fallbackMoreWalk', {
+                defaultValue: ' mean "walk down my list": the list already does that. When ',
+              })}
+              <strong>{t('settings.quality.page.fallbackMoreOn', { defaultValue: 'on' })}</strong>
+              {t('settings.quality.page.fallbackMoreMatches', {
+                defaultValue: ', a file that matches ',
+              })}
+              <em>{t('settings.quality.page.fallbackMoreNone', { defaultValue: 'none' })}</em>
+              {t('settings.quality.page.fallbackMoreTargets', {
+                defaultValue:
+                  ' of your targets (a 16-bit FLAC, or an MP3 when you only listed 24-bit) is ',
+              })}
+              <strong>
+                {t('settings.quality.page.fallbackMoreAccepted', {
+                  defaultValue: 'accepted anyway',
+                })}
+              </strong>
+              {t('settings.quality.page.fallbackMoreLastResort', {
+                defaultValue: ' as a last resort. Turn it ',
+              })}
+              <strong>{t('settings.quality.page.fallbackMoreOff', { defaultValue: 'off' })}</strong>
+              {t('settings.quality.page.fallbackMoreEnforce', {
+                defaultValue:
+                  ' to enforce the list: anything off-list is quarantined instead of completed.',
+              })}
             </>
           }
         >
@@ -978,53 +1352,104 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             }}
           />
         </Row>
-        <More label="How the list is used" names="matching, and what is kept">
+        <More
+          label={t('settings.quality.page.moreListLabel', { defaultValue: 'How the list is used' })}
+          names={t('settings.quality.page.moreListNames', {
+            defaultValue: 'matching, and what is kept',
+          })}
+        >
           <div className={s.cardPad}>
             <p className={s.fieldNote}>
-              <strong>How it works:</strong> each download source is checked against this list top
-              down. The first target a source can satisfy wins; a source that meets no target is
-              skipped for the next one (source priority still decides between sources that can). For
-              lossless, bit depth and sample rate decide the match. A lossless target can also have
-              a highest sample rate (up to 48 kHz): a copy above it doesn't match, so one file
-              converted up to 192 kHz can't push out every true 24/48 copy. A real 24/192 release
-              doesn't match it either, so keep an uncapped target lower down if you want those as a
-              last resort. For MP3 and AAC the bitrate is a <em>minimum</em> (≥), so VBR and mono
-              files are not falsely rejected. After download the real file is checked against the
-              same list.
+              <strong>
+                {t('settings.quality.page.howWorksHeading', { defaultValue: 'How it works:' })}
+              </strong>
+              {t('settings.quality.page.howWorksBody1', {
+                defaultValue:
+                  " each download source is checked against this list top down. The first target a source can satisfy wins; a source that meets no target is skipped for the next one (source priority still decides between sources that can). For lossless, bit depth and sample rate decide the match. A lossless target can also have a highest sample rate (up to 48 kHz): a copy above it doesn't match, so one file converted up to 192 kHz can't push out every true 24/48 copy. A real 24/192 release doesn't match it either, so keep an uncapped target lower down if you want those as a last resort. For MP3 and AAC the bitrate is a ",
+              })}
+              <em>{t('settings.quality.page.howWorksMinimum', { defaultValue: 'minimum' })}</em>
+              {t('settings.quality.page.howWorksBody2', {
+                defaultValue:
+                  ' (≥), so VBR and mono files are not falsely rejected. After download the real file is checked against the same list.',
+              })}
             </p>
             <p className={s.fieldNote}>
-              <strong>Acquisition and what is kept:</strong> downsampling and the lossy copy run
-              only after the downloaded file passes this list. SoulSync remembers the acquired
-              quality, so keeping 16/44.1 or a lossy file only does not make the same track turn up
-              as an upgrade again.
+              <strong>
+                {t('settings.quality.page.acquisitionHeading', {
+                  defaultValue: 'Acquisition and what is kept:',
+                })}
+              </strong>
+              {t('settings.quality.page.acquisitionBody', {
+                defaultValue:
+                  ' downsampling and the lossy copy run only after the downloaded file passes this list. SoulSync remembers the acquired quality, so keeping 16/44.1 or a lossy file only does not make the same track turn up as an upgrade again.',
+              })}
             </p>
           </div>
         </More>
       </Card>
 
-      <SectionLabel title="Upgrades and searching" />
+      <SectionLabel
+        title={t('settings.quality.page.upgradesTitle', { defaultValue: 'Upgrades and searching' })}
+      />
       <Card>
         <Row
-          label="Upgrade until"
+          label={t('settings.quality.page.upgradeUntilLabel', { defaultValue: 'Upgrade until' })}
           htmlFor="quality-upgrade-policy"
-          help="When a better copy of something you own turns up."
+          help={t('settings.quality.page.upgradeUntilHelp', {
+            defaultValue: 'When a better copy of something you own turns up.',
+          })}
           more={
             <>
-              <strong>No upgrades</strong> never replaces a file that already exists.{' '}
-              <strong>Any accepted target</strong> stops upgrade findings as soon as a file matches
-              any target in the list. <strong>Selected target or better</strong> keeps the Quality
-              Upgrade job proposing replacements until the file reaches the selected place.
+              <strong>
+                {t('settings.quality.page.upgradePolicyNone', { defaultValue: 'No upgrades' })}
+              </strong>
+              {t('settings.quality.page.upgradeMoreNever', {
+                defaultValue: ' never replaces a file that already exists. ',
+              })}
+              <strong>
+                {t('settings.quality.page.upgradePolicyAcceptable', {
+                  defaultValue: 'Any accepted target',
+                })}
+              </strong>
+              {t('settings.quality.page.upgradeMoreStops', {
+                defaultValue:
+                  ' stops upgrade findings as soon as a file matches any target in the list. ',
+              })}
+              <strong>
+                {t('settings.quality.page.upgradePolicyUntilCutoff', {
+                  defaultValue: 'Selected target or better',
+                })}
+              </strong>
+              {t('settings.quality.page.upgradeMoreKeeps', {
+                defaultValue:
+                  ' keeps the Quality Upgrade job proposing replacements until the file reaches the selected place.',
+              })}
             </>
           }
         >
           <Segmented
             id="quality-upgrade-policy"
-            label="Upgrade until"
+            label={t('settings.quality.page.upgradeUntilLabel', { defaultValue: 'Upgrade until' })}
             value={ladder.upgradePolicy}
             options={[
-              { value: 'none', label: 'No upgrades' },
-              { value: 'acceptable', label: 'Any accepted target' },
-              { value: 'until_cutoff', label: 'Selected target or better' },
+              {
+                value: 'none',
+                label: t('settings.quality.page.upgradePolicyNone', {
+                  defaultValue: 'No upgrades',
+                }),
+              },
+              {
+                value: 'acceptable',
+                label: t('settings.quality.page.upgradePolicyAcceptable', {
+                  defaultValue: 'Any accepted target',
+                }),
+              },
+              {
+                value: 'until_cutoff',
+                label: t('settings.quality.page.upgradePolicyUntilCutoff', {
+                  defaultValue: 'Selected target or better',
+                }),
+              },
             ]}
             onChange={(value) =>
               editLadder((l) => ({ ...l, upgradePolicy: value as Ladder['upgradePolicy'] }))
@@ -1036,9 +1461,11 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           sub
           field
           hidden={!untilCutoff}
-          label="Cutoff target"
+          label={t('settings.quality.page.cutoffLabel', { defaultValue: 'Cutoff target' })}
           htmlFor="quality-upgrade-cutoff"
-          help="The line in the list above shows where this is."
+          help={t('settings.quality.page.cutoffHelp', {
+            defaultValue: 'The line in the list above shows where this is.',
+          })}
         >
           <Select
             id="quality-upgrade-cutoff"
@@ -1057,7 +1484,11 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
                 </option>
               ))
             ) : (
-              <option value="0">Top ranked target</option>
+              <option value="0">
+                {t('settings.quality.page.optTopRankedTarget', {
+                  defaultValue: 'Top ranked target',
+                })}
+              </option>
             )}
           </Select>
         </Row>
@@ -1065,19 +1496,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           id="quality-whole-albums-group"
           sub
           hidden={ladder.upgradePolicy === 'none'}
-          label="Upgrade whole albums"
+          label={t('settings.quality.page.wholeAlbumsLabel', {
+            defaultValue: 'Upgrade whole albums',
+          })}
           htmlFor="quality-whole-albums"
-          help="An album with a track below the cutoff is upgraded as one release, from one source."
-          more={
-            <>
-              The complete album is downloaded from one source (a Soulseek folder from one user, a
-              torrent, usenet or Lidarr release, or the album on Qobuz, Tidal or Deezer) and every
-              file is checked: all your tracks, nothing extra, the same lengths, a clean decode and
-              your cutoff. Only then are the old files swapped out in one go, to the deleted-files
-              folder like any upgrade. If no complete album passes, the album stays as it is and the
-              reason shows in the upgrade activity; its tracks are never downloaded one at a time.
-            </>
-          }
+          help={t('settings.quality.page.wholeAlbumsHelp', {
+            defaultValue:
+              'An album with a track below the cutoff is upgraded as one release, from one source.',
+          })}
+          more={t('settings.quality.page.wholeAlbumsMore', {
+            defaultValue:
+              'The complete album is downloaded from one source (a Soulseek folder from one user, a torrent, usenet or Lidarr release, or the album on Qobuz, Tidal or Deezer) and every file is checked: all your tracks, nothing extra, the same lengths, a clean decode and your cutoff. Only then are the old files swapped out in one go, to the deleted-files folder like any upgrade. If no complete album passes, the album stays as it is and the reason shows in the upgrade activity; its tracks are never downloaded one at a time.',
+          })}
         >
           <Switch
             id="quality-whole-albums"
@@ -1090,27 +1520,55 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         </Row>
         {ladder.wholeAlbums && ladder.upgradePolicy !== 'none' ? <AlbumUpgradeActivity /> : null}
         <Row
-          label="Search strategy"
+          label={t('settings.quality.page.searchStrategyLabel', {
+            defaultValue: 'Search strategy',
+          })}
           htmlFor="quality-search-mode"
-          help="Source priority uses the first source that has it. Best quality checks every source and takes the best."
+          help={t('settings.quality.page.searchStrategyHelp', {
+            defaultValue:
+              'Source priority uses the first source that has it. Best quality checks every source and takes the best.',
+          })}
           more={
             <>
-              <strong>Source priority</strong> goes through your sources in order and downloads from
-              the <em>first one</em> that has the track: fastest, fewest lookups.{' '}
-              <strong>Best quality</strong> asks <em>every</em> source, then downloads the best copy
-              it found, even if a faster source also had a worse one. Slower and more API calls, but
-              you never settle for a worse file when a better one exists. Either way, the per-source
-              retry limits stay the same.
+              <strong>
+                {t('settings.quality.page.searchModePriority', { defaultValue: 'Source priority' })}
+              </strong>
+              {t('settings.quality.page.searchMore1', {
+                defaultValue: ' goes through your sources in order and downloads from the ',
+              })}
+              <em>{t('settings.quality.page.searchMoreFirst', { defaultValue: 'first one' })}</em>
+              {t('settings.quality.page.searchMore2', {
+                defaultValue: ' that has the track: fastest, fewest lookups. ',
+              })}
+              <strong>
+                {t('settings.quality.page.searchModeBest', { defaultValue: 'Best quality' })}
+              </strong>
+              {t('settings.quality.page.searchMore3', { defaultValue: ' asks ' })}
+              <em>{t('settings.quality.page.searchMoreEvery', { defaultValue: 'every' })}</em>
+              {t('settings.quality.page.searchMore4', {
+                defaultValue:
+                  ' source, then downloads the best copy it found, even if a faster source also had a worse one. Slower and more API calls, but you never settle for a worse file when a better one exists. Either way, the per-source retry limits stay the same.',
+              })}
             </>
           }
         >
           <Segmented
             id="quality-search-mode"
-            label="Search strategy"
+            label={t('settings.quality.page.searchStrategyLabel', {
+              defaultValue: 'Search strategy',
+            })}
             value={ladder.searchMode}
             options={[
-              { value: 'priority', label: 'Source priority' },
-              { value: 'best_quality', label: 'Best quality' },
+              {
+                value: 'priority',
+                label: t('settings.quality.page.searchModePriority', {
+                  defaultValue: 'Source priority',
+                }),
+              },
+              {
+                value: 'best_quality',
+                label: t('settings.quality.page.searchModeBest', { defaultValue: 'Best quality' }),
+              },
             ]}
             onChange={(value) =>
               editLadder((l) => ({
@@ -1124,17 +1582,29 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           id="quality-rank-candidates-group"
           sub
           hidden={ladder.searchMode === 'best_quality'}
-          label="Rank-based download order"
+          label={t('settings.quality.page.rankCandidatesLabel', {
+            defaultValue: 'Rank-based download order',
+          })}
           htmlFor="quality-rank-candidates"
-          help="Downloads the best copy a source offers first, instead of the most likely-correct one."
+          help={t('settings.quality.page.rankCandidatesHelp', {
+            defaultValue:
+              'Downloads the best copy a source offers first, instead of the most likely-correct one.',
+          })}
           more={
             <>
-              A single source often returns several copies of the same track. <strong>Off</strong>{' '}
-              (the default): the most likely-correct, fastest copy is downloaded first.{' '}
-              <strong>On</strong>: the best copy by your list is downloaded first; correctness and
-              speed only break ties. Nothing is skipped and the source order does not change, so a
-              track cannot go missing. (This is always how Best quality works, which is why it only
-              shows for Source priority.)
+              {t('settings.quality.page.rankMore1', {
+                defaultValue: 'A single source often returns several copies of the same track. ',
+              })}
+              <strong>{t('settings.quality.page.rankMoreOff', { defaultValue: 'Off' })}</strong>
+              {t('settings.quality.page.rankMore2', {
+                defaultValue:
+                  ' (the default): the most likely-correct, fastest copy is downloaded first. ',
+              })}
+              <strong>{t('settings.quality.page.rankMoreOn', { defaultValue: 'On' })}</strong>
+              {t('settings.quality.page.rankMore3', {
+                defaultValue:
+                  ': the best copy by your list is downloaded first; correctness and speed only break ties. Nothing is skipped and the source order does not change, so a track cannot go missing. (This is always how Best quality works, which is why it only shows for Source priority.)',
+              })}
             </>
           }
         >
@@ -1149,13 +1619,24 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         </Row>
       </Card>
 
-      <SectionLabel title="After a download" hint="What SoulSync keeps" />
+      <SectionLabel
+        title={t('settings.quality.page.afterDownloadTitle', { defaultValue: 'After a download' })}
+        hint={t('settings.quality.page.afterDownloadHint', { defaultValue: 'What SoulSync keeps' })}
+      />
       <Card>
         <Row
-          label="Downsample Hi-Res FLAC to CD quality (16-bit / 44.1kHz)"
+          label={t('settings.quality.page.downsampleLabel', {
+            defaultValue: 'Downsample Hi-Res FLAC to CD quality (16-bit / 44.1kHz)',
+          })}
           htmlFor="downsample-hires"
-          help="A 24-bit or high sample-rate FLAC is converted, and the hi-res original replaced."
-          more="Its acquired quality is remembered for upgrade decisions, which prevents a download and downsample loop. Needs ffmpeg."
+          help={t('settings.quality.page.downsampleHelp', {
+            defaultValue:
+              'A 24-bit or high sample-rate FLAC is converted, and the hi-res original replaced.',
+          })}
+          more={t('settings.quality.page.downsampleMore', {
+            defaultValue:
+              'Its acquired quality is remembered for upgrade decisions, which prevents a download and downsample loop. Needs ffmpeg.',
+          })}
         >
           <Switch
             id="downsample-hires"
@@ -1164,10 +1645,17 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           />
         </Row>
         <Row
-          label="Create lossy copy of downloaded FLAC files"
+          label={t('settings.quality.page.lossyCopyLabel', {
+            defaultValue: 'Create lossy copy of downloaded FLAC files',
+          })}
           htmlFor="lossy-copy-enabled"
-          help="A second, smaller file beside each FLAC."
-          more="After a lossless download, a lossy copy at the codec and bitrate below is made in the same folder. While the source is kept, it stays the canonical quality and the copy is a companion version. Needs ffmpeg."
+          help={t('settings.quality.page.lossyCopyHelp', {
+            defaultValue: 'A second, smaller file beside each FLAC.',
+          })}
+          more={t('settings.quality.page.lossyCopyMore', {
+            defaultValue:
+              'After a lossless download, a lossy copy at the codec and bitrate below is made in the same folder. While the source is kept, it stays the canonical quality and the copy is a companion version. Needs ffmpeg.',
+          })}
         >
           <Switch
             id="lossy-copy-enabled"
@@ -1176,10 +1664,14 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           />
         </Row>
         <div id="lossy-copy-options" hidden={!extras.lossyEnabled}>
-          <Row sub label="Codec" htmlFor="lossy-copy-codec">
+          <Row
+            sub
+            label={t('settings.quality.page.codecLabel', { defaultValue: 'Codec' })}
+            htmlFor="lossy-copy-codec"
+          >
             <Segmented
               id="lossy-copy-codec"
-              label="Codec"
+              label={t('settings.quality.page.codecLabel', { defaultValue: 'Codec' })}
               value={extras.lossyCodec}
               options={[
                 { value: 'mp3', label: 'MP3' },
@@ -1196,13 +1688,19 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           </Row>
           <Row
             sub
-            label="Bitrate"
+            label={t('settings.quality.page.bitrateLabel', { defaultValue: 'Bitrate' })}
             htmlFor="lossy-copy-bitrate"
-            help={extras.lossyCodec === 'opus' ? 'Opus tops out at 256 kbps.' : undefined}
+            help={
+              extras.lossyCodec === 'opus'
+                ? t('settings.quality.page.opusMaxBitrateHelp', {
+                    defaultValue: 'Opus tops out at 256 kbps.',
+                  })
+                : undefined
+            }
           >
             <Segmented
               id="lossy-copy-bitrate"
-              label="Bitrate"
+              label={t('settings.quality.page.bitrateLabel', { defaultValue: 'Bitrate' })}
               value={extras.lossyBitrate}
               options={[
                 { value: '320', label: '320 kbps', disabled: extras.lossyCodec === 'opus' },
@@ -1217,12 +1715,25 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             sub
             label={
               <>
-                Keep lossy output only <Tag danger>deletes the original</Tag>
+                {t('settings.quality.page.lossyOnlyLabel', {
+                  defaultValue: 'Keep lossy output only ',
+                })}
+                <Tag danger>
+                  {t('settings.quality.page.lossyOnlyTag', {
+                    defaultValue: 'deletes the original',
+                  })}
+                </Tag>
               </>
             }
             htmlFor="lossy-copy-delete-original"
-            help="After conversion the original is removed for good, once the copy is written and reads as audio: the lossless file, and with Also convert lossy downloads on, any lossy file it converts too (AAC, Opus, Vorbis, or MP3 when the copy is another format)."
-            more="Its acquired quality stays recorded, so keeping only the lossy file is not shown as a new upgrade."
+            help={t('settings.quality.page.lossyOnlyHelp', {
+              defaultValue:
+                'After conversion the original is removed for good, once the copy is written and reads as audio: the lossless file, and with Also convert lossy downloads on, any lossy file it converts too (AAC, Opus, Vorbis, or MP3 when the copy is another format).',
+            })}
+            more={t('settings.quality.page.lossyOnlyMore', {
+              defaultValue:
+                'Its acquired quality stays recorded, so keeping only the lossy file is not shown as a new upgrade.',
+            })}
           >
             <Switch
               id="lossy-copy-delete-original"
@@ -1232,10 +1743,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           </Row>
           <Row
             sub
-            label="Also convert lossy downloads"
+            label={t('settings.quality.page.fromLossyLabel', {
+              defaultValue: 'Also convert lossy downloads',
+            })}
             htmlFor="lossy-copy-from-lossy"
-            help="An AAC, Opus or Vorbis download is converted to the format above too, at no more than its own bitrate, and judged by what it becomes: an AAC 320 passes an MP3-320-only list."
-            more="Off by default: converting one lossy format into another loses a little more each time. A converted file is never counted as better than the file it came from, so it doesn't stop a real upgrade. A file already in the format above is left as it is."
+            help={t('settings.quality.page.fromLossyHelp', {
+              defaultValue:
+                'An AAC, Opus or Vorbis download is converted to the format above too, at no more than its own bitrate, and judged by what it becomes: an AAC 320 passes an MP3-320-only list.',
+            })}
+            more={t('settings.quality.page.fromLossyMore', {
+              defaultValue:
+                "Off by default: converting one lossy format into another loses a little more each time. A converted file is never counted as better than the file it came from, so it doesn't stop a real upgrade. A file already in the format above is left as it is.",
+            })}
           >
             <Switch
               id="lossy-copy-from-lossy"
@@ -1245,35 +1764,69 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           </Row>
         </div>
         <p className={s.cardFoot}>
-          <strong>One profile, two decisions:</strong> the quality list says what SoulSync acquires;
-          these say what it keeps. A kept lossless and lossy pair is one track with two file
-          versions, not two duplicate tracks.
+          <strong>
+            {t('settings.quality.page.footHeading', {
+              defaultValue: 'One profile, two decisions:',
+            })}
+          </strong>
+          {t('settings.quality.page.footBody', {
+            defaultValue:
+              ' the quality list says what SoulSync acquires; these say what it keeps. A kept lossless and lossy pair is one track with two file versions, not two duplicate tracks.',
+          })}
         </p>
         <More
-          label="Checks and imports"
+          label={t('settings.quality.page.checksLabel', { defaultValue: 'Checks and imports' })}
           count={6}
-          names="AcoustID-verified only, longer and unconfirmed, ffmpeg check, damaged files, replace on import, album releases"
+          names={t('settings.quality.page.checksNames', {
+            defaultValue:
+              'AcoustID-verified only, longer and unconfirmed, ffmpeg check, damaged files, replace on import, album releases',
+          })}
         >
           <Row
             id="acoustid-require-verified-group"
-            label="Only allow AcoustID-verified tracks for imports and downloads"
+            label={t('settings.quality.page.acoustidOnlyLabel', {
+              defaultValue: 'Only allow AcoustID-verified tracks for imports and downloads',
+            })}
             htmlFor="acoustid-require-verified"
-            help="A track AcoustID cannot confirm is quarantined instead of let in."
+            help={t('settings.quality.page.acoustidOnlyHelp', {
+              defaultValue: 'A track AcoustID cannot confirm is quarantined instead of let in.',
+            })}
             more={
               <>
-                Applies to both <strong>imports</strong> and <strong>downloads</strong>. When on, a
-                track AcoustID runs but <em>cannot confirm</em> (no fingerprint match, metadata in
-                another script: the "unverified" case) is quarantined. Downloads then try the next
-                candidate; imports just quarantine. Only a clean AcoustID pass is kept.{' '}
-                <strong>Use with care.</strong> "Could not confirm" is common for perfectly good
-                tracks: anything not in its fingerprint database, such as new or obscure releases,
-                classical, remixes, live cuts, remasters and non-Latin titles. With this on, all of
-                those are quarantined, so expect to approve many by hand. Nothing is lost
-                (quarantined files can be approved). Leave it <strong>off</strong> to keep the safer
-                default: unconfirmed tracks import with the "unverified" badge. A track AcoustID
-                could not be asked about (a rate limit, an outage) waits in quarantine. When its
-                song comes up again in the wishlist, the same file is checked again, so nothing is
-                downloaded twice. Needs AcoustID switched on.
+                {t('settings.quality.page.acoustidMore1', { defaultValue: 'Applies to both ' })}
+                <strong>
+                  {t('settings.quality.page.acoustidMoreImports', { defaultValue: 'imports' })}
+                </strong>
+                {t('settings.quality.page.acoustidMore2', { defaultValue: ' and ' })}
+                <strong>
+                  {t('settings.quality.page.acoustidMoreDownloads', { defaultValue: 'downloads' })}
+                </strong>
+                {t('settings.quality.page.acoustidMore3', {
+                  defaultValue: '. When on, a track AcoustID runs but ',
+                })}
+                <em>
+                  {t('settings.quality.page.acoustidMoreCannot', {
+                    defaultValue: 'cannot confirm',
+                  })}
+                </em>
+                {t('settings.quality.page.acoustidMore4', {
+                  defaultValue:
+                    ' (no fingerprint match, metadata in another script: the "unverified" case) is quarantined. Downloads then try the next candidate; imports just quarantine. Only a clean AcoustID pass is kept. ',
+                })}
+                <strong>
+                  {t('settings.quality.page.acoustidMoreCare', { defaultValue: 'Use with care.' })}
+                </strong>
+                {t('settings.quality.page.acoustidMore5', {
+                  defaultValue:
+                    ' "Could not confirm" is common for perfectly good tracks: anything not in its fingerprint database, such as new or obscure releases, classical, remixes, live cuts, remasters and non-Latin titles. With this on, all of those are quarantined, so expect to approve many by hand. Nothing is lost (quarantined files can be approved). Leave it ',
+                })}
+                <strong>
+                  {t('settings.quality.page.acoustidMoreOff', { defaultValue: 'off' })}
+                </strong>
+                {t('settings.quality.page.acoustidMore6', {
+                  defaultValue:
+                    ' to keep the safer default: unconfirmed tracks import with the "unverified" badge. A track AcoustID could not be asked about (a rate limit, an outage) waits in quarantine. When its song comes up again in the wishlist, the same file is checked again, so nothing is downloaded twice. Needs AcoustID switched on.',
+                })}
               </>
             }
           >
@@ -1286,10 +1839,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           {!extras.acoustidRequired && (
             <Row
               sub
-              label="Try the next copy when a longer file can't be confirmed"
+              label={t('settings.quality.page.rejectLongerLabel', {
+                defaultValue: "Try the next copy when a longer file can't be confirmed",
+              })}
               htmlFor="acoustid-reject-longer-unconfirmed"
-              help="A file that runs longer than expected and that AcoustID can't confirm is quarantined, and the next candidate is tried."
-              more="A file may run up to 15 seconds longer than the song, because a longer file is usually another master, not a broken download. But a live take of an album track is longer too, and AcoustID often doesn't know it. Each sign on its own still lets a file in; this only acts when both show up together. A live version you asked for isn't affected, its expected length is the live one. The quarantined file can still be approved, and approving it lets the other copies of that song back in."
+              help={t('settings.quality.page.rejectLongerHelp', {
+                defaultValue:
+                  "A file that runs longer than expected and that AcoustID can't confirm is quarantined, and the next candidate is tried.",
+              })}
+              more={t('settings.quality.page.rejectLongerMore', {
+                defaultValue:
+                  "A file may run up to 15 seconds longer than the song, because a longer file is usually another master, not a broken download. But a live take of an album track is longer too, and AcoustID often doesn't know it. Each sign on its own still lets a file in; this only acts when both show up together. A live version you asked for isn't affected, its expected length is the live one. The quarantined file can still be approved, and approving it lets the other copies of that song back in.",
+              })}
             >
               <Switch
                 id="acoustid-reject-longer-unconfirmed"
@@ -1299,19 +1860,29 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             </Row>
           )}
           <Row
-            label="Verify real audio with ffmpeg"
+            label={t('settings.quality.page.deepVerifyLabel', {
+              defaultValue: 'Verify real audio with ffmpeg',
+            })}
             htmlFor="audio-completeness-check"
-            help="Decodes every download to catch padded 30-second previews, mostly silent files and fake lossless files."
+            help={t('settings.quality.page.deepVerifyHelp', {
+              defaultValue:
+                'Decodes every download to catch padded 30-second previews, mostly silent files and fake lossless files.',
+            })}
             more={
               <>
-                These are files whose header lies about the length, so the usual checks cannot catch
-                them. It also listens for a lossless file that was made from a low-bitrate MP3 or
-                AAC: those have a hard cut where the music stops, around 16 kHz. Only that clear
-                case is turned away; a file made from a high-bitrate source can sound the same as a
-                soft master and is let through. <strong>Off by default:</strong> it fully decodes
-                each file, the most CPU-heavy step after a download. Most sources (HiFi, Qobuz)
-                already catch previews, so only turn this on if padded, silent or fake lossless
-                files slip through. Applies to every download source.
+                {t('settings.quality.page.deepVerifyMore1', {
+                  defaultValue:
+                    'These are files whose header lies about the length, so the usual checks cannot catch them. It also listens for a lossless file that was made from a low-bitrate MP3 or AAC: those have a hard cut where the music stops, around 16 kHz. Only that clear case is turned away; a file made from a high-bitrate source can sound the same as a soft master and is let through. ',
+                })}
+                <strong>
+                  {t('settings.quality.page.deepVerifyMoreOff', {
+                    defaultValue: 'Off by default:',
+                  })}
+                </strong>
+                {t('settings.quality.page.deepVerifyMore2', {
+                  defaultValue:
+                    ' it fully decodes each file, the most CPU-heavy step after a download. Most sources (HiFi, Qobuz) already catch previews, so only turn this on if padded, silent or fake lossless files slip through. Applies to every download source.',
+                })}
               </>
             }
           >
@@ -1324,10 +1895,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           {extras.deepVerify && (
             <Row
               sub
-              label="Also check lossless files are really lossless"
+              label={t('settings.quality.page.losslessVerifyLabel', {
+                defaultValue: 'Also check lossless files are really lossless',
+              })}
               htmlFor="lossless-transcode-check"
-              help="Turns away a FLAC made from a low-bitrate MP3 or AAC. Off keeps the checks for previews and silence."
-              more="Three parts of each song are measured, and a file is only turned away when every part shows the cut an MP3 encoder makes. A file from Tidal, Qobuz, Deezer or Amazon is never turned away for this: it is the release as the label delivered it, and the next candidate is often an MP3. It is kept and the doubt is written to the log."
+              help={t('settings.quality.page.losslessVerifyHelp', {
+                defaultValue:
+                  'Turns away a FLAC made from a low-bitrate MP3 or AAC. Off keeps the checks for previews and silence.',
+              })}
+              more={t('settings.quality.page.losslessVerifyMore', {
+                defaultValue:
+                  'Three parts of each song are measured, and a file is only turned away when every part shows the cut an MP3 encoder makes. A file from Tidal, Qobuz, Deezer or Amazon is never turned away for this: it is the release as the label delivered it, and the next candidate is often an MP3. It is kept and the doubt is written to the log.',
+              })}
             >
               <Switch
                 id="lossless-transcode-check"
@@ -1339,18 +1918,34 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           <Row
             label={
               <>
-                Check every download for damage <Tag>applies to every profile</Tag>
+                {t('settings.quality.page.damageCheckLabel', {
+                  defaultValue: 'Check every download for damage ',
+                })}
+                <Tag>
+                  {t('settings.quality.page.damageCheckTag', {
+                    defaultValue: 'applies to every profile',
+                  })}
+                </Tag>
               </>
             }
             htmlFor="verify-decode"
-            help="Reads each download from start to end. A damaged one is quarantined and the next candidate is tried."
+            help={t('settings.quality.page.damageCheckHelp', {
+              defaultValue:
+                'Reads each download from start to end. A damaged one is quarantined and the next candidate is tried.',
+            })}
             more={
               <>
-                A download that broke off or got scrambled can still have the right size and length
-                on paper. This reads the sound itself, in every format, and adds about a second to a
-                song. Only files with sound missing are turned away: one with a small fault that
-                still plays in full is kept. <strong>On by default.</strong> If the check itself
-                can't run, the file is let in. Files you import yourself are not checked.
+                {t('settings.quality.page.damageMore1', {
+                  defaultValue:
+                    'A download that broke off or got scrambled can still have the right size and length on paper. This reads the sound itself, in every format, and adds about a second to a song. Only files with sound missing are turned away: one with a small fault that still plays in full is kept. ',
+                })}
+                <strong>
+                  {t('settings.quality.page.damageMoreOn', { defaultValue: 'On by default.' })}
+                </strong>
+                {t('settings.quality.page.damageMore2', {
+                  defaultValue:
+                    " If the check itself can't run, the file is let in. Files you import yourself are not checked.",
+                })}
               </>
             }
           >
@@ -1363,18 +1958,17 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             />
           </Row>
           <Row
-            label="Replace lower quality files on import"
+            label={t('settings.quality.page.replaceLowerLabel', {
+              defaultValue: 'Replace lower quality files on import',
+            })}
             htmlFor="import-replace-lower-quality"
-            help="An import of a track you have at a lower quality replaces it."
-            more={
-              <>
-                When importing from Staging, a track already in your library at a lower quality (an
-                MP3) is replaced with the better version (a FLAC). Off: the library copy is kept and
-                the import file skipped. Imported files are always checked against this profile's
-                list; there is no separate switch for that, since an empty list (or off-list quality
-                accepted) already means "accept anything".
-              </>
-            }
+            help={t('settings.quality.page.replaceLowerHelp', {
+              defaultValue: 'An import of a track you have at a lower quality replaces it.',
+            })}
+            more={t('settings.quality.page.replaceLowerMore', {
+              defaultValue:
+                'When importing from Staging, a track already in your library at a lower quality (an MP3) is replaced with the better version (a FLAC). Off: the library copy is kept and the import file skipped. Imported files are always checked against this profile\'s list; there is no separate switch for that, since an empty list (or off-list quality accepted) already means "accept anything".',
+            })}
           >
             <Switch
               id="import-replace-lower-quality"
@@ -1383,17 +1977,34 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
             />
           </Row>
           <Row
-            label="Import from album releases"
+            label={t('settings.quality.page.albumReleasesLabel', {
+              defaultValue: 'Import from album releases',
+            })}
             htmlFor="quality-release-import-mode"
             field
-            help="When a Usenet or torrent download of a requested track is a whole album."
+            help={t('settings.quality.page.albumReleasesHelp', {
+              defaultValue:
+                'When a Usenet or torrent download of a requested track is a whole album.',
+            })}
             more={
               <>
-                <strong>Requested tracks only</strong> imports just the track you asked for.{' '}
-                <strong>Also the album's other tracks</strong> then imports every other track of
-                that album found in the release and not in your library yet. Each goes through the
-                normal import pipeline with this quality profile: a track that fails a check is
-                quarantined on its own, and the ones that pass are imported.
+                <strong>
+                  {t('settings.quality.page.albumReleasesOnlyOption', {
+                    defaultValue: 'Requested tracks only',
+                  })}
+                </strong>
+                {t('settings.quality.page.albumReleasesMore1', {
+                  defaultValue: ' imports just the track you asked for. ',
+                })}
+                <strong>
+                  {t('settings.quality.page.albumReleasesAlbumOption', {
+                    defaultValue: "Also the album's other tracks",
+                  })}
+                </strong>
+                {t('settings.quality.page.albumReleasesMore2', {
+                  defaultValue:
+                    ' then imports every other track of that album found in the release and not in your library yet. Each goes through the normal import pipeline with this quality profile: a track that fails a check is quarantined on its own, and the ones that pass are imported.',
+                })}
               </>
             }
           >
@@ -1408,8 +2019,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
                 }));
               }}
               options={[
-                { value: 'requested_tracks', label: 'Requested tracks only (default)' },
-                { value: 'album_tracks', label: "Also the album's other tracks that pass" },
+                {
+                  value: 'requested_tracks',
+                  label: t('settings.quality.page.optRequestedOnly', {
+                    defaultValue: 'Requested tracks only (default)',
+                  }),
+                },
+                {
+                  value: 'album_tracks',
+                  label: t('settings.quality.page.optAlbumTracks', {
+                    defaultValue: "Also the album's other tracks that pass",
+                  }),
+                },
               ]}
             />
           </Row>
@@ -1419,8 +2040,31 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
   );
 }
 
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
-const ordinal = (n: number) => ORDINALS[n - 1] ?? `number ${n}`;
+const ordinal = (n: number) => {
+  switch (n) {
+    case 1:
+      return i18nT('settings.quality.page.ordinalFirst', { defaultValue: 'first' });
+    case 2:
+      return i18nT('settings.quality.page.ordinalSecond', { defaultValue: 'second' });
+    case 3:
+      return i18nT('settings.quality.page.ordinalThird', { defaultValue: 'third' });
+    case 4:
+      return i18nT('settings.quality.page.ordinalFourth', { defaultValue: 'fourth' });
+    case 5:
+      return i18nT('settings.quality.page.ordinalFifth', { defaultValue: 'fifth' });
+    case 6:
+      return i18nT('settings.quality.page.ordinalSixth', { defaultValue: 'sixth' });
+    case 7:
+      return i18nT('settings.quality.page.ordinalSeventh', { defaultValue: 'seventh' });
+    case 8:
+      return i18nT('settings.quality.page.ordinalEighth', { defaultValue: 'eighth' });
+    default:
+      return i18nT('settings.quality.page.ordinalFallback', {
+        n,
+        defaultValue: 'number {{n}}',
+      });
+  }
+};
 
 interface AlbumUpgradeAttempt {
   id: number;
@@ -1434,6 +2078,7 @@ interface AlbumUpgradeAttempt {
 
 /** what the whole-album upgrades did lately, newest first */
 export function AlbumUpgradeActivity() {
+  const { t } = useTranslation();
   const [attempts, setAttempts] = useState<AlbumUpgradeAttempt[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -1452,23 +2097,50 @@ export function AlbumUpgradeActivity() {
   return (
     <div className={s.cardPad} data-testid="album-upgrade-activity">
       <p className={s.fieldNote}>
-        <strong>Recent whole-album upgrades</strong>
+        <strong>
+          {t('settings.quality.page.recentAlbumUpgrades', {
+            defaultValue: 'Recent whole-album upgrades',
+          })}
+        </strong>
       </p>
       {attempts.length ? (
         attempts.map((a) => {
-          const name = [a.artist_name, a.album_title].filter(Boolean).join(' - ') || 'An album';
+          const name =
+            [a.artist_name, a.album_title].filter(Boolean).join(' - ') ||
+            t('settings.quality.page.anAlbum', { defaultValue: 'An album' });
+          const reason =
+            a.reason ||
+            t('settings.quality.page.upgradeOutcomeNoRelease', {
+              defaultValue: 'no complete release',
+            });
           const what =
             a.outcome === 'upgraded'
-              ? `upgraded${a.source ? ` from ${a.source}` : ''}`
-              : `left as it is: ${a.reason || 'no complete release'}`;
+              ? a.source
+                ? t('settings.quality.page.upgradeOutcomeFrom', {
+                    source: a.source,
+                    defaultValue: 'upgraded from {{source}}',
+                  })
+                : t('settings.quality.page.upgradeOutcomeUpgraded', { defaultValue: 'upgraded' })
+              : t('settings.quality.page.upgradeOutcomeLeft', {
+                  reason,
+                  defaultValue: 'left as it is: {{reason}}',
+                });
           return (
             <p key={a.id} className={s.fieldNote}>
-              {name}, {what}
+              {t('settings.quality.page.albumActivityLine', {
+                name,
+                what,
+                defaultValue: '{{name}}, {{what}}',
+              })}
             </p>
           );
         })
       ) : (
-        <p className={s.fieldNote}>None yet. Albums are looked at by the hourly reconcile.</p>
+        <p className={s.fieldNote}>
+          {t('settings.quality.page.albumActivityEmpty', {
+            defaultValue: 'None yet. Albums are looked at by the hourly reconcile.',
+          })}
+        </p>
       )}
     </div>
   );

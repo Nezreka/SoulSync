@@ -14,7 +14,7 @@
 
 **Your library.** Every change to your metadata is written down and can be taken back, thanks to @nick2000713 (#3056).
 
-**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins can add to it (#3138).
+**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins add news, lights and more (#3138).
 
 **Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 seconds, and the guide, stats, games and matching got quicker.
 

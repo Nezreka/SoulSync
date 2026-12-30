@@ -46,6 +46,12 @@ _SCHEMA = (
         plugin_id TEXT NOT NULL,
         profile_id INTEGER NOT NULL,
         PRIMARY KEY (plugin_id, profile_id))""",
+    # or only not everywhere: one of the places in the manifest, search, actions, radio, events or playing
+    """CREATE TABLE IF NOT EXISTS plugin_less (
+        plugin_id TEXT NOT NULL,
+        profile_id INTEGER NOT NULL,
+        what TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, profile_id, what))""",
     # core/mcp/plugin_dev.py
     "CREATE TABLE IF NOT EXISTS plugin_dev_keys (key_hash TEXT PRIMARY KEY, until REAL NOT NULL)",
 )
@@ -121,6 +127,22 @@ def switch_for(db: Any, ident: str, profile_id: int, on: bool) -> None:
         conn.commit()
 
 
+def less(db: Any, profile_id: int) -> set:
+    """{(plugin, what)}: where this profile doesn't want them"""
+    with db._get_connection() as conn:
+        return {(r[0], r[1]) for r in conn.execute(
+            "SELECT plugin_id, what FROM plugin_less WHERE profile_id = ?", (int(profile_id),))}
+
+
+def want(db: Any, ident: str, profile_id: int, spots: Mapping[str, bool]) -> None:
+    with db._get_connection() as conn:
+        for what, on in spots.items():
+            conn.execute("DELETE FROM plugin_less WHERE plugin_id = ? AND profile_id = ? AND what = ?" if on else
+                         "INSERT OR IGNORE INTO plugin_less (plugin_id, profile_id, what) VALUES (?, ?, ?)",
+                         (ident, int(profile_id), what))
+        conn.commit()
+
+
 def keep(db: Any, manifest: Mapping[str, Any], *, source: Optional[str], ref: Optional[str], allowed: Iterable[str],
          on: bool) -> Dict[str, Any]:
     """installed, or the newer one in its place"""
@@ -170,6 +192,7 @@ def forget(db: Any, ident: str) -> None:
         conn.execute("DELETE FROM plugins WHERE id = ?", (ident,))
         conn.execute("DELETE FROM plugin_settings WHERE plugin_id = ?", (ident,))
         conn.execute("DELETE FROM plugin_off WHERE plugin_id = ?", (ident,))
+        conn.execute("DELETE FROM plugin_less WHERE plugin_id = ?", (ident,))
         conn.commit()
 
 

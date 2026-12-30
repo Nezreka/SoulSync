@@ -9,6 +9,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { testResults } from './connections-servers';
 import { postSettings } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
@@ -95,10 +97,20 @@ function createVideoKeys() {
   async function save(silent = false): Promise<boolean> {
     const error = await postSettings(CONFIG_URL, keysBody(state));
     if (error !== null) {
-      toast(`Couldn't save the API keys: ${error}`, 'error');
+      toast(
+        i18nT('settings.common.videoKeys.apiKeysSaveFailed', {
+          defaultValue: "Couldn't save the API keys: {{error}}",
+          error,
+        }),
+        'error',
+      );
       return false;
     }
-    if (!silent) toast('API keys saved', 'success');
+    if (!silent)
+      toast(
+        i18nT('settings.common.videoKeys.apiKeysSaved', { defaultValue: 'API keys saved' }),
+        'success',
+      );
     return true;
   }
 
@@ -167,7 +179,10 @@ async function testOne(svc: string): Promise<Result> {
     });
     return (await r.json()) as Result;
   } catch {
-    return { success: false, error: 'request failed' };
+    return {
+      success: false,
+      error: i18nT('settings.common.videoKeys.requestFailed', { defaultValue: 'request failed' }),
+    };
   }
 }
 
@@ -187,12 +202,24 @@ export async function testVideoServices(spec: string, model: VideoKeys = videoKe
     const on = model.get().on as Record<string, boolean>;
     svcs = svcs.filter((s) => on[s] !== false);
     if (!svcs.length) {
-      toast('Nothing to test, all of these are switched off', 'info');
+      toast(
+        i18nT('settings.common.videoKeys.nothingToTest', {
+          defaultValue: 'Nothing to test, all of these are switched off',
+        }),
+        'info',
+      );
       return;
     }
   }
   const names = svcs.map((s) => TEST_NAMES[s] || s.toUpperCase());
-  toast(`Testing ${names.join(', ')}…`, 'info');
+  const unknown = () => i18nT('settings.common.videoKeys.unknown', { defaultValue: 'unknown' });
+  toast(
+    i18nT('settings.common.videoKeys.testing', {
+      defaultValue: 'Testing {{names}}…',
+      names: names.join(', '),
+    }),
+    'info',
+  );
   await model.save(true);
   const results = await Promise.all(svcs.map(testOne));
   // what the Connections tiles and sheet show: by card (the keyless cards
@@ -203,22 +230,65 @@ export async function testVideoServices(spec: string, model: VideoKeys = videoKe
     tone: failed ? 'bad' : 'ok',
     text: failed
       ? results.length === 1
-        ? (results[0] && results[0].error) || 'Connection failed'
-        : `${failed} of ${results.length} failed`
-      : (results.length === 1 && results[0]?.message) || 'Connected',
+        ? (results[0] && results[0].error) ||
+          i18nT('settings.common.videoKeys.connFailed', { defaultValue: 'Connection failed' })
+        : i18nT('settings.common.videoKeys.countFailed', {
+            defaultValue: '{{failed}} of {{total}} failed',
+            failed,
+            total: results.length,
+          })
+      : (results.length === 1 && results[0]?.message) ||
+        i18nT('settings.common.videoKeys.connected', { defaultValue: 'Connected' }),
   });
   if (results.length === 1) {
     const res = results[0];
-    if (res && res.success) toast(res.message || `${names[0]} connection successful`, 'success');
-    else toast(`${names[0]} connection failed: ${(res && res.error) || 'unknown'}`, 'error');
+    if (res && res.success)
+      toast(
+        res.message ||
+          i18nT('settings.common.videoKeys.connOk', {
+            defaultValue: '{{name}} connection successful',
+            name: names[0],
+          }),
+        'success',
+      );
+    else
+      toast(
+        i18nT('settings.common.videoKeys.connFailWith', {
+          defaultValue: '{{name}} connection failed: {{error}}',
+          name: names[0],
+          error: (res && res.error) || unknown(),
+        }),
+        'error',
+      );
     return;
   }
   const bad: string[] = [];
   results.forEach((res, i) => {
-    if (!(res && res.success)) bad.push(`${names[i]}: ${(res && res.error) || 'unknown'}`);
+    if (!(res && res.success))
+      bad.push(
+        i18nT('settings.common.videoKeys.badEntry', {
+          defaultValue: '{{name}}: {{error}}',
+          name: names[i],
+          error: (res && res.error) || unknown(),
+        }),
+      );
   });
-  if (!bad.length) toast(`${names.join(', ')} all reachable`, 'success');
-  else toast(`Failed: ${bad.join(' · ')}`, 'error');
+  if (!bad.length)
+    toast(
+      i18nT('settings.common.videoKeys.allReachable', {
+        defaultValue: '{{names}} all reachable',
+        names: names.join(', '),
+      }),
+      'success',
+    );
+  else
+    toast(
+      i18nT('settings.common.videoKeys.failedList', {
+        defaultValue: 'Failed: {{list}}',
+        list: bad.join(' · '),
+      }),
+      'error',
+    );
 }
 
 if (typeof document !== 'undefined') {

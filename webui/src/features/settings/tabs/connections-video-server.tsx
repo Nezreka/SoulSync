@@ -9,6 +9,8 @@
  * when it is left, a pick or a switch at once.
  */
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   Btn,
   Card,
@@ -39,10 +41,17 @@ export const VIDEO_SERVERS: Array<{ id: Server; name: string; logo: string }> = 
   { id: 'jellyfin', name: 'Jellyfin', logo: '/static/img/brands/jellyfin.png' },
   // no media server: SoulSync scans its own Movies and TV folders (the music
   // side's Standalone, for video)
-  { id: 'soulsync', name: 'Standalone', logo: '/static/trans2.png' },
+  {
+    id: 'soulsync',
+    get name() {
+      return i18nT('settings.connections.videoServer.standalone', { defaultValue: 'Standalone' });
+    },
+    logo: '/static/trans2.png',
+  },
 ];
 export const videoServerName = (server: Server | null) =>
-  VIDEO_SERVERS.find((v) => v.id === server)?.name ?? 'Media server';
+  VIDEO_SERVERS.find((v) => v.id === server)?.name ??
+  i18nT('settings.connections.videoServer.mediaServer', { defaultValue: 'Media server' });
 
 function ConnInput({
   field,
@@ -74,19 +83,40 @@ function ConnInput({
 /** the chosen server's state in words: its last Test, else what is missing */
 export function useVideoServerState(): { tone: 'ok' | 'bad' | 'warn' | 'idle'; text: string } {
   const { active, said, notes } = useVideoServer();
-  if (!active) return { tone: 'idle', text: 'Loading' };
-  if (active === 'soulsync') return { tone: 'ok', text: 'no media server' };
+  if (!active)
+    return {
+      tone: 'idle',
+      text: i18nT('settings.connections.videoServer.loading', { defaultValue: 'Loading' }),
+    };
+  if (active === 'soulsync')
+    return {
+      tone: 'ok',
+      text: i18nT('settings.connections.videoServer.noMediaServer', {
+        defaultValue: 'no media server',
+      }),
+    };
   const tested = said[active];
   if (tested) return tested;
   const note = notes[active] || '';
-  if (/^Not connected|^Add the/.test(note)) return { tone: 'warn', text: 'Not set up' };
-  return { tone: 'idle', text: 'Not tested yet' };
+  if (/^Not connected|^Add the/.test(note))
+    return {
+      tone: 'warn',
+      text: i18nT('settings.connections.videoServer.notSetUp', { defaultValue: 'Not set up' }),
+    };
+  return {
+    tone: 'idle',
+    text: i18nT('settings.connections.videoServer.notTested', { defaultValue: 'Not tested yet' }),
+  };
 }
 
 /** which library on the chosen server the video side scans for movies or TV */
 function LibraryRow({ kind }: { kind: 'movies' | 'tv' }) {
+  const { t } = useTranslation();
   const { libs } = useVideoServer();
-  const label = kind === 'movies' ? 'Movies library' : 'TV shows library';
+  const label =
+    kind === 'movies'
+      ? t('settings.connections.videoServer.moviesLibrary', { defaultValue: 'Movies library' })
+      : t('settings.connections.videoServer.tvLibrary', { defaultValue: 'TV shows library' });
   if (!libs)
     return (
       <Row label={label} htmlFor={`video-lib-${kind}`} field>
@@ -96,7 +126,9 @@ function LibraryRow({ kind }: { kind: 'movies' | 'tv' }) {
           value=""
           onChange={() => undefined}
         >
-          <option value="">Loading...</option>
+          <option value="">
+            {t('settings.connections.videoServer.loadingEllipsis', { defaultValue: 'Loading...' })}
+          </option>
         </Select>
       </Row>
     );
@@ -113,7 +145,9 @@ function LibraryRow({ kind }: { kind: 'movies' | 'tv' }) {
           )
         }
       >
-        <option value="">None</option>
+        <option value="">
+          {t('settings.connections.videoServer.none', { defaultValue: 'None' })}
+        </option>
         {list.map((l) => (
           <option key={l.title} value={l.title}>
             {l.title}
@@ -141,11 +175,12 @@ function LibState({ kind, title }: { kind: 'movie' | 'show'; title: string }) {
 
 /** the other movie libraries, each with a Scan switch */
 function OtherMovies() {
+  const { t } = useTranslation();
   const { libs } = useVideoServer();
   const others = libs ? otherMovies(libs) : [];
   const tick = (title: string, on: boolean) => {
     if (!libs) return;
-    const rest = libs.moviesMore.filter((t) => t !== title);
+    const rest = libs.moviesMore.filter((item) => item !== title);
     void videoServer.setLibs({ moviesMore: on ? [...rest, title] : rest });
   };
   return (
@@ -160,15 +195,21 @@ function OtherMovies() {
             help={
               <>
                 <LibState kind="movie" title={l.title} />
-                Another movie library on this server. Switched on, it is read at once.
+                {t('settings.connections.videoServer.movieLibHelp', {
+                  defaultValue:
+                    'Another movie library on this server. Switched on, it is read at once.',
+                })}
               </>
             }
           >
             <label className={s.inlineSwitch}>
-              Scan
+              {t('settings.connections.videoServer.scan', { defaultValue: 'Scan' })}
               <Switch
                 data-video-lib-movies-scan={l.title}
-                aria-label={`Scan ${l.title}`}
+                aria-label={t('settings.connections.videoServer.scanAria', {
+                  title: l.title,
+                  defaultValue: 'Scan {{title}}',
+                })}
                 checked={libs!.moviesMore.includes(l.title)}
                 onChange={(event) => tick(l.title, event.target.checked)}
               />
@@ -182,12 +223,15 @@ function OtherMovies() {
 
 /** the other TV libraries, each with a Scan and an Anime switch */
 function OtherTv() {
+  const { t } = useTranslation();
   const { libs } = useVideoServer();
   const others = libs ? otherTv(libs) : [];
   const tick = (title: string, kind: 'scan' | 'anime', on: boolean) => {
     if (!libs) return;
     const has = (list: string[]) =>
-      on ? [...list.filter((t) => t !== title), title] : list.filter((t) => t !== title);
+      on
+        ? [...list.filter((item) => item !== title), title]
+        : list.filter((item) => item !== title);
     // a library switched to Anime is one you want scanned: Scan comes on with it
     if (kind === 'anime')
       void videoServer.setLibs({
@@ -208,25 +252,33 @@ function OtherTv() {
             help={
               <>
                 <LibState kind="show" title={l.title} />
-                Another TV library on this server. Scan reads it, at once. Anime is for a library of
-                anime, numbered the way anime is; leave it off for anything else, like YouTube.
+                {t('settings.connections.videoServer.tvLibHelp', {
+                  defaultValue:
+                    'Another TV library on this server. Scan reads it, at once. Anime is for a library of anime, numbered the way anime is; leave it off for anything else, like YouTube.',
+                })}
               </>
             }
           >
             <label className={s.inlineSwitch}>
-              Scan
+              {t('settings.connections.videoServer.scan', { defaultValue: 'Scan' })}
               <Switch
                 data-video-lib-tv-scan={l.title}
-                aria-label={`Scan ${l.title}`}
+                aria-label={t('settings.connections.videoServer.scanAria', {
+                  title: l.title,
+                  defaultValue: 'Scan {{title}}',
+                })}
                 checked={libs!.tvMore.includes(l.title)}
                 onChange={(event) => tick(l.title, 'scan', event.target.checked)}
               />
             </label>
             <label className={s.inlineSwitch}>
-              Anime
+              {t('settings.connections.videoServer.anime', { defaultValue: 'Anime' })}
               <Switch
                 data-video-lib-tv-anime={l.title}
-                aria-label={`${l.title} is anime`}
+                aria-label={t('settings.connections.videoServer.animeAria', {
+                  title: l.title,
+                  defaultValue: '{{title}} is anime',
+                })}
                 checked={libs!.anime.includes(l.title)}
                 onChange={(event) => tick(l.title, 'anime', event.target.checked)}
               />
@@ -241,11 +293,12 @@ function OtherTv() {
 /** the home video libraries, each with a Scan switch: read into the player's
  *  home videos, never matched or renamed (core/video/home_videos.py) */
 function HomeLibraries() {
+  const { t } = useTranslation();
   const { libs } = useVideoServer();
   const home = libs?.home ?? [];
   const tick = (title: string, on: boolean) => {
     if (!libs) return;
-    const rest = (libs.homeMore ?? []).filter((t) => t !== title);
+    const rest = (libs.homeMore ?? []).filter((item) => item !== title);
     void videoServer.setLibs({ homeMore: on ? [...rest, title] : rest });
   };
   if (!home.length) return null;
@@ -257,13 +310,27 @@ function HomeLibraries() {
           sub
           field
           label={l.title}
-          help={`Home videos${l.count != null ? ` (${l.count.toLocaleString()})` : ''}. Scan reads them into the player's Home videos, never looked up or renamed.`}
+          help={
+            l.count != null
+              ? t('settings.connections.videoServer.homeHelpCount', {
+                  formatted: l.count.toLocaleString(),
+                  defaultValue:
+                    "Home videos ({{formatted}}). Scan reads them into the player's Home videos, never looked up or renamed.",
+                })
+              : t('settings.connections.videoServer.homeHelp', {
+                  defaultValue:
+                    "Home videos. Scan reads them into the player's Home videos, never looked up or renamed.",
+                })
+          }
         >
           <label className={s.inlineSwitch}>
-            Scan
+            {t('settings.connections.videoServer.scan', { defaultValue: 'Scan' })}
             <Switch
               data-video-lib-home-scan={l.title}
-              aria-label={`Scan ${l.title} as home videos`}
+              aria-label={t('settings.connections.videoServer.scanHomeAria', {
+                title: l.title,
+                defaultValue: 'Scan {{title}} as home videos',
+              })}
               checked={(libs!.homeMore ?? []).includes(l.title)}
               onChange={(event) => tick(l.title, event.target.checked)}
             />
@@ -276,19 +343,26 @@ function HomeLibraries() {
 
 /** plex and jellyfin as one library: shown only with both connected */
 function LinkServers() {
+  const { t } = useTranslation();
   const { links } = useVideoServer();
   if (!links) return null;
   const other = links.other === 'plex' ? 'Plex' : 'Jellyfin';
   const running = links.last?.state === 'running';
   return (
     <Row
-      label={`Keep ${other} in step`}
+      label={t('settings.connections.videoServer.keepInStep', {
+        server: other,
+        defaultValue: 'Keep {{server}} in step',
+      })}
       htmlFor="video-link-servers"
       field
       help={
         <>
-          Watched and unwatched follow across both servers, and switching the video server keeps
-          your library. <span data-video-links-status="">{linksWords(links)}</span>
+          {t('settings.connections.videoServer.linkServersHelp', {
+            defaultValue:
+              'Watched and unwatched follow across both servers, and switching the video server keeps your library.',
+          })}{' '}
+          <span data-video-links-status="">{linksWords(links)}</span>
         </>
       }
     >
@@ -299,12 +373,15 @@ function LinkServers() {
         busy={running}
         onClick={() => void videoServer.linkNow()}
       >
-        Link now
+        {t('settings.connections.videoServer.linkNow', { defaultValue: 'Link now' })}
       </Btn>
       <Switch
         id="video-link-servers"
         data-video-links-switch=""
-        aria-label={`Keep ${other} in step`}
+        aria-label={t('settings.connections.videoServer.keepInStep', {
+          server: other,
+          defaultValue: 'Keep {{server}} in step',
+        })}
         checked={links.enabled}
         onChange={(event) => void videoServer.setLinks(event.target.checked)}
       />
@@ -314,13 +391,17 @@ function LinkServers() {
 
 /** the card on the Connections page (video side) */
 export function VideoServerConnection({ onView }: { onView?: () => void }) {
+  const { t } = useTranslation();
   const { active, status } = useVideoServer();
   const state = useVideoServerState();
   const standalone = active === 'soulsync';
   return (
     <Card
-      title="Server connections"
-      hint="Pick one. A server's fields start as your music side's: change them to point video at another server. Standalone needs no server: SoulSync scans your own folders."
+      title={t('settings.page.headings.serverConnections', { defaultValue: 'Server connections' })}
+      hint={t('settings.connections.videoServer.serverHint', {
+        defaultValue:
+          "Pick one. A server's fields start as your music side's: change them to point video at another server. Standalone needs no server: SoulSync scans your own folders.",
+      })}
       id="stg-video-server-card"
       data-video-only=""
       data-svc-side="video"
@@ -333,10 +414,12 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
             disabled={!active || standalone}
             onClick={() => active && active !== 'soulsync' && void videoServer.test(active)}
           >
-            Test server
+            {t('settings.connections.videoServer.testServer', { defaultValue: 'Test server' })}
           </Btn>
           <Btn small icon="gear" disabled={!active || standalone} onClick={() => onView?.()}>
-            View configuration
+            {t('settings.connections.videoServer.viewConfiguration', {
+              defaultValue: 'View configuration',
+            })}
           </Btn>
         </>
       }
@@ -346,7 +429,9 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
         className={s.servers}
         data-count={VIDEO_SERVERS.length}
         role="radiogroup"
-        aria-label="Video media server"
+        aria-label={t('settings.connections.videoServer.videoMediaServer', {
+          defaultValue: 'Video media server',
+        })}
       >
         {VIDEO_SERVERS.map((server) => (
           <button
@@ -365,9 +450,10 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
       </div>
       {standalone ? (
         <p className={s.cardFoot} data-video-standalone="">
-          SoulSync scans your Movies and TV folders (Settings, Library) and works out what each
-          title is. A title it isn't sure of is listed under Tools as unmatched for you to pick,
-          never guessed. Downloads appear in the library the moment they land.
+          {t('settings.connections.videoServer.standaloneNote', {
+            defaultValue:
+              "SoulSync scans your Movies and TV folders (Settings, Library) and works out what each title is. A title it isn't sure of is listed under Tools as unmatched for you to pick, never guessed. Downloads appear in the library the moment they land.",
+          })}
         </p>
       ) : (
         <>
@@ -380,8 +466,10 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
             <LinkServers />
           </div>
           <p className={s.cardFoot}>
-            Which libraries the video side scans. A library switched to Anime files its shows' new
-            episodes in the Anime folder (Settings, Library).{' '}
+            {t('settings.connections.videoServer.libsFoot', {
+              defaultValue:
+                "Which libraries the video side scans. A library switched to Anime files its shows' new episodes in the Anime folder (Settings, Library).",
+            })}{' '}
             <span data-video-lib-save-status="">{status}</span>
           </p>
         </>
@@ -392,16 +480,26 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
 
 /** the chosen server's fields, for the side sheet */
 export function VideoServerFields() {
+  const { t } = useTranslation();
   const { active, users, notes } = useVideoServer();
   return (
     <div data-ui="" data-video-only="" data-video-server-fields="">
       <div data-video-server-config="plex" hidden={active !== 'plex'}>
-        <SheetGroup title="Connection" />
-        <SheetField label="Plex server URL" htmlFor="video-conn-plex-url">
+        <SheetGroup
+          title={t('settings.connections.videoServer.connection', { defaultValue: 'Connection' })}
+        />
+        <SheetField
+          label={t('settings.connections.videoServer.plexUrlLabel', {
+            defaultValue: 'Plex server URL',
+          })}
+          htmlFor="video-conn-plex-url"
+        >
           <ConnInput field="plex-url" type="text" placeholder="http://localhost:32400" />
         </SheetField>
         <SheetField
-          label="Plex token"
+          label={t('settings.connections.videoServer.plexTokenLabel', {
+            defaultValue: 'Plex token',
+          })}
           htmlFor="video-conn-plex-token"
           help={<span data-video-conn-note="plex">{notes.plex}</span>}
         >
@@ -409,23 +507,41 @@ export function VideoServerFields() {
         </SheetField>
       </div>
       <div data-video-server-config="jellyfin" hidden={active !== 'jellyfin'}>
-        <SheetGroup title="Connection" />
-        <SheetField label="Jellyfin server URL" htmlFor="video-conn-jellyfin-url">
+        <SheetGroup
+          title={t('settings.connections.videoServer.connection', { defaultValue: 'Connection' })}
+        />
+        <SheetField
+          label={t('settings.connections.videoServer.jellyfinUrlLabel', {
+            defaultValue: 'Jellyfin server URL',
+          })}
+          htmlFor="video-conn-jellyfin-url"
+        >
           <ConnInput field="jellyfin-url" type="text" placeholder="http://localhost:8096" />
         </SheetField>
         <SheetField
-          label="API key"
+          label={t('settings.connections.videoServer.apiKey', { defaultValue: 'API key' })}
           htmlFor="video-conn-jellyfin-key"
           help={<span data-video-conn-note="jellyfin">{notes.jellyfin}</span>}
         >
-          <ConnInput field="jellyfin-key" type="password" placeholder="Jellyfin API Key" />
+          <ConnInput
+            field="jellyfin-key"
+            type="password"
+            placeholder={t('settings.connections.videoServer.jellyfinKeyPlaceholder', {
+              defaultValue: 'Jellyfin API Key',
+            })}
+          />
         </SheetField>
         <div data-video-jellyfin-user-wrap="" hidden={!users}>
           <Row
-            label="Jellyfin user"
+            label={t('settings.connections.videoServer.jellyfinUserLabel', {
+              defaultValue: 'Jellyfin user',
+            })}
             htmlFor="video-jellyfin-user"
             field
-            help="Whose libraries are scanned. The library lists follow this user: pick an admin to see everything."
+            help={t('settings.connections.videoServer.jellyfinUserHelp', {
+              defaultValue:
+                'Whose libraries are scanned. The library lists follow this user: pick an admin to see everything.',
+            })}
           >
             <Select
               id="video-jellyfin-user"
@@ -433,10 +549,17 @@ export function VideoServerFields() {
               value={users?.selected ?? ''}
               onChange={(event) => void videoServer.pickUser(event.target.value)}
             >
-              <option value="">Select User</option>
+              <option value="">
+                {t('settings.connections.videoServer.selectUser', { defaultValue: 'Select User' })}
+              </option>
               {users?.list.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.name + (u.admin ? ' (admin)' : '')}
+                  {u.name +
+                    (u.admin
+                      ? t('settings.connections.videoServer.adminSuffix', {
+                          defaultValue: ' (admin)',
+                        })
+                      : '')}
                 </option>
               ))}
             </Select>

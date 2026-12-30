@@ -278,14 +278,18 @@ def test_every_question_answers(db, plugin, library):
     p = plugin(ASK, asks=list({v[0] for v in asks.ALL.values()}))
     song = {"title": "Night Shift", "artist": "June Reed"}
     made = _ask(db, p, "playlists.make", name="One", songs=[song])
-    say = {"library.search": {"words": "night"}, "library.artist": {"id": library["june"]},
+    say = {"library.search": {"words": "night"}, "library.albums": {}, "library.artist": {"id": library["june"]},
            "library.album": {"id": library["bus"]}, "library.has": {"songs": [song, {"title": "x", "artist": "y"}]},
            "plays.top": {}, "plays.recent": {}, "playlists.all": {}, "playlists.songs": {"id": made["id"]},
            "playlists.make": {"name": "Two", "songs": [song]}, "playlists.add": {"id": made["id"], "songs": [
                {"title": "River Lights", "artist": "Halden Vale"}]}, "wishlist.add": {"songs": [song]}}
-    assert set(say) == set(asks.ALL)
+    # films and shows are asked in test_videos, who plays what in test_playing
+    elsewhere = {"plays.watched", "videos.search", "videos.list", "videos.movie", "videos.show",
+                 "playing.now", "players.all", "players.do"}
+    assert set(say) | elsewhere == set(asks.ALL)
     out = {name: _ask(db, p, name, **args) for name, args in say.items()}
     assert out["library.has"] == [library["shift"], None]
     assert out["library.artist"]["albums"][0]["title"] == "Night Bus"
+    assert "Night Bus" in [a["title"] for a in out["library.albums"]]
     assert out["wishlist.add"] == {"added": 0, "here": 1, "waiting": 0}
     assert out["playlists.add"]["added"] == 1 and len(out["playlists.all"]) >= 1

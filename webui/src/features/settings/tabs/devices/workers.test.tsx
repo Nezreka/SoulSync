@@ -113,6 +113,15 @@ describe('workers', () => {
     expect(await screen.findByText(/Song analysis is switched off/)).toBeInTheDocument();
   });
 
+  it('one kind of work can be switched off by itself', async () => {
+    list = { ...list, hear_enabled: true };
+    draw();
+    const hear = await screen.findByLabelText('Fingerprint songs for Hear');
+    await waitFor(() => expect(hear).toBeChecked());
+    fireEvent.click(hear);
+    await waitFor(() => expect(calls).toContain('PATCH /settings {"hear_enabled":false}'));
+  });
+
   it('the master switch patches the workers settings', async () => {
     draw();
     const sw = await screen.findByLabelText('Let workers take jobs');

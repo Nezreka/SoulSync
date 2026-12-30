@@ -64,9 +64,9 @@ def _fuzzy_artist_similarity(wanted, got):
     with the shared prefix gone what's left is short, and short strings
     match by accident ("yee" vs "wayne" is 0.5), so two prefixed names have
     to be properly alike to count at all."""
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     wanted_core, got_core = _artist_core(wanted), _artist_core(got)
-    ratio = SequenceMatcher(None, wanted_core, got_core).ratio()
+    ratio = sequence_ratio(wanted_core, got_core)
     if wanted_core != wanted and got_core != got and ratio < 0.6:
         return 0.0
     return ratio
@@ -734,13 +734,13 @@ def _release_artist_matches(expected_artists, candidate_artist):
     name as given is tried first, so an act whose name really starts with a
     bracket ("(hed) p.e.") still matches as itself; then the groups come off
     one at a time, so "(Nu Metal) (hed) p.e." is still tried as "(hed) p.e."."""
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     from core.matching.artist_aliases import artist_names_match, symbol_names_match
 
     def similarity(expected, actual):
         wanted = matching_engine.normalize_string(expected).removeprefix('the ')
         found = matching_engine.normalize_string(actual).removeprefix('the ')
-        return SequenceMatcher(None, wanted, found).ratio() if wanted and found else 0.0
+        return sequence_ratio(wanted, found) if wanted and found else 0.0
 
     def matches(name):
         return any(artist_names_match(artist, name, threshold=0.80, similarity=similarity)[0]
@@ -951,7 +951,7 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         # (apostrophe folding made the titles near-identical, and nothing
         # else was checked).
         if not has_only_fallback_artist:
-            from difflib import SequenceMatcher
+            from core.acceleration import ratio as sequence_ratio
             import re as _re
             from core.matching.artist_aliases import symbol_names_match
             _cand_artist_raw = r.artist or ''
@@ -968,7 +968,7 @@ def _score_streaming_candidates(results, spotify_track, why=None):
                 # For short normalized names (e.g. "B小町"→"b"), containment is useless.
                 # Compare original Unicode strings directly via similarity instead.
                 if len(_ea_norm) <= 2:
-                    _best_artist = max(_best_artist, SequenceMatcher(None, _ea.lower(), _cand_artist_raw.lower()).ratio())
+                    _best_artist = max(_best_artist, sequence_ratio(_ea.lower(), _cand_artist_raw.lower()))
                 elif _re.search(r'\b' + _re.escape(_ea_norm) + r'\b', _cand_artist):
                     _best_artist = 1.0
                     break

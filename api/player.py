@@ -119,8 +119,18 @@ def put_progress():
                 watched.mark(itype, iid)
         else:
             watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
+    if row.get("finished") and not (before or {}).get("finished"):
+        _tell_plugins(pid, row)
     _social_progress(pid, row, body)
     return jsonify({"success": True, "progress": row})
+
+
+def _tell_plugins(pid, row):
+    """it was watched, or a book is through. songs are told when they're logged"""
+    if row.get("item_type") == "track":
+        return
+    from core.plugins import players as plugin_players
+    plugin_players.played(get_database(), pid, row["item_type"], row["item_id"], row.get("meta") or {})
 
 
 def _social_progress(pid, row, body):
@@ -158,12 +168,15 @@ def finish_progress():
         return _signed_out()
     body = request.get_json(silent=True) or {}
     try:
+        before = progress.get(player_db(), pid, body.get("item_type"), body.get("item_id"))
         row = progress.finish(player_db(), pid, body.get("item_type"), body.get("item_id"),
                               body.get("duration_seconds"), meta=body.get("meta"))
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("finish")
+    if row and not (before or {}).get("finished"):
+        _tell_plugins(pid, row)
     _social_progress(pid, dict(row or {}, finished=True), body)
     return jsonify({"success": True, "progress": row,
                     "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
@@ -3071,6 +3084,8 @@ def presence_beat():
         return _bad(e)
     if presence.newly_heard(screen):
         _tell_scrobble_accounts(pid, screen)
+    from core.plugins import players as plugin_players
+    plugin_players.beat(get_database(), screen)
     if screen is not None:
         # metasync social now playing: strictly gated in core/social, and
         # it sends nothing at all for a profile that hasn't opted in
@@ -3091,6 +3106,8 @@ def presence_stop():
         return _signed_out()
     presence.stop(pid, request.args.get("session") or "")
     browsers.gone(pid, request.args.get("session") or "")
+    from core.plugins import players as plugin_players
+    plugin_players.stopped(get_database(), pid, request.args.get("session") or "")
     from core.social import presence as social_presence
     social_presence.on_stop(pid)
     return jsonify({"success": True})

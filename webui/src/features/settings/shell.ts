@@ -15,6 +15,8 @@
  * them through window.SoulSyncSettings, as settings.js did.
  */
 
+import { t as i18nT } from '@/i18n';
+
 // rest: nothing changed or saved yet this visit (#2187)
 // blocked: something is held back until its field is fixed (a naming
 // template that would not work is not saved; a MusicBrainz address holds
@@ -68,13 +70,27 @@ const toast = (message: string, type: string, tag?: string) =>
 // saved, the music side shows nothing: "all changes saved" on a page that
 // was only opened read as a notice from nowhere (#2187)
 export const SETTINGS_SAVE_LABELS: Record<SaveState, string> = {
-  rest: 'All changes saved',
-  idle: 'All changes saved',
-  pending: 'Save now',
-  saving: 'Saving…',
-  saved: 'Saved',
-  error: 'Retry save',
-  blocked: 'Something to fix',
+  get rest() {
+    return i18nT('settings.page.shell.saveAllSaved', { defaultValue: 'All changes saved' });
+  },
+  get idle() {
+    return i18nT('settings.page.shell.saveAllSaved', { defaultValue: 'All changes saved' });
+  },
+  get pending() {
+    return i18nT('settings.page.shell.savePending', { defaultValue: 'Save now' });
+  },
+  get saving() {
+    return i18nT('settings.page.shell.saveSaving', { defaultValue: 'Saving…' });
+  },
+  get saved() {
+    return i18nT('settings.page.shell.saveSaved', { defaultValue: 'Saved' });
+  },
+  get error() {
+    return i18nT('settings.page.shell.saveError', { defaultValue: 'Retry save' });
+  },
+  get blocked() {
+    return i18nT('settings.page.shell.saveBlocked', { defaultValue: 'Something to fix' });
+  },
 };
 let savedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -104,22 +120,46 @@ export function setSettingsSaveState(state: SaveState) {
   if (state === 'pending') {
     // how many, when the store can say (#1909 said only "Save now")
     words =
-      count > 0 ? `Save ${count} change${count === 1 ? '' : 's'}` : manual ? 'Save changes' : words;
+      count > 0
+        ? i18nT('settings.page.shell.saveNChanges', {
+            count,
+            defaultValue_one: 'Save {{count}} change',
+            defaultValue_other: 'Save {{count}} changes',
+          })
+        : manual
+          ? i18nT('settings.page.shell.saveChanges', { defaultValue: 'Save changes' })
+          : words;
   } else if (state === 'blocked' && blockers.length) {
-    words = `${blockers.length} thing${blockers.length === 1 ? '' : 's'} to fix`;
+    words = i18nT('settings.page.shell.blockersToFix', {
+      count: blockers.length,
+      defaultValue_one: '{{count}} thing to fix',
+      defaultValue_other: '{{count}} things to fix',
+    });
   }
   if (label) label.textContent = words;
   // the page's note under the button and its phone bar follow this
   window.dispatchEvent(
     new CustomEvent('ss:settings-save-state', { detail: { state, count, note } }),
   );
-  if (state === 'blocked') btn.title = note ? `${note} Click to go to it.` : '';
+  if (state === 'blocked')
+    btn.title = note
+      ? `${note} ${i18nT('settings.page.shell.blockedClickToGo', {
+          defaultValue: 'Click to go to it.',
+        })}`
+      : '';
   else if (manual)
-    btn.title = state === 'pending' ? 'Autosave is off. Click to save your changes.' : '';
+    btn.title =
+      state === 'pending'
+        ? i18nT('settings.page.shell.autosaveOffHint', {
+            defaultValue: 'Autosave is off. Click to save your changes.',
+          })
+        : '';
   else
     btn.title =
       state === 'rest' || state === 'idle' || state === 'saved'
-        ? 'Settings save as you go. Click to save again now.'
+        ? i18nT('settings.page.shell.saveAsYouGoHint', {
+            defaultValue: 'Settings save as you go. Click to save again now.',
+          })
         : '';
   if (state === 'saved') savedTimer = setTimeout(() => setSettingsSaveState('idle'), 2000);
 }
@@ -139,7 +179,10 @@ export async function saveSettings(quiet = false): Promise<void> {
   if (shell()._settingsLoadFailed) {
     if (!quiet)
       toast(
-        "Settings didn't load — reload the page before saving (your config is untouched)",
+        i18nT('settings.page.shell.toastDidNotLoad', {
+          defaultValue:
+            "Settings didn't load — reload the page before saving (your config is untouched)",
+        }),
         'error',
       );
     return;
@@ -173,7 +216,10 @@ export async function saveSettings(quiet = false): Promise<void> {
   };
 
   try {
-    if (!quiet) shell().showLoadingOverlay?.('Saving settings...');
+    if (!quiet)
+      shell().showLoadingOverlay?.(
+        i18nT('settings.page.shell.savingSettings', { defaultValue: 'Saving settings...' }),
+      );
     setSettingsSaveState('saving');
     const response = await fetch(SETTINGS_URL, {
       method: 'POST',
@@ -193,7 +239,13 @@ export async function saveSettings(quiet = false): Promise<void> {
     }
     if (result.success && !reactSaved) {
       setSettingsSaveState('error');
-      toast('Some settings failed to save', 'error', 'set-services');
+      toast(
+        i18nT('settings.page.shell.toastPartialFail', {
+          defaultValue: 'Some settings failed to save',
+        }),
+        'error',
+        'set-services',
+      );
     } else if (result.success) {
       // everything else saved; a template that would not work did not
       const held = host?.blockers?.() ?? [];
@@ -207,12 +259,23 @@ export async function saveSettings(quiet = false): Promise<void> {
       shell()._forceServiceStatusRefresh?.();
     } else {
       setSettingsSaveState('error');
-      toast(`Failed to save settings: ${result.error}`, 'error', 'set-services');
+      toast(
+        i18nT('settings.page.shell.toastSaveFailedWith', {
+          defaultValue: 'Failed to save settings: {{error}}',
+          error: String(result.error),
+        }),
+        'error',
+        'set-services',
+      );
     }
   } catch (error) {
     console.error('Error saving settings:', error);
     setSettingsSaveState('error');
-    toast('Failed to save settings', 'error', 'set-services');
+    toast(
+      i18nT('settings.page.shell.toastSaveFailed', { defaultValue: 'Failed to save settings' }),
+      'error',
+      'set-services',
+    );
   } finally {
     if (!quiet) shell().hideLoadingOverlay?.();
   }
@@ -267,12 +330,18 @@ export async function loadSettingsData(): Promise<void> {
     // form filled with it would wipe the config: block saves until a good load
     if (!response.ok || !settings || typeof settings !== 'object' || settings.error) {
       shell()._settingsLoadFailed = true;
+      const reason =
+        typeof settings?.error === 'string' && settings.error
+          ? settings.error
+          : i18nT('settings.page.shell.loadFailedUnexpected', {
+              defaultValue: 'unexpected response',
+            });
       throw new Error(
-        `settings load failed (HTTP ${response.status}): ${
-          typeof settings?.error === 'string' && settings.error
-            ? settings.error
-            : 'unexpected response'
-        }`,
+        i18nT('settings.page.shell.loadFailedHttp', {
+          defaultValue: 'settings load failed (HTTP {{status}}): {{error}}',
+          status: response.status,
+          error: reason,
+        }),
       );
     }
     shell()._settingsLoadFailed = false;
@@ -315,7 +384,10 @@ export async function loadSettingsData(): Promise<void> {
       }),
     );
     toast(
-      'Failed to load settings — reload the page before saving (your saved config is untouched)',
+      i18nT('settings.page.shell.toastLoadFailed', {
+        defaultValue:
+          'Failed to load settings — reload the page before saving (your saved config is untouched)',
+      }),
       'error',
     );
   }
@@ -376,41 +448,106 @@ export async function openSettingsPage() {
 
 export const TAB_TITLES: Record<string, { title: string; sub: string }> = {
   connections: {
-    title: 'Connections',
-    sub: 'Media servers, accounts, MetaSync and notifications',
+    get title() {
+      return i18nT('settings.page.shell.tabConnectionsTitle', { defaultValue: 'Connections' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabConnectionsSub', {
+        defaultValue: 'Media servers, accounts, MetaSync and notifications',
+      });
+    },
   },
   downloads: {
-    title: 'Downloads',
-    sub: 'Where downloads come from, in what order, and what gets skipped',
+    get title() {
+      return i18nT('settings.page.shell.tabDownloadsTitle', { defaultValue: 'Downloads' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabDownloadsSub', {
+        defaultValue: 'Where downloads come from, in what order, and what gets skipped',
+      });
+    },
   },
-  quality: { title: 'Quality', sub: 'Audio and video formats, release profiles and ladders' },
+  quality: {
+    get title() {
+      return i18nT('settings.page.shell.tabQualityTitle', { defaultValue: 'Quality' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabQualitySub', {
+        defaultValue: 'Audio and video formats, release profiles and ladders',
+      });
+    },
+  },
   library: {
-    title: 'Library',
-    sub: 'Where your files live, how they are named and tagged, and what happens on import',
+    get title() {
+      return i18nT('settings.page.shell.tabLibraryTitle', { defaultValue: 'Library' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabLibrarySub', {
+        defaultValue:
+          'Where your files live, how they are named and tagged, and what happens on import',
+      });
+    },
   },
   discovery: {
-    title: 'Discovery',
-    sub: 'Playlists, listening stats, recommendations and import lists',
+    get title() {
+      return i18nT('settings.page.shell.tabDiscoveryTitle', { defaultValue: 'Discovery' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabDiscoverySub', {
+        defaultValue: 'Playlists, listening stats, recommendations and import lists',
+      });
+    },
   },
   people: {
-    title: 'People',
-    sub: 'Who uses SoulSync here, templates, the global policy and invites',
+    get title() {
+      return i18nT('settings.page.shell.tabPeopleTitle', { defaultValue: 'People' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabPeopleSub', {
+        defaultValue: 'Who uses SoulSync here, templates, the global policy and invites',
+      });
+    },
   },
   devices: {
-    title: 'Devices',
-    sub: 'Pair music apps, the addresses they use and whether outside can reach this server',
+    get title() {
+      return i18nT('settings.page.shell.tabDevicesTitle', { defaultValue: 'Devices' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabDevicesSub', {
+        defaultValue:
+          'Pair music apps, the addresses they use and whether outside can reach this server',
+      });
+    },
   },
   plugins: {
-    title: 'Plugins',
-    sub: 'Small programs people make that add to SoulSync',
+    get title() {
+      return i18nT('settings.page.shell.tabPluginsTitle', { defaultValue: 'Plugins' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabPluginsSub', {
+        defaultValue: 'Small programs people make that add to SoulSync',
+      });
+    },
   },
   appearance: {
-    title: 'Appearance',
-    sub: 'Accent color, effects and the sidebar weather',
+    get title() {
+      return i18nT('settings.page.shell.tabAppearanceTitle', { defaultValue: 'Appearance' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabAppearanceSub', {
+        defaultValue: 'Accent color, effects and the sidebar weather',
+      });
+    },
   },
   advanced: {
-    title: 'System',
-    sub: 'Security, the database, caches, the API, developer tools and logs',
+    get title() {
+      return i18nT('settings.page.shell.tabSystemTitle', { defaultValue: 'System' });
+    },
+    get sub() {
+      return i18nT('settings.page.shell.tabSystemSub', {
+        defaultValue: 'Security, the database, caches, the API, developer tools and logs',
+      });
+    },
   },
 };
 

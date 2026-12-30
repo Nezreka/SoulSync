@@ -4,6 +4,9 @@
 ``install`` takes exactly those bytes, so nobody says yes to one thing and gets
 another. from github it's a release, or the newest commit of a repo that has
 none, and that is what stays installed until somebody presses update.
+
+some come with SoulSync itself (core/plugins/ready): one click, nothing to
+download, and they are as new as the server is.
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ DAY_S = 24 * 3600
 _REPO = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
 _SHORT = re.compile(r"([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})")
 _FILE = re.compile(r"[A-Za-z0-9_+@()\[\]=,~ .-]{1,120}")
+READY = Path(__file__).with_name("ready")
+FROM_US = "soulsync:"               # the source of one that comes with SoulSync. github has no : in a name
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)), *(f"lpt{n}" for n in range(1, 10))}
 
 
@@ -112,16 +117,15 @@ def _has_what_it_says(files: Mapping[str, bytes], manifest: Mapping[str, Any]) -
             return              # it decides while it starts: found out then
     if "*" in names:
         return
+    if "suggest" not in names and any(f.get("suggest") for a in manifest.get("actions", []) for f in a["form"]):
+        raise InstallError("a field in plugin.json says 'suggest', but main.py has no suggest()")
+    if manifest["test"] and "test" not in names:
+        raise InstallError("plugin.json says it has a 'test', but main.py has no test()")
     for what in manifest["can"]:
         needs = [M.CAPABILITIES[what][0], *(["download"] if what == "downloads" else [])]
         for one in needs:
             if one not in names:
                 raise InstallError(f"plugin.json says it can do '{what}', but main.py has no {one}()")
-
-
-def read(raw: bytes) -> Tuple[Dict[str, Any], Dict[str, bytes]]:
-    files = unpack(raw)
-    return checked(files), files
 
 
 def checked(files: Mapping[str, bytes]) -> Dict[str, Any]:
@@ -135,6 +139,39 @@ def checked(files: Mapping[str, bytes]) -> Dict[str, Any]:
         raise InstallError(f"Its plugin.json isn't right: {exc}") from None
     _has_what_it_says(files, manifest)
     return manifest
+
+
+# ── the ones that come with it ───────────────────────────────────────────
+
+def ready() -> List[Dict[str, Any]]:
+    return [M.read_folder(one.parent) for one in sorted(READY.glob("*/plugin.json"))]
+
+
+def _shipped(source: Any) -> Dict[str, bytes]:
+    ident = str(source or "")[len(FROM_US):]
+    if ident not in {m["id"] for m in ready()}:
+        raise InstallError("That one doesn't come with SoulSync any more")
+    here = READY / ident
+    return {str(f.relative_to(here)).replace("\\", "/"): f.read_bytes()
+            for f in sorted(here.rglob("*")) if f.is_file() and "__pycache__" not in f.parts}
+
+
+def as_new_as_us(db: Any) -> int:
+    """after an update of SoulSync: the ones that come with it follow by themselves,
+    unless one wants something nobody said yes to"""
+    done = 0
+    shipped = {m["id"]: m for m in ready()}
+    for plugin in store.every(db):
+        new = shipped.get(plugin["id"]) if str(plugin["source"] or "").startswith(FROM_US) else None
+        if new is None or new["version"] == plugin["manifest"]["version"]:
+            continue
+        if set(store.may(new)) - set(store.may(plugin["manifest"])):
+            store.found(db, plugin["id"], new["version"])
+            continue
+        put(db, new, _shipped(plugin["source"]), source=plugin["source"], ref=new["version"],
+            allow=plugin["allowed"], on=plugin["is_on"])
+        done += 1
+    return done
 
 
 # ── github ───────────────────────────────────────────────────────────────
@@ -206,13 +243,19 @@ def wants(manifest: Mapping[str, Any]) -> List[Dict[str, str]]:
 def look(db: Any, *, source: Any = None, raw: Optional[bytes] = None) -> Dict[str, Any]:
     """what it is and what it wants, nothing installed yet"""
     repo = ref = None
-    if raw is None:
+    files: Dict[str, bytes] = {}
+    if raw is None and str(source or "").startswith(FROM_US):
+        repo, files = str(source), _shipped(source)
+        ref = checked(files)["version"]
+    elif raw is None:
         repo = repo_of(source)
         ref = newest(repo)
         raw = _download(repo, ref)
     elif len(raw) > MOST_ZIP:
         raise InstallError(f"It's more than {MOST_ZIP // (1024 * 1024)} MB")
-    manifest, files = read(raw)
+    if raw is not None:
+        files = unpack(raw)
+    manifest = checked(files)
     now = time.time()
     for old in [k for k, v in list(_SEEN.items()) if now - v["at"] > KEPT_S]:
         _SEEN.pop(old, None)
@@ -230,6 +273,11 @@ def look(db: Any, *, source: Any = None, raw: Optional[bytes] = None) -> Dict[st
             "other_source": bool(here) and (here["source"] or None) != repo,
             "allowed": here["allowed"] if here else [],
             "had": store.may(here["manifest"]) if here else []}
+
+
+def comes_with_us(look_id: Any) -> bool:
+    seen = _SEEN.get(str(look_id))
+    return bool(seen) and str(seen["source"] or "").startswith(FROM_US)
 
 
 def _write(files: Mapping[str, bytes], where: Path) -> None:
@@ -313,7 +361,7 @@ def find_newer(db: Any, *, force: bool = False) -> int:
     """is there a newer one of what came from github? once a day each"""
     found = 0
     for plugin in store.every(db):
-        if not plugin["source"] or (not force and time.time() - plugin["looked_at"] < DAY_S):
+        if not plugin["source"] or plugin["source"].startswith(FROM_US) or (not force and time.time() - plugin["looked_at"] < DAY_S):
             continue
         try:
             ref = newest(plugin["source"])

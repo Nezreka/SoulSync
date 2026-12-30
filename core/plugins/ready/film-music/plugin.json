@@ -1,0 +1,36 @@
+{
+  "id": "film-music",
+  "name": "Film music",
+  "version": "1.0.0",
+  "author": "SoulSync",
+  "description": "The soundtrack on the page of a movie or show, and the movie on the page of its soundtrack. What you don't have yet can be asked for.",
+  "can": [
+    "sections",
+    "actions"
+  ],
+  "asks": [
+    "library",
+    "videos",
+    "wishlist"
+  ],
+  "places": [
+    "movie",
+    "show",
+    "album"
+  ],
+  "actions": [
+    {
+      "name": "play",
+      "label": "Play its music",
+      "on": [
+        "movie",
+        "show"
+      ]
+    },
+    {
+      "name": "get",
+      "label": "Ask for this soundtrack",
+      "confirm": "Its songs go on your wishlist, or to an admin when yours need a yes."
+    }
+  ]
+}

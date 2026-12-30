@@ -62,6 +62,11 @@ def test_from_the_upload_to_a_row_in_the_player(server):
     assert c.put("/api/player/plugins/demo/settings", json={"on": False}).status_code == 200
     assert c.get("/api/player/plugins").get_json()["plugins"][0]["off"] is True
     assert c.put("/api/player/plugins/demo/settings", json={"on": True}).status_code == 200
+    assert c.put("/api/player/plugins/demo/settings", json={"spots": {"home": False}}).status_code == 200
+    assert c.get("/api/player/plugins").get_json()["plugins"][0]["spots"]["home"] is False
+    assert c.put("/api/player/plugins/demo/settings", json={"spots": {"everywhere": False}}).status_code == 400
+    assert c.put("/api/player/plugins/demo/settings", json={"spots": {"home": "no"}}).status_code == 400
+    assert c.put("/api/player/plugins/demo/settings", json={"on": True}).status_code == 200
     # the one for everybody has a switch of its own, this isn't a second way to it
     assert c.put("/api/plugins/demo/settings", json={"on": False}).status_code == 400
     c.put("/api/plugins/demo/settings", json={"settings": {"token": "abc123"}})
@@ -110,7 +115,7 @@ def test_what_runs_code_here_asks_who_you_are_again():
         "/api/plugins/install", "/api/plugins/dev-key", "/api/plugins/<ident>/allow"}
     from core.permissions import declared_access
     mine = [r for r in web_server.app.url_map.iter_rules() if r.rule.startswith("/api/player/plugins")]
-    assert len(mine) == 6
+    assert len(mine) == 8
     for r in mine:
         assert declared_access(web_server.app.view_functions[r.endpoint]) == ("perm", "music.plugins"), r.rule
 
@@ -184,3 +189,41 @@ def test_writing_one_trying_it_and_a_person_switching_it_on(server):
     assert _client().put("/api/plugins/demo/on", json={"on": True}).get_json()["plugin"]["is_on"] is True
     bad, said = _tool(key, "plugin_write", id="demo", files=files)
     assert bad and "switched on" in str(said)
+
+
+def test_the_ones_that_come_with_it_need_no_door(server):
+    """they are ours. a plugin of somebody else still waits for a pin"""
+    c = _client()
+    server.plugins_test_door["locked"] = False
+    first = c.get("/api/plugins").get_json()
+    lights = next(r for r in first["ready"] if r["id"] == "lights")
+    assert lights["source"] == "soulsync:lights" and "asks:playing" in [w["what"] for w in lights["wants"]]
+    seen = c.post("/api/plugins/look", json={"source": lights["source"]}).get_json()
+    made = c.post("/api/plugins/install", json={"look": seen["look"], "allow": [w["what"] for w in seen["wants"]]})
+    assert made.status_code == 201
+    card = made.get_json()["plugin"]
+    assert (card["source"], card["homepage"], card["test"]) == ("soulsync:lights", "", True)
+    assert "lights" not in [r["id"] for r in c.get("/api/plugins").get_json()["ready"]]
+    said = c.post("/api/plugins/lights/test")
+    assert said.status_code == 400 and "need an address" in said.get_json()["error"]
+    other = _upload(c)
+    assert c.post("/api/plugins/install", json={"look": other["look"], "allow": WANTS}).status_code == 409
+    assert c.post("/api/plugins/demo/test").status_code == 404
+
+
+def test_a_beat_and_a_watched_movie_reach_plugins(server, monkeypatch):
+    from core.plugins import players
+    told = []
+    monkeypatch.setattr(background, "wanted", lambda _event: True)
+    monkeypatch.setattr(players, "_tell", lambda _db, who, event, about, **_more: told.append((event, about.get("state"), about["title"])))
+    players._reset_for_tests()
+    c = _client()
+    beat = {"session": "s1", "item_type": "movie", "item_id": "3", "position": 1, "duration": 60, "playing": True,
+            "meta": {"title": "Paper Boats"}}
+    assert c.post("/api/player/presence", json=beat).status_code == 200
+    assert c.delete("/api/player/presence?session=s1").status_code == 200
+    for _ in range(2):
+        c.post("/api/player/progress/finish", json={"item_type": "youtube", "item_id": "abc", "duration_seconds": 60,
+                                                    "meta": {"title": "A video"}})
+    assert told == [("playback_changed", "started", "Paper Boats"), ("playback_changed", "stopped", "Paper Boats"),
+                    ("played", None, "A video")]

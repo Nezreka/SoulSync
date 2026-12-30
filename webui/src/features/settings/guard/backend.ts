@@ -276,7 +276,13 @@ const WRITES: Write[] = [
       const answer = get('/api/workers');
       if (!plain(answer)) return;
       const next: Dict = { ...answer };
-      for (const key of ['enabled', 'loudness_enabled', 'markers_enabled', 'thumbnails_enabled'])
+      for (const key of [
+        'enabled',
+        'loudness_enabled',
+        'markers_enabled',
+        'thumbnails_enabled',
+        'hear_enabled',
+      ])
         if (typeof body[key] === 'boolean') next[key] = body[key];
       put('/api/workers', next);
     },
@@ -286,6 +292,7 @@ const WRITES: Write[] = [
       loudness_enabled: body.loudness_enabled ?? null,
       markers_enabled: body.markers_enabled ?? null,
       thumbnails_enabled: body.thumbnails_enabled ?? null,
+      hear_enabled: body.hear_enabled ?? null,
     }),
   },
   {

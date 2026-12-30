@@ -18,6 +18,7 @@ import { appURL } from '@/platform/url-base';
 import type { PlayerLibrary } from '../-player.types';
 
 import { arrangeNav } from '../-lib/nav-order';
+import { type MyPlugin, useMyPlugins } from '../-lib/plugins';
 import {
   playerSettingsQuery,
   profilesQuery,
@@ -239,6 +240,8 @@ export interface NavPlace {
   label: string;
   entry: NavEntry;
   library?: PlayerLibrary;
+  /** a plugin's own page */
+  plugin?: string;
 }
 
 /** the page a library with a page of its own sits after (home videos: after TV, else Movies) */
@@ -257,14 +260,26 @@ export function libraryPath(lib: PlayerLibrary): string {
       : '/player/tv';
 }
 
+/** the plugins whose page this profile put in the sidebar */
+export function usePinnedPlugins(): MyPlugin[] {
+  const pinned = useQuery(playerSettingsQuery()).data?.settings.sidebar_plugins ?? [];
+  return useMyPlugins().filter((p) => p.page && pinned.includes(p.id));
+}
+
 /** the sidebar's places in their usual order */
-export function navPlaces(entries: NavEntry[], ownPages: PlayerLibrary[]): NavPlace[] {
+export function navPlaces(
+  entries: NavEntry[],
+  ownPages: PlayerLibrary[],
+  plugins: { id: string; name: string }[] = [],
+): NavPlace[] {
   const out: NavPlace[] = [];
   for (const entry of entries) {
     out.push({ id: entry.to, label: entry.label, entry });
     for (const lib of ownPages)
       if (entry.to === libraryAnchor(lib, entries))
         out.push({ id: `lib:${lib.id}`, label: lib.name, entry, library: lib });
+    if (entry.to === '/player/plugins')
+      for (const p of plugins) out.push({ id: `plug:${p.id}`, label: p.name, entry, plugin: p.id });
   }
   return out;
 }
@@ -300,12 +315,13 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   // the name the admin gave the server (player setup)
   const serverName = prefs?.server?.name;
   const places = arrangeNav(
-    navPlaces(entries, ownPages),
+    navPlaces(entries, ownPages, usePinnedPlugins()),
     // a profile's own order wins; otherwise the one the admin set for the server
     mine?.sidebar_order?.length ? mine.sidebar_order : prefs?.server?.sidebar_order,
     [...(prefs?.server?.sidebar_hidden ?? []), ...(mine?.sidebar_hidden ?? [])],
   );
-  const currentId = onLibrary ? `lib:${onLibrary}` : (current?.to ?? '');
+  const onPlugin = places.find((p) => p.plugin && pathname === `/player/plugins/${p.plugin}`);
+  const currentId = onLibrary ? `lib:${onLibrary}` : (onPlugin?.id ?? current?.to ?? '');
   const listsToo =
     sections.music && !sections.visiting && !mine?.sidebar_hidden?.includes(SIDE_PLAYLISTS);
   return (
@@ -330,10 +346,16 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             {items.map((item) => (
               <Link
                 key={item.id}
-                to={(item.library ? libraryPath(item.library) : item.entry.to) as '/player/movies'}
+                to={
+                  (item.library
+                    ? libraryPath(item.library)
+                    : item.plugin
+                      ? `/player/plugins/${item.plugin}`
+                      : item.entry.to) as '/player/movies'
+                }
                 search={item.library ? { library: item.library.id } : undefined}
                 className={s.navLink}
-                data-tab={item.entry.tab && !item.library ? 'true' : undefined}
+                data-tab={item.entry.tab && !item.library && !item.plugin ? 'true' : undefined}
                 activeOptions={{ exact: true }}
                 data-current={item.id === currentId ? 'true' : undefined}
                 aria-current={item.id === currentId ? 'page' : undefined}

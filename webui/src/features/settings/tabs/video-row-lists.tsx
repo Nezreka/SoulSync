@@ -17,9 +17,18 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { Btn, Card, CheckChips, Note, Row as SettingRow, Select, Switch, TextField } from '../ui';
 import s from '../ui/settings.module.css';
 import { videoShown } from './video-shown';
+
+/** [value, label] with the label read in the current language when shown */
+function optionPair(value: string, label: () => string): [string, string] {
+  const pair: [string, string] = [value, ''];
+  Object.defineProperty(pair, 1, { get: label, enumerable: true });
+  return pair;
+}
 
 type Row = Record<string, unknown> & { id: number };
 
@@ -157,32 +166,72 @@ function listBody(row: HTMLElement) {
 }
 
 export const IMPORT_SOURCES: Array<[string, string]> = [
-  ['tmdb_list', 'TMDB list'],
-  ['tmdb_chart', 'TMDB chart'],
-  ['imdb_list', 'IMDb list'],
-  ['plex_watchlist', 'Plex Watchlist'],
+  optionPair('tmdb_list', () =>
+    i18nT('settings.common.videoRowLists.importSourceTmdbList', { defaultValue: 'TMDB list' }),
+  ),
+  optionPair('tmdb_chart', () =>
+    i18nT('settings.common.videoRowLists.importSourceTmdbChart', { defaultValue: 'TMDB chart' }),
+  ),
+  optionPair('imdb_list', () =>
+    i18nT('settings.common.videoRowLists.importSourceImdbList', { defaultValue: 'IMDb list' }),
+  ),
+  optionPair('plex_watchlist', () =>
+    i18nT('settings.common.videoRowLists.importSourcePlexWatchlist', {
+      defaultValue: 'Plex Watchlist',
+    }),
+  ),
 ];
 
 /** what goes in the List field, by where the list comes from */
 export const IMPORT_REF_HINT: Record<string, string> = {
-  tmdb_list: 'TMDB list id',
-  tmdb_chart: 'chart, like trending_movies',
-  imdb_list: 'IMDb ls id or link',
-  plex_watchlist: 'not needed',
+  get tmdb_list() {
+    return i18nT('settings.common.videoRowLists.refHintTmdbList', { defaultValue: 'TMDB list id' });
+  },
+  get tmdb_chart() {
+    return i18nT('settings.common.videoRowLists.refHintTmdbChart', {
+      defaultValue: 'chart, like trending_movies',
+    });
+  },
+  get imdb_list() {
+    return i18nT('settings.common.videoRowLists.refHintImdbList', {
+      defaultValue: 'IMDb ls id or link',
+    });
+  },
+  get plex_watchlist() {
+    return i18nT('settings.common.videoRowLists.refHintPlexWatchlist', {
+      defaultValue: 'not needed',
+    });
+  },
 };
 
 const IMPORT_MEDIA: Array<[string, string]> = [
-  ['both', 'Both'],
-  ['movie', 'Movies'],
-  ['show', 'Shows'],
+  optionPair('both', () =>
+    i18nT('settings.common.videoRowLists.mediaBoth', { defaultValue: 'Both' }),
+  ),
+  optionPair('movie', () =>
+    i18nT('settings.common.videoRowLists.mediaMovies', { defaultValue: 'Movies' }),
+  ),
+  optionPair('show', () =>
+    i18nT('settings.common.videoRowLists.mediaShows', { defaultValue: 'Shows' }),
+  ),
 ];
 
 const IMPORT_MONITOR: Array<[string, string]> = [
-  ['future', 'Future episodes'],
-  ['all', 'All aired'],
-  ['latest_season', 'Latest season'],
-  ['first_season', 'First season'],
-  ['pilot', 'Pilot'],
+  optionPair('future', () =>
+    i18nT('settings.common.videoRowLists.monitorFuture', { defaultValue: 'Future episodes' }),
+  ),
+  optionPair('all', () =>
+    i18nT('settings.common.videoRowLists.monitorAll', { defaultValue: 'All aired' }),
+  ),
+  optionPair('latest_season', () =>
+    i18nT('settings.common.videoRowLists.monitorLatestSeason', { defaultValue: 'Latest season' }),
+  ),
+  optionPair('first_season', () =>
+    i18nT('settings.common.videoRowLists.monitorFirstSeason', { defaultValue: 'First season' }),
+  ),
+  optionPair('pilot', () =>
+    i18nT('settings.common.videoRowLists.monitorPilot', { defaultValue: 'Pilot' }),
+  ),
 ];
 
 const opts = (list: Array<[string, string]>) => list.map(([value, label]) => ({ value, label }));
@@ -198,6 +247,7 @@ export function useImportListLines() {
 }
 
 function ImportListRows() {
+  const { t } = useTranslation();
   const { rows, drawn, fields } = useRows(importLists);
   const host = useRowChange((row) => {
     void (async () => {
@@ -205,25 +255,42 @@ function ImportListRows() {
         const r = await post(importLists.url, listBody(row));
         const res = r.ok ? ((await r.json()) as (Row & { success?: boolean }) | null) : null;
         if (!res || !res.success) {
-          toast('A list needs a valid source and list', 'error');
+          toast(
+            t('settings.common.videoRowLists.listErrorInvalid', {
+              defaultValue: 'A list needs a valid source and list',
+            }),
+            'error',
+          );
           return;
         }
         importLists.saved(res);
       } catch {
-        toast('Couldn’t save the list', 'error');
+        toast(
+          t('settings.common.videoRowLists.listErrorSave', {
+            defaultValue: 'Couldn’t save the list',
+          }),
+          'error',
+        );
       }
     })();
   });
 
   async function remove(id: number) {
-    const name = str(fields[id]?.name).trim() || 'this list';
+    const name =
+      str(fields[id]?.name).trim() ||
+      t('settings.common.videoRowLists.listFallbackName', { defaultValue: 'this list' });
     const confirm = window.showConfirmDialog;
     if (confirm) {
       const ok = await confirm({
-        title: `Delete ${name}?`,
-        message: 'SoulSync stops watching it. What it already added stays where it is.',
-        confirmText: 'Delete',
-        cancelText: 'Keep it',
+        title: t('settings.common.videoRowLists.deleteTitle', {
+          defaultValue: 'Delete {{name}}?',
+          name,
+        }),
+        message: t('settings.common.videoRowLists.deleteListMessage', {
+          defaultValue: 'SoulSync stops watching it. What it already added stays where it is.',
+        }),
+        confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
+        cancelText: t('settings.common.videoRowLists.keepIt', { defaultValue: 'Keep it' }),
         destructive: true,
       });
       if (!ok) return;
@@ -234,7 +301,12 @@ function ImportListRows() {
       if (!res || !res.success) throw new Error();
       importLists.draw((importLists.get().rows || []).filter((l) => l.id !== id));
     } catch {
-      toast('Couldn’t delete the list', 'error');
+      toast(
+        t('settings.common.videoRowLists.listErrorDelete', {
+          defaultValue: 'Couldn’t delete the list',
+        }),
+        'error',
+      );
     }
   }
 
@@ -247,16 +319,22 @@ function ImportListRows() {
       {rows === null ? null : drawn.length ? (
         <>
           <div className={s.ilHead} aria-hidden="true">
-            <span>Name</span>
-            <span>From</span>
-            <span>List</span>
-            <span>Adds</span>
-            <span>A followed show gets</span>
-            <span>On</span>
+            <span>{t('settings.common.videoRowLists.name', { defaultValue: 'Name' })}</span>
+            <span>{t('settings.common.videoRowLists.from', { defaultValue: 'From' })}</span>
+            <span>{t('settings.common.videoRowLists.list', { defaultValue: 'List' })}</span>
+            <span>{t('settings.common.videoRowLists.adds', { defaultValue: 'Adds' })}</span>
+            <span>
+              {t('settings.common.videoRowLists.followedShowCol', {
+                defaultValue: 'A followed show gets',
+              })}
+            </span>
+            <span>{t('settings.common.videoRowLists.on', { defaultValue: 'On' })}</span>
             <span />
           </div>
           {drawn.map((l) => {
-            const name = field(l.id, 'name').trim() || 'this list';
+            const name =
+              field(l.id, 'name').trim() ||
+              t('settings.common.videoRowLists.listFallbackName', { defaultValue: 'this list' });
             const source = field(l.id, 'source');
             const movies = field(l.id, 'media') === 'movie';
             return (
@@ -264,14 +342,16 @@ function ImportListRows() {
                 <TextField
                   full
                   data-vq-il-f="name"
-                  aria-label="List name"
-                  placeholder="Name"
+                  aria-label={t('settings.common.videoRowLists.listNameAria', {
+                    defaultValue: 'List name',
+                  })}
+                  placeholder={t('settings.common.videoRowLists.name', { defaultValue: 'Name' })}
                   value={field(l.id, 'name')}
                   onChange={edit(l.id, 'name')}
                 />
                 <Select
                   data-vq-il-f="source"
-                  aria-label="From"
+                  aria-label={t('settings.common.videoRowLists.from', { defaultValue: 'From' })}
                   value={source}
                   options={opts(IMPORT_SOURCES)}
                   onChange={edit(l.id, 'source')}
@@ -280,22 +360,35 @@ function ImportListRows() {
                   full
                   mono
                   data-vq-il-f="ref"
-                  aria-label="List"
-                  placeholder={IMPORT_REF_HINT[source] ?? 'list id, chart or ls id'}
+                  aria-label={t('settings.common.videoRowLists.list', { defaultValue: 'List' })}
+                  placeholder={
+                    IMPORT_REF_HINT[source] ??
+                    t('settings.common.videoRowLists.refHintFallback', {
+                      defaultValue: 'list id, chart or ls id',
+                    })
+                  }
                   value={field(l.id, 'ref')}
                   onChange={edit(l.id, 'ref')}
                 />
                 <Select
                   data-vq-il-f="media"
-                  aria-label="Adds"
+                  aria-label={t('settings.common.videoRowLists.adds', { defaultValue: 'Adds' })}
                   value={field(l.id, 'media')}
                   options={opts(IMPORT_MEDIA)}
                   onChange={edit(l.id, 'media')}
                 />
                 <Select
                   data-vq-il-f="monitor"
-                  aria-label="What a followed show gets"
-                  title={movies ? 'Only used for shows' : undefined}
+                  aria-label={t('settings.common.videoRowLists.followedShowAria', {
+                    defaultValue: 'What a followed show gets',
+                  })}
+                  title={
+                    movies
+                      ? t('settings.common.videoRowLists.onlyShowsTitle', {
+                          defaultValue: 'Only used for shows',
+                        })
+                      : undefined
+                  }
                   className={movies ? s.ilDim : undefined}
                   value={field(l.id, 'monitor')}
                   options={opts(IMPORT_MONITOR)}
@@ -303,7 +396,9 @@ function ImportListRows() {
                 />
                 <Switch
                   data-vq-il-f="enabled"
-                  aria-label="Use this list"
+                  aria-label={t('settings.common.videoRowLists.useListAria', {
+                    defaultValue: 'Use this list',
+                  })}
                   checked={!!fields[l.id]?.enabled}
                   onChange={(event) => importLists.edit(l.id, 'enabled', event.target.checked)}
                 />
@@ -313,7 +408,10 @@ function ImportListRows() {
                   iconOnly
                   icon="x"
                   data-vq-implist-del={l.id}
-                  aria-label={`Delete ${name}`}
+                  aria-label={t('settings.common.videoRowLists.deleteAria', {
+                    defaultValue: 'Delete {{name}}',
+                    name,
+                  })}
                   onClick={() => void remove(l.id)}
                 />
               </div>
@@ -321,7 +419,9 @@ function ImportListRows() {
           })}
         </>
       ) : (
-        <p className={s.listEmpty}>No import lists yet.</p>
+        <p className={s.listEmpty}>
+          {t('settings.common.videoRowLists.listEmpty', { defaultValue: 'No import lists yet.' })}
+        </p>
       )}
     </div>
   );
@@ -338,40 +438,63 @@ async function addImportList() {
     if (!res || !res.success) throw new Error();
     importLists.draw([...(importLists.get().rows || []), res]);
   } catch {
-    toast('Couldn’t add a list', 'error');
+    toast(
+      i18nT('settings.common.videoRowLists.listErrorAdd', { defaultValue: 'Couldn’t add a list' }),
+      'error',
+    );
   }
 }
 
 /** Discovery > Import Lists (video side): the lists, a row each, with
  *  column headers; a delete asks first */
 export function ImportListsCard() {
+  const { t } = useTranslation();
   const lines = useImportListLines();
   const allOff = !!lines?.length && lines.every((l) => !l.enabled);
   return (
     <div id="video-import-lists">
       <Card
-        title="Import lists"
-        hint="Anything new on a list is added on its own. Each row saves when you change it."
+        title={t('settings.common.videoRowLists.cardTitleImport', { defaultValue: 'Import lists' })}
+        hint={t('settings.common.videoRowLists.cardHintImport', {
+          defaultValue:
+            'Anything new on a list is added on its own. Each row saves when you change it.',
+        })}
         actions={
           <Btn small icon="plus" data-vq-implist-add="" onClick={() => void addImportList()}>
-            Add list
+            {t('settings.common.videoRowLists.addListButton', { defaultValue: 'Add list' })}
           </Btn>
         }
       >
         {allOff ? (
           <div className={s.cardPad}>
-            <Note>Every list is switched off, so nothing is added from them.</Note>
+            <Note>
+              {t('settings.common.videoRowLists.importAllOffNote', {
+                defaultValue: 'Every list is switched off, so nothing is added from them.',
+              })}
+            </Note>
           </div>
         ) : null}
         <ImportListRows />
         <SettingRow
-          label="How a list adds things"
-          help="Movies go to the wishlist and shows are followed, with what a followed show gets. Only new members of a list are added, so removing something never brings it back."
+          label={t('settings.common.videoRowLists.howAddsLabel', {
+            defaultValue: 'How a list adds things',
+          })}
+          help={t('settings.common.videoRowLists.howAddsHelp', {
+            defaultValue:
+              'Movies go to the wishlist and shows are followed, with what a followed show gets. Only new members of a list are added, so removing something never brings it back.',
+          })}
           more={
             <>
-              The <strong>Sync Import Lists</strong> automation checks them. List takes a TMDB list
-              id, a TMDB chart (trending_movies, top_shows and so on) or an IMDb ls id or link. Plex
-              Watchlist needs none.
+              {t('settings.common.videoRowLists.howAddsMoreLead', { defaultValue: 'The' })}{' '}
+              <strong>
+                {t('settings.common.videoRowLists.syncImportListsStrong', {
+                  defaultValue: 'Sync Import Lists',
+                })}
+              </strong>{' '}
+              {t('settings.common.videoRowLists.howAddsMoreTail', {
+                defaultValue:
+                  'automation checks them. List takes a TMDB list id, a TMDB chart (trending_movies, top_shows and so on) or an IMDb ls id or link. Plex Watchlist needs none.',
+              })}
             </>
           }
         />
@@ -383,12 +506,26 @@ export function ImportListsCard() {
 // ── notifications ──
 
 export const NOTIFY_EVENT_LABEL: Record<string, string> = {
-  video_download_completed: 'Imported',
-  video_upgrade_completed: 'Upgraded',
-  video_import_failed: 'Import failed',
-  video_download_failed: 'Failed',
-  video_wishlist_item_added: 'Wishlisted',
-  video_watchlist_added: 'Followed',
+  get video_download_completed() {
+    return i18nT('settings.common.videoRowLists.eventImported', { defaultValue: 'Imported' });
+  },
+  get video_upgrade_completed() {
+    return i18nT('settings.common.videoRowLists.eventUpgraded', { defaultValue: 'Upgraded' });
+  },
+  get video_import_failed() {
+    return i18nT('settings.common.videoRowLists.eventImportFailed', {
+      defaultValue: 'Import failed',
+    });
+  },
+  get video_download_failed() {
+    return i18nT('settings.common.videoRowLists.eventFailed', { defaultValue: 'Failed' });
+  },
+  get video_wishlist_item_added() {
+    return i18nT('settings.common.videoRowLists.eventWishlisted', { defaultValue: 'Wishlisted' });
+  },
+  get video_watchlist_added() {
+    return i18nT('settings.common.videoRowLists.eventFollowed', { defaultValue: 'Followed' });
+  },
 };
 
 /** _notifyFromBlock */
@@ -412,6 +549,7 @@ function notifyBody(block: HTMLElement) {
 }
 
 function NotifyBlocks() {
+  const { t } = useTranslation();
   const { rows, drawn, fields, extra } = useRows(notifications);
   const events = (Array.isArray(extra.events) ? extra.events : []) as string[];
   const host = useRowChange((block, changed) => {
@@ -422,27 +560,45 @@ function NotifyBlocks() {
           | (Row & { success?: boolean; error?: string })
           | null;
         if (!r.ok || !res || !res.success) {
-          toast(res?.error || 'A connection needs a valid target', 'error');
+          toast(
+            res?.error ||
+              t('settings.common.videoRowLists.notifyErrorInvalid', {
+                defaultValue: 'A connection needs a valid target',
+              }),
+            'error',
+          );
           return;
         }
         notifications.saved(res);
         // a new type swaps the target fields: drawn again
         if (changed === 'type') notifications.draw(notifications.get().rows || []);
       } catch {
-        toast('Couldn’t save the connection', 'error');
+        toast(
+          t('settings.common.videoRowLists.notifyErrorSave', {
+            defaultValue: 'Couldn’t save the connection',
+          }),
+          'error',
+        );
       }
     })();
   });
 
   async function remove(id: number) {
-    const name = str(fields[id]?.name).trim() || 'this connection';
+    const name =
+      str(fields[id]?.name).trim() ||
+      t('settings.common.videoRowLists.notifyFallbackName', { defaultValue: 'this connection' });
     const confirm = window.showConfirmDialog;
     if (confirm) {
       const ok = await confirm({
-        title: `Delete ${name}?`,
-        message: 'SoulSync stops sending to it. Nothing already sent is touched.',
-        confirmText: 'Delete',
-        cancelText: 'Keep it',
+        title: t('settings.common.videoRowLists.deleteTitle', {
+          defaultValue: 'Delete {{name}}?',
+          name,
+        }),
+        message: t('settings.common.videoRowLists.deleteNotifyMessage', {
+          defaultValue: 'SoulSync stops sending to it. Nothing already sent is touched.',
+        }),
+        confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
+        cancelText: t('settings.common.videoRowLists.keepIt', { defaultValue: 'Keep it' }),
         destructive: true,
       });
       if (!ok) return;
@@ -453,7 +609,12 @@ function NotifyBlocks() {
       if (!res || !res.success) throw new Error();
       notifications.draw((notifications.get().rows || []).filter((c) => c.id !== id));
     } catch {
-      toast('Couldn’t delete the connection', 'error');
+      toast(
+        t('settings.common.videoRowLists.notifyErrorDelete', {
+          defaultValue: 'Couldn’t delete the connection',
+        }),
+        'error',
+      );
     }
   }
 
@@ -465,11 +626,25 @@ function NotifyBlocks() {
       const r = await post(`${notifications.url}/test`, notifyBody(block));
       const j = (await r.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       button.disabled = false;
-      if (r.ok && j && j.success) toast('Test sent. Check the channel.', 'success');
-      else toast((j && j.error) || 'Test failed', 'error');
+      if (r.ok && j && j.success)
+        toast(
+          t('settings.common.videoRowLists.testSent', {
+            defaultValue: 'Test sent. Check the channel.',
+          }),
+          'success',
+        );
+      else
+        toast(
+          (j && j.error) ||
+            t('settings.common.videoRowLists.testFailed', { defaultValue: 'Test failed' }),
+          'error',
+        );
     } catch {
       button.disabled = false;
-      toast('Test failed', 'error');
+      toast(
+        t('settings.common.videoRowLists.testFailed', { defaultValue: 'Test failed' }),
+        'error',
+      );
     }
   }
 
@@ -484,8 +659,14 @@ function NotifyBlocks() {
           // the target fields follow the type the row was drawn with
           const tg = c.type === 'telegram';
           const wants = NOTIFY_TARGETS[str(c.type)] || NOTIFY_TARGETS.webhook;
-          const tokenLabel = TOKEN_LABEL[str(c.type)] || 'Token';
-          const name = field(c.id, 'name').trim() || 'this connection';
+          const tokenLabel =
+            TOKEN_LABEL[str(c.type)] ||
+            t('settings.common.videoRowLists.tokenFallback', { defaultValue: 'Token' });
+          const name =
+            field(c.id, 'name').trim() ||
+            t('settings.common.videoRowLists.notifyFallbackName', {
+              defaultValue: 'this connection',
+            });
           const ticked = (fields[c.id]?.events as string[] | undefined) || [];
           return (
             <div className={s.ntBlock} key={c.id} data-vq-notify={c.id}>
@@ -493,31 +674,41 @@ function NotifyBlocks() {
                 <TextField
                   full
                   data-vq-nt-f="name"
-                  aria-label="Connection name"
-                  placeholder="Name"
+                  aria-label={t('settings.common.videoRowLists.connNameAria', {
+                    defaultValue: 'Connection name',
+                  })}
+                  placeholder={t('settings.common.videoRowLists.name', { defaultValue: 'Name' })}
                   value={field(c.id, 'name')}
                   onChange={edit(c.id, 'name')}
                 />
                 <Select
                   data-vq-nt-f="type"
-                  aria-label="Sends to"
+                  aria-label={t('settings.common.videoRowLists.sendsToAria', {
+                    defaultValue: 'Sends to',
+                  })}
                   value={field(c.id, 'type')}
                   options={NOTIFY_TYPES}
                   onChange={edit(c.id, 'type')}
                 />
                 <Switch
                   data-vq-nt-f="enabled"
-                  aria-label={`Use ${name}`}
+                  aria-label={t('settings.common.videoRowLists.useAria', {
+                    defaultValue: 'Use {{name}}',
+                    name,
+                  })}
                   checked={!!fields[c.id]?.enabled}
                   onChange={(event) => notifications.edit(c.id, 'enabled', event.target.checked)}
                 />
                 <Btn
                   small
                   data-vq-notify-test={c.id}
-                  aria-label={`Test ${name}`}
+                  aria-label={t('settings.common.videoRowLists.testAria', {
+                    defaultValue: 'Test {{name}}',
+                    name,
+                  })}
                   onClick={(event) => void test(event.currentTarget)}
                 >
-                  Test
+                  {t('settings.common.videoRowLists.testButton', { defaultValue: 'Test' })}
                 </Btn>
                 <Btn
                   kind="ghost"
@@ -525,7 +716,10 @@ function NotifyBlocks() {
                   iconOnly
                   icon="x"
                   data-vq-notify-del={c.id}
-                  aria-label={`Delete ${name}`}
+                  aria-label={t('settings.common.videoRowLists.deleteAria', {
+                    defaultValue: 'Delete {{name}}',
+                    name,
+                  })}
                   onClick={() => void remove(c.id)}
                 />
               </div>
@@ -535,8 +729,12 @@ function NotifyBlocks() {
                     full
                     mono
                     data-vq-nt-f="url"
-                    aria-label="Webhook URL"
-                    placeholder="Webhook URL"
+                    aria-label={t('settings.common.videoRowLists.webhookUrl', {
+                      defaultValue: 'Webhook URL',
+                    })}
+                    placeholder={t('settings.common.videoRowLists.webhookUrl', {
+                      defaultValue: 'Webhook URL',
+                    })}
                     value={field(c.id, 'url')}
                     onChange={edit(c.id, 'url')}
                   />
@@ -546,9 +744,15 @@ function NotifyBlocks() {
                     full
                     mono
                     data-vq-nt-f="server"
-                    aria-label="Server URL"
+                    aria-label={t('settings.common.videoRowLists.serverUrlAria', {
+                      defaultValue: 'Server URL',
+                    })}
                     placeholder={
-                      c.type === 'ntfy' ? 'https://ntfy.sh (or your own)' : 'http://your-nas:8080'
+                      c.type === 'ntfy'
+                        ? t('settings.common.videoRowLists.serverPlaceholderNtfy', {
+                            defaultValue: 'https://ntfy.sh (or your own)',
+                          })
+                        : 'http://your-nas:8080'
                     }
                     value={field(c.id, 'server')}
                     onChange={edit(c.id, 'server')}
@@ -559,8 +763,10 @@ function NotifyBlocks() {
                     full
                     mono
                     data-vq-nt-f="topic"
-                    aria-label="Topic"
-                    placeholder="Topic"
+                    aria-label={t('settings.common.videoRowLists.topic', { defaultValue: 'Topic' })}
+                    placeholder={t('settings.common.videoRowLists.topic', {
+                      defaultValue: 'Topic',
+                    })}
                     value={field(c.id, 'topic')}
                     onChange={edit(c.id, 'topic')}
                   />
@@ -581,8 +787,12 @@ function NotifyBlocks() {
                     full
                     mono
                     data-vq-nt-f="chat_id"
-                    aria-label="Chat id"
-                    placeholder="Chat id"
+                    aria-label={t('settings.common.videoRowLists.chatId', {
+                      defaultValue: 'Chat id',
+                    })}
+                    placeholder={t('settings.common.videoRowLists.chatId', {
+                      defaultValue: 'Chat id',
+                    })}
                     value={field(c.id, 'chat_id')}
                     onChange={edit(c.id, 'chat_id')}
                   />
@@ -591,8 +801,24 @@ function NotifyBlocks() {
                   <TextField
                     mono
                     data-vq-nt-f="priority"
-                    aria-label={c.type === 'ntfy' ? 'Priority, 1 to 5' : 'Priority, 0 to 10'}
-                    placeholder={c.type === 'ntfy' ? 'Priority 1-5' : 'Priority 0-10'}
+                    aria-label={
+                      c.type === 'ntfy'
+                        ? t('settings.common.videoRowLists.priorityAriaNtfy', {
+                            defaultValue: 'Priority, 1 to 5',
+                          })
+                        : t('settings.common.videoRowLists.priorityAriaOther', {
+                            defaultValue: 'Priority, 0 to 10',
+                          })
+                    }
+                    placeholder={
+                      c.type === 'ntfy'
+                        ? t('settings.common.videoRowLists.priorityNtfy', {
+                            defaultValue: 'Priority 1-5',
+                          })
+                        : t('settings.common.videoRowLists.priorityOther', {
+                            defaultValue: 'Priority 0-10',
+                          })
+                    }
                     value={field(c.id, 'priority')}
                     onChange={edit(c.id, 'priority')}
                   />
@@ -600,11 +826,17 @@ function NotifyBlocks() {
               </div>
               {fields[c.id]?.enabled && !ticked.length ? (
                 <p className={s.rowWarnText} data-vq-nt-deaf="">
-                  Hears no events yet, so nothing is sent here. Pick at least one below.
+                  {t('settings.common.videoRowLists.noEventsWarn', {
+                    defaultValue:
+                      'Hears no events yet, so nothing is sent here. Pick at least one below.',
+                  })}
                 </p>
               ) : null}
               <CheckChips
-                label={`What ${name} hears`}
+                label={t('settings.common.videoRowLists.hearsLabel', {
+                  defaultValue: 'What {{name}} hears',
+                  name,
+                })}
                 options={events.map((ev) => ({ value: ev, label: NOTIFY_EVENT_LABEL[ev] || ev }))}
                 value={ticked}
                 inputAttrs={(ev) => ({ 'data-vq-nt-ev': ev })}
@@ -621,7 +853,9 @@ function NotifyBlocks() {
           );
         })
       ) : (
-        <p className={s.listEmpty}>No connections yet.</p>
+        <p className={s.listEmpty}>
+          {t('settings.common.videoRowLists.notifyEmpty', { defaultValue: 'No connections yet.' })}
+        </p>
       )}
     </div>
   );
@@ -629,7 +863,12 @@ function NotifyBlocks() {
 
 const NOTIFY_TYPES = [
   { value: 'discord', label: 'Discord' },
-  { value: 'webhook', label: 'Webhook' },
+  {
+    value: 'webhook',
+    get label() {
+      return i18nT('settings.common.videoRowLists.notifyTypeWebhook', { defaultValue: 'Webhook' });
+    },
+  },
   { value: 'telegram', label: 'Telegram' },
   { value: 'ntfy', label: 'ntfy' },
   { value: 'gotify', label: 'Gotify' },
@@ -650,10 +889,22 @@ const NOTIFY_TARGETS: Record<
 };
 
 const TOKEN_LABEL: Record<string, string> = {
-  telegram: 'Bot token',
-  ntfy: 'Access token (optional)',
-  gotify: 'Application token',
-  pushbullet: 'Access token',
+  get telegram() {
+    return i18nT('settings.common.videoRowLists.tokenBot', { defaultValue: 'Bot token' });
+  },
+  get ntfy() {
+    return i18nT('settings.common.videoRowLists.tokenAccessOptional', {
+      defaultValue: 'Access token (optional)',
+    });
+  },
+  get gotify() {
+    return i18nT('settings.common.videoRowLists.tokenApplication', {
+      defaultValue: 'Application token',
+    });
+  },
+  get pushbullet() {
+    return i18nT('settings.common.videoRowLists.tokenAccess', { defaultValue: 'Access token' });
+  },
 };
 
 /** the connections as the hero reads them: null until they loaded */
@@ -678,7 +929,12 @@ async function addNotification() {
     if (!res || !res.success) throw new Error();
     notifications.draw([...(notifications.get().rows || []), res]);
   } catch {
-    toast('Couldn’t add a connection', 'error');
+    toast(
+      i18nT('settings.common.videoRowLists.notifyErrorAdd', {
+        defaultValue: 'Couldn’t add a connection',
+      }),
+      'error',
+    );
   }
 }
 
@@ -686,22 +942,32 @@ async function addNotification() {
  *  name, where it sends, a switch, Test and a delete that asks first, then
  *  its target and the events it hears as chips */
 export function NotificationsCard() {
+  const { t } = useTranslation();
   const lines = useNotifyLines();
   const allOff = !!lines?.length && lines.every((l) => !l.enabled);
   return (
     <div id="video-notifications">
       <Card
-        title="Notifications"
-        hint="Get told when something happens with your movies and shows: Discord, any webhook (raw JSON), Telegram, ntfy, Gotify or Pushbullet. A note that fails tries again a few times; Automations, Activity shows the ones that didn't go out. Each connection saves when you change it. Music sends its own from Automations, with a Notify step."
+        title={t('settings.page.headings.notifications', { defaultValue: 'Notifications' })}
+        hint={t('settings.common.videoRowLists.notifyCardHint', {
+          defaultValue:
+            "Get told when something happens with your movies and shows: Discord, any webhook (raw JSON), Telegram, ntfy, Gotify or Pushbullet. A note that fails tries again a few times; Automations, Activity shows the ones that didn't go out. Each connection saves when you change it. Music sends its own from Automations, with a Notify step.",
+        })}
         actions={
           <Btn small icon="plus" data-vq-notify-add="" onClick={() => void addNotification()}>
-            Add connection
+            {t('settings.common.videoRowLists.addConnButton', {
+              defaultValue: 'Add connection',
+            })}
           </Btn>
         }
       >
         {allOff ? (
           <div className={s.cardPad}>
-            <Note>Every connection is switched off, so nothing is sent.</Note>
+            <Note>
+              {t('settings.common.videoRowLists.notifyAllOffNote', {
+                defaultValue: 'Every connection is switched off, so nothing is sent.',
+              })}
+            </Note>
           </div>
         ) : null}
         <NotifyBlocks />

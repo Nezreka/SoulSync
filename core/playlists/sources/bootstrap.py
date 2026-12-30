@@ -18,6 +18,7 @@ from core.playlists.sources.base import (
     SOURCE_ITUNES_LINK,
     SOURCE_LASTFM,
     SOURCE_LISTENBRAINZ,
+    SOURCE_PLUGIN,
     SOURCE_QOBUZ,
     SOURCE_SETLISTFM,
     SOURCE_SHARED,
@@ -33,6 +34,7 @@ from core.playlists.sources.deezer import DeezerPlaylistSource
 from core.playlists.sources.itunes_link import ITunesLinkPlaylistSource
 from core.playlists.sources.lastfm import LastFMPlaylistSource
 from core.playlists.sources.listenbrainz import ListenBrainzPlaylistSource
+from core.playlists.sources.plugin import PluginPlaylistSource
 from core.playlists.sources.qobuz import QobuzPlaylistSource
 from core.playlists.sources.registry import PlaylistSourceRegistry
 from core.playlists.sources.setlistfm import SetlistFMPlaylistSource
@@ -94,6 +96,7 @@ def build_playlist_source_registry(
         lambda: SharedPlaylistSource(shared_reader or _no_url_parser),
     )
     reg.register(SOURCE_SETLISTFM, lambda: SetlistFMPlaylistSource())
+    reg.register(SOURCE_PLUGIN, lambda: PluginPlaylistSource())
 
     _no_auth = lambda: None
     reg.register(

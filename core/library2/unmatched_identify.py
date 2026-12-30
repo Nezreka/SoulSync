@@ -22,7 +22,7 @@ import json
 import os
 import re
 import sqlite3
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.matching.recording_length import same_length
@@ -60,7 +60,7 @@ def _similar(a: Any, b: Any) -> float:
         return 0.0
     if left == right:
         return 1.0
-    return SequenceMatcher(None, left, right).ratio()
+    return sequence_ratio(left, right)
 
 
 def _artist_similar(expected: Any, actual: Any) -> float:

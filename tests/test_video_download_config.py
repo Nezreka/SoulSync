@@ -245,19 +245,21 @@ def test_the_downloads_tab_holds_only_download_settings():
     # download order), Behaviour and Filtering. the pills are nav.ts's, and
     # each view's cards are all about downloading
     tabs = _WEBUI / "src" / "features" / "settings" / "tabs" / "downloads"
-    nav = (_WEBUI / "src" / "features" / "settings" / "nav.ts").read_text(encoding="utf-8")
+    from tests.source_i18n import read_react
+    nav = read_react(_WEBUI / "src" / "features" / "settings" / "nav.ts")
     downloads = nav[nav.index("key: 'downloads',"):nav.index("key: 'quality',")]
     assert re.findall(r"\{ key: '(\w+)', label: '([^']+)'", downloads) == [
         ("sources", "Sources"), ("clients", "Clients"), ("indexers", "Indexers"),
         ("libraries", "Library Downloads"), ("policies", "Policies"), ("filtering", "Filtering")]
     assert 'data-stg-react="downloads" data-stg-part="page"' in markup
-    titles = re.findall(r'title="([^"]+)"', (tabs / "sources-view.tsx").read_text(encoding="utf-8"))
-    titles = [t for t in titles if not t.startswith("Checks")]
-    behaviour = (tabs / "behaviour-view.tsx").read_text(encoding="utf-8")
+    titles = re.findall(r'title="([^"]+)"', read_react(tabs / "sources-view.tsx"))
+    # what a button says when you point at it is no card
+    titles = [t for t in titles if not t.startswith(("Checks", "Not used for"))]
+    behaviour = read_react(tabs / "behaviour-view.tsx")
     titles += re.findall(r'<Card\s+title="([^"]+)"', behaviour)
     # #1822: Filtering (explicit content, genre whitelist) decides what gets
     # downloaded, so it joined the download cards
-    titles += re.findall(r'<Card\s+title="([^"]+)"', (tabs / "filtering-view.tsx").read_text(encoding="utf-8"))
+    titles += re.findall(r'<Card\s+title="([^"]+)"', read_react(tabs / "filtering-view.tsx"))
     # (settings-bic phase 4) the audiobook download options sit under the
     # audiobook order; Monitoring joined Behaviour, Video; the genre list went
     # to Library > Tags and artwork (it filters tags, not downloads). The

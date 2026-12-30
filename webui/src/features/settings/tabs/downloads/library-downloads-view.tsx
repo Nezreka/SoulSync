@@ -8,6 +8,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useSidesOff } from '@/platform/features';
 
 import type { SettingsStore } from '../../settings-store';
@@ -59,29 +60,74 @@ import { nameOf } from './words';
 type MediaFilter = 'all' | 'music' | 'audiobooks' | 'video' | 'games';
 
 const FILTERS: Array<{ value: MediaFilter; label: string }> = [
-  { value: 'all', label: 'All libraries' },
-  { value: 'music', label: 'Music' },
-  { value: 'audiobooks', label: 'Audiobooks' },
-  { value: 'video', label: 'Movies & TV' },
-  { value: 'games', label: 'Games' },
+  {
+    value: 'all',
+    get label() {
+      return i18nT('settings.downloads.library.mediaAll', { defaultValue: 'All libraries' });
+    },
+  },
+  {
+    value: 'music',
+    get label() {
+      return i18nT('settings.downloads.library.mediaMusic', { defaultValue: 'Music' });
+    },
+  },
+  {
+    value: 'audiobooks',
+    get label() {
+      return i18nT('settings.downloads.library.mediaAudiobooks', { defaultValue: 'Audiobooks' });
+    },
+  },
+  {
+    value: 'video',
+    get label() {
+      return i18nT('settings.downloads.library.mediaMoviesTv', { defaultValue: 'Movies & TV' });
+    },
+  },
+  {
+    value: 'games',
+    get label() {
+      return i18nT('settings.downloads.library.mediaGames', { defaultValue: 'Games' });
+    },
+  },
 ];
 
-const VIDEO_SOURCES: Array<[string, string]> = [
-  ['soulseek', 'Soulseek'],
-  ['usenet', 'Usenet'],
-  ['torrent', 'Torrent'],
-  ['extto', 'External'],
-  ['friend', 'Friend servers'],
+const VIDEO_SOURCES: Array<{ key: string; label: string }> = [
+  { key: 'soulseek', label: 'Soulseek' },
+  { key: 'usenet', label: 'Usenet' },
+  {
+    key: 'torrent',
+    get label() {
+      return i18nT('settings.downloads.library.srcTorrent', { defaultValue: 'Torrent' });
+    },
+  },
+  {
+    key: 'extto',
+    get label() {
+      return i18nT('settings.downloads.library.srcExternal', { defaultValue: 'External' });
+    },
+  },
+  {
+    key: 'friend',
+    get label() {
+      return i18nT('settings.downloads.library.srcFriendServers', {
+        defaultValue: 'Friend servers',
+      });
+    },
+  },
 ];
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
 function mediaBadgeLabel(lib: LibraryRouting): string {
   const bucket = mediaBucket(lib);
-  if (bucket === 'music') return 'Music';
-  if (bucket === 'audiobooks') return 'Audiobooks';
-  if (lib.kind === 'show' || lib.key === 'tv') return 'TV';
-  return 'Movies';
+  if (bucket === 'music')
+    return i18nT('settings.downloads.library.mediaMusic', { defaultValue: 'Music' });
+  if (bucket === 'audiobooks')
+    return i18nT('settings.downloads.library.mediaAudiobooks', { defaultValue: 'Audiobooks' });
+  if (lib.kind === 'show' || lib.key === 'tv')
+    return i18nT('settings.downloads.library.mediaTv', { defaultValue: 'TV' });
+  return i18nT('settings.downloads.library.mediaMovies', { defaultValue: 'Movies' });
 }
 
 function clientDisplayName(
@@ -92,11 +138,41 @@ function clientDisplayName(
   const cid = id && id !== 'default' ? id : 'default';
   const found = clients[kind].find((c) => c.id === cid) || clients[kind].find((c) => c.is_default);
   if (!found)
-    return { name: cid === 'default' ? 'Not configured' : cid, isCustom: cid !== 'default' };
+    return {
+      name:
+        cid === 'default'
+          ? i18nT('settings.downloads.library.clientNotConfigured', {
+              defaultValue: 'Not configured',
+            })
+          : cid,
+      isCustom: cid !== 'default',
+    };
   const label = found.is_default
-    ? found.custom_name || found.name || `Default (${typeLabel(found.type)})`
+    ? found.custom_name ||
+      found.name ||
+      i18nT('settings.downloads.library.clientDefaultType', {
+        type: typeLabel(found.type),
+        defaultValue: 'Default ({{type}})',
+      })
     : found.name;
   return { name: label, isCustom: !found.is_default };
+}
+
+function seedText(ratio: number, hours: number): string {
+  const parts = [
+    ratio
+      ? i18nT('settings.downloads.library.seedRatio', { ratio, defaultValue: '{{ratio}}×' })
+      : '',
+    hours
+      ? i18nT('settings.downloads.library.seedHours', { hours, defaultValue: '{{hours}}h' })
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' / ');
+  return i18nT('settings.downloads.library.policySeed', {
+    seed: parts,
+    defaultValue: 'Seed {{seed}}',
+  });
 }
 
 function policySummaryFor(
@@ -108,30 +184,53 @@ function policySummaryFor(
   const parts: string[] = [];
   if (bucket === 'video') {
     const opts = lib.options || {};
-    parts.push(opts.auto_search === false ? 'Manual search only' : 'Auto search');
-    if (opts.upgrades === false) parts.push('No upgrades');
+    parts.push(
+      opts.auto_search === false
+        ? i18nT('settings.downloads.library.policyManualSearch', {
+            defaultValue: 'Manual search only',
+          })
+        : i18nT('settings.downloads.library.policyAutoSearch', { defaultValue: 'Auto search' }),
+    );
+    if (opts.upgrades === false)
+      parts.push(
+        i18nT('settings.downloads.library.policyNoUpgrades', { defaultValue: 'No upgrades' }),
+      );
     const ratio = Number(videoCfg?.seed_ratio_goal || 0);
     const hours = Number(videoCfg?.seed_time_goal_hours || 0);
     if (ratio || hours) {
-      parts.push(
-        `Seed ${[ratio ? `${ratio}×` : '', hours ? `${hours}h` : ''].filter(Boolean).join(' / ')}`,
-      );
+      parts.push(seedText(ratio, hours));
     } else {
-      parts.push('Seed forever');
+      parts.push(
+        i18nT('settings.downloads.library.policySeedForever', { defaultValue: 'Seed forever' }),
+      );
     }
     const uClean = text(videoCfg?.usenet_remove_completed);
-    if (uClean && uClean !== 'off') parts.push(`Usenet: ${uClean}`);
+    if (uClean && uClean !== 'off')
+      parts.push(
+        i18nT('settings.downloads.library.policyUsenet', {
+          value: uClean,
+          defaultValue: 'Usenet: {{value}}',
+        }),
+      );
   } else if (bucket === 'audiobooks') {
     const ab = (settings.audiobooks || {}) as Record<string, unknown>;
     const ratio = Number(ab.seed_ratio_goal || 0);
     const hours = Number(ab.seed_time_goal_hours || 0);
     parts.push(
       ratio || hours
-        ? `Seed ${[ratio ? `${ratio}×` : '', hours ? `${hours}h` : ''].filter(Boolean).join(' / ')}`
-        : 'Seed forever (private-tracker safe)',
+        ? seedText(ratio, hours)
+        : i18nT('settings.downloads.library.policySeedForeverPrivate', {
+            defaultValue: 'Seed forever (private-tracker safe)',
+          }),
     );
     const uClean = text(ab.usenet_remove_completed);
-    if (uClean && uClean !== 'off') parts.push(`Usenet: ${uClean}`);
+    if (uClean && uClean !== 'off')
+      parts.push(
+        i18nT('settings.downloads.library.policyUsenet', {
+          value: uClean,
+          defaultValue: 'Usenet: {{value}}',
+        }),
+      );
   } else {
     const tc = (settings.torrent_client || {}) as Record<string, unknown>;
     const uc = (settings.usenet_client || {}) as Record<string, unknown>;
@@ -139,11 +238,17 @@ function policySummaryFor(
     const hours = Number(tc.seed_time_goal_hours || 0);
     parts.push(
       ratio || hours
-        ? `Seed ${[ratio ? `${ratio}×` : '', hours ? `${hours}h` : ''].filter(Boolean).join(' / ')}`
-        : 'Seed forever',
+        ? seedText(ratio, hours)
+        : i18nT('settings.downloads.library.policySeedForever', { defaultValue: 'Seed forever' }),
     );
     const uClean = text(uc.remove_completed);
-    if (uClean && uClean !== 'off') parts.push(`Usenet: ${uClean}`);
+    if (uClean && uClean !== 'off')
+      parts.push(
+        i18nT('settings.downloads.library.policyUsenet', {
+          value: uClean,
+          defaultValue: 'Usenet: {{value}}',
+        }),
+      );
   }
   return parts.join(' · ');
 }
@@ -173,6 +278,7 @@ export function LibraryDownloadsView({
   routingStore?: DownloadRoutingStore;
   active?: boolean;
 }) {
+  const { t } = useTranslation();
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
   const srcState = useSyncExternalStore(model.subscribe, model.getState);
   const { config: videoCfg } = useVideoDownloads();
@@ -284,7 +390,14 @@ export function LibraryDownloadsView({
             }),
           });
       if (!routingRes.success) {
-        setSay({ tone: 'bad', text: text(routingRes.error) || 'Couldn’t save routing.' });
+        setSay({
+          tone: 'bad',
+          text:
+            text(routingRes.error) ||
+            t('settings.downloads.library.errorSaveRouting', {
+              defaultValue: 'Couldn’t save routing.',
+            }),
+        });
         return;
       }
 
@@ -314,7 +427,11 @@ export function LibraryDownloadsView({
         if (videoRes.success === false) {
           setSay({
             tone: 'bad',
-            text: text(videoRes.error) || 'Couldn’t save video library options.',
+            text:
+              text(videoRes.error) ||
+              t('settings.downloads.library.errorSaveVideoOptions', {
+                defaultValue: 'Couldn’t save video library options.',
+              }),
           });
           return;
         }
@@ -324,7 +441,12 @@ export function LibraryDownloadsView({
       setDraft(null);
       await routingStore.loadRouting();
     } catch {
-      setSay({ tone: 'bad', text: 'Couldn’t reach SoulSync.' });
+      setSay({
+        tone: 'bad',
+        text: t('settings.downloads.library.errorReachSoulsync', {
+          defaultValue: 'Couldn’t reach SoulSync.',
+        }),
+      });
     } finally {
       setBusy(false);
     }
@@ -332,9 +454,20 @@ export function LibraryDownloadsView({
 
   const pickOptions = (kind: ClientKind) => {
     const def = routing.clients[kind].find((c) => c.is_default);
+    const defName = def
+      ? def.custom_name ||
+        def.name ||
+        t('settings.downloads.library.clientDefaultType', {
+          type: typeLabel(def.type),
+          defaultValue: 'Default ({{type}})',
+        })
+      : '';
     const defLabel = def
-      ? `${def.custom_name || def.name || `Default (${typeLabel(def.type)})`} (default)`
-      : 'The default client';
+      ? t('settings.downloads.library.clientDefaultSuffix', {
+          name: defName,
+          defaultValue: '{{name}} (default)',
+        })
+      : t('settings.downloads.library.pickDefaultClient', { defaultValue: 'The default client' });
     return [
       { value: '', label: defLabel },
       ...routing.clients[kind]
@@ -351,7 +484,9 @@ export function LibraryDownloadsView({
       <KindBar>
         <KindSwitch
           id="stg-libdl-filter"
-          label="Filter libraries by media type"
+          label={t('settings.downloads.library.filterLabel', {
+            defaultValue: 'Filter libraries by media type',
+          })}
           value={filter}
           // with music alone, all of them is music
           options={shownKinds(FILTERS, filter, off).length > 2 ? FILTERS : []}
@@ -359,27 +494,54 @@ export function LibraryDownloadsView({
           onChange={(next) => setFilter(next as MediaFilter)}
         />
         <KindSay>
-          {totalShownCount} {totalShownCount === 1 ? 'library' : 'libraries'} shown. Every card
-          reads and writes the live library configuration.
+          {t('settings.downloads.library.shownCount', {
+            count: totalShownCount,
+            defaultValue_one:
+              '{{count}} library shown. Every card reads and writes the live library configuration.',
+            defaultValue_other:
+              '{{count}} libraries shown. Every card reads and writes the live library configuration.',
+          })}
         </KindSay>
       </KindBar>
 
       {conflicts.length > 0 ? (
         <div className={s.dlBannerWrap}>
           <Note>
-            <strong>Global indexer restriction conflict:</strong>{' '}
-            {conflicts.map((c) => `${c.libraryName} picks ${c.blockedNames.join(', ')}`).join('; ')}
-            , which {conflicts.length === 1 ? 'is' : 'are'} excluded by your global allowlist under{' '}
-            <strong>Indexers</strong>.
+            <strong>
+              {t('settings.downloads.library.conflictTitle', {
+                defaultValue: 'Global indexer restriction conflict:',
+              })}
+            </strong>{' '}
+            {conflicts
+              .map((c) =>
+                t('settings.downloads.library.conflictPicks', {
+                  library: c.libraryName,
+                  names: c.blockedNames.join(', '),
+                  defaultValue: '{{library}} picks {{names}}',
+                }),
+              )
+              .join('; ')}
+            {t('settings.downloads.library.conflictExcluded', {
+              count: conflicts.length,
+              defaultValue_one: ', which is excluded by your global allowlist under ',
+              defaultValue_other: ', which are excluded by your global allowlist under ',
+            })}
+            <strong>
+              {t('settings.downloads.library.conflictIndexers', { defaultValue: 'Indexers' })}
+            </strong>
+            .
           </Note>
         </div>
       ) : null}
 
       {routing.error ? (
         <Card>
-          <Row label="Library Downloads" help={routing.error}>
+          <Row
+            label={t('settings.downloads.library.pageTitle', { defaultValue: 'Library Downloads' })}
+            help={routing.error}
+          >
             <Btn small onClick={() => void routingStore.loadRouting()}>
-              Try again
+              {t('settings.downloads.library.tryAgain', { defaultValue: 'Try again' })}
             </Btn>
           </Row>
         </Card>
@@ -414,17 +576,27 @@ export function LibraryDownloadsView({
             const indexerText = pickedIdx.length
               ? pickedIdx.map(indexerName).join(', ')
               : globalIds.length
-                ? `Global allowlist (${globalIds.map(indexerName).join(', ')})`
-                : 'All enabled Prowlarr indexers';
+                ? t('settings.downloads.library.indexerGlobalAllowlist', {
+                    names: globalIds.map(indexerName).join(', '),
+                    defaultValue: 'Global allowlist ({{names}})',
+                  })
+                : t('settings.downloads.library.indexerAllEnabled', {
+                    defaultValue: 'All enabled Prowlarr indexers',
+                  });
 
             const searchCatText =
               bucket === 'audiobooks'
-                ? `${abSearchCats} (Audiobooks)`
+                ? t('settings.downloads.library.searchCatAudiobooks', {
+                    cats: abSearchCats,
+                    defaultValue: '{{cats}} (Audiobooks)',
+                  })
                 : bucket === 'music'
-                  ? '3000 (Music)'
+                  ? t('settings.downloads.library.searchCatMusic', { defaultValue: '3000 (Music)' })
                   : lib.kind === 'show' || lib.key === 'tv'
-                    ? '5000 (TV)'
-                    : '2000 (Movies)';
+                    ? t('settings.downloads.library.searchCatTv', { defaultValue: '5000 (TV)' })
+                    : t('settings.downloads.library.searchCatMovies', {
+                        defaultValue: '2000 (Movies)',
+                      });
 
             const hasCustomTCat = !!(
               (isVideoLib && text(opts.torrent_category)) ||
@@ -452,9 +624,15 @@ export function LibraryDownloadsView({
             const hasCustomSave = !!text(ov.torrent_save_path);
             const hasCustomCompleted = !!text(ov.completed_path);
             const effSave =
-              text(ov.torrent_save_path) || text(eff.torrent_save_path) || 'Client default';
+              text(ov.torrent_save_path) ||
+              text(eff.torrent_save_path) ||
+              t('settings.downloads.library.effSaveDefault', { defaultValue: 'Client default' });
             const effCompleted =
-              text(ov.completed_path) || text(eff.completed_path) || 'Shared default';
+              text(ov.completed_path) ||
+              text(eff.completed_path) ||
+              t('settings.downloads.library.effCompletedDefault', {
+                defaultValue: 'Shared default',
+              });
 
             const overrideCount = [
               !!ownSources,
@@ -475,14 +653,28 @@ export function LibraryDownloadsView({
                       <Tag>{mediaBadgeLabel(lib)}</Tag>
                       {overrideCount > 0 ? (
                         <Tag accent>
-                          {overrideCount} {overrideCount === 1 ? 'override' : 'overrides'}
+                          {t('settings.downloads.library.overridesCount', {
+                            count: overrideCount,
+                            defaultValue_one: '{{count}} override',
+                            defaultValue_other: '{{count}} overrides',
+                          })}
                         </Tag>
                       ) : (
-                        <span className={s.dlInheritTag}>Using defaults</span>
+                        <span className={s.dlInheritTag}>
+                          {t('settings.downloads.library.usingDefaults', {
+                            defaultValue: 'Using defaults',
+                          })}
+                        </span>
                       )}
                       {isVideoLib && lib.usable === false ? (
                         <StatusWords tone="warn">
-                          {lib.enabled ? 'No folder set' : 'Switched off'}
+                          {lib.enabled
+                            ? t('settings.downloads.library.statusNoFolder', {
+                                defaultValue: 'No folder set',
+                              })
+                            : t('settings.downloads.library.statusSwitchedOff', {
+                                defaultValue: 'Switched off',
+                              })}
                         </StatusWords>
                       ) : null}
                     </div>
@@ -493,65 +685,144 @@ export function LibraryDownloadsView({
                       small
                       kind="ghost"
                       icon="gear"
-                      aria-label={`Configure ${lib.name}`}
+                      aria-label={t('settings.downloads.library.configureAria', {
+                        name: lib.name,
+                        defaultValue: 'Configure {{name}}',
+                      })}
                       onClick={() => openConfigure(lib)}
                     >
-                      Configure
+                      {t('settings.downloads.library.configureButton', {
+                        defaultValue: 'Configure',
+                      })}
                     </Btn>
                   </div>
                 </div>
 
                 <div className={s.dlEffGrid}>
                   <EffCell
-                    label="Sources"
-                    value={effSources.length ? effSources.map(nameOf).join(' → ') : 'Not set'}
-                    badge={ownSources ? 'Custom' : 'Inherited'}
+                    label={t('settings.downloads.library.labelSources', {
+                      defaultValue: 'Sources',
+                    })}
+                    value={
+                      effSources.length
+                        ? effSources.map(nameOf).join(' → ')
+                        : t('settings.downloads.library.valueNotSet', { defaultValue: 'Not set' })
+                    }
+                    badge={
+                      ownSources
+                        ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                        : t('settings.downloads.library.badgeInherited', {
+                            defaultValue: 'Inherited',
+                          })
+                    }
                     custom={!!ownSources}
                   />
                   <EffCell
-                    label="Torrent client"
+                    label={t('settings.downloads.library.labelTorrentClient', {
+                      defaultValue: 'Torrent client',
+                    })}
                     value={tClient.name}
-                    badge={tClient.isCustom ? 'Custom' : 'Default'}
+                    badge={
+                      tClient.isCustom
+                        ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                        : t('settings.downloads.library.badgeDefault', { defaultValue: 'Default' })
+                    }
                     custom={tClient.isCustom}
                   />
                   <EffCell
-                    label="Usenet client"
+                    label={t('settings.downloads.library.labelUsenetClient', {
+                      defaultValue: 'Usenet client',
+                    })}
                     value={uClient.name}
-                    badge={uClient.isCustom ? 'Custom' : 'Default'}
+                    badge={
+                      uClient.isCustom
+                        ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                        : t('settings.downloads.library.badgeDefault', { defaultValue: 'Default' })
+                    }
                     custom={uClient.isCustom}
                   />
                   <EffCell
-                    label="Permitted indexers"
+                    label={t('settings.downloads.library.labelPermittedIndexers', {
+                      defaultValue: 'Permitted indexers',
+                    })}
                     value={indexerText}
-                    badge={conflict ? 'Blocked by global' : pickedIdx.length ? 'Custom' : 'Global'}
+                    badge={
+                      conflict
+                        ? t('settings.downloads.library.badgeBlockedByGlobal', {
+                            defaultValue: 'Blocked by global',
+                          })
+                        : pickedIdx.length
+                          ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                          : t('settings.downloads.library.badgeGlobal', { defaultValue: 'Global' })
+                    }
                     custom={pickedIdx.length > 0}
                     warn={!!conflict}
                   />
                   <EffCell
-                    label="Search categories"
+                    label={t('settings.downloads.library.labelSearchCategories', {
+                      defaultValue: 'Search categories',
+                    })}
                     value={searchCatText}
-                    badge={bucket === 'audiobooks' ? 'Configurable' : 'Standard'}
+                    badge={
+                      bucket === 'audiobooks'
+                        ? t('settings.downloads.library.badgeConfigurable', {
+                            defaultValue: 'Configurable',
+                          })
+                        : t('settings.downloads.library.badgeStandard', {
+                            defaultValue: 'Standard',
+                          })
+                    }
                     custom={false}
                   />
                   <EffCell
-                    label="Client categories"
+                    label={t('settings.downloads.library.labelClientCategories', {
+                      defaultValue: 'Client categories',
+                    })}
                     value={
-                      effTCat === effUCat ? effTCat : `Torrent: ${effTCat} · Usenet: ${effUCat}`
+                      effTCat === effUCat
+                        ? effTCat
+                        : t('settings.downloads.library.catsTorrentUsenet', {
+                            torrent: effTCat,
+                            usenet: effUCat,
+                            defaultValue: 'Torrent: {{torrent}} · Usenet: {{usenet}}',
+                          })
                     }
-                    badge={hasCustomTCat || hasCustomUCat ? 'Custom' : 'Inherited'}
+                    badge={
+                      hasCustomTCat || hasCustomUCat
+                        ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                        : t('settings.downloads.library.badgeInherited', {
+                            defaultValue: 'Inherited',
+                          })
+                    }
                     custom={hasCustomTCat || hasCustomUCat}
                   />
                   <EffCell
-                    label="Save path (client)"
+                    label={t('settings.downloads.library.labelSavePathClient', {
+                      defaultValue: 'Save path (client)',
+                    })}
                     value={effSave}
-                    badge={hasCustomSave ? 'Custom' : 'Inherited'}
+                    badge={
+                      hasCustomSave
+                        ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                        : t('settings.downloads.library.badgeInherited', {
+                            defaultValue: 'Inherited',
+                          })
+                    }
                     custom={hasCustomSave}
                     mono={hasCustomSave}
                   />
                   <EffCell
-                    label="Completed path (SoulSync)"
+                    label={t('settings.downloads.library.labelCompletedPath', {
+                      defaultValue: 'Completed path (SoulSync)',
+                    })}
                     value={effCompleted}
-                    badge={hasCustomCompleted ? 'Custom' : 'Inherited'}
+                    badge={
+                      hasCustomCompleted
+                        ? t('settings.downloads.library.badgeCustom', { defaultValue: 'Custom' })
+                        : t('settings.downloads.library.badgeInherited', {
+                            defaultValue: 'Inherited',
+                          })
+                    }
                     custom={hasCustomCompleted}
                     mono={hasCustomCompleted}
                   />
@@ -559,14 +830,19 @@ export function LibraryDownloadsView({
 
                 <div className={s.dlLibPolicyBar}>
                   <span>
-                    <strong>Policies:</strong> {policySummaryFor(bucket, settings, videoCfg, lib)}
+                    <strong>
+                      {t('settings.downloads.library.policyLabel', { defaultValue: 'Policies:' })}
+                    </strong>{' '}
+                    {policySummaryFor(bucket, settings, videoCfg, lib)}
                   </span>
                   <Btn
                     small
                     kind="ghost"
                     onClick={() => nav.go('downloads', 'policies', { kind: bucket })}
                   >
-                    Edit policies
+                    {t('settings.downloads.library.editPolicies', {
+                      defaultValue: 'Edit policies',
+                    })}
                   </Btn>
                 </div>
               </Card>
@@ -583,19 +859,34 @@ export function LibraryDownloadsView({
                 const gTClient = clientDisplayName(routing.clients, 'torrent', 'default');
                 const gUClient = clientDisplayName(routing.clients, 'usenet', 'default');
                 const gIndexerText = globalIds.length
-                  ? `Global allowlist (${globalIds.map(indexerName).join(', ')})`
-                  : 'All enabled Prowlarr indexers';
+                  ? t('settings.downloads.library.indexerGlobalAllowlist', {
+                      names: globalIds.map(indexerName).join(', '),
+                      defaultValue: 'Global allowlist ({{names}})',
+                    })
+                  : t('settings.downloads.library.indexerAllEnabled', {
+                      defaultValue: 'All enabled Prowlarr indexers',
+                    });
                 const gRatio = Number(gAcq?.seed_ratio_goal || 0);
                 const gHours = Number(gAcq?.seed_time_goal_hours || 0);
                 const gSeedText =
                   gRatio || gHours
-                    ? `Seed ${[gRatio ? `${gRatio}×` : '', gHours ? `${gHours}h` : ''].filter(Boolean).join(' / ')}`
-                    : 'Seed forever';
+                    ? seedText(gRatio, gHours)
+                    : t('settings.downloads.library.policySeedForever', {
+                        defaultValue: 'Seed forever',
+                      });
                 const gPolicyLine = [
-                  `Regions: ${gAcq?.region_preference_order || 'USA,World,Europe,Japan'}`,
-                  `Disc: ${(gAcq?.disc_format_preference || 'chd').toUpperCase()}`,
+                  t('settings.downloads.library.gamesRegions', {
+                    regions: gAcq?.region_preference_order || 'USA,World,Europe,Japan',
+                    defaultValue: 'Regions: {{regions}}',
+                  }),
+                  t('settings.downloads.library.gamesDisc', {
+                    disc: (gAcq?.disc_format_preference || 'chd').toUpperCase(),
+                    defaultValue: 'Disc: {{disc}}',
+                  }),
                   gSeedText,
-                  'DAT hash-verified only',
+                  t('settings.downloads.library.gamesDatOnly', {
+                    defaultValue: 'DAT hash-verified only',
+                  }),
                 ].join(' · ');
 
                 return (
@@ -603,12 +894,26 @@ export function LibraryDownloadsView({
                     <div className={s.dlLibHead} data-routing="games">
                       <div className={s.dlLibTitleWrap}>
                         <div className={s.dlLibTitleRow}>
-                          <span className={s.dlLibTitle}>Games Library</span>
-                          <Tag>Games</Tag>
+                          <span className={s.dlLibTitle}>
+                            {t('settings.downloads.library.gamesTitle', {
+                              defaultValue: 'Games Library',
+                            })}
+                          </span>
+                          <Tag>
+                            {t('settings.downloads.library.mediaGames', { defaultValue: 'Games' })}
+                          </Tag>
                           {gFolder ? (
-                            <span className={s.dlInheritTag}>Shared clients &amp; indexers</span>
+                            <span className={s.dlInheritTag}>
+                              {t('settings.downloads.library.gamesShared', {
+                                defaultValue: 'Shared clients & indexers',
+                              })}
+                            </span>
                           ) : (
-                            <StatusWords tone="warn">No library folder set</StatusWords>
+                            <StatusWords tone="warn">
+                              {t('settings.downloads.library.gamesNoFolder', {
+                                defaultValue: 'No library folder set',
+                              })}
+                            </StatusWords>
                           )}
                         </div>
                         {gFolder ? <div className={s.dlLibPath}>{gFolder}</div> : null}
@@ -618,56 +923,90 @@ export function LibraryDownloadsView({
                           small
                           kind="ghost"
                           icon="gear"
-                          aria-label="Configure Games download sources"
+                          aria-label={t('settings.downloads.library.gamesConfigureAria', {
+                            defaultValue: 'Configure Games download sources',
+                          })}
                           onClick={() => nav.go('downloads', 'sources', { kind: 'games' })}
                         >
-                          Sources
+                          {t('settings.downloads.library.btnSources', { defaultValue: 'Sources' })}
                         </Btn>
                         <Btn
                           small
                           kind="ghost"
                           onClick={() => nav.go('library', 'folders', { kind: 'games' })}
                         >
-                          Folders
+                          {t('settings.downloads.library.btnFolders', { defaultValue: 'Folders' })}
                         </Btn>
                       </div>
                     </div>
 
                     <div className={s.dlEffGrid}>
                       <EffCell
-                        label="Sources"
-                        value={gSources.length ? gSources.map(nameOf).join(' → ') : 'Not set'}
-                        badge="Games hierarchy"
+                        label={t('settings.downloads.library.labelSources', {
+                          defaultValue: 'Sources',
+                        })}
+                        value={
+                          gSources.length
+                            ? gSources.map(nameOf).join(' → ')
+                            : t('settings.downloads.library.valueNotSet', {
+                                defaultValue: 'Not set',
+                              })
+                        }
+                        badge={t('settings.downloads.library.badgeGamesHierarchy', {
+                          defaultValue: 'Games hierarchy',
+                        })}
                         custom
                       />
                       <EffCell
-                        label="Torrent client"
+                        label={t('settings.downloads.library.labelTorrentClient', {
+                          defaultValue: 'Torrent client',
+                        })}
                         value={gTClient.name}
-                        badge="Default"
+                        badge={t('settings.downloads.library.badgeDefault', {
+                          defaultValue: 'Default',
+                        })}
                         custom={false}
                       />
                       <EffCell
-                        label="Usenet client"
+                        label={t('settings.downloads.library.labelUsenetClient', {
+                          defaultValue: 'Usenet client',
+                        })}
                         value={gUClient.name}
-                        badge="Default"
+                        badge={t('settings.downloads.library.badgeDefault', {
+                          defaultValue: 'Default',
+                        })}
                         custom={false}
                       />
                       <EffCell
-                        label="Permitted indexers"
+                        label={t('settings.downloads.library.labelPermittedIndexers', {
+                          defaultValue: 'Permitted indexers',
+                        })}
                         value={gIndexerText}
-                        badge="Global"
+                        badge={t('settings.downloads.library.badgeGlobal', {
+                          defaultValue: 'Global',
+                        })}
                         custom={false}
                       />
                       <EffCell
-                        label="Search categories"
-                        value="1000 / 4050 (Console & PC Games)"
-                        badge="Standard"
+                        label={t('settings.downloads.library.labelSearchCategories', {
+                          defaultValue: 'Search categories',
+                        })}
+                        value={t('settings.downloads.library.gamesSearchCats', {
+                          defaultValue: '1000 / 4050 (Console & PC Games)',
+                        })}
+                        badge={t('settings.downloads.library.badgeStandard', {
+                          defaultValue: 'Standard',
+                        })}
                         custom={false}
                       />
                       <EffCell
-                        label="Filing template"
+                        label={t('settings.downloads.library.labelFilingTemplate', {
+                          defaultValue: 'Filing template',
+                        })}
                         value={gAcq?.organization_template || '$system/$rom'}
-                        badge="DAT canonical"
+                        badge={t('settings.downloads.library.badgeDatCanonical', {
+                          defaultValue: 'DAT canonical',
+                        })}
                         custom={false}
                         mono
                       />
@@ -675,14 +1014,21 @@ export function LibraryDownloadsView({
 
                     <div className={s.dlLibPolicyBar}>
                       <span>
-                        <strong>Policies:</strong> {gPolicyLine}
+                        <strong>
+                          {t('settings.downloads.library.policyLabel', {
+                            defaultValue: 'Policies:',
+                          })}
+                        </strong>{' '}
+                        {gPolicyLine}
                       </span>
                       <Btn
                         small
                         kind="ghost"
                         onClick={() => nav.go('downloads', 'policies', { kind: 'games' })}
                       >
-                        Edit policies
+                        {t('settings.downloads.library.editPolicies', {
+                          defaultValue: 'Edit policies',
+                        })}
                       </Btn>
                     </div>
                   </Card>
@@ -697,8 +1043,13 @@ export function LibraryDownloadsView({
             data-audiobook-options=""
           >
             <Card
-              title="Audiobook category defaults"
-              hint="Default downloader category and Prowlarr Newznab search category IDs used by Audiobooks"
+              title={t('settings.downloads.library.abDefaultsTitle', {
+                defaultValue: 'Audiobook category defaults',
+              })}
+              hint={t('settings.downloads.library.abDefaultsHint', {
+                defaultValue:
+                  'Default downloader category and Prowlarr Newznab search category IDs used by Audiobooks',
+              })}
               id="audiobook-download-options"
             >
               <AudiobookCategoryFields store={store} />
@@ -711,20 +1062,38 @@ export function LibraryDownloadsView({
         open={!!draft}
         onClose={() => setDraft(null)}
         id="download-routing-sheet"
-        title={draft ? `${draft.lib.name} downloads` : 'Library downloads'}
+        title={
+          draft
+            ? t('settings.downloads.library.sheetTitle', {
+                name: draft.lib.name,
+                defaultValue: '{{name}} downloads',
+              })
+            : t('settings.downloads.library.sheetTitleFallback', {
+                defaultValue: 'Library downloads',
+              })
+        }
         titleId="download-routing-sheet-title"
-        sub={draft ? `${mediaBadgeLabel(draft.lib)} library download configuration` : undefined}
+        sub={
+          draft
+            ? t('settings.downloads.library.sheetSub', {
+                kind: mediaBadgeLabel(draft.lib),
+                defaultValue: '{{kind}} library download configuration',
+              })
+            : undefined
+        }
         foot={
           <>
             <SheetFootSay>
               {say && draft ? <StatusWords tone={say.tone}>{say.text}</StatusWords> : null}
             </SheetFootSay>
             <Btn kind="ghost" onClick={() => void saveConfigure(true)}>
-              Use the defaults
+              {t('settings.downloads.library.useDefaults', { defaultValue: 'Use the defaults' })}
             </Btn>
-            <Btn onClick={() => setDraft(null)}>Cancel</Btn>
+            <Btn onClick={() => setDraft(null)}>
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
+            </Btn>
             <Btn kind="primary" busy={busy} onClick={() => void saveConfigure()}>
-              Save
+              {t('common.action.save', { defaultValue: 'Save' })}
             </Btn>
           </>
         }
@@ -793,8 +1162,15 @@ function ConfigureLibraryFields({
   globalRestricted: boolean;
   onLoadIndexers: () => void;
 }) {
+  const { t } = useTranslation();
   const bucket = mediaBucket(draft.lib);
   const isVideoLib = draft.lib.key.startsWith('video_library:') && draft.lib.id !== undefined;
+  const bucketWord =
+    bucket === 'music'
+      ? t('settings.downloads.library.bucketWordMusic', { defaultValue: 'music' })
+      : bucket === 'audiobooks'
+        ? t('settings.downloads.library.bucketWordAudiobooks', { defaultValue: 'audiobooks' })
+        : t('settings.downloads.library.bucketWordVideo', { defaultValue: 'video' });
   const patch = (p: Partial<ConfigDraft>) => setDraft((d) => (d ? { ...d, ...p } : d));
 
   const toggleSource = (key: string) => {
@@ -813,14 +1189,23 @@ function ConfigureLibraryFields({
 
   return (
     <>
-      <SheetGroup title="Sources & priority" />
+      <SheetGroup
+        title={t('settings.downloads.library.groupSourcesPriority', {
+          defaultValue: 'Sources & priority',
+        })}
+      />
       {isVideoLib ? (
         <SheetField
-          label="Download sources, in order"
-          help="Click sources in the order you want this library to try them. Leave all unselected to inherit the Video order from Sources."
+          label={t('settings.downloads.library.fieldSourcesOrder', {
+            defaultValue: 'Download sources, in order',
+          })}
+          help={t('settings.downloads.library.fieldSourcesOrderHelp', {
+            defaultValue:
+              'Click sources in the order you want this library to try them. Leave all unselected to inherit the Video order from Sources.',
+          })}
         >
           <div className={s.libSources}>
-            {VIDEO_SOURCES.map(([key, label]) => {
+            {VIDEO_SOURCES.map(({ key, label }) => {
               const at = draft.sources.indexOf(key);
               return (
                 <button
@@ -839,13 +1224,31 @@ function ConfigureLibraryFields({
         </SheetField>
       ) : (
         <FieldNote>
-          {draft.lib.name} uses the {bucket} download order configured under{' '}
-          <strong>Downloads → Sources</strong>.
+          {t('settings.downloads.library.noteInheritOrder', {
+            name: draft.lib.name,
+            kind: bucketWord,
+            defaultValue: '{{name}} uses the {{kind}} download order configured under ',
+          })}
+          <strong>
+            {t('settings.downloads.library.downloadsSources', {
+              defaultValue: 'Downloads → Sources',
+            })}
+          </strong>
+          .
         </FieldNote>
       )}
 
-      <SheetGroup title="Download clients" />
-      <SheetField label="Torrent client" htmlFor="dlr-torrent">
+      <SheetGroup
+        title={t('settings.downloads.library.groupDownloadClients', {
+          defaultValue: 'Download clients',
+        })}
+      />
+      <SheetField
+        label={t('settings.downloads.library.labelTorrentClient', {
+          defaultValue: 'Torrent client',
+        })}
+        htmlFor="dlr-torrent"
+      >
         <Select
           id="dlr-torrent"
           value={draft.torrent_client_id}
@@ -853,7 +1256,10 @@ function ConfigureLibraryFields({
           onChange={(e) => patch({ torrent_client_id: e.target.value })}
         />
       </SheetField>
-      <SheetField label="Usenet client" htmlFor="dlr-usenet">
+      <SheetField
+        label={t('settings.downloads.library.labelUsenetClient', { defaultValue: 'Usenet client' })}
+        htmlFor="dlr-usenet"
+      >
         <Select
           id="dlr-usenet"
           value={draft.usenet_client_id}
@@ -862,13 +1268,26 @@ function ConfigureLibraryFields({
         />
       </SheetField>
 
-      <SheetGroup title="Permitted indexers" />
+      <SheetGroup
+        title={t('settings.downloads.library.labelPermittedIndexers', {
+          defaultValue: 'Permitted indexers',
+        })}
+      />
       <SheetField
-        label="Prowlarr indexers for this library"
-        help="Pick indexers by name. Leave all unchecked to search every globally enabled indexer."
+        label={t('settings.downloads.library.fieldProwlarrIndexers', {
+          defaultValue: 'Prowlarr indexers for this library',
+        })}
+        help={t('settings.downloads.library.fieldProwlarrIndexersHelp', {
+          defaultValue:
+            'Pick indexers by name. Leave all unchecked to search every globally enabled indexer.',
+        })}
       >
         {indexersStatus === 'loading' ? (
-          <FieldNote>Loading Prowlarr indexers…</FieldNote>
+          <FieldNote>
+            {t('settings.downloads.library.loadingIndexers', {
+              defaultValue: 'Loading Prowlarr indexers…',
+            })}
+          </FieldNote>
         ) : indexers && indexers.length > 0 ? (
           <div className={s.dlIndexerPickList}>
             {indexers.map((idx) => {
@@ -879,11 +1298,18 @@ function ConfigureLibraryFields({
                   <input type="checkbox" checked={checked} onChange={() => toggleIndexer(idx.id)} />
                   <span>{idx.name}</span>
                   <span className={s.dlIndexerMeta}>
-                    #{idx.id} · {idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}
+                    #{idx.id} ·{' '}
+                    {idx.protocol === 'usenet'
+                      ? 'Usenet'
+                      : t('settings.downloads.library.protoTorrent', { defaultValue: 'Torrent' })}
                     {idx.privacy ? ` · ${idx.privacy}` : ''}
                   </span>
                   {blockedGlobally ? (
-                    <span className={s.dlBadgeWarn}>Excluded globally</span>
+                    <span className={s.dlBadgeWarn}>
+                      {t('settings.downloads.library.excludedGlobally', {
+                        defaultValue: 'Excluded globally',
+                      })}
+                    </span>
                   ) : null}
                 </label>
               );
@@ -893,81 +1319,139 @@ function ConfigureLibraryFields({
           <div className={s.dlIndexerEmpty}>
             <FieldNote>
               {indexersStatus === 'error'
-                ? 'Could not reach Prowlarr. Configure Prowlarr under Indexers first.'
-                : 'No indexers loaded yet.'}
+                ? t('settings.downloads.library.errorReachProwlarr', {
+                    defaultValue:
+                      'Could not reach Prowlarr. Configure Prowlarr under Indexers first.',
+                  })
+                : t('settings.downloads.library.noIndexersLoaded', {
+                    defaultValue: 'No indexers loaded yet.',
+                  })}
             </FieldNote>
             <Btn small kind="ghost" onClick={onLoadIndexers}>
-              Load Prowlarr indexers
+              {t('settings.downloads.library.loadIndexers', {
+                defaultValue: 'Load Prowlarr indexers',
+              })}
             </Btn>
           </div>
         )}
       </SheetField>
 
-      <SheetGroup title="Downloader categories" />
+      <SheetGroup
+        title={t('settings.downloads.library.groupDownloaderCategories', {
+          defaultValue: 'Downloader categories',
+        })}
+      />
       <SheetField
-        label="Torrent category / label"
+        label={t('settings.downloads.library.fieldTorrentCategory', {
+          defaultValue: 'Torrent category / label',
+        })}
         htmlFor="dlr-tcat"
-        help="Leave blank to inherit the client's (or media type's) default category."
+        help={t('settings.downloads.library.fieldCategoryHelp', {
+          defaultValue: "Leave blank to inherit the client's (or media type's) default category.",
+        })}
       >
         <TextField
           id="dlr-tcat"
           full
           value={draft.torrent_category}
-          placeholder={bucket === 'audiobooks' ? 'audiobooks' : 'Inherit client default'}
+          placeholder={
+            bucket === 'audiobooks'
+              ? 'audiobooks'
+              : t('settings.downloads.library.placeholderInheritDefault', {
+                  defaultValue: 'Inherit client default',
+                })
+          }
           onChange={(e) => patch({ torrent_category: e.target.value })}
         />
       </SheetField>
       <SheetField
-        label="Usenet category"
+        label={t('settings.downloads.library.fieldUsenetCategory', {
+          defaultValue: 'Usenet category',
+        })}
         htmlFor="dlr-ucat"
-        help="Leave blank to inherit the client's (or media type's) default category."
+        help={t('settings.downloads.library.fieldCategoryHelp', {
+          defaultValue: "Leave blank to inherit the client's (or media type's) default category.",
+        })}
       >
         <TextField
           id="dlr-ucat"
           full
           value={draft.usenet_category}
-          placeholder={bucket === 'audiobooks' ? 'audiobooks' : 'Inherit client default'}
+          placeholder={
+            bucket === 'audiobooks'
+              ? 'audiobooks'
+              : t('settings.downloads.library.placeholderInheritDefault', {
+                  defaultValue: 'Inherit client default',
+                })
+          }
           onChange={(e) => patch({ usenet_category: e.target.value })}
         />
       </SheetField>
 
-      <SheetGroup title="Download & completed paths" />
+      <SheetGroup
+        title={t('settings.downloads.library.groupPaths', {
+          defaultValue: 'Download & completed paths',
+        })}
+      />
       <SheetField
-        label="Download save path (client view)"
+        label={t('settings.downloads.library.fieldSavePathClient', {
+          defaultValue: 'Download save path (client view)',
+        })}
         htmlFor="dlr-tsave"
-        help="Where the torrent client saves this library's downloads, as the client sees it. Leave blank to inherit the client's path."
+        help={t('settings.downloads.library.fieldSavePathClientHelp', {
+          defaultValue:
+            "Where the torrent client saves this library's downloads, as the client sees it. Leave blank to inherit the client's path.",
+        })}
       >
         <TextField
           id="dlr-tsave"
           full
           mono
           value={draft.torrent_save_path}
-          placeholder="Inherit client default"
+          placeholder={t('settings.downloads.library.placeholderInheritDefault', {
+            defaultValue: 'Inherit client default',
+          })}
           onChange={(e) => patch({ torrent_save_path: e.target.value })}
         />
       </SheetField>
       <SheetField
-        label="Completed download path (SoulSync view)"
+        label={t('settings.downloads.library.fieldCompletedPath', {
+          defaultValue: 'Completed download path (SoulSync view)',
+        })}
         htmlFor="dlr-completed"
-        help="Where SoulSync reads this library's finished downloads when mounted differently from the client. Leave blank to inherit."
+        help={t('settings.downloads.library.fieldCompletedPathHelp', {
+          defaultValue:
+            "Where SoulSync reads this library's finished downloads when mounted differently from the client. Leave blank to inherit.",
+        })}
       >
         <TextField
           id="dlr-completed"
           full
           mono
           value={draft.completed_path}
-          placeholder="Inherit client default"
+          placeholder={t('settings.downloads.library.placeholderInheritDefault', {
+            defaultValue: 'Inherit client default',
+          })}
           onChange={(e) => patch({ completed_path: e.target.value })}
         />
       </SheetField>
 
       {isVideoLib ? (
         <>
-          <SheetGroup title="Library automation" />
+          <SheetGroup
+            title={t('settings.downloads.library.groupAutomation', {
+              defaultValue: 'Library automation',
+            })}
+          />
           <Row
-            label="Search automatically"
+            label={t('settings.downloads.library.rowAutoSearch', {
+              defaultValue: 'Search automatically',
+            })}
             htmlFor="dlr-auto-search"
-            help="Wishlist and RSS sync hunt titles in this library; off means manual searches only."
+            help={t('settings.downloads.library.rowAutoSearchHelp', {
+              defaultValue:
+                'Wishlist and RSS sync hunt titles in this library; off means manual searches only.',
+            })}
           >
             <Switch
               id="dlr-auto-search"
@@ -976,9 +1460,14 @@ function ConfigureLibraryFields({
             />
           </Row>
           <Row
-            label="Upgrade existing titles"
+            label={t('settings.downloads.library.rowUpgrades', {
+              defaultValue: 'Upgrade existing titles',
+            })}
             htmlFor="dlr-upgrades"
-            help="Continue upgrading owned titles in this library toward their quality profile cutoff."
+            help={t('settings.downloads.library.rowUpgradesHelp', {
+              defaultValue:
+                'Continue upgrading owned titles in this library toward their quality profile cutoff.',
+            })}
           >
             <Switch
               id="dlr-upgrades"

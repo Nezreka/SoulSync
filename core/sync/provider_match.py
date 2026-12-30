@@ -28,7 +28,7 @@ import inspect
 import math
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Iterator, List, Optional
 
 # cyrillic to latin the way spotify's own metadata spells it, every table
@@ -125,7 +125,7 @@ def _names_close(a: str, b: str) -> bool:
         for bk in b_keys:
             if ak == bk or (min(len(ak), len(bk)) >= 3 and (ak in bk or bk in ak)):
                 return True
-            if SequenceMatcher(None, ak, bk).ratio() >= _ARTIST_AGREE_THRESHOLD:
+            if sequence_ratio(ak, bk) >= _ARTIST_AGREE_THRESHOLD:
                 return True
     return False
 

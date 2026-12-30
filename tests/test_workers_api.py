@@ -1773,6 +1773,7 @@ def test_body_cap_only_for_the_real_sheet_path():
                  "/api/workers/jobs/abc/result-file/0.png",
                  "/api/workers/jobs/abc/result-file/0.jpg/extra",
                  "/api/workers/jobs/abc/result-file/",
+                 "/api/workers/jobs/abc/result/more",
                  "/api/workers/heartbeat",
                  "/api/workers/jobs/claim"):
         assert auth.body_cap(junk) == auth.MAX_BODY, junk
@@ -1811,21 +1812,6 @@ def test_markers_on_matches_markerjob_enabled(admin, tmp_path, video_clean):
         assert MarkerJob(video_clean).enabled() is want
         assert service.markers_on() is want, value
     video_clean.set_setting("video_markers_enabled", "1")
-
-def test_playback_pressure_defers_only_new_transfers(admin, tmp_path, monkeypatch):
-    from core.background_work import governor
-    from types import SimpleNamespace
-    import time
-
-    seed_song(tmp_path)
-    worker = pair(admin, "pressure", enable=True)
-    sample = SimpleNamespace(at=time.time(), games=0, cpu_transcodes=1)
-    monitor = SimpleNamespace(pressure=sample, mode=lambda: "auto")
-    monkeypatch.setattr(governor, "current_governor", lambda: monitor)
-    assert ask(worker).status_code == 204
-    sample.at -= 3 * governor.SAMPLE_SECONDS
-    assert ask(worker).status_code == 200
-
 
 def test_empty_feeder_does_not_sweep_leases(admin, monkeypatch):
     from core.workers import store
@@ -2000,32 +1986,25 @@ def test_a_lost_answer_hands_the_same_job_again_whatever_kind_it_is(admin, tmp_p
     assert claim_as(a, ["analysis", "thumbnails"]).get_json()["type"] == "analysis"
 
 
-def test_nothing_goes_out_while_a_stream_struggles(admin, tmp_path, video_clean, monkeypatch):
+def test_watching_is_no_reason_to_hold_a_job_back(admin, tmp_path, video_clean, hear, monkeypatch):
+    """this server's own background work stops for a stream. taking it over then
+    is what the other machine is for: it used to be told there was nothing"""
+    from datetime import datetime
+
     from core.background_work import governor
     seed_song(tmp_path)
     _video_file(video_clean, tmp_path, "Film.mkv", movie_title="Film")
-    a = pair(admin, "a-pc", enable=True)
-    monkeypatch.setattr(governor, "playback_under_pressure", lambda: True)
-    for kind in ("loudness", "markers", "thumbnails"):
-        assert claim_as(a, [kind]).status_code == 204, kind
-    monkeypatch.setattr(governor, "playback_under_pressure", lambda: False)
-    assert claim_as(a, ["markers"]).status_code == 200
-
-
-def test_background_work_kept_for_the_night_is_kept_from_workers_too():
-    from datetime import datetime
-
-    from core.background_work.governor import Governor, Pressure
-    gov = Governor(sample=lambda _pids, _at: Pressure(), setting=lambda _k, _d: "night",
-                   now=lambda: datetime(2026, 12, 28, 14, 0))
-    assert gov.kept_for_later() is True
-    gov._now = lambda: datetime(2026, 12, 28, 3, 0)
-    assert gov.kept_for_later() is False
-    gov._setting = lambda _k, _d: "idle"
-    gov.pressure.playing = 1
-    assert gov.kept_for_later() is True
-    gov._setting = lambda _k, _d: "smart"
-    assert gov.kept_for_later() is False
+    busy = governor.Pressure(cpu=97.0, playing=3, transcodes=2, cpu_transcodes=2, games=1,
+                             stalled_at=time.time())
+    gov = governor.Governor(sample=lambda _pids, _at: busy, setting=lambda _k, _d: "night",
+                            now=lambda: datetime(2026, 12, 28, 14, 0))
+    gov.pressure = busy
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    assert gov.gate("music-analysis", governor.HEAVY)  # this server keeps out of the way
+    for kind in ("analysis", "loudness", "markers", "thumbnails", "hear"):
+        a = pair(admin, f"{kind}-pc", enable=True)
+        r = _claim_until(a, [kind])
+        assert r.status_code == 200 and r.get_json()["type"] == kind, kind
 
 
 def test_a_film_makes_way_for_a_stream_while_it_is_read(tmp_path, monkeypatch):
@@ -2035,10 +2014,239 @@ def test_a_film_makes_way_for_a_stream_while_it_is_read(tmp_path, monkeypatch):
     assert b"".join(service.paced(str(path), 100, 5000)) == path.read_bytes()[100:5100]
     naps = []
     pressed = iter([True, True, False] + [False] * 20)
-    monkeypatch.setattr(governor, "playback_under_pressure", lambda: next(pressed))
+    monkeypatch.setattr(governor, "playback_struggling", lambda: next(pressed))
     monkeypatch.setattr(service.time, "sleep", naps.append)
     assert b"".join(service.paced(str(path), 0, path.stat().st_size)) == path.read_bytes()
-    assert len(naps) == 2
+    assert naps == [0.5, 0.5]
+    # somebody plays, and nothing's wrong: 20 mb a second is plenty for a worker
+    naps.clear()
+    monkeypatch.setattr(governor, "playback_struggling", lambda: False)
+    monkeypatch.setattr(governor, "somebody_plays", lambda: True)
+    assert b"".join(service.paced(str(path), 0, path.stat().st_size)) == path.read_bytes()
+    assert sum(naps) == pytest.approx(path.stat().st_size / service._BESIDE_A_STREAM, rel=0.5)
+
+
+def test_a_stream_struggles_when_a_player_ran_dry_not_when_the_cpu_is_busy(monkeypatch):
+    from core.background_work import governor
+    mode = ["smart"]
+    gov = governor.Governor(sample=lambda _pids, _at: governor.Pressure(), setting=lambda _k, _d: mode[0])
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    gov.pressure = governor.Pressure(cpu=99.0, playing=2, cpu_transcodes=2, games=1)
+    assert governor.playback_struggling() is False
+    assert governor.somebody_plays() is True
+    gov.pressure = governor.Pressure(playing=1, stalled_at=time.time() - 10)
+    assert governor.playback_struggling() is True
+    mode[0] = "always"
+    assert governor.playback_struggling() is False
+    gov.pressure = governor.Pressure(playing=1, stalled_at=time.time() - governor.STALL_HOLD - 5)
+    mode[0] = "smart"
+    assert governor.playback_struggling() is False
+    gov.pressure = governor.Pressure()
+    assert governor.somebody_plays() is False
+
+
+# ── the fingerprints for hear ─────────────────────────────────────────
+
+class _HearNode:
+    """a MetaSync that keeps what it's given, or isn't there"""
+
+    def __init__(self):
+        self.there, self.takes, self.got = True, True, []
+
+    def status(self):
+        return (True, {"tracks": len(self.got)}) if self.there else (False, {"error": "node_unreachable"})
+
+    def ingest(self, **kw):
+        if not (self.there and self.takes):
+            return False, {"error": "node_unreachable" if not self.there else "blob too large"}
+        self.got.append(kw)
+        return True, {}
+
+
+@pytest.fixture()
+def hear(monkeypatch):
+    """this server's own hear job with a made-up MetaSync, and every song
+    seeded earlier done, so what's on offer is what the test seeds"""
+    from core.hear import store as hear_store, worker as hear_worker
+    hear_store.ensure_tables(DB)
+    with DB._get_connection() as conn:
+        conn.execute("DELETE FROM lib2_hear_fingerprints")
+        conn.execute("INSERT OR REPLACE INTO lib2_hear_fingerprints (track_id, file_id, format_version, "
+                     "fingerprinted_at) SELECT track_id, id, 1, ? FROM lib2_track_files", (time.time(),))
+        conn.commit()
+    node = _HearNode()
+
+    class Settings:
+        def get(self, key, default=None):
+            return True if key == hear_worker.ENABLED_KEY else CFG.get(key, default)
+
+    own = hear_worker.HearFingerprintWorker(DB, Settings(), extract=lambda p: (b"x", 1), ingest=node.ingest,
+                                            gate=lambda: "somebody is watching", node=node.status)
+    own.metasync = node
+    monkeypatch.setattr(service, "_hear_worker", lambda: own)
+    CFG.set("workers.hear.enabled", True)
+    yield own
+    CFG.set("workers.hear.enabled", True)
+
+
+def _print(n=40):
+    from core.hear import fpv1
+    return fpv1.encode_blob(np.arange(n, dtype="<u4"), np.arange(n, dtype="<u4"))
+
+
+def _hear_answer(a, job, blob, version=1):
+    return call(a[0], a[1], "POST", f"/api/workers/jobs/{job['job_id']}/result",
+                {"hear": {"format_version": version, "blob": base64.b64encode(blob).decode()}})
+
+
+def _ask_hear(a, many=8, types=("hear",)):
+    return call(a[0], a[1], "POST", "/api/workers/jobs/claim", {"types": list(types), "max_jobs": many})
+
+
+def test_a_machine_gets_several_fingerprints_at_once(admin, tmp_path, hear):
+    from core.hear import store as hear_store
+    songs = [seed_song(tmp_path, f"hum {n}") for n in range(store.HEAR_AT_ONCE + 2)]
+    a = pair(admin, "a-pc", enable=True)
+    jobs = _ask_hear(a, 99).get_json()["jobs"]
+    assert len(jobs) == store.HEAR_AT_ONCE
+    # newest first, as this server's own job goes
+    assert [j["item"]["track_id"] for j in jobs] == [s[0] for s in reversed(songs)][:store.HEAR_AT_ONCE]
+    assert all(j["type"] == "hear" and j["params"] == {"format_version": 1} for j in jobs)
+    got = call(a[0], a[1], "GET", jobs[3]["input"]["url"])
+    assert got.status_code == 200 and got.data == songs[-4][2].read_bytes()
+    # the answer got lost: the same ones, not more
+    assert [j["job_id"] for j in _ask_hear(a).get_json()["jobs"]] == [j["job_id"] for j in jobs]
+    # nobody else gets those, this server's own job neither
+    b = pair(admin, "b-pc", enable=True)
+    rest = _ask_hear(b).get_json()["jobs"]
+    assert {j["item"]["track_id"] for j in rest} == {songs[0][0], songs[1][0]}
+    with DB._get_connection() as conn:
+        assert hear._pick(conn) is None
+    blob = _print()
+    r = _hear_answer(a, jobs[0], blob)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    kept = hear.metasync.got[0]
+    assert kept["blob"] == blob and kept["track_id"] == songs[-1][0]
+    assert kept["title"] == songs[-1][2].stem and kept["artist"] == "The Testers"
+    with DB._get_connection() as conn:
+        done = hear_store.state_for(conn, songs[-1][0])
+    assert done["landmarks"] == 40 and done["error"] is None and done["file_id"] == songs[-1][1]
+    assert _hear_answer(a, jobs[0], blob).status_code == 403  # once is enough
+    assert hear.stats["fingerprinted"] == 1
+
+
+def test_other_work_stays_one_at_a_time(admin, tmp_path, hear):
+    seed_song(tmp_path, "one")
+    seed_song(tmp_path, "two")
+    a = pair(admin, "a-pc", enable=True)
+    song = _ask_hear(a, types=("analysis", "hear")).get_json()
+    assert song["type"] == "analysis"
+    # still holding that one: it's that again, not eight others on top
+    assert [j["job_id"] for j in _ask_hear(a).get_json()["jobs"]] == [song["job_id"]]
+    # one that asks the old way gets the old answer
+    b = pair(admin, "b-pc", enable=True)
+    assert claim_as(b, ["hear"]).get_json()["type"] == "hear"
+
+
+def test_the_one_job_rule_of_an_older_database_makes_room(tmp_path):
+    from database.music_database import MusicDatabase
+    db = MusicDatabase(str(tmp_path / "old.db"))
+    with db._get_connection() as conn:
+        store.ensure_tables(conn.cursor())
+        conn.execute("CREATE UNIQUE INDEX idx_worker_jobs_live_worker ON worker_jobs (worker_id) "
+                     "WHERE state = 'claimed'")
+        conn.commit()
+    got = [store.claim_job(db, worker_id=1, job_type="hear", file_id=n, now=100.0) for n in (1, 2)]
+    assert all(got)
+    assert store.claim_job(db, worker_id=1, job_type="analysis", file_id=3, now=100.0) is None
+    assert store.claim_job(db, worker_id=2, job_type="analysis", file_id=3, now=100.0)
+    assert store.claim_job(db, worker_id=2, job_type="hear", file_id=4, now=100.0) is None
+
+
+@pytest.mark.parametrize("blob, version", [
+    (b"", 1), (b"FPV1", 1), (b"x" * 400, 1), (_print()[:-3], 1), (_print(), 2)])
+def test_a_fingerprint_that_is_none_is_refused(admin, tmp_path, hear, blob, version):
+    seed_song(tmp_path, "hum")
+    a = pair(admin, "a-pc", enable=True)
+    job = _ask_hear(a).get_json()["jobs"][0]
+    assert _hear_answer(a, job, blob, version).status_code == 400
+    assert hear.metasync.got == []
+    assert _ask_hear(a).status_code == 204  # not that one again, for this machine
+    assert _ask_hear(pair(admin, "b-pc", enable=True)).status_code == 200
+
+
+def test_an_hour_long_mix_fits(admin, tmp_path, hear):
+    seed_song(tmp_path, "mix")
+    a = pair(admin, "a-pc", enable=True)
+    job = _ask_hear(a).get_json()["jobs"][0]
+    assert _hear_answer(a, job, _print(250_000)).status_code == 200
+    assert len(hear.metasync.got[0]["blob"]) > 2_000_000
+
+
+def test_metasync_going_off_costs_neither_the_song_nor_the_machine(admin, tmp_path, hear):
+    from core.hear import store as hear_store
+    track_id, _fid, _path = seed_song(tmp_path, "hum")
+    a = pair(admin, "a-pc", enable=True)
+    job = _ask_hear(a).get_json()["jobs"][0]
+    hear.metasync.there = False
+    assert _hear_answer(a, job, _print()).status_code == 200
+    with DB._get_connection() as conn:
+        assert hear_store.state_for(conn, track_id) is None
+        assert conn.execute("SELECT COUNT(*) FROM worker_strikes").fetchone()[0] == 0
+    assert _ask_hear(a).status_code == 204  # nowhere to put it: no work
+    hear.metasync.there = True
+    assert _ask_hear(a).status_code == 204  # and it isn't asked every few seconds
+    hear.wake()
+    assert _ask_hear(a).get_json()["jobs"][0]["item"]["track_id"] == track_id
+    # MetaSync won't have this one: the song's trouble, as when it's done here
+    hear.metasync.takes = False
+    job = _ask_hear(a).get_json()["jobs"][0]
+    assert _hear_answer(a, job, _print()).status_code == 200
+    with DB._get_connection() as conn:
+        assert "blob too large" in hear_store.state_for(conn, track_id)["error"]
+
+
+def test_the_fingerprints_stop_where_they_were_switched_off(admin, tmp_path, hear, monkeypatch):
+    seed_song(tmp_path, "hum")
+    a = pair(admin, "a-pc", enable=True)
+    beat = lambda: call(a[0], a[1], "POST", "/api/workers/heartbeat",  # noqa: E731
+                        {"worker_version": "0.3.0", "capabilities": {"job_types": ["hear"]}}).get_json()["enabled"]
+    assert beat() is True
+    r = admin.patch("/api/workers/settings", json={"hear_enabled": False})
+    assert r.get_json()["hear_enabled"] is False
+    assert admin.get("/api/workers").get_json()["hear_enabled"] is False
+    assert _ask_hear(a).status_code == 204 and beat() is False
+    admin.patch("/api/workers/settings", json={"hear_enabled": True})
+    hear.paused = True
+    assert _ask_hear(a).status_code == 204
+    hear.paused = False
+    monkeypatch.setattr(hear, "why_off", lambda: "switched off")
+    assert _ask_hear(a).status_code == 204 and beat() is False
+    monkeypatch.setattr(hear, "why_off", lambda: None)
+    assert _ask_hear(a).status_code == 200
+
+
+def test_a_song_nobody_can_read_is_passed_over(admin, tmp_path, hear):
+    _t, _f, there = seed_song(tmp_path, "there")
+    _t, _f, gone = seed_song(tmp_path, "gone")
+    gone.unlink()
+    a = pair(admin, "a-pc", enable=True)
+    jobs = _ask_hear(a).get_json()["jobs"]
+    assert len(jobs) == 1 and jobs[0]["input"]["size_bytes"] == there.stat().st_size
+
+
+def test_the_status_says_another_computer_is_at_it(admin, tmp_path, hear, monkeypatch):
+    from api import background_work as bw
+    track_id, _fid, path = seed_song(tmp_path, "hum")
+    job = {"key": "hear-fingerprints", "state": "waiting", "why": "somebody is watching", "item": {}}
+    assert bw._with_help(job, "hear") == job
+    a = pair(admin, "spare-pc", enable=True)
+    assert _ask_hear(a).status_code == 200
+    helped = bw._with_help(job, "hear")
+    assert helped["state"] == "working" and helped["why"] is None and helped["verb"] == "On spare-pc"
+    assert helped["item"]["title"] == path.stem
+    assert bw._with_help({**job, "state": "paused"}, "hear")["state"] == "paused"
+    assert bw._with_help(job, "analysis") == job
 
 
 def test_a_film_is_read_in_ranges(admin, tmp_path, video_clean):

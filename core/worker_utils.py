@@ -3,7 +3,7 @@
 import logging
 import re
 import threading
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def artist_name_matches(query: str, result: str,
     nq, nr = normalize_artist_name(query), normalize_artist_name(result)
     if not nq or not nr:
         return False
-    return SequenceMatcher(None, nq, nr).ratio() >= threshold
+    return sequence_ratio(nq, nr) >= threshold
 
 
 # --- Same-name artist disambiguation by owned-catalog overlap -------------
@@ -71,15 +71,14 @@ def normalize_release_title(title: str) -> str:
 def shared_releases(owned_titles, candidate_titles, threshold: float = 0.85) -> set:
     """the OWNED album titles that are in the candidate's catalog, normalized
     (fuzzy, edition-insensitive; another number is another release)"""
+    from core.text.title_match import bounded_ratio
     owned = {normalize_release_title(t) for t in (owned_titles or []) if t} - {''}
     cand = {normalize_release_title(t) for t in (candidate_titles or []) if t} - {''}
     found = owned & cand
+    alike = bounded_ratio(threshold)
     for title in owned - found:
-        close = SequenceMatcher(None, '', title)
         for other in cand:
-            close.set_seq1(other)
-            if (close.real_quick_ratio() >= threshold and close.quick_ratio() >= threshold
-                    and close.ratio() >= threshold and not _numbers_name_another_release(title, other)):
+            if alike(other, title) >= threshold and not _numbers_name_another_release(title, other):
                 found.add(title)
                 break
     return found
@@ -140,7 +139,7 @@ def pick_album_match(title, albums, score, threshold, name_of=None, holds_the_so
         if value < threshold:
             continue
         have = fold_title(name, drop_brackets=False)
-        fits.append(((bool(want) and have == want, value, SequenceMatcher(None, want, have).ratio()),
+        fits.append(((bool(want) and have == want, value, sequence_ratio(want, have)),
                      another_version(title or '', name), album))
     asked = 0
     # the first listed goes first among equals

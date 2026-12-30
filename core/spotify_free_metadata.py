@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Optional
 
 from core.spotapi_hashes import install as install_spotapi_hashes
@@ -48,7 +48,7 @@ def rank_albums_by_name(albums: list[dict], album_name: str, limit: int = 10) ->
     candidates, since SpotipyFree has no album-name search of its own."""
     target = _norm_name(album_name)
     scored = [
-        (SequenceMatcher(None, _norm_name((alb or {}).get('name', '')), target).ratio(), alb)
+        (sequence_ratio(_norm_name((alb or {}).get('name', '')), target), alb)
         for alb in (albums or [])
     ]
     scored.sort(key=lambda t: t[0], reverse=True)
@@ -255,8 +255,8 @@ class SpotifyFreeMetadataClient:
         target_artist = _norm_name(artist_name)
         best = max(
             artists,
-            key=lambda a: SequenceMatcher(
-                None, _norm_name(a.get('name', '')), target_artist).ratio(),
+            key=lambda a: sequence_ratio(
+                _norm_name(a.get('name', '')), target_artist),
         )
         artist_id = best.get('id')
         if not artist_id:

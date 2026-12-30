@@ -108,6 +108,7 @@ export const RELEASES: Release[] = [
       "Christmas and other holidays have a music channel when you own 12 songs for them, and every holiday film channel has one for kids. An artist's tag no longer makes a song holiday music.",
       'A history of every metadata change: what was there before, who changed it and from which source, with Undo for a song, an album, an artist or a whole run, thanks to @nick2000713 (#3056).',
       "A re-tag can't give a song the title and length of its remix or live take, a source can't give anything another name, and Metadata Check puts right what went wrong before (#3056, #3090).",
+      'The Metadata Gap Filler no longer proposes the ID of a live take or another song: it goes by ISRC, singer and length, and closes the wrong findings you have, thanks to @nick2000713 (#3166).',
       'One rule everywhere for whether two recordings are the same length, three seconds, and artist pages are matched by their releases, not by the name.',
       "Downloads: artist and length don't make up for another title, a finished Soulseek download says how it ended (#3058), and files AcoustID couldn't be asked about are held when only verified ones may come in.",
       "An album's files are matched to its songs all at once, so a bonus track or another edition no longer moves the others, and a Soulseek folder of silent fake files is passed over (#3112). A switch takes only folders with every song of the album.",
@@ -130,7 +131,8 @@ export const RELEASES: Release[] = [
       "Music apps: a big artist's albums have their songs on the next visit (#3129), and an artist nobody has a picture of isn't searched for on every look (#3130).",
       "Music apps: a song you own is recognised when its title names the guest (#3132) or the artists are joined with & (#3137), and a search no longer waits for each song's album in turn (#3136).",
       "Music apps: albums and songs you don't own have their genres and their guests (#3162), and the log says which album or search was slow (#3161).",
-      'Plugins: small programs that add rows, pages, menu entries, search results, playlists or a download source. An admin puts one in from GitHub or a zip and says what it may do. It runs apart from your keys and is switched off when it keeps breaking, but only add ones from people you trust. Anybody can switch one off just for themselves (#3138).',
+      "Five plugins come with SoulSync, one click each: artist news from music magazines, the soundtrack on a movie's page, lights that follow the movie through Home Assistant or a webhook, a picker for movie night, and album birthdays (#3138).",
+      'Plugins: small programs that add rows, pages, menu entries, search results, playlists or a download source. An admin puts one in from GitHub or a zip and says what it may do. It runs apart from your keys and is switched off when it keeps breaking, but only add ones from people you trust. Anybody can switch one off just for themselves, or only in some places (#3138).',
       'The desktop app for Windows, Mac and Linux opens the SoulSync you have, at home and away, or runs a whole one right there without Docker or Python. It plays on beside the clock with a small player and a search, and shows your song on Discord by itself (#3141).',
       'An AI client can look after your library over MCP with an admin key: it says what it would do first, never sees a password, and only deletes a file if you allow it, thanks to @nick2000713 (#3086).',
       "A member's API key manages their own Wishlist and Watchlist (#3064).",
@@ -152,11 +154,11 @@ export const RELEASES: Release[] = [
       'Faster matching: 2,500 Soulseek results are scored in 1.1 seconds instead of 2.1. That part, like waveforms, tempo, key and skip markers, runs natively in Docker and is optional everywhere else (#3057, #3063, #3072).',
       "Faster song analysis: what's next is found in half a second instead of 5 on 350,000 songs, a waveform in half the time with a ninth of the memory, and the first song after an update takes 4 seconds, not 49 (#2936, #3057, #3103).",
       'Faster skip markers, thumbnails and subtitles: shared intros 5 times, credits 7 times, subtitles 4 times, and the video workers find what is next in a tenth of the time (#3072).',
-      'A spare computer can do the heavy work with Processync: song analysis, loudness, intros and credits, and preview thumbnails. Pair it under Settings, Devices, Workers (#3093, #3108).',
+      'A spare computer can do the heavy work with Processync: song analysis, loudness, intros and credits, preview thumbnails and Hear fingerprints. It goes on while somebody streams. Pair it under Settings, Devices, Workers (#3093, #3108).',
       'Less memory: thirteen checks held 6 GB for days on 312,000 songs and read a few thousand at a time now, the Plex poll no longer takes 2 GB every half hour, and song analysis holds 135 MB between songs instead of up to 440 (#2936).',
       'Less memory: a recap search takes half, the guide keeps eight days a channel, Discover is held to 32 MB, and lists that grew until a restart are let go, thanks to @Randomname653 (#3072, #3076 to #3080, #3094).',
       'Quieter background work: backups run in the background with their progress, and backups, scans and Discover make room for whoever is playing something (#3091, #3094, #3102).',
-      'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
+      'More pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163, #3168), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
     ],
     items: [
       {
@@ -251,13 +253,13 @@ export const RELEASES: Release[] = [
       {
         title: 'Plugins',
         icon: 'gear',
-        desc: 'Small programs that add rows, pages or a download source. You say what each one may do (#3138).',
+        desc: 'Artist news, lights that follow the movie, a picker for movie night: five are ready to add, and anybody can write more. You say what each one may do (#3138).',
         page: 'settings',
       },
       {
         title: 'Lighter and faster',
         icon: 'pulse',
-        desc: 'Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new reads no song again, and checks no longer fill the memory (#2936). The release calendar is there after one request instead of a hundred (#3120).',
+        desc: 'Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new reads no song again, and checks no longer fill the memory (#2936, #3167). The release calendar is there after one request instead of a hundred (#3120).',
         page: 'dashboard',
       },
       {

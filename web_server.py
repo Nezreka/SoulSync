@@ -4416,13 +4416,13 @@ def _find_downloaded_file(download_path, track_data):
                 # Check if this is our target file
                 if is_streaming_source and target_filename_youtube:
                     # For YouTube/Tidal, use fuzzy matching (case-insensitive, flexible)
-                    from difflib import SequenceMatcher
+                    from core.acceleration import ratio as sequence_ratio
                     # For Tidal, compare without extension (file could be .flac or .m4a)
                     compare_target = target_filename_youtube.lower()
                     compare_file = file.lower()
                     if is_tidal or is_qobuz or is_hifi or is_amazon or is_deezer or is_soundcloud:
                         compare_file = os.path.splitext(compare_file)[0]
-                    similarity = SequenceMatcher(None, compare_file, compare_target).ratio()
+                    similarity = sequence_ratio(compare_file, compare_target)
 
                     source_label = (
                         'HiFi' if is_hifi else (
@@ -4571,6 +4571,8 @@ from core.connection_test import (
     run_service_test,
     init as _init_connection_test,
 )
+from core import settings_i18n
+from core.i18n import request_language
 
 
 from core.connection_detect import run_detection
@@ -6305,7 +6307,9 @@ def test_connection_endpoint():
     data = request.get_json()
     service = data.get('service')
     if not service:
-        return jsonify({"success": False, "error": "No service specified."}), 400
+        return jsonify({"success": False,
+                        "error": settings_i18n.text('settings.server.verify.noServiceSpecified',
+                                                    "No service specified.")}), 400
 
     logger.info(f"Received test connection request for: {service}")
 
@@ -6445,37 +6449,45 @@ def import_config_bundle():
 # ── Per-service verify cache ──
 # Stores the last verify result per service for 5 minutes to prevent
 # hammering external APIs when the user rapidly expands/collapses cards.
-_settings_verify_cache = {}    # service -> {'success': bool, 'message': str, 'error': str, 'ts': float}
+_settings_verify_cache = {}    # (service, lang) -> {'success': bool, 'message': str, 'error': str, 'ts': float}
 _settings_verify_cache_lock = threading.Lock()
 _SETTINGS_VERIFY_TTL_SECONDS = 300
 
 
-def _get_cached_verify_result(service: str):
+def _get_cached_verify_result(service: str, lang: str):
     with _settings_verify_cache_lock:
-        entry = _settings_verify_cache.get(service)
+        entry = _settings_verify_cache.get((service, lang))
         if entry and (time.time() - entry['ts']) < _SETTINGS_VERIFY_TTL_SECONDS:
             return entry
         return None
 
 
-def _store_verify_result(service: str, success: bool, message: str):
+def _store_verify_result(service: str, success: bool, message: str, lang: str):
     with _settings_verify_cache_lock:
-        _settings_verify_cache[service] = {
+        _settings_verify_cache[(service, lang)] = {
             'success': bool(success),
             'message': message or '',
-            'error': '' if success else (message or 'Unknown error'),
+            'error': '' if success else (
+                message or settings_i18n.text('settings.server.verify.unknownError', 'Unknown error', lang)
+            ),
             'ts': time.time(),
         }
 
 
-def _run_single_verify(service: str):
+def _run_single_verify(service: str, lang: str | None = None):
     """Run verify for one service, reading its current saved config. Returns cached
     result if recent, else executes run_service_test and caches the outcome.
     """
+    lang = lang or request_language()
     if service not in SERVICE_CONFIG_REGISTRY:
-        return {'success': False, 'error': f'Unknown service: {service}', 'cached': False}
+        return {
+            'success': False,
+            'error': settings_i18n.text('settings.server.verify.unknownService',
+                                        f'Unknown service: {service}', lang, service=service),
+            'cached': False,
+        }
 
-    cached = _get_cached_verify_result(service)
+    cached = _get_cached_verify_result(service, lang)
     if cached:
         return {
             'success': cached['success'],
@@ -6486,17 +6498,19 @@ def _run_single_verify(service: str):
 
     try:
         saved_config = config_manager.get(service, {}) or {}
-        success, message = run_service_test(service, saved_config)
-        _store_verify_result(service, success, message)
+        success, message = run_service_test(service, saved_config, lang)
+        _store_verify_result(service, success, message, lang)
         return {
             'success': bool(success),
-            'error': '' if success else (message or 'Verification failed'),
+            'error': '' if success else (
+                message or settings_i18n.text('settings.server.verify.failed', 'Verification failed', lang)
+            ),
             'message': message or '',
             'cached': False,
         }
     except Exception as e:
         logger.error(f"verify error for {service}: {e}")
-        _store_verify_result(service, False, str(e))
+        _store_verify_result(service, False, str(e), lang)
         return {'success': False, 'error': str(e), 'cached': False}
 
 
@@ -6511,23 +6525,26 @@ def settings_verify_endpoint():
     Concurrency capped at 3 to avoid rate-limiting ourselves on Expand All.
     """
     try:
+        lang = request_language()
         data = request.get_json(silent=True) or {}
         services = data.get('services') or []
         if isinstance(services, str):
             services = [services]
         if not services:
-            return jsonify({'error': 'No services specified'}), 400
+            return jsonify({'error': settings_i18n.text('settings.server.verify.noServices',
+                                                         'No services specified', lang)}), 400
 
         force = (request.args.get('force') or '').strip().lower() in ('1', 'true', 'yes')
         if force:
             with _settings_verify_cache_lock:
                 for svc in services:
-                    _settings_verify_cache.pop(svc, None)
+                    for key in [k for k in _settings_verify_cache if k[0] == svc]:
+                        _settings_verify_cache.pop(key, None)
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
         results = {}
         with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = {pool.submit(_run_single_verify, svc): svc for svc in services}
+            futures = {pool.submit(_run_single_verify, svc, lang): svc for svc in services}
             for fut in as_completed(futures):
                 svc = futures[fut]
                 try:
@@ -6548,7 +6565,9 @@ def test_dashboard_connection_endpoint():
     data = request.get_json()
     service = data.get('service')
     if not service:
-        return jsonify({"success": False, "error": "No service specified."}), 400
+        return jsonify({"success": False,
+                        "error": settings_i18n.text('settings.server.verify.noServiceSpecified',
+                                                    "No service specified.")}), 400
 
     logger.info(f"Received dashboard test connection request for: {service}")
 
@@ -9662,7 +9681,7 @@ def _find_completed_file_robust_legacy(download_dir, api_filename, transfer_dir=
     proves itself in the field."""
     import re
     import os
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     from unidecode import unidecode
 
     audio_extensions = {
@@ -9740,7 +9759,7 @@ def _find_completed_file_robust_legacy(download_dir, api_filename, transfer_dir=
 
                 # Fuzzy matching for variations
                 normalized_file = normalize_for_finding(file)
-                similarity = SequenceMatcher(None, normalized_target, normalized_file).ratio()
+                similarity = sequence_ratio(normalized_target, normalized_file)
 
                 if similarity > highest_fuzzy_similarity:
                     highest_fuzzy_similarity = similarity
@@ -11754,7 +11773,7 @@ def library_check_tracks():
             return jsonify({"success": True, "owned_tracks": owned_map})
 
         # Pre-normalize all DB track titles for fast in-memory comparison
-        from difflib import SequenceMatcher
+        from core.acceleration import ratio as sequence_ratio
         try:
             from unidecode import unidecode
         except ImportError:
@@ -11816,7 +11835,7 @@ def library_check_tracks():
         if target_album_norm:
             for entry in db_title_entries:
                 db_album = _normalize(getattr(entry[2], 'album_title', '') or '')
-                if db_album and SequenceMatcher(None, target_album_norm, db_album).ratio() >= 0.7:
+                if db_album and sequence_ratio(target_album_norm, db_album) >= 0.7:
                     album_entries.append(entry)
                 else:
                     other_entries.append(entry)

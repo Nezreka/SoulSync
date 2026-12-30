@@ -8,6 +8,8 @@
  * nothing else there is written back). Each saves when changed, as before.
  */
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { Card, Row, Select, Switch } from '../ui';
 import s from '../ui/settings.module.css';
 import { DOWNLOADS_URL, useVideoDownloads, videoDownloads } from './video-downloads';
@@ -36,6 +38,69 @@ export const REGIONS: Array<[string, string]> = [
   ['KR', 'South Korea'],
 ];
 
+/** the region names as the current language shows them */
+const REGION_LABELS: Record<string, string> = {
+  get US() {
+    return i18nT('settings.common.libraryVideoPrefs.regionUS', { defaultValue: 'United States' });
+  },
+  get GB() {
+    return i18nT('settings.common.libraryVideoPrefs.regionGB', { defaultValue: 'United Kingdom' });
+  },
+  get CA() {
+    return i18nT('settings.common.libraryVideoPrefs.regionCA', { defaultValue: 'Canada' });
+  },
+  get AU() {
+    return i18nT('settings.common.libraryVideoPrefs.regionAU', { defaultValue: 'Australia' });
+  },
+  get IE() {
+    return i18nT('settings.common.libraryVideoPrefs.regionIE', { defaultValue: 'Ireland' });
+  },
+  get NZ() {
+    return i18nT('settings.common.libraryVideoPrefs.regionNZ', { defaultValue: 'New Zealand' });
+  },
+  get DE() {
+    return i18nT('settings.common.libraryVideoPrefs.regionDE', { defaultValue: 'Germany' });
+  },
+  get FR() {
+    return i18nT('settings.common.libraryVideoPrefs.regionFR', { defaultValue: 'France' });
+  },
+  get ES() {
+    return i18nT('settings.common.libraryVideoPrefs.regionES', { defaultValue: 'Spain' });
+  },
+  get IT() {
+    return i18nT('settings.common.libraryVideoPrefs.regionIT', { defaultValue: 'Italy' });
+  },
+  get NL() {
+    return i18nT('settings.common.libraryVideoPrefs.regionNL', { defaultValue: 'Netherlands' });
+  },
+  get SE() {
+    return i18nT('settings.common.libraryVideoPrefs.regionSE', { defaultValue: 'Sweden' });
+  },
+  get NO() {
+    return i18nT('settings.common.libraryVideoPrefs.regionNO', { defaultValue: 'Norway' });
+  },
+  get DK() {
+    return i18nT('settings.common.libraryVideoPrefs.regionDK', { defaultValue: 'Denmark' });
+  },
+  get BR() {
+    return i18nT('settings.common.libraryVideoPrefs.regionBR', { defaultValue: 'Brazil' });
+  },
+  get MX() {
+    return i18nT('settings.common.libraryVideoPrefs.regionMX', { defaultValue: 'Mexico' });
+  },
+  get IN() {
+    return i18nT('settings.common.libraryVideoPrefs.regionIN', { defaultValue: 'India' });
+  },
+  get JP() {
+    return i18nT('settings.common.libraryVideoPrefs.regionJP', { defaultValue: 'Japan' });
+  },
+  get KR() {
+    return i18nT('settings.common.libraryVideoPrefs.regionKR', { defaultValue: 'South Korea' });
+  },
+};
+
+const regionLabel = (code: string, fallback: string) => REGION_LABELS[code] ?? fallback;
+
 const toast = (message: string, type: string) => window.showToast?.(message, type);
 
 /** saveMonitorSpecials: the one key, alone. the switch goes back when the
@@ -45,23 +110,49 @@ async function saveSpecials(on: boolean) {
   const error = await postSettings(DOWNLOADS_URL, { monitor_specials: on });
   if (error === null) {
     videoDownloads.accepted({ monitor_specials: on });
-    toast(on ? 'Specials monitored' : 'Specials unmonitored', 'success');
+    toast(
+      on
+        ? i18nT('settings.common.libraryVideoPrefs.specialsMonitored', {
+            defaultValue: 'Specials monitored',
+          })
+        : i18nT('settings.common.libraryVideoPrefs.specialsUnmonitored', {
+            defaultValue: 'Specials unmonitored',
+          }),
+      'success',
+    );
   } else {
     videoDownloads.edit({ monitor_specials: !on });
-    toast(`Couldn't save Monitor Specials: ${error}`, 'error');
+    toast(
+      i18nT('settings.common.libraryVideoPrefs.specialsSaveFailed', {
+        defaultValue: "Couldn't save Monitor Specials: {{error}}",
+        error,
+      }),
+      'error',
+    );
   }
 }
 
 /** Appearance, video side: what the movie and show pages show */
 export function VideoPagesCard() {
+  const { t } = useTranslation();
   const { autoplay, region } = useVideoPrefs();
   return (
     <div data-ui="" data-video-only="" className={s.stack}>
-      <Card title="Video pages" hint="What the movie and show pages show. Saves at once.">
+      <Card
+        title={t('settings.common.libraryVideoPrefs.pagesTitle', { defaultValue: 'Video pages' })}
+        hint={t('settings.common.libraryVideoPrefs.pagesHint', {
+          defaultValue: 'What the movie and show pages show. Saves at once.',
+        })}
+      >
         <Row
-          label="Autoplay trailers in the billboard"
+          label={t('settings.common.libraryVideoPrefs.autoplayLabel', {
+            defaultValue: 'Autoplay trailers in the billboard',
+          })}
           htmlFor="video-billboard-autoplay"
-          help="Plays a muted trailer behind the hero after a moment (uses more bandwidth)."
+          help={t('settings.common.libraryVideoPrefs.autoplayHelp', {
+            defaultValue:
+              'Plays a muted trailer behind the hero after a moment (uses more bandwidth).',
+          })}
         >
           <Switch
             id="video-billboard-autoplay"
@@ -72,16 +163,23 @@ export function VideoPagesCard() {
         </Row>
         <Row
           field
-          label="Where-to-watch region"
+          label={t('settings.common.libraryVideoPrefs.regionLabel', {
+            defaultValue: 'Where-to-watch region',
+          })}
           htmlFor="video-watch-region"
-          help="The country whose streaming services a title lists."
+          help={t('settings.common.libraryVideoPrefs.regionHelp', {
+            defaultValue: 'The country whose streaming services a title lists.',
+          })}
         >
           <Select
             id="video-watch-region"
             data-video-pref="watch_region"
             value={region}
             onChange={(event) => void videoPrefs.change({ region: event.target.value })}
-            options={REGIONS.map(([value, label]) => ({ value, label }))}
+            options={REGIONS.map(([value, label]) => ({
+              value,
+              label: regionLabel(value, label),
+            }))}
           />
         </Row>
       </Card>
@@ -95,18 +193,31 @@ export function VideoPagesCard() {
  *  people look for it (#2407), and the Library tab is the same on both
  *  sides. only what you see changes, files keep their names */
 export function VideoTitlesCard() {
+  const { t } = useTranslation();
   const { libraryTitle } = useVideoPrefs();
   return (
     <Card
-      title="Titles in your library"
-      hint="Only what you see. File names and searches keep your server's title. Saves at once."
+      title={t('settings.common.libraryVideoPrefs.titlesTitle', {
+        defaultValue: 'Titles in your library',
+      })}
+      hint={t('settings.common.libraryVideoPrefs.titlesHint', {
+        defaultValue:
+          "Only what you see. File names and searches keep your server's title. Saves at once.",
+      })}
     >
       <Row
         field
-        label="Titles shown as"
+        label={t('settings.common.libraryVideoPrefs.titlesShownAs', {
+          defaultValue: 'Titles shown as',
+        })}
         htmlFor="video-library-title"
-        help="The name movies and shows go by in your library and the player."
-        more="How to Train Your Dragon is “Dragons” in France. The names come from TMDB and fill in over a few minutes; a title without one keeps your server's name. Searches always use your server's title, plus the countries picked under Downloads."
+        help={t('settings.common.libraryVideoPrefs.titlesHelp', {
+          defaultValue: 'The name movies and shows go by in your library and the player.',
+        })}
+        more={t('settings.common.libraryVideoPrefs.titlesMore', {
+          defaultValue:
+            "How to Train Your Dragon is “Dragons” in France. The names come from TMDB and fill in over a few minutes; a title without one keeps your server's name. Searches always use your server's title, plus the countries picked under Downloads.",
+        })}
       >
         <Select
           id="video-library-title"
@@ -115,9 +226,25 @@ export function VideoTitlesCard() {
           disabled={libraryTitle == null}
           onChange={(event) => void videoPrefs.change({ libraryTitle: event.target.value })}
           options={[
-            { value: '', label: 'Your server’s title' },
-            { value: 'original', label: 'Original title' },
-            ...REGIONS.map(([value, label]) => ({ value, label: `The title in ${label}` })),
+            {
+              value: '',
+              label: t('settings.common.libraryVideoPrefs.titleServer', {
+                defaultValue: 'Your server’s title',
+              }),
+            },
+            {
+              value: 'original',
+              label: t('settings.common.libraryVideoPrefs.titleOriginal', {
+                defaultValue: 'Original title',
+              }),
+            },
+            ...REGIONS.map(([value, label]) => ({
+              value,
+              label: t('settings.common.libraryVideoPrefs.titleInCountry', {
+                defaultValue: 'The title in {{country}}',
+                country: regionLabel(value, label),
+              }),
+            })),
           ]}
         />
       </Row>
@@ -128,13 +255,22 @@ export function VideoTitlesCard() {
 /** Downloads > Behaviour, Video: specials (season 0) hunted or not
  *  (monitor_specials in the video db; VideoDatabase._apply_specials_policy) */
 export function MonitorSpecialsRow() {
+  const { t } = useTranslation();
   const { config } = useVideoDownloads();
   return (
     <Row
-      label="Monitor Specials (season 0)"
+      label={t('settings.common.libraryVideoPrefs.monitorSpecialsLabel', {
+        defaultValue: 'Monitor Specials (season 0)',
+      })}
       htmlFor="video-monitor-specials"
-      help="Off: every show's Specials season is unmonitored, so its episodes are never searched or added to the wishlist."
-      more="A show that is nothing but specials keeps them, and a Specials season you switch on by hand on a show's page stays on. Turning this back on monitors the ones it switched off."
+      help={t('settings.common.libraryVideoPrefs.monitorSpecialsHelp', {
+        defaultValue:
+          "Off: every show's Specials season is unmonitored, so its episodes are never searched or added to the wishlist.",
+      })}
+      more={t('settings.common.libraryVideoPrefs.monitorSpecialsMore', {
+        defaultValue:
+          "A show that is nothing but specials keeps them, and a Specials season you switch on by hand on a show's page stays on. Turning this back on monitors the ones it switched off.",
+      })}
     >
       <Switch
         id="video-monitor-specials"

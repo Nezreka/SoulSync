@@ -17,7 +17,7 @@ export interface Plugin {
   description: string;
   author: string;
   homepage: string;
-  /** owner/repo on github, null for one from a file */
+  /** owner/repo on github, soulsync:<id> for one that comes with it, null for one from a file */
   source: string | null;
   /** a newer version found on github */
   newer: string | null;
@@ -30,6 +30,17 @@ export interface Plugin {
   ran_at: number | null;
   wants: (Want & { allowed: boolean })[];
   settings: boolean;
+  /** it can be tried with a button */
+  test: boolean;
+}
+
+/** one that comes with SoulSync and isn't in yet */
+export interface Ready {
+  id: string;
+  name: string;
+  description: string;
+  source: string;
+  wants: Want[];
 }
 
 export interface Plugins {
@@ -38,7 +49,14 @@ export interface Plugins {
   needs_pin: boolean;
   dev_key_until: number | null;
   plugins: Plugin[];
+  ready: Ready[];
 }
+
+const OURS = 'soulsync:';
+export const isOurs = (source: string | null) => !!source?.startsWith(OURS);
+/** where it's from, in words */
+export const from = (source: string | null) =>
+  isOurs(source) ? 'comes with SoulSync' : (source ?? 'from a file');
 
 /** a plugin that was looked at. nothing is installed yet */
 export interface Seen {
@@ -63,13 +81,18 @@ export interface Seen {
   had: string[];
 }
 
+export type FieldValue = string | number | boolean | string[] | null;
+
 export interface PluginField {
   key: string;
-  type: 'text' | 'number' | 'switch' | 'secret' | 'choice';
+  type: 'text' | 'number' | 'switch' | 'secret' | 'choice' | 'tags';
   label: string;
   help?: string;
   choices?: string[];
-  value?: string | number | boolean;
+  min?: number;
+  max?: number;
+  required?: boolean;
+  value?: FieldValue;
   /** a secret never comes back, only that there is one */
   is_set?: boolean;
 }
@@ -97,6 +120,8 @@ export const switchPlugin = (id: string, on: boolean) => call(`${one(id)}/on`, s
 export const allowPlugin = (id: string, what: string, yes: boolean) =>
   call(`${one(id)}/allow`, send('PUT', { what, yes }));
 export const deletePlugin = (id: string) => call(one(id), send('DELETE'));
+export const testPlugin = (id: string) =>
+  call<{ message: string }>(`${one(id)}/test`, send('POST'));
 export const getLog = (id: string) => call<{ lines: LogLine[] }>(`${one(id)}/log`);
 export const getFields = (id: string) => call<{ fields: PluginField[] }>(`${one(id)}/settings`);
 export const saveFields = (id: string, settings: Record<string, unknown>) =>

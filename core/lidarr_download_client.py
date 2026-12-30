@@ -20,7 +20,7 @@ import uuid
 import shutil
 import threading
 from datetime import datetime, timezone
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import List, Optional, Dict, Any, Tuple
 from pathlib import Path
 
@@ -788,7 +788,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             return 0.0
         if a == b:
             return 1.0
-        return SequenceMatcher(None, a, b).ratio()
+        return sequence_ratio(a, b)
 
     def _hinted_album_lookup(self) -> List[Dict[str, Any]]:
         """Lookup results for the album of the track being searched (from the

@@ -133,6 +133,46 @@ describe('the player search', () => {
     expect(pressed).toHaveBeenCalledTimes(1);
   });
 
+  it('opens what a plugin found where it belongs', async () => {
+    plugins = [{ id: 'owl', search: true }];
+    const about = { title: '', subtitle: '', image: '' };
+    const song = { title: 'Far Off', artist: 'June Reed', album: '', duration_ms: null };
+    found.mockResolvedValue({
+      sections: [
+        {
+          ...about,
+          title: 'Finds',
+          plugin: 'owl',
+          plugin_name: 'Night Owl',
+          items: [
+            { ...about, kind: 'movie', id: 7, here: true, title: 'Heat' },
+            { ...about, kind: 'episode', id: 9, show_id: 4, show: 'Loft', title: 'Pilot' },
+            { ...about, kind: 'album', id: 3, title: 'Night Bus' },
+            { ...about, kind: 'link', url: 'https://example.com/p/1', title: 'A playlist' },
+            // nothing of it can play here
+            {
+              ...about,
+              kind: 'set',
+              title: 'Nothing',
+              songs: [{ ...about, kind: 'song', id: null, song }],
+            },
+          ],
+        },
+      ],
+    });
+    const box = await mount();
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'heat' } });
+    await screen.findByText('Finds · Night Owl');
+    const rows = screen.getAllByRole('option');
+    expect(rows.map((x) => x.getAttribute('href')?.replace(/^.*\/player/, '/player'))).toEqual([
+      '/player/movies/7',
+      '/player/tv/4/episode/9',
+      '/player/music/album/3',
+      '/player/music',
+    ]);
+  });
+
   it('asks no plugin when none searches', async () => {
     plugins = [{ id: 'owl', search: false }];
     found.mockClear();

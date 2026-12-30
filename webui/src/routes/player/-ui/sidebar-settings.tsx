@@ -11,7 +11,7 @@ import { playerLibrariesQuery, playerSettingsQuery, savePlayerSettings } from '.
 import { styles as k } from './kit';
 import { notifyError } from './notice';
 import { NAV, NAV_GROUPS, useSections } from './sections';
-import { navPlaces } from './shell';
+import { navPlaces, usePinnedPlugins } from './shell';
 import { SIDE_PLAYLISTS } from './side-playlists';
 import s from './social.module.css';
 
@@ -34,6 +34,7 @@ export function SidebarSettings() {
   const every = navPlaces(
     NAV.filter((entry) => entry.visible(sections)),
     ownPages,
+    usePinnedPlugins(),
   );
   const hidden = new Set(settings?.sidebar_hidden ?? []);
   // every place in its saved order, the hidden ones too (they are listed here to bring back)

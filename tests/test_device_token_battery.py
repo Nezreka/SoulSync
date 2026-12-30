@@ -41,6 +41,8 @@ OPTED_IN = {
     "plugins.plugin_rows": A.PLAYBACK,
     "plugins.plugin_search": A.PLAYBACK,
     "plugins.plugin_page": A.PLAYBACK,
+    "plugins.plugin_groups": A.PLAYBACK,
+    "plugins.plugin_suggest": A.PLAYBACK,
     "plugins.plugin_action": A.PLAYBACK,
     "plugins.my_plugin_settings": A.PLAYBACK,
     "lib2_friend_artist": A.PLAYBACK,

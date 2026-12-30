@@ -71,6 +71,7 @@ import { notify } from '../-ui/notice';
 import { QueueIcon } from '../-ui/playback/icons';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
 import { PluginButton, PluginRows } from '../-ui/plugins/sections';
+import { usePluginSongActions } from '../-ui/plugins/song-actions';
 import { useSections } from '../-ui/sections';
 import { openShareLink } from '../-ui/share-link';
 import { ConfirmSheet, Sheet } from '../-ui/sheet';
@@ -326,6 +327,7 @@ function PlaylistPage() {
     () => (p ? playlistItems({ ...p, songs: sorted }, undefined, plays) : []),
     [p, sorted, plays],
   );
+  const fromPlugins = usePluginSongActions();
   const picked = useMemo(
     () => sorted.filter((x) => selection.picked.has(ids.get(x) ?? '')),
     [sorted, ids, selection.picked],
@@ -835,6 +837,10 @@ function PlaylistPage() {
                     { label: 'Remove', danger: true, run: () => void edit('remove', picked) },
                   ]
                 : []),
+              ...fromPlugins(
+                picked.flatMap((x) => x.track_id ?? []),
+                selection.clear,
+              ),
             ]}
           />
         </div>

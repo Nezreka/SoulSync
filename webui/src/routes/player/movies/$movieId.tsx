@@ -38,6 +38,7 @@ import { Badge, Hero, ResumePlay, VerdictBadge, styles as s } from '../-ui/kit';
 import { CrewList, mergeCrew, StudioLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { PluginRows } from '../-ui/plugins/sections';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { ServerScore } from '../-ui/ratings/title-rating';
@@ -265,6 +266,7 @@ function MoviePage() {
               fallback={genreMatches}
               selfTmdb={tmdbId}
             />
+            <PluginRows place="movie" id={id} />
             <Gallery gallery={extras.data?.gallery} />
             <ServerReviews kind="movie" id={String(id)} title={m.title} meta={rateMeta} />
             <Comments itemType="movie" itemId={String(id)} title={m.title} />

@@ -277,6 +277,8 @@
       "linkEndedDetail": "Its owner ended it, or deleted the playlist. Your songs stay. Ask for a new link to keep it up to date.",
       "linkTaken": "Another server follows this link now",
       "linkTakenDetail": "Only one server can follow it once it's claimed. Its owner can clear that, or give you a new link. Your songs stay.",
+      "pluginOff": "The plugin that reads it is off",
+      "pluginOffDetail": "Switch it on again, or add it again, and it's kept up to date. Your songs stay.",
       "private": "Private on {{name}} now",
       "privateDetail": "Make it public there to keep it up to date. Your songs stay.",
       "refresh": "Refresh",

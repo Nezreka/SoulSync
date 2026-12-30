@@ -1,0 +1,49 @@
+{
+  "ui": {
+    "orderList": {
+      "addedAt": "{{name}} добавлен на позицию {{position}} из {{total}}.",
+      "atPosition": "{{name}} на позиции {{position}} из {{total}}.",
+      "cancelled": "Отменено. {{name}} остался на месте.",
+      "cancelledBack": "Отменено. {{name}} вернулся на позицию {{position}} из {{total}}.",
+      "dragHint": "Перетащите, чтобы изменить порядок. Пробел — взять, стрелки — переместить.",
+      "droppedAfter": "Опущен. {{rest}}",
+      "droppedAt": "Опущен. {{name}} на позиции {{position}} из {{total}}.",
+      "droppedBack": "Опущен. {{name}} вернулся на позицию {{position}} из {{total}}.",
+      "droppedUnused": "Опущен. {{name}} больше не используется.",
+      "itemAction": "{{action}} {{name}}",
+      "keepAtLeastOne": "Оставьте хотя бы один",
+      "moreFor": "Ещё для {{name}}",
+      "moveDown": "Переместить ниже",
+      "moveOrChange": "{{name}}: переместить или изменить",
+      "moveUp": "Переместить выше",
+      "movedTo": "{{name}} перемещён на позицию {{position}} из {{total}}",
+      "movingNow": "Перемещение. Сейчас позиция {{position}} из {{total}}.",
+      "noLongerUsed": "{{name}} больше не используется.",
+      "pickedUp": "{{name}} взят",
+      "pickedUpAt": "{{name}} взят, позиция {{position}} из {{total}}",
+      "pickedUpKeys": "{{name}} взят, позиция {{position}} из {{total}}. Стрелки перемещают, пробел опускает, Escape возвращает на место.",
+      "reorder": "Переместить {{name}}, позиция {{position}} из {{total}}",
+      "stopUsing": "Не использовать",
+      "use": "Использовать"
+    },
+    "parts": {
+      "add": "Добавить",
+      "copied": "Скопировано",
+      "copy": "Копировать",
+      "hideTyped": "Скрыть введённое",
+      "itemLabel": "Элемент {{count}}",
+      "lock": "Заблокировать",
+      "moreAboutSetting": "Подробнее о настройке",
+      "moreOptions": "Ещё параметры",
+      "needsLook": "Требует внимания",
+      "notSavedYet": "Ещё не сохранено",
+      "removeItem": "Удалить {{name}}",
+      "saved": "Сохранено",
+      "showTyped": "Показать введённое",
+      "testConnection": "Проверить подключение",
+      "testing": "Проверка…",
+      "unlock": "Разблокировать",
+      "whatsThis": "Что это?"
+    }
+  }
+}

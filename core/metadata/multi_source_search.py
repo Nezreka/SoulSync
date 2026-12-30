@@ -31,7 +31,7 @@ from core.idle_executor import IdleThreadPool
 import threading
 import time
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
@@ -102,12 +102,12 @@ def _score_match(query: TrackQuery, result: dict) -> float:
     These weights match the redownload pre-extraction implementation
     so existing callers keep their scoring behavior identical.
     """
-    title_sim = SequenceMatcher(
-        None, query.title.lower(), (result.get('name') or '').lower()
-    ).ratio()
-    artist_sim = SequenceMatcher(
-        None, query.artist.lower(), (result.get('artist') or '').lower()
-    ).ratio()
+    title_sim = sequence_ratio(
+        query.title.lower(), (result.get('name') or '').lower()
+    )
+    artist_sim = sequence_ratio(
+        query.artist.lower(), (result.get('artist') or '').lower()
+    )
     if query.duration_ms:
         dur_diff = abs(query.duration_ms - (result.get('duration_ms') or 0))
         dur_score = max(0.0, 1.0 - dur_diff / 30000.0)

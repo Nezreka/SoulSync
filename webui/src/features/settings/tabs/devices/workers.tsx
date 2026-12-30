@@ -1,7 +1,7 @@
 /**
  * Processync workers, in Settings > Devices: the idle machines in the
  * house that take heavy work off this server: song analysis, loudness,
- * intros and credits, preview thumbnails. A worker pairs with
+ * intros and credits, preview thumbnails, Hear fingerprints. A worker pairs with
  * its own key, shows its owner a short code, and does nothing until it
  * is approved here; approving leaves it switched off, and the switch
  * beside it is what turns it on. Workers hold nothing of the library:
@@ -43,6 +43,11 @@ const JOB_TYPE_ROWS: { field: WorkerJobTypeField; label: string; help: string }[
     field: 'thumbnails_enabled',
     label: 'Make preview thumbnails',
     help: 'Workers make the little pictures above the seek bar for videos that do not have them yet.',
+  },
+  {
+    field: 'hear_enabled',
+    label: 'Fingerprint songs for Hear',
+    help: 'Workers make the fingerprints Hear recognises a playing song by, several songs at once. They go to your MetaSync.',
   },
 ];
 
@@ -131,7 +136,7 @@ export function WorkersSection({ opened, active }: { opened: number; active: boo
 
       <Card
         title="Workers"
-        hint="Idle computers in the house, put to work for this server: analyzing songs, measuring loudness, finding intros and credits, making preview thumbnails. A worker keeps nothing of your library: it borrows one file at a time and hands back what it made of it."
+        hint="Idle computers in the house, put to work for this server: analyzing songs, measuring loudness, finding intros and credits, making preview thumbnails and Hear fingerprints. They keep going while somebody is watching. A worker keeps nothing of your library: it borrows one file at a time and hands back what it made of it."
       >
         <Row
           label="Let workers take jobs"

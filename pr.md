@@ -117,11 +117,12 @@
 - episode counts leave the specials out (#3031), and converted films show picture subtitles from the first second.
 - **tvdb fills in what tmdb doesn't have yet.** its background worker stopped with an error at every season of every show, so titles and descriptions of new episodes only came when you opened the show.
 
-## every change is written down, and can be taken back (thanks @nick2000713, #3056, #3090)
+## every change is written down, and can be taken back (thanks @nick2000713, #3056, #3090, #3166)
 
 - **a history of your metadata.** what a title, year, length or id was before, who changed it and from which source. undo is in the history of a song, album or artist, and for a whole run. nothing goes in without a trace anymore, whatever part of soulsync writes it. undoing a run twice no longer takes a value you typed in since.
 - **a source can't turn a song into its remix.** the scheduled re-tag gave songs the title and length of the artist's own remix or live take. the recording on your disk decides now, a source may spell a title another way but never give it another name, and an album's year doesn't move to a later one.
 - **metadata check** finds what went wrong that way before and puts it right.
+- **the metadata gap filler asks for your recording (#3166).** it took the first hit on musicbrainz, and of 58 ids it wanted to fill in 23 were a live take, a remix or another song. it goes by isrc, singer and length now, only fills what is empty, and closes the wrong findings you already have.
 - **one rule for "is this the same recording"**: three seconds, everywhere. there were a dozen, up to thirty seconds.
 - **deezer lists some albums twice over (#3145, thanks @rafaelcga).** the second half ended up on discs that don't exist and stayed wanted. each song is there once now.
 - **which page is this artist's** is decided by their releases, not by the name. deezer alone has a dozen artists with the same one.
@@ -166,6 +167,7 @@
 - **ids that were right stay (#3032, thanks @lucifer-135)**, a radio edit isn't a wrong version (#3039), and the bpm is the real one: 140 came out as 143.6 (#3034, thanks @zuromu).
 - **artist pictures** come from the source you put first (#3027), and one that couldn't be read is asked for again (#3062).
 - **an album a scan found has its year (#3099)**, thanks @ds1s1s1 (#3100).
+- **an album you cancel stays cancelled.** cancelled while its torrent or folder was still coming down, it started again song by song.
 
 ## charts and discover
 
@@ -185,9 +187,12 @@
 
 ## plugins (#3138)
 
-- **small programs that add something.** rows on the player's pages, a page of their own, entries in menus, results in search, playlists out of links, songs for a radio, or a source to download from. an admin puts one in from github or a zip in settings > plugins.
-- **you say what it may do.** soulsync shows what it wants first, and it gets only that. every plugin runs in a process of its own without your keys, one that breaks three times in a row is switched off, and safe mode switches all of them off at once. everybody can switch one off just for themselves.
-- **it is still a program on your server** and can do what a program there can do, so only put in ones from people you trust. your profile needs a pin or a password before it can add any. children and guests start without them.
+- **small programs that add something.** rows on the player's pages, a page of their own, entries in menus, results in search, playlists out of links that stay up to date, songs for a radio, or a source to download songs and whole albums from. an admin puts one in from github or a zip in settings > plugins.
+- **you say what it may do.** soulsync shows what it wants first, and it gets only that. every plugin runs in a process of its own without your keys, one that breaks three times in a row is switched off, and safe mode switches all of them off at once. everybody can switch one off just for themselves, or only in some places, and put its page in their sidebar.
+- **it is still a program on your server** and can do what a program there can do, so only put in ones from people you trust. your profile needs a pin or a password before it can add somebody else's. children and guests start without them.
+- **five come with soulsync**, one click each, no account and no key. **artist news**: what music magazines write about the artists you play. **film music**: the soundtrack on a movie's page, and the movie on its soundtrack. **lights and webhooks**: home assistant hears when a movie starts, pauses and ends, so the lights follow. **movie night**: say what you feel like and it picks one you haven't seen. **album birthdays**: records that turn 10, 25 or 50 this year.
+- **they reach movies, shows and your players.** a plugin can put rows on movie and show pages, look through what you have and haven't watched, start something on your tv or in your browser, and hear what plays. that last one is its own switch, and a private session is never told.
+- **their pages can be real pages**, with a picture and a play button on top, forms, facts, sets of songs and suggestions while you type. one can put headings into an album, like the works on a classical one, and add buttons for the songs you ticked.
 - **writing one** is two small files, [the guide](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md) has the first to copy. an ai client can write and try them with a key that lasts a day. what it writes stays off until you switch it on.
 
 ## the desktop app (#3141)
@@ -204,7 +209,7 @@
 - **an ai client can look after your library over mcp (#3086, thanks @nick2000713).** find out what went wrong, run a check on one album, take a change back, search for a file and pick the hit, or change a setting. it needs an admin key, says what it would do before it does it, never sees a password or a key, and can't delete a file unless you switch that on.
 - **an app can ask what your server can do (#3142)**, by name, instead of guessing it from the version.
 - **your own key for your own lists (#3064).** a member's api key shows and changes their own wishlist and watchlist, so an app doesn't need an admin's.
-- **another computer can do the heavy work (#3093, #3108).** song analysis, loudness, intros and credits, and preview thumbnails. run [processync](https://github.com/Nezreka/processync) on it and pair it in settings > devices > workers. it works while nobody uses that computer, and every kind of work has its own switch.
+- **another computer can do the heavy work (#3093, #3108).** song analysis, loudness, intros and credits, preview thumbnails, and the fingerprints for hear, several songs at once. run [processync](https://github.com/Nezreka/processync) on it and pair it in settings > devices > workers. it works while nobody uses that computer and goes on while somebody streams, and every kind of work has its own switch.
 
 - **music apps and songs you don't own (thanks @PfannkuchenWolf).** starting a song in feishin no longer counts as hearing it, so nothing lands on the wishlist by itself (#3115). a song goes on after a pause instead of stopping (#3116), one you own with a guest isn't listed twice (#3117), and every artist stays on it (#3118). a search goes on past 50 songs (#3124), an album you don't own shows its year (#3122), artist radio on somebody you don't own brings in artists like them (#3125), and a song nobody played yet says m4a instead of mp3 (#3123). the songs of a big artist's albums are there on the next visit instead of being asked for again (#3129), and an artist nobody has a picture of isn't searched for on every look, in the apps and on the web (#3130). albums and songs you don't own have their genres, and a song links its guests (#3162). a slow request says in the log which album or search it was, with how many deezer lookups didn't make it (#3161).
 - **music apps, searched songs (thanks @PfannkuchenWolf and @rdxrahul12).** a song you own is recognised when the source writes the guest into the title (#3132) or joins the artists with "&" (#3137), so it isn't listed twice. and a search no longer waits for each song's album one after another (#3136).
@@ -226,7 +231,7 @@
 - **old release images stay on github's registry.** the weekly cleanup of dev builds took the oldest images whatever they were, 2.33 went that way. docker hub was never touched.
 - **the diagnostics file** hides where you live, your account names and open sign-in links. it gets posted in public.
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
-- **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, issues, tools, automations, sample studio and chat pages, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163). the job list on tools fits a phone now: names don't break or run under the switch.
+- **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, issues, tools, automations, sample studio and chat pages and the first half of settings, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163, #3168). the job list on tools fits a phone now: names don't break or run under the switch.
 - **the chat shows everybody's face again.** the rebuilt page only knew somebody's picture while one of their messages was on screen. yours comes from your settings now, others keep theirs once seen, also in the member list, on their card and in the @ list.
 
 ## speed and memory
@@ -301,6 +306,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 **maintenance and backups**
 
 - **thirteen checks** held every song's details until they were done, 6 gb for days on 312,000 songs. they read a few thousand at a time now (real, #2936).
+- **the same checks again, a third of the memory (#3167, thanks @nick2000713).** 500 songs at a time and not 5,000. the album year check peaks at 72 mb instead of 278, missing lyrics 27 instead of 178, the quality check 83 instead of 232 (real). the metadata check needs a third less cpu, and rust reads the tags of a flac without loading its cover.
 - **backups run in the background**, with their progress, and make room for whoever is playing something (#3091). they're quicker when nobody is, and moving a file to another drive takes half the memory (#3094).
 - **scans and discover's preparing** wait for somebody who's playing something (#3094, #3102).
 - **older music backups can be compressed (#3148, thanks @rogerr90).** a switch in settings > system > backups, off by default. each one is read back before the plain copy goes, and the newest stays as it is. three backups of a 29 gb database went from 87 gb to about 37.

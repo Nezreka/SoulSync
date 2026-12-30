@@ -730,14 +730,15 @@ When a friend lets you keep copies, an admin visiting them gets **Copy to our se
 
 ## Workers
 
-A spare computer at home can do the song analysis (bpm, key, waveform, how a song sounds) for your server. Set it up in **Settings > Devices > Workers**.
+A spare computer at home can do the heavy work for your server: song analysis (bpm, key, waveform, how a song sounds), loudness, intros and credits, preview thumbnails, and the fingerprints for Hear. Set it up in **Settings > Devices > Workers**.
 
 1. Run **Processync** on the other computer and point it at your SoulSync. It shows a short code.
 2. The computer appears under **Asking to pair**. Compare the fingerprint with the one on its screen, then press **Approve**.
 3. Switch the worker on. It starts switched off.
 
-- A worker borrows one song at a time, works out the numbers and hands them back. It keeps nothing of your library, and its key opens nothing else here.
-- The server goes on analyzing too. The two never take the same song.
+- A worker borrows a song or a film, works it out and hands the result back. It keeps nothing of your library, and its key opens nothing else here.
+- It keeps going while somebody watches or listens. The server's own background work stops for that, which is why the two together get through a big library sooner.
+- They never take the same file, and each kind of work has its own switch.
 - **Let workers take jobs** stops all of them at once. With **Song analysis** off in **Settings > System**, they rest as well.
 - **Revoke** ends a worker for good. To use that computer again, pair it again.
 

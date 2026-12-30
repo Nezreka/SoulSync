@@ -37,6 +37,7 @@ import {
   endDevKey,
   findNewer,
   getPlugins,
+  isOurs,
   lookAt,
   lookAtFile,
   lookAtUpdate,
@@ -52,6 +53,8 @@ import { PluginSheet } from './plugin-sheet';
 import css from './plugins.module.css';
 
 export const PLUGINS_TAB = 'plugins';
+/** plugins other people made carry this topic on github */
+const MORE = 'https://github.com/topics/soulsync-plugin';
 const GUIDE = 'https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md';
 
 export const toast = (message: string, type = 'info') =>
@@ -126,6 +129,7 @@ function PluginsPage({ opened }: SettingsTabProps) {
 
   if (!me.admin) return <div data-stg-new={PLUGINS_TAB} hidden={!here} />;
   const plugins = data?.plugins ?? [];
+  const ready = data?.ready ?? [];
   const opening = plugins.find((p) => p.id === open) ?? null;
   const locked = data?.needs_pin === true;
 
@@ -135,9 +139,39 @@ function PluginsPage({ opened }: SettingsTabProps) {
         <div className={s.cards}>
           {error ? <Note>{error}</Note> : null}
 
+          {ready.length ? (
+            <Card
+              title="Ready to use"
+              hint="These come with SoulSync and are kept up to date with it. Nothing is on until you add it."
+            >
+              <Items className={css.pad}>
+                {ready.map((r) => (
+                  <Item key={r.id} data-testid="plugin-ready">
+                    <div className={`${itemClass.main} ${css.main}`}>
+                      <div>{r.name}</div>
+                      <div className={`${itemClass.dim} ${css.about}`}>{r.description}</div>
+                    </div>
+                    <div className={itemClass.cells}>
+                      <Btn
+                        small
+                        icon="plus"
+                        aria-label={`Add ${r.name}`}
+                        busy={busy === r.source}
+                        disabled={!!busy}
+                        onClick={() => void look(r.source, () => lookAt(r.source))}
+                      >
+                        Add
+                      </Btn>
+                    </div>
+                  </Item>
+                ))}
+              </Items>
+            </Card>
+          ) : null}
+
           <Card
-            title="Add a plugin"
-            hint="Small programs that people make for SoulSync. They can add rows and pages to the player, search results, playlists from links, songs for a radio, or a source to download from."
+            title="Add one from somebody else"
+            hint="Small programs that people make for SoulSync. They can add rows and pages to the player, search results, playlists from links, songs for a radio, or a source to download from. They can hear what is played, and control your players, when you allow it."
           >
             <div className={css.pad}>
               <Note>
@@ -204,7 +238,10 @@ function PluginsPage({ opened }: SettingsTabProps) {
               />
               {said ? <Note>{said}</Note> : null}
               <div className={itemClass.dim}>
-                Nothing is added before you have seen what it wants to do.
+                Nothing is added before you have seen what it wants to do.{' '}
+                <a className={css.link} href={MORE} target="_blank" rel="noreferrer">
+                  Find some on GitHub
+                </a>
               </div>
             </div>
           </Card>
@@ -212,7 +249,7 @@ function PluginsPage({ opened }: SettingsTabProps) {
           <Card
             title="Your plugins"
             actions={
-              plugins.some((p) => p.source) ? (
+              plugins.some((p) => p.source && !isOurs(p.source)) ? (
                 <Btn
                   small
                   icon="refresh"
@@ -254,7 +291,7 @@ function PluginsPage({ opened }: SettingsTabProps) {
             <Items className={css.pad}>
               {data && !plugins.length ? (
                 <div className={css.empty}>
-                  <b>No plugins yet.</b> Paste an address above to add the first one.
+                  <b>No plugins yet.</b> Add one of the ready ones, or paste an address above.
                 </div>
               ) : null}
               {plugins.map((p) => (
@@ -281,7 +318,7 @@ function PluginsPage({ opened }: SettingsTabProps) {
                         small
                         kind="primary"
                         busy={busy === `update-${p.id}`}
-                        disabled={locked}
+                        disabled={locked && !isOurs(p.source)}
                         onClick={() => void look(`update-${p.id}`, () => lookAtUpdate(p.id))}
                       >
                         Update

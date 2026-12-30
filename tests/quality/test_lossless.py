@@ -160,6 +160,8 @@ def test_regression_m4a_alac_to_aac_would_overwrite_and_is_blocked():
 import re
 from pathlib import Path
 
+from tests.source_i18n import read_react
+
 _ROOT = Path(__file__).resolve().parent.parent.parent
 # the Quality tab is React (SETTINGS_PORT.md step 6): the list lives in its
 # logic module, the dropdown in its component
@@ -183,7 +185,7 @@ def test_frontend_rt_lossless_formats_matches_backend():
 
 
 def test_quality_profile_dropdown_offers_every_lossless_format():
-    html = _INDEX_HTML.read_text(encoding="utf-8")
+    html = read_react(_INDEX_HTML)
     m = re.search(r'<optgroup label="Lossless">(.*?)</optgroup>', html, re.DOTALL)
     assert m, "Lossless optgroup not found in quality-tab.tsx"
     # concrete per-format option values (skip the 'group:lossless' convenience entry)

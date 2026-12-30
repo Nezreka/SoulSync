@@ -460,11 +460,11 @@ Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: o
 
 ## Workers
 
-A spare computer at home can take heavy work off your server: song analysis (bpm, key, waveform, how a song sounds), measuring loudness, finding intros, recaps and credits, and making preview thumbnails. Run [**Processync**](https://github.com/Nezreka/processync) on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
+A spare computer at home can take heavy work off your server: song analysis (bpm, key, waveform, how a song sounds), measuring loudness, finding intros, recaps and credits, making preview thumbnails, and fingerprinting songs for Hear (several at once). Run [**Processync**](https://github.com/Nezreka/processync) on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
 
 - A worker borrows one song, film or episode at a time and hands back what it worked out. It keeps nothing of your library, and its key opens nothing else on the server.
 - Each kind of work has its own switch there. What you turned off for the server itself, or for a library, workers leave alone too.
-- Nothing new goes out while a stream is struggling, or outside the hours you gave background work.
+- Workers keep going while somebody watches or listens, and outside the hours you gave the server's own background work: that's what they're for. Only the bytes of a whole film go out slower then.
 - The server goes on working too, and the two never take the same file. When a worker goes away in the middle of one, it's back in the pile after a few minutes. A file one worker can't do is left to the others and the server.
 
 ## Remote access certificates
@@ -1034,7 +1034,7 @@ Soulseek rooms and private messages through slskd, in a Discord-style layout.
 | **Lidarr compatible API** | `/lidarr`, so request apps that only speak Lidarr (Singarr, MusicSeerr 1.x) can send their album requests to SoulSync instead. |
 | **Seerr compatible API** | `/seerr`, so apps built for Seerr (Jellyseerr, Overseerr), like Litefin's Jellyfin plugin, can browse and request movies and shows through SoulSync's video side. Or keep Seerr in front with SoulSync in place of Radarr and Sonarr: Seerr's webhook sends each request to SoulSync, which files it for the matching profile and tells Seerr when it's approved, declined and available. |
 | **ReadMeABook** | Keep requesting audiobooks in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) and let SoulSync fill them: it reads ReadMeABook's requests with an admin API token and files each one for the asker's profile (the wishlist, or a request for you when the profile asks first). Map ReadMeABook users to profiles in Settings; someone unmatched is held until you do. ReadMeABook marks the request available itself once its library scan finds the book. |
-| **Plugins** | Small Python programs that add rows, pages, menu entries, search results, playlists out of links, songs for a radio or a download source. An admin installs one from GitHub or a zip in **Settings > Plugins** and says what it may do. Each runs in its own process and is switched off when it keeps breaking. How to write one: [Support/PLUGINS.md](Support/PLUGINS.md). |
+| **Plugins** | Small Python programs that add rows, pages, menu entries, search results, playlists out of links, songs for a radio or a download source. They can also hear what plays and control your own players. Five come with SoulSync: artist news from music magazines, the soundtrack on a movie's page, lights that follow the movie (Home Assistant or any webhook), a movie picker, and album birthdays. An admin adds those with one click, or any other from GitHub or a zip, in **Settings > Plugins** and says what it may do. Each runs in its own process and is switched off when it keeps breaking. How to write one: [Support/PLUGINS.md](Support/PLUGINS.md). |
 
 The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off until you turn them on in **Settings → System → API**. Full reference: [Support/API.md](Support/API.md), including [MCP for AI clients](Support/API.md#mcp-for-ai-clients).
 

@@ -1574,8 +1574,10 @@ def _delete_playlists(database, ids):
     scope = _mirror_scope_profile_id()
     deleted, not_deleted = [], []
     for pid in ids:
+        playlist = _owned_mirrored_playlist(database, pid)
         if database.delete_mirrored_playlist(pid, profile_id=scope):
             _up.remove_cover_file(pid, _cover_base_dir())
+            _up.tell_removed(playlist)
             deleted.append(pid)
         else:
             not_deleted.append(pid)

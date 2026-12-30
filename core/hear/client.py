@@ -19,6 +19,7 @@ from core.player.playlist_catalog import NOT_CONFIGURED, _call
 
 NO_HEAR = "no_hear"
 ASK_TIMEOUT = (3.0, 35.0)       # the others get their time, then MetaSync counts what they said
+INGEST_TIMEOUT = (3.0, 45.0)    # it writes 14,000 landmarks, and tidies its store now and then
 
 __all__ = ["FORMAT_VERSION", "NOT_CONFIGURED", "NO_HEAR", "blob_digest_hex",
            "configured", "identify", "ingest", "node_config", "node_status", "remove", "said_no"]
@@ -62,7 +63,7 @@ def ingest(config: Any, *, track_id: int, recording_mbid: Optional[str], title: 
         "blob_b64": base64.b64encode(blob).decode("ascii"),
         "blob_digest": blob_digest_hex(blob),
     }
-    return _hear_call(config, "POST", "/local/hear/ingest", json=payload)
+    return _hear_call(config, "POST", "/local/hear/ingest", json=payload, timeout=INGEST_TIMEOUT)
 
 
 def remove(config: Any, *, track_id: int) -> Tuple[bool, Dict[str, Any]]:

@@ -187,7 +187,7 @@ def _title_similarity(expected: str, candidate: str) -> float:
     audiobook asks for "Der Fall" and its parts are staged as "Der Fall (Teil
     05)", which the track number then tells apart.
     """
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
 
     if expected == candidate:
         return 1.0
@@ -197,7 +197,7 @@ def _title_similarity(expected: str, candidate: str) -> float:
         return 0.0
     while len(a) > 1 and len(b) > 1 and a[-1] == b[-1]:
         a, b = a[:-1], b[:-1]
-    return SequenceMatcher(None, ' '.join(a), ' '.join(b)).ratio()
+    return sequence_ratio(' '.join(a), ' '.join(b))
 
 # A bracket segment that only says which pressing this is: "(2019 Digital
 # Master)", "(Remastered 1998)", "(40th Anniversary Edition)". The title the
@@ -391,7 +391,7 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         )
         return False
 
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     normalize = deps.matching_engine.normalize_string
     version_detector = getattr(type(deps.matching_engine), 'detect_version_type', None)
     wanted_version = (
@@ -477,7 +477,7 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
                 and sf['title'] == os.path.splitext(
                     os.path.basename(str(sf.get('full_path') or '')))[0]):
             for g_artist, g_title in _filename_artist_title_guesses(sf['title']):
-                g_artist_sim = SequenceMatcher(None, norm_artist, normalize(g_artist)).ratio()
+                g_artist_sim = sequence_ratio(norm_artist, normalize(g_artist))
                 if g_artist_sim < 0.80:
                     continue
                 g_variants = _staging_title_variants(g_title, normalize)
@@ -510,9 +510,9 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         sf_track_artist = normalize(sf.get('track_artist') or '')
         artist_sim = 0.0
         if norm_artist and sf_norm_artist:
-            artist_sim = SequenceMatcher(None, norm_artist, sf_norm_artist).ratio()
+            artist_sim = sequence_ratio(norm_artist, sf_norm_artist)
             if sf_track_artist and sf_track_artist != sf_norm_artist:
-                artist_sim = max(artist_sim, SequenceMatcher(None, norm_artist, sf_track_artist).ratio())
+                artist_sim = max(artist_sim, sequence_ratio(norm_artist, sf_track_artist))
         elif not norm_artist and not sf_norm_artist:
             artist_sim = 0.5  # Both unknown — neutral
         elif norm_artist and not sf_norm_artist:

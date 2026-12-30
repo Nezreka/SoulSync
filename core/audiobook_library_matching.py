@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 
 from core.audiobook_library_metadata import ASIN_RE
 
@@ -24,7 +24,7 @@ def similarity(left, right):
     left, right = normalize(left), normalize(right)
     if not left or not right:
         return 0.0
-    return SequenceMatcher(None, left, right).ratio()
+    return sequence_ratio(left, right)
 
 
 def people_score(local, names):

@@ -1,0 +1,45 @@
+{
+  "id": "artist-news",
+  "name": "Artist news",
+  "version": "1.0.0",
+  "author": "SoulSync",
+  "description": "What music magazines write about the artists you play: on Home, on an artist's page, and all of it on a page of its own.",
+  "can": [
+    "sections",
+    "page",
+    "schedule"
+  ],
+  "asks": [
+    "plays"
+  ],
+  "places": [
+    "home",
+    "artist"
+  ],
+  "every": "1h",
+  "settings": [
+    {
+      "key": "feeds",
+      "label": "Where the news comes from",
+      "type": "tags",
+      "help": "Addresses of RSS feeds. Any magazine or blog that has one works.",
+      "default": [
+        "https://pitchfork.com/feed/feed-news/rss",
+        "https://www.nme.com/news/music/feed",
+        "https://www.stereogum.com/feed/",
+        "https://consequence.net/feed/",
+        "https://loudwire.com/feed/",
+        "https://www.rollingstone.com/music/music-news/feed/",
+        "https://mixmag.net/rss.xml"
+      ]
+    }
+  ],
+  "personal_settings": [
+    {
+      "key": "names",
+      "label": "More artists to follow",
+      "type": "tags",
+      "help": "On top of the ones you play the most."
+    }
+  ]
+}
