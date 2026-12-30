@@ -46,7 +46,7 @@ from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_m
 # registry (Windows: .js -> text/plain) otherwise blanks the module-loaded React
 # pages (Import/Stats) via strict module MIME checking. (#979)
 ensure_web_mimetypes()
-from flask import Flask, abort, render_template, request, jsonify, redirect, send_file, send_from_directory, Response, session, g, make_response
+from flask import Flask, abort, render_template, request, jsonify, redirect, send_file, send_from_directory, Response, session, g, make_response, url_for
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
@@ -361,11 +361,12 @@ def _legacy_data_not_moved(err):
     # a side whose database is still in the app folder: say where, never 500
     return jsonify({"error": str(err), "code": "data_not_moved"}), 503
 
-# The catalogs go into the document as window.__I18N__, and the bundle is the one
-# place where unescaped UTF-8 is worth it — escaped Cyrillic tripled the payload.
-# It is serialised in `_inject_shell_i18n`, not via `app.json`: making the whole
-# app skip escaping breaks every response that carries a filename Linux hands back
-# as surrogate escapes, because those cannot be encoded at all.
+# The catalogs reach the page as window.__I18N__, a script of its own
+# (`shell_words`), and the bundle is the one place where unescaped UTF-8 is worth
+# it — escaped Cyrillic tripled the payload. core/i18n.py serialises it, not
+# `app.json`: making the whole app skip escaping breaks every response that carries
+# a filename Linux hands back as surrogate escapes, because those cannot be encoded
+# at all.
 
 # The browser's media engine buffers audio in bursts: it opens a Range
 # request, kills it once its internal buffer is full, and re-requests as
@@ -4634,6 +4635,27 @@ def mini_player():
         'src/mini/main.tsx', 'mini-root', 'SoulSync',
         f'<meta name="soulsync-url-base" content="{base}">'
         f'<link rel="stylesheet" href="{base}/static/tokens.css?v={_get_static_v()}">')
+
+
+@app.route('/static/i18n/<name>')
+@public
+def shell_words(name):
+    """the interface's words, the script every page starts with. its name has a
+    hash of what's in it, so a browser asks for it once. a name from before a
+    pack changed gets the words of now, and those aren't kept under it"""
+    from core.http_compression import add_vary, choose_encoding
+    language = _i18n_core.script_language(name)
+    if language is None:
+        abort(404)
+    script = _i18n_core.page_script(language, _i18n_config_dir())
+    encoding = choose_encoding(request.headers.get('Accept-Encoding'))
+    response = Response(script.packed(encoding), mimetype='application/javascript')
+    if encoding:
+        response.headers['Content-Encoding'] = encoding
+    add_vary(response.headers)
+    response.headers['Cache-Control'] = (
+        'public, max-age=31536000, immutable' if name == script.name else 'no-store')
+    return response
 
 
 @app.route('/static/screensaver/roku/<path:rel>')
@@ -29797,13 +29819,10 @@ def _inject_shell_i18n():
     def t(key: str, **params) -> str:
         return _i18n_core.translate_in(tree, key, **params)
 
-    # built once per look at the pack folders, not per page: see page_bundle_json
-    bundle_json = _i18n_core.page_bundle_json(language, config_dir=config_dir)
-
     return {
         "t": t,
         "shell_lang": language,
-        "i18n_bundle_json": bundle_json,
+        "words_script": url_for('shell_words', name=_i18n_core.page_script(language, config_dir).name),
     }
 
 

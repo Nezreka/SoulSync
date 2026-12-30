@@ -147,6 +147,10 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    // the interface's words: a big script with a hash in its name. the browser
+    // keeps the one in use by itself, and here every older one would stay too
+    if (_ownPath(request)?.startsWith('/static/i18n/')) return;
+
     if (_isStaticAsset(request)) {
         event.respondWith(_staleWhileRevalidate(request, STATIC_CACHE));
         return;
