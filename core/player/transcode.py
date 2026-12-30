@@ -1189,8 +1189,14 @@ def parse_keyframes(text: str) -> List[float]:
 # (b-frames), and asking for the display time exactly lands on the one before
 SEEK_PAST = 0.3
 
-# per-file keyframe window cache (§8): scrubbing across a cached 4-minute
-# window costs zero ffprobe subprocesses, bounded by LRU eviction
+# what's read around a seek (seconds before and after): ffprobe starts at the
+# keyframe before it by itself. four minutes used to be read each time, 2 to 8
+# seconds for a film on a network drive before anything played. the wide one is
+# for a file it can't seek in properly
+_KF_NEAR = (5.0, 15.0)
+_KF_WIDE = (60.0, 180.0)
+# per-file keyframe window cache (§8): going back to a place that was looked at
+# costs no ffprobe, bounded by LRU eviction
 _KF_CACHE_MAX = 256
 _kf_cache: OrderedDict[Any, List[Tuple[float, float, List[float]]]] = OrderedDict()
 _kf_lock = threading.Lock()
@@ -1230,10 +1236,19 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
         if windows is not None:
             _kf_cache.move_to_end(fkey)
             for lo, hi, cached_keys in windows:
-                if (lo <= t or lo == 0.0) and t <= hi - 1.0:
+                if (lo <= t or lo == 0.0) and t <= hi - 1.0 and cached_keys[0] <= t + 0.001:
                     return _seek_from_keys(cached_keys, t)
-    win_lo = max(0.0, t - 60.0)
-    win_hi = t + 180.0
+    for before, after in (_KF_NEAR, _KF_WIDE):
+        keys = _probe_keyframes(ffprobe, source, fkey, max(0.0, t - before), t + after)
+        if keys is None:
+            break
+        if keys and keys[0] <= t + 0.001:
+            return _seek_from_keys(keys, t)
+    return t, t
+
+
+def _probe_keyframes(ffprobe: str, source: str, fkey: Any, win_lo: float, win_hi: float) -> Optional[List[float]]:
+    """the keyframes in these seconds, and they're kept. None: no answer"""
     cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
            "-show_entries", "frame=pts_time", "-of", "csv=p=0",
            "-read_intervals", f"{win_lo:.3f}%{win_hi:.3f}", source]
@@ -1241,7 +1256,7 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
         out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30).stdout  # noqa: S603 - our own argv
     except Exception:  # noqa: BLE001 - no answer: start where asked
         logger.debug("keyframe probe failed for %s", source, exc_info=True)
-        return t, t
+        return None
     keys = sorted(parse_keyframes(out))
     if keys:
         from core.player.tracks import _lru_put
@@ -1251,7 +1266,7 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
             if len(existing) > 32:
                 existing = existing[-32:]
             _lru_put(_kf_cache, fkey, existing, _KF_CACHE_MAX)
-    return _seek_from_keys(keys, t)
+    return keys
 
 
 def ffmpeg_path() -> Optional[str]:

@@ -97,6 +97,19 @@ def test_copy_ok_takes_a_steady_keyframe_rhythm(monkeypatch):
     assert H.copy_ok("ffprobe", "x", 0) == (0.0, 0.0)
 
 
+def test_a_start_reads_the_film_once_and_no_further_than_it_looks(monkeypatch):
+    reads = []
+
+    def fake_run(cmd, **kw):
+        lo, hi = (float(x) for x in cmd[cmd.index("-read_intervals") + 1].split("%"))
+        reads.append((lo, hi))
+        return type("R", (), {"stdout": "".join(f"{k * 2:.3f},K__\n" for k in range(400) if lo <= k * 2 <= hi)})()
+
+    monkeypatch.setattr(H.subprocess, "run", fake_run)
+    assert H.copy_ok("ffprobe", "/m/show.mkv", 30) == (180.3, 180.0)
+    assert reads == [(179.0, 246.0)]
+
+
 def _sess(tmp_path, start=0, copy=False, first=0.0, proc=None, t0=0.0):
     out = tmp_path / f"s{start}{copy}{t0}"
     out.mkdir(exist_ok=True)
@@ -357,7 +370,9 @@ def test_everyone_who_waits_gets_the_converted_picture_after_a_long_gap(fake_ffm
     (folder / "list.csv").write_text("seg_0.ts,0.0,41.0\n")
     for t in waits:
         t.join(5)
-    assert got == {5: b"made0", 6: b"made1"} and len(runs) == 2
+    # 6 may wake first and start at its own piece, then 5 needs a start too
+    assert got[5] == b"made0" and got[6] in (b"made0", b"made1") and "copy" in runs[0]
+    assert len(runs) == (2 if got[6] == b"made1" else 3)
     H.close_all()
 
 

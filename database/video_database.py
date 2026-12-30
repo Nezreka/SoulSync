@@ -1416,6 +1416,9 @@ class VideoDatabase:
         # and movies by theirs: without it the dashboard read every movie row
         # (wide ones, 1.9s on 9k movies) to sort for the newest 20
         "CREATE INDEX IF NOT EXISTS idx_movies_server_added ON movies(server_source, added_at)",
+        # "the newest files": the player's home asks on every visit, and each time
+        # all of them were read and sorted (150 ms for 125,000, seconds from a cold disk)
+        "CREATE INDEX IF NOT EXISTS idx_media_files_added ON media_files(added_at)",
         # Perf sweep (Aug 2026): movies had a tmdb_id index from day one, shows
         # never did — every library_ids_for_tmdb/watchlist_state/calendar
         # lookup was a full shows scan (measured 224ms EACH on a 3.4k-show

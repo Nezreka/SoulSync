@@ -280,6 +280,28 @@ def test_discover_morelike_builds_seeded_rails(tmp_path, monkeypatch):
     assert len(rails[0]["items"]) == 6
 
 
+def test_discover_asks_tmdb_for_its_titles_at_the_same_time(tmp_path, monkeypatch):
+    client, vapi = _make_client(tmp_path)
+    db = vapi._video_db
+    for n, title in ((1, "Dune"), (2, "Alien")):
+        db.upsert_movie("plex", {"server_id": f"m{n}", "title": title, "tmdb_id": n,
+                                 "file": {"relative_path": f"{n}.mkv"}})
+    import threading
+
+    import core.video.enrichment.engine as eng_mod
+    together = threading.Barrier(2)
+
+    class FakeEng:
+        def recommendations(self, kind, tmdb_id, page=1):
+            together.wait(5)    # nobody gets an answer before both have asked
+            return [{"kind": "movie", "tmdb_id": tmdb_id * 100 + i} for i in range(6)]
+    monkeypatch.setattr(eng_mod, "get_video_enrichment_engine", lambda: FakeEng())
+    rails = client.get("/api/video/discover/morelike").get_json()["rails"]
+    # each title still has its own
+    assert {r["title"]: r["items"][0]["tmdb_id"] for r in rails} == {"More like Dune": 100, "More like Alien": 200}
+    assert len(client.get("/api/video/discover/foryou").get_json()["items"]) == 12
+
+
 def test_discover_list_pages_concatenates_and_dedupes(tmp_path, monkeypatch):
     client, _ = _make_client(tmp_path)
     import core.video.enrichment.engine as eng_mod

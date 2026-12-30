@@ -59,7 +59,8 @@ declare global {
     /** src/platform/undo.ts: send what still waits on its Undo, before the profile changes */
     finishRemovals?: () => Promise<void>;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */
-    SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
+    /** keep: whose the answers are that this browser holds on to (app/kept-answers.ts) */
+    SOULSYNC_BOOT_PROFILE?: (SoulSyncNavProfile & { keep?: string | null }) | null;
     /** index.html: /player was opened and nothing comes before it (app/player-first.ts) */
     SOULSYNC_PLAYER_FIRST?: boolean;
     /** static/profile-api-gate.js: api calls wait until somebody is in, and one
