@@ -27,6 +27,59 @@ def track_match_artists(track_artist, library_artist):
     return [own, library_artist] if library else [own]
 
 
+def library_song(conn, track_id) -> Dict[str, Any]:
+    """what the library knows of a song that tells its recording apart.
+
+    Upstream (#1509, #1608): the length of the song on disk gates the recording
+    match, the same one Metadata Check holds it to (docs/library-v2-data-flow.md,
+    whose.its_recording). the catalogue's is often a source's, rounded: what fits
+    that and not the file came off and back on. the artist the track itself is
+    credited to is asked before the album's (a soundtrack's singer); #1705: its
+    stored ISRC feeds the exact-identifier rung."""
+    row = conn.execute(
+        "SELECT (SELECT ar.name FROM lib2_track_artists ta "
+        "   JOIN lib2_artists ar ON ar.id = ta.artist_id "
+        "  WHERE ta.track_id = t.id "
+        "  ORDER BY CASE WHEN ta.role = 'primary' THEN 0 ELSE 1 END, "
+        "           ta.position, ta.artist_id LIMIT 1), t.isrc "
+        "FROM lib2_tracks t WHERE t.id = ?", (track_id,)).fetchone()
+    if not row:
+        return {}
+    from core.library2.whose import held_song
+    held = held_song(conn, track_id)
+    return {'track_artist': row[0], 'isrc': row[1], 'duration': held.length or None if held else None}
+
+
+def match_song(service, song: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """the MusicBrainz recording of a library song (``name``, ``artist`` and what
+    ``library_song`` says), None when none is it for certain. everybody who wants
+    a song's recording id asks here."""
+    # The artist pass runs before tracks (priority 1), so the
+    # catalogue usually already holds this artist's MBID — pass
+    # it in so the recording match is gated on the known identity
+    # (#1509) instead of trusting the printed credit text. The
+    # track's own duration (ms) feeds the length gate the same
+    # way. Both are best-effort: None falls back to the old
+    # name-only behaviour.
+    #
+    # the track's own artist goes first. on a soundtrack the library
+    # artist is the album's (lin-manuel miranda), the recording is
+    # credited to the singer, so asking by the album artist finds
+    # nothing (#1608). the album artist is still the fallback.
+    for artist_name in track_match_artists(song.get('track_artist'), song.get('artist')):
+        result = service.match_recording(
+            song['name'], artist_name,
+            artist_mbid=service._artist_row_mbid(artist_name),
+            duration_ms=song.get('duration'),
+            # #1705: the track's stored ISRC, when an earlier
+            # source pass recorded one — the exact-identifier
+            # rung inside match_recording.
+            isrc=song.get('isrc'))
+        if result and result.get('mbid'):
+            return result
+    return None
+
+
 def _first_name(artists) -> str:
     """The first artist name from a Spotify-shaped artists list
     ([{'name': ...}] or [str]), or ''."""
@@ -334,25 +387,7 @@ class MusicBrainzWorker:
                 pinned=read_enrichment_priority('musicbrainz') or None,
             )
             if item and item.get('type') == 'track':
-                # Upstream (#1509, #1608): the length of the song on disk gates
-                # the recording match, the same one Metadata Check holds it to
-                # (docs/library-v2-data-flow.md, whose.its_recording). the
-                # catalogue's is often a source's, rounded: what fits that and
-                # not the file came off and back on. the artist the track itself
-                # is credited to is asked before the album's (a soundtrack's
-                # singer); #1705: its stored ISRC feeds the exact-identifier rung.
-                row = conn.execute(
-                    "SELECT (SELECT ar.name FROM lib2_track_artists ta "
-                    "   JOIN lib2_artists ar ON ar.id = ta.artist_id "
-                    "  WHERE ta.track_id = t.id "
-                    "  ORDER BY CASE WHEN ta.role = 'primary' THEN 0 ELSE 1 END, "
-                    "           ta.position, ta.artist_id LIMIT 1), t.isrc "
-                    "FROM lib2_tracks t WHERE t.id = ?", (item['id'],)).fetchone()
-                if row:
-                    from core.library2.whose import held_song
-                    item['track_artist'], item['isrc'] = row
-                    held = held_song(conn, item['id'])
-                    item['duration'] = held.length or None if held else None
+                item.update(library_song(conn, item['id']))
             return (item
                     or self._release_group_item(
                         conn, retry_before=datetime.now() - timedelta(days=self.retry_days))
@@ -573,32 +608,8 @@ class MusicBrainzWorker:
                 self._save_wishlist_result(item_id, item_name, group, status)
 
             elif item_type == 'track':
-                # The artist pass runs before tracks (priority 1), so the
-                # catalogue usually already holds this artist's MBID — pass
-                # it in so the recording match is gated on the known identity
-                # (#1509) instead of trusting the printed credit text. The
-                # track's own duration (ms) feeds the length gate the same
-                # way. Both are best-effort: None falls back to the old
-                # name-only behaviour.
-                #
-                # the track's own artist goes first. on a soundtrack the library
-                # artist is the album's (lin-manuel miranda), the recording is
-                # credited to the singer, so asking by the album artist finds
-                # nothing (#1608). the album artist is still the fallback.
-                result = None
-                for artist_name in track_match_artists(item.get('track_artist'), item.get('artist')):
-                    artist_mbid = self.mb_service._artist_row_mbid(artist_name)
-                    result = self.mb_service.match_recording(
-                        item_name, artist_name,
-                        artist_mbid=artist_mbid,
-                        duration_ms=item.get('duration'),
-                        # #1705: the track's stored ISRC, when an earlier
-                        # source pass recorded one — the exact-identifier
-                        # rung inside match_recording.
-                        isrc=item.get('isrc'))
-                    if result and result.get('mbid'):
-                        break
-                if result and result.get('mbid'):
+                result = match_song(self.mb_service, item)
+                if result:
                     self.mb_service.update_track_mbid(
                         item_id, result['mbid'], 'matched',
                         recording_disambiguation=result.get('recording_disambiguation'))

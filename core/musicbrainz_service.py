@@ -251,9 +251,10 @@ def _is_pre_title_alone_miss(cached: Dict[str, Any], artist_name: Optional[str],
 class MusicBrainzService:
     """Service layer for MusicBrainz integration with caching and matching logic"""
     
-    def __init__(self, database: MusicDatabase, app_name: str = "SoulSync", app_version: str = "1.0", contact_email: str = ""):
+    def __init__(self, database: MusicDatabase, app_name: str = "SoulSync", app_version: str = "1.0", contact_email: str = "",
+                 client: Optional[MusicBrainzClient] = None):
         self.db = database
-        self.mb_client = MusicBrainzClient(app_name, app_version, contact_email)
+        self.mb_client = client or MusicBrainzClient(app_name, app_version, contact_email)
         self.retry_days = 30  # Retry 'not_found' items after 30 days
     
     def _calculate_similarity(self, str1: str, str2: str) -> float:

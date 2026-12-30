@@ -7826,14 +7826,28 @@ class RepairWorker:
                         p, self.transfer_folder, download_folder, config_manager=self._config_manager) == resolved), None)
                 if reviewed_file_id is None:
                     return {'success': False, 'error': 'The reviewed file no longer belongs to this track/library; rerun the job'}
-            set_parts = [f"{column} = ?" for column in native_updates]
-            updated = conn.execute(
-                f"UPDATE lib2_tracks SET {', '.join(set_parts)}, "
-                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (*native_updates.values(), native_track_id),
-            )
-            if not updated.rowcount:
+            row = conn.execute("SELECT isrc, musicbrainz_id FROM lib2_tracks WHERE id = ?",
+                               (native_track_id,)).fetchone()
+            if row is None:
                 return {'success': False, 'error': 'Library track no longer exists'}
+            # a gap is filled, an id that came since the scan is not replaced
+            for column in ('isrc', 'musicbrainz_id'):
+                if str(row[column] or '').strip():
+                    native_updates.pop(column, None)
+            if not native_updates:
+                return {'success': True, 'action': 'already_filled',
+                        'message': 'The track got its ids since the scan'}
+            columns = {column: value for column, value in native_updates.items() if column != 'musicbrainz_id'}
+            if columns:
+                conn.execute(
+                    f"UPDATE lib2_tracks SET {', '.join(f'{column} = ?' for column in columns)}, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (*columns.values(), native_track_id),
+                )
+            if 'musicbrainz_id' in native_updates:
+                from core.library2.match_status import set_library_v2_match
+                set_library_v2_match(conn, 'track', native_track_id, 'musicbrainz', native_updates['musicbrainz_id'],
+                                     actor='metadata_gap_filler', origin='automatic')
             conn.commit()
         finally:
             if conn:
