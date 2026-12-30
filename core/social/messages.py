@@ -252,7 +252,10 @@ def _post(config: Any, row: Dict[str, Any], private: str, peer: Dict[str, Any], 
     ok, answer = MS._call(config, "POST", "/local/social/messages", timeout=CAT.WRITE_TIMEOUT, json={
         "profile_key": row["profile_key"], "recipient_profile_id": peer["peer_id"], "id": new, **sealed,
         "timestamp": int(time.time()), "nonce_token": secrets.token_hex(16)})
-    return None if ok else str(answer.get("error") or "node_unreachable")
+    code = None if ok else str(answer.get("error") or "node_unreachable")
+    # our own id is there already: the answer to an earlier try got lost. every
+    # try is sealed anew, so to metasync it looks like another message
+    return None if code == "message_id_conflict" else code
 
 
 def why(reason: Optional[str]) -> str:
@@ -296,6 +299,11 @@ def pick_up(player_db: Any, config: Any, profile_id: int) -> Tuple[int, Optional
             cursor = answer.get("next_cursor")
             if not cursor or cursor in seen:
                 return new, None
+            if done:
+                # the page counts what's still waiting, and that just got shorter:
+                # going on from there would step over as many
+                cursor = None
+                continue
             seen.add(cursor)
         return new, None
 

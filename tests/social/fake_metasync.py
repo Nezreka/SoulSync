@@ -83,12 +83,15 @@ class FakeMetaSync:
             return False, {"error": "replay_detected"}
         if len(base64.b64decode(said["nonce"], validate=True)) != 24 \
                 or len(base64.b64decode(said["ciphertext"], validate=True)) > 16384:
-            return False, {"error": "invalid_message"}
+            return False, {"error": "invalid_social_message"}
         self.tokens.add(said["nonce_token"])
         to = said["recipient_profile_id"]
         if frozenset((mine["id"], to)) not in self.friends:
             return False, {"error": "not_friends"}
         there = next((b for b in self.boxes if b["id"] == said["id"]), None)
+        if there and any(there[k] != v for k, v in (("sender_profile_id", mine["id"]), ("to", to),
+                                                    ("ciphertext", said["ciphertext"]), ("nonce", said["nonce"]))):
+            return False, {"error": "message_id_conflict"}
         if there is None:
             if sum(1 for b in self.boxes if b["sender_profile_id"] == mine["id"] and b["to"] == to
                    and not b["delivered"]) >= self.QUEUE:

@@ -221,6 +221,28 @@ def test_sent_twice_is_one_message(two, metasync):
     assert metasync.call(None, "POST", "/local/social/messages", json=captured) == (False, {"error": "replay_detected"})
 
 
+def test_a_lost_answer_is_not_a_lost_message(two, metasync, monkeypatch):
+    """metasync took it and the answer never came back. the next try is sealed
+    anew, so metasync sees its id with other content"""
+    alice, bob = two
+
+    def lost(config, method, path, **said):
+        answer = metasync.call(config, method, path, **said)
+        return (False, {"error": "node_unreachable"}) if (method, path) == ("POST", "/local/social/messages") else answer
+
+    monkeypatch.setattr(CAT, "_call", lost)
+    alice.say(bob, "still there?")
+    assert alice.last(bob)["state"] == "waiting" and len(metasync.boxes) == 1
+    monkeypatch.setattr(CAT, "_call", metasync.call)
+    later = time.time() + 60
+    monkeypatch.setattr(M, "time", type("T", (), {"time": staticmethod(lambda: later), "monotonic": time.monotonic}))
+    M.flush(alice.db, alice.config, 1)
+    monkeypatch.setattr(M, "time", time)
+    assert alice.last(bob)["state"] == "sent" and len(metasync.boxes) == 1
+    bob.look()
+    assert bob.talk(alice) == [("them", "still there?")]
+
+
 def test_nothing_is_said_to_have_arrived_before_it_is_kept(two, metasync, monkeypatch):
     alice, bob = two
     alice.say(bob, "careful")
@@ -460,8 +482,7 @@ def test_more_than_one_page(two, metasync):
     private = alice.config._decrypt_value(alice.row["enc_private_key_enc"])
     for i in range(130):
         assert M._post(alice.config, alice.row, private, peer, str(uuid.uuid4()), {"type": "text", "text": str(i), "at": i}) is None
-    M.pick_up(bob.db, bob.config, 4)
-    M.pick_up(bob.db, bob.config, 4)
+    M.pick_up(bob.db, bob.config, 4)        # once: the second page counts from what the first one left
     assert bob.store.unread(4) == {alice.sin: 130}
     assert [m["body"] for m in bob.store.page(4, alice.sin, limit=3)] == ["127", "128", "129"]
 
