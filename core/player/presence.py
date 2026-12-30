@@ -46,6 +46,7 @@ _TRANSCODE_VIDEO = ("copy", "h264")
 _TRANSCODE_AUDIO = ("copy", "aac")
 _QUALITIES = ("original", "1080p", "720p", "480p")
 
+ADVERT = "commercial"
 KIND_PERMISSIONS: Dict[str, Tuple[str, ...]] = {
     "track": ("music.access",),
     "movie": ("movies.access",),
@@ -178,6 +179,9 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
     session = str(body.get("session") or "")[:64]
     item_type = str(body.get("item_type") or "")
     item_id = str(body.get("item_id") or "")[:200]
+    if item_type == ADVERT and session and item_id:
+        return _through_the_break((int(profile_id), session), playing=bool(body.get("playing")),
+                                  now=time.time() if now is None else now)
     if not session or not item_id or item_type not in KIND_PERMISSIONS:
         raise PresenceError("a heartbeat needs a session, an item_type and an item_id")
     t = time.time() if now is None else now
@@ -223,6 +227,19 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
         except Exception:  # noqa: BLE001 - the beat matters more
             logger.debug("couldn't report a stall", exc_info=True)
     return s
+
+
+def _through_the_break(key: Tuple[int, str], *, playing: bool, now: float) -> Optional[Session]:
+    """an advert on a guide channel is no title of its own: the programme
+    before it stays what this screen watches. every beat was refused, and in a
+    long break the viewer went missing and an admin's order never came"""
+    with _lock:
+        held = _stops.get(key)
+        s = _sessions.get(key)
+        if s is None or (held is not None and held["until"] > now):
+            return None
+        s.seen, s.playing = now, playing
+        return s
 
 
 def newly_heard(s: Optional[Session]) -> bool:

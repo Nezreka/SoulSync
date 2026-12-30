@@ -122,6 +122,19 @@ def test_a_beat_is_kept_until_it_goes_stale_or_stops():
     assert presence.stop(2, "tab1") and presence.everyone(now=2000) == []
 
 
+def test_an_advert_keeps_the_programme_before_it():
+    """a guide channel's break: every beat was refused, and a long one lost the viewer"""
+    ad = {**BEAT, "item_type": "commercial", "item_id": "arc-1", "position": 3}
+    assert presence.beat(2, ad, now=990) is None              # tuned in during a break
+    before = presence.beat(2, BEAT, now=1000)
+    kept = presence.beat(2, ad, now=1070)
+    assert (kept.item_type, kept.item_id, kept.position) == (BEAT["item_type"], BEAT["item_id"], before.position)
+    assert presence.everyone(now=1140) == [kept]              # longer than the programme's own last word
+    presence.order_stop(2, BEAT["session"], "Bedtime", now=1141)
+    assert presence.beat(2, ad, now=1142) is None and presence.orders(2, BEAT["session"], now=1142)["stop"]
+    presence._stops.clear()
+
+
 def test_a_beat_needs_what_and_where():
     for bad in ({}, {**BEAT, "item_type": "game"}, {**BEAT, "position": -1}, {**BEAT, "session": ""}):
         with pytest.raises(presence.PresenceError):
