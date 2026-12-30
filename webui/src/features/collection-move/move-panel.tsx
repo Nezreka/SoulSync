@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/primitives';
 
-import { MoveHistory } from './move-history';
-import { type Candidate, type Moved, type MoveJob, type Plan, useMoveJob } from './move-job';
+import { MoveHistory, PutBack } from './move-history';
+import { type Candidate, many, type Moved, type MoveJob, type Plan, useMoveJob } from './move-job';
 import s from './move.module.css';
 
 /** collections on the server get something of SoulSync's own to follow, in
@@ -12,8 +12,6 @@ import s from './move.module.css';
  *  the Kometa review and Collection Studio's "On server" page both use it */
 
 const SHOWN = 40;
-export const many = (n: number, one = 'collection') =>
-  `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
 /** a plan is of one collection with one thing to follow. another list, another plan */
 const mark = (c: Candidate) => c.server_id + JSON.stringify(c.definition ?? null);
 
@@ -383,22 +381,7 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
             )}
           </Report>
         )}
-        {!running && back && (
-          <section className={s.box} aria-label="Put back">
-            <b role="status">
-              {many(back.filter((m) => m.ok).length)} put back as{' '}
-              {back.length === 1 ? 'it was' : 'they were'}
-            </b>
-            {back
-              .filter((m) => !m.ok || m.lost)
-              .map((m) => (
-                <p key={m.server_id} className={s.note}>
-                  <b>{m.name}</b>{' '}
-                  {m.ok ? `${many(m.lost ?? 0, 'title')} in it left your library since.` : m.error}
-                </p>
-              ))}
-          </section>
-        )}
+        {!running && back && <PutBack back={back} />}
       </div>
       {!running && open.length > 0 && (
         <div className={s.next}>

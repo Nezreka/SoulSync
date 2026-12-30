@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 
-import type { Candidate } from '@/features/collection-move/move-job';
-
-import { many, MovePanel } from '@/features/collection-move/move-panel';
+import { type Candidate, many } from '@/features/collection-move/move-job';
+import { MovePanel } from '@/features/collection-move/move-panel';
 import { putOnClipboard } from '@/platform/copy-text';
 
 import type { PlexCollection, Report } from './analysis';

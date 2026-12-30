@@ -5,6 +5,9 @@ import { appURL } from '@/platform/url-base';
 /** the server's work on many collections at once (core/video/collections/convert.py):
  *  look at what each would follow, let them follow it, or put them back */
 
+export const many = (n: number, one = 'collection') =>
+  `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
+
 export interface Candidate {
   server_id: string;
   name: string;
