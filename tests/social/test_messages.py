@@ -336,6 +336,24 @@ def test_a_key_nobody_published_is_not_a_friend(two, metasync, monkeypatch):
     assert metasync.boxes[0]["delivered"] and bob.talk(alice) == [("them", "the real me")]
 
 
+def test_what_still_comes_from_somebody_who_is_no_friend_any_more_is_not_taken(two, metasync, monkeypatch):
+    """metasync throws those boxes away with the friendship. one that doesn't gets nothing past us"""
+    alice, bob = two
+    alice.say(bob, "still friends")
+    bob.look()
+    alice.say(bob, "one more thing")
+    metasync.friends.clear()                        # the friendship is over, the box is still there
+    MS.friends(bob.db, bob.config, bob.pid)         # bob ended it: his server asks for the list right after
+    clock = [time.monotonic()]
+    monkeypatch.setattr(M, "time", type("T", (), {"time": staticmethod(time.time), "monotonic": staticmethod(lambda: clock[0])}))
+    bob.look()
+    assert not bob.store.peer(bob.pid, alice.sin)["friend"]
+    clock[0] += M.UNKNOWN_KEY_WAIT + 1
+    bob.look()
+    assert bob.talk(alice) == [("them", "still friends")]
+    assert all(b["delivered"] for b in metasync.boxes if b["to"] == bob.sin)      # and it isn't asked for for ever
+
+
 def test_a_server_from_its_backup_reads_what_waits_for_it(two, metasync, tmp_path, monkeypatch):
     from core.backup_companions import key_file_path
 
