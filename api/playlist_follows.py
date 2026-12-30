@@ -3,6 +3,10 @@
 
 * POST /api/playlist-follows/preview: what a pasted link is. makes nothing
 * POST /api/playlist-follows: follow it. a mirror becomes a playlist here
+* POST /api/playlist-follows/copy: its songs as a playlist of your own, once.
+  nothing is followed, and nothing ties the copy to where it came from
+* GET /api/playlist-covers/<key>: the picture of another server's playlist,
+  asked for by this server and kept here (core/player/shared_covers.py)
 * POST /api/playlist-follows/<id>/sync: read it again now. a mirror refreshes
   the way every mirrored playlist does (and daily without asking)
 * DELETE /api/playlist-follows/<id>: let it go
@@ -20,12 +24,13 @@ explicit music: nobody here can check them.
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 
 from core.connect.device_access import device_playback
 from core.permissions import can, enforcing, requires
 from core.player import follow_origin as O
 from core.player import playlist_follows as F
+from core.player import shared_covers as COVERS
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
 
@@ -94,7 +99,8 @@ def _streamed(follow_id):
 
 def _view(row):
     return {k: row[k] for k in ("id", "name", "mode", "origin", "origin_fingerprint", "playlist_id", "state",
-                                "track_count", "last_synced_at", "created_at")} | {"claimed": bool(row["claimed"])}
+                                "track_count", "last_synced_at", "created_at")} | {
+        "claimed": bool(row["claimed"]), "cover": COVERS.address(row["follow_key"])}
 
 
 def _look():
@@ -137,7 +143,9 @@ def preview_follow():
         return _no(400, _NO_LINK, "bad_link")
     origin, token, found, _ours = seen
     already = F.by_key(get_database(), int(get_current_profile_id()), O.link_key(origin, token))
+    home = F.may_ask_home(get_database(), get_current_profile_id())
     return jsonify({"success": True, "preview": {
+        "cover": COVERS.remember(origin, token, home=home) if found["cover"] else None,
         "name": found["name"], "mode": found["mode"], "count": len(found["songs"]), "source": found["source"],
         "origin": origin, "origin_fingerprint": found["server"], "following": already["id"] if already else None,
         "allowed": found["mode"] == "mirror" or _streams()}})
@@ -174,6 +182,56 @@ def create_follow():
     return jsonify({"success": True, "follow": _view(row)}), 201
 
 
+@bp.route("/api/playlist-follows/copy", methods=["POST"])
+@requires("music.access")
+def copy_list():
+    from core.playlists import user_playlists as UP
+    from core.playlists.auto_identify import request_if_unmatched
+    from core.playlists.sources.base import to_mirror_track_dict
+    from core.playlists.sources.shared import detail
+    db, pid = get_database(), int(get_current_profile_id())
+    try:
+        seen = _look()
+    except O.NotRead as e:
+        return _not_read(e)
+    if seen is None:
+        return _no(400, _NO_LINK, "bad_link")
+    origin, token, found, _ours = seen
+    got = detail(O.link_key(origin, token), found)
+    try:
+        playlist = UP.keep_list(db, pid, got.meta.name, [to_mirror_track_dict(t) for t in got.tracks],
+                                got.meta.description)
+    except UP.UserPlaylistError as e:
+        return _no(400, str(e), "empty")
+    if found["cover"]:
+        # a file of its own: the copy keeps it whatever happens over there
+        COVERS.remember(origin, token, home=F.may_ask_home(db, pid))
+        picture = COVERS.picture(db, O.link_key(origin, token))
+        if picture is not None:
+            try:
+                with open(picture, "rb") as fh:
+                    UP.set_cover_upload(db, playlist, fh)
+            except (OSError, RuntimeError, UP.UserPlaylistError):
+                logger.warning("a copied playlist goes without its picture", exc_info=True)
+    request_if_unmatched(playlist["id"], db.get_mirrored_playlist_tracks(playlist["id"], profile_id=pid))
+    return jsonify({"success": True, "playlist": {"id": int(playlist["id"]), "name": playlist["name"],
+                                                  "track_count": int(playlist.get("track_count") or 0)}}), 201
+
+
+@bp.route("/api/playlist-covers/<key>", methods=["GET"])
+@requires("music.access")
+@device_playback
+def cover(key):
+    path = COVERS.picture(get_database(), str(key))
+    if path is None:
+        answer = jsonify({"success": False, "error": "no_cover"})
+        answer.headers["Cache-Control"] = "no-store"
+        return answer, 404
+    response = send_file(path, mimetype="image/jpeg", max_age=3600)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 def _make_playlist(db, pid, key, found):
     """the playlist here, the first time. from then on it's refreshed like any"""
     from core.playlists.auto_identify import request_if_unmatched
@@ -183,7 +241,7 @@ def _make_playlist(db, pid, key, found):
     try:
         playlist_id = db.mirror_playlist(source=F.SOURCE, source_playlist_id=key, name=got.meta.name,
                                          tracks=[to_mirror_track_dict(t) for t in got.tracks], profile_id=pid,
-                                         description=got.meta.description)
+                                         description=got.meta.description, image_url=got.meta.image_url)
     except ValueError:
         return None
     if playlist_id is None:

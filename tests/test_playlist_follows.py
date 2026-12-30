@@ -357,7 +357,7 @@ def net(monkeypatch):
     net = Net()
     net.answer, net.asked = {}, []
 
-    def way_out(method, url, *, headers=None, body=None, home=False):
+    def way_out(method, url, *, headers=None, body=None, home=False, timeout=None):
         assert url.startswith(ORIGIN), url
         path = url[len(ORIGIN):]
         net.asked.append(f"{method} {path}")

@@ -440,7 +440,7 @@ def view(handle: str):
 def _to_follow(music_db, profile_id: int, raw: Any) -> List[Dict[str, Any]]:
     """their published playlists the way the catalog hands them out: checked,
     and with what following one takes"""
-    from api.playlist_catalog import _clean_entry
+    from api.playlist_catalog import _artists_here, _clean_entry, _keep_entry
 
     out: List[Dict[str, Any]] = []
     for entry in (raw if isinstance(raw, list) else [])[:25]:
@@ -449,8 +449,12 @@ def _to_follow(music_db, profile_id: int, raw: Any) -> List[Dict[str, Any]]:
         except Exception:  # noqa: BLE001 - another server's say-so: one bad one is left out
             cleaned = None
         if cleaned:
-            out.append({**cleaned, "tracks": cleaned["tracks"][:500]})
-    return out
+            out.append(cleaned)
+    if out:
+        _artists_here(music_db, out)
+    for entry in out:
+        _keep_entry(entry)
+    return [{**e, "tracks": e["tracks"][:500]} for e in out]
 
 
 def _own_view(row: Dict[str, Any], music_db) -> Dict[str, Any]:
