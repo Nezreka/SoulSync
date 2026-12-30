@@ -1192,6 +1192,8 @@
       "set": "Set",
       "settingsHint": "Settings: name, schedule, sync mode, quality, folder, source",
       "share": "Share",
+      "shareLink": "Share a link",
+      "shareLinkHint": "A link that works for anybody, and the public catalog",
       "sharedBy": "Shared by {{name}}",
       "showEveryTrack": "Show every track",
       "showOnlyThese": "Show only these",

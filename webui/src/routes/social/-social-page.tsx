@@ -86,7 +86,7 @@ export function SocialPage({
       <PageHeader
         title="Social"
         subtitle={
-          waiting ? (
+          waiting && tab === 'friends' ? (
             <>
               <b>{waiting}</b> {waiting === 1 ? 'person wants' : 'people want'} to be friends
             </>

@@ -64,6 +64,19 @@
   margin-top: calc(var(--u) * 1.2);
 }
 
+/* the three of them on one line on a phone */
+@media (max-width: 640px) {
+  .followActions {
+    width: 100%;
+  }
+
+  .followActions > * {
+    flex: 1 1 auto;
+    padding-inline: calc(var(--u) * 0.6);
+    font-size: calc(var(--u) * 0.9);
+  }
+}
+
 .connect {
   margin-top: calc(var(--u) * 1);
 }

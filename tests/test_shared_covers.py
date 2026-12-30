@@ -195,6 +195,11 @@ def test_only_known_links_are_asked(shelf, member, net):
     assert _nobody().get("/api/playlist-covers/" + "a" * 32).status_code in (401, 403, 404)
 
 
+def test_a_key_is_never_a_way_out_of_the_folder(shelf):
+    (COVERS._folder().parent / "secret.jpg").write_bytes(b"x")
+    assert COVERS.kept("../secret") is None
+
+
 def test_a_strangers_address_never_leads_home(shelf, member, monkeypatch):
     asked = []
 

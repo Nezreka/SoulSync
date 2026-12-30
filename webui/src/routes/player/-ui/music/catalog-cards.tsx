@@ -77,14 +77,8 @@ const day = (seconds: number) =>
   });
 
 const WHAT = {
-  mirror: [
-    ['Mirror', 'It stays the same as theirs. When they change it, yours changes too.'],
-    ['Copy', 'It becomes a playlist of your own. Change it as you like, theirs never touches it.'],
-  ],
-  stream: [
-    ['Follow', 'It plays from their server, for as long as they share it. Nothing is copied.'],
-    ['Copy', 'Its list of songs becomes a playlist of your own, played from your library.'],
-  ],
+  mirror: 'A mirror changes when theirs does. A copy is yours to change.',
+  stream: 'Follow it and it plays from their server. A copy plays from your library.',
 } as const;
 
 export function CatalogSheet({
@@ -165,6 +159,7 @@ export function CatalogSheet({
       onClose={onClose}
       footer={
         <>
+          {taken ? null : <p className={f.ways}>{WHAT[mirror ? 'mirror' : 'stream']}</p>}
           {entry.playlist_id ? null : (
             <button
               type="button"
@@ -241,16 +236,7 @@ export function CatalogSheet({
                 ? 'You follow this one. It plays from their server.'
                 : 'Somebody else on this server shares this one.'}
         </p>
-      ) : (
-        <dl className={f.ways}>
-          {WHAT[mirror ? 'mirror' : 'stream'].map(([name, does]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{does}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      ) : null}
       <ol className={f.tracks}>
         {entry.tracks.map((t, i) => (
           <li key={i} className={f.track} data-have={have?.[i] ? 'true' : undefined}>

@@ -25,11 +25,7 @@ export function PickPlaylist({ onClose }: { onClose: () => void }) {
     .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
   const shown = all.filter((p) => p.name.toLowerCase().includes(needle));
   return (
-    <Sheet
-      title="Share a playlist"
-      subtitle="Its link shows the songs. You can put it in the public catalog too."
-      onClose={onClose}
-    >
+    <Sheet title="Share a playlist" subtitle="It gets a link anybody can open." onClose={onClose}>
       <label className={s.find}>
         <SearchIcon />
         <input

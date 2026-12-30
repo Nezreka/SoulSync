@@ -169,7 +169,7 @@ export function CatalogSearch() {
       ) : (
         <>
           {row.length ? (
-            <div className={f.tags}>
+            <div className={`${f.tags} ${f.strip}`}>
               {row.map((chip) => (
                 <button
                   key={`${chip.kind}:${chip.value}`}
