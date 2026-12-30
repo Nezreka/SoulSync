@@ -311,7 +311,7 @@ class HearFingerprintWorker:
             return False
         self.waiting = None
         file_id, track_id = int(row["id"]), int(row["track_id"])
-        if not (ident["title"] and ident["artist"]):
+        if ident is None or not (ident["title"] and ident["artist"]):
             # nothing to call it by, and MetaSync wants a name. a later pass
             # looks again
             self._unreachable[file_id] = time.time()

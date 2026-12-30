@@ -41,7 +41,7 @@ def longest_streak(days: Iterable[Any]) -> Dict[str, Any]:
         else:
             run_start, run = day, 1
         if run > best['days']:
-            best = {'days': run, 'start': run_start.isoformat(), 'end': day.isoformat()}
+            best = {'days': run, 'start': (run_start or day).isoformat(), 'end': day.isoformat()}
         prev = day
     return best
 

@@ -1975,10 +1975,12 @@ class JellyfinVideoSource:
             return {"ok": False, "error": "Jellyfin not configured"}
         try:
             ticks = max(0, int(position_ms)) * 10_000
+            # not /Sessions/Playing/Stopped: an api key's session is nobody's,
+            # so nobody's place moved. from 10.9 on
             r = requests.post(
-                base + "/Sessions/Playing/Stopped",
-                headers=headers,
-                json={"ItemId": str(server_id), "PositionTicks": ticks},
+                base + f"/UserItems/{server_id}/UserData",
+                headers=headers, params={"userId": self.uid},
+                json={"PlaybackPositionTicks": ticks},
                 timeout=15,
             )
             r.raise_for_status()

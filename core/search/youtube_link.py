@@ -110,7 +110,7 @@ def _extract(url: str, *, playlist: bool) -> Optional[dict]:
 
     from core.youtube_client import _resolve_cookie_opts
 
-    opts = {
+    opts: Any = {
         'quiet': True,
         'no_warnings': True,
         'skip_download': True,
@@ -121,7 +121,8 @@ def _extract(url: str, *, playlist: bool) -> Optional[dict]:
         opts['playlistend'] = PLAYLIST_CAP + 1
     opts.update(_resolve_cookie_opts())
     with yt_dlp.YoutubeDL(opts) as ydl:
-        return ydl.extract_info(url, download=False)
+        info: Any = ydl.extract_info(url, download=False)
+        return info
 
 
 def _row(client, entry: Mapping[str, Any]) -> dict:

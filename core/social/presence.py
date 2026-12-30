@@ -176,10 +176,10 @@ class _Line:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._next: Dict[int, Callable[[], None]] = {}
+        self._next: Dict[int, Callable[[], Any]] = {}
         self._going = False
 
-    def put(self, profile_id: int, say: Callable[[], None]) -> None:
+    def put(self, profile_id: int, say: Callable[[], Any]) -> None:
         with self._lock:
             self._next[int(profile_id)] = say
             if self._going:

@@ -74,7 +74,7 @@ def data_folder(ident: str) -> Path:
 # ── the rows ─────────────────────────────────────────────────────────────
 
 def _plugin(row: Any) -> Dict[str, Any]:
-    out = dict(zip(_COLUMNS, tuple(row), strict=True))
+    out: Dict[str, Any] = dict(zip(_COLUMNS, tuple(row), strict=True))
     out["manifest"] = json.loads(out["manifest"])
     out["allowed"] = [a for a in json.loads(out["allowed"]) if a in may(out["manifest"])]
     out["is_on"] = bool(out["is_on"])

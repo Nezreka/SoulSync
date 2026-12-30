@@ -177,7 +177,7 @@ def _settle(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List[Dict[
     def settled(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         kind, ident = item["kind"], item.get("id")
         if kind == "song":
-            f = facts.get(ident)
+            f = facts.get(ident) if ident is not None else None
             if f is None:
                 # an explicit one somebody may not hear isn't offered as missing either
                 return {**item, "id": None} if item.get("song") and ident is None else None
