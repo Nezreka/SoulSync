@@ -56,6 +56,7 @@
 - **your playlists are in the player's sidebar.** drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **a queue you like is a playlist with a click**, and an artist's page shows which of your playlists they're on.
 - **a setlist becomes a playlist.** paste a show from setlist.fm, or an artist's page for everything on their current tour.
+- **a public spotify or apple music playlist link** pasted into the search works without a login.
 - **a playlist for a drive.** paste driving directions from google maps. you get artists from the towns on the way, for as long as the drive takes.
 - **new covers for your playlists.** five looks made from their own album covers, no key needed. click the cover in the player to change it.
 - **a playlist can stay out of your library (#3121).** turn on keep out of the library in its settings, or keep a mix from discover that way. what it downloads plays from the playlist, in the player and in music apps, and stands in no artist, album or song list. like a song or press add to library and it comes in like any download. one that left the playlist is deleted a day later. plex, jellyfin and navidrome don't see them.
@@ -106,7 +107,8 @@
 - **grab a whole show (#3006)** as one pack, else season by season, and grab season takes the pack when you prefer packs (#3005).
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
 - **continue watching** has one card a show again. a title you left in its credits is finished, and doesn't sit there for good.
-- **move from kometa (#2966).** a tab in the kometa review pairs every collection on your plex with something soulsync can follow, says what each one gains, and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
+- **plex and jellyfin know where you stopped.** stop a film or episode halfway in the player and your place goes to the server, on your own account, so its other apps go on from there. it was meant to do that since november and never did.
+- **move from kometa (#2966).** five steps, from your config.yml to what's left to take out of kometa. each says whether it only reads or can change plex. it pairs every collection on your plex with something soulsync can follow, says what each one gains, and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
 - **imdb doesn't let programs read its lists any more.** soulsync says so now instead of calling them empty, and offers tmdb's films for marvel, star wars, star trek, x-men, alien and predator, and fast & furious (#2966).
 - **what a sync did stays on the page** next to sync now, and after put back you're taken to the line that says it worked (#2966).
 - **christmas music has a channel**, and so do hanukkah, new year's, valentine's, st. patrick's, the fourth of july and halloween when you have 12 songs for them. every holiday film channel has one for kids, pg and under.
