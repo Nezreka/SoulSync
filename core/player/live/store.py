@@ -17,6 +17,8 @@ import time
 import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
+from core.db_columns import add_columns
+
 SOURCES = "live_sources"
 CHANNELS = "live_channels"
 EPG_CHANNELS = "live_epg_channels"
@@ -113,19 +115,12 @@ def ensure_schema(db: Any) -> None:
             )""")
         # columns later releases added: the feed's marks (#2693), every
         # category (#2694), an admin's own logo for a station (#2691)
-        _add_columns(conn, PROGRAMS, (
+        add_columns(conn, PROGRAMS, (
             ("categories_json", "TEXT"), ("is_repeat", "INTEGER NOT NULL DEFAULT 0"),
             ("is_premiere", "INTEGER NOT NULL DEFAULT 0"), ("video_quality", "TEXT"), ("rating", "TEXT")))
-        _add_columns(conn, CHANNELS, (("custom_logo_url", "TEXT"),))
+        add_columns(conn, CHANNELS, (("custom_logo_url", "TEXT"),))
         conn.commit()
     _ready.add(key)
-
-
-def _add_columns(conn, table: str, columns) -> None:
-    have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-    for name, decl in columns:
-        if name not in have:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
 def channel_groups(group_title: Any) -> List[str]:

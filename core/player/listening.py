@@ -26,6 +26,7 @@ import secrets
 import time
 from typing import Any, Dict, Iterable, List, Optional
 
+from core.db_columns import add_columns
 from core.player import parties as P
 from core.player.parties import PartyError
 from core.player.party_bell import rings
@@ -87,10 +88,8 @@ def ensure_schema(db: Any) -> None:
                 added_by INTEGER NOT NULL,
                 asked INTEGER NOT NULL DEFAULT 0
             )""")
-        for table, column, kind in ((MUSIC_TABLE, "sound", "TEXT NOT NULL DEFAULT 'all'"), (MUSIC_TABLE, "player", "TEXT"),
-                                    (SONGS_TABLE, "asked", "INTEGER NOT NULL DEFAULT 0")):
-            if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        add_columns(conn, MUSIC_TABLE, [("sound", "TEXT NOT NULL DEFAULT 'all'"), ("player", "TEXT")])
+        add_columns(conn, SONGS_TABLE, [("asked", "INTEGER NOT NULL DEFAULT 0")])
         conn.execute(f"CREATE INDEX IF NOT EXISTS {SONGS_TABLE}_party ON {SONGS_TABLE} (party_id, suggested, place)")
         conn.commit()
     _ready.add(key)
