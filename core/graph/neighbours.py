@@ -19,6 +19,7 @@ from core.text.normalize import artist_name_key
 
 NEAREST = 8             # neighbours the taste map gives each artist
 CLOSE = 0.55            # less alike than this and they aren't neighbours
+AT_ONCE = 4_000_000     # how many pairs are compared at a time: 60 MB, whatever the library
 RANK_HALVES = 12.0      # the 13th name on a service's list counts half the first
 
 
@@ -110,11 +111,11 @@ def link(artists: Sequence[Artist], named: Dict[int, List[Tuple[int, str]]], cha
     return links
 
 
-def _taste(pairs: Dict[Tuple[int, int], float], known: Any, vectors: Any, step: int = 1024,
-           *, close: float = CLOSE) -> None:
+def _taste(pairs: Dict[Tuple[int, int], float], known: Any, vectors: Any, *, close: float = CLOSE) -> None:
     k = min(NEAREST, len(known) - 1)
     if k < 1:
         return
+    step = max(64, AT_ONCE // len(known))
     for start in range(0, len(known), step):
         near = vectors[start:start + step] @ vectors.T
         rows = np.arange(len(near))
