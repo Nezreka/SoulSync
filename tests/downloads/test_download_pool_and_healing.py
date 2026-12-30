@@ -126,7 +126,8 @@ def test_the_help_text_no_longer_promises_something_it_cannot_do():
     """
     # the field is on Downloads > Behaviour (settings-bic): its help is the
     # `help` of the same Row, which ends at the next Row
-    tab = _source('webui/src/features/settings/tabs/downloads/behaviour-view.tsx')
+    from tests.source_i18n import react
+    tab = react(_source('webui/src/features/settings/tabs/downloads/behaviour-view.tsx'))
     block = tab[tab.index('label="Concurrent downloads"'):]
     block = block[:block.index('<Row', 1)]
     assert 'id="max-concurrent-downloads"' in block

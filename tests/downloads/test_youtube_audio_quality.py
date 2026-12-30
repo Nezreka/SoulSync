@@ -1793,9 +1793,10 @@ def _youtube_panel(root) -> str:
     src = (root / 'webui' / 'src' / 'features' / 'settings' / 'tabs' / 'source-panels-more.tsx').read_text(
         encoding='utf-8')
     panel = src.split('export function YoutubePanel(', 1)[1].split('\nexport function', 1)[0]
-    # jsx wraps its text across lines: read it the way it renders
-    import re
-    return re.sub(r'\s+', ' ', panel)
+    # jsx wraps its text across lines and its words are in the catalog: read it
+    # the way it renders
+    from tests.source_i18n import react
+    return react(panel)
 
 
 def test_docs_mention_youtube_reencode_default():

@@ -63,6 +63,60 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# t('settings.page.title', { defaultValue: 'Settings' }), under the names it has
+_T_CALL = re.compile(r"(?<![\w.])(?:i18next\.t|i18nT|t)\(\s*'([\w.-]+)'")
+# get label() { return 'Sources'; } is label: 'Sources', asked for later
+_GETTER = re.compile(r"get ([\w-]+|'[^']+')\(\) \{ return ((?:'(?:[^'\\]|\\.)*')); \}")
+
+
+def _call_end(text: str, start: int) -> int:
+    """past the bracket that closes the one before `start`, strings skipped"""
+    depth, i, quote = 1, start, ""
+    while i < len(text) and depth:
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "'\"`":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        i += 1
+    return i
+
+
+def react(text: str) -> str:
+    """A react source with its english back in: label={t('key', …)} reads
+    label="Codec", label: t('key', …) reads label: 'Codec' and {t('key')} between
+    tags reads Codec, all on one line. a key the english catalog doesn't have
+    stays as it is, and the assertion says so."""
+    out, at = [], 0
+    for match in _T_CALL.finditer(text):
+        words = lookup(match.group(1))
+        if match.start() < at or words is None:
+            continue
+        start, end = match.start(), _call_end(text, match.end())
+        alone = text[start - 1] == "{" and text[end:].lstrip().startswith("}")
+        if alone and text[start - 2] != "$":
+            start -= 1
+            end = text.index("}", end) + 1
+            said = '"' + words.replace('"', "&quot;") + '"' if text[start - 1] == "=" else words
+        else:
+            said = "'" + words.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        out += [text[at:start], said]
+        at = end
+    flat = norm("".join(out) + text[at:])
+    return _GETTER.sub(r"\1: \2", flat).replace(", }", " }").replace(", )", ")")
+
+
+def read_react(path) -> str:
+    return react(Path(path).read_text(encoding="utf-8"))
+
+
 def read_jsx(path) -> str:
     """A component's source, rendered to English and whitespace-collapsed."""
     return norm(render(Path(path).read_text(encoding="utf-8")))
