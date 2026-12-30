@@ -1180,7 +1180,7 @@ class TidalClient:
             if not self._ensure_valid_token():
                 return []
 
-            from difflib import SequenceMatcher
+            from core.acceleration import ratio as sequence_ratio
 
             data = self._search_results(name, 'artists', 'search_artist') or {}
             # JSON:API format: included artists in 'artists' or nested in relationships
@@ -1189,8 +1189,8 @@ class TidalClient:
                 items = items.get('items') or []
             found = [{**item['attributes'], 'id': item['id']} if 'attributes' in item and 'id' in item else item
                      for item in items]
-            return sorted(found, reverse=True, key=lambda one: SequenceMatcher(
-                None, name.lower(), str(one.get('name') or '').lower()).ratio())
+            return sorted(found, reverse=True, key=lambda one: sequence_ratio(
+                name.lower(), str(one.get('name') or '').lower()))
 
         except Exception as e:
             if _is_rate_limit_error(e):

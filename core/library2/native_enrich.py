@@ -155,12 +155,12 @@ def titles_are_same_release(wanted: Any, candidate: Any) -> bool:
 
 
 def _title_context_matches(wanted: str, candidate: str) -> bool:
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     from core.worker_utils import normalize_artist_name
 
     left = normalize_artist_name(wanted)
     right = normalize_artist_name(candidate)
-    return bool(left and right) and SequenceMatcher(None, left, right).ratio() >= 0.85
+    return bool(left and right) and sequence_ratio(left, right) >= 0.85
 
 
 def _normalize_genres(raw: Any) -> Optional[str]:
@@ -773,7 +773,7 @@ def enrich_native_entity_for_service(
     title, album and artist checks decide the hit.
     """
 
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
 
     search_artist = artist_name
     canonical = {
@@ -886,7 +886,7 @@ def enrich_native_entity_for_service(
                 or not _title_context_matches(album_title, candidate_album)
             ):
                 continue
-            score = SequenceMatcher(None, wanted, candidate_name).ratio()
+            score = sequence_ratio(wanted, candidate_name)
             if score >= threshold:
                 ranked.append((score, candidate))
         if not ranked:

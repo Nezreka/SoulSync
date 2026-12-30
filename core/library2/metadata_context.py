@@ -162,7 +162,10 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
             "SELECT ta.track_id, ar.* FROM lib2_track_artists ta JOIN lib2_artists ar ON ar.id=ta.artist_id "
             f"WHERE ta.track_id IN ({marks}) ORDER BY CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END,ta.position,ar.id", batch):
             credits.setdefault(int(credit['track_id']), credit)
-        for row in _track_rows(conn, batch):
+        rows = _track_rows(conn, batch)
+        prefetched = prefetch_album_rows(conn, {row["album_id"] for row in rows})
+        seen = {}
+        for row in rows:
             tid = int(row["id"])
             if purpose == "provider_lookup":
                 data = {"title": row["title"], "album_title": row["album_title"],
@@ -179,7 +182,7 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
                         data[field] = reference[field]
                 data["_manual_fields"] = {}
             else:
-                data = _db_data_for_row(conn, row)
+                data = _db_data_for_row(conn, row, seen)
                 data["duration"] = project_metadata(conn, entity_type="track", entity_id=tid,
                                                   provider_fields={"duration": row['duration']})[0]["duration"]
                 if purpose == "display":
@@ -189,7 +192,8 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
             key = (row["album_id"], data.get("edition_id"))
             if key not in albums:
                 albums[key] = album_metadata_context(conn, row["album_id"], purpose=purpose,
-                                                     edition_id=data.get("edition_id"))
+                                                     edition_id=data.get("edition_id"),
+                                                     prefetched=prefetched.get(int(row["album_id"])))
             album = albums[key]
             credited = credits.get(tid)
             if credited is not None:

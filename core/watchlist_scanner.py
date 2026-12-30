@@ -11,7 +11,7 @@ import json
 import re
 import sqlite3
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 import requests
 from bs4 import BeautifulSoup
 from database.music_database import get_database, WatchlistArtist
@@ -666,7 +666,7 @@ def _albums_likely_match(spotify_album: str, lib_album: str, threshold: float = 
     # ("clair obscur expedition 33" ⊂ "clair obscur expedition 33 nos vies en lumiere"),
     # not naming drift. Genuine drift collapses to an EXACT match above; everything else
     # must clear a high overall-similarity bar.
-    return SequenceMatcher(None, norm_a, norm_b).ratio() >= threshold
+    return sequence_ratio(norm_a, norm_b) >= threshold
 
 
 def _extid_match_is_owned(wanted_album: str, library_album: str, allow_duplicates: bool) -> bool:
@@ -2724,14 +2724,14 @@ class WatchlistScanner:
     @staticmethod
     def _artist_name_similarity(name_a: str, name_b: str) -> float:
         """Calculate similarity between two artist names (0.0-1.0)."""
-        from difflib import SequenceMatcher
+        from core.acceleration import ratio as sequence_ratio
         na = WatchlistScanner._normalize_artist_name(name_a)
         nb = WatchlistScanner._normalize_artist_name(name_b)
         if not na or not nb:
             return 0.0
         if na == nb:
             return 1.0
-        return SequenceMatcher(None, na, nb).ratio()
+        return sequence_ratio(na, nb)
 
     def _best_artist_match(self, results, artist_name: str) -> Optional[str]:
         """Pick the best matching artist from search results using name similarity.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, List, Optional
 
 from core.metadata import registry as metadata_registry
@@ -159,7 +159,7 @@ def _pick_best_artist_match(search_results: List[Any], artist_name: str) -> Opti
         if candidate_name == target_name:
             exact.append(artist)
             continue
-        ratio = SequenceMatcher(None, target_name, candidate_name).ratio()
+        ratio = sequence_ratio(target_name, candidate_name)
         if ratio > best_ratio:
             best, best_ratio = artist, ratio
     if exact:
@@ -960,7 +960,7 @@ def _served_album_name_acceptable(requested_name: str, album_data: Any) -> bool:
         return True
     if a in b or b in a:
         return True
-    return SequenceMatcher(None, a, b).ratio() >= 0.6
+    return sequence_ratio(a, b) >= 0.6
 
 
 def _needs_full_tracklist(album_data):

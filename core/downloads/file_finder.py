@@ -34,7 +34,7 @@ from utils.logging_config import get_logger
 import os
 import re
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Tuple
 
 from unidecode import unidecode
@@ -339,12 +339,12 @@ def _search_in_directory(
             normalized_file = _normalize_for_finding(filename)
             normalized_stem = _normalize_for_finding(stem)
             similarity = max(
-                SequenceMatcher(
-                    None, normalized_target, normalized_file,
-                ).ratio(),
-                SequenceMatcher(
-                    None, normalized_target, normalized_stem,
-                ).ratio(),
+                sequence_ratio(
+                    normalized_target, normalized_file,
+                ),
+                sequence_ratio(
+                    normalized_target, normalized_stem,
+                ),
             )
             # a close name is not the same file when what tells two tracks
             # apart differs: "01 - Intro" and "02 - Intro" score 0.93,

@@ -46,7 +46,7 @@ Usage
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import List, Optional, Sequence
 
 from core.metadata.types import Track
@@ -202,11 +202,10 @@ def title_similarity(track: Track, expected_title: str) -> float:
     """Normalised SequenceMatcher ratio against the expected title."""
     if not expected_title:
         return 0.0
-    return SequenceMatcher(
-        None,
+    return sequence_ratio(
         _normalise(track.name),
         _normalise(expected_title),
-    ).ratio()
+    )
 
 
 def primary_artist(track: Track) -> str:
@@ -227,11 +226,10 @@ def artist_similarity(track: Track, expected_artist: str) -> float:
     """Normalised SequenceMatcher ratio against the expected artist."""
     if not expected_artist:
         return 0.0
-    return SequenceMatcher(
-        None,
+    return sequence_ratio(
         _normalise(primary_artist(track)),
         _normalise(expected_artist),
-    ).ratio()
+    )
 
 
 def is_strong_match(track: Track, expected_title: str, expected_artist: str = '') -> bool:

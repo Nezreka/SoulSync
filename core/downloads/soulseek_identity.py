@@ -18,7 +18,7 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from functools import lru_cache
 from typing import Any, Sequence
 
@@ -273,7 +273,7 @@ def match_track(target: Any, candidate: Any, *, album: str = '') -> IdentityResu
             if numbers_conflict(wanted, variant.title):
                 continue
             best_similarity = max(
-                best_similarity, SequenceMatcher(None, wanted, variant.title).ratio(),
+                best_similarity, sequence_ratio(wanted, variant.title),
             )
             continue
         number_agrees = None

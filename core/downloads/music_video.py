@@ -20,7 +20,7 @@ import threading
 import unicodedata
 import uuid
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -122,7 +122,7 @@ def _similar(a: str, b: str) -> float:
         return 0.0
     if a == b:
         return 1.0
-    return SequenceMatcher(None, a, b).ratio()
+    return sequence_ratio(a, b)
 
 
 @dataclass

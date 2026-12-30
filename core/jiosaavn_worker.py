@@ -1,5 +1,5 @@
 import threading
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 
@@ -212,7 +212,7 @@ class JioSaavnWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug("Name similarity: '%s' vs '%s' = %.2f", query_name, result_name, similarity)
         return similarity >= self.name_similarity_threshold
 

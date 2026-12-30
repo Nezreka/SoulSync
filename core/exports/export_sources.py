@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import threading
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
@@ -369,7 +369,7 @@ def _pick_recording_mbid(recordings: List[Dict[str, Any]], title: str) -> Option
             best_id = rid  # first-with-id fallback
         if not title:
             continue
-        score = SequenceMatcher(None, title.lower(), str(rec.get("title") or "").lower()).ratio()
+        score = sequence_ratio(title.lower(), str(rec.get("title") or "").lower())
         if score > best_score:
             best_score = score
             best_id = rid

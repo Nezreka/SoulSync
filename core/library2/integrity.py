@@ -100,8 +100,8 @@ def _strangers(conn: Any, held: HeldSong, track_id: int, claims: Mapping[str, An
     is still there, and nobody chose it by hand"""
     from core.library2.hand_back import chosen_by_hand
     from core.library2.tag_cache import plausible_isrc
-    from core.library2.worker_support import stored_provider_id
-    found = []
+    from core.library2.worker_support import stored_provider_ids
+    found, stored = [], stored_provider_ids(conn, "track", track_id)
     for service, claim in claims.items():
         if not isinstance(claim, dict) or not (claim.get("title") or claim.get("duration_ms")):
             continue
@@ -111,7 +111,7 @@ def _strangers(conn: Any, held: HeldSong, track_id: int, claims: Mapping[str, An
         its_id = str(claim.get("provider_entity_id") or "")
         found.append({"service": service, "id": its_id, "title": claim.get("title"),
                       "duration_ms": number(claim.get("duration_ms")) or None,
-                      "stored": bool(its_id) and stored_provider_id(conn, "track", track_id, service) == its_id
+                      "stored": bool(its_id) and stored(service) == its_id
                       and not chosen_by_hand(conn, "track", track_id, service)})
     return found
 

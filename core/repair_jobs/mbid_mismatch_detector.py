@@ -31,7 +31,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from contextlib import closing
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Dict, List, Optional
 
 from core.musicbrainz_service import strip_featuring_credit
@@ -85,7 +85,7 @@ def _title_matches(file_title, mb_title, threshold=TITLE_SIMILARITY_THRESHOLD):
         return True  # Can't compare, assume OK
     # two tails can name two songs: "Suite - Prelude", "Suite - Gigue"
     one_tail = not all(' - ' in strip_featuring_credit(t) for t in (file_title, mb_title))
-    return any(a == b or SequenceMatcher(None, a, b).ratio() >= threshold
+    return any(a == b or sequence_ratio(a, b) >= threshold
                for a in _spellings(file_title, one_tail) for b in _spellings(mb_title, one_tail))
 
 

@@ -378,7 +378,27 @@ def _genres_list(raw: Any) -> List[str]:
         return []
 
 
-def _credited_artists(conn, track_id: int) -> List[str]:
+def _once(seen: Optional[Dict[Any, Any]], read, conn, *about) -> Any:
+    """``read(conn, *about)``, asked once for all rows of one batch. ``seen``
+    is the batch's own and goes with it; None asks every time"""
+    if seen is None:
+        return read(conn, *about)
+    key = (read, *about)
+    if key not in seen:
+        seen[key] = read(conn, *about)
+    return seen[key]
+
+
+def _row_of(conn, table: str, row_id: Any) -> Any:
+    return conn.execute(f"SELECT * FROM {table} WHERE id=?", (row_id,)).fetchone()
+
+
+def _overrides_of(conn, entity_type: str, entity_id: Any) -> Dict[str, Any]:
+    from core.library2.metadata_overrides import get_field_overrides
+    return get_field_overrides(conn, entity_type=entity_type, entity_id=int(entity_id))
+
+
+def _credited_artists(conn, track_id: int, seen: Optional[Dict[Any, Any]] = None) -> List[str]:
     rows = conn.execute(
         """SELECT ar.id, ar.name FROM lib2_track_artists ta
            JOIN lib2_artists ar ON ar.id = ta.artist_id
@@ -388,7 +408,7 @@ def _credited_artists(conn, track_id: int) -> List[str]:
     # retag keeps proposing (and writing back) the old ARTIST credit.
     from core.library2.metadata_overrides import effective_artist_names
 
-    names = effective_artist_names(conn, [r["id"] for r in rows])
+    names = _once(seen, effective_artist_names, conn, tuple(r["id"] for r in rows))
     # one credit per artist, spelling aside: a track credited to "Chamber
     # Orchestra of London" and to a second row "The Chamber Orchestra Of
     # London" wrote both into ARTIST, and every scan filed the file for the
@@ -442,7 +462,8 @@ _OVERRIDE_FIELDS = {
 }
 
 
-def _apply_overrides(conn, row: Any, data: Dict[str, Any]) -> Dict[str, str]:
+def _apply_overrides(conn, row: Any, data: Dict[str, Any],
+                     seen: Optional[Dict[Any, Any]] = None) -> Dict[str, str]:
     """Overlay this track's and album's hand-set values onto ``data``.
 
     Returns ``{db_data_key: the value the catalogue would have written}`` for
@@ -450,16 +471,13 @@ def _apply_overrides(conn, row: Any, data: Dict[str, Any]) -> Dict[str, str]:
     rather than dropping it, because "keep mine" and "take the new one" is the
     user's call to make per field, not ours to make once for everyone.
     """
-    from core.library2.metadata_overrides import get_field_overrides
-
     manual: Dict[str, str] = {}
     by_entity = {}
     for entity_type, entity_id in (("track", row["id"]),
                                    ("release_group", row["album_id"])):
         if entity_id:
             try:
-                by_entity[entity_type] = get_field_overrides(
-                    conn, entity_type=entity_type, entity_id=int(entity_id))
+                by_entity[entity_type] = _once(seen, _overrides_of, conn, entity_type, entity_id)
             except Exception:  # noqa: BLE001 - a missing override table is not an error
                 by_entity[entity_type] = {}
     for data_key, (entity_type, field_name) in _OVERRIDE_FIELDS.items():
@@ -533,15 +551,18 @@ def _date_only(value: Any) -> Any:
     return match.group(1) if match else value
 
 
-def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
-    """Shape a lib2 track row into the ``db_data`` dict core/tag_writer reads."""
-    artists = _credited_artists(conn, row["id"])
+def _db_data_for_row(conn, row: Any, seen: Optional[Dict[Any, Any]] = None) -> Dict[str, Any]:
+    """Shape a lib2 track row into the ``db_data`` dict core/tag_writer reads.
+
+    ``seen``: what the rows of one batch share (their album, its artist, its
+    edition), read once for all of them (``_once``)."""
+    artists = _credited_artists(conn, row["id"], seen)
     # ARCH-04: the ALBUMARTIST tag comes from the same effective projection.
     from core.library2.metadata_overrides import effective_artist_name
     from core.library2.release_credit import vouched
 
-    album_artist_name = effective_artist_name(
-        conn, row["album_artist_id"], row["album_artist_name"])
+    album_artist_name = _once(
+        seen, effective_artist_name, conn, row["album_artist_id"], row["album_artist_name"])
     own_artist = row["own_artist"] if "own_artist" in row.keys() else None
     artists = _performers(artists, album_artist_name, own_artist, row['album_artist_name'])
     if artists:
@@ -555,7 +576,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     data: Dict[str, Any] = {
         "title": row["title"],
         "artist_name": album_artist_name or (artists[0] if artists else None),
-        "album_artist_vouched": vouched(conn, row["album_id"], row["album_artist_name"]),
+        "album_artist_vouched": _once(seen, vouched, conn, row["album_id"], row["album_artist_name"]),
         "track_artist": track_artist or None,
         "album_title": row["album_title"],
         "year": row["year"],
@@ -588,13 +609,12 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     # Explicit user overrides still win over the edition's catalogue values.
     manual = {}
     if data.get('edition_id'):
-        from core.library2.metadata_overrides import get_field_overrides
-        overrides = get_field_overrides(conn, entity_type='release_edition', entity_id=data['edition_id'])
+        overrides = _once(seen, _overrides_of, conn, 'release_edition', data['edition_id'])
         for key, field in [('album_title', 'title'), ('release_date', 'release_date')]:
             if field in overrides and overrides[field].value != data.get(key):
                 manual[key] = data.get(key)
                 data[key] = overrides[field].value
-    overridden = _apply_overrides(conn, row, data)
+    overridden = _apply_overrides(conn, row, data, seen)
     manual.update(overridden)
     if "year" in overridden and data.get("release_date"):
         # a hand-set year beats the provider's date: the diff and the writer
@@ -641,7 +661,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     # the gap column said the cover was missing (T-04). Any usable album cover
     # counts here — the cached artwork file OR the provider image_url that
     # ``_album_cover_data`` can still materialize.
-    cover_source = _album_cover_source(conn, row["album_id"], row["album_image_url"])
+    cover_source = _once(seen, _album_cover_source, conn, row["album_id"], row["album_image_url"])
     if cover_source:
         data["thumb_url"] = cover_source
     if len(artists) > 1:
@@ -652,13 +672,13 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
         data["musicbrainz_recording_id"] = row["musicbrainz_id"]
     from core.library2.native_enrich import _stored_source_ids
     known = {}
-    album_row = conn.execute('SELECT * FROM lib2_albums WHERE id=?', (row['album_id'],)).fetchone()
+    album_row = _once(seen, _row_of, conn, 'lib2_albums', row['album_id'])
     if album_row is not None and 'musicbrainz_release_group_id' in album_row.keys():
         # one for all the album's editions (#2979)
         data['musicbrainz_release_group_id'] = album_row['musicbrainz_release_group_id'] or None
     if data.get('edition_id'):
-        album_row = conn.execute('SELECT * FROM lib2_release_editions WHERE id=?', (data['edition_id'],)).fetchone()
-    artist_row = conn.execute('SELECT * FROM lib2_artists WHERE id=?', (row['album_artist_id'],)).fetchone()
+        album_row = _once(seen, _row_of, conn, 'lib2_release_editions', data['edition_id'])
+    artist_row = _once(seen, _row_of, conn, 'lib2_artists', row['album_artist_id'])
     # the *_ARTIST_ID tags sit beside ARTIST: the album artist's ids only when
     # the track credits them. a soundtrack's cast id beside Donny Osmond told
     # every reader the cast was him (#2762)
@@ -693,9 +713,10 @@ def track_contexts(conn, track_ids: List[int], *, lyrics: bool = True) -> List[D
     for start in range(0, len(track_ids), MAX_TRACKS):
         batch = track_ids[start:start + MAX_TRACKS]
         lookup = track_metadata_contexts(conn, batch, purpose='provider_lookup') if lyrics else {}
+        seen: Dict[Any, Any] = {}
         for row in _track_rows(conn, batch):
             context = dict(row)
-            context["db_data"] = _db_data_for_row(conn, row)
+            context["db_data"] = _db_data_for_row(conn, row, seen)
             context['provider_lookup'] = lookup.get(row['id'])
             # dd28-38: a track may legitimately own several files (FLAC + MP3).
             # The preview stays primary-centric — one diff per track is what

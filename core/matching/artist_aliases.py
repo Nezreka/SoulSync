@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Iterable, List, Optional, Tuple
 
 
@@ -85,7 +85,7 @@ def _default_similarity(a: str, b: str) -> float:
         return 0.0
     if na == nb:
         return 1.0
-    return SequenceMatcher(None, na, nb).ratio()
+    return sequence_ratio(na, nb)
 
 
 def split_artist_credit(

@@ -11,6 +11,7 @@ boundary used by maintenance tools and typed provider adapters.
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 
@@ -64,7 +65,12 @@ def normalize_provider_name(value: Any) -> Optional[str]:
     whitespace and punctuation are not silently rewritten.
     """
 
-    text = str(value or "").strip().lower()
+    return _provider_name(str(value or ""))
+
+
+@lru_cache(maxsize=1024)
+def _provider_name(value: str) -> Optional[str]:
+    text = value.strip().lower()
     if not text or not all(char.isalnum() or char in {"-", "_"} for char in text):
         return None
     return text
