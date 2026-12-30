@@ -3144,7 +3144,7 @@
         },
         "metadataGapFiller": {
           "description": "Finds tracks missing ISRC or MusicBrainz IDs and locates them",
-          "help": "Searches for tracks in your library that are missing important metadata identifiers: ISRC codes and MusicBrainz recording IDs. These identifiers are used for accurate matching, scrobbling, and enrichment.\n\nFor each track with gaps, the job queries MusicBrainz by title and artist to find the correct IDs. Results are reported as findings for your review.\n\nSettings:\n- Fill ISRC: Look up missing ISRC codes\n- Fill MusicBrainz ID: Look up missing MusicBrainz recording IDs",
+          "help": "Searches for tracks in your library that are missing important metadata identifiers: ISRC codes and MusicBrainz recording IDs. These identifiers are used for accurate matching, scrobbling, and enrichment.\n\nFor each track with gaps, the job asks MusicBrainz for the recording that is the one on disk: by its ISRC, then by title and artist, and never one of another length or version. Results are reported as findings for your review.\n\nSettings:\n- Fill ISRC: Look up missing ISRC codes\n- Fill MusicBrainz ID: Look up missing MusicBrainz recording IDs",
           "name": "Metadata Gap Filler"
         },
         "metadataIntegrity": {

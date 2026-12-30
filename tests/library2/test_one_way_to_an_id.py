@@ -91,6 +91,28 @@ def test_what_goes_into_a_file_is_asked_for_the_same_way():
     assert source.count("_names_match(") == 2, "a name is compared inside _own_song and nowhere else"
 
 
+#: who searches MusicBrainz' recordings itself, and why that gives no song its id
+SEARCHES_RECORDINGS = {
+    "core/musicbrainz_client.py": "sends the request",
+    "core/musicbrainz_service.py": "decides (match_recording), for musicbrainz_worker.match_song",
+    "core/musicbrainz_search.py": "MusicBrainz as a source: a list somebody or the source's caller picks from",
+    "core/library/service_search.py": "the list a person picks a match from",
+    "core/library2/original_dates.py": "reads a year out of all of them",
+    "core/exports/export_sources.py": "the file's own isrc, for a playlist written to ListenBrainz",
+}
+
+
+def test_nobody_else_takes_a_recording_from_a_search():
+    """the Metadata Gap Filler took the first hit: other artists' songs, live
+    takes and the short cuts of DJ mixes"""
+    searching = {path.relative_to(ROOT).as_posix() for folder in ("core", "api", "services")
+                 for path in (ROOT / folder).rglob("*.py")
+                 if re.search(r"\.(?:search_recording\w*|lookup_recordings_by_isrc)\(", path.read_text(encoding="utf-8"))}
+    assert searching == set(SEARCHES_RECORDINGS), (
+        f"{sorted(searching ^ set(SEARCHES_RECORDINGS))}: a song's recording id is musicbrainz_worker.match_song's "
+        f"to say. {DOC}, \"Is this really it?\"")
+
+
 def test_nobody_else_writes_an_artists_id():
     writers = {path.relative_to(ROOT).as_posix() for folder in ("core", "api", "services")
                for path in (ROOT / folder).rglob("*.py")

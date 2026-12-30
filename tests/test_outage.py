@@ -461,3 +461,15 @@ def test_a_session_hears_it_too(clock):
     outage.guard_session(session, "musicbrainz")
     session.get("https://musicbrainz.org/ws/2/artist?query=x")
     assert outage.blocked("musicbrainz")
+
+
+def test_a_job_that_counts_failures_hears_of_a_pause():
+    """no request goes out to a paused service, so nothing else would count"""
+    from core.lookup_failures import watch_lookup_failures
+    b = _breaker()
+    b._open, b._until = True, outage._now() + 60
+    for ask in (b.check, b.acquire):
+        with watch_lookup_failures() as health:
+            with pytest.raises(outage.ServicePausedError):
+                ask()
+        assert health.count == 1

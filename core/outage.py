@@ -31,7 +31,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional
+from typing import Any, Callable, Dict, FrozenSet, List, NoReturn, Optional
 from urllib.parse import urlparse
 
 import requests
@@ -111,6 +111,15 @@ class ServicePausedError(requests.exceptions.RequestException):
         else:
             msg = f"{label} is paused until {when} ({reason})"
         super().__init__(msg)
+
+
+def _refuse(err: ServicePausedError) -> NoReturn:
+    """raise it, and say so to a job that counts what could not be asked: no
+    request goes out that could be counted, and most clients turn this into
+    an empty answer."""
+    from core.lookup_failures import report_lookup_failure
+    report_lookup_failure()
+    raise err
 
 
 def is_paused_error(exc: BaseException | None) -> bool:
@@ -247,14 +256,14 @@ class Breaker:
         with self._lock:
             err = self._blocked_locked(_now(), claim=False)
         if err is not None:
-            raise err
+            _refuse(err)
 
     def acquire(self) -> None:
         """check(), and when the pause has run out make this call the probe."""
         with self._lock:
             err = self._blocked_locked(_now(), claim=True)
         if err is not None:
-            raise err
+            _refuse(err)
 
     def blocked(self) -> bool:
         """whether a call now would fail at once. for worker loops that should
