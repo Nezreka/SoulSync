@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
 from flask import Blueprint, jsonify, request
@@ -122,6 +123,11 @@ _STATUS_TTL_SECONDS = 2.0
 _STATUS_IDLE_TTL_SECONDS = 30.0
 _status_cache: dict = {}          # service_id -> (monotonic_ts, stats_dict)
 _status_cache_lock = threading.Lock()
+_status_cleared = 0               # a pause while something counts: that count is from before
+# the bell asks every 3 seconds, and counting takes seconds on a big library
+_STALE_FOR_SECONDS = 300.0
+_counting_behind: set = set()
+_behind: Optional[ThreadPoolExecutor] = None
 
 
 def _cached_stats(service: EnrichmentService, now: Optional[float] = None) -> dict:
@@ -132,17 +138,47 @@ def _cached_stats(service: EnrichmentService, now: Optional[float] = None) -> di
             ttl = _STATUS_TTL_SECONDS if hit[1].get('running') else _STATUS_IDLE_TTL_SECONDS
             if t - hit[0] < ttl:
                 return hit[1]
+        cleared = _status_cleared
     worker = service.get_worker()
     stats = service.fallback_status() if worker is None else worker.get_stats()
     with _status_cache_lock:
-        _status_cache[service.id] = (t, stats)
+        if cleared == _status_cleared:
+            _status_cache[service.id] = (t, stats)
     return stats
+
+
+def stats_at_hand(service: EnrichmentService) -> dict:
+    """what was counted last, with a new count behind it: a page that asks again
+    in a moment never waits for one. nothing counted lately: it's counted now"""
+    global _behind
+    with _status_cache_lock:
+        hit = _status_cache.get(service.id)
+        if hit and time.monotonic() - hit[0] < _STALE_FOR_SECONDS:
+            if service.id not in _counting_behind:
+                _counting_behind.add(service.id)
+                if _behind is None:
+                    _behind = ThreadPoolExecutor(1, thread_name_prefix="enrichment-counts")
+                _behind.submit(_count_behind, service)
+            return hit[1]
+    return _cached_stats(service)
+
+
+def _count_behind(service: EnrichmentService) -> None:
+    try:
+        _cached_stats(service)
+    except Exception as e:   # noqa: BLE001 - the old numbers stay a little longer
+        logger.debug("counting %s behind the bell failed: %s", service.id, e)
+    finally:
+        with _status_cache_lock:
+            _counting_behind.discard(service.id)
 
 
 def _invalidate_status_cache(service_id: Optional[str] = None) -> None:
     """Drop cached stats (one service, or all) — pause/resume must reflect
     immediately, not after the TTL."""
+    global _status_cleared
     with _status_cache_lock:
+        _status_cleared += 1
         if service_id is None:
             _status_cache.clear()
         else:
@@ -161,7 +197,6 @@ def create_blueprint() -> Blueprint:
         a serial pass would SUM the slow collectors (jiosaavn/bandcamp run
         3-4s cold) into a 10s+ request. A failing service degrades to its own
         error field, never the whole bundle."""
-        from concurrent.futures import ThreadPoolExecutor
         from core.enrichment.services import all_services
         services = all_services()
 

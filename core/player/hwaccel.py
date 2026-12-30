@@ -355,7 +355,7 @@ FOUR_K_RULES = ("ask", "allow", "never")
 SEGMENT_CACHE_DEFAULT_GB = 2.0
 SEGMENT_CACHE_RANGE_GB = (0.0, 200.0)
 REMOTE_BITRATE_RANGE_MBPS = (0.0, 200.0)
-_BOOL_FLAGS = ("browser_remux", "hls_throttle", "cast_declarations")
+_BOOL_FLAGS = ("browser_remux", "hls_throttle", "cast_declarations", "wake_drives")
 
 
 def settings() -> Dict[str, Any]:
@@ -373,6 +373,7 @@ def settings() -> Dict[str, Any]:
         "browser_remux": True,
         "hls_throttle": True,
         "cast_declarations": True,
+        "wake_drives": True,    # core/player/wake.py
     }
     try:
         from core.settings import config_manager

@@ -326,6 +326,9 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - beatport saves each track once instead of twice, and you choose how long the discovery pool keeps a song. a shorter time makes backups smaller too, thanks @savemosca (#3068, #3069).
 
 **to see it yourself**, the debug info has timings for playing, the guide and the database, a slow database names who waited, and `docs/server-performance.md` says how to measure (#3084, #3091, #3102).
+- **sleeping drives start when you open a movie or show**, not when you press play. an external drive that had gone to sleep made play wait 13 to 19 seconds. it can be switched off in the player's settings, under converting.
+- **a picture server that's down** no longer slows the rest. every picture waited up to 50 seconds for it by itself. it's asked once now and left alone for 30 seconds, and pictures you already had stay.
+- **the bell** shows what was counted last at once and counts behind it. on a big library somebody waited 2 to 16 seconds for it every minute.
 - **your graphics card keeps decoding.** one broken file or one interrupted film and every film of that kind was decoded on the processor from then on, for good. the card gets a small test now before that counts, and old marks are checked once after the update.
 
 ## thanks

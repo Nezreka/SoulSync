@@ -1,13 +1,23 @@
 /** pair a console or a PC, or a console again for someone else's PSN account */
 import { type FormEvent, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { type RemoteGameHost, pairRemoteHost } from './remote-bridge.api';
 import { modelOf } from './remote-host-photo';
 import s from './remote-play.module.css';
 
 const ON_CONSOLE: Record<string, string> = {
-  PS5: 'Settings, System, Remote Play, Link Device',
-  PS4: 'Settings, Remote Play Connection Settings, Add Device',
+  get PS5() {
+    return i18nT('settings.common.remote.pair.onConsolePs5', {
+      defaultValue: 'Settings, System, Remote Play, Link Device',
+    });
+  },
+  get PS4() {
+    return i18nT('settings.common.remote.pair.onConsolePs4', {
+      defaultValue: 'Settings, Remote Play Connection Settings, Add Device',
+    });
+  },
 };
 
 export function PairForm({
@@ -21,6 +31,7 @@ export function PairForm({
   onDone: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const model = modelOf(host);
   const pc = model === 'PC';
   const [name, setName] = useState('');
@@ -42,31 +53,57 @@ export function PairForm({
       });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Pairing failed.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('settings.common.remote.pair.failed', { defaultValue: 'Pairing failed.' }),
+      );
     } finally {
       setBusy(false);
     }
   }
+  const person = another
+    ? t('settings.common.remote.pair.personFor', { defaultValue: 'the person this is for' })
+    : t('settings.common.remote.pair.personWhoPlays', { defaultValue: 'the person who plays' });
   return (
     <form className={s.pair} onSubmit={(e) => void pair(e)}>
       {pc ? (
         <ol>
-          <li>Make up a 4 digit PIN and type it here.</li>
           <li>
-            Press Pair, then open Sunshine’s or Apollo’s own page and enter the same PIN there.
+            {t('settings.common.remote.pair.pcStepMakePin', {
+              defaultValue: 'Make up a 4 digit PIN and type it here.',
+            })}
+          </li>
+          <li>
+            {t('settings.common.remote.pair.pcStepOpenPage', {
+              defaultValue:
+                'Press Pair, then open Sunshine’s or Apollo’s own page and enter the same PIN there.',
+            })}
           </li>
         </ol>
       ) : (
         <ol>
           <li>
-            On the {model}, sign in as {another ? 'the person this is for' : 'the person who plays'}
-            .
+            {t('settings.common.remote.pair.consoleSignIn', {
+              model,
+              person,
+              defaultValue: 'On the {{model}}, sign in as {{person}}.',
+            })}
           </li>
-          <li>Open {ON_CONSOLE[model]}. It shows 8 digits.</li>
           <li>
-            Their account ID is a long number, not their name.{' '}
+            {t('settings.common.remote.pair.consoleStepOpen', {
+              steps: ON_CONSOLE[model],
+              defaultValue: 'Open {{steps}}. It shows 8 digits.',
+            })}
+          </li>
+          <li>
+            {t('settings.common.remote.pair.consoleStepAccountId', {
+              defaultValue: 'Their account ID is a long number, not their name.',
+            })}{' '}
             <a href="https://psn.flipscreen.games/" target="_blank" rel="noreferrer">
-              Look it up by online ID
+              {t('settings.common.remote.pair.lookupByOnlineId', {
+                defaultValue: 'Look it up by online ID',
+              })}
             </a>
           </li>
         </ol>
@@ -75,22 +112,26 @@ export function PairForm({
         {pc ? null : (
           <>
             <label>
-              Whose account
+              {t('settings.common.remote.pair.whoseAccount', { defaultValue: 'Whose account' })}
               <input
                 value={name}
                 maxLength={60}
-                placeholder="A name for it"
+                placeholder={t('settings.common.remote.pair.namePlaceholder', {
+                  defaultValue: 'A name for it',
+                })}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <label>
-              PSN account ID
+              {t('settings.common.remote.pair.psnAccountId', { defaultValue: 'PSN account ID' })}
               <input value={psn} autoComplete="off" onChange={(e) => setPsn(e.target.value)} />
             </label>
           </>
         )}
         <label>
-          {pc ? 'PIN' : 'The 8 digits'}
+          {pc
+            ? 'PIN'
+            : t('settings.common.remote.pair.the8Digits', { defaultValue: 'The 8 digits' })}
           <input
             className={s.pin}
             value={pin}
@@ -108,10 +149,16 @@ export function PairForm({
       ) : null}
       <div className={s.actions}>
         <button type="submit" className={s.primary} disabled={!ready || busy}>
-          {busy ? (pc ? 'Now enter it on the PC’s page…' : 'Pairing…') : 'Pair'}
+          {busy
+            ? pc
+              ? t('settings.common.remote.pair.enterOnPc', {
+                  defaultValue: 'Now enter it on the PC’s page…',
+                })
+              : t('settings.common.remote.pair.pairing', { defaultValue: 'Pairing…' })
+            : t('settings.common.remote.pair.pair', { defaultValue: 'Pair' })}
         </button>
         <button type="button" onClick={onCancel}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
       </div>
     </form>

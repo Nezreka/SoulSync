@@ -6,6 +6,8 @@
  * differences and the sheet redraws from what comes back.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   Catalogue,
   CatalogueRow,
@@ -30,14 +32,18 @@ const TV_RATING_LABELS: Record<string, string> = {
   PG: 'TV-PG',
   'PG-13': 'TV-14',
   R: 'TV-MA',
-  any: 'Any',
+  get any() {
+    return i18nT('settings.people.editor.model.ratingAny', { defaultValue: 'Any' });
+  },
 };
 const GAME_RATING_LABELS: Record<string, string> = {
   G: 'E',
   PG: 'E10+',
   'PG-13': 'T',
   R: 'M',
-  any: 'Any',
+  get any() {
+    return i18nT('settings.people.editor.model.ratingAny', { defaultValue: 'Any' });
+  },
 };
 /** the ratings that can follow movies (core.permissions.FOLLOW_ROWS) */
 export const FOLLOW_ROWS = ['tv.max_rating', 'games.max_rating', 'anime.max_rating'];
@@ -138,8 +144,14 @@ export function baseFor(model: Model, templateId: number | null): PermMap {
 }
 
 export function templateName(model: Model, templateId: number | null): string {
-  if (templateId == null) return 'their own settings';
-  return model.templates.find((t) => t.id === templateId)?.name ?? 'the template';
+  if (templateId == null)
+    return i18nT('settings.people.editor.model.ownSettings', {
+      defaultValue: 'their own settings',
+    });
+  return (
+    model.templates.find((t) => t.id === templateId)?.name ??
+    i18nT('settings.people.editor.model.theTemplate', { defaultValue: 'the template' })
+  );
 }
 
 /** only the rows that differ from the base */
@@ -348,23 +360,40 @@ export function unsavedCount(model: Model, draft: Draft): number {
 /* ── words ─────────────────────────────────────────────────────────────── */
 
 export function daysWord(days: number): string {
-  if (days === 1) return 'day';
-  if (days === 7) return 'week';
-  if (days === 30) return 'month';
-  if (days === 365) return 'year';
-  return `${days} days`;
+  if (days === 1) return i18nT('settings.people.editor.model.daysDay', { defaultValue: 'day' });
+  if (days === 7) return i18nT('settings.people.editor.model.daysWeek', { defaultValue: 'week' });
+  if (days === 30)
+    return i18nT('settings.people.editor.model.daysMonth', { defaultValue: 'month' });
+  if (days === 365) return i18nT('settings.people.editor.model.daysYear', { defaultValue: 'year' });
+  return i18nT('settings.people.editor.model.daysCount', {
+    count: days,
+    defaultValue: '{{count}} days',
+  });
 }
 
 export function countWords(c: Count | null | undefined): string {
-  if (!c || !c.n) return 'No limit';
-  return `${c.n} per ${daysWord(c.days)}`;
+  if (!c || !c.n)
+    return i18nT('settings.people.editor.model.noLimit', { defaultValue: 'No limit' });
+  const period = daysWord(c.days);
+  return i18nT('settings.people.editor.model.countPer', {
+    count: c.n,
+    period,
+    defaultValue: '{{count}} per {{period}}',
+  });
 }
 
 export function ratingWord(row: CatalogueRow, v: Value, movies?: Value): string {
   const labels = row.id.startsWith('games.') ? GAME_RATING_LABELS : TV_RATING_LABELS;
-  if (v === FOLLOW)
-    return `Same as movies${movies ? ` (${labels[str(movies)] ?? str(movies)})` : ''}`;
-  if (v === 'any') return 'Any';
+  if (v === FOLLOW) {
+    if (!movies)
+      return i18nT('settings.people.editor.model.sameAsMovies', { defaultValue: 'Same as movies' });
+    const rating = labels[str(movies)] ?? str(movies);
+    return i18nT('settings.people.editor.model.sameAsMoviesRated', {
+      rating,
+      defaultValue: 'Same as movies ({{rating}})',
+    });
+  }
+  if (v === 'any') return i18nT('settings.people.editor.model.ratingAny', { defaultValue: 'Any' });
   if (showRated(row) || row.id.startsWith('games.')) return labels[str(v)] ?? str(v);
   return str(v);
 }
@@ -379,9 +408,13 @@ export function qualityOptionsFor(model: Model, media: string | null): QualityOp
 
 function names(opts: QualityOption[], ids: IdList): string {
   const out = ids.map((id) =>
-    id === '4k' ? 'every 4K profile' : (opts.find((o) => o.id === id)?.name ?? `#${id}`),
+    id === '4k'
+      ? i18nT('settings.people.editor.model.every4k', { defaultValue: 'every 4K profile' })
+      : (opts.find((o) => o.id === id)?.name ?? `#${id}`),
   );
-  return out.length ? out.join(', ') : 'none';
+  return out.length
+    ? out.join(', ')
+    : i18nT('settings.people.editor.model.noneLabel', { defaultValue: 'none' });
 }
 
 /** a value in the words a row uses ("Teen: Ask first") */
@@ -389,7 +422,9 @@ export function valueWords(model: Model, row: CatalogueRow, v: Value): string {
   switch (row.kind) {
     case 'bool':
     case 'restrict':
-      return v ? 'on' : 'off';
+      return v
+        ? i18nT('settings.people.editor.model.onLabel', { defaultValue: 'on' })
+        : i18nT('settings.people.editor.model.offLabel', { defaultValue: 'off' });
     case 'mode':
       return modeLabel(row, str(v));
     case 'rating':
@@ -398,10 +433,12 @@ export function valueWords(model: Model, row: CatalogueRow, v: Value): string {
       return countWords(v as Count);
     case 'set':
       return v === ALL
-        ? 'all of them'
+        ? i18nT('settings.people.editor.model.allOfThem', { defaultValue: 'all of them' })
         : names(qualityOptionsFor(model, row.media), (v as IdList) ?? []);
     case 'choice':
-      return v == null ? 'none picked' : names(qualityOptionsFor(model, row.media), [v as number]);
+      return v == null
+        ? i18nT('settings.people.editor.model.nonePicked', { defaultValue: 'none picked' })
+        : names(qualityOptionsFor(model, row.media), [v as number]);
     case 'set_flag':
       return names(qualityOptionsFor(model, row.media), (v as IdList) ?? []);
     default:
@@ -414,17 +451,45 @@ export function lockWords(model: Model, row: CatalogueRow): string {
   const c = model.policy[row.id];
   switch (row.kind) {
     case 'bool':
-      return c ? '' : 'Global policy keeps this for admins.';
+      return c
+        ? ''
+        : i18nT('settings.people.editor.model.lockAdmins', {
+            defaultValue: 'Global policy keeps this for admins.',
+          });
     case 'restrict':
-      return c ? 'Global policy keeps this on for everyone.' : '';
-    case 'mode':
+      return c
+        ? i18nT('settings.people.editor.model.lockOn', {
+            defaultValue: 'Global policy keeps this on for everyone.',
+          })
+        : '';
+    case 'mode': {
+      const mode = modeLabel(row, str(c));
       return c === row.values[0]
-        ? `Global policy: ${modeLabel(row, str(c)).toLowerCase()}.`
-        : `Global policy: up to ${modeLabel(row, str(c))}.`;
-    case 'rating':
-      return c === 'any' || c === FOLLOW ? '' : `Global policy: up to ${ratingWord(row, c)}.`;
-    case 'count':
-      return (c as Count)?.n ? `Global policy: at most ${countWords(c as Count)}.` : '';
+        ? i18nT('settings.people.editor.model.lockMode', {
+            mode: mode.toLowerCase(),
+            defaultValue: 'Global policy: {{mode}}.',
+          })
+        : i18nT('settings.people.editor.model.lockUpToMode', {
+            mode,
+            defaultValue: 'Global policy: up to {{mode}}.',
+          });
+    }
+    case 'rating': {
+      if (c === 'any' || c === FOLLOW) return '';
+      const rating = ratingWord(row, c);
+      return i18nT('settings.people.editor.model.lockUpToRating', {
+        rating,
+        defaultValue: 'Global policy: up to {{rating}}.',
+      });
+    }
+    case 'count': {
+      if (!(c as Count)?.n) return '';
+      const limit = countWords(c as Count);
+      return i18nT('settings.people.editor.model.lockAtMost', {
+        limit,
+        defaultValue: 'Global policy: at most {{limit}}.',
+      });
+    }
     default:
       return '';
   }
@@ -464,7 +529,12 @@ export function dependsWords(model: Model, row: CatalogueRow, eff: PermMap): str
   if (!row.needs?.length) return '';
   if (row.needs.some((id) => !!eff[id])) return '';
   const labels = row.needs.map((id) => model.rowsById.get(id)?.label ?? id);
-  return `Turn on ${labels.join(' or ')} first.`;
+  const or = i18nT('settings.people.editor.model.orJoin', { defaultValue: ' or ' });
+  const joined = labels.join(or);
+  return i18nT('settings.people.editor.model.turnOnFirst', {
+    labels: joined,
+    defaultValue: 'Turn on {{labels}} first.',
+  });
 }
 
 /** lowercase a label unless it reads like a name ("Sample Studio") */
@@ -475,29 +545,69 @@ export function softLabel(label: string): string {
 
 /** what the picked mode means, in the row's own words */
 export function modeHelp(row: CatalogueRow, v: Value): string {
-  const verb = row.id.startsWith('movies.') || showRated(row) ? 'watch' : 'listen to';
+  const verb =
+    row.id.startsWith('movies.') || showRated(row)
+      ? i18nT('settings.people.editor.model.verbWatch', { defaultValue: 'watch' })
+      : i18nT('settings.people.editor.model.verbListen', { defaultValue: 'listen to' });
   const podcast = row.id.startsWith('podcasts.');
   if (v === 'download') {
-    const tail = row.id.startsWith('books.') || podcast ? '' : ' Never counts toward their limit.';
+    const tail =
+      row.id.startsWith('books.') || podcast
+        ? ''
+        : i18nT('settings.people.editor.model.neverCounts', {
+            defaultValue: ' Never counts toward their limit.',
+          });
     return podcast
-      ? 'Auto-approve: new episodes download as they come out.'
-      : `Auto-approve: it downloads the moment they add it.${tail}`;
+      ? i18nT('settings.people.editor.model.autoApprovePodcast', {
+          defaultValue: 'Auto-approve: new episodes download as they come out.',
+        })
+      : i18nT('settings.people.editor.model.autoApprove', {
+          tail,
+          defaultValue: 'Auto-approve: it downloads the moment they add it.{{tail}}',
+        });
   }
   if (v === 'ask') {
     if (podcast)
-      return "Require approval: they ask for episodes, and each one lands in your Requests. New episodes don't download on their own.";
-    return `Require approval: what they pick lands in your Requests.${row.id === 'tv.get' || row.id === 'anime.get' ? ' A season or a whole series is one request.' : ''}`;
+      return i18nT('settings.people.editor.model.requirePodcast', {
+        defaultValue:
+          "Require approval: they ask for episodes, and each one lands in your Requests. New episodes don't download on their own.",
+      });
+    const series =
+      row.id === 'tv.get' || row.id === 'anime.get'
+        ? i18nT('settings.people.editor.model.requireSeries', {
+            defaultValue: ' A season or a whole series is one request.',
+          })
+        : '';
+    return i18nT('settings.people.editor.model.require', {
+      series,
+      defaultValue: 'Require approval: what they pick lands in your Requests.{{series}}',
+    });
   }
-  if (podcast) return 'Follow only: they see new episodes, nothing downloads for them.';
-  return `Requests off: they ${verb} what's here, nothing new comes in.`;
+  if (podcast)
+    return i18nT('settings.people.editor.model.followPodcast', {
+      defaultValue: 'Follow only: they see new episodes, nothing downloads for them.',
+    });
+  return i18nT('settings.people.editor.model.requestsOff', {
+    verb,
+    defaultValue: "Requests off: they {{verb}} what's here, nothing new comes in.",
+  });
 }
 
 /** the segmented control's words (#2192); a podcast's none is Follow only */
+const MODE_LABELS: Record<string, string> = {
+  get download() {
+    return i18nT('settings.people.editor.model.modeDownload', { defaultValue: 'Auto-approve' });
+  },
+  get ask() {
+    return i18nT('settings.people.editor.model.modeAsk', { defaultValue: 'Require approval' });
+  },
+  get none() {
+    return i18nT('settings.people.editor.model.modeNone', { defaultValue: 'Requests off' });
+  },
+};
+
 export function modeLabel(row: CatalogueRow, v: string): string {
-  if (row.id === 'podcasts.get' && v === 'none') return 'Follow only';
-  return (
-    row.value_labels?.[v] ??
-    { download: 'Auto-approve', ask: 'Require approval', none: 'Requests off' }[v] ??
-    v
-  );
+  if (row.id === 'podcasts.get' && v === 'none')
+    return i18nT('settings.people.editor.model.followOnly', { defaultValue: 'Follow only' });
+  return row.value_labels?.[v] ?? MODE_LABELS[v] ?? v;
 }

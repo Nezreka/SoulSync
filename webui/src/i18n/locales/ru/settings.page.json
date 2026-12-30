@@ -11,13 +11,17 @@
         "downloadBehaviour": "Поведение загрузок",
         "downloadOrder": "Порядок загрузки",
         "explicitContent": "Явный контент",
+        "extraFolders": "Дополнительные папки",
+        "fourKLibraries": "4K-библиотеки",
+        "listeningStats": "Статистика прослушиваний",
         "notifications": "Уведомления",
         "omdb": "OMDb (Рейтинги)",
         "openSubtitles": "OpenSubtitles (Субтитры)",
         "qualityProfiles": "Профили качества",
         "retryLogic": "Логика повторов",
         "serverConnections": "Подключения к серверам",
-        "trakt": "Trakt (рейтинг зрителей)"
+        "trakt": "Trakt (рейтинг зрителей)",
+        "videoLibraryFolders": "Папки вашей библиотеки"
       },
       "host": {
         "namingTemplate": "Шаблон именования",

@@ -5,6 +5,7 @@
  * each screen's words are tested on their own.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
 import { parseUtc } from '@/lib/server-time';
 
 import type {
@@ -38,58 +39,76 @@ const TV_RATING: Record<string, string> = {
   PG: 'TV-PG',
   'PG-13': 'TV-14',
   R: 'TV-MA',
-  any: 'Any',
+  get any() {
+    return i18nT('settings.people.model.ratingAny', { defaultValue: 'Any' });
+  },
 };
 const GAME_RATING: Record<string, string> = {
   G: 'E',
   PG: 'E10+',
   'PG-13': 'T',
   R: 'M',
-  any: 'Any',
+  get any() {
+    return i18nT('settings.people.model.ratingAny', { defaultValue: 'Any' });
+  },
 };
 
-const WORDS = [
-  'no',
-  'one',
-  'two',
-  'three',
-  'four',
-  'five',
-  'six',
-  'seven',
-  'eight',
-  'nine',
-  'ten',
-  'eleven',
-  'twelve',
+const WORDS: Array<() => string> = [
+  () => i18nT('settings.people.model.wordNo', { defaultValue: 'no' }),
+  () => i18nT('settings.people.model.wordOne', { defaultValue: 'one' }),
+  () => i18nT('settings.people.model.wordTwo', { defaultValue: 'two' }),
+  () => i18nT('settings.people.model.wordThree', { defaultValue: 'three' }),
+  () => i18nT('settings.people.model.wordFour', { defaultValue: 'four' }),
+  () => i18nT('settings.people.model.wordFive', { defaultValue: 'five' }),
+  () => i18nT('settings.people.model.wordSix', { defaultValue: 'six' }),
+  () => i18nT('settings.people.model.wordSeven', { defaultValue: 'seven' }),
+  () => i18nT('settings.people.model.wordEight', { defaultValue: 'eight' }),
+  () => i18nT('settings.people.model.wordNine', { defaultValue: 'nine' }),
+  () => i18nT('settings.people.model.wordTen', { defaultValue: 'ten' }),
+  () => i18nT('settings.people.model.wordEleven', { defaultValue: 'eleven' }),
+  () => i18nT('settings.people.model.wordTwelve', { defaultValue: 'twelve' }),
 ];
 
 /** "seven", "Seven", "14" */
 export function numberWord(n: number, capital = false): string {
-  const word = n >= 0 && n < WORDS.length ? WORDS[n] : String(n);
+  const word = n >= 0 && n < WORDS.length ? WORDS[n]() : String(n);
   return capital ? word.charAt(0).toUpperCase() + word.slice(1) : word;
 }
 
-export const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-
 export function listWords(items: string[]): string {
   if (items.length <= 1) return items.join('');
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  const head = items.slice(0, -1).join(', ');
+  const last = items[items.length - 1];
+  return i18nT('settings.people.model.listAnd', {
+    head,
+    last,
+    defaultValue: '{{head}} and {{last}}',
+  });
 }
 
 export const isCount = (v: PermValue): v is Count =>
   !!v && typeof v === 'object' && !Array.isArray(v) && 'n' in v;
 
 export function periodWords(days: number): string {
-  if (days === 1) return 'a day';
-  if (days === 7) return 'a week';
-  if (days === 30) return 'a month';
-  return `every ${days} days`;
+  if (days === 1) return i18nT('settings.people.model.periodDay', { defaultValue: 'a day' });
+  if (days === 7) return i18nT('settings.people.model.periodWeek', { defaultValue: 'a week' });
+  if (days === 30) return i18nT('settings.people.model.periodMonth', { defaultValue: 'a month' });
+  return i18nT('settings.people.model.periodEveryDays', {
+    count: days,
+    defaultValue: 'every {{count}} days',
+  });
 }
 
 export function countText(v: PermValue): string {
-  if (!isCount(v) || !v.n) return 'No limit';
-  return `${v.n} ${plural(v.n, 'ask', 'asks')} ${periodWords(v.days)}`;
+  if (!isCount(v) || !v.n)
+    return i18nT('settings.people.model.countNoLimit', { defaultValue: 'No limit' });
+  const period = periodWords(v.days);
+  return i18nT('settings.people.model.countAsks', {
+    count: v.n,
+    period,
+    defaultValue_one: '{{count}} ask {{period}}',
+    defaultValue_other: '{{count}} asks {{period}}',
+  });
 }
 
 // ── catalogue ──
@@ -136,24 +155,35 @@ export function qualityFor(row: CatalogueRow, quality: QualityOptions | null): Q
 
 /** one word for each mode, the same in the policy, templates and people
  *  (#2192); a podcast's none is Follow only, from its own value labels */
+const MODE_WORDS: Record<string, string> = {
+  get download() {
+    return i18nT('settings.people.model.modeDownload', { defaultValue: 'Auto-approve' });
+  },
+  get ask() {
+    return i18nT('settings.people.model.modeAsk', { defaultValue: 'Require approval' });
+  },
+  get none() {
+    return i18nT('settings.people.model.modeNone', { defaultValue: 'Requests off' });
+  },
+};
+
 export function modeLabel(row: CatalogueRow | undefined, mode: string, _layer: 'P' | 'T' = 'T') {
-  return (
-    row?.value_labels?.[mode] ||
-    { download: 'Auto-approve', ask: 'Require approval', none: 'Requests off' }[mode] ||
-    mode
-  );
+  return row?.value_labels?.[mode] || MODE_WORDS[mode] || mode;
 }
 
 export function ratingLabel(value: PermValue, tv: boolean | 'games' = false): string {
-  if (value === 'follow') return 'Same as movies';
-  if (value === 'any' || value == null) return 'Any';
+  if (value === 'follow')
+    return i18nT('settings.people.model.ratingSameAsMovies', { defaultValue: 'Same as movies' });
+  if (value === 'any' || value == null)
+    return i18nT('settings.people.model.ratingAny', { defaultValue: 'Any' });
   if (tv === 'games') return GAME_RATING[str(value)] || str(value);
   return tv ? TV_RATING[str(value)] || str(value) : str(value);
 }
 
 function idsText(value: PermValue, options: QualityOption[]): string {
-  if (value === '*') return 'All';
-  if (!Array.isArray(value) || value.length === 0) return 'None';
+  if (value === '*') return i18nT('settings.people.model.idsAll', { defaultValue: 'All' });
+  if (!Array.isArray(value) || value.length === 0)
+    return i18nT('settings.people.model.idsNone', { defaultValue: 'None' });
   const names = value.map((id) =>
     id === '4k' ? '4K' : options.find((o) => o.id === id)?.name || `#${id}`,
   );
@@ -170,9 +200,15 @@ export function valueText(
   if (!row) return str(value);
   switch (row.kind) {
     case 'bool':
-      return value ? 'On' : layer === 'P' ? 'Admins only' : 'Off';
+      return value
+        ? i18nT('settings.people.model.valueOn', { defaultValue: 'On' })
+        : layer === 'P'
+          ? i18nT('settings.people.model.valueAdminsOnly', { defaultValue: 'Admins only' })
+          : i18nT('settings.people.model.valueOff', { defaultValue: 'Off' });
     case 'restrict':
-      return value ? 'On' : 'Off';
+      return value
+        ? i18nT('settings.people.model.valueOn', { defaultValue: 'On' })
+        : i18nT('settings.people.model.valueOff', { defaultValue: 'Off' });
     case 'mode':
       return modeLabel(row, str(value), layer);
     case 'rating':
@@ -184,7 +220,7 @@ export function valueText(
       return idsText(value, qualityFor(row, quality));
     case 'choice':
       return value == null
-        ? 'Server default'
+        ? i18nT('settings.people.model.valueServerDefault', { defaultValue: 'Server default' })
         : qualityFor(row, quality).find((o) => o.id === value)?.name || `#${str(value)}`;
     default:
       return str(value);
@@ -251,14 +287,29 @@ export function capLine(
   quality: QualityOptions | null,
   stored?: PermValue,
 ) {
-  if (row.kind === 'bool') return 'Global policy: admins only. Change it there.';
-  if (row.kind === 'restrict') return 'Global policy keeps this on for everyone.';
-  const held = `Global policy keeps this at ${valueText(row, ceiling, quality, 'T')}.`;
-  const kept =
-    stored !== undefined && aboveCeiling(row, stored, ceiling)
-      ? ` The template is set to ${valueText(row, stored, quality, 'T')}, which comes back if the policy allows it.`
-      : '';
-  return `${held}${kept} Change it there.`;
+  if (row.kind === 'bool')
+    return i18nT('settings.people.model.capBool', {
+      defaultValue: 'Global policy: admins only. Change it there.',
+    });
+  if (row.kind === 'restrict')
+    return i18nT('settings.people.model.capRestrict', {
+      defaultValue: 'Global policy keeps this on for everyone.',
+    });
+  const ceilingText = valueText(row, ceiling, quality, 'T');
+  const held = i18nT('settings.people.model.capHeld', {
+    value: ceilingText,
+    defaultValue: 'Global policy keeps this at {{value}}.',
+  });
+  let kept = '';
+  if (stored !== undefined && aboveCeiling(row, stored, ceiling)) {
+    const storedText = valueText(row, stored, quality, 'T');
+    kept = i18nT('settings.people.model.capKept', {
+      value: storedText,
+      defaultValue: ' The template is set to {{value}}, which comes back if the policy allows it.',
+    });
+  }
+  const change = i18nT('settings.people.model.capChange', { defaultValue: ' Change it there.' });
+  return `${held}${kept}${change}`;
 }
 
 // ── dependent rows ──
@@ -272,7 +323,11 @@ export function needsLine(
   if (!row.needs.length) return null;
   if (row.needs.some((id) => values[id] === true)) return null;
   const names = row.needs.map((id) => rows[id]?.label || id);
-  return `Turn on ${names.join(' or ')} first.`;
+  const orWord = i18nT('settings.people.model.needOr', { defaultValue: ' or ' });
+  return i18nT('settings.people.model.needsLine', {
+    names: names.join(orWord),
+    defaultValue: 'Turn on {{names}} first.',
+  });
 }
 
 // ── the people table ──
@@ -285,14 +340,23 @@ export interface Cell {
 }
 
 function modeCell(mode: PermValue, noneText: string): Pick<Cell, 'tone' | 'text'> {
-  if (mode === 'download') return { tone: 'dl', text: 'Downloads' };
-  if (mode === 'ask') return { tone: 'ask', text: 'Asks first' };
+  if (mode === 'download')
+    return {
+      tone: 'dl',
+      text: i18nT('settings.people.model.cellDownloads', { defaultValue: 'Downloads' }),
+    };
+  if (mode === 'ask')
+    return {
+      tone: 'ask',
+      text: i18nT('settings.people.model.cellAsksFirst', { defaultValue: 'Asks first' }),
+    };
   return { tone: 'off', text: noneText };
 }
 
 function qualityNames(value: PermValue, options: QualityOption[]): string | null {
   if (value === '*' || !Array.isArray(value)) return null;
-  if (!value.length) return 'No quality';
+  if (!value.length)
+    return i18nT('settings.people.model.cellNoQuality', { defaultValue: 'No quality' });
   return value
     .map((id) => options.find((o) => o.id === id)?.name)
     .filter(Boolean)
@@ -312,16 +376,32 @@ export interface PersonCells {
 /** music, movies, TV and anime each have their own request limit */
 export type LimitKind = 'music' | 'movies' | 'tv' | 'anime';
 const LIMIT_LABEL: Record<LimitKind, string> = {
-  music: 'Music',
-  movies: 'Movies',
-  tv: 'TV',
-  anime: 'Anime',
+  get music() {
+    return i18nT('settings.people.model.limitLabelMusic', { defaultValue: 'Music' });
+  },
+  get movies() {
+    return i18nT('settings.people.model.limitLabelMovies', { defaultValue: 'Movies' });
+  },
+  get tv() {
+    return i18nT('settings.people.model.limitLabelTv', { defaultValue: 'TV' });
+  },
+  get anime() {
+    return i18nT('settings.people.model.limitLabelAnime', { defaultValue: 'Anime' });
+  },
 };
 const LIMIT_NOUN: Record<LimitKind, string> = {
-  music: 'music',
-  movies: 'movie',
-  tv: 'TV',
-  anime: 'anime',
+  get music() {
+    return i18nT('settings.people.model.limitNounMusic', { defaultValue: 'music' });
+  },
+  get movies() {
+    return i18nT('settings.people.model.limitNounMovies', { defaultValue: 'movie' });
+  },
+  get tv() {
+    return i18nT('settings.people.model.limitNounTv', { defaultValue: 'TV' });
+  },
+  get anime() {
+    return i18nT('settings.people.model.limitNounAnime', { defaultValue: 'anime' });
+  },
 };
 
 /** a kind's limit from a map; an older map's one requests.limit reads for every kind */
@@ -342,21 +422,27 @@ export function personCells(
   const q = quality ?? { music: [], movies: [], tv: [] };
   const sub = (...bits: Array<string | null | false | undefined>) =>
     bits.filter(Boolean).join(' · ') || undefined;
-  const off: Cell = { tone: 'off', text: 'Off' };
+  const off: Cell = {
+    tone: 'off',
+    text: i18nT('settings.people.model.valueOff', { defaultValue: 'Off' }),
+  };
+  const listens = i18nT('settings.people.model.cellListens', { defaultValue: 'Listens' });
+  const watches = i18nT('settings.people.model.cellWatches', { defaultValue: 'Watches' });
+  const clean =
+    eff['music.hide_explicit'] === true
+      ? i18nT('settings.people.model.cellClean', { defaultValue: 'Clean' })
+      : false;
 
   const music: Cell = eff['music.access']
     ? {
-        ...modeCell(eff['music.get'], 'Listens'),
-        sub: sub(
-          eff['music.hide_explicit'] === true && 'Clean',
-          qualityNames(eff['music.quality'], q.music),
-        ),
+        ...modeCell(eff['music.get'], listens),
+        sub: sub(clean, qualityNames(eff['music.quality'], q.music)),
       }
     : off;
   const movieRating = eff['movies.max_rating'];
   const movies: Cell = eff['movies.access']
     ? {
-        ...modeCell(eff['movies.get'], 'Watches'),
+        ...modeCell(eff['movies.get'], watches),
         sub: sub(
           qualityNames(eff['movies.quality'], q.movies),
           typeof movieRating === 'string' && movieRating !== 'any' && movieRating,
@@ -366,7 +452,7 @@ export function personCells(
   const tvRating = eff['tv.max_rating'] === 'follow' ? movieRating : eff['tv.max_rating'];
   const tv: Cell = eff['tv.access']
     ? {
-        ...modeCell(eff['tv.get'], 'Watches'),
+        ...modeCell(eff['tv.get'], watches),
         sub: sub(
           qualityNames(eff['tv.quality'], q.tv),
           typeof tvRating === 'string' && tvRating !== 'any' && ratingLabel(tvRating, true),
@@ -378,7 +464,7 @@ export function personCells(
     ? undefined
     : eff['anime.access']
       ? {
-          ...modeCell(eff['anime.get'], 'Watches'),
+          ...modeCell(eff['anime.get'], watches),
           sub: sub(
             qualityNames(eff['anime.quality'], q.anime ?? q.tv),
             typeof animeRating === 'string' &&
@@ -388,9 +474,12 @@ export function personCells(
         }
       : off;
   const books: Cell = eff['books.access']
-    ? modeCell(eff['books.get'], 'Listens')
+    ? modeCell(eff['books.get'], listens)
     : eff['podcasts.access']
-      ? { tone: 'off', text: 'Podcasts only' }
+      ? {
+          tone: 'off',
+          text: i18nT('settings.people.model.cellPodcastsOnly', { defaultValue: 'Podcasts only' }),
+        }
       : off;
   // each kind that asks first, on its own: "2 of 5 used" once the server
   // counted them (downloads right away are never capped)
@@ -406,19 +495,44 @@ export function personCells(
     .filter((x): x is { kind: LimitKind; limit: { n: number; days: number } } => !!x.limit);
   const usedText = (kind: LimitKind, n: number) => {
     const a = asks?.[kind];
-    return a && a.limit === n ? `${Math.min(a.used, n)} of ${n} used` : null;
+    return a && a.limit === n
+      ? i18nT('settings.people.model.usedText', {
+          used: Math.min(a.used, n),
+          limit: n,
+          defaultValue: '{{used}} of {{limit}} used',
+        })
+      : null;
   };
   let requests: Cell;
-  if (!limits.length) requests = { tone: 'plain', text: 'No limit' };
+  if (!limits.length)
+    requests = {
+      tone: 'plain',
+      text: i18nT('settings.people.model.countNoLimit', { defaultValue: 'No limit' }),
+    };
   else if (limits.length === 1) {
     const { kind, limit } = limits[0];
     const used = usedText(kind, limit.n);
+    const period = periodWords(limit.days);
+    const noun = LIMIT_NOUN[kind];
     requests = used
-      ? { tone: 'plain', text: used, sub: `${LIMIT_NOUN[kind]} asks ${periodWords(limit.days)}` }
+      ? {
+          tone: 'plain',
+          text: used,
+          sub: i18nT('settings.people.model.limitSub', {
+            noun,
+            period,
+            defaultValue: '{{noun}} asks {{period}}',
+          }),
+        }
       : {
           tone: 'plain',
-          text: `${limit.n} ${LIMIT_NOUN[kind]} ${plural(limit.n, 'ask', 'asks')}`,
-          sub: periodWords(limit.days),
+          text: i18nT('settings.people.model.limitAsks', {
+            count: limit.n,
+            noun,
+            defaultValue_one: '{{count}} {{noun}} ask',
+            defaultValue_other: '{{count}} {{noun}} asks',
+          }),
+          sub: period,
         };
   } else {
     const sameDays = limits.every((x) => x.limit.days === limits[0].limit.days);
@@ -429,10 +543,28 @@ export function personCells(
           const a = asks?.[kind];
           const count =
             a && a.limit === limit.n ? `${Math.min(a.used, limit.n)}/${limit.n}` : `${limit.n}`;
-          return `${LIMIT_LABEL[kind]} ${count}${sameDays ? '' : ` ${periodWords(limit.days)}`}`;
+          const label = LIMIT_LABEL[kind];
+          if (sameDays)
+            return i18nT('settings.people.model.limitPiece', {
+              label,
+              amount: count,
+              defaultValue: '{{label}} {{amount}}',
+            });
+          const period = periodWords(limit.days);
+          return i18nT('settings.people.model.limitPiecePeriod', {
+            label,
+            amount: count,
+            period,
+            defaultValue: '{{label}} {{amount}} {{period}}',
+          });
         })
         .join(' · '),
-      sub: sameDays ? `asks ${periodWords(limits[0].limit.days)}` : undefined,
+      sub: sameDays
+        ? i18nT('settings.people.model.asksPeriod', {
+            period: periodWords(limits[0].limit.days),
+            defaultValue: 'asks {{period}}',
+          })
+        : undefined,
     };
   }
   return animeCell
@@ -505,11 +637,33 @@ export interface HeroPart {
 export function heroParts(c: Counts, waiting: number | null): HeroPart[] {
   const parts: HeroPart[] = [];
   if (c.people === 1) {
-    parts.push({ text: 'Just you', em: true }, { text: ' use SoulSync here so far.' });
-  } else {
     parts.push(
-      { text: `${numberWord(c.people, true)} people`, em: true },
-      { text: ' use SoulSync here.' },
+      {
+        text: i18nT('settings.people.model.heroJustYou', { defaultValue: 'Just you' }),
+        em: true,
+      },
+      {
+        text: i18nT('settings.people.model.heroSoleSuffix', {
+          defaultValue: ' use SoulSync here so far.',
+        }),
+      },
+    );
+  } else {
+    const word = numberWord(c.people, true);
+    parts.push(
+      {
+        text: i18nT('settings.people.model.heroPeople', {
+          count: c.people,
+          word,
+          defaultValue: '{{word}} people',
+        }),
+        em: true,
+      },
+      {
+        text: i18nT('settings.people.model.heroSuffix', {
+          defaultValue: ' use SoulSync here.',
+        }),
+      },
     );
   }
   if (c.members) {
@@ -517,18 +671,36 @@ export function heroParts(c: Counts, waiting: number | null): HeroPart[] {
       parts.push({
         text:
           c.members === 1
-            ? ' The one member follows a template.'
-            : ` Every member follows a template.`,
+            ? i18nT('settings.people.model.heroOneMemberTemplate', {
+                defaultValue: ' The one member follows a template.',
+              })
+            : i18nT('settings.people.model.heroEveryMemberTemplate', {
+                defaultValue: ' Every member follows a template.',
+              }),
       });
     } else {
+      const followWord = numberWord(c.following, true);
       parts.push({
-        text: ` ${numberWord(c.following, true)} ${plural(c.following, 'follows', 'follow')} a template`,
+        text: i18nT('settings.people.model.heroFollows', {
+          count: c.following,
+          word: followWord,
+          defaultValue_one: ' {{word}} follows a template',
+          defaultValue_other: ' {{word}} follow a template',
+        }),
       });
       if (c.changed) {
+        const changeWord = numberWord(c.changed);
         parts.push(
-          { text: ' and ' },
           {
-            text: `${numberWord(c.changed)} ${plural(c.changed, 'has', 'have')} changes of their own`,
+            text: i18nT('settings.people.model.heroAnd', { defaultValue: ' and ' }),
+          },
+          {
+            text: i18nT('settings.people.model.heroChangesOwn', {
+              count: c.changed,
+              word: changeWord,
+              defaultValue_one: '{{word}} has changes of their own',
+              defaultValue_other: '{{word}} have changes of their own',
+            }),
             em: true,
           },
         );
@@ -537,17 +709,35 @@ export function heroParts(c: Counts, waiting: number | null): HeroPart[] {
     }
   }
   if (c.look) {
+    const lookWord = numberWord(c.look, true);
     parts.push({
-      text: ` ${numberWord(c.look, true)} ${plural(c.look, 'needs', 'need')} a look.`,
+      text: i18nT('settings.people.model.heroNeedLook', {
+        count: c.look,
+        word: lookWord,
+        defaultValue_one: ' {{word}} needs a look.',
+        defaultValue_other: ' {{word}} need a look.',
+      }),
       em: true,
     });
   }
   if (waiting != null) {
-    parts.push({
-      text: waiting
-        ? ` ${numberWord(waiting, true)} ${plural(waiting, 'request is', 'requests are')} waiting for you.`
-        : ' No requests are waiting for you.',
-    });
+    if (waiting) {
+      const waitWord = numberWord(waiting, true);
+      parts.push({
+        text: i18nT('settings.people.model.heroWaiting', {
+          count: waiting,
+          word: waitWord,
+          defaultValue_one: ' {{word}} request is waiting for you.',
+          defaultValue_other: ' {{word}} requests are waiting for you.',
+        }),
+      });
+    } else {
+      parts.push({
+        text: i18nT('settings.people.model.heroNoWaiting', {
+          defaultValue: ' No requests are waiting for you.',
+        }),
+      });
+    }
   }
   return parts;
 }
@@ -555,11 +745,18 @@ export function heroParts(c: Counts, waiting: number | null): HeroPart[] {
 /** the line under a name */
 export function metaLine(p: Person, meId: number | null): string {
   const bits: string[] = [];
-  if (p.id === 1) bits.push('Owner');
-  else bits.push(p.is_admin ? 'Admin' : 'Member');
-  if (p.has_password) bits.push('password');
-  else if (p.has_pin) bits.push('PIN');
-  if (meId != null && p.id === meId) bits.push('you');
+  if (p.id === 1) bits.push(i18nT('settings.people.model.metaOwner', { defaultValue: 'Owner' }));
+  else
+    bits.push(
+      p.is_admin
+        ? i18nT('settings.people.model.metaAdmin', { defaultValue: 'Admin' })
+        : i18nT('settings.people.model.metaMember', { defaultValue: 'Member' }),
+    );
+  if (p.has_password)
+    bits.push(i18nT('settings.people.model.metaPassword', { defaultValue: 'password' }));
+  else if (p.has_pin) bits.push(i18nT('settings.people.model.metaPin', { defaultValue: 'PIN' }));
+  if (meId != null && p.id === meId)
+    bits.push(i18nT('settings.people.model.metaYou', { defaultValue: 'you' }));
   return bits.join(' · ');
 }
 
@@ -575,22 +772,47 @@ export function lookReasons(reasons: string[]): string[] {
     let m: RegExpExecArray | null;
     let text: string | null = null;
     if ((m = /max_rating '([^']*)'/.exec(r)))
-      text = `A rating limit of ${m[1]}, which SoulSync can't match to a rating here.`;
+      text = i18nT('settings.people.model.lookRatingLimit', {
+        rating: m[1],
+        defaultValue: "A rating limit of {{rating}}, which SoulSync can't match to a rating here.",
+      });
     else if ((m = /request limit (\d+) above/.exec(r)))
-      text = `A request limit of ${m[1]}, more than a template can hold.`;
+      text = i18nT('settings.people.model.lookRequestLimit', {
+        limit: m[1],
+        defaultValue: 'A request limit of {{limit}}, more than a template can hold.',
+      });
     else if ((m = /request window (\d+) days above/.exec(r)))
-      text = `A request window of ${m[1]} days, longer than a template can hold.`;
-    else if (/request limit unreadable/.test(r)) text = "A request limit that couldn't be read.";
+      text = i18nT('settings.people.model.lookRequestWindow', {
+        days: m[1],
+        defaultValue: 'A request window of {{days}} days, longer than a template can hold.',
+      });
+    else if (/request limit unreadable/.test(r))
+      text = i18nT('settings.people.model.lookRequestUnreadable', {
+        defaultValue: "A request limit that couldn't be read.",
+      });
     else if ((m = /page '([^']*)' isn't in the catalogue/.exec(r)))
-      text = `A page called ${PAGE_NAMES[m[1]] ?? m[1]} that a template can't give.`;
+      text = i18nT('settings.people.model.lookPageMissing', {
+        page: PAGE_NAMES[m[1]] ?? m[1],
+        defaultValue: "A page called {{page}} that a template can't give.",
+      });
     else if (/only some pages of/.test(r))
-      text = 'Only some pages of one part, which a template gives all or none of.';
-    else if (/allowed_pages isn't a list/.test(r)) text = "A page list that couldn't be read.";
+      text = i18nT('settings.people.model.lookPagesPartial', {
+        defaultValue: 'Only some pages of one part, which a template gives all or none of.',
+      });
+    else if (/allowed_pages isn't a list/.test(r))
+      text = i18nT('settings.people.model.lookPageListUnreadable', {
+        defaultValue: "A page list that couldn't be read.",
+      });
     else if (/effective differs/.test(r)) text = null;
     else text = r.replace(/_/g, ' ');
     if (text && !out.includes(text)) out.push(text);
   }
-  if (!out.length) out.push('Their old settings say something no template can say exactly.');
+  if (!out.length)
+    out.push(
+      i18nT('settings.people.model.lookFallback', {
+        defaultValue: 'Their old settings say something no template can say exactly.',
+      }),
+    );
   return out;
 }
 
@@ -604,10 +826,20 @@ export interface ImpactLine {
 }
 
 const SUBJECT: Partial<Record<string, string>> = {
-  rating: 'rating',
-  set: 'quality',
-  choice: 'starting quality',
-  set_flag: 'quality that needs your OK',
+  get rating() {
+    return i18nT('settings.people.model.subjectRating', { defaultValue: 'rating' });
+  },
+  get set() {
+    return i18nT('settings.people.model.subjectSet', { defaultValue: 'quality' });
+  },
+  get choice() {
+    return i18nT('settings.people.model.subjectChoice', { defaultValue: 'starting quality' });
+  },
+  get set_flag() {
+    return i18nT('settings.people.model.subjectSetFlag', {
+      defaultValue: 'quality that needs your OK',
+    });
+  },
 };
 
 /** what a row is about, on its own: "Up to" is "Movies rating" */
@@ -616,7 +848,12 @@ function subject(row: CatalogueRow | undefined, catalogue: Catalogue): string {
   const what = SUBJECT[row.kind];
   if (!what) return row.label;
   const cat = catalogue.categories.find((c) => c.id === row.category)?.label ?? '';
-  return `${cat} ${what}`.trim();
+  if (!cat) return what;
+  return i18nT('settings.people.model.subjectWithCategory', {
+    category: cat,
+    what,
+    defaultValue: '{{category}} {{what}}',
+  });
 }
 
 /** "Saving reaches all 5 members now." then who changes and how */
@@ -632,29 +869,68 @@ export function impactLine(
   if (scope === 'policy') {
     lead =
       n === 0
-        ? 'Nobody follows a template yet, so this reaches nobody now.'
+        ? i18nT('settings.people.model.impactNobodyPolicy', {
+            defaultValue: 'Nobody follows a template yet, so this reaches nobody now.',
+          })
         : n === 1
-          ? 'Saving reaches the one member now.'
-          : `Saving reaches all ${n} members now.`;
+          ? i18nT('settings.people.model.impactReachOnePolicy', {
+              defaultValue: 'Saving reaches the one member now.',
+            })
+          : i18nT('settings.people.model.impactReachAllPolicy', {
+              count: n,
+              defaultValue: 'Saving reaches all {{count}} members now.',
+            });
   } else {
     lead =
       n === 0
-        ? 'Nobody follows this template yet.'
-        : `Saving reaches ${n === 1 ? 'one person' : `${n} people`} now.`;
+        ? i18nT('settings.people.model.impactNobodyTemplate', {
+            defaultValue: 'Nobody follows this template yet.',
+          })
+        : i18nT('settings.people.model.impactReachTemplate', {
+            count: n,
+            defaultValue_one: 'Saving reaches one person now.',
+            defaultValue_other: 'Saving reaches {{count}} people now.',
+          });
   }
   const people = impact.changes.slice(0, 2).map((change) => {
     const bits = change.rows.slice(0, 2).map((row) => {
       const def = rows[row.id];
       const label = subject(def, catalogue) || row.id;
-      return `${label} goes from ${valueText(def, row.before, quality)} to ${valueText(def, row.after, quality)}`;
+      const before = valueText(def, row.before, quality);
+      const after = valueText(def, row.after, quality);
+      return i18nT('settings.people.model.impactRowChange', {
+        label,
+        before,
+        after,
+        defaultValue: '{{label}} goes from {{before}} to {{after}}',
+      });
     });
-    if (change.rows.length > 2) bits.push(`${change.rows.length - 2} more`);
-    return { name: change.name || 'Someone', text: listWords(bits) };
+    if (change.rows.length > 2)
+      bits.push(
+        i18nT('settings.people.model.impactMoreRows', {
+          count: change.rows.length - 2,
+          defaultValue: '{{count}} more',
+        }),
+      );
+    return {
+      name: change.name || i18nT('settings.people.model.someone', { defaultValue: 'Someone' }),
+      text: listWords(bits),
+    };
   });
-  if (n > 0 && !impact.changes.length) lead += " Nobody's access changes.";
+  if (n > 0 && !impact.changes.length)
+    lead += i18nT('settings.people.model.impactNoAccessChanges', {
+      defaultValue: " Nobody's access changes.",
+    });
   const others = impact.not_following.map((p) => p.name);
   const tail = others.length
-    ? `${listWords(others)} ${plural(others.length, 'runs', 'run')} on old settings. The policy holds them too, but those settings aren't rewritten.`
+    ? i18nT('settings.people.model.impactTail', {
+        count: others.length,
+        names: listWords(others),
+        defaultValue_one:
+          "{{names}} runs on old settings. The policy holds them too, but those settings aren't rewritten.",
+        defaultValue_other:
+          "{{names}} run on old settings. The policy holds them too, but those settings aren't rewritten.",
+      })
     : null;
   return { lead, people, more: Math.max(0, impact.changes.length - 2), tail };
 }
@@ -683,20 +959,44 @@ export function presetLine(preset: Record<string, unknown> | null): string {
   if (typeof pr.template_name === 'string') bits.push(pr.template_name);
   const sides =
     pr.allowed_sides === 'both'
-      ? 'Music & movies'
+      ? i18nT('settings.people.model.presetBoth', { defaultValue: 'Music & movies' })
       : pr.allowed_sides === 'video'
-        ? 'Movies & TV'
-        : 'Music';
+        ? i18nT('settings.people.model.presetVideo', { defaultValue: 'Movies & TV' })
+        : i18nT('settings.people.model.presetMusic', { defaultValue: 'Music' });
   bits.push(sides);
-  bits.push(pr.can_download === false ? 'asks first' : 'downloads');
-  if (pr.hide_explicit) bits.push('clean');
-  if (typeof pr.max_rating === 'string' && pr.max_rating) bits.push(`up to ${pr.max_rating}`);
-  if (Array.isArray(pr.allowed_pages)) bits.push(`${pr.allowed_pages.length} pages`);
-  const n = Number(pr.request_limit || 0);
-  if (n > 0)
+  bits.push(
+    pr.can_download === false
+      ? i18nT('settings.people.model.presetAsksFirst', { defaultValue: 'asks first' })
+      : i18nT('settings.people.model.presetDownloads', { defaultValue: 'downloads' }),
+  );
+  if (pr.hide_explicit)
+    bits.push(i18nT('settings.people.model.presetClean', { defaultValue: 'clean' }));
+  if (typeof pr.max_rating === 'string' && pr.max_rating)
     bits.push(
-      `${n} ${plural(n, 'ask', 'asks')} ${periodWords(Number(pr.request_limit_days || 7))}`,
+      i18nT('settings.people.model.presetUpTo', {
+        rating: pr.max_rating,
+        defaultValue: 'up to {{rating}}',
+      }),
     );
+  if (Array.isArray(pr.allowed_pages))
+    bits.push(
+      i18nT('settings.people.model.presetPages', {
+        count: pr.allowed_pages.length,
+        defaultValue: '{{count}} pages',
+      }),
+    );
+  const n = Number(pr.request_limit || 0);
+  if (n > 0) {
+    const period = periodWords(Number(pr.request_limit_days || 7));
+    bits.push(
+      i18nT('settings.people.model.countAsks', {
+        count: n,
+        period,
+        defaultValue_one: '{{count}} ask {{period}}',
+        defaultValue_other: '{{count}} asks {{period}}',
+      }),
+    );
+  }
   return bits.join(' · ');
 }
 
@@ -704,24 +1004,49 @@ export function ago(value: string | null | undefined, now = Date.now()): string 
   const d = parseUtc(value);
   if (!d) return '';
   const s = Math.max(0, Math.round((now - d.getTime()) / 1000));
-  if (s < 60) return 'just now';
+  if (s < 60) return i18nT('settings.people.model.agoJustNow', { defaultValue: 'just now' });
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60)
+    return i18nT('settings.people.model.agoMinutes', {
+      count: m,
+      defaultValue: '{{count}} min ago',
+    });
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} ${plural(h, 'hour', 'hours')} ago`;
+  if (h < 24)
+    return i18nT('settings.people.model.agoHours', {
+      count: h,
+      defaultValue_one: '{{count}} hour ago',
+      defaultValue_other: '{{count}} hours ago',
+    });
   const days = Math.round(h / 24);
-  if (days < 30) return days === 1 ? 'yesterday' : `${days} days ago`;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (days < 30) {
+    if (days === 1)
+      return i18nT('settings.people.model.agoYesterday', { defaultValue: 'yesterday' });
+    return i18nT('settings.people.model.agoDays', {
+      count: days,
+      defaultValue: '{{count}} days ago',
+    });
+  }
+  return d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 export function until(value: string | null | undefined, now = Date.now()): string {
   const d = parseUtc(value);
   if (!d) return '';
   const h = Math.round((d.getTime() - now) / 3600000);
-  if (h <= 0) return 'soon';
-  if (h < 24) return `in ${h} ${plural(h, 'hour', 'hours')}`;
+  if (h <= 0) return i18nT('settings.people.model.untilSoon', { defaultValue: 'soon' });
+  if (h < 24)
+    return i18nT('settings.people.model.untilHours', {
+      count: h,
+      defaultValue_one: 'in {{count}} hour',
+      defaultValue_other: 'in {{count}} hours',
+    });
   const days = Math.round(h / 24);
-  return `in ${days} ${plural(days, 'day', 'days')}`;
+  return i18nT('settings.people.model.untilDays', {
+    count: days,
+    defaultValue_one: 'in {{count}} day',
+    defaultValue_other: 'in {{count}} days',
+  });
 }
 
 function detailLabels(detail: string | null, catalogue: Catalogue | null): string {
@@ -736,7 +1061,11 @@ function detailLabels(detail: string | null, catalogue: Catalogue | null): strin
     const labels = [...new Set(ids.map((id) => rows[id]?.label).filter(Boolean) as string[])];
     if (!labels.length) return '';
     return labels.length > 3
-      ? `${labels.slice(0, 3).join(', ')} and ${labels.length - 3} more`
+      ? i18nT('settings.people.model.detailMore', {
+          count: labels.length - 3,
+          names: labels.slice(0, 3).join(', '),
+          defaultValue: '{{names}} and {{count}} more',
+        })
       : listWords(labels);
   } catch {
     return '';
@@ -745,71 +1074,232 @@ function detailLabels(detail: string | null, catalogue: Catalogue | null): strin
 
 /** "Boulder changed Maya's access: Getting music" */
 export function auditSentence(e: AuditEntry, catalogue: Catalogue | null = null): string {
-  const actor = e.actor_name || 'Someone';
+  const actor = e.actor_name || i18nT('settings.people.model.someone', { defaultValue: 'Someone' });
   const self = e.target_id != null && e.target_id === e.actor_id;
-  const target = e.target_name || 'a profile';
-  const theirs = self ? 'their' : `${target}'s`;
+  const target =
+    e.target_name || i18nT('settings.people.model.aProfile', { defaultValue: 'a profile' });
   const what = detailLabels(e.detail, catalogue);
   const withWhat = (s: string) => (what ? `${s}: ${what}` : s);
   switch (e.action) {
     case 'permissions_policy':
-      return withWhat(`${actor} changed the global policy`);
-    case 'permissions_template':
-      return withWhat(`${actor} changed the ${e.target_name || ''} template`.replace('  ', ' '));
+      return withWhat(
+        i18nT('settings.people.model.auditPolicy', {
+          actor,
+          defaultValue: '{{actor}} changed the global policy',
+        }),
+      );
+    case 'permissions_template': {
+      const name = e.target_name || '';
+      return withWhat(
+        name
+          ? i18nT('settings.people.model.auditTemplateNamed', {
+              actor,
+              name,
+              defaultValue: '{{actor}} changed the {{name}} template',
+            })
+          : i18nT('settings.people.model.auditTemplate', {
+              actor,
+              defaultValue: '{{actor}} changed the template',
+            }),
+      );
+    }
     case 'permissions_template_create':
-      return `${actor} made the ${target} template`;
+      return i18nT('settings.people.model.auditTemplateCreate', {
+        actor,
+        target,
+        defaultValue: '{{actor}} made the {{target}} template',
+      });
     case 'permissions_template_delete':
-      return `${actor} deleted a template`;
+      return i18nT('settings.people.model.auditTemplateDelete', {
+        actor,
+        defaultValue: '{{actor}} deleted a template',
+      });
     case 'permissions_profile':
-      return withWhat(`${actor} changed ${theirs} access`);
+      return withWhat(
+        self
+          ? i18nT('settings.people.model.auditProfileSelf', {
+              actor,
+              defaultValue: '{{actor}} changed their access',
+            })
+          : i18nT('settings.people.model.auditProfileOther', {
+              actor,
+              target,
+              defaultValue: "{{actor}} changed {{target}}'s access",
+            }),
+      );
     case 'profile_created':
-      return `${actor} added ${target}`;
+      return i18nT('settings.people.model.auditProfileCreated', {
+        actor,
+        target,
+        defaultValue: '{{actor}} added {{target}}',
+      });
     case 'plex_imported':
-      return `${actor} imported ${target} from Plex`;
+      return i18nT('settings.people.model.auditPlexImported', {
+        actor,
+        target,
+        defaultValue: '{{actor}} imported {{target}} from Plex',
+      });
     case 'plex_linked':
-      return `${actor} linked ${target} to their Plex account`;
+      return i18nT('settings.people.model.auditPlexLinked', {
+        actor,
+        target,
+        defaultValue: '{{actor}} linked {{target}} to their Plex account',
+      });
     case 'profile_updated':
-      return `${actor} changed ${theirs} profile`;
+      return self
+        ? i18nT('settings.people.model.auditProfileUpdatedSelf', {
+            actor,
+            defaultValue: '{{actor}} changed their profile',
+          })
+        : i18nT('settings.people.model.auditProfileUpdatedOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} changed {{target}}'s profile",
+          });
     case 'profile_deleted':
-      return `${actor} deleted ${target}`;
+      return i18nT('settings.people.model.auditProfileDeleted', {
+        actor,
+        target,
+        defaultValue: '{{actor}} deleted {{target}}',
+      });
     case 'pin_reset':
-      return self ? `${actor} changed their PIN` : `${actor} reset ${theirs} PIN`;
+      return self
+        ? i18nT('settings.people.model.auditPinChangedSelf', {
+            actor,
+            defaultValue: '{{actor}} changed their PIN',
+          })
+        : i18nT('settings.people.model.auditPinResetOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} reset {{target}}'s PIN",
+          });
     case 'pin_removed':
-      return `${actor} removed ${theirs} PIN`;
+      return self
+        ? i18nT('settings.people.model.auditPinRemovedSelf', {
+            actor,
+            defaultValue: '{{actor}} removed their PIN',
+          })
+        : i18nT('settings.people.model.auditPinRemovedOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} removed {{target}}'s PIN",
+          });
     case 'password_set':
-      return `${actor} set ${theirs} login password`;
+      return self
+        ? i18nT('settings.people.model.auditPasswordSetSelf', {
+            actor,
+            defaultValue: '{{actor}} set their login password',
+          })
+        : i18nT('settings.people.model.auditPasswordSetOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} set {{target}}'s login password",
+          });
     case 'admin_granted':
-      return `${actor} made ${target} an admin`;
+      return i18nT('settings.people.model.auditAdminGranted', {
+        actor,
+        target,
+        defaultValue: '{{actor}} made {{target}} an admin',
+      });
     case 'admin_revoked':
-      return `${actor} took admin away from ${target}`;
+      return i18nT('settings.people.model.auditAdminRevoked', {
+        actor,
+        target,
+        defaultValue: '{{actor}} took admin away from {{target}}',
+      });
     case 'signed_out_everywhere':
       return self
-        ? `${actor} signed out their other devices`
-        : `${actor} signed ${target} out everywhere`;
+        ? i18nT('settings.people.model.auditSignedOutSelf', {
+            actor,
+            defaultValue: '{{actor}} signed out their other devices',
+          })
+        : i18nT('settings.people.model.auditSignedOutOther', {
+            actor,
+            target,
+            defaultValue: '{{actor}} signed {{target}} out everywhere',
+          });
     case 'invite_created':
-      return `${actor} made an invite link`;
+      return i18nT('settings.people.model.auditInviteCreated', {
+        actor,
+        defaultValue: '{{actor}} made an invite link',
+      });
     case 'invite_revoked':
-      return `${actor} revoked an invite link`;
+      return i18nT('settings.people.model.auditInviteRevoked', {
+        actor,
+        defaultValue: '{{actor}} revoked an invite link',
+      });
     case 'invite_used':
-      return `${e.target_name || actor} joined with an invite link`;
+      return i18nT('settings.people.model.auditInviteUsed', {
+        name: e.target_name || actor,
+        defaultValue: '{{name}} joined with an invite link',
+      });
     case 'avatar_changed':
-      return `${actor} changed ${theirs} picture`;
+      return self
+        ? i18nT('settings.people.model.auditAvatarSelf', {
+            actor,
+            defaultValue: '{{actor}} changed their picture',
+          })
+        : i18nT('settings.people.model.auditAvatarOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} changed {{target}}'s picture",
+          });
     case 'profile_disabled':
-      return `${actor} turned ${theirs} profile off`;
+      return self
+        ? i18nT('settings.people.model.auditProfileOffSelf', {
+            actor,
+            defaultValue: '{{actor}} turned their profile off',
+          })
+        : i18nT('settings.people.model.auditProfileOffOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} turned {{target}}'s profile off",
+          });
     case 'profile_enabled':
-      return `${actor} turned ${theirs} profile back on`;
+      return self
+        ? i18nT('settings.people.model.auditProfileOnSelf', {
+            actor,
+            defaultValue: '{{actor}} turned their profile back on',
+          })
+        : i18nT('settings.people.model.auditProfileOnOther', {
+            actor,
+            target,
+            defaultValue: "{{actor}} turned {{target}}'s profile back on",
+          });
     case 'features_changed':
-      return `${actor} changed what ${target} sees`;
+      return i18nT('settings.people.model.auditFeatures', {
+        actor,
+        target,
+        defaultValue: '{{actor}} changed what {{target}} sees',
+      });
     case 'feature_defaults_changed':
-      return `${actor} changed what new profiles see`;
+      return i18nT('settings.people.model.auditFeatureDefaults', {
+        actor,
+        defaultValue: '{{actor}} changed what new profiles see',
+      });
     case 'side_turned_off':
-      return `${actor} turned ${e.target_name} off for everyone`;
+      return i18nT('settings.people.model.auditSideOff', {
+        actor,
+        name: e.target_name,
+        defaultValue: '{{actor}} turned {{name}} off for everyone',
+      });
     case 'side_turned_on':
-      return `${actor} turned ${e.target_name} back on`;
+      return i18nT('settings.people.model.auditSideOn', {
+        actor,
+        name: e.target_name,
+        defaultValue: '{{actor}} turned {{name}} back on',
+      });
     case 'device_signed_out':
       return self
-        ? `${actor} signed out one of their devices`
-        : `${actor} signed ${target} out on one device`;
+        ? i18nT('settings.people.model.auditDeviceSelf', {
+            actor,
+            defaultValue: '{{actor}} signed out one of their devices',
+          })
+        : i18nT('settings.people.model.auditDeviceOther', {
+            actor,
+            target,
+            defaultValue: '{{actor}} signed {{target}} out on one device',
+          });
     default:
       return `${actor}: ${String(e.action || '').replace(/_/g, ' ')}`;
   }

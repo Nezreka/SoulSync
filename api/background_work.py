@@ -217,11 +217,11 @@ def video_lane() -> Dict[str, Any]:
 def enrichment_lane() -> Dict[str, Any]:
     jobs: List[Dict[str, Any]] = []
     try:
-        from core.enrichment.api import _cached_stats
+        from core.enrichment.api import stats_at_hand
         from core.enrichment.services import all_services
         for svc in all_services():
             try:
-                st = _cached_stats(svc) or {}
+                st = stats_at_hand(svc) or {}
             except Exception:  # noqa: BLE001
                 continue
             if not st.get("running") or st.get("idle"):

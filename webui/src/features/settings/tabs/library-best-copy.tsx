@@ -7,6 +7,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { Card, Row, SectionLabel, Switch } from '../ui';
 
 export interface BestCopyStatus {
@@ -45,12 +47,21 @@ async function writeBestCopy(enabled: boolean): Promise<BestCopyStatus | null> {
 /** "Found 1,204 songs you have on more than one release." */
 export function bestCopyWords(status: BestCopyStatus | null): string {
   if (!status?.enabled) return '';
-  if (!status.recordings) return 'Looking for songs you have on more than one release...';
+  if (!status.recordings)
+    return i18nT('settings.library.bestCopy.looking', {
+      defaultValue: 'Looking for songs you have on more than one release...',
+    });
   const n = status.recordings.toLocaleString();
-  return `Found ${n} ${status.recordings === 1 ? 'song' : 'songs'} you have on more than one release.`;
+  return i18nT('settings.library.bestCopy.found', {
+    count: status.recordings,
+    defaultValue_one: 'Found {{formatted}} song you have on more than one release.',
+    defaultValue_other: 'Found {{formatted}} songs you have on more than one release.',
+    formatted: n,
+  });
 }
 
 export function BestCopySection() {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<BestCopyStatus | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -68,22 +79,28 @@ export function BestCopySection() {
   return (
     <>
       <SectionLabel
-        title="Best copy"
-        hint="The same recording on two releases plays from the better file"
+        title={t('settings.library.bestCopy.title', { defaultValue: 'Best copy' })}
+        hint={t('settings.library.bestCopy.hint', {
+          defaultValue: 'The same recording on two releases plays from the better file',
+        })}
       />
       <Card>
         <Row
-          label="Play the best copy of a song"
+          label={t('settings.library.bestCopy.rowLabel', {
+            defaultValue: 'Play the best copy of a song',
+          })}
           htmlFor="best-copy"
-          help="A song you have as an MP3 on a compilation and a FLAC on the album plays the FLAC, here, in music apps and on playlists sent to your media server."
+          help={t('settings.library.bestCopy.rowHelp', {
+            defaultValue:
+              'A song you have as an MP3 on a compilation and a FLAC on the album plays the FLAC, here, in music apps and on playlists sent to your media server.',
+          })}
           more={
             <>
-              Both files and their albums stay as they are: nothing is moved, deleted or retagged.
-              Two songs only count as the same recording when they share a MusicBrainz or ISRC id,
-              run within two seconds of each other and have the same version words, so a live take,
-              remix, edit, remaster or clean version is never swapped in. A file you picked by hand
-              keeps playing. A playlist on your media server only changes when the better copy is
-              already there. {words}
+              {t('settings.library.bestCopy.rowMore', {
+                defaultValue:
+                  'Both files and their albums stay as they are: nothing is moved, deleted or retagged. Two songs only count as the same recording when they share a MusicBrainz or ISRC id, run within two seconds of each other and have the same version words, so a live take, remix, edit, remaster or clean version is never swapped in. A file you picked by hand keeps playing. A playlist on your media server only changes when the better copy is already there.',
+              })}{' '}
+              {words}
             </>
           }
         >

@@ -27,7 +27,8 @@ function anchorIn(entry: SettingsEntry, source: string): boolean {
     const id = entry.anchor.id;
     // the People tab's part buttons: id={`ppl-pill-${id}`}, one per PILLS row
     const pill = /^ppl-pill-([a-z]+)$/.exec(id);
-    if (pill && source.includes('id={`ppl-pill-${id}`}')) return source.includes(`['${pill[1]}', `);
+    if (pill && source.includes('id={`ppl-pill-${id}`}'))
+      return source.includes(`['${pill[1]}', `) || source.includes(`pillEntry('${pill[1]}', `);
     return source.includes(`"${id}"`) || source.includes(`'${id}'`);
   }
   const h = entry.anchor.heading.replace(/&/g, '&amp;');

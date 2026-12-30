@@ -766,6 +766,7 @@ In the player's **Settings**, under **Converting**:
 - **Converting with** says what the server uses right now: a GPU (NVIDIA, Intel Quick Sync, VA-API for Intel and AMD on Linux, Apple, AMD AMF, or a Raspberry Pi's encoder) or the CPU.
 - **GPU**: **Auto** uses the first GPU that passes a real test encode. Pick one to use only that one, or **Off** for the CPU.
 - **Conversions at once**: players and casts together. Past it, a screen is told the server is busy.
+- **Start sleeping drives early**: when somebody opens a movie or show, the drive it's on starts right away, so Play doesn't wait for it. Off, it starts when they press Play, which can take 20 seconds.
 - **Test GPU** finds the GPU again and runs a real 1080p clip through it: decoded, scaled and encoded on the card. Anything marked off gets another go.
 
 **HEVC and 4K**: a device that plays HEVC gets HEVC, not H.264: about half the size for the same picture, up to 4K, and HDR10 or HLG kept as HDR on an HDR screen (NVIDIA, AMD and Apple GPUs; Intel and VA-API tone map HDR as before). The server checks the GPU makes HEVC with a real test encode first; the CPU always makes H.264 at 1080p at most. A 4K conversion is timed as it starts: if the server can't make it as fast as it plays (a 4K AV1 file the GPU can't decode leans on the CPU), it steps down to 1080p and remembers that kind of file for two weeks, so the next one starts at 1080p instead of stuttering first. **Test GPU** forgets that and tries 4K again.

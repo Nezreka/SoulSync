@@ -1366,6 +1366,9 @@ def _fresh_fold_index():
     # and nothing downloads the taste map
     from core.discovery import taste_map as _taste_map
     saved_map, _taste_map.ONLINE = _taste_map.ONLINE, False
+    # a title's page doesn't read a file on a thread
+    from core.player import wake as _wake
+    saved_wake, _wake.ON = _wake.ON, False
     _artist_facts.clear_cache()
     # the library's name for a download's artist (#2165) is cached for 30s;
     # one test's library must not name the next test's download
@@ -1389,6 +1392,7 @@ def _fresh_fold_index():
     _artist_facts.ONLINE_LOOKUP = saved_online
     _recipe_circle.ONLINE = saved_circle
     _taste_map.ONLINE = saved_map
+    _wake.ON = saved_wake
 
 
 def _open_databases():

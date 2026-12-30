@@ -51,13 +51,16 @@ def _cached_file(url):
     Deliberately best-effort and silent: this is a page full of posters, and a
     cache problem should cost a cache miss, never a broken image. Honours the
     same `image_cache.enabled` switch as the music side, so one toggle governs
-    both."""
+    both. a server that doesn't answer is a missing picture: asked again
+    without the cache it's the same wait once more."""
+    from core.image_cache import ImageHostUnreachable, get_image_cache
     try:
         from core.settings import config_manager
         if config_manager.get("image_cache.enabled", True) is False:
             return None
-        from core.image_cache import get_image_cache
         return get_image_cache().get_url(url)
+    except ImageHostUnreachable:
+        abort(404)
     except Exception as exc:
         logger.debug("video art cache miss for %s: %s", url, exc)
         return None

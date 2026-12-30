@@ -18,7 +18,7 @@ import {
   type GpuMode,
 } from '../../-lib/converting';
 import { notifyError } from '../notice';
-import { Card, Choices, Row, useSaved } from './kit';
+import { Card, Choices, Row, Switch, useSaved } from './kit';
 import p from './settings.module.css';
 
 const SLOTS = [1, 2, 3, 4, 6, 8];
@@ -174,6 +174,19 @@ export function ConvertingSection() {
           onPick={(slots) => save.mutate({ slots })}
         />
       </Row>
+      {s.wake_drives !== undefined ? (
+        <Row
+          label="Start sleeping drives early"
+          help="When somebody opens a movie or show, the drive it's on starts right away. Off: it starts when they press Play, which can take 20 seconds."
+        >
+          <Switch
+            label="Start sleeping drives early"
+            on={s.wake_drives}
+            busy={save.isPending}
+            onChange={(wake_drives) => save.mutate({ wake_drives })}
+          />
+        </Row>
+      ) : null}
       <Row
         label="Test the GPU"
         help={

@@ -275,7 +275,7 @@ def test_settings_are_checked_and_kept(config):
     defaults = {
         "slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask",
         "speed": "balanced", "segment_cache_gb": 2.0, "remote_bitrate_mbps": 0.0,
-        "browser_remux": True, "hls_throttle": True, "cast_declarations": True,
+        "browser_remux": True, "hls_throttle": True, "cast_declarations": True, "wake_drives": True,
     }
     assert H.settings() == defaults
     saved = H.save_settings({"slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129",
@@ -338,6 +338,8 @@ def test_the_converting_settings_routes(admin_client, monkeypatch):
     assert got["modes"][:2] == ["auto", "off"]
     put = c.put("/api/player/converting/settings", json={"gpu": "off", "slots": 5}).get_json()
     assert put["using"]["key"] == "cpu" and put["slots"] == 5
+    assert got["wake_drives"] is True       # the route has a list of its own: a switch that isn't on it does nothing
+    assert c.put("/api/player/converting/settings", json={"wake_drives": False}).get_json()["wake_drives"] is False
     assert c.put("/api/player/converting/settings", json={"slots": 50}).status_code == 400
     assert c.put("/api/player/converting/settings", json=[]).status_code == 400
 
