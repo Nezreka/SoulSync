@@ -40,6 +40,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.behind import write_behind
 from utils.logging_config import get_logger
 
 logger = get_logger("security.profile_keys")
@@ -275,12 +276,13 @@ def touch(db, key_id: str, *, now: Optional[float] = None) -> None:
         if now - _touched.get(key_id, 0.0) < TOUCH_EVERY:
             return
         _touched[key_id] = now
-    try:
+
+    def note():
         with db._get_connection() as conn:
             conn.execute("UPDATE profile_api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?", (key_id,))
             conn.commit()
-    except Exception as e:  # noqa: BLE001 - last used is a nicety
-        logger.debug("profile key touch failed: %s", e)
+
+    write_behind(("profile key", key_id), note)
 
 
 # -- the gate --

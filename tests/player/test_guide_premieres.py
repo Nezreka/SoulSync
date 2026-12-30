@@ -121,6 +121,22 @@ def test_what_arrived_today_airs_tonight_and_an_upgrade_does_not(lib):
     assert got[1]["homes"][0] == "studio-a24" and got[1]["subtitle"] == "2026"
 
 
+def test_the_newest_files_come_from_an_index(lib):
+    """the player's home reads them on every visit, and sorted every file for it"""
+    conn = lib[0]._get_connection()
+    asked = []
+    conn.set_trace_callback(asked.append)
+    try:
+        pm.arrivals(conn, _d(12))
+        conn.set_trace_callback(None)
+        sql = next(s for s in asked if "FROM media_files" in s)
+        plan = " ".join(r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql))
+    finally:
+        conn.set_trace_callback(None)
+        conn.close()
+    assert "idx_media_files_added" in plan and "TEMP B-TREE" not in plan
+
+
 def test_a_slot_once_given_never_moves(lib):
     vdb, pdb = lib
     _show(vdb, "s1", "Silo", [3], _d(11))

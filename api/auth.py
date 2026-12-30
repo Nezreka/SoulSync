@@ -13,6 +13,8 @@ from functools import wraps
 
 from flask import request, current_app, g
 
+from utils.behind import write_behind
+
 from .helpers import api_error
 
 
@@ -224,7 +226,8 @@ def require_api_key(f):
             # through key_store, not set(stored_keys): that list was read before
             # this request and writing it back would undo a revoke since then
             from . import key_store
-            key_store.record_use(config_mgr, key_hash, matched["last_used_at"])
+            used = matched["last_used_at"]
+            write_behind(("api key", key_hash), lambda: key_store.record_use(config_mgr, key_hash, used))
 
         # the companion extension calls from its own origin; seeing it ticks
         # "get the browser extension" on the setup checklist

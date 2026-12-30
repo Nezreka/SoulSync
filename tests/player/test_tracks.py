@@ -227,7 +227,7 @@ def test_media_files_video_facts_migration_and_db_first_read(tmp_path, monkeypat
     c = sqlite3.connect(str(old_path))
     c.execute(
         "CREATE TABLE media_files (id INTEGER PRIMARY KEY, movie_id INTEGER, episode_id INTEGER, "
-        "video_id INTEGER, relative_path TEXT NOT NULL, size_bytes INTEGER)"
+        "video_id INTEGER, relative_path TEXT NOT NULL, size_bytes INTEGER, added_at TEXT)"
     )
     c.execute("INSERT INTO media_files (id, movie_id, relative_path, size_bytes) VALUES (1, 1, 'a.mkv', 1000)")
     c.commit()

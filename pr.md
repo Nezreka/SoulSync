@@ -361,17 +361,17 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 
 ## speed and memory
 
-a big part of this release. **(real)** means measured on a real library: 350,000 songs, 74,000 releases and 226,000 episodes, or 430,000 songs for the plex updates. the other numbers come from generated test data, so yours will differ. matching, song analysis, markers and stats were compared with the old way and give the same answers.
+**(real)** means measured on a real library: 350,000 songs, 74,000 releases and 226,000 episodes, or 430,000 songs for the plex updates. the other numbers come from generated test data, so yours will differ. matching, song analysis, markers and stats were compared with the old way and give the same answers.
 
 **pages**
 
-- **every page is lighter.** each one brought all the words of the interface along, about 410 kb packed in english and 530 in russian. a browser keeps them now, so from the second page on it's 64 kb. the overlay and collection studios come when you open them, not with every page.
+- **every page is lighter.** each one brought all the words of the interface along, about 410 kb packed in english and 530 in russian. a browser keeps them now, so from the second page on it's 64 kb.
 - **a genre row on the music page** opens in 0.1 seconds, it was 2 to 5 (real). search and the letter bar ask the library once instead of twice.
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
 - **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
 - **the first page** is 1.3 mb instead of 4.8. every page is a file of its own now, settings, help and the big windows come when you open them, and what the movies & tv side runs on comes after the first page, or never while that side is off.
-- **the player comes first.** a browser asks a server for six things at a time, and opening the player asked for thirty small answers and thirty of the manager's files ahead of the first cover. the small answers come as one now, for every profile, and the manager's files wait until the covers are there. on a slow line its home is full after 1.2 seconds instead of 2.3.
+- **the player comes first.** opening it asked for thirty small answers and thirty of the manager's files ahead of the first cover. the small answers come as one now, for every profile, and the manager's files wait until the covers are there. on a slow line its home is full after 1.2 seconds instead of 2.3.
 - **the second visit is there at once.** the player's home, discover and the library start with what they showed last and ask for all of it again. with a server that takes 0.7 seconds per answer, home stands after 0.5 seconds instead of 2.3, discover after 1.1 instead of 8.2. kept in your browser per profile, never for a guest, gone when you sign out or your rights change.
 - **no page waits for the download bubbles.** they were asked for one after the other before any page was shown.
 - **no page waits for another server any more.** three files of discover's artist web came from outside at every start of every page. they're ours now and come when you open it. and the first small answers of a page are all in that one request: 23 of 29 were left out and asked for a second time.
@@ -388,9 +388,11 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **a picture server that's down** no longer slows the rest. every picture waited up to 50 seconds for it by itself. it's asked once now and left alone for 30 seconds, and pictures you already had stay.
 - **the bell** shows the last count at once and counts behind it. on a big library somebody waited 2 to 16 seconds for it every minute.
 - **the discover shelf** on the music page and the tv's home took 2 to 5 seconds on a big library, half a minute right after a restart. it looks up only the cards it shows now, and nobody waits for the list of everything you own.
-- **the manager rests while the player is open.** it went on under it: its animations, its clocks, its own questions every few seconds, and up to twenty messages a second from the server about workers and tools nobody could see. all of that stops now, and the numbers are right again as soon as you're back. when every open tab shows the player the server doesn't count them either.
+- **the manager rests while the player is open.** its animations, clocks and questions went on under it, and up to twenty messages a second from the server about workers and tools nobody could see. all of that stops now, and the numbers are right again as soon as you're back.
 - **no page waits for your media server.** every change of page asked how it's doing first.
 - **every question to another server** is 0.4 seconds shorter (real): film and artist pages, pictures, all workers. each one read a list of 113 certificates from the disk first.
+- **the player's home** finds your newest films and episodes through an index, 1 ms instead of 190 (real).
+- **no tv or phone waits for "last seen".** once a minute that was saved before the answer, and with a busy database a piece of video, a lyric or a playlist came 1 to 2.5 seconds late (real).
 - **the quarantine list** computed for 4 to 6 seconds, now 1.6 once and then nothing (real).
 - **podcasts in the apps** ask for the newest episodes only. the page read 56 mb at once (real).
 

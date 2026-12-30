@@ -4,7 +4,8 @@ per profile, so one browser can be signed out without signing out the rest
 
 a session from before this existed carries no device id and is left alone.
 the row is read at most every few seconds per process, and last_seen is
-written at most every few minutes, so this costs nothing per request.
+written at most every few minutes and behind the answer, so this costs
+nothing per request.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ import secrets
 import threading
 import time
 from typing import Callable, Dict, Optional, Tuple
+
+from utils.behind import write_behind
 
 _LIVE_TTL = 5.0
 _TOUCH_EVERY = 300.0
@@ -88,10 +91,7 @@ def touch(device_id: Optional[str], write: Callable[[str], None]) -> None:
         if now - _touched.get(device_id, 0.0) < _TOUCH_EVERY:
             return
         _touched[device_id] = now
-    try:
-        write(device_id)
-    except Exception:  # noqa: BLE001, S110 - last_seen is a nicety
-        pass
+    write_behind(("browser", device_id), lambda: write(device_id))
 
 
 def forget(device_id: str) -> None:
