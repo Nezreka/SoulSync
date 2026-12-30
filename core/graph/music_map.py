@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 import numpy as np
 
 from core.graph import atlas
-from core.graph.genres import RECORDS, pick, places
+from core.graph.genres import RECORDS, places, voted
 from core.graph.neighbours import Artist, Links, filed_under, fill_in, link, named_alike, on_the_taste_map
 from core.graph.who import FAR_OFF, Who, describe, tags_of
 from core.text.normalize import artist_name_key
@@ -99,8 +99,7 @@ def build(conn: Any, *, library: Optional[Library] = None, profiles: Sequence[in
     charted = on_the_taste_map(artists, chart)
     links = link(artists, named, chart, charted)
     tell(.45)
-    _cached_tags(conn, [a for a, d in zip(artists, links.degree(n), strict=True) if not a.tags and d < 2])
-    own = [pick(a.tags) for a in artists]
+    own = _own_genres(conn, artists)
     genres, by_company = fill_in(own, links)
     size = dot_sizes(charted, len(chart) if chart is not None else 0)
     if chart is None:
@@ -149,17 +148,24 @@ def _short(numbers: Any, places_: int = 2) -> List[float]:
     return np.round(numbers, places_).tolist()
 
 
-def _cached_tags(conn: Any, untagged: Sequence[Artist]) -> None:
-    """what the services said about the few with no tag and no company"""
+def _own_genres(conn: Any, artists: Sequence[Artist]) -> List[Optional[str]]:
+    """what each artist plays, going by their tags, what the services call
+    them and what's on their albums"""
+    albums: Dict[int, List[List[str]]] = defaultdict(list)
+    for artist, raw in conn.execute("SELECT primary_artist_id, genres FROM lib2_albums "
+                                    "WHERE genres IS NOT NULL AND genres NOT IN ('', '[]')"):
+        albums[artist].append(tags_of(raw))
+    return [voted(a.tags, _said_by_services(conn, a.name), albums.get(a.id, ())) for a in artists]
+
+
+def _said_by_services(conn: Any, name: str) -> List[List[str]]:
     try:
-        for artist in untagged:
-            for (raw,) in conn.execute(
-                    "SELECT genres FROM metadata_cache_entities WHERE entity_type = 'artist' "
-                    "AND name = ? COLLATE NOCASE AND genres IS NOT NULL AND genres NOT IN ('', '[]') LIMIT 1",
-                    (artist.name,)):
-                artist.tags = tags_of(raw)
-    except Exception as exc:  # noqa: BLE001 - no cache: they stay untagged
+        return [tags_of(raw) for (raw,) in conn.execute(
+            "SELECT genres FROM metadata_cache_entities WHERE entity_type = 'artist' AND name = ? COLLATE NOCASE "
+            "AND genres IS NOT NULL AND genres NOT IN ('', '[]') LIMIT 3", (name,))]
+    except Exception as exc:  # noqa: BLE001 - no cache: the tags and albums say enough
         logger.debug("cached genres unreadable: %s", exc)
+        return []
 
 
 def _join_by_genre(group: Any, genres: Sequence[Optional[str]]) -> Tuple[Any, int]:
@@ -251,11 +257,12 @@ def _hues(k: int, match: Mapping[int, int], before: Optional[Mapping[str, Any]])
     return [kept[g] if g in kept else next(free) for g in range(k)]
 
 
-def name_islands(found: Dict[str, Any], ways: Sequence[str] = ("near", "genre")) -> None:
+def name_islands(found: Dict[str, Any], ways: Sequence[str] = ("near", "genre"), *, least: float = 0) -> None:
     """what each island is called: its genre, and who to know it by. a genre
     counts by how known its artists are and by how much more of it there is
     here than elsewhere. done again whenever artists are taken off a map, so
-    a label never names somebody who isn't shown"""
+    a label never names somebody who isn't shown. ``least`` is the part of
+    them who have to be called that: with fewer it has no genre"""
     artists, names = found["artists"], found["genres"]
     size = np.asarray(artists["size"], dtype=float)
     weight = size ** 2
@@ -270,6 +277,7 @@ def name_islands(found: Dict[str, Any], ways: Sequence[str] = ("near", "genre"))
             island["top"] = inside[np.argsort(-size[inside], kind="stable")[:3]].tolist()
             tagged = inside[genre[inside] >= 0]
             island["genre"] = None
+            island.pop("also", None)
             if len(tagged) and len(names) and g != found[way]["loose"]:
                 share = np.bincount(genre[tagged], weight[tagged], minlength=len(names)) / weight[tagged].sum()
                 if way == "genre":
@@ -282,7 +290,17 @@ def name_islands(found: Dict[str, Any], ways: Sequence[str] = ("near", "genre"))
                         more[i] /= 2            # says little about anybody
                     elif name in RECORDS or share[i] < .2:
                         more[i] *= .1
-                island["genre"] = names[int(more.argmax())]
+                first = int(more.argmax())
+                island["genre"] = names[first]
+                # half a scene plays something else: it's called by both
+                count = np.bincount(genre[tagged], minlength=len(names)).astype(float)
+                if count[first] < len(inside) * least:
+                    island["genre"] = None
+                    continue
+                here, count[first] = count[first], 0
+                second = int(count.argmax())
+                if count[second] >= max(here * .4, len(inside) * .17) and names[second] not in RECORDS:
+                    island["also"] = names[second]
 
 
 # ── what's missing ──────────────────────────────────────────────────────────

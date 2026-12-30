@@ -193,7 +193,7 @@ def describe(conn: Any, people: Sequence[Who], chart: Any = None, *, ask_the_cac
             _add(rows[row[0]], ids={source: value for (source, _c), value in zip(_SIMILAR_IDS, row[3:], strict=True)},
                  tags=tags_of(row[2]), image=row[1])
     for who in people:
-        if ask_the_cache and (not who.image or not any(s != "musicbrainz" for s in who.ids)):
+        if ask_the_cache and (not who.image or not who.tags or not any(s != "musicbrainz" for s in who.ids)):
             _in_the_cache(conn, who)
         if chart is not None and who.known < 0:
             at = chart.find(who.name, who.ids.get("musicbrainz"))
@@ -227,6 +227,18 @@ def watched_names(conn: Any, profile: int) -> set[str]:
         "SELECT artist_name FROM watchlist_artists WHERE profile_id = ?", (profile,)) if name} - {""}
 
 
+def watched_as(conn: Any, profile: int, who: Who) -> Optional[Tuple[str, str]]:
+    """(source, id) for the watchlist: the one it has them under, or the best
+    one to add them with. None when nobody gave them an id"""
+    row = conn.execute("SELECT spotify_artist_id, deezer_artist_id, itunes_artist_id, musicbrainz_artist_id, "
+                       "discogs_artist_id FROM watchlist_artists WHERE profile_id = ? AND artist_name = ? COLLATE NOCASE "
+                       "LIMIT 1", (profile, who.name)).fetchone() if who.watched else None
+    for source, value in zip(SOURCES, row if row is not None else [who.ids.get(s) for s in SOURCES], strict=True):
+        if value:
+            return source, str(value)
+    return None
+
+
 # ── pictures ────────────────────────────────────────────────────────────────
 
 def picture_of(conn: Any, name: str) -> Optional[str]:
@@ -248,4 +260,4 @@ def deezer_picture(artist_id: Any) -> str:
 
 
 __all__ = ["FAR_OFF", "Who", "deezer_picture", "describe", "genre_of", "look_up", "mark_owned", "picture_of", "shown",
-           "similar_to", "tags_of", "watched_names"]
+           "similar_to", "tags_of", "watched_as", "watched_names"]

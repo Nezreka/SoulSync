@@ -148,6 +148,7 @@ export const RELEASES: Release[] = [
       'Navidrome only scans the folders that changed, with an optional least time between scans (#3147), and a scan that takes hours is waited for (#3146), thanks to @rogerr90.',
       'Older music backups can be compressed (#3148), a watched single with a name in another script is no longer downloaded again (#3150), and an AcoustID scan lets other jobs in between (#3152), thanks to @rogerr90.',
       "Save and Test can't clear a stored connection any more when they're pressed before the page has loaded (#3173, #3179), and a Jellyfin without music says so (#3178), thanks to @PapaBearDoes and @iAmR4j35h.",
+      'The Artist Map and the Artist Web are one page: your library as islands by genre or by sound, who is missing around them, any genre, and outward from one artist, with search, paths between two artists and previews. It opens in under a second, it took 35.',
       'Spotify signs in again after a new app (#3060), a Last.fm key without Pro keeps scrobbling (#3054), and live updates work behind an HTTPS proxy (#3025).',
       'The library upgrade stays finished and one unreadable file no longer fails it (#2542), the managed preset switches its jobs on, thanks to @adityaanikam (#3035), and Fix all safe counts what it takes (#3085).',
       'A settings export without credentials really has none in it, and the diagnostics file hides your location, account names and sign-in links.',

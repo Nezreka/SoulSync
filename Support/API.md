@@ -333,6 +333,23 @@ Your artists' releases around today: every artist with something in your library
 - To want a release: `POST /api/library/v2/albums/<id>/monitor` `{monitored: true}`.
 - To stop wanting the songs of a release you don't have (#2594): `POST /api/library/v2/albums/<id>/unwant-missing`. `{unwanted}`, how many. Each is saved as your own choice, so scans, new releases and the Watchlist leave it alone; `{monitored: true}` on the album wants them again. `404` for an unknown album.
 
+### The artist map (web UI routes)
+
+Who sounds like whom, ready to draw. Needs **Discover** (`music.discover`). Blocked artists are never on it. Every map answers `{state}`: `ready`, `building` with `done` (0 to 1; ask again in a second), `failed` with `error`, `empty` or `unknown`.
+
+- `GET /api/graph/map`: every artist of your library: `{state, built, genres, artists: {id[], name[], genre[], guess[], size[], releases[], known[]}, near, genre, links: {a[], b[], w[]}}`. `near` (by who sounds like whom) and `genre` are two arrangements: `{group[], x[], y[], islands: [{x, y, r, hue, n, genre, also?, top[]}], loose}`. The arrays have one entry per artist, `genre` is a place in `genres` (-1: none), `known` a place among the best known artists (-1: not one of them). It's worked out in the background and kept, so it answers at once, and has an `ETag`.
+- `GET /api/graph/map/new`: artists who belong on that map and aren't in the library, placed around its islands: `{state, built, size, islands, artists: [{key, name, x, y, island, genre, tags, ids, by[], known, pic, watched}]}`. `by` are the artists of yours they sound like.
+- `GET /api/graph/map/watched`: `{ids}`, the library artists on your watchlist.
+- `GET /api/graph/map/pictures?id=<library id>&name=<artist>`: both repeatable, 60 at most: `{ids: {id: url}, names: {name: url}}`.
+- `GET /api/graph/map/artist?id=<library id>` or `?name=<artist>`: `{name, id, ids, tags, genre, known, songs, watched, pic, watch: {source, id} | null}`. `watch` is what the watchlist calls take. `404` when nobody knows them.
+- `GET /api/graph/map/like?id=<library id>` or `?name=<artist>`: `{artists}`, who's like them, the closest first.
+- `GET /api/graph/map/preview?deezer=<id>` or `?name=<artist>`: `{success, preview_url}`, thirty seconds from Deezer.
+- `GET /api/graph/watchlist`: who you watch, with others like them.
+- `GET /api/graph/explore?name=<artist>` or `?id=<library id>`: that artist in the middle, who's like them around, and who those lead on to.
+- `GET /api/graph/genres`: `{state, genres: [{name, count}]}`, and `GET /api/graph/genre?name=<genre>&most=<n>`: everybody who plays it, yours and the best known first.
+
+The last three maps have one shape: `{state, kind, genres, artists: [{key, name, x, y, size, group, genre, role, id, watched, known, pic, ids, tags}], islands, loose, links}`.
+
 ### Charts (web UI routes)
 
 A country's most played songs (Deezer's own country charts, Apple Music's where Deezer has none) and albums (Apple Music). Needs **Discover** (`music.discover`).

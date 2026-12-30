@@ -16,11 +16,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from flask import Blueprint, Response, jsonify, request
 
 from core.graph import genre_shelf, kept_map, music_map, scenes
-from core.graph.who import Who, deezer_picture, describe, look_up, mark_owned, picture_of, similar_to, watched_names
+from core.graph.who import (Who, deezer_picture, describe, look_up, mark_owned, picture_of, similar_to, watched_as,
+                            watched_names)
 from core.graph.workshop import Workshop
 from core.library_scope import carrying_scope, current_library_scope
 from core.permissions import requires
 from core.profile_context import get_current_profile_id
+from core.text.normalize import artist_name_key
 from database.music_database import get_database
 from utils.logging_config import get_logger
 
@@ -181,6 +183,50 @@ def get_map_pictures() -> Any:
     return jsonify(out)
 
 
+@bp.route("/api/graph/map/watched", methods=["GET"])
+@requires("music.discover")
+def get_watched_artists() -> Any:
+    """which artists of the map are on your watchlist: it changes far more
+    often than the map does"""
+    found = kept_map.at_hand(current_library_scope())
+    if not found:
+        return jsonify({"ids": []})
+    with _conn() as conn:
+        watched = watched_names(conn, get_current_profile_id())
+        ids = [i for i, name in zip(found["artists"]["id"], found["artists"]["name"], strict=True)
+               if artist_name_key(name) in watched] if watched else []
+        seen = _seen(conn, ids)
+    return jsonify({"ids": [i for i in ids if seen is None or i in seen]})
+
+
+@bp.route("/api/graph/map/artist", methods=["GET"])
+@requires("music.discover")
+def get_map_artist() -> Any:
+    """the card of one artist: ``id`` for one of the library, else ``name``.
+    ``watch`` is what the watchlist calls take for them"""
+    artist, name = request.args.get("id", type=int), (request.args.get("name") or "").strip()
+    if artist is None and not name:
+        return jsonify({"error": "id or name needed"}), 400
+    profile = get_current_profile_id()
+    with _conn() as conn:
+        who = look_up(conn, name or None, artist=artist, profile=profile, chart=_chart())
+        if who is None:
+            return jsonify({"error": "nobody here knows them"}), 404
+        seen = _seen(conn, [who.artist]) if who.artist else None
+        if seen is not None and who.artist not in seen:
+            if artist is not None:
+                return jsonify({"error": "nobody here knows them"}), 404
+            who.artist = None
+        songs = conn.execute("SELECT COUNT(*) FROM lib2_tracks t JOIN lib2_albums b ON b.id = t.album_id "
+                             "WHERE b.primary_artist_id = ? AND EXISTS (SELECT 1 FROM lib2_track_files f "
+                             "WHERE f.track_id = t.id)", (who.artist,)).fetchone()[0] if who.artist else 0
+        watch = watched_as(conn, profile, who)
+    return jsonify({
+        "name": who.name, "id": who.artist, "ids": who.ids, "tags": who.tags[:6], "genre": who.genre,
+        "known": who.known, "songs": songs, "watched": who.watched, "pic": _picture(who.image or _by_deezer(who.ids)),
+        "watch": {"source": watch[0], "id": watch[1]} if watch else None})
+
+
 @bp.route("/api/graph/map/like", methods=["GET"])
 @requires("music.discover")
 def get_similar_artists() -> Any:
@@ -279,7 +325,6 @@ def get_explorer_map() -> Any:
 def _ask_a_service(name: str) -> Optional[Who]:
     """somebody nobody here ever heard of: does a service know that name?"""
     from core.metadata.registry import get_itunes_client, get_spotify_client
-    from core.text.normalize import artist_name_key
 
     def spotify() -> Any:
         client = get_spotify_client()
@@ -377,7 +422,6 @@ def get_artist_preview() -> Any:
     """thirty seconds of somebody's best known song, from Deezer: by their
     ``deezer`` id, or by ``name`` when there's none"""
     from api.source_playlists import _get_deezer_client
-    from core.text.normalize import artist_name_key
     artist, name = (request.args.get("deezer") or "").strip(), (request.args.get("name") or "").strip()
     if not artist.isdigit() and not name:
         return jsonify({"success": False, "reason": "nobody_named"}), 400

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { fetchSinCharts, type SinChart } from '@/features/metasync/charts';
 import { useTranslation } from '@/i18n';
@@ -8,7 +8,6 @@ import { scrollToSection } from '@/platform/scroll-to-section';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
-import type { WebLens } from '../-discover.artist-web';
 import type { CacheItem } from '../-discover.cache-sections';
 import type { DiscoverSectionId, DiscoverZoneId } from '../-discover.layout';
 import type { DiscoverMix, MixAction } from '../-discover.mixes';
@@ -17,6 +16,7 @@ import type { RecommendedArtist } from '../-discover.recommended';
 import type { SeasonData, SeasonalAlbum } from '../-discover.seasonal';
 import type { DiscoverHeroArtist } from '../-discover.types';
 import type { YourAlbum } from '../-discover.your-albums-actions';
+import type { MapView } from '../-map/scene';
 import type { GenreDiveData } from './genre-dive-modal';
 
 import {
@@ -80,7 +80,6 @@ import {
   type Station,
 } from '../-discover.stations';
 import { useAlbumOpen } from '../-discover.use-album-open';
-import { useArtistMap } from '../-discover.use-artist-map';
 import { useBlacklist } from '../-discover.use-blacklist';
 import { useBuildPlaylist } from '../-discover.use-build-playlist';
 import { useDownloadBar } from '../-discover.use-download-bar';
@@ -109,10 +108,7 @@ import { ConcertsShelf } from '../../shows/-ui/concerts-shelf';
 import { AdventurousnessDial } from './adventurousness-dial';
 import { RecentReleasesShelf, SeasonalAlbumsShelf } from './album-shelves';
 import { ArtistInfoModal } from './artist-info-modal';
-import { ArtistMapAssembly } from './artist-map-assembly';
 import { ArtistMapHub, ArtistWebHub } from './artist-map-hub';
-import { ArtistWebAssembly } from './artist-web-assembly';
-import { ArtMapExplorePrompt } from './artmap-explore-prompt';
 import { BlacklistModal } from './blacklist-modal';
 import { BuildPlaylistSection } from './build-playlist';
 import { ByltSections } from './bylt-sections';
@@ -179,6 +175,9 @@ const LOGOS = {
 };
 
 const toast = (message: string, level = 'info') => window.showToast?.(message, level);
+
+/** a page of its own, and most visits never open it */
+const MapPage = lazy(() => import('../-map/map-page').then((m) => ({ default: m.MapPage })));
 
 /**
  * progressFor hands back the REDUCED SyncProgress; SyncStatus re-reduces from
@@ -306,9 +305,8 @@ export function DiscoverPage() {
   }, []);
   const lb = useListenBrainz((msg) => toast(msg.message, msg.level));
   const bp = useBuildPlaylist((msg) => toast(msg.message, msg.level));
-  const map = useArtistMap((msg) => toast(msg.message, msg.level));
 
-  const [webRequest, setWebRequest] = useState<{ lens?: WebLens } | null>(null);
+  const [map, setMap] = useState<{ view: MapView; name?: string } | null>(null);
   const [dive, setDive] = useState<{
     genre: string;
     data: GenreDiveData | null;
@@ -320,7 +318,6 @@ export function DiscoverPage() {
   // the recipe editor: a new mix, or the one being edited
   const [recipeEditor, setRecipeEditor] = useState<{ editing: RecipeMixCard | null } | null>(null);
   const [addingAll, setAddingAll] = useState(false);
-  const [explorerPromptOpen, setExplorerPromptOpen] = useState(false);
   const [lbCovers, setLbCovers] = useState<Record<string, unknown[]>>({});
 
   // BYLT never joined use-page's tiers (its loader renders '' when empty), so
@@ -1805,8 +1802,6 @@ export function DiscoverPage() {
     );
   };
 
-  const vizOpen = map.kind !== null || webRequest !== null;
-
   /**
    * The bare release kind word, off the album's `album_type` rather than by
    * stripping "New " from `releaseKind()`'s display text — that text is
@@ -1828,22 +1823,22 @@ export function DiscoverPage() {
     // The host (.page.active) already provides the page padding, and nothing
     // in CSS or shared JS targets #discover-page, so the root carries neither.
     <div>
-      {/* The overlays render INSTEAD of the container — the vanilla hid every sibling. */}
-      <ArtistMapAssembly
-        map={map}
-        onOpenInfo={(pool) => artists.info.open(pool as never)}
-        buildDetailPath={detailPath}
-        onToast={(msg) => toast(msg.message, msg.level)}
-      />
-      <ArtistWebAssembly
-        request={webRequest}
-        onClose={() => setWebRequest(null)}
-        onExploreInMap={(name) => void map.openExplorer(name)}
-        buildDetailPath={(id, source) => detailPath(id, source)}
-        onToast={(msg) => toast(msg.message, msg.level)}
-      />
+      {/* the map renders INSTEAD of the container: nothing below it draws or polls */}
+      {map && (
+        <Suspense fallback={null}>
+          <MapPage
+            key={`${map.view}:${map.name ?? ''}`}
+            view={map.view}
+            name={map.name}
+            onClose={() => setMap(null)}
+            onOpenInfo={artists.info.open}
+            detailPath={detailPath}
+            onToast={toast}
+          />
+        </Suspense>
+      )}
 
-      {!vizOpen && (
+      {!map && (
         <div className="page-shell pgf-shell">
           <div
             className="pgf-page pgf-page--plain discover-container"
@@ -2224,14 +2219,8 @@ export function DiscoverPage() {
             >
               <div className="discovery-zone-section discovery-zone-section--map-tools">
                 <div className="discover-hub-row discover-hub-row--tools">
-                  <ArtistMapHub
-                    onOpenWatchlist={() => void map.openWatchlist()}
-                    onOpenGenre={() => void map.openGenre()}
-                    // Explorer asks for an artist FIRST (9633) — the prompt resolves
-                    // a real name, then the map explores it.
-                    onOpenExplorer={() => setExplorerPromptOpen(true)}
-                  />
-                  <ArtistWebHub onOpenLens={(lens) => setWebRequest({ lens })} />
+                  <ArtistMapHub onOpen={(view) => setMap({ view })} />
+                  <ArtistWebHub onOpen={(view) => setMap({ view })} />
                 </div>
               </div>
               {renderZoneSections(zoneSections('tools'))}
@@ -2421,8 +2410,7 @@ export function DiscoverPage() {
             const name = artists.info.pool?.artist_name;
             artists.info.close();
             if (name) {
-              setWebRequest(null);
-              void map.openExplorer(name);
+              setMap({ view: 'explore', name });
             }
           }}
           onOpenRelated={(related) =>
@@ -2454,16 +2442,6 @@ export function DiscoverPage() {
           onSelectAll={albums.batch.selectAll}
           onSubmit={() => void albums.batch.submit()}
           onClose={albums.batch.close}
-        />
-      )}
-
-      {explorerPromptOpen && (
-        <ArtMapExplorePrompt
-          onPick={(name) => {
-            setExplorerPromptOpen(false);
-            void map.openExplorer(name);
-          }}
-          onClose={() => setExplorerPromptOpen(false)}
         />
       )}
 

@@ -8,6 +8,7 @@ before anything is placed: no hole, and no link that leads nowhere.
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -28,6 +29,7 @@ EVERYBODY = 4000        # and on the whole map
 FIRST_RING = 30
 SECOND_RING = 12        # for each of the first
 AT_ONCE = 1200          # artists of a genre on the map before "more"
+LOOSELY = .3
 
 
 def _nobody(_who: Who) -> bool:
@@ -44,7 +46,8 @@ def _scene(kind: str, people: Sequence[Who], roles: Sequence[str], genres: Seque
         "genres": names, "artists": {"size": np.round(size, 2).tolist(), "genre": [at[g] if g else -1 for g in genres]},
         "near": dict(laid),
     }
-    music_map.name_islands(found, ("near",))
+    # inside one genre most have no closer tag: a few old school ones don't name a group
+    music_map.name_islands(found, ("near",), least=.25 if kind == "genre" else 0)
     near = found["near"]
     return {
         "state": "ready", "kind": kind, "genres": names,
@@ -185,7 +188,7 @@ def explore(conn: Any, center: Who, *, profile: int = 1, chart: Any = None, hide
             if j != i and j != 0:
                 pairs[_pair(i, j)] = max(pairs.get(_pair(i, j), 0), near.score)
     second = people[len(first) + 1:]
-    describe(conn, second, chart, ask_the_cache=False)
+    describe(conn, second, chart)
     gone = {i for i in range(len(first) + 1, len(people)) if hides(people[i])}
     if gone:
         parent = [p for i, p in enumerate(parent) if i not in gone]
@@ -196,8 +199,10 @@ def explore(conn: Any, center: Who, *, profile: int = 1, chart: Any = None, hide
         who.watched = who.key in names
     links = _links(pairs)
     genres, _guessed = fill_in(_genres(people, told), links)
+    for i, p in enumerate(parent):
+        genres[i] = genres[i] or (genres[p] if p >= 0 else None)    # nobody knows: the colour of the branch
     known = music_map.dot_sizes(_known(people), len(chart) if chart is not None else 0)
-    size = np.array([2.6 if i == 0 else 1.25 if p == 0 else .55 + .3 * float(known[i])
+    size = np.array([3.0 if i == 0 else 1.5 if p == 0 else .55 + .3 * float(known[i])
                      for i, p in enumerate(parent)])
     x, y = _rings(parent, size, links, genres)
     order = [g for g, _n in Counter(g or OTHER for g in genres).most_common()]
@@ -230,16 +235,24 @@ def _rings(parent: Sequence[int], size: Any, links: Links, genres: Sequence[Opti
                                  -i))
         round_.append(nxt)
         left.remove(nxt)
-    share = np.array([1.6 + len(kids[i]) ** .85 for i in round_])
+    share = np.array([3.5 + len(kids[i]) ** .7 for i in round_])
     wide = share / share.sum() * 2 * math.pi
-    room = 2 * float(size[first].max()) + .7
-    inner = max(float(size[0] + size[first].max()) + 2.4, max(room / 2 / math.sin(min(w, 3.0) / 2) for w in wide))
-    turn = -math.pi / 2 - wide[0] / 2
+    middles = np.cumsum(wide) - wide / 2 - math.pi / 2 - wide[0] / 2
+    # with many of them every other one steps back, so the circle stays small and the faces big
+    room = 2 * float(size[first].max()) + .5
+    back = np.arange(len(round_)) % 2 * room * .9 if len(round_) > 8 else np.zeros(len(round_))
+    inner = float(size[0] + size[first].max()) + 1.6
+    while True:
+        reach = inner + back
+        at = np.stack([reach * np.cos(middles), reach * np.sin(middles)], axis=1)
+        apart = np.linalg.norm(at[:, None] - at[None], axis=2) + np.eye(len(at)) * room
+        if apart.min() >= room * .999:
+            break
+        inner *= 1.05
+    x[round_], y[round_] = at[:, 0], at[:, 1]
     step = 2 * float(max((size[j] for some in kids.values() for j in some), default=.5)) + .35
-    for i, angle in zip(round_, wide.tolist(), strict=True):
-        middle = turn + angle / 2
-        x[i], y[i] = inner * math.cos(middle), inner * math.sin(middle)
-        far, todo = inner + float(size[i]) + step * .9, sorted(kids[i], key=lambda j: -size[j])
+    for i, angle, middle in zip(round_, wide.tolist(), middles.tolist(), strict=True):
+        far, todo = float(reach.max() + size[i]) + step * .9, sorted(kids[i], key=lambda j: -size[j])
         while todo:
             fit = max(1, int((far * angle - step * .5) // step))
             row, todo = todo[:fit], todo[fit:]
@@ -247,7 +260,6 @@ def _rings(parent: Sequence[int], size: Any, links: Links, genres: Sequence[Opti
                 a = middle + (k - (len(row) - 1) / 2) * step / far
                 x[j], y[j] = far * math.cos(a), far * math.sin(a)
             far += step
-        turn += angle
     return x, y
 
 
@@ -280,7 +292,8 @@ def genre(conn: Any, name: str, people: List[Who], *, profile: int = 1, chart: A
     if chart is not None:
         on = np.flatnonzero(known >= 0)
         if len(on) > 1:
-            _taste(pairs, on, chart.vectors[known[on]])
+            # among artists of one genre "nearest" is enough, they all have something in common
+            _taste(pairs, on, chart.vectors[known[on]], close=LOOSELY)
     links = _links(pairs)
     tell(.45)
     sizes = music_map.dot_sizes(known, len(chart) if chart is not None else 0)
@@ -294,12 +307,21 @@ def genre(conn: Any, name: str, people: List[Who], *, profile: int = 1, chart: A
 
 def _closer(tags: Sequence[str], genre_: str) -> Optional[str]:
     """the first tag that says more than the genre's own name"""
+    own = set(_words(genre_)) | _SAME.get(genre_, set()) | {"music", "and", "n"}
     for tag in tags:
         text = " ".join(tag.split())
-        if genre_of(text) == genre_ and text.casefold().replace("-", " ") != genre_.casefold().replace("-", " ") \
-                and "/" not in text:
+        if "/" not in text and genre_of(text) == genre_ and set(_words(text)) - own:
             return text.title() if text.islower() else text
     return None
+
+
+#: other words for the genre itself: "Rap" isn't a corner of hip-hop
+_SAME = {"Hip-Hop": {"rap", "hiphop"}, "Drum & Bass": {"dnb", "drumnbass"}, "R&B": {"rnb"}, "Synthwave": {"retrowave"},
+         "K-Pop": {"kpop", "korean"}, "J-Pop": {"jpop", "japanese"}, "Lo-fi": {"lofi", "chillhop"}}
+
+
+def _words(text: str) -> List[str]:
+    return re.findall(r"\w+", text.casefold())
 
 
 __all__ = ["AT_ONCE", "explore", "genre", "genre_people", "look_up", "watched", "watchlist", "watchlist_mark"]

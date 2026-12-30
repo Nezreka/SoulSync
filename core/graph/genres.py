@@ -126,6 +126,42 @@ def pick(tags: Optional[Iterable[Any]]) -> Optional[str]:
     return known[0]
 
 
+def voted(own: Iterable[Any], services: Sequence[Iterable[Any]] = (),
+          albums: Sequence[Iterable[Any]] = ()) -> Optional[str]:
+    """the one genre going by everything there is: an artist's own tags, what
+    each service calls them, and what's on their albums. one wrong word can't
+    decide it (a tag says Paul McCartney is Electronic, thirty of his albums
+    say rock)"""
+    votes: Dict[str, float] = {}
+
+    def vote(tags: Iterable[Any], weight: float, falls: float = 1.0) -> None:
+        # "Pop/Rock" is what one database calls everything
+        said = [g for g in dict.fromkeys(genre_of(t) for t in map(str, tags) if t and t.casefold() != "pop/rock") if g]
+        for genre in said:
+            # next to another word "Electronic" only says there's a synth in it
+            thin = .4 if genre == "Electronic" and (falls < 1 or len(said) > 1) else .6 if genre == "Dance" else 1.0
+            votes[genre] = votes.get(genre, 0.0) + weight * (.15 if genre in RECORDS else thin)
+            weight *= falls
+
+    vote(own, 1.2, .6)
+    for tags in services:
+        vote(tags, 1.2 / len(services), .6)
+    said = [tags for tags in ([t for t in album if t] for album in albums) if tags]
+    for tags in said:
+        vote(tags, 2.0 / (len(said) + 2) / len(tags))
+    if not votes:
+        return None
+    best = max(votes, key=lambda g: (votes[g], g))
+    if best in BROAD or best == "Hip-Hop":
+        # lo-fi is made of both, and a service only knows hip-hop
+        closer = [g for g in votes if g not in BROAD and g not in RECORDS and g != best
+                  and (parent_of(g) == parent_of(best) or (g, best) == ("Lo-fi", "Hip-Hop"))]
+        closest = max(closer, key=lambda g: (votes[g], g), default=None)
+        if closest and votes[closest] >= votes[best] * .45:
+            return closest
+    return best
+
+
 def places(genres: Sequence[Optional[str]], *, least: Optional[int] = None) -> List[Optional[str]]:
     """where everybody goes when each genre gets an island: a genre with too
     few goes to its parent, and one without a parent to Other"""
@@ -143,4 +179,4 @@ def places(genres: Sequence[Optional[str]], *, least: Optional[int] = None) -> L
     return [into[g] if g else None for g in genres]
 
 
-__all__ = ["BROAD", "OTHER", "RECORDS", "genre_of", "parent_of", "pick", "places"]
+__all__ = ["BROAD", "OTHER", "RECORDS", "genre_of", "parent_of", "pick", "places", "voted"]

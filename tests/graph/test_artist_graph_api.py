@@ -179,3 +179,34 @@ def test_a_preview_by_name_is_only_ever_that_artist(client, monkeypatch):
     assert client.get("/api/graph/map/preview?deezer=7").get_json()["track"] == "Hit of 7"
     assert client.get("/api/graph/map/preview?name=Somebody").get_json() == {"success": False, "reason": "no_preview"}
     assert client.get("/api/graph/map/preview").status_code == 400
+
+
+def test_the_card_says_what_the_watchlist_calls_need(client, db):
+    with closing(db._get_connection()) as conn:
+        anvil = conn.execute("SELECT id FROM lib2_artists WHERE name = 'Iron Anvil'").fetchone()[0]
+        world.cached(conn, "Iron Jaw", "metal", entity="77")
+        conn.commit()
+    mine = client.get(f"/api/graph/map/artist?id={anvil}").get_json()
+    assert mine["songs"] == 1 and mine["genre"] == "Metal" and not mine["watched"]
+    assert mine["watch"] == {"source": "spotify", "id": "sp-Iron Anvil"}
+    # theirs is filed under another id than the library's: that one has to go
+    with closing(db._get_connection()) as conn:
+        world.watch(conn, "Iron Anvil", deezer_artist_id="5")
+        conn.commit()
+    watched = client.get(f"/api/graph/map/artist?id={anvil}").get_json()
+    assert watched["watched"] and watched["watch"] == {"source": "deezer", "id": "5"}
+    other = client.get("/api/graph/map/artist?name=iron%20jaw").get_json()
+    assert other["id"] is None and other["songs"] == 0 and other["watch"] == {"source": "deezer", "id": "77"}
+    assert client.get("/api/graph/map/artist?name=Nobody%20Ever").status_code == 404
+    assert client.get("/api/graph/map/artist").status_code == 400
+
+
+def test_the_map_says_who_is_watched_now(client, db):
+    assert client.get("/api/graph/map/watched").get_json() == {"ids": []}
+    kept_map.make(db, "shared")
+    with closing(db._get_connection()) as conn:
+        world.watch(conn, "iron ANVIL")
+        world.watch(conn, "Not In The Library")
+        conn.commit()
+        anvil = conn.execute("SELECT id FROM lib2_artists WHERE name = 'Iron Anvil'").fetchone()[0]
+    assert client.get("/api/graph/map/watched").get_json() == {"ids": [anvil]}

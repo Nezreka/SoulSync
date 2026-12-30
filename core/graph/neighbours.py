@@ -43,9 +43,6 @@ class Links:
     b: Any
     w: Any
 
-    def degree(self, n: int) -> Any:
-        return np.bincount(self.a, minlength=n) + np.bincount(self.b, minlength=n)
-
 
 def filed_under(row: Any) -> Tuple[str, ...]:
     """the ids an artist's neighbours may be saved under: the one the worker
@@ -113,7 +110,8 @@ def link(artists: Sequence[Artist], named: Dict[int, List[Tuple[int, str]]], cha
     return links
 
 
-def _taste(pairs: Dict[Tuple[int, int], float], known: Any, vectors: Any, step: int = 1024) -> None:
+def _taste(pairs: Dict[Tuple[int, int], float], known: Any, vectors: Any, step: int = 1024,
+           *, close: float = CLOSE) -> None:
     k = min(NEAREST, len(known) - 1)
     if k < 1:
         return
@@ -126,7 +124,7 @@ def _taste(pairs: Dict[Tuple[int, int], float], known: Any, vectors: Any, step: 
             i = int(known[start + x])
             for y in columns:
                 alike = float(near[x, y])
-                if alike > CLOSE:
+                if alike > close:
                     j = int(known[y])
                     pairs[(i, j) if i < j else (j, i)] += alike ** 4 * .8
 

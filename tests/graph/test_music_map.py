@@ -44,6 +44,16 @@ def test_a_library_no_taste_map_knows_goes_by_what_the_services_named(db):
     assert len(found["near"]["islands"]) == 3 and len(found["links"]["a"]) == 3 * 21
 
 
+def test_a_scene_of_two_genres_is_called_by_both(db):
+    with closing(db._get_connection()) as conn:
+        world.library(conn)
+        for name in world.METAL[4:7]:
+            conn.execute("UPDATE lib2_artists SET genres = '[\"punk\"]' WHERE name = ?", (name,))
+        found = music_map.build(conn, chart=world.chart())
+    called = {i["genre"]: i.get("also") for i in found["near"]["islands"]}
+    assert called == {"Metal": "Punk", "Jazz": None, "Lo-fi": None}
+
+
 def test_somebody_untagged_takes_the_genre_of_their_company(db):
     with closing(db._get_connection()) as conn:
         world.library(conn)

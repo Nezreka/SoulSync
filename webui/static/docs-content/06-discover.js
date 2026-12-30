@@ -308,18 +308,28 @@ Browse discovery pool content by **decade** — a **Decades** shelf of mix cards
         },
         {
             id: 'disc-artist-map',
-            title: 'Artist Map',
-            lede: 'Three interactive visualizations of how artists connect to each other.',
+            title: 'Artist Map & Artist Web',
+            lede: 'Your library as a map of who sounds like whom, in six views.',
             body: `
-Three interactive canvas-based visualization modes for exploring artist relationships, accessed from the Discover page:
+The cards under **Artist Map** and **Artist Web** on the Discover page open one full-screen map. Every circle is an artist, the bigger the better known, and a ring marks who's on your Watchlist. Switch between the views at the top:
 
-- **Watchlist Map** — your watched artists as large nodes with similar artists orbiting around them. Reveals connections you might not have noticed
-- **Genre Map** — browse all artists by genre with a sidebar picker. Ring-packed clusters, no artist cap. Great for exploring genres you don't normally listen to
-- **Artist Explorer** — deep-dive any artist. Ring 1 shows direct similar artists, Ring 2 shows the extended network. Exploring an unknown artist fetches similar artists in real-time and caches them
+- **Taste Map**: your library by genre. Artists who sound alike stand close together
+- **Communities**: the scenes in your library, found by who sounds like whom, whatever their genre says
+- **Discovery Web**: the same scenes with the artists you **don't have yet** standing around them, by the ones of yours they sound like
+- **Watchlist**: the artists you watch, with others like them
+- **Genres**: everybody SoulSync knows who plays one genre, in your library or not
+- **Explorer**: one artist in the middle, who sounds like them around, and who those lead on to
 
-![The Explore and Build hub with the Artist Map mode panels and Artist Web](disc-artist-map.jpg)
+![The cards for the Artist Map and the Artist Web on Discover](disc-artist-map.jpg)
 
-**Controls:** mouse wheel to zoom, click to explore, hover for tooltips with genre tags. Keyboard shortcuts: **F** / **0** to fit the view, **S** to focus search, **D** to toggle the perf overlay, **H** to toggle similar artists, **+** / **-** to zoom, **Esc** to close.
+**Click an artist** for their songs in your library, who's closest to them and who else sounds like them. From there you can watch them, start their radio, hear a preview, open their page, or make them the middle of the Explorer. A right-click (hold on a phone) has the same in a menu. **Connect to…** shows who lies between two artists.
+
+At the bottom you pick what the size of a circle means (how well known they are, how much of them you have, how many connections, who joins groups), which lines are drawn, and whether only the ones you watch stay bright.
+
+**Keys:** **S** finds an artist, **F** or **0** shows everything, **+** / **-** zoom, **←** / **→** go from group to group, **?** opens the guide, **Esc** goes one step back.
+
+> [!NOTE]
+> The first time, the map of a big library takes a little to draw and shows how far it is. After that it's kept ready and brought up to date in the background when your library changes.
 `
         },
         {

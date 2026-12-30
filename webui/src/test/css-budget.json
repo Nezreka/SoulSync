@@ -1,16 +1,16 @@
 {
   "legacy": {
-    "hex": 1468,
-    "rgbLiterals": 2257,
-    "important": 2022,
+    "hex": 1441,
+    "rgbLiterals": 2234,
+    "important": 2021,
     "duplicateSelectors": 295
   },
   "modules": {
-    "hex": 481,
-    "rgbLiterals": 445,
+    "hex": 480,
+    "rgbLiterals": 444,
     "important": 228
   },
-  "distinctZIndexValues": 84,
+  "distinctZIndexValues": 83,
   "distinctBreakpoints": 56,
   "duplicateKeyframes": 0,
   "undefinedCustomProperties": 0,

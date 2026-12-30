@@ -15,6 +15,8 @@ import re
 import shutil
 import threading
 import time
+import unicodedata
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -108,6 +110,14 @@ def _rows(conn: Any) -> Iterator[Tuple[Any, ...]]:
             time.sleep(.01)
 
 
+_MARKS = re.compile(r"[\u0300-\u036f]")
+
+
+def _loose(key: str) -> str:
+    plain = _MARKS.sub("", unicodedata.normalize("NFKD", key))
+    return re.sub(r"[\W_]+", "", plain) or key
+
+
 def build(conn: Any, chart: Any = None, tell: Any = lambda part: None) -> Dict[str, Any]:
     """read everybody, write a file for each genre, then the list of them"""
     started = time.monotonic()
@@ -116,17 +126,22 @@ def build(conn: Any, chart: Any = None, tell: Any = lambda part: None) -> Dict[s
         key = artist_name_key(str(name or ""))
         if not key:
             continue
-        one = people.get(key)
+        # "JAY-Z", "Jay Z" and "Jaÿ-Z" are one here
+        loose = _loose(key)
+        one = people.get(loose)
         if one is None:
-            people[key] = [str(name), genres, picture, ids, 1]
+            people[loose] = [str(name), genres, picture, ids, 1, Counter((str(name),))]
         else:
             one[4] += 1
+            one[5][str(name)] += 1
             one[2] = shown(one[2]) or picture
             one[3] = [a or b for a, b in zip(one[3], ids, strict=True)]
         if turn % 4000 == 0:
             tell(min(.8, turn / 250_000))
     shelf: Dict[str, List[Tuple[Tuple[int, int, str], Dict[str, Any]]]] = {}
-    for key, (name, genres, picture, ids, times) in people.items():
+    for _first, genres, picture, ids, times, spelled in people.values():
+        name = spelled.most_common(1)[0][0]
+        key = artist_name_key(name)
         tags = tags_of(genres)
         at = chart.find(name, ids[SOURCES.index("musicbrainz")]) if chart is not None else None
         known = -1 if at is None else int(at)

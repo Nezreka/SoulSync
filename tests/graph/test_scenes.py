@@ -133,6 +133,21 @@ def test_the_second_ring_stands_behind_who_led_there(conn):
     assert ("Center", "North") in pairs and ("North", "Far North") in pairs
 
 
+def test_a_crowded_first_ring_stands_in_two_rows_and_nobody_touches(conn):
+    world.cached(conn, "Center", "rock", source="spotify", entity="c")
+    ring = [f"Near {i}" for i in range(24)]
+    world.similar(conn, "c", *ring)
+    conn.execute("UPDATE similar_artists SET similar_artist_spotify_id = 'n3' WHERE similar_artist_name = 'Near 3'")
+    world.similar(conn, "n3", *[f"Far {i}" for i in range(12)])
+    found = scenes.explore(conn, look_up(conn, "Center"))
+    first = [np.hypot(a["x"], a["y"]) for a in found["artists"] if a["role"] == "ring1"]
+    far = [np.hypot(a["x"], a["y"]) for a in found["artists"] if a["role"] == "ring2"]
+    assert len({round(r, 1) for r in first}) == 2 and max(first) < min(far)
+    assert _apart(found) > -.05
+    # nobody knows what they play: they have the colour of the artist they came from
+    assert {a["genre"] for a in found["artists"]} == {found["genres"].index("Rock")}
+
+
 def test_nobody_like_them_is_an_empty_map(conn):
     world.cached(conn, "Alone", "rock")
     assert scenes.explore(conn, look_up(conn, "Alone")) == {"state": "empty", "kind": "explore", "name": "Alone"}
@@ -178,6 +193,29 @@ def test_a_genre_map_has_yours_first_and_says_how_many_there_are(conn, shelf):
     who = {a["name"]: a for a in found["artists"]}
     assert who["Iron Jaw"]["id"] == owned and who["Iron Isle"]["watched"]
     assert found["genres"] == ["Thrash Metal"] and _apart(found) > -.1
+
+
+def test_one_artist_spelled_three_ways_is_on_the_shelf_once(conn, shelf):
+    world.cached(conn, "Jay Zed", "rap", entity="1")
+    for source, name in (("spotify", "JAY-ZED"), ("itunes", "JAY-ZED"), ("discogs", "Ja\u00ff-Zed")):
+        world.cached(conn, name, "hip hop", source=source, entity=f"{source}-id")
+    for i in range(5):
+        world.cached(conn, f"MC {i}", "rap")
+    rap = genre_shelf.people_of(genre_shelf.build(conn), "Hip-Hop")
+    assert [p["name"] for p in rap if "ay" in p["name"].casefold()[:3]] == ["JAY-ZED"]     # as most write it
+
+
+def test_a_corner_of_a_genre_is_only_named_when_enough_of_it_say_so(conn, shelf):
+    def called(*tagged):
+        chart = world.chart()
+        people = [scenes.Who(name, known=chart.find(name), tags=["Rap", *(["boom bap"] if name in tagged else [])])
+                  for name in world.METAL + world.JAZZ]
+        found = scenes.genre(conn, "Hip-Hop", people, chart=chart)
+        return found["islands"][next(a["group"] for a in found["artists"] if a["name"] == world.METAL[0])]
+
+    assert called(*world.METAL[:5])["genre"] == "Boom Bap"
+    island = called(world.METAL[4])
+    assert island["genre"] is None and len(island["top"]) == 3       # it goes by who's known best there
 
 
 # ── made in the background ──────────────────────────────────────────────────
