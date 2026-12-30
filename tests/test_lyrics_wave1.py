@@ -301,8 +301,9 @@ def test_default_enabled_providers_only_lrclib_and_decoupled_from_download_flag(
 
 
 def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown(tmp_path, monkeypatch):
-    import time as _time
-
+    # by a clock of its own: a busy machine was "too slow" by a stopwatch
+    now = [1000.0]
+    monkeypatch.setattr(LP, "time", SimpleNamespace(monotonic=lambda: now[0], time=lambda: 1.8e9))
     LP.reset_provider_state()
     conn = _make_db(tmp_path / "deadline.db")
     called: list[str] = []
@@ -310,7 +311,7 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
     def _make_slow(name: str):
         def _fn(title, artist, album, duration_seconds, isrc, session, max_wait_seconds):
             called.append(name)
-            _time.sleep(0.22)
+            now[0] += 0.22
             return LP.ProviderOutcome("absent", error_kind="not_found")
         return _fn
 
@@ -336,7 +337,6 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
         }
     })
 
-    t0 = _time.monotonic()
     res = LP.fetch_lyrics_multi_source(
         "Slow Song",
         "Slow Artist",
@@ -344,11 +344,8 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
         db_conn=conn,
         max_wait_seconds=0.35,
     )
-    elapsed = _time.monotonic() - t0
-    # two 0.22 s providers fit the 0.35 s deadline; all four would be 0.88+.
-    # 0.75 failed at 0.76 on a busy ci runner (dev 21e0260ab)
-    assert elapsed < 0.85
-    assert len(called) <= 2  # stopped once overall deadline was spent
+    # each takes 0.22 s: the second begins inside the 0.35, the third would not
+    assert called == ["paxsenix", "lyricsplus"]
     assert res.status == "unknown"
     assert res.retryable is True
     # Overall timeout must NOT poison the in-memory cache with a miss.
