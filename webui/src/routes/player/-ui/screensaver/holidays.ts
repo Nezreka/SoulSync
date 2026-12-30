@@ -15,8 +15,8 @@ interface HolidayDef {
 }
 
 // each holiday runs about two weeks with the day in the middle (Boulder,
-// Dec 16). christmas and new year would overlap, so christmas keeps
-// dec 18-28 and the new year fireworks take dec 29-jan 4. the shield
+// Dec 16), christmas dec 18-28. the fireworks are the fourth of july's
+// and stay out of new year (Boulder, Dec 30). the shield
 // (CityLogic.season) and the roku (cySeason) use these same windows
 export const HOLIDAYS: HolidayDef[] = [
   // the christmas stretch: the sleigh flies, the street wears its
@@ -24,14 +24,8 @@ export const HOLIDAYS: HolidayDef[] = [
   { id: 'christmas', ranges: [[1218, 1228]] },
   // halloween: an orange moon, bats, a greener sea
   { id: 'halloween', ranges: [[1024, 1107]] },
-  // fireworks nights: new year and the fourth of july
-  {
-    id: 'fireworks',
-    ranges: [
-      [1229, 104],
-      [627, 711],
-    ],
-  },
+  // fireworks nights: the fourth of july
+  { id: 'fireworks', ranges: [[627, 711]] },
 ];
 
 const mdOf = (date: Date) => (date.getMonth() + 1) * 100 + date.getDate();

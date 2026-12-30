@@ -10,7 +10,7 @@ describe('holidayFor', () => {
     expect(holidayFor(d(2026, 12, 18))).toBe('christmas');
     expect(holidayFor(d(2026, 12, 25))).toBe('christmas');
     expect(holidayFor(d(2026, 12, 28))).toBe('christmas');
-    expect(holidayFor(d(2026, 12, 29))).toBe('fireworks');
+    expect(holidayFor(d(2026, 12, 29))).toBeNull();
   });
 
   it('halloween runs oct 24 through nov 7', () => {
@@ -21,12 +21,9 @@ describe('holidayFor', () => {
     expect(holidayFor(d(2026, 11, 8))).toBeNull();
   });
 
-  it('new year fireworks run dec 29 to jan 4, the fourth jun 27 to jul 11', () => {
-    expect(holidayFor(d(2026, 12, 29))).toBe('fireworks');
-    expect(holidayFor(d(2026, 12, 31))).toBe('fireworks');
-    expect(holidayFor(d(2027, 1, 1))).toBe('fireworks');
-    expect(holidayFor(d(2027, 1, 4))).toBe('fireworks');
-    expect(holidayFor(d(2027, 1, 5))).toBeNull();
+  it('the fireworks are for the fourth, jun 27 to jul 11, and not for new year', () => {
+    expect(holidayFor(d(2026, 12, 31))).toBeNull();
+    expect(holidayFor(d(2027, 1, 1))).toBeNull();
     expect(holidayFor(d(2026, 6, 26))).toBeNull();
     expect(holidayFor(d(2026, 6, 27))).toBe('fireworks');
     expect(holidayFor(d(2026, 7, 4))).toBe('fireworks');
