@@ -404,6 +404,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 - **a song that has to be converted** starts in seconds on a busy drive, one took 33 (real).
 - **a film that can play as it is** is no longer converted after three minutes or a skip, so the server does next to nothing for it.
+- **a converted show has its next three minutes ready.** a roku waited 4 to 13 seconds for them, up to 32 (real).
 - **a film with picture subtitles** doesn't start its converter twice.
 - **two devices on one song** look at the file once, and a full cache makes room 15 times faster (#3084).
 - **a stream nobody watches anymore** is closed right away, and slow shares can't pile up read ahead (#3094).

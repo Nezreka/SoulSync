@@ -12,10 +12,12 @@ Implementation:
 - ``render_vod_playlist(duration_sec, query_string)`` produces the full VOD
   ``.m3u8`` immediately from probed duration (6-second segments).
 - On the first segment request (or a far seek), one ffmpeg (the segment
-  muxer) starts at ``start_seg * SEGMENT_SECONDS`` and makes the next 100
+  muxer) starts at ``start_seg * SEGMENT_SECONDS`` and makes the next 30
   segments, cut at the same source times whichever session makes them: a
   segment from a session started at 0 and one started by a seek are the
   same frames (checked on real ffmpeg, tests/player/test_hls_real_ffmpeg.py).
+- The next 30 are started a minute before they're asked for, once the ffmpeg
+  before is done, and what it made stays a while for a piece asked for late.
 - A copied picture (h264 that plays) is only copied when its keyframes are
   close enough for 6 second segments; otherwise, or when a long gap shows up
   later, the picture is converted.
@@ -65,6 +67,9 @@ PROGRESS_FILE = "progress.txt"
 # segments one ffmpeg makes before the next session takes over (3 minutes):
 # hard bound under all circumstances (§3a cut from 100 -> 30)
 WINDOW_SEGMENTS = 30
+# this close to a window's end the next one starts. it used to start when it was
+# asked for, and every three minutes a show waited 4 to 13 seconds for a piece
+NEXT_AHEAD_SEGMENTS = 10
 # a song's segments. a player goes on from the start of one, so this is how
 # much of a song someone hears again when they turn the volume in the middle.
 # a book keeps the long ones: its playlist would be tens of thousands of lines
@@ -488,6 +493,11 @@ class _HlsSession:
     # another session makes it
     closed: bool = False
     replaced: bool = False
+    # the window after this one, made while this one still plays, and the one
+    # before it, for a piece asked for late. they go when this one goes
+    next_asked: bool = False
+    next: Optional["_HlsSession"] = None
+    before: Optional["_HlsSession"] = None
 
     def paused_seconds(self) -> float:
         """cumulative wall seconds this producer spent SIGSTOP-throttled"""
@@ -655,8 +665,18 @@ class _HlsSession:
             pass
         return ""
 
+    def let_go(self, which: str) -> None:
+        """stop the window after (``next``) or before (``before``) this one"""
+        other = getattr(self, which)
+        setattr(self, which, None)
+        if other is not None:
+            other.replaced = self.replaced or not self.closed
+            other.close()
+
     def close(self) -> None:
         self.closed = True
+        self.let_go("next")
+        self.let_go("before")
         try:
             if self.throttled:
                 self.resume_producer()
@@ -770,14 +790,17 @@ def release_serving(session_key: str, seg_idx: int) -> None:
     """unmark ``seg_idx`` as actively being read by send_file"""
     with _lock:
         sess = _sessions.get(session_key)
-        if sess is not None and hasattr(sess, "serving"):
-            sess.serving.discard(seg_idx)
+        for s in (sess, getattr(sess, "before", None)):
+            if s is not None and hasattr(s, "serving"):
+                s.serving.discard(seg_idx)
 
 
 def _trim_locked() -> None:
     """a running cast keeps only the segments near where it's playing:
     a whole movie of .ts files would otherwise pile up in the temp folder"""
     for sess in _sessions.values():
+        if sess.before is not None and sess.highest_written >= sess.start_seg + NEXT_AHEAD_SEGMENTS:
+            sess.let_go("before")
         floor = sess.highest_written - KEEP_BEHIND_SEGMENTS
         if floor <= sess.start_seg:
             continue
@@ -795,7 +818,7 @@ def reap_once(now: Optional[float] = None) -> None:
     with _lock:
         _prune_locked(time.monotonic() if now is None else now)
         _trim_locked()
-        active = list(_sessions.values())
+        active = [s for sess in _sessions.values() for s in (sess, sess.next) if s is not None]
     for sess in active:
         sess.sync_throttle()
 
@@ -980,12 +1003,15 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
     preview = preview_end_seg is not None
     with _lock:
         _prune_locked(now)
+        # one that's there already doesn't wait for another being started
+        sess = _at_hand_locked(session_key, seg_idx, now)
+        if sess is not None:
+            return sess
         start_lock = _start_locks.setdefault(session_key, threading.Lock())
     with start_lock:
         with _lock:
-            sess = _sessions.get(session_key)
-            if sess is not None and _reusable(sess, seg_idx):
-                sess.last_access = now
+            sess = _at_hand_locked(session_key, seg_idx, now)
+            if sess is not None:
                 return sess
             if preview and not _room_for_preview_locked(session_key):
                 raise Busy()
@@ -1003,6 +1029,69 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
             _sessions[session_key] = new
             _ensure_reaper_locked()
         return new
+
+
+def _at_hand_locked(session_key: str, seg_idx: int, now: float) -> Optional[_HlsSession]:
+    """the session that makes this piece: the one playing, the one before it,
+    or the next one, which takes over with its first piece"""
+    sess = _sessions.get(session_key)
+    if sess is None:
+        return None
+    for s in (sess, sess.before):
+        if s is not None and _reusable(s, seg_idx):
+            sess.last_access = now
+            return s
+    new = sess.next
+    if new is None or not _reusable(new, seg_idx):
+        return None
+    sess.let_go("before")
+    sess.next, new.before = None, sess
+    new.last_access = now
+    _sessions.pop(session_key)
+    _make_room_locked(light=_is_light(new))
+    _sessions[session_key] = new
+    return new
+
+
+def _start_next(sess: _HlsSession, sig: Optional[str], ffmpeg: str, source: str, plan, enc,
+                can_tonemap: bool, t0: float) -> None:
+    """the viewer is near the end of this window: start the one after it. only
+    once this one's ffmpeg is done, so nobody has two running"""
+    after = sess.end_seg
+    total = segment_count(getattr(plan, "seconds", None) or 0.0, segment_seconds(plan))
+    if (sess.next_asked or sess.preview or sess.highest_written < after - NEXT_AHEAD_SEGMENTS
+            or (total and after >= total) or sess.proc.poll() is None or not sess.seg_path(after - 1).exists()):
+        return
+    with _lock:
+        if sess.next_asked or _sessions.get(sess.key) is not sess:
+            return
+        sess.next_asked = True
+        start_lock = _start_locks.setdefault(sess.key, threading.Lock())
+    if _store_get(sig, after) is not None:
+        return  # seen before: it's all there
+
+    def make() -> None:
+        # whoever asks for its first piece meanwhile waits for this one
+        with start_lock:
+            with _lock:
+                if _sessions.get(sess.key) is not sess:
+                    return
+            try:
+                new = _start(sess.key, after, ffmpeg, source, plan, enc, can_tonemap, t0)
+            except Exception as exc:  # noqa: BLE001 - asked for, it's tried again
+                logger.debug("cast-hls next window for %s: %s", sess.key, exc)
+                return
+            new.cache_sig = sig
+            with _lock:
+                # a copied film whose next stretch has to be converted needs a slot
+                full = (_is_light(sess) and not _is_light(new)
+                        and sum(not _is_light(s) for s in _sessions.values()) >= _max_sessions())
+                if _sessions.get(sess.key) is sess and not full:
+                    sess.next = new
+                    return
+            new.close()
+
+    threading.Thread(target=make, name="cast-hls-next", daemon=True).start()
 
 
 def _reusable(sess: _HlsSession, seg_idx: int) -> bool:
@@ -1395,6 +1484,8 @@ def get_segment_path(
                             sess.serving.add(seg_idx)
                     if hasattr(sess, "sync_throttle"):
                         sess.sync_throttle(requested_seg=seg_idx)
+                    if hasattr(sess, "next_asked"):
+                        _start_next(sess, sig, ffmpeg, source_origin, plan, enc, can_tonemap, t0)
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
                     timings.record("hls_wait", waiting)
