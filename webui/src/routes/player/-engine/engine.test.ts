@@ -370,6 +370,52 @@ describe('converted video', () => {
     expect(t.engine.getState().position).toBe(1261);
   });
 
+  const inPieces: Playable = {
+    ...converted,
+    url: '/t/movie/1/index.m3u8?q=original&part=7&ct=a',
+  };
+
+  it('in pieces (safari): resumed and skipped inside the one list, never a new stream', async () => {
+    const t = setup({ saved: { position: 600, finished: false }, playable: () => inPieces });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    expect(el.src).toBe(inPieces.url);
+    expect(el.currentTime).toBe(600);
+    el.tick(601);
+    expect(t.engine.getState().position).toBe(601);
+    t.engine.seek(5000);
+    await settle();
+    expect(el.src).toBe(inPieces.url);
+    expect(el.currentTime).toBe(5000);
+    el.tick(5001);
+    expect(t.engine.getState().position).toBe(5001);
+  });
+
+  it('in pieces: one that never came is asked for again once, then it says so', async () => {
+    let asked = 0;
+    const t = setup({
+      playable: () => ({ ...inPieces, url: `/t/movie/1/index.m3u8?ct=${++asked}` }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(900);
+    el.emit('error');
+    await t.flush();
+    expect(asked).toBe(2);
+    expect(el.src).toBe('/t/movie/1/index.m3u8?ct=2');
+    expect(el.currentTime).toBe(900);
+    expect(t.engine.getState().status).toBe('playing');
+    el.emit('error');
+    await t.flush();
+    expect(asked).toBe(2);
+    const s = t.engine.getState();
+    expect(s.status).toBe('error');
+    // the words for what it was doing don't stay under the error
+    expect(s.phase).toBeNull();
+  });
+
   it('a skip counts from the spot that was asked for, not from the keyframe before it', async () => {
     const t = setup({ playable: () => converted });
     t.engine.playItems([movie('1')]);

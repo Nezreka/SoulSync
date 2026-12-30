@@ -205,6 +205,7 @@ TS_VIDEO = frozenset({"h264", "avc", "avc1", "x264", "hevc", "h265", "x265"})
 # browser-declared codecs legal in the fMP4 output (core/player/transcode)
 FMP4_VIDEO = frozenset({"h264", "hevc", "av1", "vp9"})
 FMP4_AUDIO = frozenset({"aac", "mp3", "opus", "flac", "ac3", "eac3"})
+TS_AUDIO = frozenset({"aac", "mp3", "ac3", "eac3"})
 _VIDEO_ALIASES = {
     "h264": ("h264", "avc", "avc1", "x264"),
     "hevc": ("hevc", "h265", "x265"),
@@ -474,7 +475,6 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
         plays = _declared_plays()
         if plays is not None:
             copyable = (plays[1], plays[2])
-            from flask import g
             if getattr(g, "ts_segments", False):
                 # mpeg-ts segments carry h264 and hevc; an av1 or vp9
                 # picture copied into them is a stream a roku can't play,
@@ -482,6 +482,11 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
                 copyable = (plays[1] & TS_VIDEO, plays[2])
         else:
             copyable = _browser_copyable()
+            if getattr(g, "ts_segments", False):
+                # safari: apple's hls takes only h264 in these pieces, and no
+                # opus or flac, whatever it plays from a file
+                h264 = set(_VIDEO_ALIASES["h264"])
+                copyable = (copyable[0] & h264, copyable[1] & TS_AUDIO) if copyable else (h264, {"aac", "mp3"})
     info = source.private
     audio_codec = info.get("audio_codec")
     audio_channels = info.get("audio_channels")
@@ -2124,12 +2129,18 @@ def _send_transcode(item_type, item_id, source):
                     headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+def _tab() -> str:
+    """which player tab is asking (?ps=), or nothing"""
+    import re
+    ps = request.args.get("ps") or ""
+    return ps if re.fullmatch(r"[A-Za-z0-9-]{6,64}", ps) else ""
+
+
 def _screen():
     """which screen is asking: this profile's player tab (?ps=). its new
     conversion stops its last one"""
-    import re
-    ps = request.args.get("ps") or ""
-    if not re.fullmatch(r"[A-Za-z0-9-]{6,64}", ps):
+    ps = _tab()
+    if not ps:
         return None
     from core.profile_context import get_current_profile_id
     return f"{get_current_profile_id()}:{ps}"
@@ -2501,11 +2512,20 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         prefix = f"token-hls-preview:{pid}:"
     else:
         prefix = f"token-hls:{pid}:{item_type}:{item_id}:"
+        if _tab():
+            # safari: each tab has its own, and what it watched before stops. two
+            # people on one shared link are one profile, and took turns moving
+            # the same conversion to their own place in the film
+            prefix = f"token-hls:{pid}:tab-{_tab()}:"
     part_key = part or request.args.get("part") or ""
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     key = (f"{prefix}{item_type}:{item_id}:{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
            if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}"
            + (f":{p.eq}:{p.level}" if p.eq or p.level else ""))
+    if _tab():
+        key += f":{item_type}:{item_id}"
+    if request.args.get("vcopy") == "0":
+        key += ":whole"   # asked for because the copied picture didn't play
     H.close_others(prefix, key)
     kw = dict(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.can_tonemap(ffmpeg),

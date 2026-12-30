@@ -40,6 +40,7 @@
 - **pick the sound quality** for this browser: the original, or 320, 256 or 128 kbps, with its own pick for mobile data.
 - **the manager and the player share one sound.** starting a film in the player stops the manager's music, the music plays on when you go back to soulsync, and each side has the small player for the other.
 - **on an iphone** music goes on with the screen locked, and the lock screen has previous and next, thanks @edy80 (#3071).
+- **films that have to be converted play on an iphone, an ipad and in safari.** they stopped with "this couldn't be played", also for somebody who opened a link you shared. going forward and back is as quick as in a file.
 - **your year in listening** is there for the apps, and every song of it plays.
 - **browse by folder**, for the players and apps.
 - **the sleep timer fades out**, and pause stops a song that's fading out.

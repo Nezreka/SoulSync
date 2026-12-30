@@ -61,6 +61,7 @@ import {
   songLevelDb,
   videoLevelDb,
 } from './loudness';
+import { comesInPieces } from './pieces';
 import * as Q from './queue';
 import {
   ASK_AUTOPLAY_TIMEOUT_MS,
@@ -923,6 +924,12 @@ export class PlayerEngine {
     void el.play().catch(() => this.set({ status: 'paused' }));
   }
 
+  /** a stream made from the spot asked for on. one in pieces has the whole
+   *  film in its list, and is gone through like a file */
+  private madeAsItPlays(): boolean {
+    return !!this.playable?.transcode && !comesInPieces(this.playable.url);
+  }
+
   /** seconds on the item's clock; a book may move to another part */
   seek(to: number) {
     const el = this.active();
@@ -934,7 +941,7 @@ export class PlayerEngine {
     this.dropBridge();
     const target = Math.max(0, Math.min(to, this.state.duration || to));
     const { index, offset } = locate(this.state.parts, target);
-    if (this.playable?.transcode) {
+    if (this.madeAsItPlays()) {
       this.dropRestart();
       // a converted stream seeks inside what's arrived; past it, a new one starts there
       const inside = target >= this.streamOffset && target <= this.state.buffered;
@@ -1760,7 +1767,7 @@ export class PlayerEngine {
     const seq = ++this.partSeq;
     this.applyVolume(el, this.state.volume);
     el.muted = this.state.muted;
-    if (playable.transcode) {
+    if (playable.transcode && this.madeAsItPlays()) {
       // the converted stream is made from ``offset`` on: its 0 is that far in.
       // copied video can only start at a keyframe: ask where, start exactly there
       let start = offset;
@@ -1782,7 +1789,8 @@ export class PlayerEngine {
       this.armedToken = token;
       this.streamOffset = 0;
       const src = multi ? withPart(playable.url, index) : playable.url;
-      if (el.getAttribute('src') !== src) {
+      // one that failed is asked for again, also at the same address
+      if (el.getAttribute('src') !== src || el.error) {
         el.src = src;
         this.pendingSeek = offset > 0 ? offset : null;
       } else {
@@ -1900,8 +1908,12 @@ export class PlayerEngine {
         return;
       }
       if (this.state.item.missing && this.passOver(this.state.item, true)) return;
+      // a piece that didn't come (the server restarted, the phone lost its
+      // connection, the address ran out): on from here, once for each spot
+      if (p && comesInPieces(p.url) && this.cutShort()) return;
       this.set({
         status: 'error',
+        phase: null,
         error: p?.converted
           ? "This song couldn't be converted for this browser. Try again, or check the server's log."
           : "This couldn't be played. The file may be gone or unreadable.",

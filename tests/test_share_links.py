@@ -332,6 +332,39 @@ def test_it_plays_and_ending_it_stops_everything(shelf):
     assert _anyone(opened["art"]).status_code == 404
 
 
+def test_a_converted_film_comes_in_pieces_for_an_iphone(shelf, monkeypatch, tmp_path):
+    """safari can't play the converter's endless mp4. the signed address with
+    /index.m3u8 lists the whole film, for someone outside with no account"""
+    import api.player_stream as PS
+    from core.player import hls_cast as H
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", None))
+    monkeypatch.setattr(T, "can_tonemap", lambda ff: False)
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("h264", "eac3", 20.0))
+    piece = tmp_path / "piece.ts"
+    piece.write_bytes(b"TS")
+    monkeypatch.setattr(H, "get_segment_path", lambda **kw: piece)
+    conn = _vdb()._get_connection()
+    conn.execute("UPDATE media_files SET audio_codec = 'dts' WHERE movie_id = ?", (shelf["film"],))
+    conn.commit()
+    conn.close()
+    shared = _share("movie", shelf["film"])
+    got = _anyone(f"/api/player/playable/movie/{shelf['film']}?mp4_codecs=h264&acodecs=aac,ac3,eac3",
+                  key=_open(shared)["key"]).get_json()
+    path, _, query = got["url"].partition("?")
+    assert path.startswith("/api/player/token-transcode/movie/") and got["transcode"]
+    listed = _anyone(f"{path}/index.m3u8?{query}&ps=iphone-tab")
+    assert listed.status_code == 200 and "#EXT-X-ENDLIST" in listed.get_data(as_text=True)
+    pieces = [ln for ln in listed.get_data(as_text=True).splitlines() if ln.startswith("seg/")]
+    assert len(pieces) == 4 and "ps=iphone-tab" in pieces[0]
+    assert _anyone(f"{path}/{pieces[2]}").data == b"TS"
+
+    assert _as(1).delete(f"/api/share-links/{shared['link']['id']}").status_code == 200
+    assert _anyone(f"{path}/index.m3u8?{query}").status_code == 401
+    assert _anyone(f"{path}/{pieces[3]}").status_code == 401
+
+
 def test_a_download_under_way_stops_when_the_link_ends(shelf):
     shared = _share("movie", shelf["film"])
     _open(shared)

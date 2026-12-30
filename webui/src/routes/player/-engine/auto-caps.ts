@@ -11,6 +11,8 @@
 import { shareHeaders } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
+import { wantsPieces } from './pieces';
+
 const SPEED_KEY = 'ss.player.kbps';
 const SPEED_TTL_MS = 10 * 60_000;
 const PROBE_BYTES = 2 * 1024 * 1024;
@@ -38,6 +40,8 @@ const AUDIO_PROBES: [string, string][] = [
   ['ac3', 'audio/mp4; codecs="ac-3"'],
   ['eac3', 'audio/mp4; codecs="ec-3"'],
 ];
+
+const IN_PIECES = new Set(['aac', 'mp3', 'ac3', 'eac3']);
 
 export interface DeviceCaps {
   max_h: number;
@@ -69,7 +73,10 @@ export function deviceCaps(): DeviceCaps {
   const codecs = Array.from(
     new Set([...mp4Codecs, ...CODEC_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)]),
   );
-  const acodecs = ['aac', ...AUDIO_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
+  let acodecs = ['aac', ...AUDIO_PROBES.filter(([, type]) => plays(type)).map(([c]) => c)];
+  const pieces = wantsPieces();
+  // what a converted video may keep of the file: safari takes only these in pieces
+  if (pieces) acodecs = acodecs.filter((c) => IN_PIECES.has(c));
   let hdr: 0 | 1 = 0;
   try {
     hdr = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches ? 1 : 0;
@@ -79,7 +86,7 @@ export function deviceCaps(): DeviceCaps {
   return {
     max_h: maxH,
     codecs: codecs.join(','),
-    mp4_codecs: mp4Codecs.join(','),
+    mp4_codecs: pieces ? 'h264' : mp4Codecs.join(','),
     acodecs: acodecs.join(','),
     hdr,
   };

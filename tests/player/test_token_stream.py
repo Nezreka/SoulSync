@@ -580,6 +580,44 @@ def test_g1_token_hls_master_playlist_and_webvtt_subtitles(route, monkeypatch):
     assert "Hello Roku" in body0 and "Later cue" not in body0
 
 
+def _one_segment(client, url):
+    base = url.split("/index.m3u8", 1)[0]
+    seg = next(ln for ln in client.get(url).get_data(as_text=True).splitlines() if ln.startswith("seg/1.ts"))
+    r = client.get(f"{base}/{seg}")
+    assert r.status_code == 200, r.get_data()
+
+
+def test_safari_gets_h264_pieces_whatever_it_plays_from_a_file(route, monkeypatch):
+    """apple's hls takes only h264 in these pieces: hevc copied into them is
+    a black picture on an iphone. and no opus or flac"""
+    client, state, _ = route
+    _, segs, _ = _hls(monkeypatch, state)
+    url = _hls_url(client)
+    _one_segment(client, url + "&mp4_codecs=hevc,h264,av1&acodecs=aac,ac3,flac")
+    plan = segs[-1][2]
+    assert plan.copy_video is False and plan.copy_audio is True
+    # one that says nothing about itself gets what every browser plays
+    _one_segment(client, url)
+    assert segs[-1][2].copy_video is False and segs[-1][2].copy_audio is False
+
+
+def test_each_tab_has_its_own_conversion(route, monkeypatch):
+    """two people on one shared link are one profile: with one conversion
+    between them, each new piece moved it to the other's place in the film"""
+    client, state, _ = route
+    _, segs, closed = _hls(monkeypatch, state)
+    url = _hls_url(client)
+    _one_segment(client, url + "&ps=tab-one-1")
+    _one_segment(client, url + "&ps=tab-two-2")
+    one, two = segs[-2][0], segs[-1][0]
+    assert one != two
+    prefix, keep = closed[-1]
+    assert keep == two and two.startswith(prefix) and not one.startswith(prefix)
+    # the copied picture didn't play: what's asked for next isn't the same one again
+    _one_segment(client, url + "&ps=tab-two-2&vcopy=0")
+    assert segs[-1][0] != two and segs[-1][0].startswith(prefix)
+
+
 def test_a_new_pick_is_a_new_session_key(route, monkeypatch):
     client, state, _ = route
     _, segs, _ = _hls(monkeypatch, state)
