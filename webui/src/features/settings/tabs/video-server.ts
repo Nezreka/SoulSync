@@ -246,6 +246,9 @@ interface State {
   scans: Record<string, LibScan>;
   /** what the last switch of the video server left behind */
   left: Left | null;
+  /** the stored connection couldn't be read: the fields are empty for that
+   *  reason, not because nothing is stored */
+  unread: boolean;
 }
 
 const NAME: Record<Server, string> = {
@@ -358,6 +361,7 @@ function createVideoServer() {
     said: {},
     scans: {},
     left: null,
+    unread: false,
   };
   const listeners = new Set<() => void>();
   const set = (next: Partial<State>) => {
@@ -412,6 +416,7 @@ function createVideoServer() {
       // this can land while the next field is being filled in
       set({
         conn: { ...fresh, ...unsaved.of(state.conn) },
+        unread: false,
         notes: {
           plex: connNote('plex', !!p.base_url, !!p.has_token, !!p.inherited, usingMusic(p)),
           jellyfin: connNote('jellyfin', !!j.base_url, !!j.has_key, !!j.inherited, usingMusic(j)),
@@ -433,7 +438,7 @@ function createVideoServer() {
       defaultValue:
         "Couldn't read the saved connection. What is saved stays as it is, only a field you change is saved.",
     });
-    set({ notes: { plex: note, jellyfin: note } });
+    set({ unread: true, notes: { plex: note, jellyfin: note } });
   }
 
   async function saveConn(silent = false) {
@@ -873,6 +878,7 @@ function createVideoServer() {
         said: {},
         scans: {},
         left: null,
+        unread: false,
       };
     },
   };
